@@ -25,6 +25,7 @@ const COMPILER: &str = compiler!(
     "bootstrap/environment",
     "bootstrap/cltl2",
     "front",
+    "interface",
     "optimize",
     "regalloc",
     "facts",
@@ -32,15 +33,16 @@ const COMPILER: &str = compiler!(
     "preview"
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--tier template|ssa|optimized] [--trace] [--entry NAME] --script FILE [NUMBER ...]
-       egcl [--tier template|ssa|optimized] [--trace] --eval FORM
+Usage: egcl [--provider FILE]... [--tier template|ssa|optimized] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+       egcl [--provider FILE]... [--tier template|ssa|optimized] [--trace] --eval FORM
        egcl --version
 Default entry MAIN, default tier template. Requires SBCL. Use trusted sources only.";
 
-fn compile(args: [&str; 4]) -> Result<Vec<u8>, String> {
+fn compile(args: [&str; 4], providers: &[String]) -> Result<Vec<u8>, String> {
     let mut child = Command::new("sbcl")
         .args(["--script", "/dev/stdin"])
         .args(args)
+        .args(providers)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -256,6 +258,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
 pub(super) fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let mut tier = String::from("template");
+    let mut providers = Vec::new();
     let mut entry = None;
     let mut trace = false;
     while let Some(flag) = args.next() {
@@ -278,6 +281,7 @@ pub(super) fn run() -> Result<(), String> {
                     return Err(format!("unknown tier {tier}"));
                 }
             }
+            "--provider" => providers.push(args.next().ok_or("missing provider path")?),
             "--entry" => entry = Some(args.next().ok_or("missing entry name")?),
             "--eval" | "--script" => {
                 let source = args.next().ok_or("missing source")?;
@@ -285,7 +289,10 @@ pub(super) fn run() -> Result<(), String> {
                 if flag == "--eval" && (!argv.is_empty() || entry.is_some()) {
                     return Err("--eval takes one form and no entry name".into());
                 }
-                let bytes = compile([&flag, &source, entry.as_deref().unwrap_or("MAIN"), &tier])?;
+                let bytes = compile(
+                    [&flag, &source, entry.as_deref().unwrap_or("MAIN"), &tier],
+                    &providers,
+                )?;
                 return execute(&bytes, &tier, &argv, trace);
             }
             _ => return Err(format!("unknown option {flag}\n{HELP}")),

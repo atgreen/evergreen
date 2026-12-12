@@ -14,6 +14,16 @@ Ship compiler hot paths as reproducibly ahead-of-time optimized native image bod
 
 ## Compile-time imports
 
+The [preview](preview.md#compiling-several-files) implements the
+in-memory step for symbol-named functions. It snapshots declared
+inline core and its source file and action ordinals before closed-unit
+return lowering. Imports require the same target world, symbol, slot,
+revision and matching core including type facts. The preview assigns
+revision one to each unique definition. Only eligible binary arithmetic
+leaves inline, with a binding guard. Imports install no compile-time
+helper or load action. Persistent indices, compound function names and
+cross-build version checking remain part of the file format work.
+
 Provide a separate export index keyed by target package and exact symbol, including SETF names, lexical origin, semantic revision, declarations, dependency versions, core offset and digest. A producer DECLAIM INLINE retains an inlineable core body. When the build manifest makes that interface available, import it into the consumer compilation environment without executing unrelated runtime load thunks. Distinguish importing IR from making helpers callable. Compile-time helpers and expanders require explicit phase dependencies per [bootstrap](bootstrap.md). Normal LOAD still performs its ordered actions.
 
 Honor local NOTINLINE. Without a compatible body compile a normal call. Record every inlined dependency in the consumer, check on installation and choose guarded dispatch for replaceable definitions. Reject stale unguarded dependencies and request recompilation. Test two files in a clean process with producer source hidden, inline enabled and disabled, a changed provider and no duplicated macro or load effects.
