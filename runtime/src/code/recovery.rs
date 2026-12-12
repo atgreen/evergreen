@@ -71,6 +71,7 @@ impl Window {
                 || a.revision != b.revision
                 || a.frame.size != b.frame.size
                 || a.arity != b.arity
+                || a.rest_start != b.rest_start
                 || a.frame.tagged_end != b.frame.tagged_end
             {
                 return Err(LoadError::Resume);

@@ -962,3 +962,27 @@ fn optional_parameters() {
         call("bad-long", &[], Err("wrong argument count"));
     }
 }
+
+#[test]
+fn rest_parameters() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/rest.lisp");
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, args: &[&str], expected| {
+            let mut options = vec!["--tier", tier, "--entry", entry, "--script", script];
+            options.extend_from_slice(args);
+            run(&options, expected)
+        };
+        call(
+            "main",
+            &[],
+            Ok("NIL\n(NIL 1 2 3)\n(1 2 3 4 5 6 7 8)\n(9 NIL 10 11)\n"),
+        );
+        call("sample", &["1/2"], Ok("1/2\n3/2\nNIL\nNIL\nNIL\n"));
+        call(
+            "sample",
+            &["1", "2", "3", "4", "5", "6", "7"],
+            Ok("1\n2\nT\n(3 4 5 6 7)\n3\n"),
+        );
+        call("nested", &["3"], Ok("3\n(3 3)\nNIL\n"));
+    }
+}

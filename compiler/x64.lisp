@@ -84,6 +84,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
          (arity (core-function-arity core))
          (homes (core-function-homes core))
          (minimum (core-function-minimum core))
+         (rest-p (core-function-rest-p core))
          (frame (egcl.abi::entry-frame-size homes minimum))
          (argument-registers (argument-registers :x64))
          (arity-error (gensym)) (transfer (gensym))
@@ -232,7 +233,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word32 frame)
       (if minimum
           (egcl.abi::emit-ranged-entry c minimum (1- arity) homes argument-registers
-                                       (lambda (h r) (memory #x89 r h)) arity-error)
+                                       (lambda (h r) (memory #x89 r h)) arity-error rest-p transfer)
           (progn
             (egcl.abi::emit-arity-check c arity) (branch #x85 arity-error)
             (emit #x31 #xc0)
@@ -243,7 +244,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
       ;; Entry misses precede any user effects. All canonical homes
       ;; already contain the values expected by the first baseline PC.
       (loop for guard across guards for i from 0
-            for register-p = (< i (min 6 (or minimum arity)))
+            for register-p = (and (not rest-p) (< i (min 6 (or minimum arity))))
             for r = (if register-p (nth i argument-registers) 11)
             do (when (and guard (not register-p)) (memory #x8b r i))
                (cond ((integer-fact-p guard)
@@ -443,7 +444,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
         (loop for loc across (placement-before p) for i from 0
               when loc do (move-one (list :slot i) loc))
         (deopt (ssa-node-id (placement-node p))))
-      (egcl.abi::finish-object c (graph-definition g) (graph-revision g) frame homes arity minimum))))
+      (egcl.abi::finish-object c (graph-definition g) (graph-revision g) frame homes arity minimum rest-p))))
 
 (defun select-inline-sites (g observations)
   "Only admit a complete two-argument, single-operation callee with no effects

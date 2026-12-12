@@ -76,11 +76,14 @@ struct Execution {
     pop_value: unsafe extern "C" fn(*mut Execution) -> packets::Popped,
     extend_values: unsafe extern "C" fn(*mut Execution, usize) -> usize,
     pack: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    save_rest:
+        unsafe extern "C" fn(*mut Execution, *const usize, *const usize, usize, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
     assert!(offset_of!(Execution, pack) == EXEC_PACK as usize);
+    assert!(offset_of!(Execution, save_rest) == EXEC_SAVE_REST as usize);
     assert!(offset_of!(Execution, extend_values) == EXEC_EXTEND_VALUES as usize);
     assert!(offset_of!(Execution, pop_value) == EXEC_POP_VALUE as usize);
     assert!(offset_of!(Execution, combine) == EXEC_COMBINE as usize);
@@ -392,6 +395,7 @@ impl Window {
             || a.revision != b.revision
             || a.frame.size != b.frame.size
             || a.arity != b.arity
+            || a.rest_start != b.rest_start
             || a.frame.tagged_end != b.frame.tagged_end
         {
             return Err(LoadError::Resume);
@@ -649,7 +653,7 @@ impl Window {
                 .collect(),
         });
         let mut padded = [0; 7];
-        let mut vector = crate::data::ArgumentVector::default();
+        let vector = &mut self.packets.vector;
         let argv = if args.len() > STACK_ARGUMENT_LIMIT as usize {
             vector.begin(args.len() - 6).map_err(|_| 3usize)?;
             for &word in &args[6..] {
@@ -689,6 +693,7 @@ impl Window {
             pop_value: packets::pop_value,
             extend_values: packets::extend_values,
             pack: packets::pack,
+            save_rest: packets::save_rest,
             pending: 0,
             arity_error: 1,
             nil,
