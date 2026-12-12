@@ -72,7 +72,7 @@
     (ssa-node-immediate node)))
 
 (defun clobbers-registers-p (op)
-  (member op '(:call :format :forward-call :save-call :bind-values :save-values)))
+  (member op '(:call :format :forward-call :save-call :bind-values :save-values :combine-values)))
 
 (defun solve-liveness (g nodes)
   ;; Home indices identify corresponding phi arguments on each edge.

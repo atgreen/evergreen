@@ -464,6 +464,18 @@ fn check_register_arguments(files: &HashMap<String, Vec<u8>>) {
     assert_ne!(results[3], cell);
     assert_eq!(w.conses.fields(results[3]), Some((4, 6)));
     assert_eq!(w.last_deopts, 0);
+
+    let base = w.install(verify(&files["COMBINE-SIX"]).unwrap()).unwrap();
+    let caller = w
+        .install_specialized(verify(&files["COMBINE-SIX-T2"]).unwrap(), base, &[])
+        .unwrap();
+    // Pass the fourth value of a suspended packet across the same poll.
+    let args = [2, 4, 6, results[3], 10, 12];
+    let returned = unsafe { w.invoke_values(caller, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(returned, [2, 4, 6, returned[3], 10, 12]);
+    assert_ne!(returned[3], args[3]);
+    assert_eq!(w.conses.fields(returned[3]), Some((4, 6)));
+    assert_eq!(w.last_deopts, 0);
 }
 
 fn check_split_gc(files: &HashMap<String, Vec<u8>>) {

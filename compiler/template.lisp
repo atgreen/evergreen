@@ -110,6 +110,33 @@
   (octets c #x48 #x89 #xc6) ; mov rsi,rax
   (emit-helper c +exec-capture+))
 
+(defun emit-named-dispatch (c slot transfer)
+  (octets c #x48 #x8b #x05)
+  (reference c 1 slot)
+  (octets c #xff #x50 (- +entry-offset+ +callable-tag+))
+  (push (pc c) (body-code-calls c))
+  (octets c #x0f #x82)
+  (reference c 0 transfer))
+
+(defun emit-combine-values (c groups slot transfer)
+  (check-type groups (unsigned-byte 32))
+  (check-type slot (or null (unsigned-byte 32)))
+  (octets c #xbe) (little c groups 4)
+  (octets c #xba) (little c (if slot 1 0) 4)
+  (emit-helper c +exec-combine+)
+  (octets c #x48 #x85 #xc0 #x0f #x84)
+  (reference c 0 transfer)
+  (when slot
+    ;; No poll until the callee has taken ownership of the arguments.
+    (octets c #x48 #x8b #x08)
+    (loop for reg in (list +x64-args-0+ +x64-args-1+ +x64-args-2+
+                           +x64-args-3+ +x64-args-4+ +x64-args-5+)
+          for offset from +word+ by +word+
+          do (octets c (if (< reg 8) #x48 #x4c) #x8b
+                     (logior #x40 (ash (logand 7 reg) 3)) offset))
+    (emit-named-dispatch c slot transfer)
+    (emit-capture c)))
+
 (defun emit-saved-results (c)
   (emit-helper c +exec-restore+)
   (octets c #x48 #x8b #x08      ; count
@@ -523,11 +550,7 @@
                (loop for src in inputs for reg across args do (load-home reg src))
                (emit #xb9)
                (little c (length inputs) 4)
-               (emit #x48 #x8b #x05)
-               (reference c 1 slot)
-               (emit #xff #x50 (- +entry-offset+ +callable-tag+))
-               (push (pc c) (body-code-calls c))
-               (branch #x82 transfer)
+               (emit-named-dispatch c slot transfer)
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  (:save-call (capture) (resume id 1))
@@ -576,6 +599,10 @@
              (destructuring-bind (tag) operands
                (control +ctrl-throw+ tag)
                (branch nil transfer)))
+            (:combine-values
+             (destructuring-bind (groups slot) operands
+               (emit-combine-values c groups slot transfer)
+               (when slot (resume id 1))))
             (:bind-values (emit-bind-values c operands #'store-home))
             (:take-primary
              (destructuring-bind (dst) operands

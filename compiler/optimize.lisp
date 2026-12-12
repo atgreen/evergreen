@@ -98,6 +98,14 @@
              (unless (and (null args) (= depth 1)) (error "Invalid saved return"))
              (event)
              (setf active nil))
+            (:combine-values
+             (destructuring-bind (groups slot) args
+               (check-type groups (unsigned-byte 32))
+               (check-type slot (or null (unsigned-byte 32)))
+               (when (> groups depth) (error "Missing producer packets"))
+               (event)
+               (setf (ssa-node-immediate n) args depth (1+ (- depth groups)))
+               (when slot (setf (ssa-node-after n) (snapshot id :after-call)))))
             (:save-values
              (apply #'inputs args)
              (event)
@@ -239,6 +247,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                            ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :single-add :single-mul) (cons dst args))
                            ((:fixnum-test :tag-test) (cons dst (append args imm)))
                            ((:call :format :forward-call :save-call) (list* dst imm args))
+                           (:combine-values imm)
                            (:bind-values (mapcar #'home (ssa-node-packet-outputs n)))
                            ((:save-values :return-saved) args)
                            (:fixnum-add (append (cons dst args) (list imm)))

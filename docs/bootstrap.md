@@ -157,7 +157,7 @@ index. Index zero passes the evaluated control to the runtime parser.
 Dynamic controls, NOTINLINE and unsupported static directives take this
 path. The runtime subset additionally handles ~X for integers.
 
-Primitive version 2 adds a noncollecting Linux x86-64 FORMAT helper at
+Primitive version 2 introduced a noncollecting Linux x86-64 FORMAT helper at
 execution offset 184. Both emitters spill live operands, place arguments
 in order on the aligned native stack and reclaim the slice before testing
 the return value. A zero return indicates a pending transfer. Success
