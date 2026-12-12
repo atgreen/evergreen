@@ -53,3 +53,19 @@ Assign stable site IDs before lowering. Collect detailed profiles only on sample
 Use edge frequencies for block layout, cold splitting and register priorities. Initially consider dynamic inlining after 256 samples and 95% dominance. Try a two-way guarded chain if two targets cover 98% and the combined site passes the budget. Always keep a generic miss. Start with depth four, 64 core operations per candidate, no recursive expansion and 25% caller growth with a minimum allowance of 16 operations. Charge guards, slow paths and recovery metadata. Tune against code size, instruction misses and total elapsed time.
 
 Inline direct lexical bodies and guarded named calls. For closures guard code identity and pass the actual live environment. For generic calls guard applicable class layout and effective method version including method combination. Preserve CALL-NEXT-METHOD context or decline. For sequence functions specialize a known traversal with a profiled closure, retaining evaluation order, termination and element semantics. Materialize each inlined frame in debugger scopes and recovery metadata. Compare disabled, static-only and profile-guided builds under stable, bimorphic and phase-changing distributions. Require redefinition and type-shift tests to miss or deopt correctly.
+
+## First SSA implementation
+
+[The bootstrap optimizer](../compiler/optimize.lisp) versions each tagged
+home and a separate effect chain. Joins link incoming edges after graph
+construction so backedges and forward branches use the same representation.
+A failing checked addition contributes the pre-write home and effect to the
+slow edge. A successful call captures the result home and advanced effect.
+
+The first allocator assigns each value the baseline slot of its original
+home. This coalesces join inputs without moves and retains every home at
+recovery sites. It favors verifiability over register pressure. Live SSA
+definitions feed the same low-level templates as baseline. Only proven
+in-range integer additions of known constants fold. Test inputs and
+negative recovery cases are in [tests/ssa.lisp](../tests/ssa.lisp).
+Native tier transitions are separate from this construction test.
