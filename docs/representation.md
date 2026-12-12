@@ -41,8 +41,12 @@ logical size and GC metadata lives elsewhere.
 A physical layout guard can decline an unfamiliar representation.
 A Lisp predicate must account for every representation of its type.
 Evergreen's emitter distinguishes simple string guards from STRINGP
-because a displaced string can have a complex array header. A future
-EGCL STRINGP must likewise handle displaced and adjustable strings.
+because a displaced string can have a complex array header. EGCL's
+native STRINGP and SIMPLE-STRING-P currently recognize the same three
+simple layouts. They have distinct core operands so STRINGP can include
+displaced and adjustable strings when those representations arrive.
+LISTP tests just the low tag. CONSP excludes NIL, ATOM inverts CONSP,
+and SYMBOLP accepts NIL before testing the heap tag and symbol layout.
 A class test must consult ancestry or a valid guarded dependency.
 
 ## Chosen low tags

@@ -36,6 +36,41 @@
   ;; Remove the low tag and leave the scalar shifted once as a fixnum.
   (octets c #x34 +character-tag+ #x48 #xc1 #xe8 3))
 
+(defun check-simple-string (c failure)
+  (check-rax-tag c +heap-tag+ failure)
+  (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
+  (octets c #x44 #x8b #x58 (ldb (byte 8 0) (- +heap-tag+))
+                #x41 #x83 #xeb +string-layout+ #x41 #x83 #xfb 3)
+  (octets c #x0f #x83)
+  (reference c 0 failure))
+
+(defun emit-tag-test (c kind load-truth)
+  (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
+    (flet ((if-nil (label)
+             (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
+             (reference c 0 label)))
+      (ecase kind
+        (:null (if-nil hit) (octets c #xe9) (reference c 0 miss))
+        (:list (check-rax-tag c +list-tag+ miss))
+        (:cons (if-nil miss) (check-rax-tag c +list-tag+ miss))
+        (:atom (if-nil hit) (check-rax-tag c +list-tag+ hit)
+               (octets c #xe9) (reference c 0 miss))
+        (:character (check-rax-tag c +character-tag+ miss))
+        ((:string :simple-string) (check-simple-string c miss))
+        ((:symbol :simple-vector)
+         (when (eq kind :symbol) (if-nil hit))
+         (check-rax-tag c +heap-tag+ miss)
+         (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+))
+                   (if (eq kind :symbol) +symbol-layout+ +simple-vector-layout+) #x0f #x85)
+         (reference c 0 miss))))
+    (mark-label c hit)
+    (funcall load-truth)
+    (octets c #xe9)
+    (reference c 0 done)
+    (mark-label c miss)
+    (octets c #x49 #x8b #x47 +exec-nil+)
+    (mark-label c done)))
+
 (defun emit-string-ref (c load-index failure)
   ;; RAX holds the tagged owner and R11 the tagged index. Both are
   ;; reserved scratch. No derived pointer survives this operation.
@@ -45,12 +80,7 @@
              (reference c 0 label))
            (compare-layout (layout)
              (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout)))
-      (check-rax-tag c +heap-tag+ failure)
-      ;; Validate the contiguous layout range before reading length.
-      (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
-      (octets c #x44 #x8b #x58 (ldb (byte 8 0) (- +heap-tag+))
-                #x41 #x83 #xeb +string-layout+ #x41 #x83 #xfb 3)
-      (branch #x83 failure)
+      (check-simple-string c failure)
       (funcall load-index)
       (octets c #x41 #xf6 #xc3 +fixnum-mask+)
       (branch #x85 failure)
@@ -273,6 +303,11 @@
             (:nil
              (destructuring-bind (dst) operands
                (emit #x49 #x8b #x47 +exec-nil+)
+               (store-home dst 0)))
+            (:tag-test
+             (destructuring-bind (dst src truth kind) operands
+               (load-home 0 src)
+               (emit-tag-test c kind (lambda () (load-home 0 truth)))
                (store-home dst 0)))
             (:fixnum-test
              (destructuring-bind (dst src truth low high) operands
