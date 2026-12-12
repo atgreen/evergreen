@@ -15,7 +15,9 @@
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
-           (arity (if macro-p 2 (length args)))
+           (aux (unless macro-p (member '&aux args)))
+           (required (if aux (ldiff args aux) args))
+           (arity (if macro-p 2 (length required)))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
            (notinline nil)
            (env (checked-environment s *source-environment*)))
@@ -503,22 +505,20 @@
                       (emit :label done))))
                  ((slot-for x) (named-call x vars t))
                  (t (emit :save-values (expanded-expr x vars))))))
-           (finish-body (vars)
-             (dolist (pair vars)
-               (setf env (bind-variable env (car pair) :lexical)))
-             (setf env (apply-declarations env (declaration-specs body)))
-             (unless macro-p
-               (let ((specials (binding-specials body args)))
-                 (setf body (declarations body vars))
-                 (when specials
-                   (let ((bound 0))
-                     (loop for (name . home) in vars when (member name specials)
-                           do (emit :bind-special home (symbol-index s name)) (incf bound))
-                     (save-forms body (dynamic-vars specials vars))
-                     (loop repeat bound do (emit :unbind-special))
-                     (emit :return-saved)
-                     (return-from finish-body)))))
-             (finish-forms body vars))
+           (function-body ()
+             ;; Required parameters already occupy the first homes. AUX
+             ;; initializers follow them in the same sequential scope.
+             (mapc #'check-var required)
+             (let* ((bindings (append required (cdr aux)))
+                    (names (loop for spec in bindings
+                                 collect (check-var (if (consp spec) (car spec) spec))))
+                    (cleanup (binding-specials body bindings)))
+               (unless (= (length names) (length (remove-duplicates names)))
+                 (error "Duplicate parameter in ~S" args))
+               (binding-body (list* 'let* bindings body) nil
+                             (if cleanup :save :return)
+                             (loop for i below arity collect i))
+               (when cleanup (emit :return-saved))))
            (finish-forms (body vars)
              ;; Keep the result context through nested tail forms. Each IF
              ;; arm returns directly, so their value counts may differ.
@@ -549,31 +549,30 @@
                   (emit :return-saved))
                  ((member op '(let let*)) (binding form vars :return))
                  (t (emit :return (expanded-expr form vars))))))
-           (parameters ()
-             (let* ((tail (and macro-p (member-if
-                                       (lambda (x) (member x '(&rest &body))) args)))
-                    (required (if tail (ldiff args tail) args))
-                    (vars (append required (cdr tail))))
+           (macro-body ()
+             ;; The expander takes a whole form and an environment.
+             (let* ((tail (member-if (lambda (x) (member x '(&rest &body))) args))
+                    (fixed (if tail (ldiff args tail) args))
+                    (vars (append fixed (cdr tail))))
                (when (and tail (/= (length tail) 2))
                  (error "Expected one rest variable in ~S" args))
                (mapc #'check-var vars)
                (unless (= (length vars) (length (remove-duplicates vars)))
                  (error "Duplicate parameter in ~S" args))
-               (if macro-p
-                   ;; The expander takes a whole form and an environment.
-                   (progn
-                     (emit :require-cons 0)
-                     (let ((cursor (new :cdr 0)) (bindings nil))
-                       (dolist (arg required)
-                         (emit :require-cons cursor)
-                         (push (cons arg (new :car cursor)) bindings)
-                         (setf cursor (new :cdr cursor)))
-                       (if tail
-                           (push (cons (second tail) cursor) bindings)
-                           (emit :check-end cursor))
-                       bindings))
-                   (loop for arg in args for i from 0 collect (cons arg i))))))
-        (finish-body (parameters))
+               (emit :require-cons 0)
+               (let ((cursor (new :cdr 0)) (bindings nil))
+                 (dolist (arg fixed)
+                   (emit :require-cons cursor)
+                   (push (cons arg (new :car cursor)) bindings)
+                   (setf cursor (new :cdr cursor)))
+                 (if tail
+                     (push (cons (second tail) cursor) bindings)
+                     (emit :check-end cursor))
+                 (dolist (pair bindings)
+                   (setf env (bind-variable env (car pair) :lexical)))
+                 (setf env (apply-declarations env (declaration-specs body)))
+                 (finish-forms body bindings)))))
+        (if macro-p (macro-body) (function-body))
         (make-core-function :name name :arity arity :homes next
                             :operations (nreverse ops) :types types :notinline notinline :recovery nil)))))
 

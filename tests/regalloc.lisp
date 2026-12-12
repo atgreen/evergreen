@@ -335,3 +335,19 @@
                        (core-function-operations core))
   (save-body (pathname (second sb-ext:*posix-argv*)) "PACK-T2"
              (specialize core 704 1 nil)))
+
+;; Install between OBSERVE-UNWIND and LEAVE-BOUND. The outer cleanup
+;; must see its own binding after THROW crosses this optimized frame.
+(let* ((ops '((1 :constant 1 99) (2 :bind-special 1 0)
+              (3 :save-call nil 6 0) (4 :unbind-special) (5 :return-saved)))
+       (core (test-core 1 2 ops)))
+  (egcl.abi::save-test "BOUND-RELAY" 705 1 1 2 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "BOUND-RELAY-T2"
+             (specialize core 705 1 nil)))
+
+(let ((s (new-session)))
+  (dolist (args '("x &aux x" "x &aux (y 1 2)" "x &aux &aux" "&aux (t 3)"))
+    (with-input-from-string (in (format nil "(defun invalid (~A) 0)" args))
+      (let ((form (read-target (session-world s) in)))
+        (assert (handler-case (progn (lower-seed s form nil) nil)
+                  (error () t)))))))

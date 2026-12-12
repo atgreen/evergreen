@@ -365,6 +365,11 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (egcl.abi::emit-format c imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 0)))
             (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
+            ((:bind-special :write-special :read-special)
+             (egcl.abi::emit-special c op imm (lambda () (into 8 a)) transfer)
+             (when (eq op :read-special) (move-one dst '(:reg 0))))
+            (:unbind-special
+             (egcl.abi::emit-control-call c egcl.abi::+ctrl-unbind+ 0 nil))
             (:pack-arguments
              (egcl.abi::emit-pack-arguments c imm transfer)
              (move-one dst '(:reg 0)))
@@ -417,7 +422,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
       (label arity-error)
       (emit #x49 #x8b #x47 egcl.abi::+exec-arity-error+
             #x49 #x89 #x47 egcl.abi::+exec-pending+)
-      (label transfer) (leave-body #xf9)
+      (label transfer)
+      (when (find :bind-special (graph-nodes g) :key #'ssa-node-op)
+        (egcl.abi::emit-control-call c egcl.abi::+ctrl-unwind+ 0 nil))
+      (leave-body #xf9)
       (loop for (stub move-list target) in edges
             do (label stub) (moves move-list) (branch nil target))
       (loop for (stub inverse r rhs target) in undo
