@@ -47,6 +47,13 @@ def measure(directory, kernel, tier, counters, loops=False):
         assert label == "COMPILE"
         cmd = ["target/release/examples/thesis", directory, kernel, mode]
 
+    row = timed_process(directory, cmd, counters, sbcl, compile_ns)
+    if not sbcl and tier != mode:
+        (directory / f"BENCH-{kernel}-{mode}.bin").replace(directory / f"BENCH-{kernel}-{tier}.bin")
+    return row
+
+
+def timed_process(directory, cmd, counters, sbcl=False, compile_ns=None):
     stats = directory / "stats"
     ctl, writer = os.pipe()
     reader, ack = os.pipe()
@@ -79,8 +86,6 @@ def measure(directory, kernel, tier, counters, loops=False):
             os.close(writer)
             if p.poll() is None:
                 p.kill()
-    if not sbcl and tier != mode:
-        (directory / f"BENCH-{kernel}-{mode}.bin").replace(directory / f"BENCH-{kernel}-{tier}.bin")
     values = {}
     if counters:
         for fields in csv.reader(stats.read_text().splitlines()):
