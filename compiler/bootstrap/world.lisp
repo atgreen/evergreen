@@ -73,7 +73,7 @@
                     "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
                     "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
                     "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"
-                    "VALUES" "MULTIPLE-VALUE-PROG1" "DOTIMES" "CHAR" "SCHAR" "CHAR-CODE" "AREF" "LOGAND" "RETURN"
+                    "VALUES" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "CHAR" "SCHAR" "CHAR-CODE" "AREF" "LOGAND" "RETURN"
                     "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "SYMBOL-PACKAGE"))
       (export (intern name cl) cl))
     (define-package w "EGCL-CLTL2"

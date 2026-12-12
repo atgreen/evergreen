@@ -42,7 +42,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
                (when (and *rotate-loops* (eq :label (op i))
                           (eq :poll (op (+ i 1))) (eq :exit-ge (op (+ i 2))))
                  (loop for j from (+ i 3) below (length steps)
-                       when (member (op j) '(:label :return :forward-call :jump :branch-nil :exit-ge))
+                       when (member (op j) '(:label :return :return-saved :forward-call :jump :branch-nil :exit-ge))
                          return (and (eq (op j) :jump)
                                      (eql (target j) (target i))
                                      (eq (op (1+ j)) :label)
@@ -137,15 +137,15 @@ at the bottom. The existing backedge and exit shuffles still apply."
                             (register src) (progn (into 0 src) 0))
                         (second dst))))))
          (moves (items) (loop for (dst src) in items do (move-one dst src)))
-         (grow-tail (p count)
-           ;; Only the capacity miss clobbers registers. Preserve live
-           ;; register operands in their own homes across the helper.
+         (prepare-packet (p count)
+           ;; SAVE operations have already spilled. A return only needs
+           ;; to protect register operands when its tail exceeds capacity.
            (let ((saved (loop for loc across (placement-before p) for h from 0
                               when (eq (car loc) :reg) collect (list loc (list :slot h))))
                  (ready (gensym)))
              (loop for (reg slot) in saved do (move-one slot reg))
              (emit #xbe) (word32 count)
-             (emit #x4c #x89 #xff #x41 #xff #x97) (word32 egcl.abi::+exec-prepare+)
+             (egcl.abi::emit-helper c egcl.abi::+exec-prepare+)
              (emit #x85 #xc0) (branch #x84 ready)
              (emit #x49 #x8b #x47 egcl.abi::+exec-storage-error+
                    #x49 #x89 #x47 egcl.abi::+exec-pending+)
@@ -219,7 +219,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
            (emit #x49 #xff #x47 egcl.abi::+exec-deopts+
                  #x4d #x8d #x5f egcl.abi::+exec-deopts+ #xe9)
            (fixup 4 id))
-         (direct-call (args slot dst id)
+         (direct-call (args slot dst id &optional save)
            (assert (<= (length args) 6))
            (mapc #'into argument-registers args)
            (emit #xb9) (word32 (length args))
@@ -227,9 +227,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
            (emit #xff #x50 (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+))
            (push (egcl.abi::pc c) (egcl.abi::body-code-calls c))
            (branch #x82 transfer)
-           (if dst
-               (progn (move-one dst '(:reg 0)) (resume id 1))
-               (leave-body #xf8))))
+           (cond (save (egcl.abi::emit-capture c) (resume id 1))
+                 (dst (move-one dst '(:reg 0)) (resume id 1))
+                 (t (leave-body #xf8)))))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word32 frame)
       (emit #x48 #x83 #xf9 arity) (branch #x85 arity-error)
       (emit #x31 #xc0)
@@ -340,6 +340,13 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
              (egcl.abi::emit-format c imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 0)))
+            (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
+            (:bind-values
+             (egcl.abi::emit-bind-values c (mapcar #'ssa-value-home (ssa-node-packet-outputs n))
+                                         (lambda (home r) (memory #x89 r home))))
+            (:save-call
+             (prepare-packet p 0)
+             (direct-call args imm nil id t))
             (:forward-call (direct-call args imm nil id))
             (:call
              (if (placement-inline p)
@@ -350,16 +357,18 @@ at the bottom. The existing backedge and exit shuffles still apply."
                    (branch #x85 (guard-target p))
                    (binary operation dst a b p))
                  (direct-call args imm dst id)))
-            (:return
+            ((:return :save-values)
+             (when (eq op :save-values) (prepare-packet p 0))
              (egcl.abi::emit-result-tail c (cdddr args)
-                                         (lambda (count) (grow-tail p count)) #'into)
+                                         (lambda (count) (prepare-packet p count)) #'into)
              (unless args (emit #x49 #x8b #x47 egcl.abi::+exec-nil+))
              (moves (parallel-moves
                      (loop for src in args
                            for r in (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+
                                           egcl.abi::+x64-results-2+)
                            collect (list (list :reg r) src))))
-             (emit #xb9) (word32 (length args)) (leave-body #xf8)))))
+             (emit #xb9) (word32 (length args))
+             (if (eq op :save-values) (egcl.abi::emit-capture c) (leave-body #xf8))))))
       (when (some #'identity guards)
         (label entry-miss)
         (deopt (ssa-node-id (first (graph-nodes g)))))
