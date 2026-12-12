@@ -1,0 +1,278 @@
+use egcl_runtime::{
+    code::Window,
+    data::rational_parts,
+    object::{LoadError, verify},
+};
+use std::{
+    env,
+    io::Write,
+    process::{Command, Stdio},
+};
+
+macro_rules! compiler {
+    ($($path:literal),+) => {
+        concat!(include_str!(concat!(env!("OUT_DIR"), "/abi.lisp")), "\n",
+            $(include_str!(concat!("../../../../compiler/", $path,".lisp")), "\n",)+)
+    }
+}
+
+const COMPILER: &str = compiler!(
+    "template",
+    "bootstrap/world",
+    "bootstrap/literals",
+    "bootstrap/reader",
+    "bootstrap/expand",
+    "front",
+    "optimize",
+    "regalloc",
+    "facts",
+    "x64",
+    "preview"
+);
+const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
+Usage: egcl [--tier template|ssa|optimized] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+       egcl [--tier template|ssa|optimized] [--trace] --eval FORM
+       egcl --version
+Default entry MAIN, default tier template. Requires SBCL. Use trusted sources only.";
+
+fn compile(args: [&str; 4]) -> Result<Vec<u8>, String> {
+    let mut child = Command::new("sbcl")
+        .args(["--script", "/dev/stdin"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot launch SBCL cross-compiler: {e}"))?;
+    let written = child.stdin.take().unwrap().write_all(COMPILER.as_bytes());
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(if output.status.code() == Some(1) {
+            String::new()
+        } else {
+            format!("compiler exited with {}", output.status)
+        });
+    }
+    written.map_err(|e| e.to_string())?;
+    Ok(output.stdout)
+}
+
+struct Reader<'a>(&'a [u8]);
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        self.0
+            .split_off(..n)
+            .ok_or_else(|| "truncated compiler output".into())
+    }
+    fn word(&mut self) -> Result<usize, String> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
+    }
+    fn blob(&mut self) -> Result<&'a [u8], String> {
+        let n = self.word()?;
+        self.take(n)
+    }
+    fn string(&mut self) -> Result<&'a str, String> {
+        std::str::from_utf8(self.blob()?).map_err(|e| e.to_string())
+    }
+    fn name(&mut self) -> Result<String, String> {
+        let package = self.string()?;
+        let name = self.string()?;
+        Ok(match package {
+            "KEYWORD" => format!(":{name}"),
+            "COMMON-LISP" | "COMMON-LISP-USER" => name.to_string(),
+            _ => format!("{package}::{name}"),
+        })
+    }
+}
+
+fn number(w: &mut Window, s: &str) -> Result<usize, String> {
+    let (a, b) = s.split_once('/').unwrap_or((s, "1"));
+    a.parse()
+        .ok()
+        .zip(b.parse().ok())
+        .and_then(|(n, d)| w.numbers.rational(n, d))
+        .ok_or_else(|| format!("invalid or out-of-range numeric argument {s}"))
+}
+
+fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<String, String> {
+    if depth > 128 {
+        return Err("result nesting exceeds preview printer limit".into());
+    }
+    if v == w.conses.nil() {
+        return Ok("NIL".into());
+    }
+    if let Some((a, mut d)) = w.conses.fields(v) {
+        let mut out = format!("({}", display(w, symbols, a, depth + 1)?);
+        while d != w.conses.nil() {
+            if let Some((head, tail)) = w.conses.fields(d) {
+                out.push(' ');
+                out.push_str(&display(w, symbols, head, depth + 1)?);
+                d = tail;
+            } else {
+                out.push_str(" . ");
+                out.push_str(&display(w, symbols, d, depth + 1)?);
+                break;
+            }
+        }
+        out.push(')');
+        return Ok(out);
+    }
+    if let Some(i) = (0..symbols.len()).find(|&i| w.symbol(i) == Some(v)) {
+        return Ok(symbols[i].clone());
+    }
+    // Only trusted native results are passed here. The owning window
+    // keeps the tagged numeric arena live until printing completes.
+    match unsafe { rational_parts(v) } {
+        Some((n, 1)) => Ok(n.to_string()),
+        Some((n, d)) => Ok(format!("{n}/{d}")),
+        None => Err("unsupported result type".into()),
+    }
+}
+
+fn load_error(e: LoadError) -> String {
+    format!("invalid native unit: {e:?}")
+}
+
+fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(), String> {
+    let mut input = Reader(bytes);
+    let count = input.word()?;
+    let entry = input.word()?;
+    if entry >= count {
+        return Err("invalid entry index".into());
+    }
+    let symbols = (0..input.word()?)
+        .map(|_| input.name())
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut baseline = Vec::new();
+    let mut variants = Vec::new();
+    let mut names = Vec::new();
+    let mut allocates = false;
+    for slot in 0..count {
+        let name = input.name()?;
+        let arity = input.word()?;
+        if slot == entry && arity != args.len() {
+            return Err(format!(
+                "{name} expects {arity} arguments, got {}",
+                args.len()
+            ));
+        }
+        names.push(name);
+        allocates |= input.word()? != 0;
+        baseline.push(verify(input.blob()?).map_err(load_error)?);
+        if tier != "template" {
+            variants.push(verify(input.blob()?).map_err(load_error)?);
+        }
+    }
+    if !input.0.is_empty() {
+        return Err("trailing compiler output".into());
+    }
+    let mut w = Window::link_unit(baseline, symbols.len()).map_err(load_error)?;
+    let mut bodies: Vec<_> = (0..count).collect();
+    let mut guarded = 0;
+    // Only leaf arithmetic is eligible for inlining. Publish all leaves
+    // first so guards compare against their selected version, even for
+    // forward calls. There is no profile collection in this forced mode.
+    let mut ordered: Vec<_> = variants.into_iter().enumerate().collect();
+    ordered.sort_by_key(|(_, obj)| obj.guard_definitions().next().is_some());
+    for (slot, obj) in ordered {
+        let mut observed = Vec::new();
+        for def in obj.guard_definitions() {
+            let dep = def.checked_sub(1).ok_or("invalid guard")? as usize;
+            let &body = bodies.get(dep).ok_or("unknown guard dependency")?;
+            if body < count {
+                return Err("guard requires a compiled leaf".into());
+            }
+            observed.push(body);
+            guarded += 1;
+        }
+        let id = if tier == "optimized" {
+            w.install_specialized(obj, slot, &observed)
+        } else {
+            w.install(obj)
+        }
+        .map_err(load_error)?;
+        w.bind(slot as u32, id).map_err(load_error)?;
+        bodies[slot] = id;
+    }
+    let selected = bodies[entry];
+    if trace {
+        eprintln!(
+            "tier={tier} entry={} definitions={count} guards={guarded} entry-bytes={}",
+            names[entry],
+            w.text(selected).unwrap().len()
+        );
+    }
+    let argv = args
+        .iter()
+        .map(|s| number(&mut w, s))
+        .collect::<Result<Vec<_>, _>>()?;
+    // The compiler produced the complete trusted native graph. Arguments
+    // are immediate fixnums or pinned ratios. Collect at every mapped poll
+    // in allocating units. No external cons roots survive the invocation.
+    let result = unsafe {
+        w.invoke_values(
+            selected,
+            &argv,
+            if allocates { Some(&mut []) } else { None },
+        )
+    };
+    if trace {
+        eprintln!("deoptimizations={}", w.last_deopts);
+    }
+    let values = result.map_err(|code| {
+        match code {
+            1 => "wrong argument count",
+            2 => "type error",
+            3 => "storage exhausted",
+            4 => "numeric error",
+            5 => "invalid control transfer",
+            7 => "unbound special variable",
+            _ => "unhandled transfer",
+        }
+        .to_string()
+    })?;
+    for v in values {
+        println!("{}", display(&w, &symbols, v, 0)?);
+    }
+    Ok(())
+}
+
+pub(super) fn run() -> Result<(), String> {
+    let mut args = env::args().skip(1);
+    let mut tier = String::from("template");
+    let mut entry = None;
+    let mut trace = false;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--help" | "-h" => {
+                println!("{HELP}");
+                return Ok(());
+            }
+            "--version" => {
+                println!(
+                    "Evergreen Common Lisp {} (R1 preview)",
+                    env!("CARGO_PKG_VERSION")
+                );
+                return Ok(());
+            }
+            "--trace" => trace = true,
+            "--tier" => {
+                tier = args.next().ok_or("missing tier")?;
+                if !matches!(tier.as_str(), "template" | "ssa" | "optimized") {
+                    return Err(format!("unknown tier {tier}"));
+                }
+            }
+            "--entry" => entry = Some(args.next().ok_or("missing entry name")?),
+            "--eval" | "--script" => {
+                let source = args.next().ok_or("missing source")?;
+                let argv = args.collect::<Vec<_>>();
+                if flag == "--eval" && (!argv.is_empty() || entry.is_some()) {
+                    return Err("--eval takes one form and no entry name".into());
+                }
+                let bytes = compile([&flag, &source, entry.as_deref().unwrap_or("MAIN"), &tier])?;
+                return execute(&bytes, &tier, &argv, trace);
+            }
+            _ => return Err(format!("unknown option {flag}\n{HELP}")),
+        }
+    }
+    Err(HELP.into())
+}

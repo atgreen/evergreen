@@ -1,0 +1,97 @@
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use std::process::Command;
+
+const SUM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sum.lisp");
+const CONTROL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/control.lisp");
+
+fn run(args: &[&str], expected: Result<&str, &str>) -> String {
+    // The binary must find its compiler independently of the checkout cwd.
+    let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        .args(args)
+        .current_dir(std::env::temp_dir())
+        .output()
+        .unwrap();
+    let out = String::from_utf8(result.stdout).unwrap();
+    let err = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(
+        result.status.success(),
+        expected.is_ok(),
+        "{args:?}: {out} {err}"
+    );
+    match expected {
+        Ok(s) => assert_eq!(out, s, "{args:?}: {err}"),
+        Err(s) => {
+            assert!(out.is_empty());
+            assert!(err.contains(s), "{args:?}: {err}");
+        }
+    }
+    err
+}
+
+#[test]
+fn tiers_and_recovery() {
+    for tier in ["template", "ssa", "optimized"] {
+        let log = run(
+            &["--tier", tier, "--trace", "--script", SUM, "100"],
+            Ok("4950\n"),
+        );
+        assert!(log.contains(&format!("tier={tier} entry=MAIN definitions=3")));
+        assert!(log.contains("deoptimizations=0"));
+        if tier == "optimized" {
+            assert!(log.contains("guards=2"));
+        }
+    }
+    let log = run(
+        &[
+            "--tier",
+            "optimized",
+            "--trace",
+            "--entry",
+            "increment",
+            "--script",
+            SUM,
+            "1/2",
+        ],
+        Ok("3/2\n"),
+    );
+    assert!(log.contains("deoptimizations=2"));
+    run(
+        &["--entry", "add", "--script", SUM, "-2", "5/3"],
+        Ok("-1/3\n"),
+    );
+}
+
+#[test]
+fn native_control_and_values() {
+    run(
+        &["--script", CONTROL, "4"],
+        Ok(":DONE\n(6 4 2 0)\n4\nT\n(4 . 7)\n"),
+    );
+    run(
+        &["--entry", "left", "--script", CONTROL, "0"],
+        Ok(":RIGHT\n"),
+    );
+    run(&["--eval", "(values)"], Ok(""));
+    run(
+        &["--eval", "(list #+egcl :present #-egcl :absent nil)"],
+        Ok("(:PRESENT NIL)\n"),
+    );
+    run(
+        &["--tier", "ssa", "--eval", "(values 2 3 4 5)"],
+        Ok("2\n3\n4\n5\n"),
+    );
+}
+
+#[test]
+fn fail_without_running_a_partial_unit() {
+    run(&["--tier", "invalid", "--eval", "1"], Err("unknown tier"));
+    run(
+        &["--tier", "optimized", "--eval", "(values 1 2)"],
+        Err("cannot lower"),
+    );
+    run(&["--eval", "(missing 1)"], Err("Undefined function"));
+    run(&["--script", SUM], Err("expects 1 arguments"));
+    run(&["--script", SUM, "4/0"], Err("numeric argument"));
+    run(&["--eval", "1 2"], Err("one form"));
+    run(&["--eval", "(car 42)"], Err("type error"));
+}

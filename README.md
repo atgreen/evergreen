@@ -4,6 +4,20 @@ A native Common Lisp implementation under development. In the planned architectu
 
 **Status** — early bootstrap. On Linux x86-64, an SBCL-hosted template emitter compiles core fixtures to native code. The Rust runtime verifies and installs these bodies, invokes them and supports rebinding. The first SSA pass handles arithmetic and named calls. A [moving cons collector](docs/concurrency.md#native-collector-checkpoint) updates mapped stack roots at safepoints. The full reader, general heap, optimizing tier and self-hosted system remain under development. Rust is the runtime language. SBCL is the primary bootstrap host. Miser is the independent host candidate. The release plan covers Linux x86-64 and AArch64 with glibc or static musl, and Windows x86-64. A dedicated native thread will handle Tier 2 while callers continue in baseline code.
 
+## Run the compiler preview
+
+On Linux x86-64 with Rust, Clang and SBCL, try
+
+```sh
+cargo build --release --offline --locked --bin egcl
+target/release/egcl --eval '(+ 40 2)'
+target/release/egcl --tier optimized --trace --script tests/preview/sum.lisp 100
+```
+
+See the [preview guide](docs/preview.md) for the supported subset,
+forced tiers, example programs and current limits. Use trusted source.
+The cross-compiler still requires SBCL at run time.
+
 ## First decision
 
 Can speculative compilation beat SBCL on ordinary unannotated Lisp? Test that early on x86-64. FASL loading through first use must match or beat SBCL on each [latency workload](docs/validation.md#fasl-load-through-first-use). The [benchmark plan and reference data](docs/validation.md) define a measurable decision before language breadth. The [implementation sequence](docs/compiler.md) separates that experiment from the later release requirements.
