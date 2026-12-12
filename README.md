@@ -1,8 +1,8 @@
-# eg2
+# Evergreen Common Lisp (EGCL)
 
-A proposed native Common Lisp implementation. Tier 1 emits machine code from templates. Tier 2 uses profiles, guarded inlining and speculative SSA. OSR enters optimized loops already running. Deoptimization resumes native baseline code. Both tiers use one Lisp calling convention and share a single native stack with Rust on each fiber.
+A native Common Lisp implementation under development. In the planned architecture, Tier 1 emits machine code from templates. Tier 2 uses profiles, guarded inlining and speculative SSA. OSR enters optimized loops already running. Deoptimization resumes native baseline code. Both tiers use one Lisp calling convention and share a single native stack with Rust on each fiber.
 
-**Status** — architecture, executable reference tests and freestanding ABI probes. No eg2 compiler or GC exists yet. Rust is the runtime language. SBCL is the primary bootstrap host. Miser is the independent host candidate. The release plan covers Linux x86-64 and AArch64 with glibc or static musl, and Windows x86-64. A dedicated native thread handles Tier 2 while callers continue in baseline code.
+**Status** — early bootstrap. On Linux x86-64, an SBCL-hosted template emitter compiles core fixtures to native code. The Rust runtime verifies and installs these bodies, invokes them and supports rebinding. The full reader, GC, optimizer and self-hosted system remain under development. Rust is the runtime language. SBCL is the primary bootstrap host. Miser is the independent host candidate. The release plan covers Linux x86-64 and AArch64 with glibc or static musl, and Windows x86-64. A dedicated native thread will handle Tier 2 while callers continue in baseline code.
 
 ## First decision
 
@@ -23,6 +23,8 @@ Can speculative compilation beat SBCL on ordinary unannotated Lisp? Test that ea
 ## Run the controls
 
 ```sh
+# Rust, SBCL and Clang on Linux x86-64
+cargo test --offline
 tests/bootstrap/run.sh
 # Optional second host, requires ../miser
 tests/bootstrap/miser.sh
