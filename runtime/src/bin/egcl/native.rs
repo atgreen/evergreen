@@ -176,7 +176,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     let mut baseline = Vec::new();
     let mut variants = Vec::new();
     let mut names = Vec::new();
-    let mut allocates = false;
+    let mut allocation = 0;
     for slot in 0..count {
         let name = input.name()?;
         let arity = input.word()?;
@@ -187,7 +187,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
             ));
         }
         names.push(name);
-        allocates |= input.word()? != 0;
+        allocation |= input.word()?;
         baseline.push(verify(input.blob()?).map_err(load_error)?);
         if tier != "template" {
             variants.push(verify(input.blob()?).map_err(load_error)?);
@@ -240,20 +240,24 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
         .map(|s| number(&mut w, s))
         .collect::<Result<Vec<_>, _>>()?;
     // The compiler produced the complete trusted native graph. Arguments
-    // are immediate fixnums or pinned ratios. Collect at every mapped poll
-    // in allocating units. No external cons roots survive the invocation.
+    // are immediate fixnums or pinned ratios. No external roots survive.
     let result = unsafe {
-        w.invoke_values(
-            selected,
-            &argv,
-            if allocates { Some(&mut []) } else { None },
-        )
+        match allocation {
+            0 => w.invoke_values(selected, &argv, None),
+            2 => w.invoke_with_strings(selected, &argv, &mut []),
+            _ => w.invoke_values(selected, &argv, Some(&mut [])),
+        }
     };
     if trace {
         eprintln!(
             "deoptimizations={} format-parses={}",
             w.last_deopts,
             w.format_parses()
+        );
+        eprintln!(
+            "string-moves={} string-bytes={}",
+            w.conses.string_moves(),
+            w.conses.string_bytes()
         );
     }
     let values = result.map_err(|code| {

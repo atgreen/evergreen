@@ -7,7 +7,7 @@ pub mod recovery;
 mod specials;
 use crate::{
     abi::*,
-    data::{LiteralString, Numbers, rational_parts},
+    data::{Numbers, PackedString, rational_parts},
     heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Phase, Verified},
     verify::header,
@@ -71,6 +71,7 @@ struct Execution {
     format: unsafe extern "C" fn(*mut Execution, usize, *const usize, usize) -> usize,
     formats: *mut std::ffi::c_void,
     literals: *const std::ffi::c_void,
+    heap: *mut std::ffi::c_void,
 }
 
 const _: () = {
@@ -130,7 +131,7 @@ struct PollContext<'a> {
     moved: usize,
     packet_moves: usize,
     registry: Vec<crate::walk::CodeRange<'a>>,
-    heap: *mut ConsSpace,
+    force: bool,
     external: &'a mut [usize],
 }
 
@@ -143,7 +144,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         let mut collect = |slots: &mut [usize]| {
             // Managed execution is suspended. The entry adapter owns the
             // unique borrow of the heap for the duration of this call.
-            let heap = unsafe { &mut *context.heap };
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             heap.advance(exec.cons_next);
             let mut roots = Vec::with_capacity(slots.len() + context.external.len());
             roots.extend_from_slice(slots);
@@ -153,13 +154,15 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
             roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
             if let Ok(report) = heap.collect(&mut roots, false) {
-                context.moved = report.copied + report.promoted;
+                context.moved = report.copied + report.promoted + report.string_moves;
                 // A completely live nursery needs immediate promotion to
                 // make room. Even if promotion fails, publish the first move.
                 let (next, end) = heap.allocation_range();
                 if next == end {
                     match heap.collect(&mut roots, false) {
-                        Ok(report) => context.moved += report.copied + report.promoted,
+                        Ok(report) => {
+                            context.moved += report.copied + report.promoted + report.string_moves
+                        }
                         Err(_) => failure = exec.storage_error,
                     }
                 }
@@ -180,6 +183,9 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
+            if !context.force && !heap.strings.due() {
+                exec.poll = None;
+            }
         };
         // The trusted generated frame chain ends at the current host adapter.
         unsafe { crate::walk::visit(fp, pc, exec.host_fp, &context.registry, &mut collect) }?;
@@ -231,7 +237,7 @@ pub struct Window {
     slots: usize,
     bodies: Vec<Body>,
     symbols: Box<[Symbol]>,
-    strings: Vec<LiteralString>,
+    strings: Vec<PackedString>,
     formats: format::Formats,
     globals: Box<[AtomicUsize]>,
     pub conses: ConsSpace,
@@ -260,7 +266,7 @@ impl Window {
             .ok_or(LoadError::Bounds)?;
         let strings = strings
             .iter()
-            .map(|s| LiteralString::new(s).ok_or(LoadError::Bounds))
+            .map(|s| PackedString::new(s).ok_or(LoadError::Bounds))
             .collect::<Result<Vec<_>, _>>()?;
         // No requested address or fixed mapping. The window owns this whole range.
         let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, PRIVATE_ANONYMOUS, -1, 0) };
@@ -297,7 +303,7 @@ impl Window {
         // Pinned literal roots follow the binding slots on RW pages.
         let roots = (0..symbols)
             .map(|i| window.symbol(i).unwrap())
-            .chain(window.strings.iter().map(LiteralString::tagged));
+            .chain(window.strings.iter().map(PackedString::tagged));
         for (index, value) in roots.enumerate() {
             unsafe {
                 window
@@ -321,8 +327,8 @@ impl Window {
         self.strings
             .iter()
             .find(|s| s.tagged() == value)
-            .map(LiteralString::text)
-            .or_else(|| self.formats.result(value))
+            .map(PackedString::text)
+            .or_else(|| self.conses.string_value(value))
     }
 
     /// Build a rooted bootstrap special from the compiler's symbol pool.
@@ -585,7 +591,23 @@ impl Window {
         args: &[usize],
         external: Option<&mut [usize]>,
     ) -> Result<[usize; 4], usize> {
-        unsafe { self.enter(id, args, external, None) }
+        unsafe { self.enter(id, args, external, None, true) }
+    }
+
+    /// Run a string-allocating unit. Service allocation pressure at mapped
+    /// polls, leaving the poll flag clear while below the nursery budget.
+    ///
+    /// # Safety
+    /// The rooting rules of [Self::invoke_with_gc] apply. Units allocating
+    /// conses still require the forced visitor for their slow path.
+    pub unsafe fn invoke_with_strings(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: &mut [usize],
+    ) -> Result<Vec<usize>, usize> {
+        let prefix = unsafe { self.enter(id, args, Some(external), None, false) }?;
+        Ok(self.copy_values(prefix))
     }
 
     unsafe fn enter(
@@ -594,6 +616,7 @@ impl Window {
         args: &[usize],
         external: Option<&mut [usize]>,
         route: Option<&mut recovery::Route>,
+        force: bool,
     ) -> Result<[usize; 4], usize> {
         assert!(args.len() <= 6);
         let callable = self.callable(id).unwrap();
@@ -604,7 +627,7 @@ impl Window {
             moved: 0,
             packet_moves: 0,
             external,
-            heap: std::ptr::from_mut(&mut self.conses),
+            force,
             registry: self
                 .bodies
                 .iter()
@@ -618,7 +641,9 @@ impl Window {
         padded[..args.len()].copy_from_slice(args);
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals);
+        let requested = force || self.conses.strings.due();
         let mut exec = Execution {
+            heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: format::render,
             formats: std::ptr::from_mut(&mut self.formats).cast(),
             literals: std::ptr::from_ref(&self.strings).cast(),
@@ -643,7 +668,11 @@ impl Window {
             type_error: 2,
             storage_error: 3,
             number_error: 4,
-            poll: if context.is_some() { Some(poll) } else { None },
+            poll: if requested && context.is_some() {
+                Some(poll)
+            } else {
+                None
+            },
             host_fp: 0,
             arithmetic,
             deopts: 0,

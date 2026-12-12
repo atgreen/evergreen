@@ -335,3 +335,43 @@ fn format_plans_and_dynamic_controls() {
         Ok("\"\"\n\"NIL\n:OK\"\n"),
     );
 }
+
+#[test]
+fn generated_strings_survive_native_polls() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/format.lisp");
+    for tier in ["template", "ssa", "optimized"] {
+        let trace = run(
+            &["--tier", tier, "--trace", "--script", FILE, "20000"],
+            Ok("\"λ~ n=19999 \\\"ok\\\" DONE\"\n"),
+        );
+        let counter = |name: &str| {
+            trace
+                .split_once(name)
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        assert!(counter("string-moves=") > 0, "{trace}");
+        assert!(counter("string-bytes=") < 128 * 1024, "{trace}");
+        assert_eq!(counter("format-parses="), 0);
+    }
+    let trace = run(
+        &[
+            "--trace",
+            "--eval",
+            r#"(let ((s (format nil "λ~A" 42)))
+              (let ((p (cons s nil)))
+                (multiple-value-prog1 (values s (car p) s s)
+                  (format nil "~A" (car p))
+                  (format nil "~A" s))))"#,
+        ],
+        Ok("\"λ42\"\n".repeat(4).as_str()),
+    );
+    // Both polls move the shared result. The first cleanup result is
+    // also live in a tagged home when the second poll runs.
+    assert!(trace.contains("string-moves=3 "), "{trace}");
+}

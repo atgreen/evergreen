@@ -100,11 +100,15 @@ pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
     Some((ratio.numerator as i128, ratio.denominator as i128))
 }
 
-/// Pinned literal strings contain a tagged length and packed Unicode
+/// Literal and generated strings contain a tagged length and packed Unicode
 /// scalar values. No scanned references occur in the payload.
-pub(crate) struct LiteralString(Box<[Words]>);
+#[derive(Clone)]
+pub(crate) struct PackedString(Box<[Words]>);
 
-impl LiteralString {
+impl PackedString {
+    pub fn bytes(&self) -> usize {
+        size_of_val(&*self.0)
+    }
     pub fn new(s: &str) -> Option<Self> {
         let len = s.chars().count();
         let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
@@ -139,7 +143,7 @@ mod tests {
         for unit in ["a", "é", "λ", "😀"] {
             for (n, bytes) in [(0, 16), (5, 48), (64, 272)] {
                 let text = unit.repeat(n);
-                let s = LiteralString::new(&text).unwrap();
+                let s = PackedString::new(&text).unwrap();
                 assert_eq!(size_of_val(&*s.0), bytes);
                 assert_eq!(s.0[0].0[1], n << 1);
                 assert_eq!(s.text(), text);

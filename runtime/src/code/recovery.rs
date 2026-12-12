@@ -93,7 +93,7 @@ impl Window {
             });
             from = step.to;
         }
-        let result = unsafe { self.enter(id, args, Some(external), Some(&mut route)) }
+        let result = unsafe { self.enter(id, args, Some(external), Some(&mut route), true) }
             .map(|prefix| self.copy_values(prefix));
         Ok(Run {
             result,

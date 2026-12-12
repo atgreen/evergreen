@@ -37,7 +37,9 @@ and a packed tail of 32-bit Unicode scalar values, two per logical
 word. Empty strings occupy two words. There are no managed pointers in
 the tail. Internal EGC1 relocation 9 loads the corresponding root from
 the RW table after the symbol roots. The literal pool lives as long as
-the code window.
+the code window. Generated strings use the same layout in the moving
+heap. See [measured sizes](../bench/layout/strings/README.md) for SBCL
+and HotSpot comparisons.
 
 Reserve layout zero. A sparse two-level directory resolves IDs. Retire a layout only after a full collection and code grace period prove no object, active frame, cached plan, code dependency or pending job retains it. Pair external references with a generation to prevent reuse races. Signal controlled exhaustion rather than wrap. Images serialize layout definitions and relocations, including embedded guards. Test more than 65,536 simultaneously live layouts plus repeated class changes while old instances remain live.
 

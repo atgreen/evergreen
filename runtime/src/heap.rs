@@ -1,8 +1,9 @@
-//! Single-mutator generational cons spans. Keep all managed references
+//! Single-mutator generational cons spans and string leaves. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
+mod strings;
 use crate::abi::{ALIGNMENT, LIST_TAG};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::atomic::{AtomicU8, Ordering},
 };
 
@@ -26,12 +27,14 @@ pub struct Collection {
     pub copied: usize,
     pub promoted: usize,
     pub scanned_cards: usize,
+    pub string_moves: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromotionFailure;
 
 pub struct ConsSpace {
+    pub(crate) strings: strings::Strings,
     nil: Box<Pair>,
     young: Box<[Pair]>,
     spare: Box<[Pair]>,
@@ -56,6 +59,7 @@ impl ConsSpace {
         let address = word(&nil);
         *nil = Pair(address, address);
         Self {
+            strings: strings::Strings::default(),
             nil,
             young: vec![Pair::default(); capacity].into_boxed_slice(),
             spare: vec![Pair::default(); capacity].into_boxed_slice(),
@@ -104,8 +108,27 @@ impl ConsSpace {
         Some((a, d))
     }
 
+    pub fn string(&mut self, text: &str) -> Option<usize> {
+        self.strings.allocate(text)
+    }
+    pub fn string_value(&self, value: usize) -> Option<String> {
+        self.strings.text(value)
+    }
+    pub fn string_bytes(&self) -> usize {
+        self.strings.bytes()
+    }
+    pub fn string_moves(&self) -> usize {
+        self.strings.moves
+    }
+
+    fn young_reference(&self, word: usize) -> bool {
+        self.nursery(word).is_some() || self.strings.is_young(word)
+    }
+
     pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
-        self.fields(v)?;
+        if !self.strings.is_young(v) && !self.strings.is_old(v) {
+            self.fields(v)?;
+        }
         Some(*self.hashes.entry(v).or_insert_with(|| {
             self.serial = self.serial.wrapping_add(1).max(1);
             self.serial.wrapping_mul(0x9e3779b9)
@@ -115,7 +138,7 @@ impl ConsSpace {
     /// Both words of an aligned pair lie on the same logical 512-byte card.
     pub fn store(&mut self, v: usize, cdr: bool, new: usize) -> bool {
         let old = self.tenured(v);
-        let young = self.nursery(new).is_some();
+        let young = self.young_reference(new);
         let pair = if let Some(i) = old {
             &mut self.old[i]
         } else if let Some(i) = self.nursery(v) {
@@ -139,6 +162,7 @@ impl ConsSpace {
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn sweep(&mut self, roots: &[usize]) -> usize {
+        let mut strings = HashSet::new();
         let mut marked = vec![false; self.old.len()];
         let mut seen = vec![false; self.next];
         let mut work = roots.to_vec();
@@ -154,17 +178,21 @@ impl ConsSpace {
                 }
                 self.old[i]
             } else {
+                if self.strings.is_old(v) {
+                    strings.insert(v);
+                }
                 continue;
             };
             work.extend([a, d]);
         }
+        self.strings.sweep(&strings, &mut self.hashes);
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
         }
         for (i, live) in marked.into_iter().enumerate() {
             if live {
                 let Pair(a, d) = self.old[i];
-                if self.nursery(a).is_some() || self.nursery(d).is_some() {
+                if self.young_reference(a) || self.young_reference(d) {
                     self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
                 }
             } else if self.occupied[i] {
@@ -182,19 +210,22 @@ impl ConsSpace {
         major: bool,
     ) -> Result<Collection, PromotionFailure> {
         // No forwarding or root mutation until every possible promotion fits.
-        if major || self.free.len() < self.survivors {
+        if major || self.strings.major_due() || self.free.len() < self.survivors {
             let needed = self.sweep(roots);
             if needed > self.free.len() {
                 return Err(PromotionFailure);
             }
         }
+        let previous_moves = self.strings.moves;
         let mut evacuation = Evacuation {
+            strings: strings::Copies::default(),
             forward: vec![0; self.next],
             work: Vec::with_capacity(self.next),
             stats: Collection {
                 copied: 0,
                 promoted: 0,
                 scanned_cards: 0,
+                string_moves: 0,
             },
         };
         for slot in roots {
@@ -225,11 +256,15 @@ impl ConsSpace {
                 }
             }
         }
+        evacuation
+            .strings
+            .finish(&mut self.strings, &mut self.hashes);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
         self.spare[..self.next].fill(Pair(usize::MAX, usize::MAX));
         self.survivors = evacuation.stats.copied;
         self.next = self.survivors;
+        evacuation.stats.string_moves = self.strings.moves - previous_moves;
         Ok(evacuation.stats)
     }
 
@@ -253,6 +288,7 @@ enum Destination {
     Old(usize),
 }
 struct Evacuation {
+    strings: strings::Copies,
     forward: Vec<usize>,
     work: Vec<Destination>,
     stats: Collection,
@@ -260,7 +296,9 @@ struct Evacuation {
 
 impl Evacuation {
     fn copy(&mut self, h: &mut ConsSpace, v: usize) -> usize {
-        let Some(i) = h.nursery(v) else { return v };
+        let Some(i) = h.nursery(v) else {
+            return self.strings.copy(&mut h.strings, v, &mut h.hashes);
+        };
         if self.forward[i] != 0 {
             return self.forward[i];
         }
@@ -292,7 +330,11 @@ impl Evacuation {
         let pair = self.scan(h, h.old[i]);
         h.old[i] = pair;
         let survivors = &h.spare[..self.stats.copied];
-        if index(survivors, pair.0).is_some() || index(survivors, pair.1).is_some() {
+        if index(survivors, pair.0).is_some()
+            || index(survivors, pair.1).is_some()
+            || self.strings.contains(pair.0)
+            || self.strings.contains(pair.1)
+        {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }
     }
