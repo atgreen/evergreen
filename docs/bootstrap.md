@@ -133,7 +133,12 @@ exercise shadowing, NOTINLINE and declines. A decline leaves the original
 form intact. The preview still diagnoses an unknown callee when a call
 needs generic TYPEP, including dynamic types and class names.
 
-The shared core evaluates the object once and carries inclusive bounds.
+Direct predicates and constant TYPEP share a tag test in the core.
+The compiler checks target symbol identity so a type named :SYMBOL
+cannot select the CL:SYMBOL test. Both emitters use the same [tag and
+layout checks](representation.md#low-tags-and-widetags).
+
+The shared core evaluates the object once. Integer tests carry inclusive bounds.
 Both x86-64 emitters reject non-fixnum tags before comparing the unsigned
 distance from the lower bound with the width of the interval. This works
 even when the interval straddles zero and the width exceeds a signed word
