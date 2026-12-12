@@ -19,6 +19,7 @@
  (ctrl-begin 5) (ctrl-end 6) (ctrl-unwind 7)
  (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)
  (ctrl-bind 11) (ctrl-unbind 12) (ctrl-read 13) (ctrl-write 14)
+ (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7)
  (count-limit #x40000000) (status-normal 0) (status-transfer 1)

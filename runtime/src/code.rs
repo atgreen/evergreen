@@ -290,7 +290,7 @@ impl Window {
                 .collect(),
             symbols: (0..symbols)
                 .map(|index| Symbol {
-                    header: header(2, 2).unwrap(),
+                    header: header(SYMBOL_LAYOUT, 2).unwrap(),
                     index,
                 })
                 .collect(),
@@ -500,7 +500,7 @@ impl Window {
             return Err(e);
         }
         let callable = Box::new(Callable {
-            header: header(1, 4).unwrap(),
+            header: header(CALLABLE_LAYOUT, 4).unwrap(),
             entry: AtomicUsize::new(entry.addr()),
             environment: 0,
             metadata: 0,
