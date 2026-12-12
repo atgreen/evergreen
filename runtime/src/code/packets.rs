@@ -6,6 +6,7 @@ use crate::abi::COUNT_LIMIT;
 struct Packet {
     prefix: [usize; 4], // count, primary, secondary, tertiary
     tail: Vec<usize>,
+    cycle_anchor: Option<usize>,
 }
 
 impl Packet {
@@ -23,6 +24,7 @@ impl Packet {
             .iter_mut()
             .chain(self.tail.iter_mut())
             .take(count)
+            .chain(&mut self.cycle_anchor)
     }
 }
 
@@ -62,12 +64,82 @@ impl Packets {
                 self.slots.push(Packet::default());
             }
             self.slots[self.depth].prefix[0] = 0;
+            self.slots[self.depth].cycle_anchor = None;
             self.depth += 1;
         } else if tail > self.scratch.len() {
             self.scratch.try_reserve(tail - self.scratch.len())?;
             self.scratch.resize(tail, 0);
         }
         Ok(())
+    }
+}
+
+enum ListError {
+    Type,
+    Storage,
+}
+
+impl Packet {
+    fn extend_list(
+        &mut self,
+        heap: &super::ConsSpace,
+        mut cursor: usize,
+    ) -> Result<usize, ListError> {
+        for _ in 0..32 {
+            if cursor == heap.nil() {
+                break;
+            }
+            let (item, next) = heap.fields(cursor).ok_or(ListError::Type)?;
+            let n = self.prefix[0];
+            if n >= COUNT_LIMIT as usize - 1 {
+                return Err(ListError::Storage);
+            }
+            // Brent's cycle check uses a single moving root. Compare
+            // before replacing the anchor at positions 0, 1, 3, 7, ...
+            if self.cycle_anchor == Some(cursor) {
+                return Err(ListError::Type);
+            }
+            if (n + 1).is_power_of_two() {
+                self.cycle_anchor = Some(cursor);
+            }
+            if n < 3 {
+                self.prefix[n + 1] = item;
+            } else if n - 3 < self.tail.len() {
+                self.tail[n - 3] = item;
+            } else {
+                self.tail.try_reserve(1).map_err(|_| ListError::Storage)?;
+                self.tail.push(item);
+            }
+            self.prefix[0] = n + 1;
+            cursor = next;
+        }
+        if cursor == heap.nil() {
+            self.cycle_anchor = None;
+        } else if cursor == 0 {
+            // Fixnum zero as a dotted tail would alias the failure sentinel.
+            return Err(ListError::Type);
+        }
+        Ok(cursor)
+    }
+}
+
+// The native adapter exclusively owns the heap and packet stack. Publish
+// the generated allocation cursor before validating newly allocated cells.
+// No Lisp collection occurs until the caller has stored the next cursor.
+pub(super) unsafe extern "C" fn extend_values(exec: *mut Execution, cursor: usize) -> usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+    heap.advance(exec.cons_next);
+    match packets.slots[packets.depth - 1].extend_list(heap, cursor) {
+        Ok(next) => next,
+        Err(error) => {
+            exec.pending = match error {
+                ListError::Type => exec.type_error,
+                ListError::Storage => exec.storage_error,
+            };
+            0
+        }
     }
 }
 
@@ -244,6 +316,20 @@ pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_list_count_overflow_before_extending() {
+        let mut heap = super::super::ConsSpace::new(1);
+        let cell = heap.cons(2, heap.nil()).unwrap();
+        let mut packet = Packet::default();
+        packet.prefix[0] = COUNT_LIMIT as usize - 1;
+        assert!(matches!(
+            packet.extend_list(&heap, cell),
+            Err(ListError::Storage)
+        ));
+        assert!(packet.tail.is_empty());
+        assert_eq!(packet.prefix[0], COUNT_LIMIT as usize - 1);
+    }
 
     #[test]
     fn preserve_outer_packet_and_reject_overflow_before_copying() {

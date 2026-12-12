@@ -253,3 +253,23 @@
   (egcl.abi::save-test "DRAIN" 162 1 1 4 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "DRAIN-T2"
              (specialize core 162 1 nil)))
+
+;; Keep the result packet suspended through every traversal backedge.
+(let* ((ops '((1 :save-values)
+              (2 :label head)
+              (3 :extend-values 0 0)
+              (4 :branch-nil 0 done)
+              (5 :poll)
+              (6 :jump head)
+              (7 :label done)
+              (8 :return-saved)))
+       (core (test-core 1 1 ops))
+       (g (build-ssa core 163 1)))
+  (assert (equal ops (allocated-core g)))
+  (assert (= 1 (frame-state-depth (ssa-node-before (fifth (graph-nodes g))))))
+  (dolist (target '(:x64 :arm64))
+    (verify-register-plan g (allocate-registers g target)))
+  (setf (core-function-recovery core) nil)
+  (egcl.abi::save-test "VALUES-LIST" 163 1 1 1 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "VALUES-LIST-T2"
+             (specialize core 163 1 nil)))

@@ -745,3 +745,30 @@ fn collect_result_lists() {
         }
     }
 }
+
+#[test]
+fn return_values_from_lists() {
+    for tier in ["T1", "ssa", "T2"] {
+        for (form, expected) in [
+            ("(values-list nil)", Ok("")),
+            ("(values-list (list nil))", Ok("NIL\n")),
+            (
+                "(values-list (multiple-value-list (values 1 nil 3 :four 5)))",
+                Ok("1\nNIL\n3\n:FOUR\n5\n"),
+            ),
+            (
+                "(let ((n 0)) (values (values-list (list (setf n (+ n 1)) 2)) n (values-list nil)))",
+                Ok("1\n1\nNIL\n"),
+            ),
+            (
+                "(multiple-value-call #'values (values :first)
+                 (funcall #'values-list (list 2 nil 4 5)) (values :last))",
+                Ok(":FIRST\n2\nNIL\n4\n5\n:LAST\n"),
+            ),
+            ("(values-list (cons 1 0))", Err("type error")),
+            ("(values-list :bad)", Err("type error")),
+        ] {
+            run(&["--tier", tier, "--eval", form], expected);
+        }
+    }
+}
