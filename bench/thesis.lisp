@@ -8,15 +8,7 @@
   (assert (>= internal-time-units-per-second 1000000))
   (floor (* (get-internal-real-time) 1000000000) internal-time-units-per-second))
 
-;; Mutable inputs are constructed outside the measurement. Both loops must
-;; read a different element at each step, including after guarded inlining.
-(defun bench-inc (x delta) (+ x delta))
-(defun bench-named (n xs)
-  (let ((x 0))
-    (dotimes (i n x) (setf x (bench-inc x (aref xs (logand i 8191)))))))
-(defun bench-arithmetic (n xs seed)
-  (let ((x seed))
-    (dotimes (i n x) (setf x (+ x (aref xs (logand i 8191)))))))
+(load (merge-pathnames "kernels.lisp" *load-truename*))
 (defun bench-typed (n xs)
   (declare (type (integer 0 8388608) n) (type (simple-array fixnum (8192)) xs))
   (let ((x 0))

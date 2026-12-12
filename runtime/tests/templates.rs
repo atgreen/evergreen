@@ -46,6 +46,7 @@ fn native_pipeline() {
     check_allocation_poll(&files["STACK-ONLY"]);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
+    check_kernels(&files);
     check_single(&files["F32-TEMPLATE"], &files["F32-SSA"]);
     check_source(
         &files["BIAS-FORM"],
@@ -335,4 +336,49 @@ fn check_allocation_poll(bytes: &[u8]) {
     let count = u32::from_le_bytes(bytes[48..52].try_into().unwrap()) as usize;
     corrupt[60 + count * 12 + 3] ^= 0x80;
     assert!(verify(&corrupt).is_err());
+}
+
+fn check_kernels(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::{SimpleVector, rational_parts};
+    for tier in ["BASE", "SSA"] {
+        let mut w = Window::reserve(1).unwrap();
+        let install = |w: &mut Window, name: &str| {
+            w.install(verify(&files[&format!("{name}-{tier}")]).unwrap())
+                .unwrap()
+        };
+        let inc = install(&mut w, "BENCH-INC");
+        w.bind(0, inc).unwrap();
+        let replacement = install(&mut w, "REPLACEMENT");
+        let named = install(&mut w, "BENCH-NAMED");
+        let arith = install(&mut w, "BENCH-ARITHMETIC");
+        let counted = install(&mut w, "COUNTED");
+        let ordered = install(&mut w, "ORDERED");
+        let mut v = SimpleVector::new(8192);
+        for i in 0..8192 {
+            v.set(i, (i % 4) * 2);
+        }
+        // Trusted source with bounded calls, tagged arguments, and an array
+        // whose backing allocation lives throughout all native invocations.
+        unsafe {
+            assert_eq!(w.invoke(ordered, &[20]).unwrap()[1], 26);
+            assert_eq!(w.invoke(counted, &[200]).unwrap()[1], 9900);
+            assert_eq!(w.invoke(named, &[0, v.tagged()]).unwrap()[1], 0);
+            assert_eq!(w.invoke(named, &[32768, v.tagged()]).unwrap()[1], 49152);
+            assert_eq!(w.invoke(arith, &[32768, v.tagged(), 8]).unwrap()[1], 49160);
+            assert_eq!(w.invoke(named, &[2, 0]), Err(2));
+            let empty = SimpleVector::new(0);
+            assert_eq!(w.invoke(named, &[2, empty.tagged()]), Err(2));
+            v.set(777, w.numbers.rational(3, 2).unwrap());
+            for id in [named, arith] {
+                let args = [16384, v.tagged(), 0];
+                let val = w
+                    .invoke(id, &args[..if id == named { 2 } else { 3 }])
+                    .unwrap()[1];
+                assert_eq!(rational_parts(val), Some((24577, 2)));
+            }
+            w.bind(0, replacement).unwrap();
+            let val = w.invoke(named, &[16384, v.tagged()]).unwrap()[1];
+            assert_eq!(rational_parts(val), Some((-24577, 2)));
+        }
+    }
 }
