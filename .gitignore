@@ -4,3 +4,12 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local build products and host compiler caches
+/target/
+/build/
+*.fasl
+*.tape
+*.mir
+__pycache__/
+*.pyc

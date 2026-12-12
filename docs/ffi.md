@@ -1,0 +1,32 @@
+# Evergreen-compatible foreign interface
+
+Provide the EGCL-FFI package before loading CFFI. Preserve source-level lambda lists and conditions from Evergreen c0926876, lib/boot.lisp lines 5184–5231 and 5417–5446. Reuse the [pinned CFFI backend](https://github.com/atgreen/cffi/tree/ee7e4ea5238efce6ce4be7d6f0f29699884ad791) including src/cffi-egcl.lisp and src/cffi-egcl-fsbv.lisp. Both files exist in the local sibling cffi checkout at the recorded revision. Keep :eg2 as the implementation feature. Extend the fork's unsupported-implementation guard and both ASDF module selectors to recognize :eg2, and exclude cffi-libffi on eg2 in cffi-tests.asd. Avoid globally advertising :egcl, which would select unrelated ports.
+
+## Required public surface
+
+| Group | Contract |
+|---|---|
+| Types | FFI-ERROR as SIMPLE-ERROR, FOREIGN-POINTER, FOREIGN-LIBRARY, FOREIGN-CALLBACK and their predicates POINTERP, FOREIGN-LIBRARY-P and FOREIGN-CALLBACK-P |
+| Pointers | MAKE-POINTER address, POINTER-ADDRESS pointer, POINTER-EQ a b, NULL-POINTER, NULL-POINTER-P pointer, INC-POINTER pointer bytes |
+| Memory | FOREIGN-ALLOC bytes, FOREIGN-FREE pointer, MEM-REF pointer type &optional offset, its SETF form and MEM-SET value pointer type &optional offset. Byte offset defaults to zero. |
+| Arrays | MAKE-SHAREABLE-BYTE-VECTOR size and WITH-POINTER-TO-VECTOR-DATA ((pointer vector &optional type) &body body). Default :unsigned-char. Back shareable byte vectors with stable nonmoving aligned storage. For a contiguous native-layout span, retain a scoped rooted lease and pass its address directly. For movable, displaced or incompatible storage copy in and out. Release on every exit and preserve all body values. Test GC inside the dynamic extent, including callback reentry. Never retain a borrowed pointer past the extent. |
+| Layout | FOREIGN-TYPE-SIZE type and FOREIGN-TYPE-ALIGNMENT type using the target ABI |
+| Library | LOAD-FOREIGN-LIBRARY path, CLOSE-FOREIGN-LIBRARY handle and FOREIGN-SYMBOL-POINTER name &optional library. Keep EMBED-FOREIGN-LIBRARY, EMBEDDED-FOREIGN-LIBRARIES and EMBEDDED-FOREIGN-LIBRARY-P as deployment extensions. |
+| Calls | FOREIGN-CALL pointer return-type argument-types arguments &optional fixed-count and FOREIGN-CALL-BUFFERED pointer return-type argument-types argument-buffers result-buffer &optional fixed-count |
+| Callbacks | MAKE-CALLBACK function return-type argument-types, CALLBACK-POINTER, FREE-CALLBACK and CALLBACK-ERROR |
+
+Validate the actual backend references with `python3 tests/ffi/check.py`. This is a source inventory. Only native tests can prove ABI behavior.
+
+## Runtime requirements
+
+Keep the Lisp ABI and foreign ABI separate. Reuse Evergreen's layout algorithms where they pass independent C fixtures. Rewrite glue tied to object tags, stack maps, lifetimes and transitions. Cache immutable native call plans by platform, convention, full signature and supplied fixed-count including zero. The fork accepts :default and :cdecl. Model argument promotions and host-specific register and return rules. Support signed and unsigned integer widths including C long, float, double, pointer and void. CFFI maps a void return to zero Lisp values. Reject impossible types and malformed lists before calling.
+
+Buffered calls classify :struct and :union recursively. Array members expand into repeated fields. Verify size, alignment and each natural field offset against CFFI and compiled C. Reject incompatible packing. Never insert fake fields to force layout. Keep the existing native aggregate path independent of a runtime C compiler or libffi.
+
+Track owned allocation identity through derived pointers and stored pointer values. Reject freed aliases, double frees, invalid owned ranges and stale library handles. Raw external pointers require caller-provided lifetime. Use foreign buffers for movable Lisp data. Root arguments and callback closures across GC. Pin the fiber across foreign frames, publish a safe cursor before blocking, and attach foreign threads before Lisp callbacks. Route callback failure through a documented C return and CALLBACK-ERROR. No Lisp transfer crosses arbitrary C frames. Preserve CFFI's stable address for same-signature callback redefinition. Keep older signature trampolines alive while C may hold them.
+
+Use the system loader for glibc builds and DLLs on Windows. Support explicit handles and default lookup. The pinned named-call backend uses the default namespace. Synchronize caches, retain libraries across active calls and invalidate on close or image restore. Fully static musl builds resolve explicitly registered link-time symbols and named libraries. Report unavailable dynamic loading via FFI-ERROR. Evergreen's limited custom ELF loader is a separate compatibility decision. Record symbolic imports and reopen actions in images, never raw foreign addresses.
+
+## Acceptance
+
+Run Evergreen's ffi_scalars.c, ffi_callbacks.c and ffi_aggregates.c cases against each port. Include C long differences, varargs, nested callbacks with forced relocation, close races and saved images. Load the pinned CFFI fork and run cffi-tests, tracking counts and failures per target. For static builds link fixture symbols into the test executable and distinguish dynamic-loader-only cases. EGCL.md reports 342/344 in the older runtime. Recheck FUNCALL.NIL-SKIP and STRING.ENCODINGS.ALL.BASIC independently. Do not inherit a waiver. Cover compiler macros on SETF places, symbol macros through EVAL, nested DEFTYPE, method argument precedence and LOOP finally semantics.
