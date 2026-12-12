@@ -88,3 +88,32 @@ On a heat threshold, try to enqueue a small immutable job reference without wait
 Register queued and active handles as roots. The compiler polls at bounded intervals in long passes, publishes its cursor before sleeping and observes the same [GC epoch](concurrency.md) as application workers. Hold no queue lock during compilation, allocation, registration or a safepoint wait. Recheck revision and dependencies at installation. Discard stale results before exposure. Follow the [target publication protocol](targets.md) for code and data. Future calls see the new entry. A running loop takes OSR at a subsequent mapped poll. Compiler failures record diagnostics and leave baseline executable.
 
 For shutdown and image save, close submission, cancel queued jobs, stop active work at a safe boundary, release handles and join without holding runtime locks. Do not serialize queues, thread identities or pending publications. Recreate on restart. Measure wait time, compile CPU, failed admission, stale work, memory, first optimized execution and application latency under contention. Test a paused compiler while the mutator continues, full queues, redefinition, GC, cancellation, save and debugger attachment. Require these before automatic tiering.
+
+## Running the first generated code
+
+Run `cargo test --offline --test templates` on Linux x86-64 with SBCL
+and Clang. [The fixtures](../runtime/tests/fixtures.lisp) pass numbered
+core operations directly to [the emitter](../compiler/template.lisp).
+Inputs occupy the first homes. Every remaining home starts as tagged zero.
+There are up to six register inputs, 64 tagged homes and three return
+registers. ADD takes a slow label for tag or overflow failure. The test
+uses a sentinel result there to distinguish the path. Generic arithmetic
+still requires Lisp numeric dispatch.
+
+The internal EGC1 envelope contains little-endian u32 magic, target,
+ABI/tag/call/map/primitive versions, definition, revision, frame bytes,
+home count, text bytes and three directory counts. Fixup triples identify
+a disp32 field, kind (0 local or 1 linkage) and target offset or slot ID.
+Return PCs identify suspended calls. Resume triples contain core ID,
+phase (0 before or 1 after call) and text offset. Raw text follows.
+The fixed home layout applies at every listed PC. A single-value call
+stores its primary result before the after-call PC. No transition stub
+is involved yet.
+
+The bootstrap window reserves 1.75 GiB and assigns one or more whole pages
+per body. Install dependencies before referenced callers. Bindings are
+atomic and old callable objects remain pinned until window teardown.
+The installer accepts trusted code only. The noncollecting adapter requires
+a bounded call graph and uses a pending token for arity failure. This
+transport is internal to the bootstrap tests. Persistent modules follow
+[the FASL contract](fasl.md).

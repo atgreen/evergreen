@@ -1,5 +1,5 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
-((abi-version 1) (tag-version 1) (call-version 1) (map-version 1)
+((object-magic #x31434745) (abi-version 1) (tag-version 1) (call-version 1) (map-version 1)
  (primitive-version 1) (primitive-invalid 0)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
@@ -7,7 +7,7 @@
  (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
  (layout-mask #xffffffff) (size-shift 32)
  (car-offset 0) (cdr-offset 8) (entry-offset 8)
- (exec-scratch 0) (exec-capacity 8) (exec-pending 16)
+ (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)
  (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)
  (map-tagged 1) (map-scalar 2) (map-interior 3)

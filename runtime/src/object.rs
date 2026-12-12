@@ -1,0 +1,201 @@
+//! Internal bootstrap object transport, distinct from the persistent FASL.
+use crate::{
+    abi::*,
+    verify::{self, Frame, Location, Map, Site, Target},
+};
+use std::collections::HashSet;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError {
+    Format,
+    Bounds,
+    Abi(verify::Error),
+    Fixup,
+    Resume,
+    Memory,
+    Undefined(u32),
+}
+
+pub(crate) enum Destination {
+    Local(u32),
+    Slot(u32),
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub enum Phase {
+    Before,
+    AfterCall,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Resume {
+    pub operation: u32,
+    pub phase: Phase,
+    pub pc: u32,
+}
+
+pub struct Metadata {
+    pub definition: u32,
+    pub revision: u32,
+    pub frame: Frame,
+    pub returns: Vec<u32>,
+    pub resumes: Vec<Resume>,
+}
+
+pub struct Verified<'a> {
+    pub(crate) metadata: Metadata,
+    pub(crate) text: &'a [u8],
+    pub(crate) patches: Vec<(u32, Destination)>,
+}
+
+struct Reader<'a>(&'a [u8]);
+impl Reader<'_> {
+    fn word(&mut self) -> Result<u32, LoadError> {
+        let (word, rest) = self.0.split_first_chunk().ok_or(LoadError::Bounds)?;
+        self.0 = rest;
+        Ok(u32::from_le_bytes(*word))
+    }
+}
+
+/// Only accepts the fixed-home x86-64 template subset. Treat all homes as
+/// tagged at every call. Instruction selection itself is trusted.
+pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
+    let mut r = Reader(bytes);
+    if r.word()? != OBJECT_MAGIC {
+        return Err(LoadError::Format);
+    }
+    let target = r.word()?;
+    let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
+    Target::LinuxX64
+        .check_versions(target, versions)
+        .map_err(LoadError::Abi)?;
+    let definition = r.word()?;
+    let revision = r.word()?;
+    let size = r.word()?;
+    let homes = r.word()?;
+    let len = r.word()?;
+    let fixes = r.word()?;
+    let calls = r.word()?;
+    let states = r.word()?;
+    if definition == 0
+        || revision == 0
+        || homes > 64
+        || states == 0
+        || size != (homes * WORD).next_multiple_of(ALIGNMENT)
+    {
+        return Err(LoadError::Format);
+    }
+    let required =
+        12 * u64::from(fixes) + 4 * u64::from(calls) + 12 * u64::from(states) + u64::from(len);
+    if required != r.0.len() as u64 {
+        return Err(LoadError::Bounds);
+    }
+    let text = &bytes[bytes.len() - len as usize..];
+    let mut patches = Vec::new();
+    let mut sites = Vec::new();
+    let mut end = 0;
+    for _ in 0..fixes {
+        let pos = r.word()?;
+        let kind = r.word()?;
+        let value = r.word()?;
+        if pos < end || pos.checked_add(4).is_none_or(|p| p > len) {
+            return Err(LoadError::Fixup);
+        }
+        end = pos + 4;
+        let before = &text[..pos as usize];
+        if text[pos as usize..end as usize] != [0; 4] {
+            return Err(LoadError::Fixup);
+        }
+        let destination = match kind {
+            0 if value < len
+                && (before.ends_with(&[0xe9])
+                    || matches!(before, [.., 0x0f, 0x80 | 0x82 | 0x85])) =>
+            {
+                Destination::Local(value)
+            }
+            1 if before.ends_with(&[0x48, 0x8b, 0x05])
+                && text[end as usize..].starts_with(&[
+                    0xff,
+                    0x50,
+                    (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                    0x0f,
+                    0x82,
+                ]) =>
+            {
+                sites.push((end + 3, Site::Return));
+                Destination::Slot(value)
+            }
+            _ => return Err(LoadError::Fixup),
+        };
+        patches.push((pos, destination));
+    }
+    let frame = Frame {
+        tagged_end: homes * WORD,
+        scalar_end: homes * WORD,
+        control_end: homes * WORD,
+        size,
+        outgoing_bytes: 0,
+        incoming_words: 0,
+    };
+    let live: Vec<_> = (1..=homes)
+        .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
+        .collect();
+    let returns = (0..calls)
+        .map(|_| r.word())
+        .collect::<Result<Vec<_>, _>>()?;
+    let maps: Vec<_> = returns
+        .iter()
+        .map(|&pc| Map {
+            pc,
+            site: Site::Return,
+            live: &live,
+        })
+        .collect();
+    verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
+    let mut resumes = Vec::new();
+    let mut keys = HashSet::new();
+    let mut pending = returns.iter();
+    let mut prev = None;
+    for _ in 0..states {
+        let operation = r.word()?;
+        let phase = match r.word()? {
+            0 => Phase::Before,
+            1 => Phase::AfterCall,
+            _ => return Err(LoadError::Resume),
+        };
+        let pc = r.word()?;
+        if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert((operation, phase)) {
+            return Err(LoadError::Resume);
+        }
+        if phase == Phase::AfterCall {
+            let call = *pending.next().ok_or(LoadError::Resume)?;
+            // JC rel32 followed by MOV [rbp+disp32],rax.
+            if prev.is_none_or(|(op, p)| op != operation || p >= call)
+                || call.checked_add(13) != Some(pc)
+                || !text[call as usize + 6..].starts_with(&[0x48, 0x89, 0x85])
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        resumes.push(Resume {
+            operation,
+            phase,
+            pc,
+        });
+        prev = Some((operation, pc));
+    }
+    if pending.next().is_some() {
+        return Err(LoadError::Resume);
+    }
+    Ok(Verified {
+        metadata: Metadata {
+            definition,
+            revision,
+            frame,
+            returns,
+            resumes,
+        },
+        text,
+        patches,
+    })
+}

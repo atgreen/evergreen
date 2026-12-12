@@ -1,0 +1,219 @@
+//! Single-mutator Linux x86-64 bootstrap code window.
+use crate::{
+    abi::*,
+    object::{Destination, LoadError, Metadata, Verified},
+    verify::header,
+};
+use std::{
+    ptr::NonNull,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/entry.S")),
+    options(att_syntax)
+);
+
+const WINDOW: usize = 7 << 28;
+const PAGE: usize = 4096;
+const NONE: i32 = 0;
+const RW: i32 = 3;
+const RX: i32 = 5;
+const PRIVATE_ANONYMOUS: i32 = 0x22;
+
+unsafe extern "C" {
+    fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+    fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
+    fn munmap(addr: *mut u8, len: usize) -> i32;
+    fn egcl_enter(
+        exec: *mut Execution,
+        callable: usize,
+        count: usize,
+        args: *const usize,
+        prefix: *mut usize,
+    ) -> usize;
+}
+
+#[repr(C)]
+struct Execution {
+    scratch: *mut usize,
+    capacity: usize,
+    pending: usize,
+    arity_error: usize,
+}
+
+#[repr(C, align(16))]
+struct Callable {
+    header: u64,
+    entry: AtomicUsize,
+    environment: usize,
+    metadata: usize,
+}
+
+struct Body {
+    callable: Box<Callable>,
+    metadata: Metadata,
+}
+
+pub struct Window {
+    base: NonNull<u8>,
+    next: usize,
+    slots: usize,
+    bodies: Vec<Body>,
+}
+
+impl Window {
+    pub fn reserve(slots: usize) -> Result<Self, LoadError> {
+        let size = slots
+            .checked_mul(size_of::<AtomicUsize>())
+            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .filter(|&n| n > 0 && n < WINDOW)
+            .ok_or(LoadError::Bounds)?;
+        // No requested address or fixed mapping. The window owns this whole range.
+        let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, PRIVATE_ANONYMOUS, -1, 0) };
+        if p.addr() == usize::MAX {
+            return Err(LoadError::Memory);
+        }
+        let Some(base) = NonNull::new(p) else {
+            // A successful zero-address mapping cannot back Rust references.
+            unsafe { munmap(p, WINDOW) };
+            return Err(LoadError::Memory);
+        };
+        let window = Self {
+            base,
+            next: size,
+            slots,
+            bodies: Vec::new(),
+        };
+        window.protect(0, size, RW)?;
+        Ok(window)
+    }
+
+    fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
+        // Private callers supply page-aligned, disjoint subranges.
+        assert!(start <= WINDOW && size <= WINDOW - start);
+        if unsafe { mprotect(self.base.as_ptr().add(start), size, prot) } != 0 {
+            return Err(LoadError::Memory);
+        }
+        Ok(())
+    }
+
+    fn slot(&self, index: u32) -> Result<&AtomicUsize, LoadError> {
+        if index as usize >= self.slots {
+            return Err(LoadError::Bounds);
+        }
+        // The aligned RW prefix is zero-initialized and only accessed atomically.
+        Ok(unsafe { &*self.base.as_ptr().cast::<AtomicUsize>().add(index as usize) })
+    }
+
+    pub fn install(&mut self, obj: Verified<'_>) -> Result<usize, LoadError> {
+        let start = self.next;
+        let n = obj.text.len().next_multiple_of(PAGE);
+        if n > WINDOW - start {
+            return Err(LoadError::Memory);
+        }
+        let mut text = obj.text.to_vec();
+        for (pos, to) in obj.patches {
+            let target = match to {
+                Destination::Local(off) => start + off as usize,
+                Destination::Slot(i) => {
+                    if self.slot(i)?.load(Ordering::Acquire) == 0 {
+                        return Err(LoadError::Undefined(i));
+                    }
+                    i as usize * size_of::<AtomicUsize>()
+                }
+            };
+            let p = pos as usize;
+            let delta = i32::try_from(target as i64 - (start + p + 4) as i64)
+                .map_err(|_| LoadError::Fixup)?;
+            text[p..p + 4].copy_from_slice(&delta.to_le_bytes());
+        }
+        self.protect(start, n, RW)?;
+        // This unshared range is writable only until the RX transition.
+        let entry = unsafe {
+            let dest = self.base.as_ptr().add(start);
+            dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            dest
+        };
+        if let Err(e) = self.protect(start, n, RX) {
+            self.protect(start, n, NONE)?;
+            return Err(e);
+        }
+        let callable = Box::new(Callable {
+            header: header(1, 4).unwrap(),
+            entry: AtomicUsize::new(entry.addr()),
+            environment: 0,
+            metadata: 0,
+        });
+        self.next += n;
+        let id = self.bodies.len();
+        self.bodies.push(Body {
+            callable,
+            metadata: obj.metadata,
+        });
+        Ok(id)
+    }
+
+    fn callable(&self, id: usize) -> Result<usize, LoadError> {
+        let body = self.bodies.get(id).ok_or(LoadError::Bounds)?;
+        Ok((&*body.callable as *const Callable).addr() | CALLABLE_TAG as usize)
+    }
+
+    pub fn bind(&self, slot: u32, id: usize) -> Result<(), LoadError> {
+        self.slot(slot)?
+            .store(self.callable(id)?, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn metadata(&self, id: usize) -> Option<&Metadata> {
+        self.bodies.get(id).map(|b| &b.metadata)
+    }
+
+    pub fn entry(&self, id: usize) -> Option<usize> {
+        self.bodies
+            .get(id)
+            .map(|b| b.callable.entry.load(Ordering::Acquire))
+    }
+
+    /// Invoke a bootstrap template, returning the count and three prefix registers.
+    /// Unused registers are unspecified. A transfer returns its pending token.
+    ///
+    /// # Safety
+    /// The complete reachable call graph must be trusted, noncollecting,
+    /// fit the available stack, return at most three values and obey the ABI.
+    /// Arguments must be valid tagged words for that graph.
+    pub unsafe fn invoke(&self, id: usize, args: &[usize]) -> Result<[usize; 4], usize> {
+        assert!(args.len() <= 6);
+        let mut padded = [0; 6];
+        padded[..args.len()].copy_from_slice(args);
+        let mut prefix = [0; 4];
+        let mut exec = Execution {
+            scratch: std::ptr::null_mut(),
+            capacity: 0,
+            pending: 0,
+            arity_error: 1,
+        };
+        // Prefix, padded argv and execution remain live through the synchronous call.
+        let status = unsafe {
+            egcl_enter(
+                &mut exec,
+                self.callable(id).unwrap(),
+                args.len(),
+                padded.as_ptr(),
+                prefix.as_mut_ptr(),
+            )
+        };
+        if status == 0 {
+            Ok(prefix)
+        } else {
+            Err(exec.pending)
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // Exclusive ownership and synchronous invocation exclude active PCs.
+        unsafe { munmap(self.base.as_ptr(), WINDOW) };
+    }
+}
