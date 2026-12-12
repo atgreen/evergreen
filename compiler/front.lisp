@@ -16,12 +16,14 @@
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
            (aux (unless macro-p (member '&aux args)))
-           (params (if aux (ldiff args aux) args))
+           (before-aux (if aux (ldiff args aux) args))
+           (keys (unless macro-p (member '&key before-aux)))
+           (params (if keys (ldiff before-aux keys) before-aux))
            (rest-tail (unless macro-p (member '&rest params)))
            (positional (if rest-tail (ldiff params rest-tail) params))
            (marker (unless macro-p (member '&optional positional)))
            (required (if marker (ldiff positional marker) positional))
-           (minimum (and (or rest-tail (cdr marker)) (length required)))
+           (minimum (and (or keys rest-tail (cdr marker)) (length required)))
            ;; A ranged entry adds a tagged count after the positional homes.
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
@@ -525,6 +527,77 @@
                  (when supplied (emit :copy supplied (constant nil)))
                  (emit :label done)
                  index)))
+           (key-parameters ()
+             (let ((specs (cdr keys)) (seen nil))
+               (loop for spec in (if (eq (car (last specs)) '&allow-other-keys)
+                                     (butlast specs) specs)
+                     collect
+                     (destructuring-bind (head &optional init (flag nil flag-p))
+                         (if (symbolp spec) (list spec) spec)
+                       (destructuring-bind (key var)
+                           (if (consp head) head
+                               (list (intern (symbol-name (check-var head)) :keyword) head))
+                         (check-type key symbol)
+                         (when (member key seen) (error "Repeated keyword parameter ~S" key))
+                         (push key seen)
+                         (list key (check-var var) init (when flag-p (check-var flag))
+                               (constant nil) (constant nil)))))))
+           (key-source (home present init)
+             (lambda (scope)
+               (let ((missing (gensym)) (done (gensym)))
+                 (emit :branch-nil present missing)
+                 (emit :jump done)
+                 (emit :label missing)
+                 (emit :copy home (expr init scope))
+                 (emit :label done)
+                 home)))
+           (scan-keys (parameters)
+             ;; Drain from right to left. Overwriting on each match gives
+             ;; the leftmost occurrence priority, including :ALLOW-OTHER-KEYS.
+             (let* ((allow (eq (car (last keys)) '&allow-other-keys))
+                    (control (assoc :allow-other-keys parameters))
+                    (allowed (or (fifth control) (unless allow (constant nil))))
+                    (unknown (unless allow (constant nil)))
+                    (rest (when rest-tail (constant nil)))
+                    (truth (constant t))
+                    (value next) (key (1+ next)) (present (+ next 2))
+                    (head (gensym)) (done (gensym)) (matched (gensym))
+                    (invalid (gensym)) (valid (gensym)))
+               (incf next 3)
+               (emit :label head)
+               (emit :pop-value value present)
+               (emit :branch-nil present done)
+               (emit :pop-value key present)
+               (emit :branch-nil present invalid)
+               (when rest
+                 (dolist (item (list value key))
+                   (emit :cons rest item rest)
+                   (emit :poll)))
+               (let ((cases (loop for p in parameters
+                                  collect (list (first p) (fifth p) (sixth p) (gensym)))))
+                 (unless (or allow control)
+                   (push (list :allow-other-keys allowed nil (gensym)) cases))
+                 (dolist (case cases)
+                   (emit :branch-eq key (constant (first case)) (fourth case)))
+                 (unless allow (emit :copy unknown truth))
+                 (emit :jump matched)
+                 (loop for (nil dst flag label) in cases do
+                   (emit :label label)
+                   (emit :copy dst value)
+                   (when flag (emit :copy flag truth))
+                   (emit :jump matched)))
+               (emit :label matched)
+               (emit :jump head)
+               (emit :label done)
+               (unless allow
+                 (emit :branch-nil unknown valid)
+                 (emit :branch-nil allowed invalid))
+               (emit :jump valid)
+               (emit :label invalid)
+               (emit :check-end truth)
+               (emit :label valid)
+               (emit :bind-values)
+               rest))
            (function-body ()
              ;; Install each binding only after its initializer has run.
              ;; A supplied-p variable is visible to the next initializer.
@@ -540,10 +613,18 @@
                      (when flag-p
                        (push (check-var flag) bindings)
                        (push supplied sources)))))
-               (when rest-tail
-                 (unless (= 2 (length rest-tail)) (error "Expected one rest parameter in ~S" args))
-                 (push (check-var (second rest-tail)) bindings)
-                 (push (lambda (scope) (declare (ignore scope)) (packet-list 1)) sources))
+               (let* ((parameters (and keys (key-parameters)))
+                      (rest (and keys (scan-keys parameters))))
+                 (when rest-tail
+                   (unless (= 2 (length rest-tail)) (error "Expected one rest parameter in ~S" args))
+                   (push (check-var (second rest-tail)) bindings)
+                   (push (or rest (lambda (scope) (declare (ignore scope)) (packet-list 1))) sources))
+                 (loop for (nil var init flag home present) in parameters do
+                   (push var bindings)
+                   (push (key-source home present init) sources)
+                   (when flag
+                     (push flag bindings)
+                     (push present sources))))
                (setf bindings (nreconc bindings (cdr aux)))
                (let ((names (loop for spec in bindings
                                   collect (check-var (if (consp spec) (car spec) spec))))
@@ -607,7 +688,7 @@
                  (setf env (apply-declarations env (declaration-specs body)))
                  (finish-forms body bindings)))))
         (if macro-p (macro-body) (function-body))
-        (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null rest-tail)) :homes next
+        (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
                             :operations (nreverse ops) :types types :notinline notinline :recovery nil)))))
 
 (defun forward-result-calls (core)

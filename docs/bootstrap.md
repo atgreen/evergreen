@@ -208,8 +208,9 @@ The implementation order follows these dependencies.
    compilers. Use full layout guards and a Lisp subtype path. An optimized
    writer must miss before performing the store. Keep type checks, naming,
    slot inheritance and read-only policy out of the collector.
-4. **Default constructors** (eg2-i8d, eg2-z07). Use ordinary keyword
-   parameter binding. Verify the same structure definitions in the
+4. **Default constructors** (eg2-i8d, eg2-z07). Ordinary keyword
+   parameter binding now runs in T1 and T2. Use it for the generated
+   keyword lambda lists. Verify the same structure definitions in the
    cross-compiler and the self-build. Keep symbolic layout dependencies
    in compiled files so process-local numbers cannot leak into images.
 

@@ -174,6 +174,11 @@
                (event)
                (setf (ssa-node-immediate n) target)
                (edge-to target :exit)))
+            (:branch-eq
+             (destructuring-bind (lhs rhs target) args
+               (inputs lhs rhs)
+               (setf (ssa-node-immediate n) target)
+               (edge-to target :eq)))
             (:branch-nil
              (destructuring-bind (test target) args
                (inputs test)
@@ -210,7 +215,7 @@
                  (map nil #'need (frame-state-homes state)))))
       (dolist (n (graph-nodes g))
         (when (or (ssa-node-next-effect n)
-                  (member (ssa-node-op n) '(:label :jump :branch-nil :return)))
+                  (member (ssa-node-op n) '(:label :jump :branch-nil :branch-eq :return)))
           (enqueue n)))
       (loop while queue for n = (pop queue) do
         (mapc #'need (ssa-node-inputs n))
@@ -284,7 +289,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                            ((:save-values :return-saved) args)
                            (:fixnum-add (append (cons dst args) (list imm)))
                            ((:label :jump) (list imm))
-                           ((:branch-nil :exit-ge) (append args (list imm)))
+                           ((:branch-nil :branch-eq :exit-ge) (append args (list imm)))
                            ((:require-cons :check-end :return :numeric-failure :poll) args)))
                   result)))))
     (values (nreverse result) plan)))

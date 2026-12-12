@@ -112,7 +112,7 @@
 (defun preview-variant (core id tier observations)
   (dolist (op (core-function-operations core))
     (unless (member (second op)
-                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :tag-test :format
+                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :branch-eq :check-end :fixnum-test :tag-test :format
                        :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
                        :bind-special :read-special :write-special :unbind-special
                        :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
