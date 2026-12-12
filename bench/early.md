@@ -171,3 +171,26 @@ They do not isolate the cycle cost of each check.
 The named result has the same underlying problem. Even with guarded
 inlining, EGCL retires 52 instructions per element. Typed SBCL executes
 31 including a real call and stack traffic, or 10 with explicit inlining.
+
+### After guard elimination
+
+The [new run](flow-x64.csv) repeats the policy experiment after adding
+[flow facts](../compiler/facts.lisp), immediate arithmetic and direct
+indexed loads. Same CPU, toolchain, policies, 21 blocks and seed. EGCL
+still reads undeclared source. The earlier and later runs are independent.
+Pairing applies only to the within-run ratios against SBCL.
+
+| Kernel | Earlier ns | New ns | Instructions before → after | New SPEC / TYPED | New SPEC / SPEED |
+|---|---:|---:|---:|---:|---:|
+| [Named](flow-named.asm) | 1.0321 | 0.4578 | 52 → 19 | 0.533 [0.523, 0.536] | 0.156 [0.155, 0.158] |
+| [Arithmetic](flow-arithmetic.asm) | 0.9503 | 0.3239 | 49 → 16 | 1.517 [1.510, 1.538] | 0.130 [0.128, 0.132] |
+
+The named inline still tests the binding on each iteration. Static SBCL
+INLINE takes 0.2165 ns, giving SPEC/INLINE 2.112 [2.077, 2.148]. The
+arithmetic loop retains a poll, element tag check and accumulator overflow
+guard. Both loops still verify mutation, ratio recovery and, for named
+calls, redefinition. These timings exclude actual GC and dynamic training.
+
+```sh
+python3 bench/report.py --policies bench/flow-x64.csv
+```

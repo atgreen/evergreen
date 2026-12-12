@@ -104,6 +104,28 @@ two allocatable registers, a suspended caller whose sole live list moves
 during the call, and a guard miss after allocation. The helper must allocate
 exactly once. The unspecialized template path remains available.
 
+### Speculative loop facts
+
+The [flow pass](../compiler/facts.lisp) propagates inclusive fixnum
+intervals and minimum simple-vector lengths. In a loop, trace copies and
+phi inputs to suggest argument guards. Only a successful test establishes
+a fact. Entry checks run with canonical homes and failures resume before
+the first operation, so a short vector can still support a legal traversal
+of a prefix. Zero-trip loops preserve their original behavior.
+
+Join facts by home, widen expanding intervals on backedges and forget
+overwritten destinations. A successful less-than fallthrough constrains
+the induction variable. A nonnegative LOGAND mask bounds the index. Drop
+the bounds check only when the entire index interval fits the established
+minimum length. The vector layout and length are immutable in this subset.
+Always reload mutable elements and validate the named binding at each
+guarded inline site.
+
+The selector uses signed immediate operands when their tagged bits fit.
+A proven nonoverflowing operation may write its destination directly.
+Otherwise compute in scratch until the overflow guard succeeds so that
+baseline can recover both original operands.
+
 ### Remaining allocation work
 
 Track FP and SIMD banks, aliasing subregisters, multi-result constraints,

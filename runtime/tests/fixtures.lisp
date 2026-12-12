@@ -72,6 +72,7 @@
 
 (load "../compiler/optimize.lisp")
 (load "../compiler/regalloc.lisp")
+(load "../compiler/facts.lisp")
 (load "../compiler/x64.lisp")
 (load "../tests/ssa.lisp")
 (load "../bench/compile.lisp")
