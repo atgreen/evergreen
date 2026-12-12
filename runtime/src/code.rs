@@ -389,6 +389,7 @@ impl Window {
             || a.definition != b.definition
             || a.revision != b.revision
             || a.frame.size != b.frame.size
+            || a.frame.incoming_words != b.frame.incoming_words
             || a.frame.tagged_end != b.frame.tagged_end
         {
             return Err(LoadError::Resume);
@@ -624,7 +625,9 @@ impl Window {
         route: Option<&mut recovery::Route>,
         force: bool,
     ) -> Result<[usize; 4], usize> {
-        assert!(args.len() <= 6);
+        if args.len() > STACK_ARGUMENT_LIMIT as usize {
+            return Err(1);
+        }
         let callable = self.callable(id).unwrap();
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
@@ -644,7 +647,12 @@ impl Window {
                 .collect(),
         });
         let mut padded = [0; 6];
-        padded[..args.len()].copy_from_slice(args);
+        let argv = if args.len() < padded.len() {
+            padded[..args.len()].copy_from_slice(args);
+            &padded[..]
+        } else {
+            args
+        };
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals);
         let requested = force || self.conses.strings.due();
@@ -696,7 +704,7 @@ impl Window {
                 &mut exec,
                 callable,
                 args.len(),
-                padded.as_ptr(),
+                argv.as_ptr(),
                 prefix.as_mut_ptr(),
             )
         };

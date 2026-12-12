@@ -33,7 +33,7 @@ pub(super) struct Packets {
     pub scratch: Vec<usize>,
     slots: Vec<Packet>,
     depth: usize,
-    arguments: [usize; 7], // count and the six fixed argument registers
+    arguments: Vec<usize>, // count, six register words and an optional stack tail
 }
 
 impl Packets {
@@ -197,10 +197,15 @@ impl Packets {
                 .ok_or(CombineError::Storage)
         })?;
         if call {
-            if count > 6 {
+            if count > crate::abi::STACK_ARGUMENT_LIMIT as usize {
                 return Err(CombineError::Arity);
             }
-            self.arguments.fill(nil);
+            let words = 1 + count.max(6);
+            self.arguments
+                .try_reserve(words.saturating_sub(self.arguments.len()))
+                .map_err(|_| CombineError::Storage)?;
+            self.arguments.resize(words, nil);
+            self.arguments[1 + count..].fill(nil);
             self.arguments[0] = count;
             for (dst, value) in self.arguments[1..]
                 .iter_mut()
@@ -236,7 +241,7 @@ impl Packets {
     }
 }
 
-// Noncollecting helper. Generated code must load the six arguments and
+// Noncollecting helper. Generated code must copy stack and register arguments and
 // enter the callee before another service request or packet operation.
 pub(super) unsafe extern "C" fn combine(
     exec: *mut Execution,

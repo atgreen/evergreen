@@ -109,8 +109,9 @@ before copying. A null return signals a pending transfer.
 
 For VALUES, the first packet owns the concatenated prefix and tail.
 For a named call, the helper reserves that packet for the result and
-returns an untraced buffer containing a count and six argument words.
-Generated code loads RCX and the argument registers and dispatches
+returns an untraced buffer containing a count, six register words and
+any overflow arguments. Generated code copies the overflow words to
+the stack, loads RCX and the argument registers and dispatches
 without an intervening poll. The callee takes ownership before its
 first poll. Normal return captures all results before the after-call
 resume point. A transfer bypasses capture and unwinds packet depth.
@@ -151,9 +152,23 @@ list once and initialize a traced packet with the leading arguments.
 Traversal appends elements to that packet, so the count limit includes
 the prefix. The final list must be proper before the callee can run.
 VALUES returns the completed packet directly. LIST drains it in reverse.
-Other named calls use the fixed register path and report an arity error
-above six arguments. The wide calling convention described earlier
-remains to be implemented.
+Other named calls use the same fixed-arity entries as direct calls.
+
+## Linux x86-64 stack arguments
+
+Call version 2 supports up to 256 arguments in the preview. Rebuild
+older native objects. Direct calls push overflow arguments in reverse
+order before the register shuffle. Packet calls copy them in order
+into an aligned reservation. In both cases argument seven is at
+RBP+16 in the callee. The callee checks RCX before accessing any
+incoming slots, then copies them into tagged homes before any poll.
+The walker skips the original words and alignment padding when
+checking the distance between frame pointers, including at host entry.
+
+The return map points immediately after CALL. On calls that may use
+stack arguments, LEA restores RSP from RBP before the carry branch.
+The loader checks the displacement against the fixed frame size.
+Calls above 256 still need the packed vector path described earlier.
 
 ## Native dynamic control checkpoint
 
