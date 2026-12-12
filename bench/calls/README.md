@@ -77,3 +77,52 @@ are medians of paired process CPU time per iteration with 95% intervals
 from 10,000 bootstrap resamples. Both random seeds are 771. User-mode
 perf counts include the timing handshake. These are local results.
 Dedicated-machine release evidence remains outstanding.
+
+## Where the instructions go
+
+Run `sh bench/calls/inspect.sh` at the repository root to reproduce
+[the full x86-64 listing](compare-x64.asm). The probe installs and runs
+each EGCL pair for 2²² calls starting at 17, checks the final value and
+requires zero deoptimizations. It disassembles SBCL 2.6.10 from the
+external entry, including the arity and type checks usually hidden by
+DISASSEMBLE. Addresses and linkage offsets can vary.
+
+These counts follow one successful loop iteration, including the limit
+test and the callee's frame setup and return. They exclude loop entry,
+the final exit and all cold branches. Count the instructions executed,
+not the lines of bytes in the listing.
+
+| Pair | Caller | Callee | Total |
+|---|---:|---:|---:|
+| EGCL template | 15 (0x23–0x6a) | 25 (0–0x77) | 40 |
+| EGCL register SSA | 15 (0x47–0x99) | 19 (0–0x4e) | 34 |
+| SBCL speed 3, safety 1, debug 0 | 10 (L1 through JL) | 11 (entry through RET, skip trap) | 21 |
+
+The EGCL inputs are hand-built Core for the same loop, with no inline
+observations. The existing template control uses FIXNUM-ADD with a
+failure exit. The [register probe](inspect.lisp) uses ADD with recovery
+into its own generic baseline. SBCL compiles [Lisp](control.lisp) with
+fixnum declarations, NOTINLINE and a trusted single-fixnum result.
+The caller can rely on that result type. EGCL rechecks the returned
+value at the next comparison. Only the template and SBCL rows have
+paired timings above. The register row is an instruction count only.
+
+* Dispatch takes two dependent loads in all three paths. EGCL loads
+  the callable from a RIP-relative slot and calls [RAX+5]. The entry
+  at byte 8 is addressed relative to the pointer tagged 3. SBCL loads
+  the linkage table from [R12+41] and calls through a slot in that table.
+* SBCL saves the limit in the caller, makes the frame there, and passes
+  and receives X in RDI. ECX holds the tagged argument count 2. Its
+  callee pops the return address into the caller-built frame. ADD RDI,2
+  and JO implement the increment and overflow check.
+* EGCL passes X in RDI with raw count 1 and builds the frame in the
+  callee. It returns the primary in RAX and count in RCX. The caller
+  tests carry for a pending transfer even when ignoring extra values.
+  SBCL's single-result control has no such branch.
+* EGCL register SSA folds the constant into ADD RDX,2, but initializes
+  both stack homes on entry and immediately reloads X. The caller
+  spills X and the limit, reloads X for the call, stores the result
+  and reloads both loop values. These moves and the conservative
+  tagged homes are candidates for elimination with precise maps and
+  recovery recipes. Changing the linkage indirection alone would leave
+  this traffic intact.
