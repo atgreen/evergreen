@@ -339,7 +339,8 @@ other than the checked numeric operation. Observations carry slot, ID and core."
   (loop for n in (graph-nodes g)
         for observed = (and (eq (ssa-node-op n) :call)
                             (assoc (ssa-node-immediate n) observations))
-        when (and observed (= 2 (length (ssa-node-inputs n))))
+        when (and observed (= 2 (length (ssa-node-inputs n)))
+                  (not (member (ssa-node-id n) (core-function-notinline (graph-core g)))))
           append (destructuring-bind (slot id callee) observed
                    (declare (ignore slot))
                    (let* ((ops (core-function-operations callee))
