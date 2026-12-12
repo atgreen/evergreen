@@ -168,3 +168,31 @@ fn notinline_blocks_both_rewrites() {
     );
     assert!(log.contains("guards=0 "));
 }
+
+#[test]
+fn compiler_macros_query_target_declarations() {
+    run(
+        &[
+            "--entry",
+            "call-reader",
+            "--script",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/preview/information.lisp"
+            ),
+            "19",
+        ],
+        Ok("19\n73\n19\n"),
+    );
+    run(
+        &[
+            "--script",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/preview/information.lisp"
+            ),
+            "11",
+        ],
+        Ok("15\n8\n:NO\n:YES\n3\n2\n"),
+    );
+}

@@ -3,7 +3,7 @@
 (in-package #:egcl.xc)
 
 (defun checked-environment (s env)
-  (let ((e (or env (environment s))))
+  (let ((e (or env (session-root s))))
     (unless (and (eq s (environment-session e))
                  (or (null (environment-extent e)) (car (environment-extent e))))
       (error "Foreign or expired expansion environment"))
@@ -18,11 +18,18 @@
 (defun variable-entry (env name)
   (assoc name (environment-variables env)))
 
+(defun globally-special-p (s name)
+  (or (eq name (standard-name s "*FEATURES*"))
+      (eq (second (variable-entry (session-root s) name)) :special)))
+
 (defun bind-variable (env name kind &optional expansion)
+  (when (globally-special-p (environment-session env) name)
+    (when (eq kind :symbol-macro) (error "Cannot bind special ~S as a symbol macro" name))
+    (setf kind :special))
   (when (known-constant-p (environment-session env) name)
     (error "Cannot bind constant ~S" name))
   (let ((next (copy-environment env)))
-    (push (list name kind expansion nil) (environment-variables next))
+    (push (list name kind expansion nil t) (environment-variables next))
     next))
 
 (defun declaration-specs (body)
@@ -47,9 +54,10 @@
                   (facts (fourth prior)))
              (when (and (eq kind :special) (eq (second prior) :symbol-macro))
                (error "SPECIAL conflicts with symbol macro ~S" name))
-             (when (eq (car spec) 'type) (push (cons 'type (second spec)) facts))
-             (push (list name kind (third prior) facts) (environment-variables next)))))
-        (otherwise (error "Unsupported declaration ~S" spec))))
+             (when (eq (car spec) 'type)
+               (setf facts (acons 'type (second spec) (remove 'type facts :key #'car))))
+             (push (list name kind (third prior) facts (fifth prior)) (environment-variables next)))))
+        (otherwise (record-declaration next spec))))
     next))
 
 (defun scope-operator-p (s op)

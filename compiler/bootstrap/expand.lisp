@@ -2,7 +2,9 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world on-action seed-definitions
+  world on-action seed-definitions root
+  (functions (make-hash-table :test #'equal))
+  (declarations (make-hash-table))
   (string-pool (make-array 8 :adjustable t :fill-pointer 0))
   (symbol-pool (make-array 8 :adjustable t :fill-pointer 0))
   (constants (make-hash-table))
@@ -13,7 +15,9 @@
   (actions (make-array 16 :adjustable t :fill-pointer 0)))
 
 (defstruct (environment (:constructor environment (session &key shadowed notinline)))
-  session shadowed notinline inlining macros variables extent)
+  session shadowed notinline inlining macros variables extent
+  function-facts user-declarations declaration-names
+  (policy '((speed 1) (safety 1) (debug 1) (space 1) (compilation-speed 1))))
 
 (defvar *source-environment* nil)
 
@@ -36,7 +40,13 @@
           do (setf (gethash (standard-name s name) (session-constants s)) value))
     (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
           #'target-implementation-type)
+    (setf (gethash (standard-name s "VALUES") (session-helpers s)) #'values
+          (gethash (standard-name s "FUNCALL") (session-helpers s)) #'funcall
+          (gethash (standard-name s "APPLY") (session-helpers s)) #'apply
+          (gethash (standard-name s "ERROR") (session-helpers s)) #'error)
+    (setf (session-root s) (environment s))
     (install-environment-helpers s)
+    (install-cltl2 s)
     s))
 
 (defun binding-order (s a b)
@@ -45,7 +55,7 @@
     (if (equal pa pb) (string< (symbol-name a) (symbol-name b))
         (string< pa pb))))
 
-(defun compile-helper (s args body)
+(defun compile-helper (s args body &optional env)
   ;; Only expose definitions with a compile-time effect. Do not install
   ;; target function or value bindings in the global host environment.
   (let ((bindings nil) (constants nil) (names nil))
@@ -60,6 +70,17 @@
               bindings)))
     (maphash (lambda (name value) (push `(,name ',value) constants))
              (session-constants s))
+    ;; Enclosed code may expand local macros during host compilation.
+    ;; Give expanders a target view, never the host lexical environment.
+    (when (and env (environment-macros env))
+      (let ((seen nil) (locals nil))
+        (loop for (name . fn) in (environment-macros env) unless (member name seen)
+              do (push name seen)
+                 (let ((whole (gensym)) (args (gensym)))
+                   (push `(,name (&whole ,whole &rest ,args)
+                                  (declare (ignore ,args))
+                                  (invoke-expander ',fn ,whole ',env)) locals)))
+        (setf body `((macrolet ,locals ,@body)))))
     (let ((form `(lambda ,args
                    (flet ,bindings
                      (symbol-macrolet
@@ -71,7 +92,7 @@
         (when failed (error "Failed to compile target helper ~S" body))
         fn))))
 
-(defun build-expander (s lambda-list body compiler-p)
+(defun expander-lambda (s lambda-list body compiler-p)
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
   ;; lambda list is retained for the target compiler in the load action.
   (let ((whole (gensym)) (env (gensym)) (bindings nil)
@@ -85,15 +106,18 @@
           (error "Missing &environment binding"))
         (push (list (second tail) env) bindings)
         (setf pattern (append (ldiff pattern tail) (cddr tail)))))
-    (compile-helper
-     s (list whole env)
-     `((let ,bindings
+    `(lambda (,whole ,env)
+       (let ,bindings
          (destructuring-bind ,pattern
              ,(if compiler-p
                   `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
                        (cddr ,whole) (cdr ,whole))
                   `(cdr ,whole))
-           ,@body))))))
+           ,@body)))))
+
+(defun build-expander (s lambda-list body compiler-p)
+  (let ((form (expander-lambda s lambda-list body compiler-p)))
+    (compile-helper s (second form) (cddr form))))
 
 (defun call-name (s form)
   (cond ((not (consp form)) nil)
@@ -127,6 +151,7 @@
              (error "Incompatible redefinition of ~S" name)))
          (setf (gethash name (session-constants s)) value)))
       ((eq op (standard-name s "DEFUN"))
+       (when loadp (setf (gethash name (session-functions s)) t))
        (when now
          (setf (gethash name (session-helpers s))
                (compile-helper s (first tail) (rest tail)))))
@@ -140,25 +165,39 @@
                (build-expander s (first tail) (rest tail) compiler-p)))))
     (when loadp (record-action s form))))
 
-(defun process-top-level (s input &optional mode (loadp t) (env (environment s)))
+(defun process-top-forms (s forms mode loadp env)
+  ;; A DECLAIM in a top-level PROGN or EVAL-WHEN is visible to its
+  ;; following siblings, even before control returns to PROCESS-SOURCE.
+  (let ((global (eq env (session-root s))))
+    (dolist (form forms)
+      (process-top-level s form mode loadp (if global (session-root s) env)))))
+
+(defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
   (let* ((*source-environment* env)
          (form (expand-for-core input env :compiler-macros nil))
          (op (car form)) (w (session-world s)))
     (cond
       ((eq op 'progn)
-       (dolist (subform (cdr form)) (process-top-level s subform mode loadp env)))
+       (process-top-forms s (cdr form) mode loadp env))
       ((scope-operator-p s op)
        (multiple-value-bind (inner body) (scope-body env form)
-         (loop for tail on body unless (and (consp (car tail)) (eq (caar tail) 'declare))
-               do (dolist (subform tail) (process-top-level s subform mode loadp inner))
-                  (return))))
+         (loop while (and (consp (first body)) (eq (caar body) 'declare)) do (pop body))
+         (process-top-forms s body mode loadp inner)))
       ((eq op (standard-name s "EVAL-WHEN"))
        (let* ((situations (second form))
               (now (or (and loadp (member :compile-toplevel situations))
                        (and mode (member :execute situations))))
               (later (and loadp (member :load-toplevel situations))))
          (when (or now later)
-           (dolist (subform (cddr form)) (process-top-level s subform now later env)))))
+           (process-top-forms s (cddr form) now later env))))
+      ((eq op (cltl2-name s "DEFINE-DECLARATION"))
+       (destructuring-bind (operator name args &rest body) form
+         (declare (ignore operator))
+         (setf (gethash name (session-declarations s)) (compile-helper s args body))
+         (when loadp (record-action s form))))
+      ((eq op (standard-name s "DECLAIM"))
+       (setf (session-root s) (apply-declarations (session-root s) (cdr form)))
+       (when loadp (record-action s form)))
       ((eq op (standard-name s "DEFPACKAGE"))
        (let ((options (cddr form)))
          (dolist (option options)
