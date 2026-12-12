@@ -76,7 +76,7 @@ function name. There is no general top-level evaluator or REPL. Functions
 have up to six required arguments and 64 tagged homes. Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
 counted DOTIMES and LOOP, named calls, FUNCALL of a named function,
-CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-PROG1, special bindings,
+CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 All three modes support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)
 for FIXNUM, bounded integer intervals that fit a fixnum, and the types
@@ -88,7 +88,7 @@ bootstrap range signals an error. Deep recursion can exhaust the native
 stack. The printer is diagnostic and does not escape symbol names.
 
 SSA supports a smaller set including arithmetic, loops and ordinary
-calls. Dynamic control and saved packets require templates. The
+calls. Dynamic exits and dynamic special bindings require templates. The
 register backend lacks general allocation. All three modes support
 symbol and Unicode string literals and [variable result counts](../tests/preview/packets.lisp).
 A final call with no cleanup forwards all results directly through
@@ -97,6 +97,25 @@ In forced SSA modes the compiler can use a single-result call when
 the closed unit proves the callee always returns one value.
 Units containing cons allocation request collection at every mapped
 poll for testing. The small cons heap has fixed capacity.
+
+## Binding multiple values
+
+```sh
+target/release/egcl --tier optimized --entry bind-results --script tests/preview/packets.lisp 5
+```
+
+This binds six variables to five results and prints NIL, 6, 5, :THIRD,
+5 and 6 in reverse binding order. All three tiers support lexical
+MULTIPLE-VALUE-BIND and MULTIPLE-VALUE-PROG1. Extra results are
+discarded. The producer runs once in the outer environment, even for
+an empty variable list. SPECIAL bindings require template mode.
+MULTIPLE-VALUE-CALL is still outside the preview.
+
+During cleanup a suspended packet owns the extra results and the
+collector visits them. SSA tracks packet depth relative to function
+entry, including at joins and before and after calls. Each bound variable
+gets a distinct SSA definition. Both emitters restore into tagged homes
+without a poll between release of the packet and the last home store.
 
 ## Characters and strings
 

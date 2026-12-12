@@ -14,3 +14,18 @@
 
 (defun primary (x)
   (values (relay x) :done))
+
+(defun bind-results (x)
+  (multiple-value-bind (a b c d e f) (relay x)
+    (values f e d c b a)))
+
+(defun nested (x)
+  (multiple-value-bind (a b)
+      (if (typep x '(integer 0 0))
+          (values 10 20 30)
+          (multiple-value-bind (x y) (produce x)
+            (values y x)))
+    (+ a b)))
+
+(defun recover-saved (x)
+  (multiple-value-prog1 (values x 2 3 x) (+ x 1)))

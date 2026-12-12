@@ -122,11 +122,13 @@ SSA builder does. A missing state means no incoming path has arrived."
           ;; Only the fallthrough knows that lhs < rhs.
           (let ((lhs (aref state a)) (rhs (aref state b)))
             (setf (aref state a) (fix-range (car lhs) (min (cdr lhs) (1- (cdr rhs)))))))
+        (dolist (v (ssa-node-packet-outputs n))
+          (setf (aref state (ssa-value-home v)) nil))
         (when out
           (setf (aref state (ssa-value-home out))
                 (case op
                   (:copy (aref state a))
                   (:constant (fix-range (ssa-node-immediate n) (ssa-node-immediate n)))
                   ((:add :sub :logand) (numeric-range op (aref state a) (aref state b))))))
-        (unless (member op '(:jump :return :forward-call :numeric-failure)) (send (1+ i) state))))
+        (unless (member op '(:jump :return :return-saved :forward-call :numeric-failure)) (send (1+ i) state))))
     states))
