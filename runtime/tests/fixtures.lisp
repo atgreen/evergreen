@@ -100,3 +100,10 @@
       (defun none () (values))")
     (loop for (name . bytes) in (compile-seed-file s in slots)
           do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes))))
+
+(let* ((s (new-session)) (w (session-world s))
+       (slots (loop for name in '("CLEAN" "ESCAPE" "PROTECT" "REPLACE-EXIT") for i from 0
+                    collect (cons (target-symbol w nil name) i))))
+  (with-open-file (in "../tests/bootstrap/control.lisp")
+    (loop for (name . bytes) in (compile-seed-file s in slots)
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes))))

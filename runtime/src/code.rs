@@ -1,4 +1,5 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
+mod control;
 mod packets;
 use crate::{
     abi::*,
@@ -60,10 +61,13 @@ struct Execution {
     capture: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize),
     restore: unsafe extern "C" fn(*mut Execution) -> *const usize,
     packets: *mut std::ffi::c_void,
+    control: unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize,
+    chain: *mut std::ffi::c_void,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, control) == EXEC_CONTROL as usize);
     assert!(offset_of!(Execution, prepare) == EXEC_PREPARE as usize);
     assert!(offset_of!(Execution, capture) == EXEC_CAPTURE as usize);
     assert!(offset_of!(Execution, restore) == EXEC_RESTORE as usize);
@@ -132,7 +136,8 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             roots.extend_from_slice(context.external);
             let packet_start = roots.len();
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
-            roots.extend(packets.roots().map(|v| *v));
+            let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
+            roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
             if heap.collect(&mut roots, false).is_err() {
                 failure = exec.storage_error;
             } else {
@@ -146,7 +151,11 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 context
                     .external
                     .copy_from_slice(&roots[slots.len()..packet_start]);
-                for (root, moved) in packets.roots().zip(&roots[packet_start..]) {
+                for (root, moved) in packets
+                    .roots()
+                    .chain(chain.roots())
+                    .zip(&roots[packet_start..])
+                {
                     *root = *moved;
                 }
             }
@@ -499,7 +508,10 @@ impl Window {
         let mut padded = [0; 6];
         padded[..args.len()].copy_from_slice(args);
         let mut prefix = [0; 4];
+        let mut chain = control::Chain::default();
         let mut exec = Execution {
+            chain: std::ptr::from_mut(&mut chain).cast(),
+            control: control::control,
             scratch: self.packets.scratch.as_mut_ptr(),
             capacity: self.packets.scratch.len(),
             packets: std::ptr::from_mut(&mut self.packets).cast(),
@@ -533,6 +545,10 @@ impl Window {
                 prefix.as_mut_ptr(),
             )
         };
+        assert!(chain.empty(), "native return left live dynamic records");
+        if status == 0 {
+            assert_eq!(self.packets.depth(), 0, "unbalanced native result stack");
+        }
         // An escaping transfer can abandon pending consumers.
         self.packets.reset();
         self.last_deopts = exec.deopts;
