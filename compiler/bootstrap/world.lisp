@@ -53,14 +53,16 @@
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
                  list list* append nconc cons car cdr atom eq eql equal
                  + - * / = < > <= >= integer fixnum unsigned-byte
-                 notinline inline locally))
+                 notinline inline locally ftype optimize declaration
+                 speed safety debug space compilation-speed ignorable dynamic-extent
+                 assoc nth-value second third or and not))
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
     (dolist (name '("WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
                     "EVAL-WHEN" "DEFCONSTANT" "DEFSTRUCT" "DEFCLASS" "DEFSETF"
                     "DEFINE-MODIFY-MACRO" "DEFINE-SETF-EXPANDER" "SETF"
-                    "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
+                    "DECLAIM" "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
                     "COUNT-IF" "TYPEP" "SUBTYPEP" "UPGRADED-ARRAY-ELEMENT-TYPE"
                     "MAKE-LOAD-FORM" "MACROEXPAND" "MACROEXPAND-1" "MACROLET" "SYMBOL-MACROLET"
                     "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT"
@@ -72,6 +74,10 @@
                     "VALUES" "MULTIPLE-VALUE-PROG1" "DOTIMES" "AREF" "LOGAND" "RETURN"
                     "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "SYMBOL-PACKAGE"))
       (export (intern name cl) cl))
+    (define-package w "EGCL-CLTL2"
+                    :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"
+                               "DECLARATION-INFORMATION" "AUGMENT-ENVIRONMENT"
+                               "DEFINE-DECLARATION" "PARSE-MACRO" "ENCLOSE"))
     (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
     (select-package w "CL-USER")
     w))
