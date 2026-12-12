@@ -42,6 +42,10 @@ pub struct Numbers {
 }
 
 impl Numbers {
+    pub fn allocated_bytes(&self) -> usize {
+        (self.blocks.len().saturating_sub(1) * 4096 + self.used) * size_of::<Ratio>()
+    }
+
     /// Canonicalize over the bootstrap range. A larger number requires
     /// general bignum support and leaves through the numeric failure path.
     pub fn rational(&mut self, n: i128, d: i128) -> Option<usize> {

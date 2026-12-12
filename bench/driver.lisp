@@ -11,4 +11,7 @@
 (load "../compiler/x64.lisp")
 (load "../bench/compile.lisp")
 (in-package #:egcl.xc)
-(compile-kernels (pathname (third sb-ext:*posix-argv*)))
+(destructuring-bind (program abi path &optional workload tier) sb-ext:*posix-argv*
+  (declare (ignore program abi))
+  (if workload (compile-pair (pathname path) workload tier)
+      (compile-kernels (pathname path))))
