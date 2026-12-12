@@ -2,7 +2,18 @@
 
 ## Decisions and alternatives
 
-Use a Rust substrate for memory, stacks, code installation, platform access and host boundaries. Working proposal for the compiler is Common Lisp cross-compiled from SBCL, with the same sources later compiled by eg2. This permits native Lisp macro expansion, inspection and interactive compiler development. It imposes a strict separation between host and target objects. An all-Rust initial compiler simplifies standalone building but would require separate host interfaces for macros and compile-time evaluation. The ABI proof and object format are independent of that choice.
+Keep most of EGCL in Common Lisp. SBCL hosts the cross-compiler until
+EGCL can compile the same sources. Lisp owns language semantics, macro
+expansion, layout descriptions, the optimizer, native instruction
+selection and the standard library. Rust owns memory management, stack
+and thread mechanisms, verified code installation, platform access and
+host boundaries. Add a Rust primitive when Lisp needs one of these
+mechanisms. Keep its interface independent of the Lisp feature using it.
+For example, the collector needs a layout ID and a description of traced
+slots. Constructor defaults and inheritance belong to Lisp.
+
+The [structure bootstrap](bootstrap.md#structure-bootstrap) applies
+this boundary to the records that implement the compiler itself.
 
 Use [one native stack per fiber shared by Rust and Lisp](concurrency.md) and one general entry per callable. Managed frames for every call would simplify suspension but add work on every edge. Specialized public entries complicate redefinition and mix tiers at exactly the point where performance matters. Keep specialization inside a body. Start with cooperative collection, explicit transfer returns and synchronous forced compilation. The integrated system requires a dedicated T2 native thread and deterministic version-race tests. No interpreter fallback, no dependence on an optimizing pass for language semantics.
 

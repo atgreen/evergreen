@@ -5,6 +5,7 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 sbcl --noinform --script world.lisp
 sbcl --noinform --script reader.lisp
+sbcl --noinform --script structures.lisp
 sbcl --noinform --script expand.lisp
 sbcl --noinform --script check-control.lisp
 sbcl --noinform --non-interactive --eval \
