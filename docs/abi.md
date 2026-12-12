@@ -129,6 +129,22 @@ earlier producer packets. Only the empty exit releases the top packet.
 Draining packets in reverse evaluation order and prepending each item
 preserves source order with no intermediate concatenation buffer.
 
+Primitive version 5 adds the Linux x86-64 VALUES-LIST helper at
+execution offset 232. Objects built for earlier primitive versions
+must be rebuilt. T1 and T2 evaluate the source once and reserve one
+empty traced packet. Each helper call publishes the current nursery
+cursor, reads up to 32 conses and appends their elements in order.
+RAX returns the remaining list, NIL on completion or zero for a pending
+transfer. A dotted tail of fixnum zero must set the type error before
+returning that sentinel.
+
+Between chunks, generated code saves the remaining list in a tagged
+home and polls. The collector also updates the partial packet and the
+cons used for cycle detection. A T2 exit resumes at the poll with that
+packet still active, so traversal continues at the first unread cell.
+The helper drops the cycle reference when it reaches NIL. Packet reuse
+clears it even if an error interrupted the previous traversal.
+
 ## Native dynamic control checkpoint
 
 Linux x86-64 baseline code implements CATCH, THROW and UNWIND-PROTECT

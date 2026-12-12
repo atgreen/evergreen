@@ -170,6 +170,11 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
+(defun emit-extend-values (c transfer)
+  (emit-helper c +exec-extend-values+)
+  (octets c #x48 #x85 #xc0 #x0f #x84)
+  (reference c 0 transfer))
+
 (defun emit-pop-value (c destinations store)
   (destructuring-bind (item present) destinations
     (emit-helper c +exec-pop-value+)
@@ -638,6 +643,11 @@
             (:nth-value
              (destructuring-bind (dst index) operands
                (emit-nth-value c (lambda () (load-home 1 index)) bad-list)
+               (store-home dst 0)))
+            (:extend-values
+             (destructuring-bind (dst cursor) operands
+               (load-home 6 cursor)
+               (emit-extend-values c transfer)
                (store-home dst 0)))
             (:pop-value (emit-pop-value c operands #'store-home))
             (:bind-values (emit-bind-values c operands #'store-home))

@@ -110,6 +110,12 @@
              (apply #'inputs args)
              (event)
              (incf depth))
+            (:extend-values
+             (destructuring-bind (dst cursor) args
+               (when (zerop depth) (error "No packet to extend"))
+               (inputs cursor)
+               (event)
+               (output dst)))
             (:nth-value
              (destructuring-bind (dst index) args
                (inputs index)
@@ -253,7 +259,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
             (push (list* id op
                          (ecase op
                            ((:constant :symbol :string :character) (list dst imm))
-                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :nth-value :single-add :single-mul) (cons dst args))
+                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :extend-values :nth-value :single-add :single-mul) (cons dst args))
                            ((:fixnum-test :tag-test) (cons dst (append args imm)))
                            ((:call :format :forward-call :save-call) (list* dst imm args))
                            (:combine-values imm)

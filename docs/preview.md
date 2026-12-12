@@ -149,6 +149,17 @@ target/release/egcl --tier T1 --eval '(multiple-value-list (values 1 nil 3 4))'
 target/release/egcl --tier T2 --eval "(multiple-value-call #'list (values 1 nil) (values) (values 3 4))"
 ```
 
+VALUES-LIST returns the elements of a proper list as separate values.
+An empty list produces zero values. A list containing only NIL produces
+one value. Both compilers also accept `(funcall #'values-list xs)`.
+Dotted and circular lists signal a type error.
+
+This round trip prints 1, NIL, 3 and 4 on separate lines.
+
+```sh
+target/release/egcl --tier T2 --eval '(values-list (multiple-value-list (values 1 nil 3 4)))'
+```
+
 NTH-VALUE takes a zero-based, nonnegative fixnum index. It evaluates
 the index once before the producer and returns one value, NIL if the
 producer returned too few. This example selects the fifth value of
