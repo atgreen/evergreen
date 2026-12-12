@@ -1,0 +1,59 @@
+; disassembly for LIST-CAR
+; Size: 9 bytes. Origin: #xB800BC87D5                         ; LIST-CAR
+; 5:       488B7FF9         MOV RDI, [RDI-7]
+; 9:       C9               LEAVE
+; A:       F8               CLC
+; B:       C3               RET
+; C:       CC0F             INT3 15                           ; Invalid argument count trap
+; disassembly for CHECKED-CAR
+; Size: 19 bytes. Origin: #xB800BC889B                        ; CHECKED-CAR
+; 9B:       8D47F9           LEA EAX, [RDI-7]
+; 9E:       A80F             TEST AL, 15
+; A0:       7507             JNE L0
+; A2:       488B7FF9         MOV RDI, [RDI-7]
+; A6:       C9               LEAVE
+; A7:       F8               CLC
+; A8:       C3               RET
+; A9: L0:   CC58             INT3 88                          ; OBJECT-NOT-LIST-ERROR
+; AB:       1C               BYTE #X1C                        ; RDI(d)
+; AC:       CC0F             INT3 15                          ; Invalid argument count trap
+; disassembly for CHECKED-ENDP
+; Size: 27 bytes. Origin: #xB800BC896B                        ; CHECKED-ENDP
+; 6B:       8D47F9           LEA EAX, [RDI-7]
+; 6E:       A80F             TEST AL, 15
+; 70:       750F             JNE L0
+; 72:       4C39E7           CMP RDI, R12                     ; NIL
+; 75:       498D7C2488       LEA RDI, [R12-120]               ; T
+; 7A:       490F45FC         CMOVNE RDI, R12                  ; NIL
+; 7E:       C9               LEAVE
+; 7F:       F8               CLC
+; 80:       C3               RET
+; 81: L0:   CC58             INT3 88                          ; OBJECT-NOT-LIST-ERROR
+; 83:       1C               BYTE #X1C                        ; RDI(d)
+; 84:       CC0F             INT3 15                          ; Invalid argument count trap
+; disassembly for CALL-ANY
+; Size: 26 bytes. Origin: #xB800BC8A3E                        ; CALL-ANY
+; 3E:       31C9             XOR ECX, ECX
+; 40:       FF7508           PUSH QWORD PTR [RBP+8]
+; 43:       8D58F5           LEA EBX, [RAX-11]
+; 46:       F6C30F           TEST BL, 15
+; 49:       7503             JNE L0
+; 4B:       FF60FD           JMP [RAX-3]
+; 4E: L0:   41FFA42451FAFFFF JMP [R12-1455]                   ; [#x5200000FF9E8] = #xB800000BF0 ; CALL-SYMBOL
+; 56:       CC0F             INT3 15                          ; Invalid argument count trap
+; disassembly for READ-PROBE
+; Size: 32 bytes. Origin: #xB800BC8B0B                        ; READ-PROBE
+; 0B:       8D47FD           LEA EAX, [RDI-3]
+; 0E:       A80F             TEST AL, 15
+; 10:       7513             JNE L0
+; 12:       8B4701           MOV EAX, [RDI+1]
+; 15:       81785551010000   CMP DWORD PTR [RAX+85], 337
+; 1C:       7507             JNE L0
+; 1E:       488B7F05         MOV RDI, [RDI+5]
+; 22:       C9               LEAVE
+; 23:       F8               CLC
+; 24:       C3               RET
+; 25: L0:   CC1E             INT3 30                          ; OBJECT-NOT-TYPE-ERROR
+; 27:       1C               BYTE #X1C                        ; RDI(d)
+; 28:       13               BYTE #X13                        ; #<SB-KERNEL:LAYOUT (ID=337) for PROBE {5013F003}>
+; 29:       CC0F             INT3 15                          ; Invalid argument count trap

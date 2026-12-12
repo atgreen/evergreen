@@ -1,0 +1,90 @@
+# Compiler and runtime plan
+
+## Decisions and alternatives
+
+Use a Rust substrate for memory, stacks, code installation, platform access and host boundaries. Working proposal for the compiler is Common Lisp cross-compiled from SBCL, with the same sources later compiled by eg2. This permits native Lisp macro expansion, inspection and interactive compiler development. It imposes a strict separation between host and target objects. An all-Rust initial compiler simplifies standalone building but would require separate host interfaces for macros and compile-time evaluation. The ABI proof and object format are independent of that choice.
+
+Use [one native stack per fiber shared by Rust and Lisp](concurrency.md) and one general entry per callable. Managed frames for every call would simplify suspension but add work on every edge. Specialized public entries complicate redefinition and mix tiers at exactly the point where performance matters. Keep specialization inside a body. Start with cooperative collection, explicit transfer returns and synchronous forced compilation. The integrated system requires a dedicated Tier 2 native thread and deterministic version-race tests. No interpreter fallback, no dependence on an optimizing pass for language semantics.
+
+## Ownership and proposed interfaces
+
+Paths below describe the intended implementation. Rust signatures omit module qualification. Lisp signatures name return values after the arrow. All on-disk offsets are little-endian integers, never host pointers.
+
+| Owner | Interface and invariant |
+|---|---|
+| abi/schema.sexp | Single source for tags, object offsets, register masks, map kinds, primitive IDs and version. Generate Rust constants, Lisp constants and assembly offsets. Build fails on disagreement. |
+| runtime/src/verify.rs | `verify(module: &[u8], target: Target) -> Result<VerifiedModule, LoadError>` checks lengths, relocations, entry ranges, masks, maps and required versions. Accept trusted compiler output only. This is no sandbox for arbitrary machine code. |
+| runtime/src/code.rs | `install(module: VerifiedModule, heap: &mut Heap) -> Result<CodeId, LoadError>` roots literals, resolves imports, fixes up writable pages, seals RX, then publishes metadata and entries. Roll back on any failure before publication. |
+| runtime/src/entry.S | `enter(exec, callable_handle, count, argv_handles, result_handle) -> HostStatus` is the outer host trampoline. Probe assembly also implements an independent caller and callee. |
+| runtime/src/heap.rs | `allocate(exec: &mut Execution, kind: Kind, words: usize) -> Result<Handle, Fault>` returns a rooted handle. All references surviving a collecting operation use registered homes. |
+| runtime/src/walk.rs | `walk(cursor: Cursor, visit: impl FnMut(RootSlot)) -> Result<(), MapError>` visits writable roots. Missing metadata stops execution before moving any object. |
+| runtime/src/control.rs | `select_exit(exec: &mut Execution, target: TargetId, packet: PacketId) -> Result<(), Fault>` validates and roots a transfer. Generated Lisp landing blocks own cleanup calls. |
+| compiler/front.lisp | `(lower form environment source) → core-function, diagnostics` resolves namespace and binding IDs, annotates value context and effects. |
+| compiler/template.lisp | `(emit-baseline core target) → code-object` emits bytes and side tables together. |
+| compiler/optimize.lisp | `(optimize-body core profile target) → code-object or decline-reason` uses the identical installer. |
+| lisp/control.lisp and lisp/conditions.lisp | Dynamic binding operators, condition hierarchy, handler search, restarts, debugger and retry macros. Expose the standard Common Lisp interface. |
+| runtime/src/policy.rs | `publish(definition: DefinitionId, expected: Version, body: CodeId) -> PublishResult` checks definition and version atomically under the installation lock. |
+
+## Representation and execution
+
+Before freezing heap layouts or store templates, apply the [extension contracts](extensions.md) for callable instances, weak slots and atomic mutation. Reserve package identity and source origins in core and FASL metadata.
+
+Follow the [representation contract](representation.md) for four-bit pointer tags, signed 63-bit fixnums, list-compatible NIL, immediate binary32, stable side hashes, 32-bit layout IDs, derived pointer restrictions and strict floating point. Conses occupy 16 bytes in dedicated spans. A callable holds a header, raw atomic entry address, tagged environment and tagged metadata. Binding cells are stable roots for current callables. Closures may share code while retaining distinct environments. Redefinition creates a new definition and replaces the binding. Promotion patches the applicable callable entry directly. Constants use traced pools. Keep mutable captured variables in shared cells. Immutable captures may be copied. Preserve identity across serialization, including cycles and uninterned symbols.
+
+Use a single mutator for the first heap probe only. Require multiple workers and parked-fiber scanning for R3. Use a [copying nursery, old mark/sweep and card marking](concurrency.md) from the first real heap. Make the barrier part of the store operation in both tiers. Root construction in progress, including cyclic literals. Use handles at Rust boundaries, with no borrowed heap references across allocation or callback. Keep dynamic special bindings execution-local with fast indexed lookup and undo logs. Native workers schedule many executions. Shared code publication must not embed thread-specific addresses. Lock ordering is installation then metadata then heap, with no Lisp callbacks or safepoint waits while holding these locks.
+
+## Bootstrap and language pipeline
+
+The [bootstrap contract](bootstrap.md) defines the reader, host symbol facade, dependency graphs, compiler macros, compile-time helpers and equality tests. Settle these before backend assumptions leak into expansion.
+
+1. In SBCL, read target forms with real symbols in private packages. Compile target expander sources and helpers to host functions for immediate use. Emit their target definitions according to phase. Build host prerequisites independently of target load order.
+2. Run shared lowering, compiler macros, source transforms and cross-file inline imports before template emission. Keep lexical declarations, explicit effects and source identities in core. Native EVAL, COMPILE and COMPILE-FILE share the pipeline. Report warnings, style warnings and failure values separately.
+3. Emit [native FASLs containing core IR](fasl.md). Load them through native cold-init in a host-constructed stage-1 image. Recompile the same sources on eg2 to produce stage 2. Compare canonical SBCL-hosted eg2 output against eg2-hosted output. Test repeatability separately.
+4. Save images only at quiescence with relocatable code references, explicit resource reopen hooks and optimized compiler bodies free of speculative process dependencies.
+
+## Baseline algorithm
+
+Core is a compact arena of blocks, typed operands and explicit edges. Each operation records source span, value context (discard, primary, fixed count, all), exceptional successor and effect flags (allocate, call, signal, mutate, transfer). Required forms reduce to constants, reads, writes, bind/unbind, closure creation, branches, calls, result packing, dynamic record operations, landing blocks, polls and returns. Preserve left-to-right evaluation. One shared core feeds both tiers. The baseline never executes this representation.
+
+Use a linear preparation scan for labels, use counts, frame slots, maximum outgoing size and dynamic obligations. Reserve homes for values live across joins. Emit machine bytes in block order from prevalidated templates indexed by operation, operand locations and result context. Templates declare inputs, outputs, clobbers, flags, scratch, poll points, relocations and slow edges. Generate fixed-width branch fixups first. Batch text sealing by compilation unit. Avoid per-op allocation, global SSA, repeated decoding and instruction selection searches. Verify maps and patches before installation.
+
+Keep a small register cache with next local use, dirty bits and canonical stack homes. Prefer the destination already holding a dying operand. Evict a dead value first, then the farthest next use. At a join reconcile with the declared block homes. Spill or rematerialize all values needed after a call. All allocatable Lisp registers are volatile. Use the same parallel-move resolver for entry, call, join and tail moves. Spill rooted values before collecting slow edges. Every exceptional successor has its own live set. Unwind-visible variables remain recoverable even when dead on the normal edge.
+
+For `(defun bump (x) (+ x 1))` check count, test fixnum tag, add tagged 2 in a temporary and branch on overflow. Fast return sets primary and count then sets normal status. Slow addition sees the original x and tagged one, supports bignums and type errors and returns through the same convention. Only use this expansion when the standard operator binding permits it. For `(multiple-value-prog1 (f x) (g))` call f, branch on transfer, preserve a packet, call g, discard its results, restore the packet. If g exits nonlocally drop the saved packet. Test both with a forced poll at every legal site.
+
+## Optimization and replacement
+
+Use [shared approximate heat](tiering.md) for entry and backedge counts, threshold crossing to a cold queue and a deterministic force/disable mode. Start experiments at 1024 entries or 16384 backedges. Sample types only at enabled sites. Measure instrumentation overhead separately. Deduplicate by definition and version. Cap queued jobs and compiled bytes. On budget exhaustion continue running the baseline. A failed optimization leaves the original entry untouched and records its reason.
+
+Tier 2 requires [speculative SSA, deoptimization and on-stack replacement](tiering.md). Every speculative exit has a verified native baseline continuation. Every eligible hot loop can enter optimized code within its current invocation. Ordinary entry replacement remains the path for future calls. Keep OSR imports and recovery labels private to the runtime.
+
+Build SSA with explicit value counts, control, effects and exceptional edges. Infer types and ranges, specialize arithmetic and arrays, inline guarded callees, fold pure operations, eliminate dead code and use linear scan allocation. Verify reconstruction state after each transformation. Respect NOTINLINE, debug policy, function identity and dynamic scope. Include loop ID and assumption set in compilation job keys. Keep the matching baseline body alive while any optimized activation can resume it.
+
+## Milestones and exit criteria
+
+The live dependencies are in Beads. Engineering experiments may use a subset of the language. The first public system must meet all integrated requirements.
+
+| Decision | Required evidence |
+|---|---|
+| First native call, eg2-2ec.1 → .2 | Minimum schema, x86-64 register and overflow call between independently assembled bodies, result and transfer checks. No SSA dependency. |
+| Early performance, .2 → .5 → eg2-dik.1 → eg2-y5o | Use host lowering for DEFUN, LET, IF, LOOP, FUNCALL, fixnums and conses. Emit templates, then real SSA with one guarded global inline, checked arithmetic and one post-effect recovery path. Measure the [performance thesis](validation.md) before broadening the system. |
+| Baseline core, eg2-2ec.10 | Require .9 and .11 covering native probes, emission cost, moving roots, transfer primitives and synthetic resume. Independent of the optimizer, condition library, fibers and tooling. |
+| R1 compiler preview, eg2-581 | Linux x86-64 after eg2-y5o and the baseline core pass. Expose the supported subset and forced tiers. |
+| R2 developer system, eg2-amd | Host-built cold image, self-build comparison, full conditions, debugger metadata, native FASLs and measured first-use parity on Linux x86-64. |
+| R3 adaptive Linux, eg2-34g | Both Linux architectures, automatic optimization, precise deopt and OSR, workers, fibers, asynchronous I/O, inspection and profiling. |
+| R4 distribution, eg2-rt5 | Static musl builds, Windows x64, FFI and CFFI, repeat platform and load gates for each shipped target. |
+| R5 ecosystem, eg2-uvp | Language conformance dispositions, application delivery, library and editor integration, measured application and declared-code cohorts. |
+
+Implement target probes and metadata contracts from day one. Release gates order evidence and scope, without forcing all work to wait for a preceding release. No preview claims complete ANSI behavior.
+
+eg2-dmj covers remaining ANSI packages and reader, numbers, characters, arrays, sequences, hash tables, structures, CLOS method combination and reinitialization, streams, printer, FORMAT, pathnames, files, compilation and environment. Run independent conformance suites and differential tests for specified behavior. Preserve a named disposition for implementation-defined cases. Require cold bootstrap, repeatable compiled-file loads, a working REPL and debugger, and real ASDF library loads before claiming general usability.
+
+## Dedicated optimizing compiler thread
+
+Follow the separation of queue and compiler thread in [HotSpot's CompileBroker](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/compiler/compileBroker.cpp). Begin with one dedicated native thread per runtime for Tier 2. It owns a pinned root execution with one Rust/Lisp stack and no user fiber work. Start it after genesis and compiler initialization. Baseline emission, macro expansion, reader effects, COMPILE, EVAL and COMPILE-FILE preserve the caller's environment and synchronous ordering. The experimental synchronous optimizer remains available for deterministic tests.
+
+On a heat threshold, try to enqueue a small immutable job reference without waiting. Use a bounded multi-producer queue, deduplicate by definition, revision, entry or loop, shape and dependency generation, and cap retained IR and code bytes. A full queue backs off and leaves baseline running. Prefer hot OSR requests with aging for ordinary entries. The compiler consumes core IR and frozen profile snapshots. Never capture an application stack, borrowed heap pointer or dynamic binding. Never rerun user macros or compile-time effects. Disable recursive submission from the compiler itself.
+
+Register queued and active handles as roots. The compiler polls at bounded intervals in long passes, publishes its cursor before sleeping and observes the same [GC epoch](concurrency.md) as application workers. Hold no queue lock during compilation, allocation, registration or a safepoint wait. Recheck revision and dependencies at installation. Discard stale results before exposure. Follow the [target publication protocol](targets.md) for code and data. Future calls see the new entry. A running loop takes OSR at a subsequent mapped poll. Compiler failures record diagnostics and leave baseline executable.
+
+For shutdown and image save, close submission, cancel queued jobs, stop active work at a safe boundary, release handles and join without holding runtime locks. Do not serialize queues, thread identities or pending publications. Recreate on restart. Measure wait time, compile CPU, failed admission, stale work, memory, first optimized execution and application latency under contention. Test a paused compiler while the mutator continues, full queues, redefinition, GC, cancellation, save and debugger attachment. Require these before automatic tiering.

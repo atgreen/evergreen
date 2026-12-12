@@ -1,0 +1,41 @@
+# eg2
+
+A proposed native Common Lisp implementation. Tier 1 emits machine code from templates. Tier 2 uses profiles, guarded inlining and speculative SSA. OSR enters optimized loops already running. Deoptimization resumes native baseline code. Both tiers use one Lisp calling convention and share a single native stack with Rust on each fiber.
+
+**Status** — architecture, executable reference tests and freestanding ABI probes. No eg2 compiler or GC exists yet. Rust is the runtime language. SBCL is the primary bootstrap host. Miser is the independent host candidate. The release plan covers Linux x86-64 and AArch64 with glibc or static musl, and Windows x86-64. A dedicated native thread handles Tier 2 while callers continue in baseline code.
+
+## First decision
+
+Can speculative compilation beat SBCL on ordinary unannotated Lisp? Test that early on x86-64. FASL loading through first use must match or beat SBCL on each [latency workload](docs/validation.md#fasl-load-through-first-use). The [benchmark plan and reference data](docs/validation.md) define a measurable decision before language breadth. The [implementation sequence](docs/compiler.md) separates that experiment from the later release requirements.
+
+## Design
+
+* [Bootstrap, target symbols, compiler macros and shared source transforms](docs/bootstrap.md)
+* [Implementation plans for eight runtime extensions](docs/extensions.md)
+* [Evergreen feature audit](docs/evergreen.md) and [EGCL-FFI compatibility for CFFI](docs/ffi.md)
+* [Object layout, Evergreen and SBCL tag comparison](docs/representation.md)
+* [Lisp ABI](docs/abi.md) and [backend mappings](docs/targets.md)
+* [Shared stacks, native threads, fibers, special bindings and generational GC](docs/concurrency.md)
+* [Profile-guided SSA, inlining, deoptimization and OSR](docs/tiering.md)
+* [Native FASLs with core IR and compiler warmup](docs/fasl.md)
+* [Lisp condition system](docs/conditions.md) and [introspection, profiling, GDB and DWARF](docs/tooling.md)
+
+## Run the controls
+
+```sh
+tests/bootstrap/run.sh
+# Optional second host, requires ../miser
+tests/bootstrap/miser.sh
+python3 bench/layout/check.py
+sbcl --noinform --script tests/float.lisp
+sbcl --noinform --script tests/abi.lisp
+sbcl --noinform --script tests/tiering.lisp
+tests/targets/run.sh
+tests/platform/run.sh
+python3 tests/ffi/check.py
+sbcl --noinform --script bench/named.lisp
+sbcl --noinform --script bench/thesis.lisp
+bd ready
+```
+
+The Lisp programs test reference behavior under SBCL. The assembly probes test candidate conventions on static binaries. Neither demonstrates eg2 throughput or tier transitions.
