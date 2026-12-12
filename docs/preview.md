@@ -39,8 +39,23 @@ optional trace output go to stderr. Errors have nonzero exit status.
   transfer specialized code to its corresponding baseline.
 * `--trace` shows the selected tier, entry, definition count, emitted
   guards for inlined calls, entry text size and deoptimization count.
-  Inlining candidates come from definitions in the file. There is no
-  runtime training or automatic promotion in the preview.
+  Candidates come from same-file definitions and explicit inline
+  exports. The preview has no runtime training or automatic promotion.
+
+## Compiling several files
+
+```sh
+target/release/egcl --tier optimized --trace --provider tests/preview/provider.lisp --script tests/preview/consumer.lisp 39
+```
+
+This prints 42 and reports one guard. The producer declares MATH:ADD
+inline. MATH:SUBTRACT remains a normal call. Repeat `--provider FILE`
+before `--script` or `--eval` to compile providers in order. Each file
+starts in CL-USER with a fresh macro environment. Packages, literal
+indices and native linkage slots belong to the entire invocation.
+A provider's private macros run during its own compilation. Consumers
+receive only the [in-memory inline interface](fasl.md#compile-time-imports).
+All definitions link together once. Duplicate definitions are errors.
 
 ## Current scope
 
