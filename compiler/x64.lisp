@@ -343,6 +343,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (destructuring-bind (groups slot) imm
                (egcl.abi::emit-combine-values c groups slot transfer)
                (when slot (resume id 1))))
+            (:nth-value
+             (assert (eq (car a) :slot))
+             (egcl.abi::emit-nth-value c (lambda () (into 1 a)) (guard-target p))
+             (move-one dst '(:reg 0)))
             (:bind-values
              (egcl.abi::emit-bind-values c (mapcar #'ssa-value-home (ssa-node-packet-outputs n))
                                          (lambda (home r) (memory #x89 r home))))
