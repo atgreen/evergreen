@@ -1,0 +1,419 @@
+```text
+/goal Implement Evergreen Common Lisp (EGCL), a production-quality,
+high-performance, self-hosting implementation of ANSI Common Lisp,
+following the architecture and implementation plan in this repository.
+
+Continue working autonomously through the implementation milestones
+until the implementation is complete, validated, and ready for release.
+
+PROJECT IDENTITY
+
+The implementation is called Evergreen Common Lisp.
+
+- Executable: egcl
+- LISP-IMPLEMENTATION-TYPE: "Evergreen Common Lisp"
+- Implementation feature: :EGCL in *FEATURES*
+- Implementation-specific package prefix: EGCL
+- Foreign function interface package: EGCL-FFI
+
+eg2 is the development repository name. Avoid introducing eg2 as a
+public implementation identity. Preserve existing Beads identifiers.
+
+STARTING POINT
+
+Read AGENTS.md, README.md, every document under docs/, the existing
+tests and benchmarks, and the Beads issue graph before making major
+implementation decisions.
+
+The repository contains a detailed architecture, executable semantic
+oracles, assembly probes, benchmark controls, and an implementation
+dependency graph. The initial planning baseline is commit e7378cb.
+
+Use these as the starting point. Begin implementing promptly.
+
+Consult ~/git/evergreen for lessons, algorithms, compatibility
+requirements and existing library integrations. Pay particular
+attention to its performance problems at execution-tier boundaries.
+Do not reproduce those architectural problems.
+
+Consult ~/git/miser as an independent bootstrap host candidate.
+SBCL remains the primary bootstrap host.
+
+ARCHITECTURAL REQUIREMENTS
+
+Preserve the following fundamental design decisions.
+
+1. Native execution
+
+   Tier 1 is an extremely fast template-based native compiler.
+   Tier 2 is an optimizing SSA compiler supporting profile-guided
+   optimization, speculative specialization, guarded inlining,
+   deoptimization and on-stack replacement.
+
+   Both tiers generate native machine code and share one calling
+   convention. Ordinary calls between tiers must have essentially
+   the same cost as calls within a tier.
+
+   Do not introduce a bytecode execution tier or interpreter as a
+   shortcut to implementing the native compiler.
+
+2. Runtime and ABI
+
+   Implement the runtime in Rust and the compiler and standard
+   library in Common Lisp wherever practical.
+
+   Use a single native stack shared by Lisp and Rust on each fiber.
+
+   Follow the versioned ABI, representation and target specifications.
+   Preserve efficient register use, caller-saved managed registers,
+   multiple values, precise stack maps, non-local control transfer,
+   dynamic bindings, closures, callable instances and foreign calls.
+
+   Every optimization must preserve Common Lisp semantics, including
+   observable effects during deoptimization and OSR.
+
+3. Memory management
+
+   Implement precise generational garbage collection with a copying
+   nursery, remembered sets, write barriers and safepoints.
+
+   Support stable object identity, weak references, weak hash tables,
+   finalization, pinning and GC-aware atomic operations.
+
+   Design allocation and collection for real allocation-intensive
+   Lisp workloads.
+
+4. Adaptive compilation
+
+   Run optimizing compilation on dedicated native compiler threads
+   while application threads continue executing baseline code.
+
+   Support safe installation, invalidation and reclamation of
+   generated code. Handle function redefinition, method changes,
+   class redefinition and invalidated speculative assumptions.
+
+   Preserve strict floating-point semantics across tiers and hosts.
+
+5. Bootstrap and compilation
+
+   Build a real cross-compiler hosted initially by SBCL.
+
+   Maintain explicit separation between host and target environments.
+   Implement the target reader, macro expansion, compiler macros,
+   compile-time evaluation, EVAL-WHEN, source transforms and inline
+   information according to docs/bootstrap.md.
+
+   Generate the cold image on the bootstrap host.
+
+   Achieve self-hosting and compare normalized cross-compiled and
+   self-compiled output. Investigate every unexplained difference.
+
+   Provide native FASLs containing directly usable template-generated
+   machine code, relocations, metadata and portable core IR for
+   subsequent optimization.
+
+6. Platforms and concurrency
+
+   Design for x86-64 and AArch64 from the beginning.
+
+   Support Linux with glibc, fully static Linux builds using musl,
+   and Windows x86-64.
+
+   Implement native threads and migratable M:N fibers, fiber-local
+   dynamic bindings, synchronization primitives and fiber-aware I/O.
+
+   Maintain platform abstraction boundaries without imposing
+   unnecessary overhead on common execution paths.
+
+7. Common Lisp and ecosystem
+
+   Implement ANSI Common Lisp, including the full condition and
+   restart system, CLOS, the Metaobject Protocol, Gray streams,
+   package-local nicknames, compiler macros and interactive
+   development facilities.
+
+   Preserve compatibility with the existing Evergreen EGCL-FFI API
+   wherever practical so that its CFFI port can be reused.
+
+   Support ASDF, real Common Lisp libraries, saved images,
+   application delivery and tree shaking.
+
+   Provide introspection, profiling, source-level debugging, DWARF,
+   GDB JIT integration, platform unwind information and the facilities
+   needed by SLIME and SLY.
+
+IMPLEMENTATION ORDER
+
+Use Beads as the authoritative implementation dependency graph.
+
+Begin with eg2-2ec.1, the versioned ABI schema and verifier, and
+eg2-ajv, the target reader and seed macro library.
+
+Prioritize the smallest executable path through the system that
+demonstrates the architecture.
+
+Reach eg2-y5o, the early speculative optimization experiment, as soon
+as its real prerequisites permit. Do not make complete ANSI coverage,
+all platforms, the full debugger, or the complete runtime prerequisites
+for answering the early performance question.
+
+Proceed through the staged release milestones defined in
+docs/compiler.md.
+
+- R1, eg2-581: compiler preview
+- R2, eg2-amd: self-hosted developer system
+- R3, eg2-34g: adaptive Linux implementation
+- R4, eg2-rt5: distribution and platform support
+- R5, eg2-uvp: ecosystem, conformance and application delivery
+
+Continue beyond individual milestones without waiting for routine
+approval.
+
+PERFORMANCE OBJECTIVES
+
+The central engineering objective is to produce a Common Lisp
+implementation capable of outperforming SBCL on meaningful workloads.
+
+Measure performance continuously, beginning with the earliest native
+execution experiments.
+
+Follow docs/validation.md and preserve its statistical methodology.
+
+In particular:
+
+- Demonstrate negligible overhead at native tier boundaries.
+- Demonstrate genuine speculative optimization wins on ordinary
+  undeclared Lisp code.
+- Measure declared and undeclared workloads separately.
+- Measure CLOS dispatch, closures, generic arithmetic, sequence
+  operations and allocation-intensive programs.
+- Measure compilation throughput, installation overhead and
+  end-to-end compilation latency.
+- Match or beat SBCL when loading a FASL and using its contents
+  for the first time.
+- Measure startup time, memory consumption, generated code size,
+  GC throughput and pause latency.
+- Validate performance against real applications and established
+  benchmark suites.
+
+Inspect generated assembly frequently. Use hardware performance
+counters where available.
+
+Do not accept benchmark improvements caused by eliminated workloads,
+weaker semantics, reduced safety, inappropriate declarations,
+unmatched inputs or measurement artifacts.
+
+If the early speculative experiment fails, investigate the cause,
+record the evidence, revise the architecture where justified, and
+repeat the experiment.
+
+Never silently weaken an acceptance criterion to make a milestone
+pass.
+
+ENGINEERING PRACTICES
+
+Work incrementally. Prefer small, working, independently testable
+changes.
+
+Write regression tests for every discovered correctness defect.
+Exercise negative cases, malformed metadata, uncommon control
+transfers, forced collections and exceptional execution paths.
+
+Use SBCL as a differential testing oracle where appropriate.
+Distinguish implementation-defined behavior from ANSI requirements.
+
+Maintain executable tests of the actual implementation. Reference
+oracles, design documents, assembly examples and mocked execution
+cannot substitute for running generated EGCL code.
+
+Maintain the documentation alongside the implementation. When
+evidence contradicts the design, update the design, its tests and
+the affected Beads dependencies together.
+
+Keep Rust unsafe code narrow, documented and reviewable. State the
+invariants on which each unsafe operation relies.
+
+Avoid unnecessary dependencies, premature abstractions, speculative
+infrastructure and large untested rewrites.
+
+Do not leave placeholder implementations, silent fallbacks or
+unimplemented execution paths disguised as completed features.
+
+ISSUE TRACKING
+
+Use Beads continuously.
+
+- Run bd prime and bd ready when beginning or resuming work.
+- Inspect and claim an issue before implementing it.
+- Record discoveries, defects and follow-up work immediately.
+- Maintain accurate dependencies.
+- Record implementation decisions and validation evidence in the
+  relevant issue.
+- Close an issue only when its acceptance criteria are satisfied.
+- Keep the dependency graph free of cycles.
+- Maintain the repository's Beads export and follow its configured
+  synchronization workflow.
+
+Do not maintain a separate Markdown TODO list.
+
+GIT AND COMMIT POLICY
+
+You are explicitly authorized to create local Git commits throughout
+this goal without requesting permission for each commit.
+
+Work on main unless a separate branch is justified by an isolated
+experiment or substantial architectural change.
+
+Commit frequently at coherent, tested checkpoints. Each commit should
+represent one understandable engineering change and leave the
+repository in a usable state.
+
+Do not accumulate an entire milestone into a single commit.
+Do not create meaningless commits merely to demonstrate activity.
+Do not rewrite published history, force-push, create a remote or
+push to a remote without separate authorization.
+
+Review the staged diff before every commit. Exclude build artifacts,
+temporary files, credentials, unrelated changes and machine-local
+configuration.
+
+COMMIT MESSAGE REQUIREMENTS
+
+Write commit messages for experienced compiler and runtime engineers
+who may need to understand the change years later.
+
+Use this subject format:
+
+    subsystem: Imperative summary of the change
+
+Use lowercase subsystem names such as:
+
+    abi, runtime, gc, compiler, reader, bootstrap, core, templates,
+    x86-64, aarch64, ssa, optimizer, deopt, osr, fasl, threads,
+    fibers, ffi, clos, conditions, debugger, profiler, build,
+    tests, bench, docs
+
+Keep the subject concise, preferably within 72 characters.
+Use the imperative mood and omit the trailing period.
+
+Separate the subject from the body with a blank line.
+Wrap prose at approximately 72 characters.
+
+For substantive changes, explain:
+
+- What problem motivated the change.
+- Why the chosen solution is appropriate.
+- Which invariants or architectural decisions matter.
+- Any compatibility, ABI, representation or performance consequences.
+- How the change was verified.
+
+Explain non-obvious reasoning. Avoid narrating the diff.
+
+Performance commits must include actual before-and-after measurements,
+the relevant platform and workload, and appropriate uncertainty when
+available. Distinguish measured improvements from expected ones.
+
+End each commit with a Beads trailer identifying the relevant issues.
+
+    Beads: eg2-2ec.1
+
+Use multiple identifiers when appropriate.
+
+Do not include AI attribution, agent signatures, generated-by notices,
+session identifiers, conversational commentary, emojis or generic
+progress reports.
+
+Avoid vague subjects such as:
+
+    Initial implementation
+    Update code
+    Fix bugs
+    Make progress on compiler
+    Implement phase 2
+    Various improvements
+
+Example of a good commit message:
+
+    abi: Reject interior pointers in safepoint maps
+
+    The copying nursery can relocate an array while optimized code
+    holds an address into its payload. Treating that address as a
+    tagged root would leave the resumed loop with a stale pointer.
+
+    Require a tagged owner and a reconstructible byte offset at
+    safepoints. Reject maps containing an independently live managed
+    interior address.
+
+    This keeps the first stack map format independent of derived
+    pointer relocation.
+
+    Add verifier tests for valid owner-offset pairs and malformed
+    maps.
+
+    Beads: eg2-2ec.1
+
+Another example:
+
+    compiler: Preserve compiler macro expansion environments
+
+    Compiler macro functions can inspect lexical declarations and
+    local macro definitions through their environment argument.
+    Passing the global environment produced incorrect expansions
+    inside MACROLET and LOCALLY.
+
+    Thread the lexical environment through shared call lowering so
+    both native tiers consume the same expansion. Preserve NOTINLINE
+    declarations and identity-based expansion refusal.
+
+    Exercise direct calls, FUNCALL and SETF function names in the
+    bootstrap corpus.
+
+    Beads: eg2-gwu
+
+These examples illustrate the desired writing style. Only describe
+changes and verification that actually occurred.
+
+AUTONOMY AND CONTINUITY
+
+Make routine engineering decisions independently.
+
+Use the existing design as a strong starting point while remaining
+willing to revise decisions when implementation evidence warrants it.
+
+When blocked on one task, pursue independent ready work. Ask for
+guidance when a genuinely consequential product decision, unavailable
+resource or irreversible action requires user involvement.
+
+Periodically report meaningful progress, completed milestones,
+important findings and measured results. Keep these reports concise.
+
+At every session boundary, leave the repository, commit history,
+documentation and Beads state sufficient for another session to
+continue without reconstructing the project's history from chat.
+
+Do not declare success merely because a planning milestone is complete,
+a reference test passes, or a prototype executes.
+
+DEFINITION OF DONE
+
+The goal is complete when Evergreen Common Lisp is a working,
+self-hosting, independently usable Common Lisp implementation that:
+
+- Builds reproducibly from documented bootstrap prerequisites.
+- Executes Lisp using its own native compiler and runtime.
+- Supports both native compilation tiers and verified transitions.
+- Passes the documented correctness and conformance gates.
+- Meets the documented platform and distribution requirements.
+- Loads and runs substantial real-world Common Lisp software.
+- Provides practical interactive development and debugging tools.
+- Meets the documented performance acceptance criteria.
+- Has reproducible benchmark evidence supporting its performance
+  claims.
+- Has accurate user, developer, build and architecture documentation.
+- Has no unresolved release-blocking defects.
+
+Report any unmet acceptance criteria honestly. Continue working until
+they are resolved or a concrete external blocker prevents progress.
+
+Begin implementation now.
+```
