@@ -49,7 +49,7 @@
     (setf (gethash "KEYWORD" (world-packages w)) (find-package :keyword)
           (gethash (find-package :keyword) (world-names w)) "KEYWORD")
     ;; Only syntax and operations with compatible expansion-time semantics.
-    (dolist (s '(nil t quote function lambda let let* if progn declare ignore
+    (dolist (s '(nil t quote function lambda let let* if progn declare ignore type the simple-vector
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
                  list list* append nconc cons car cdr atom eq eql equal
                  + - * / = < > <= >= integer fixnum unsigned-byte

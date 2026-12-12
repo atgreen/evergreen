@@ -194,3 +194,31 @@ calls, redefinition. These timings exclude actual GC and dynamic training.
 ```sh
 python3 bench/report.py --policies bench/flow-x64.csv
 ```
+
+### Shared declarations
+
+Both implementations now also read [one declared source](declared.lisp).
+This uses ordinary simple vectors, a bounded integer loop count, fixnum
+operands and accumulator, and THE on the loaded value. There is no global
+FTYPE. SBCL3 runs at speed 3, safety 1, debug 0 with NOTINLINE on BENCH-INC.
+EGCL uses the guarded observation from the earlier protocol. Each validates
+a one-unit integer mutation and observes redefinition. STATIC requests SBCL
+inlining and omits redefinition. This is a separate ceiling comparison.
+
+| Kernel | EGCL ns | SBCL ns | Paired EGCL/SBCL time, 95% interval |
+|---|---:|---:|---:|
+| Redefinable named call | 0.4372 | 0.9266 | 0.471 [0.469, 0.476] |
+| Arithmetic | 0.3200 | 0.2102 | 1.521 [1.517, 1.544] |
+| Guarded named call vs STATIC | 0.4372 | 0.2084 | 2.102 [2.090, 2.109] |
+
+The [105 samples](declared-x64.csv) use the same machine and 21-block
+protocol. SBCL3 retires 36 instructions per named element in this version,
+compared with 31 in the separate FTYPE control. EGCL retains 19 named and
+16 arithmetic instructions per iteration, matching its undeclared loops.
+These results measure small hot loops with supplied observations. They
+exclude workload training, promotion and the cost of actual collection.
+
+```sh
+python3 bench/pairs.py --declared build/declared.csv
+python3 bench/report.py --declared build/declared.csv
+```

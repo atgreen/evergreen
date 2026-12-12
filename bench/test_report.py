@@ -47,6 +47,12 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.read()
 
+    def test_declared(self):
+        self.make_rows(pairs.DECLARED)
+        self.assertEqual(len(self.read()["NAMED"]["STATIC"]), 21)
+        with self.assertRaises(ValueError):
+            report.read(self.path, pairs.POLICIES)
+
     def test_complete(self):
         self.assertEqual(len(self.read()["NAMED"]["SPEC"]), 21)
         self.assertEqual(report.confidence([1.0]*21), (1.0, 1.0, 1.0))

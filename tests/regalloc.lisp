@@ -105,3 +105,24 @@
                 (:sub -4611686018427387903 1 t)))
   (destructuring-bind (op a b safe) case
     (assert (eq safe (nth-value 1 (numeric-range op (cons a a) (cons b b)))))))
+
+;; Declarations guide specialization. Even out-of-range tagged inputs must
+;; recover at the entry PC before using those facts to remove guards.
+(let* ((s (new-session)) (w (session-world s))
+       (core (with-input-from-string (in "
+          (defun bounded (x xs)
+            (declare (type (integer -2 2) x) (type (simple-vector 5) xs))
+            (aref xs (+ x 2)))")
+               (lower-seed s (read-target w in) nil)))
+       (plan (entry-guards (build-ssa core 216 1))))
+  (assert (equalp plan #((-2 . 2) (:vector . 5))))
+  (egcl.abi::save-test "BOUNDED" 216 1 2 (core-function-homes core)
+                       (core-function-operations core))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "BOUNDED-SPEC"
+             (specialize core 216 1 nil))
+  (dolist (source '("(defun invalid (a) (declare (type fixnum b)) a)"
+                    "(defun invalid (a) (declare (type (integer 3 2) a)) a)"
+                    "(defun invalid (a) (declare (type (simple-vector -1) a)) a)"))
+    (assert (handler-case (with-input-from-string (in source)
+                            (lower-seed s (read-target w in) nil) nil)
+              (error () t)))))

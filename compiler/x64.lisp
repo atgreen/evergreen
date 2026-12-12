@@ -136,7 +136,14 @@
       ;; Entry misses precede any user effects. All canonical homes
       ;; already contain the values expected by the first baseline PC.
       (loop for guard across guards for r in argument-registers
-            do (cond ((integer-fact-p guard) (test-tag r entry-miss))
+            do (cond ((integer-fact-p guard)
+                      (test-tag r entry-miss)
+                      (unless (= (car guard) +fix-low+)
+                        (rex 7 r) (emit #x81) (modrm #xc0 7 r)
+                        (word32 (* 2 (car guard))) (branch #x8c entry-miss))
+                      (unless (= (cdr guard) +fix-high+)
+                        (rex 7 r) (emit #x81) (modrm #xc0 7 r)
+                        (word32 (* 2 (cdr guard))) (branch #x8f entry-miss)))
                      ((vector-fact-p guard)
                       (vector-check (list :reg r) entry-miss)
                       (when (plusp (cdr guard))
