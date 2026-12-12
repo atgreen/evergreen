@@ -6,8 +6,19 @@ use egcl_runtime::{
 use std::{collections::HashMap, fs, process::Command};
 
 fn fixtures() -> HashMap<String, Vec<u8>> {
-    let path = std::env::temp_dir().join(format!("egcl-test-{}", std::process::id()));
+    struct FixtureDir(std::path::PathBuf);
+    impl Drop for FixtureDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("egcl-test-{}-{nonce}", std::process::id()));
     fs::create_dir(&path).unwrap();
+    let _guard = FixtureDir(path.clone());
     let result = Command::new("sbcl")
         .args([
             "--noinform",
@@ -35,7 +46,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
         })
         .collect::<HashMap<_, _>>();
     assert!(!files.contains_key("COMPILE-ONLY"));
-    fs::remove_dir_all(path).unwrap();
+
     files
 }
 
@@ -43,6 +54,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 fn native_pipeline() {
     let files = fixtures();
     check_moving_gc(&files);
+    check_split_gc(&files);
     check_allocation_poll(&files["STACK-ONLY"]);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -340,15 +352,24 @@ fn check_allocation_poll(bytes: &[u8]) {
 
 fn check_kernels(files: &HashMap<String, Vec<u8>>) {
     use egcl_runtime::data::{SimpleVector, rational_parts};
-    for tier in ["BASE", "SSA"] {
+    for tier in ["BASE", "SSA", "SPLIT", "SPEC"] {
         let mut w = Window::reserve(1).unwrap();
+        let body = |name: &str, suffix: &str| verify(&files[&format!("{name}-{suffix}")]).unwrap();
+        let inc = w.install(body("BENCH-INC", "BASE")).unwrap();
+        w.bind(0, inc).unwrap();
+        let replacement = w.install(body("REPLACEMENT", "BASE")).unwrap();
         let install = |w: &mut Window, name: &str| {
-            w.install(verify(&files[&format!("{name}-{tier}")]).unwrap())
+            if matches!(tier, "BASE" | "SSA") {
+                return w.install(body(name, tier)).unwrap();
+            }
+            let baseline = w.install(body(name, "BASE")).unwrap();
+            assert_eq!(
+                w.install_specialized(body(name, tier), inc, &[inc]),
+                Err(LoadError::Resume)
+            );
+            w.install_specialized(body(name, tier), baseline, &[inc])
                 .unwrap()
         };
-        let inc = install(&mut w, "BENCH-INC");
-        w.bind(0, inc).unwrap();
-        let replacement = install(&mut w, "REPLACEMENT");
         let named = install(&mut w, "BENCH-NAMED");
         let arith = install(&mut w, "BENCH-ARITHMETIC");
         let counted = install(&mut w, "COUNTED");
@@ -364,6 +385,13 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.invoke(counted, &[200]).unwrap()[1], 9900);
             assert_eq!(w.invoke(named, &[0, v.tagged()]).unwrap()[1], 0);
             assert_eq!(w.invoke(named, &[32768, v.tagged()]).unwrap()[1], 49152);
+            assert_eq!(w.last_deopts, 0);
+            if tier == "SPEC" {
+                assert!(w.metadata(named).unwrap().returns.is_empty());
+            }
+            if tier == "SPLIT" {
+                assert_eq!(w.metadata(named).unwrap().returns.len(), 1);
+            }
             assert_eq!(w.invoke(arith, &[32768, v.tagged(), 8]).unwrap()[1], 49160);
             assert_eq!(w.invoke(named, &[2, 0]), Err(2));
             let empty = SimpleVector::new(0);
@@ -375,10 +403,49 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
                     .invoke(id, &args[..if id == named { 2 } else { 3 }])
                     .unwrap()[1];
                 assert_eq!(rational_parts(val), Some((24577, 2)));
+                if tier == "SPEC" {
+                    assert_eq!(w.last_deopts, 1);
+                }
             }
             w.bind(0, replacement).unwrap();
             let val = w.invoke(named, &[16384, v.tagged()]).unwrap()[1];
             assert_eq!(rational_parts(val), Some((-24577, 2)));
+            if tier == "SPEC" {
+                assert_eq!(w.last_deopts, 1);
+            }
         }
+    }
+}
+
+fn check_split_gc(files: &HashMap<String, Vec<u8>>) {
+    for force_miss in [false, true] {
+        let mut w = Window::reserve(1).unwrap();
+        w.conses = egcl_runtime::heap::ConsSpace::new(4);
+        let effect = w.install(verify(&files["ALLOCATE-ONCE"]).unwrap()).unwrap();
+        w.bind(0, effect).unwrap();
+        let base = w.install(verify(&files["AFTER-GC"]).unwrap()).unwrap();
+        let split = w
+            .install_specialized(verify(&files["AFTER-GC-SPLIT"]).unwrap(), base, &[])
+            .unwrap();
+        let value = if force_miss {
+            w.numbers.rational(3, 2).unwrap()
+        } else {
+            40
+        };
+        let root = w.conses.cons(value, 0).unwrap();
+        // The live list must be spilled across the call. No other root
+        // retains it. The helper polls and then consumes exactly one cell.
+        let result = unsafe { w.invoke_with_gc(split, &[root], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, usize::from(force_miss));
+        assert_eq!(w.conses.fields(root), None);
+        // The caller returns either a tagged fixnum or a pinned ratio.
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(result[1]) },
+            Some(if force_miss { (5, 2) } else { (21, 1) })
+        );
+        // A repeated effect would leave only one free cell.
+        assert!(w.conses.cons(0, 0).is_some());
+        assert!(w.conses.cons(0, 0).is_some());
+        assert!(w.conses.cons(0, 0).is_none());
     }
 }

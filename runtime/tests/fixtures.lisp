@@ -71,6 +71,9 @@
              (write-sequence bytes f))))
 
 (load "../compiler/optimize.lisp")
+(load "../compiler/regalloc.lisp")
+(load "../compiler/x64.lisp")
 (load "../tests/ssa.lisp")
 (load "../bench/compile.lisp")
 (compile-kernels (pathname (second sb-ext:*posix-argv*)))
+(load "../tests/regalloc.lisp")

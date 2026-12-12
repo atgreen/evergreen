@@ -69,3 +69,45 @@ definitions feed the same low-level templates as baseline. Only proven
 in-range integer additions of known constants fold. Test inputs and
 negative recovery cases are in [tests/ssa.lisp](../tests/ssa.lisp).
 Native tier transitions are separate from this construction test.
+
+## Split register allocation
+
+[The split allocator](../compiler/regalloc.lisp) computes live-in sets to a
+fixed point. Each instruction has input and result locations, a pre-commit
+recovery map, and separate normal and branch moves. A value can have
+register, stack and rematerialized fragments. A hole consumes no register.
+When pressure forces eviction the allocator spills the farthest next use in
+the block. Copies can reuse dying inputs. Each join has a common incoming
+layout. Serialize parallel assignments with a reserved cycle temporary.
+The symbolic verifier checks use locations and edge moves before emission.
+Arbitrary core fixtures retain all recovery homes by default. The restricted
+source subset retains continuation inputs using liveness, without support
+for extra debugger-visible locals yet.
+
+The first [x86-64 selector](../compiler/x64.lisp) reserves RAX for results
+and R11 for cycle moves. Ordinary calls force live values into tagged homes
+before argument shuffle. Returning results enter the designated home before
+any use. Poll requests and failed speculation use cold blocks that restore
+the baseline homes, preserving the caller frame and return PC. EGC1 fixup
+4 resolves an operation to the matching baseline definition, revision and
+frame. Fixups 5 and 6 compare a current binding to a pinned identity from
+an observed revision-one body. The first inliner accepts only complete
+two-argument arithmetic bodies. A guard miss resumes the original operation
+with its already evaluated operands. The bootstrap window retains both
+bodies for its lifetime and uses a counter in the execution prefix to
+observe exits. This subset does not handle inlined frames with pending
+effects, asynchronous invalidation or OSR.
+
+Run `cargo test --offline --test templates`. The allocator checks both
+target masks. Native split execution is currently x86-64 only. Stress with
+two allocatable registers, a suspended caller whose sole live list moves
+during the call, and a guard miss after allocation. The helper must allocate
+exactly once. The unspecialized template path remains available.
+
+### Remaining allocation work
+
+Track FP and SIMD banks, aliasing subregisters, multi-result constraints,
+frequency-weighted split costs, slot reuse and allocation latency in
+eg2-5s1. Preserve fixed operand interference, writable root maps and
+reconstructible states through every added register class. Test forced
+shortages and randomized legal move cycles against the symbolic verifier.
