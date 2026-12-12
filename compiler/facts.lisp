@@ -128,5 +128,5 @@ SSA builder does. A missing state means no incoming path has arrived."
                   (:copy (aref state a))
                   (:constant (fix-range (ssa-node-immediate n) (ssa-node-immediate n)))
                   ((:add :sub :logand) (numeric-range op (aref state a) (aref state b))))))
-        (unless (member op '(:jump :return :numeric-failure)) (send (1+ i) state))))
+        (unless (member op '(:jump :return :forward-call :numeric-failure)) (send (1+ i) state))))
     states))

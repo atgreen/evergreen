@@ -86,7 +86,7 @@ fn native_control_and_values() {
 fn fail_without_running_a_partial_unit() {
     run(&["--tier", "invalid", "--eval", "1"], Err("unknown tier"));
     run(
-        &["--tier", "optimized", "--eval", "(values 1 2)"],
+        &["--tier", "optimized", "--eval", "(cons 1 2)"],
         Err("cannot lower"),
     );
     run(&["--eval", "(missing 1)"], Err("Undefined function"));
@@ -455,9 +455,53 @@ fn native_type_predicates() {
         }
         if tier != "optimized" {
             run(
-                &["--tier", tier, "--eval",
-                  "(let ((x (cons 1 2))) (values (listp x) (consp x) (atom x) (symbolp x) (not x)))"],
+                &[
+                    "--tier",
+                    tier,
+                    "--eval",
+                    "(let ((x (cons 1 2))) (values (listp x) (consp x) (atom x) (symbolp x) (not x)))",
+                ],
                 Ok("T\nT\nNIL\nNIL\nNIL\n"),
+            );
+        }
+    }
+}
+
+#[test]
+fn optimized_result_packets() {
+    for (form, expected) in [
+        ("(values)", ""),
+        ("(if nil (values 1) (values :two 3))", ":TWO\n3\n"),
+        ("(values 1 2 3)", "1\n2\n3\n"),
+        ("(values 1 2 3 4)", "1\n2\n3\n4\n"),
+        (
+            r#"(let ((x (format nil "~A" 42)))
+              (values x :b x 4 5 6 7 8 9 10 11 12 13 14 x))"#,
+            "\"42\"\n:B\n\"42\"\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n\"42\"\n",
+        ),
+    ] {
+        let trace = run(
+            &["--tier", "optimized", "--trace", "--eval", form],
+            Ok(expected),
+        );
+        assert!(trace.contains("deoptimizations=0"));
+    }
+}
+
+#[test]
+fn forward_variable_count() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
+    for tier in ["template", "ssa", "optimized"] {
+        for (entry, input, output) in [
+            ("main", "0", ""),
+            ("main", "5", "6\n5\n:THIRD\n5\n6\n"),
+            ("main", "11", ":OUTSIDE\n11\n"),
+            ("primary", "0", "NIL\n:DONE\n"),
+            ("primary", "5", "6\n:DONE\n"),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", FILE, input],
+                Ok(output),
             );
         }
     }
