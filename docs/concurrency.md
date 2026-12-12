@@ -72,3 +72,27 @@ Run `cargo test --offline --test heap --test templates`. This covers
 single-threaded conses only. Other layouts, general SSA packet recovery,
 foreign handles, weak references, worker rendezvous and parked fibers still
 need integration. Bootstrap symbol and callable objects remain pinned.
+
+### Bootstrap binding checkpoint
+
+Linux x86-64 baseline code accepts local SPECIAL declarations on required
+parameters, LET, LET* and free references. Within one bootstrap session
+the symbol pool supplies indexes. Each window owns atomic global cells.
+Each invocation owns an initially empty [radix table](../runtime/src/code/specials.rs)
+and a control chain. The execution prefix points to the chain. Generated
+code currently calls noncollecting helpers for reads, writes and binding
+changes. Unbound reads propagate bootstrap error token 7.
+
+A page stores 32 children or 32 values, with a separate presence mask.
+Binding records retain the previous root, arena length and the first
+modified slot in an existing page. LIFO restoration undoes that write
+and truncates the arena to remove any new path. The collector visits
+present leaf slots, saved values and global cells at a stop. The global
+scan relies on exclusive single-mutator access. Cross-session symbol
+linkage and scheduler ownership are still pending.
+
+The [shared binding fixtures](../tests/bootstrap/bindings.lisp) exercise
+parallel and sequential initialization, nested cleanup, assignment and
+restoration after THROW, GO and RETURN-FROM. The native test also forces
+collection with separate conses reachable only through the active binding,
+the saved value and the shared default.
