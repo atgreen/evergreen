@@ -346,8 +346,20 @@
              (specialize core 705 1 nil)))
 
 (let ((s (new-session)))
-  (dolist (args '("x &aux x" "x &aux (y 1 2)" "x &aux &aux" "&aux (t 3)"))
+  (dolist (args '("x &aux x" "x &aux (y 1 2)" "x &aux &aux" "&aux (t 3)"
+                  "x &optional x" "&optional (x 1 x)" "&optional (x 1 p) &aux p"
+                  "&optional (x 1 nil)" "&optional (x 1 p 3)" "&optional &optional"))
     (with-input-from-string (in (format nil "(defun invalid (~A) 0)" args))
       (let ((form (read-target (session-world s) in)))
         (assert (handler-case (progn (lower-seed s form nil) nil)
                   (error () t)))))))
+
+;; Expose normalized input homes directly, before Lisp default forms.
+(let* ((ops '((1 :poll) (2 :return 257 0 6 255 256)))
+       (core (test-core 258 258 ops))
+       (path (pathname (second sb-ext:*posix-argv*))))
+  (setf (core-function-minimum core) 1)
+  (save-body path "RANGE" (egcl.abi::emit-baseline 706 1 258 258 ops 1))
+  (save-body path "RANGE-T2" (specialize core 706 1 nil))
+  (setf (core-function-minimum core) 2)
+  (save-body path "OTHER-RANGE" (specialize core 706 1 nil)))

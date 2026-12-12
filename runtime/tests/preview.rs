@@ -931,3 +931,34 @@ fn sequential_aux_bindings() {
         );
     }
 }
+
+#[test]
+fn optional_parameters() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/optional.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, args: &[&str], expected| {
+            let mut options = vec![
+                "--tier", tier, "--trace", "--entry", entry, "--script", script,
+            ];
+            options.extend_from_slice(args);
+            run(&options, expected)
+        };
+        call("main", &[], Err("expects 1 to 3 arguments"));
+        call("main", &["5", "7"], Ok("5\n7\nT\n7\nNIL\n12\n"));
+        let trace = call("main", &["1/2"], Ok("1/2\n3/2\nNIL\n44\nNIL\n2\n"));
+        if tier == "T2" {
+            assert!(trace.contains("deoptimizations=1"));
+        }
+        call(
+            "exercise",
+            &[],
+            Ok("1\nNIL\n1\nNIL\nNIL\nNIL\nT\n2\nNIL\nNIL\n7\nT\n8\nT\n9\n2\n"),
+        );
+        call("nested", &[], Ok("4\n3\n4\n5\n6\nT\n7\nT\n7\nNIL\n"));
+        call("bad-short", &[], Err("wrong argument count"));
+        call("bad-long", &[], Err("wrong argument count"));
+    }
+}

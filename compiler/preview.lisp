@@ -136,10 +136,9 @@
                (unless (and (<= arity egcl.abi::+home-limit+) (<= homes egcl.abi::+home-limit+))
                  (error "~A needs ~D arguments and ~D homes (limits 1024 and 1024)"
                         (core-function-name core) arity homes))
-               (word arity)
                (word (cond ((find :cons ops :key #'second) 1)
                            ((find :format ops :key #'second) 2) (t 0)))
-               (blob (egcl.abi::emit-baseline id 1 arity homes ops))
+               (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core)))
                (unless (equal tier "T1")
                  (handler-case
                      (blob (preview-variant core id tier (gethash core observations)))

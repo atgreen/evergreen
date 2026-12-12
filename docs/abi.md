@@ -152,11 +152,11 @@ list once and initialize a traced packet with the leading arguments.
 Traversal appends elements to that packet, so the count limit includes
 the prefix. The final list must be proper before the callee can run.
 VALUES returns the completed packet directly. LIST drains it in reverse.
-Other named calls use the same fixed-arity entries as direct calls.
+Other named calls use the same entry checks as direct calls.
 
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 3 and primitive version 6.
+Rebuild older native objects for call version 4 and primitive version 6.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at
@@ -176,6 +176,15 @@ caller polls with both source packets and the initialized vector prefix
 rooted. The execution owns the reusable buffer. The callee checks arity
 and copies the payload into homes before any poll or nested call.
 Host entry constructs the same layout before entering Lisp.
+
+An entry with optional arguments compares RCX against both bounds before
+touching any incoming word. It saves the raw count at RBP minus the frame
+size, outside the traced homes. The walker validates that count against
+the installed range and derives the padded incoming width from it.
+This copy survives calls, polls and tier changes even after the tagged
+count used by default forms dies. Omitted register and stack arguments
+are never read. The collector sees initialized homes throughout default
+evaluation, including while an initializer calls another function.
 
 ## Native dynamic control checkpoint
 

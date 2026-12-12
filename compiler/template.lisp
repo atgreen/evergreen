@@ -115,6 +115,42 @@
       (octets c #x48 #x83 #xf9 arity)
       (progn (octets c #x48 #x81 #xf9) (little c arity 4))))
 
+(defun entry-frame-size (homes minimum)
+  (* +alignment+ (ceiling (* (+ homes (if minimum 1 0)) +word+) +alignment+)))
+
+(defun emit-ranged-entry (c minimum maximum homes registers store failure)
+  ;; Keep a raw count at the frame bottom for the walker. The tagged
+  ;; copy is an ordinary SSA input and may die before the first poll.
+  (assert (<= 0 minimum (1- maximum)))
+  (flet ((compare-count (count condition label)
+           (octets c #x48 #x81 #xf9) (little c count 4)
+           (octets c #x0f condition) (reference c 0 label)))
+    (compare-count minimum #x82 failure)
+    (compare-count maximum #x87 failure)
+    (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
+    (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
+    (funcall store maximum 0)
+    (octets c #x31 #xc0)
+    (loop for i from minimum below homes unless (= i maximum) do (funcall store i 0))
+    (let ((done (gensym)))
+      (dotimes (i maximum)
+        ;; An omitted register may contain arbitrary bits. No unprovided
+        ;; argument, including a stack word, may be read as a Lisp value.
+        (when (>= i minimum) (compare-count i #x84 done))
+        (cond ((< i 6) (funcall store i (elt registers i)))
+              (t
+               (when (= i 6)
+                 (octets c #x4c #x8d #x5d +incoming+) ; lea r11, [rbp+16]
+                 (when (> maximum +stack-argument-limit+)
+                   (let ((ready (gensym)))
+                     (compare-count +stack-argument-limit+ #x86 ready)
+                     (octets c #x4d #x8b #x1b #x49 #x83 #xc3 (- (* 2 +word+) +heap-tag+))
+                     (mark-label c ready))))
+               (octets c #x49 #x8b #x83)
+               (little c (* +word+ (- i 6)) 4)
+               (funcall store i 0))))
+      (mark-label c done))))
+
 (defun emit-incoming (c arity store)
   ;; Count is checked before the first load. Copy before any mapped PC.
   (let ((packed (> arity +stack-argument-limit+)))
@@ -321,7 +357,7 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
-(defun finish-object (c definition revision frame homes arity)
+(defun finish-object (c definition revision frame homes arity &optional minimum)
   ;; The fixed header has 15 words. Fixups and resumes each use three,
   ;; call sites one. Reserve the final object once and bulk-copy text.
   (let* ((fixups (length (body-code-fixups c)))
@@ -338,7 +374,11 @@
       (mapc #'word32
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
-                  definition revision frame (logior homes (ash (if (> arity +stack-argument-limit+) 1 (max 0 (- arity 6))) 16)) (pc c)
+                  definition revision frame
+                  (logior homes (if minimum #x80000000
+                                    (ash (if (> arity +stack-argument-limit+)
+                                             1 (max 0 (- arity 6))) 16)))
+                  (pc c)
                   fixups calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
@@ -351,14 +391,14 @@
       (assert (= pos start))
       (replace obj (body-code-bytes c) :start1 start))))
 
-(defun emit-baseline (definition revision arity homes operations)
+(defun emit-baseline (definition revision arity homes operations &optional minimum)
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
   (let ((c (make-body-code))
-        (frame (* +alignment+ (ceiling (* homes +word+) +alignment+)))
+        (frame (entry-frame-size homes minimum))
         (bad-arity (gensym)) (transfer (gensym))
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
         (landings nil) (seen (make-hash-table)))
@@ -410,16 +450,18 @@
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
       (little c frame 4)
-      (emit-arity-check c arity)
-      (branch #x85 bad-arity)
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+)))
-        (dotimes (i (min 6 arity)) (store-home i (aref args i)))
-        (emit-incoming c arity #'store-home)
-        ;; Every home is a valid tagged root even before its first assignment.
-        (when (< arity homes)
-          (emit #x31 #xc0)
-          (loop for i from arity below homes do (store-home i 0)))
+        (if minimum
+            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity)
+            (progn
+              (emit-arity-check c arity)
+              (branch #x85 bad-arity)
+              (dotimes (i (min 6 arity)) (store-home i (aref args i)))
+              (emit-incoming c arity #'store-home)
+              (when (< arity homes)
+                (emit #x31 #xc0)
+                (loop for i from arity below homes do (store-home i 0)))))
         (loop for (id op . operands) in operations do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
@@ -751,4 +793,4 @@
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))
       (epilogue #xf9)
-      (finish-object c definition revision frame homes arity))))
+      (finish-object c definition revision frame homes arity minimum))))

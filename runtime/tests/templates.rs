@@ -66,6 +66,7 @@ fn native_pipeline() {
     check_values_list(&files);
     check_apply(&files);
     check_stack_arguments(&files);
+    check_argument_ranges(&files);
     check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
@@ -457,6 +458,42 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             if tier == "SPEC" {
                 assert_eq!(w.last_deopts, 1);
             }
+        }
+    }
+}
+
+fn check_argument_ranges(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let bytes = &files["RANGE"];
+    let body = verify(bytes).unwrap();
+    assert_eq!(body.argument_counts(), 1..=257);
+    let base = w.install(body).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["RANGE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(
+        w.install_specialized(verify(&files["OTHER-RANGE"]).unwrap(), base, &[]),
+        Err(LoadError::Resume)
+    );
+    let spill = bytes
+        .windows(4)
+        .position(|b| b == [0x48, 0x89, 0x0c, 0x24])
+        .unwrap();
+    let mut damaged = bytes.clone();
+    damaged[spill + 2] = 0x04;
+    assert!(matches!(verify(&damaged), Err(LoadError::Format)));
+    for target in [base, hot] {
+        assert_eq!(unsafe { w.invoke(target, &[]) }, Err(1));
+        assert_eq!(unsafe { w.invoke(target, &[0; 258]) }, Err(1));
+        for n in [1, 5, 6, 7, 8, 9, 255, 256, 257] {
+            let cell = w.conses.cons(10, 12).unwrap();
+            let args = vec![cell; n];
+            let result = unsafe { w.invoke_values(target, &args, Some(&mut [])) }.unwrap();
+            let moved = result[1];
+            assert_ne!(moved, cell);
+            assert_eq!(w.conses.fields(moved), Some((10, 12)));
+            let arg = |i| if i < n { moved } else { 0 };
+            assert_eq!(result, [n * 2, moved, arg(6), arg(255), arg(256)]);
         }
     }
 }

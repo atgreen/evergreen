@@ -51,7 +51,23 @@ pub(crate) unsafe fn visit(
         let next = unsafe { base.read() };
         // Incoming operands have already been copied into tagged
         // homes. Skip the untraced caller-owned words and padding.
-        let incoming = (meta.frame.incoming_words as usize * 8).next_multiple_of(16);
+        let words = if meta.arity.start() == meta.arity.end() {
+            meta.frame.incoming_words
+        } else {
+            // The verified ranged entry saves the actual count outside
+            // the tagged homes before reaching any mapped continuation.
+            let raw = unsafe { base.sub(meta.frame.size as usize / 8).read() };
+            let count = u32::try_from(raw).map_err(|_| ())?;
+            if !meta.arity.contains(&count) {
+                return Err(());
+            }
+            if count > crate::abi::STACK_ARGUMENT_LIMIT {
+                1
+            } else {
+                count.saturating_sub(6)
+            }
+        };
+        let incoming = (words as usize * 8).next_multiple_of(16);
         if next == host_fp {
             // Six nonvolatile/prefix words and the 16-byte MXCSR save area.
             if host_fp - fp != 16 + 64 + incoming {
