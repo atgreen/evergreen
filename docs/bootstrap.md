@@ -122,3 +122,22 @@ POLICY-QUALITY definitions through the target reader, using EGCL-CLTL2
 in place of the implementation-specific imports. The test covers those
 four compile-time helpers. General runtime CLtL2 support, full library
 loading and host-independent ENCLOSE remain outside this evidence.
+
+### Constant TYPEP in the preview
+
+The hosted TYPEP compiler macro accepts two arguments with a quoted or
+DEFCONSTANT type. It handles FIXNUM, closed or exclusive integer bounds
+within the target fixnum range, and fixed SIGNED-BYTE and UNSIGNED-BYTE
+widths that fit the tag. The [expansion checks](../tests/bootstrap/expand.lisp)
+exercise shadowing, NOTINLINE and declines. A decline leaves the original
+form intact. The preview still diagnoses an unknown callee when a call
+needs generic TYPEP, including dynamic types and class names.
+
+The shared core evaluates the object once and carries inclusive bounds.
+Both x86-64 emitters reject non-fixnum tags before comparing the unsigned
+distance from the lower bound with the width of the interval. This works
+even when the interval straddles zero and the width exceeds a signed word
+after tagging. The [counter test](../tests/bootstrap/transforms.lisp)
+checks that one source site expands once across all three modes. The
+[native tests](../tests/preview/typep.lisp) exercise the same operation
+in a loop, at both target limits and on a non-integral ratio.

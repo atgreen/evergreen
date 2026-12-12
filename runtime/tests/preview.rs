@@ -244,3 +244,39 @@ fn cross_file_inline_scope() {
         Err("Undefined function PRIVATE-ADD"),
     );
 }
+
+#[test]
+fn typep_intervals() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/typep.lisp");
+    for tier in ["template", "ssa", "optimized"] {
+        for (entry, input, output) in [
+            ("main", "-3", "101\n"),
+            ("main", "4", "1\n"),
+            ("byte-test", "255", ":BYTE\n"),
+            ("byte-test", "-1", ":OTHER\n"),
+            ("byte-test", "1/2", ":NONINTEGER\n"),
+            ("loop-test", "1000", "5\n"),
+        ] {
+            let trace = run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", FILE, input,
+                ],
+                Ok(output),
+            );
+            assert!(trace.contains("deoptimizations=0"));
+        }
+        run(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "boundary",
+                "--script",
+                FILE,
+                "-4611686018427387904",
+                "4611686018427387903",
+            ],
+            Ok("T\n"),
+        );
+    }
+}

@@ -117,7 +117,47 @@
         (setf form next))
       finally (error "Expansion cycle through ~S" origins))))
 
+;; Private operator identity prevents collisions with reader-created names.
+(defvar *fixnum-test* (make-symbol "FIXNUM-TEST"))
+
+(defun target-fixnum-interval (s spec)
+  ;; Only replace tests whose entire denotation fits the target tag.
+  ;; Unbounded INTEGER and larger byte widths may include bignums.
+  (let ((low (gethash (standard-name s "MOST-NEGATIVE-FIXNUM") (session-constants s)))
+        (high (gethash (standard-name s "MOST-POSITIVE-FIXNUM") (session-constants s))))
+    (flet ((endpoint (bound step)
+             (cond ((integerp bound) bound)
+                   ((and (consp bound) (null (cdr bound)) (integerp (car bound)))
+                    (+ (car bound) step)))))
+      (cond ((eq spec 'fixnum) (list low high))
+            ((and (consp spec) (eq (car spec) 'integer)
+                  (consp (cdr spec)) (consp (cddr spec)) (null (cdddr spec)))
+             (let ((a (endpoint (second spec) 1)) (b (endpoint (third spec) -1)))
+               (when (and a b (<= low a b high)) (list a b))))
+            ((and (consp spec) (consp (cdr spec)) (null (cddr spec))
+                  (integerp (second spec)))
+             (let ((n (second spec)))
+               (case (first spec)
+                 (unsigned-byte (when (<= 0 n (integer-length high))
+                                  (list 0 (1- (ash 1 n)))))
+                 (signed-byte (when (<= 1 n (1+ (integer-length high)))
+                                (let ((half (ash 1 (1- n))))
+                                  (list (- half) (1- half))))))))))))
+
+(defun transform-typep (form env)
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+    (when (= 2 (length args))
+      (let* ((type (second args))
+             (spec (cond ((and (consp type) (eq 'quote (car type)) (= 2 (length type)))
+                          (second type))
+                         ((symbolp type) (gethash type (session-constants s)))))
+             (bounds (target-fixnum-interval s spec)))
+        (when bounds (return-from transform-typep (list* *fixnum-test* (first args) bounds)))))
+    form))
+
 (defun install-environment-helpers (s)
+  (setf (gethash (standard-name s "TYPEP") (session-compiler-macros s)) #'transform-typep)
   (flet ((helper (name fn)
            (setf (gethash (standard-name s name) (session-helpers s)) fn)))
     (helper "MACROEXPAND-1"

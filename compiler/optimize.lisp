@@ -77,6 +77,11 @@
              (destructuring-bind (dst imm) args
                (setf (ssa-node-immediate n) imm)
                (output dst)))
+            (:fixnum-test
+             (destructuring-bind (dst src truth low high) args
+               (inputs src truth)
+               (setf (ssa-node-immediate n) (list low high))
+               (output dst)))
             (:nil (output (first args)))
             ((:copy :car :cdr :cons :cons-ref :add :sub :aref :logand :single-add :single-mul)
              (unless (eq op :copy) (event))
@@ -203,6 +208,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                          (ecase op
                            ((:constant :symbol :string) (list dst imm))
                            ((:copy :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :single-add :single-mul) (cons dst args))
+                           (:fixnum-test (cons dst (append args imm)))
                            (:call (list* dst imm args))
                            (:fixnum-add (append (cons dst args) (list imm)))
                            ((:label :jump) (list imm))
