@@ -48,7 +48,7 @@
         (frame (* +alignment+ (ceiling (* homes +word+) +alignment+)))
         (bad-arity (gensym)) (transfer (gensym))
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
-        (seen (make-hash-table)))
+        (landings nil) (seen (make-hash-table)))
     (labels ((emit (&rest bytes) (apply #'octets c bytes))
              (disp (home)
                (check-type home (integer 0 *))
@@ -81,6 +81,16 @@
              (helper (offset)
                (emit #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15; call [r15+disp32]
                (little c offset 4))
+             (control (action &optional key landing)
+               (emit #x48 #x89 #xee #xba) ; owner = rbp, action in edx
+               (little c action 4)
+               (emit #xb9)
+               (little c (if landing (length (push landing landings)) 0) 4)
+               (if key (load-home 8 key) (emit #x45 #x31 #xc0))
+               (helper +exec-control+))
+             (capture ()
+               (emit #x48 #x89 #xc6) ; mov rsi,rax
+               (helper +exec-capture+))
              (prepare (tail)
                (emit #xbe)
                (little c tail 4)
@@ -286,13 +296,34 @@
                (push (pc c) (body-code-calls c))
                (branch #x82 transfer)
                (if (eq op :save-call)
-                   (progn
-                     (emit #x48 #x89 #xc6) ; mov rsi,rax
-                     (helper +exec-capture+))
+                   (capture)
                    (store-home dst +x64-results-0+))
                (resume id 1)))
-            (:return
+            (:push-catch
+             (destructuring-bind (tag landing) operands
+               (control +ctrl-catch+ tag landing)
+               (emit #x85 #xc0) (branch #x85 transfer)))
+            (:pop-catch (control +ctrl-pop+))
+            (:push-cleanup
+             (destructuring-bind (landing) operands
+               (control +ctrl-protect+ nil landing)
+               (emit #x85 #xc0) (branch #x85 transfer)))
+            (:begin-cleanup (control +ctrl-begin+))
+            (:end-cleanup
+             (control +ctrl-end+)
+             (emit #x85 #xc0) (branch #x85 transfer))
+            (:throw
+             (destructuring-bind (tag) operands
+               (control +ctrl-throw+ tag)
+               (branch nil transfer)))
+            (:take-primary
+             (destructuring-bind (dst) operands
+               (helper +exec-restore+)
+               (emit #x48 #x8b #x40 8)
+               (store-home dst 0)))
+            ((:return :save-values)
              (assert (< (length operands) +count-limit+))
+             (when (eq op :save-values) (prepare 0))
              (unless operands (emit #x49 #x8b #x47 +exec-nil+))
              (when (cdddr operands)
                (let ((ready (gensym)) (tail (- (length operands) 3)))
@@ -311,7 +342,7 @@
                    do (load-home reg src))
              (emit #xb9)
              (little c (length operands) 4)
-             (epilogue #xf8))
+             (if (eq op :save-values) (capture) (epilogue #xf8)))
             (:return-saved
              (assert (null operands))
              (helper +exec-restore+)
@@ -329,5 +360,11 @@
                  (emit #x49 #x8b #x47 offset #x49 #x89 #x47 +exec-pending+)
                  (unless (eq label bad-arity) (branch nil transfer)))
       (mark-label c transfer)
+      ;; Only frames with dynamic obligations pay for dispatch, and only
+      ;; on transfer. Landing numbers never escape their owning body.
+      (when landings
+        (control +ctrl-unwind+)
+        (loop for target in (reverse landings) for i from 1
+              do (emit #x3d) (little c i 4) (branch #x84 target)))
       (epilogue #xf9)
       (finish-object c definition revision frame homes))))

@@ -96,3 +96,25 @@ a live-location directory against independently supplied safepoint PCs.
 An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
 It does not decode machine code or provide an untrusted module sandbox.
+
+## Native dynamic control checkpoint
+
+Linux x86-64 baseline code implements CATCH, THROW and UNWIND-PROTECT
+through a per-execution [control chain](../runtime/src/code/control.rs).
+A record captures owner FP, packet depth and a local landing number.
+On transfer the frame calls a noncollecting helper to drain only its own
+records. The helper returns a landing number to a local branch table or
+zero to propagate carry. Plain frames have no dispatcher.
+
+A selected throw carries the top packet. Crossing a record swaps that
+packet down over any abandoned consumers. Cleanup replaces its record
+in place with the suspended status and selected chain index. Inner
+catches can consume new throws without affecting the suspended packet.
+An escaping replacement removes the suspended result. Both live packet
+words and dynamic tags participate in nursery relocation.
+
+Unmatched throws currently reach the bootstrap adapter as error token 5.
+The condition library will supply CONTROL-ERROR dispatch. The EQL subset
+handles identical tagged words and numerically equal canonical ratios.
+Run `tests/bootstrap/run.sh` and `cargo test --offline --test templates`
+for the [shared source](../tests/bootstrap/control.lisp).

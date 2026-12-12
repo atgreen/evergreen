@@ -1,0 +1,150 @@
+//! Cold-path dispatch for cooperative transfers. A landing is local to
+//! the owning frame. No instruction address or Rust stack is unwound here.
+use super::{Execution, Packets};
+use crate::{abi::*, data::rational_parts};
+
+const CONTROL_ERROR: usize = 5;
+const THROW: usize = 6;
+
+enum Kind {
+    Catch(usize),
+    Protect,
+    Running { token: usize, target: usize },
+}
+
+struct Record {
+    owner: usize,
+    depth: usize,
+    landing: usize,
+    kind: Kind,
+}
+
+#[derive(Default)]
+pub(super) struct Chain {
+    records: Vec<Record>,
+    target: usize,
+}
+
+impl Chain {
+    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.records
+            .iter_mut()
+            .filter_map(|record| match &mut record.kind {
+                Kind::Catch(tag) => Some(tag),
+                _ => None,
+            })
+    }
+
+    pub fn empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
+        while self.records.last().is_some_and(|r| r.owner == owner) {
+            let mut r = self.records.pop().unwrap();
+            packets.unwind_to(r.depth, *pending == THROW);
+            match r.kind {
+                Kind::Catch(_) if *pending == THROW && self.target == self.records.len() => {
+                    *pending = 0;
+                    return r.landing;
+                }
+                Kind::Protect => {
+                    // Reuse the disarmed record for the suspended transfer.
+                    // A throw escaping the cleanup discards it on the next pass.
+                    r.kind = Kind::Running {
+                        token: *pending,
+                        target: self.target,
+                    };
+                    *pending = 0;
+                    let landing = r.landing;
+                    self.records.push(r);
+                    return landing;
+                }
+                Kind::Catch(_) | Kind::Running { .. } => {}
+            }
+        }
+        0
+    }
+}
+
+// Called only with valid tagged values owned by the active execution.
+// Bootstrap ratios are immutable and reduced to canonical numerator pairs.
+unsafe fn eql(a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    if a & TAG_MASK as usize != HEAP_TAG as usize || b & TAG_MASK as usize != HEAP_TAG as usize {
+        return false;
+    }
+    unsafe { rational_parts(a).is_some_and(|x| Some(x) == rational_parts(b)) }
+}
+
+pub(super) unsafe extern "C" fn control(
+    exec: *mut Execution,
+    owner: usize,
+    op: u32,
+    landing: usize,
+    key: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    match op {
+        CTRL_CATCH | CTRL_PROTECT => {
+            if chain.records.try_reserve(1).is_err() {
+                exec.pending = exec.storage_error;
+                return 1;
+            }
+            let kind = if op == CTRL_CATCH {
+                Kind::Catch(key)
+            } else {
+                Kind::Protect
+            };
+            chain.records.push(Record {
+                owner,
+                depth: packets.depth(),
+                landing,
+                kind,
+            });
+        }
+        CTRL_THROW => {
+            // Selection must precede cleanup. Indexes below the top remain
+            // stable through nested calls and vector reallocations.
+            if let Some(target) = chain
+                .records
+                .iter()
+                .rposition(|r| matches!(r.kind,Kind::Catch(tag) if unsafe { eql(tag,key) }))
+            {
+                chain.target = target;
+                exec.pending = THROW;
+            } else {
+                exec.pending = CONTROL_ERROR;
+            }
+        }
+        CTRL_POP => {
+            let r = chain.records.pop().unwrap();
+            assert!(r.owner == owner && matches!(r.kind, Kind::Catch(_)));
+        }
+        CTRL_BEGIN => {
+            let r = chain.records.last_mut().unwrap();
+            assert!(r.owner == owner && matches!(r.kind, Kind::Protect));
+            r.kind = Kind::Running {
+                token: 0,
+                target: 0,
+            };
+        }
+        CTRL_END => {
+            let r = chain.records.pop().unwrap();
+            assert_eq!(r.owner, owner);
+            let Kind::Running { token, target } = r.kind else {
+                unreachable!()
+            };
+            chain.target = target;
+            exec.pending = token;
+            return token;
+        }
+        CTRL_UNWIND => return chain.unwind(owner, &mut exec.pending, packets),
+        _ => unreachable!(),
+    }
+    0
+}

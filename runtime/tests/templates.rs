@@ -54,6 +54,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 fn native_pipeline() {
     let files = fixtures();
     check_values(&files);
+    check_control(&files);
     check_moving_gc(&files);
     check_split_gc(&files);
     check_allocation_poll(&files["STACK-ONLY"]);
@@ -543,4 +544,54 @@ fn check_declared(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(w.invoke(id, &[0, short.tagged()]).unwrap()[1], 0);
         assert_eq!(w.last_deopts, 1);
     }
+}
+
+fn check_control(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(4).unwrap();
+    let install = |w: &mut Window, name: &str| w.install(verify(&files[name]).unwrap()).unwrap();
+    for (slot, name) in ["GC-CLEANUP", "ESCAPE", "PROTECT", "REPLACE-EXIT"]
+        .into_iter()
+        .enumerate()
+    {
+        let body = install(&mut w, name);
+        w.bind(slot as u32, body).unwrap();
+    }
+    let nil = w.conses.nil();
+    // The fixtures call only the bound functions above and every cleanup
+    // poll has a complete native frame map. No external roots are required.
+    for name in ["RECEIVE", "ABANDON-RESULT"] {
+        let id = install(&mut w, name);
+        let words = unsafe { w.invoke_values(id, &[42], Some(&mut [])) }.unwrap();
+        assert_eq!(words.len(), 5);
+        assert_eq!([words[0], words[2], words[4]], [2, 6, 10]);
+        assert_eq!(w.conses.fields(words[1]), Some((4, nil)));
+        assert_eq!(w.conses.fields(words[3]), Some((8, nil)));
+    }
+    for (name, expected) in [
+        ("REPLACEMENT-EXIT", vec![18, 16, 14, 12]),
+        ("LOCAL-RESULT", vec![22, 44, 66, 88]),
+        ("SELECT-INNER", vec![22]),
+        ("TAG-ORDER", vec![22]),
+        ("EMPTY-EXIT", vec![]),
+        ("CLEANUP-ORDER", vec![22]),
+    ] {
+        let id = install(&mut w, name);
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[42], Some(&mut [])) }.unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    let cmp = install(&mut w, "COMPARE-TAGS");
+    let a = w.numbers.rational(1, 2).unwrap();
+    let b = w.numbers.rational(2, 4).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(unsafe { w.invoke_values(cmp, &[a, b], None) }, Ok(vec![74]));
+    assert_eq!(unsafe { w.invoke_values(cmp, &[2, 4], None) }, Err(5));
+    let relocate = install(&mut w, "RELOCATE-TAG");
+    let tag = w.conses.cons(42, nil).unwrap();
+    let result = unsafe { w.invoke_values(relocate, &[tag], Some(&mut [])) }.unwrap();
+    assert_ne!(result[0], tag);
+    assert_eq!(w.conses.fields(result[0]), Some((42, nil)));
+    assert_eq!(result[1], 16);
 }
