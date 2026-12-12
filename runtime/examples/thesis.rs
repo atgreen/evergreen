@@ -4,28 +4,10 @@ use egcl_runtime::{
     data::{SimpleVector, rational_parts},
     object::verify,
 };
-use std::{
-    env, fs,
-    io::{self, Write},
-    path::Path,
-    time::Instant,
-};
+use std::{env, fs, path::Path, time::Instant};
 
-fn cpu_ns() -> u64 {
-    unsafe extern "C" {
-        fn clock_gettime(clock: i32, out: *mut [i64; 2]) -> i32;
-    }
-    let mut ts = [0; 2];
-    // Linux x86-64 timespec is two signed 64-bit fields.
-    assert_eq!(unsafe { clock_gettime(2, &mut ts) }, 0);
-    (ts[0] * 1_000_000_000 + ts[1]) as u64
-}
-
-fn sync() {
-    io::stdout().flush().unwrap();
-    let mut input = String::new();
-    assert!(io::stdin().read_line(&mut input).unwrap() > 0);
-}
+mod common;
+use common::{cpu_ns, sync};
 
 fn main() {
     let params: Vec<_> = env::args().collect();

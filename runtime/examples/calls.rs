@@ -1,0 +1,118 @@
+//! Run trusted, locally assembled call probes on Linux x86-64.
+mod common;
+use common::{cpu_ns, sync};
+use egcl_runtime::{code::Window, object::verify};
+use std::{env, fs, path::Path, time::Instant};
+
+fn main() {
+    let params: Vec<_> = env::args().collect();
+    let dir = Path::new(&params[1]);
+    let workload = params[2].as_str();
+    let chain = &params[3];
+    let pressure = workload == "pressure";
+    let many = workload == "many";
+    let names = [
+        if pressure { "pressure" } else { "loop" },
+        "link",
+        if many { "step8" } else { "step1" },
+    ];
+    let mut probes = Vec::new();
+    for (i, tier) in chain.chars().enumerate() {
+        let part = if i + 1 == chain.len() {
+            names[2]
+        } else {
+            names[i]
+        };
+        let name = format!("{tier}-{part}");
+        probes.push((name.clone(), fs::read(dir.join(&name)).unwrap()));
+    }
+    let mut w = Window::reserve(2).unwrap();
+    let mut text = 0;
+    let mut metadata = 0;
+    let mut bodies = Vec::new();
+    let start = Instant::now();
+    for (i, (_, obj)) in probes.iter().enumerate().rev() {
+        let id = w.install(verify(obj).unwrap()).unwrap();
+        if i > 0 {
+            w.bind((i - 1) as u32, id).unwrap();
+        }
+        bodies.push(id);
+    }
+    let install = start.elapsed().as_nanos();
+    let caller = *bodies.last().unwrap();
+    for (&id, (name, obj)) in bodies.iter().rev().zip(&probes) {
+        let code = w.text(id).unwrap();
+        text += code.len();
+        metadata += obj.len() - code.len();
+        fs::write(dir.join(format!("{name}.bin")), code).unwrap();
+    }
+    const N: usize = 1 << 22;
+    let inputs = [34, 2 * (17 + N), 42, 44, 46, 48];
+    let args = &inputs[..if pressure { 6 } else { 2 }];
+    // All inputs are tagged fixnums, and every callee has validated maps.
+    let run = |w: &mut Window| unsafe { w.invoke(caller, args) }.unwrap()[1] >> 1;
+    let first = Instant::now();
+    assert_eq!(run(&mut w), N + 17);
+    let first_ns = first.elapsed().as_nanos();
+    let heap = |w: &Window| w.numbers.allocated_bytes() + w.conses.nursery_bytes();
+    let before = heap(&w);
+    println!("READY");
+    sync();
+    let cpu = cpu_ns();
+    let now = Instant::now();
+    let mut sum = 0;
+    let mut runs = 0;
+    let elapsed = loop {
+        sum += run(&mut w);
+        runs += 1;
+        let t = now.elapsed().as_nanos();
+        if t >= 200_000_000 {
+            break t;
+        }
+    };
+    let cpu = cpu_ns() - cpu;
+    let allocated = heap(&w) - before;
+    assert_eq!(sum, runs * (N + 17));
+    assert_eq!((allocated, w.last_deopts), (0, 0));
+    println!(
+        "RESULT {} {sum} {elapsed} {cpu} {allocated} {text} {metadata} {install} {first_ns}",
+        runs * N
+    );
+    sync();
+
+    // Validate every edge independently with a counting entry in one
+    // destination at a time. No code or counters from this run are timed.
+    for counted in 1..probes.len() {
+        let mut check = Window::reserve(2).unwrap();
+        let mut top = 0;
+        for (i, (name, obj)) in probes.iter().enumerate().rev() {
+            let instrumented;
+            let source = if i == counted {
+                instrumented = fs::read(dir.join(format!("count-{name}"))).unwrap();
+                &instrumented
+            } else {
+                obj
+            };
+            top = check.install(verify(source).unwrap()).unwrap();
+            if i > 0 {
+                check.bind((i - 1) as u32, top).unwrap();
+            }
+        }
+        let mut small = args.to_vec();
+        small[1] = 2 * (17 + 257);
+        let values = unsafe { check.invoke_values(top, &small, None) }.unwrap();
+        assert_eq!(check.last_deopts, 257);
+        assert_eq!(
+            values,
+            [small[1], 42, 44, 46, 48][..if pressure { 5 } else { 1 }]
+        );
+    }
+    let leaf = bodies[0];
+    let values = unsafe { w.invoke_values(leaf, &[34], None) }.unwrap();
+    assert_eq!(
+        values,
+        [36, 2, 2, 2, 2, 2, 2, 2][..if many { 8 } else { 1 }]
+    );
+    assert_eq!(unsafe { w.invoke(leaf, &[]) }, Err(1));
+    println!("VERIFIED");
+}
