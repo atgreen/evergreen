@@ -1,0 +1,186 @@
+//! Structural checks for trusted compiler metadata before code publication.
+//! Map inputs include non-roots so lowering cannot silently drop provenance.
+use crate::abi::*;
+use std::collections::HashSet;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Version,
+    Target,
+    Header,
+    Count,
+    Frame,
+    Site,
+    Location,
+    Interior,
+    Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Target {
+    LinuxX64 = LINUX_X64,
+    LinuxArm64 = LINUX_ARM64,
+    WindowsX64 = WINDOWS_X64,
+}
+
+impl Target {
+    pub fn root_mask(self) -> u32 {
+        match self {
+            Self::LinuxArm64 => ARM64_ROOT_MASK,
+            Self::LinuxX64 | Self::WindowsX64 => X64_ROOT_MASK,
+        }
+    }
+
+    pub fn check_versions(self, target: u32, versions: [u32; 5]) -> Result<(), Error> {
+        if target != self as u32 {
+            return Err(Error::Target);
+        }
+        if versions
+            != [
+                ABI_VERSION,
+                TAG_VERSION,
+                CALL_VERSION,
+                MAP_VERSION,
+                PRIMITIVE_VERSION,
+            ]
+        {
+            return Err(Error::Version);
+        }
+        Ok(())
+    }
+}
+
+pub fn header(layout: u32, words: u32) -> Result<u64, Error> {
+    if layout == 0 || words == 0 {
+        return Err(Error::Header);
+    }
+    Ok((u64::from(words) << SIZE_SHIFT) | u64::from(layout))
+}
+
+/// Full register width is checked before computing any allocation size.
+pub fn overflow_bytes(count: u64) -> Result<u64, Error> {
+    if count >= u64::from(COUNT_LIMIT) {
+        return Err(Error::Count);
+    }
+    let bytes = count.saturating_sub(6) * u64::from(WORD);
+    Ok(bytes.next_multiple_of(u64::from(ALIGNMENT)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Location {
+    Register(u8),
+    Stack(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Site {
+    Return,
+    Poll,
+}
+
+#[derive(Debug)]
+pub struct Map<'a> {
+    pub pc: u32,
+    pub site: Site,
+    pub live: &'a [(Location, u32)],
+}
+
+/// Depths below FP in bytes, measured to the end of each region.
+/// The outgoing area occupies the bottom of the frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub tagged_end: u32,
+    pub scalar_end: u32,
+    pub control_end: u32,
+    pub outgoing_bytes: u32,
+    pub size: u32,
+    /// Incoming overflow words proven supplied at this entry.
+    pub incoming_words: u32,
+}
+
+impl Frame {
+    fn check(self) -> Result<(), Error> {
+        if !self.size.is_multiple_of(ALIGNMENT)
+            || !self.outgoing_bytes.is_multiple_of(ALIGNMENT)
+            || self.size > i32::MAX as u32
+            || self.incoming_words >= COUNT_LIMIT - 6
+            || [self.tagged_end, self.scalar_end, self.control_end]
+                .iter()
+                .any(|n| !n.is_multiple_of(WORD))
+            || self.tagged_end > self.scalar_end
+            || self.scalar_end > self.control_end
+            || self.control_end
+                > self
+                    .size
+                    .checked_sub(self.outgoing_bytes)
+                    .ok_or(Error::Frame)?
+        {
+            return Err(Error::Frame);
+        }
+        Ok(())
+    }
+
+    fn permits(self, offset: i32, kind: u32) -> bool {
+        let depth = offset.unsigned_abs();
+        if !depth.is_multiple_of(WORD) {
+            return false;
+        }
+        if offset >= 0 {
+            return kind == MAP_TAGGED
+                && depth >= INCOMING
+                && (depth - INCOMING) / WORD < self.incoming_words;
+        }
+        // Control records are traced separately, never as ordinary spill slots.
+        match kind {
+            MAP_TAGGED => depth <= self.tagged_end,
+            MAP_SCALAR => depth > self.tagged_end && depth <= self.scalar_end,
+            _ => false,
+        }
+    }
+}
+
+/// Sites come independently from emitted call and poll instructions.
+/// Both directories must be in strictly increasing text-offset order.
+pub fn maps(
+    target: Target,
+    frame: Frame,
+    text_len: u32,
+    sites: &[(u32, Site)],
+    maps: &[Map<'_>],
+) -> Result<(), Error> {
+    frame.check()?;
+    if text_len == 0 || sites.len() != maps.len() {
+        return Err(Error::Site);
+    }
+    let mut previous = None;
+    for (&(pc, site), map) in sites.iter().zip(maps) {
+        if pc >= text_len
+            || (pc == 0 && site == Site::Return)
+            || previous.is_some_and(|p| p >= pc)
+            || (pc, site) != (map.pc, map.site)
+            || (target == Target::LinuxArm64 && !pc.is_multiple_of(4))
+        {
+            return Err(Error::Site);
+        }
+        previous = Some(pc);
+        let mut occupied = HashSet::new();
+        for &(loc, kind) in map.live {
+            match kind {
+                MAP_INTERIOR => return Err(Error::Interior),
+                MAP_TAGGED | MAP_SCALAR => (),
+                _ => return Err(Error::Kind),
+            }
+            let allowed = match loc {
+                Location::Stack(offset) => frame.permits(offset, kind),
+                Location::Register(r) => {
+                    site == Site::Poll && r < 32 && target.root_mask() & (1 << r) != 0
+                }
+            };
+            if !allowed || !occupied.insert(loc) {
+                return Err(Error::Location);
+            }
+        }
+    }
+    Ok(())
+}
