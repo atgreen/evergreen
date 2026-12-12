@@ -65,20 +65,31 @@ envelope, excluding callees, retained baselines and page padding.
 
 ## Decision
 
-**Advance the native compiler experiment.** Both upper bounds are below
-1.0 on the shared workloads. The [189 raw rows](early-x64.csv) give these
+**Advance the native compiler experiment.** Only SPEC determined this
+decision. Its upper bounds were below 1.0 on these two restricted inputs.
+
+**BASE and SBCL are not comparable as implementations of general Lisp.**
+This EGCL revision reports numeric failure on fixnum overflow, uses a
+pinned simple vector and lacks general array dispatch and full condition
+handling. SBCL can promote to bignums and supports the general operations.
+Keep BASE as the internal cost reference for promotion. Repeat the paired
+comparison with overflow promotion, general arrays and matching error
+semantics before drawing a template throughput conclusion. These same
+limitations restrict the interpretation of every EGCL row.
+
+The [189 raw rows](early-x64.csv) give these
 medians. Ratios use paired observations, so they can differ from a ratio
 of the two medians.
 
 | Kernel | Engine | ns/element | Paired time / SBCL [95% interval] | Compile + install (µs) | Through first batch (ms) |
 |---|---|---:|---:|---:|---:|
 | Named | SBCL | 2.9792 | 1.0000 | 942.4 | 25.742 |
-| Named | BASE | 2.1476 | 0.7212 [0.7142, 0.7255] | 182.7 | 17.908 |
+| Named | BASE | 2.1476 | Not comparable | 182.7 | 17.908 |
 | Named | SSA | 2.1362 | 0.7160 [0.7145, 0.7312] | 221.2 | 17.934 |
 | Named | REG | 1.8888 | 0.6358 [0.6315, 0.6403] | 259.7 | 15.960 |
 | Named | SPEC | 1.0335 | 0.3475 [0.3447, 0.3509] | 252.3 | 8.866 |
 | Arithmetic | SBCL | 2.5010 | 1.0000 | 1003.7 | 21.937 |
-| Arithmetic | BASE | 1.4494 | 0.5796 [0.5730, 0.5833] | 182.9 | 12.078 |
+| Arithmetic | BASE | 1.4494 | Not comparable | 182.9 | 12.078 |
 | Arithmetic | SSA | 1.4437 | 0.5774 [0.5710, 0.5788] | 218.3 | 12.252 |
 | Arithmetic | SPEC | 0.9503 | 0.3791 [0.3778, 0.3817] | 251.3 | 8.230 |
 

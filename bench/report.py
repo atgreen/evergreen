@@ -58,6 +58,8 @@ def confidence(values):
 
 
 def summarize(data):
+    print("Restricted kernels only. BASE and SBCL are not comparable for full Lisp semantics "
+          "(numeric overflow, array layouts, conditions). Only SPEC controls this experiment.")
     passed = True
     for kernel, groups in data.items():
         print(kernel)
@@ -67,7 +69,9 @@ def summarize(data):
                 passed &= high < 1.0
             per = lambda k: median(r[k] / r["ops"] for r in rows) if all(
                 r[k] is not None for r in rows) else float("nan")
-            print(f'{tier:5} {per("wall_ns"):.4f} ns/op  {ratio:.4f} [{low:.4f}, {high:.4f}]'
+            comparison = ("not comparable to SBCL" if tier == "BASE" else
+                          f"{ratio:.4f} [{low:.4f}, {high:.4f}]")
+            print(f'{tier:5} {per("wall_ns"):.4f} ns/op  {comparison}'
                   f'  {per("cycles"):.3f} cycles  {per("instructions"):.2f} insn'
                   f'  {median(r["compile"] for r in rows)/1000:.1f} us compile+install'
                   f'  {median(r["first"] for r in rows)/1e6:.3f} ms through first batch')
