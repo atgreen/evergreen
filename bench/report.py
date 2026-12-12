@@ -84,18 +84,18 @@ def summarize(data):
     return passed
 
 
-def policies(data):
+def policies(data, candidate="SPEC"):
     for kernel, groups in data.items():
         print(kernel)
         for name, rows in groups.items():
             elapsed = median(r["wall"] for r in rows)
-            ratio, lo, hi = confidence([s["wall"]/r["wall"] for s,r in zip(groups["SPEC"], rows)])
+            ratio, lo, hi = confidence([s["wall"]/r["wall"] for s,r in zip(groups[candidate], rows)])
             counters = []
             for key in ("instructions", "branches", "cycles", "branch-misses"):
                 if all(r[key] is not None for r in rows):
                     per = median(r[key] / r["ops"] for r in rows)
                     counters.append(f"{per:.4g} {key}/op")
-            print(f"{name:11} {elapsed:.4f} ns/op  SPEC/{name} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
+            print(f"{name:11} {elapsed:.4f} ns/op  {candidate}/{name} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
                   *counters)
 
 
@@ -103,5 +103,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "--policies":
         from pairs import POLICIES
         policies(read(Path(sys.argv[2]), POLICIES))
+    elif sys.argv[1] == "--declared":
+        from pairs import DECLARED
+        policies(read(Path(sys.argv[2]), DECLARED), "EGCL")
     elif not summarize(read(Path(sys.argv[1]))):
         sys.exit("The early performance gate did not pass")
