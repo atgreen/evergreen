@@ -99,7 +99,7 @@ It does not decode machine code or provide an untrusted module sandbox.
 
 ## Native multiple-value calls
 
-Primitive version 3 adds the Linux x86-64 packet combination helper at
+Primitive version 3 introduced the Linux x86-64 packet combination helper at
 execution offset 216. The loader rejects primitive version mismatches.
 T1 and T2 save each producer's results in a traced packet before
 evaluating the next producer. Combining N packets at depth D leaves
@@ -114,6 +114,20 @@ Generated code loads RCX and the argument registers and dispatches
 without an intervening poll. The callee takes ownership before its
 first poll. Normal return captures all results before the after-call
 resume point. A transfer bypasses capture and unwinds packet depth.
+
+Primitive version 4 adds a noncollecting Linux x86-64 helper at
+execution offset 224 for MULTIPLE-VALUE-LIST and LIST consumers.
+It removes the last item from the top packet and leaves packet depth
+unchanged. The System V return pair in RAX and RDX contains the item
+and a presence flag. Empty packets yield NIL in both registers.
+Tagged fixnum zero indicates presence even when the item is NIL.
+
+Both compilers store the pair in tagged homes before any poll. A full
+nursery can then resume at CONS with the item already removed. The
+backedge poll sees the partial list, the shortened packet and any
+earlier producer packets. Only the empty exit releases the top packet.
+Draining packets in reverse evaluation order and prepending each item
+preserves source order with no intermediate concatenation buffer.
 
 ## Native dynamic control checkpoint
 

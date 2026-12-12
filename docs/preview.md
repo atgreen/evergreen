@@ -134,10 +134,20 @@ target/release/egcl --tier T1 --eval "(multiple-value-call #'values (values 1 2)
 target/release/egcl --tier T2 --entry gather --script tests/preview/packets.lisp 5
 ```
 
-The function form must expand to `#'name` or `'name`. VALUES accepts
-more than six results. Calls to named preview functions accept up to
+The function form must expand to `#'name` or `'name`. VALUES and LIST
+accept more than six results. Calls to named preview functions accept up to
 six arguments across all producers. Computed functions and closures
 remain unsupported.
+
+MULTIPLE-VALUE-LIST collects one producer's results into a fresh list.
+MULTIPLE-VALUE-CALL with LIST can collect from several producers.
+These examples both print `(1 NIL 3 4)`. A producer returning zero
+values contributes no elements.
+
+```sh
+target/release/egcl --tier T1 --eval '(multiple-value-list (values 1 nil 3 4))'
+target/release/egcl --tier T2 --eval "(multiple-value-call #'list (values 1 nil) (values) (values 3 4))"
+```
 
 NTH-VALUE takes a zero-based, nonnegative fixnum index. It evaluates
 the index once before the producer and returns one value, NIL if the
