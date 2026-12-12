@@ -21,6 +21,29 @@
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
 
+(defun emit-fixnum-test (c low high load-truth)
+  ;; RAX carries the operand and result. R11 is reserved in both tiers.
+  ;; After the tag check unsigned subtraction also rejects values below LOW.
+  (check-type low (signed-byte 63))
+  (check-type high (signed-byte 63))
+  (assert (<= low high))
+  (let ((miss (gensym)) (done (gensym)))
+    (octets c #xa8 +fixnum-mask+ #x0f #x85)
+    (reference c 0 miss)
+    (unless (and (= low (- (ash 1 62))) (= high (1- (ash 1 62))))
+      (unless (zerop low)
+        (octets c #x49 #xbb) (little c (* low 2) 8)
+        (octets c #x4c #x29 #xd8))
+      (octets c #x49 #xbb) (little c (* (- high low) 2) 8)
+      (octets c #x49 #x39 #xc3 #x0f #x82)
+      (reference c 0 miss))
+    (funcall load-truth)
+    (octets c #xe9)
+    (reference c 0 done)
+    (mark-label c miss)
+    (octets c #x49 #x8b #x47 +exec-nil+)
+    (mark-label c done)))
+
 (defun finish-object (c definition revision frame homes)
   ;; The fixed header has 15 words. Fixups and resumes each use three,
   ;; call sites one. Reserve the final object once and bulk-copy text.
@@ -183,6 +206,11 @@
             (:nil
              (destructuring-bind (dst) operands
                (emit #x49 #x8b #x47 +exec-nil+)
+               (store-home dst 0)))
+            (:fixnum-test
+             (destructuring-bind (dst src truth low high) operands
+               (load-home 0 src)
+               (emit-fixnum-test c low high (lambda () (load-home 0 truth)))
                (store-home dst 0)))
             (:branch-nil
              (destructuring-bind (src target) operands
