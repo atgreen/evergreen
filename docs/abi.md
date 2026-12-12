@@ -1,0 +1,81 @@
+# Lisp ABI v0 proposal
+
+Use [target-specific mappings](targets.md) with [one native stack per fiber](concurrency.md). [Versioned representation rules](representation.md) forbid managed interior pointers live across any safepoint. This is a private Lisp convention. Version the target, object layout, calling convention, map format and primitive table together. Reject incompatible modules before publishing any entry. All Lisp code, including macro expanders, cleanup functions, generic functions, debugger code and compiler-generated thunks, obeys this contract. A tier is a property of a body, never of a call site.
+
+## Ordinary entry on x86-64
+
+| Location | Entry | Successful return |
+|---|---|---|
+| RDI RSI RDX R8 R9 R10 | first six tagged arguments in source order | RDX and R8 hold values two and three |
+| RCX | actual supplied count, unsigned, untagged | exact unsigned value count |
+| RAX | tagged callable, including captured environment | primary or NIL for zero |
+| R11 | linkage and move scratch | scratch |
+| R15 | stable current execution pointer | unchanged |
+| RBX R12 R13 R14 | allocatable caller-saved | volatile |
+| RBP RSP | frame chain and native stack | restored to caller |
+| XMM0–15, arithmetic flags | volatile | volatile except carry |
+
+DF stays clear. Preserve host floating point controls at host boundaries. No live object is identified solely by its register number. No SIMD roots. Upper bits of counts are zero. Propose exclusive CALL-ARGUMENTS-LIMIT and MULTIPLE-VALUES-LIMIT of 2^30, checked before sizing any area. Keep LAMBDA-PARAMETERS-LIMIT within that bound. Use checked arithmetic and a separate available-stack test. A smaller stack may signal storage exhaustion. Never truncate.
+
+**CF clear** means normal return for every result count. **CF set** means transfer, with a rooted pending record in the execution. No other return registers are meaningful then. After all flag-changing instructions issue CLC or STC, then LEA RSP,[RBP], POP RBP, RET. Immediately branch on carry after CALL, before ADD, TEST, profiling or polling. Prefer a preallocated outgoing area. Dynamic callers may use LEA to discard it without changing flags. A single-value caller needs no count check. A tail forwarder need not inspect carry. This spends a predictable branch per ordinary non-tail call to allow ordinary physical returns through every frame, including stacks with protected return addresses. Measure against an explicit status register variant before freezing. No host exception, longjmp or synthetic RET through Rust.
+
+At the call site RSP is 16-byte aligned. Round overflow space up to a multiple of 16, padding last. Entry [RSP] is the return PC, [RSP+8] is argument seven. Caller owns space and cleanup. Callee may overwrite it. No red zone. Every non-leaf pushes RBP, sets RBP to RSP, then subtracts a multiple of 16. Saved RBP at +0, return PC at +8, argument seven at +16. Negative offsets contain tagged homes, raw temporaries, control records and outgoing space in that order. The frame descriptor gives actual offsets. Initially use this chain even for leaves. Test leaf elision only with matching walker rules.
+
+Before touching a large frame compare prospective low address to the execution limit, probe each page on expansion. Reserve a mapped emergency area for a fixed entry spill stub and storage-condition handling. The stub saves all six slots, actual count, callable and overflow base before any poll. Scan only supplied slots, even on bad arity. A second exhaustion in emergency handling exits to the outer host barrier with a preallocated failure. No implicit switch to another execution engine.
+
+## Shared binding and calling
+
+* Evaluate function and argument forms in language order into live homes, then shuffle in parallel. Break cycles with scratch or a mapped temporary. Use the two-load named path below. No intervening poll between resolution and entry publication. Undefined names select an ABI-compatible error stub. Captured function objects retain identity on redefinition. Symbol designators resolve at invocation. Respect FLET, LABELS, NOTINLINE and separate SETF names.
+* Entry checks actual count before defaults or body effects. Required, optional and supplied-p bindings use the original count. Build fresh escaping rest lists in order. Process keyword pairs with leftmost duplicates winning, honor :allow-other-keys and reject odd or unknown keys as required. Execute initforms and AUX bindings in their lexical order with earlier bindings visible. Preserve original arguments across collecting defaults. APPLY validates the final list and combined size before packing. MULTIPLE-VALUE-CALL concatenates zero or more groups with the same bound.
+* Global, captured, generic and primitive function objects have the same entry prefix. A primitive requiring Rust has a generated adapter. A generic dispatch miss runs Lisp method selection with a rooted argument vector. Neither changes the public entry convention. No direct global address constant without a dependency protocol.
+* Self and mutual tail jumps require sufficient rounded incoming space, restored frame and stack pointers, no outstanding cleanup, catch, binding, handler, restart or live lexical target, and a valid poll on cycles. Parallel move before teardown. Otherwise CALL and forward all results or transfer. No guarantee of unbounded arbitrary tail recursion.
+
+### Named linkage
+
+Each global reference has a stable, traced binding slot in a nearby writable linkage page. Put the raw entry directly at byte 8 of the callable, tagged 0011. Publish a replacement callable on redefinition. Promotion atomically updates the entry in the same callable. Preserve older callable identities. On x86-64 the hot sequence is
+
+```asm
+mov foo_slot(%rip), %rax
+call *5(%rax)
+jc .Ltransfer
+```
+
+Two dependent data reads, matching the count in the SBCL control. Reserve a single contiguous 1.75 GiB virtual window for code, veneers and linkage at startup. Commit pages on demand. Give each binding one canonical aligned slot. Code in the window reaches every slot via signed RIP displacement or ADRP. Reject reservation failure explicitly. On exhaustion first reclaim retired bodies, decline speculative jobs and signal storage exhaustion for mandatory installs that still cannot fit. Rebinding updates a single slot without a global stop. Invalidating elided dependencies still follows the separate tiering protocol. On Arm use ADRP/ADD, LDR X7 from the slot, LDUR X10,[X7,#5] and BLR X10, subject to [instruction publication](targets.md). GC patches slots during a stop. Prohibit polls from slot load through entry publication. Per-instance closure promotion may use a shared dispatch stub with its costs reported separately. Benchmark actual linked sequences, including cache misses, before claiming parity.
+
+### Large calls
+
+Up to 256 actuals use the ordinary stack overflow area. Above 256 retain the first six registers and put a tagged vector of the remaining arguments in the first overflow slot. Determine shape from count alone. Generate the extra comparison only in variable or wide entries and common error stubs. Fixed small entries compare the exact count as usual. A rejected wide call roots the vector instead of scanning count minus six stack words. Use bounded chunks and polls while packing APPLY or MULTIPLE-VALUE-CALL. Do not expose the vector as an escaping rest list. Tail jumps require compatible storage and ownership. Check 255, 256, 257, 65536 and a million arguments, allocation failure, invalid lists and overflow. Test large counts via internal probes before allocating. The advertised limit does not guarantee memory availability.
+
+## Results
+
+Zero returns NIL and count zero. Return up to three values in registers. For more, use untraced per-fiber scratch for values four onward. The count register alone defines validity. Grow scratch before producing results while sources remain rooted. Single-value and discard contexts ignore the excess with no count check, active-length store or clearing. Tail forwarders preserve the count, registers and scratch.
+
+No call, poll, suspension, allocation or debugger entry may intervene before consumption or publication. For small fixed binds copy needed values to mapped homes and pad with NIL. For preservation, preallocate a rooted packet header with the consumer frame. In a bounded no-poll window spill the prefix and transfer ownership of the scratch backing to that packet with its exact count. Detach it from fiber scratch before another producer. The packet now traces every live word. Allocate replacement scratch lazily, with the packet mapped. This avoids an unbounded no-poll copy and avoids allocating while untraced values are live. Recycle only after the last consumer. MULTIPLE-VALUE-PROG1, cleanup, debugger and suspended transfers require independent packets. Test forced relocation immediately after attachment and poisoned discarded tails.
+
+## Dynamic control primitives
+
+Maintain an ordered dynamic chain per execution. Each record has a kind, previous link, owning frame identity, binding depth, payload root description and optional landing label. Plain calls without dynamic constructs push no record. Stack addresses are stable while active. Escaping closures hold traced tokens with execution id, generation and liveness, never raw stack addresses. Retire tokens on all exits. Debug builds diagnose stale and cross-execution targets with CONTROL-ERROR.
+
+1. BLOCK and TAGBODY allocate identity targets when referenced nonlocally. RETURN-FROM carries a packet, GO a target index. CATCH evaluates its tag once. THROW selects the innermost EQL match or signals CONTROL-ERROR. Use local jumps only when no dynamic obligations are crossed.
+2. Select destination before unwinding. Store kind, target token, label and packet in a rooted transfer record. At each returning call's cold edge drain records owned by this frame in reverse order down to the target. Restore specials, including handler and restart bindings at their actual boundaries. If destination is here, consume the record and jump to its mapped landing block. Otherwise dismantle the frame and return with transfer status. Never scan the entire chain on ordinary return.
+3. UNWIND-PROTECT disarms its cleanup before running it. Move pending transfer or normal results to a rooted stack of suspended packets and clear active transfer. Invoke cleanup with the remaining surrounding dynamic context. Normal cleanup discards its results and resumes the old packet. A new transfer that escapes cleanup supersedes it. A transfer caught inside cleanup does not. Exercise nested cleanup triggering GC and reentering the debugger.
+
+The [condition library](conditions.md) builds handler and restart behavior on these primitives.
+
+## Roots, host calls and lifetime
+
+Cooperative safepoints only. Poll at bounded backedges, entry after root publication, allocation slow paths and blocking transitions. No asynchronous stack scanning of partially shuffled arguments. Suspended caller maps keyed by exact return PC exclude outgoing arguments. The active callee owns incoming slots until dead or copied. A caller needing a value after return keeps another mapped home. Poll stubs spill live registers to writable storage. All allocatable Lisp registers are caller-saved. Spill live tagged values across calls to mapped stack slots. Only the active poll needs writable register homes. Reload relocated values after resumption. The host adapter separately preserves host ABI registers. Require a measured speedup before considering any preserved Lisp register class.
+
+Each code object owns instruction ranges, ABI version, frame size, stack offsets, map PCs, tagged slots and registers, control landing table, literal handles, source spans and tier. Reject bad ranges, overlapping storage, unsupported registers and missing maps before RX publication. Root execution globals, bindings, packets, handler and restart closures, literal tables, compiler handles and host transitions. Never embed movable addresses in text. Use the copying nursery and card barrier in [the heap design](concurrency.md) from the first collecting implementation.
+
+A host-to-Lisp trampoline saves host ABI state, installs the execution register, a stack limit and an outer barrier, packs arguments and consumes transfer status and all results before restoring host state. Lisp-to-Rust adapters publish maps and a linked transition, marshal using the target host ABI, pass handles and explicit context, and translate an explicit status on return. Rust releases borrows and locks before reentry. Rust helpers request Lisp signalling after returning to a Lisp stub. Callbacks that transfer outward must return through a cooperative adapter or stop at a documented foreign barrier. Never skip foreign cleanup. Panic containment ends at the host boundary. Never interpret host flags as Lisp status.
+
+Keep previous bodies and metadata alive through all active frames, retained closures and suspended contexts. Initially reclaim retired bodies only at a global safepoint proving no reachable entry, frame PC, pending compilation or descriptor references them. An execution is single-owner. Threads stop at polls. Publication uses the [target ordering rules](targets.md) and a no-poll window through entry, with no reclamation until every reader has passed a subsequent safepoint.
+
+## Private tier transitions
+
+The ABI version includes the [tier transition contract](tiering.md). Ordinary CALL, RET, result counts and transfer status have no tier discriminator. OSR and deoptimization are internal jumps at mapped points. Neither is a Lisp exit. A failed speculation must never report a Lisp transfer, signal a user condition by itself or run cleanup. After a Lisp call, route transfer status first. Capture the exact normal result packet before any invalidation poll that needs it.
+
+Use a stable frame-pointer-relative prefix for a replaceable activation. Keep the original return PC, incoming area, fixed control homes and addresses of live dynamic records intact. Both bodies describe the same prefix layout for a given transition. The replaceable suffix holds body-specific spills and outgoing space. Both tiers treat all allocatable registers as volatile. No save-mask-dependent epilogue is required. Reject incompatible transitions before installation. The walker identifies the current body by PC and a transition stub by its published descriptor.
+
+For a private jump the execution register still names the fiber, FP the stable frame, SP the checked destination low address and the transition register a pointer to a pinned transition descriptor owned by the execution. Other volatile registers are scratch. No Lisp arity, argument or result registers are implied. The landing stub installs mapped homes before releasing the descriptor. Jump targets are verified internal labels, inaccessible via FUNCALL. Never synthesize return addresses, cross a host barrier or unwind a physical frame to change tiers.
