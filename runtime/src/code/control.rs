@@ -4,10 +4,21 @@ use super::{Execution, Packets};
 use crate::{abi::*, data::rational_parts};
 
 const CONTROL_ERROR: usize = 5;
-const THROW: usize = 6;
+const DELIVER: usize = 6;
+const GO_BASE: usize = 7;
+
+// Opaque even immediates fit a tagged home. Never recycle a token, even
+// across independent executions that reuse the same native frame address.
+fn next_token() -> Option<usize> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(2);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(2))
+        .ok()
+}
 
 enum Kind {
     Catch(usize),
+    Lexical { token: usize, tags: usize },
     Protect,
     Running { token: usize, target: usize },
 }
@@ -42,9 +53,22 @@ impl Chain {
     fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
         while self.records.last().is_some_and(|r| r.owner == owner) {
             let mut r = self.records.pop().unwrap();
-            packets.unwind_to(r.depth, *pending == THROW);
+            packets.unwind_to(r.depth, *pending == DELIVER);
             match r.kind {
-                Kind::Catch(_) if *pending == THROW && self.target == self.records.len() => {
+                Kind::Lexical { tags, .. }
+                    if *pending >= GO_BASE && self.target == self.records.len() =>
+                {
+                    let index = *pending - GO_BASE;
+                    assert!(index < tags);
+                    let landing = r.landing + index;
+                    *pending = 0;
+                    // GO re-enters the same dynamic extent.
+                    self.records.push(r);
+                    return landing;
+                }
+                Kind::Catch(_) | Kind::Lexical { tags: 0, .. }
+                    if *pending == DELIVER && self.target == self.records.len() =>
+                {
                     *pending = 0;
                     return r.landing;
                 }
@@ -60,7 +84,7 @@ impl Chain {
                     self.records.push(r);
                     return landing;
                 }
-                Kind::Catch(_) | Kind::Running { .. } => {}
+                Kind::Catch(_) | Kind::Lexical { .. } | Kind::Running { .. } => {}
             }
         }
         0
@@ -107,6 +131,33 @@ pub(super) unsafe extern "C" fn control(
                 kind,
             });
         }
+        CTRL_TARGET => {
+            if let Some(token) = next_token().filter(|_| chain.records.try_reserve(1).is_ok()) {
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing,
+                    kind: Kind::Lexical { token, tags: key },
+                });
+                return token;
+            }
+            exec.pending = exec.storage_error;
+        }
+        CTRL_RETURN | CTRL_GO => {
+            if let Some(target) = chain.records.iter().rposition(|r| {
+                matches!(r.kind,Kind::Lexical{token,tags} if token == key &&
+                    (if op == CTRL_GO {landing < tags} else {tags == 0}))
+            }) {
+                chain.target = target;
+                exec.pending = if op == CTRL_GO {
+                    GO_BASE + landing
+                } else {
+                    DELIVER
+                };
+            } else {
+                exec.pending = CONTROL_ERROR;
+            }
+        }
         CTRL_THROW => {
             // Selection must precede cleanup. Indexes below the top remain
             // stable through nested calls and vector reallocations.
@@ -116,14 +167,14 @@ pub(super) unsafe extern "C" fn control(
                 .rposition(|r| matches!(r.kind,Kind::Catch(tag) if unsafe { eql(tag,key) }))
             {
                 chain.target = target;
-                exec.pending = THROW;
+                exec.pending = DELIVER;
             } else {
                 exec.pending = CONTROL_ERROR;
             }
         }
         CTRL_POP => {
             let r = chain.records.pop().unwrap();
-            assert!(r.owner == owner && matches!(r.kind, Kind::Catch(_)));
+            assert!(r.owner == owner && matches!(r.kind, Kind::Catch(_) | Kind::Lexical { .. }));
         }
         CTRL_BEGIN => {
             let r = chain.records.last_mut().unwrap();

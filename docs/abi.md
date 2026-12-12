@@ -118,3 +118,11 @@ The condition library will supply CONTROL-ERROR dispatch. The EQL subset
 handles identical tagged words and numerically equal canonical ratios.
 Run `tests/bootstrap/run.sh` and `cargo test --offline --test templates`
 for the [shared source](../tests/bootstrap/control.lisp).
+
+BLOCK and TAGBODY use opaque, process-unique immediate tokens in hidden
+tagged homes. Lookup requires a matching live record in this execution.
+The issuing counter fails on exhaustion. GO carries a checked tag index,
+retains its target record across reentry and polls at the label. RETURN-FROM
+consumes its record and delivers a packet. The native fixtures pass hidden
+tokens explicitly between bodies. General closure conversion still needs
+to capture the correct token for each lexical extent.
