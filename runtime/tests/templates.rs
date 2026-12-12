@@ -63,6 +63,7 @@ fn native_pipeline() {
     check_split_gc(&files);
     check_register_arguments(&files);
     check_result_list(&files);
+    check_values_list(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -454,6 +455,56 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
                 assert_eq!(w.last_deopts, 1);
             }
         }
+    }
+}
+
+fn check_values_list(files: &HashMap<String, Vec<u8>>) {
+    for force in [false, true] {
+        let mut w = Window::reserve(1).unwrap();
+        let base = w.install(verify(&files["VALUES-LIST"]).unwrap()).unwrap();
+        let caller = w
+            .install_specialized(verify(&files["VALUES-LIST-T2"]).unwrap(), base, &[])
+            .unwrap();
+        let original = w.conses.cons(14, 16).unwrap();
+        let mut list = w.conses.nil();
+        for i in (0..130).rev() {
+            let item = if i == 5 || i == 129 { original } else { 2 * i };
+            list = w.conses.cons(item, list).unwrap();
+        }
+        let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+        let values = unsafe { w.invoke_values(caller, &[list], roots) }.unwrap();
+        assert_eq!(w.last_deopts, usize::from(force));
+        assert_eq!(values.len(), 130);
+        assert_eq!(values[5] != original, force);
+        assert_eq!(w.conses.fields(values[5]), Some((14, 16)));
+        for (i, value) in values.iter().enumerate() {
+            assert_eq!(*value, if i == 5 || i == 129 { values[5] } else { 2 * i });
+        }
+
+        // Fail on a zero dotted tail exactly at the helper boundary.
+        let mut dotted = 0;
+        for _ in 0..32 {
+            dotted = w.conses.cons(2, dotted).unwrap();
+        }
+        assert_eq!(unsafe { w.invoke(caller, &[dotted]) }, Err(2));
+
+        // A cycle spanning chunks must be detected even when its anchor moves.
+        let last = w.conses.cons(4, w.conses.nil()).unwrap();
+        let mut cycle = last;
+        for _ in 0..40 {
+            cycle = w.conses.cons(2, cycle).unwrap();
+        }
+        assert!(w.conses.store(last, true, cycle));
+        assert_eq!(
+            unsafe { w.invoke_with_gc(caller, &[cycle], Some(&mut [])) },
+            Err(2)
+        );
+        let nil = w.conses.nil();
+        assert!(
+            unsafe { w.invoke_values(caller, &[nil], None) }
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 
