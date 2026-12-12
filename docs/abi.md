@@ -156,7 +156,7 @@ Other named calls use the same entry checks as direct calls.
 
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 4 and primitive version 6.
+Rebuild older native objects for call version 5 and primitive version 7.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at
@@ -185,6 +185,17 @@ This copy survives calls, polls and tier changes even after the tagged
 count used by default forms dies. Omitted register and stack arguments
 are never read. The collector sees initialized homes throughout default
 evaluation, including while an initializer calls another function.
+
+For `&rest`, the entry spills the six incoming registers below the frame
+for the nonpolling helper at execution offset 248. Only supplied surplus
+words enter a traced packet. Above 256 arguments the packet takes
+ownership of the packed vector, skipping any positional arguments in it.
+The helper returns before the first mapped PC. T2 starts allocation
+from homes because the helper clobbers the register arguments.
+Optional defaults can make nested calls while the packet is live.
+At the rest binding, both compilers drain it backwards into a fresh list,
+polling between conses. The packed buffer is reusable after draining.
+A transfer discards pending packets through the usual depth restoration.
 
 ## Native dynamic control checkpoint
 

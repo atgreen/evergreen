@@ -8,6 +8,7 @@ struct Packet {
     prefix: [usize; 4], // count, primary, secondary, tertiary
     tail: Vec<usize>,
     cycle_anchor: Option<usize>,
+    rest: Option<ArgumentVector>,
 }
 
 impl Packet {
@@ -26,6 +27,7 @@ impl Packet {
             .chain(self.tail.iter_mut())
             .take(count)
             .chain(&mut self.cycle_anchor)
+            .chain(self.rest.iter_mut().flat_map(ArgumentVector::roots))
     }
 }
 
@@ -34,7 +36,7 @@ pub(super) struct Packets {
     pub scratch: Vec<usize>,
     slots: Vec<Packet>,
     depth: usize,
-    vector: ArgumentVector,
+    pub(super) vector: ArgumentVector,
     packing: Option<(usize, usize, usize)>, // source packet, offset, arguments visited
     arguments: Vec<usize>,                  // count, six register words and an optional stack tail
 }
@@ -78,6 +80,7 @@ impl Packets {
             }
             self.slots[self.depth].prefix[0] = 0;
             self.slots[self.depth].cycle_anchor = None;
+            self.slots[self.depth].rest = None;
             self.depth += 1;
         } else if tail > self.scratch.len() {
             self.scratch.try_reserve(tail - self.scratch.len())?;
@@ -156,6 +159,58 @@ pub(super) unsafe extern "C" fn extend_values(exec: *mut Execution, cursor: usiz
     }
 }
 
+// Entry spills six registers and passes the caller overflow base. Read
+// only supplied words. No collection or nested Lisp call is possible
+// until the packet owns all surplus arguments.
+pub(super) unsafe extern "C" fn save_rest(
+    exec: *mut Execution,
+    registers: *const usize,
+    overflow: *const usize,
+    count: usize,
+    positional: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    if packets.prepare(0).is_err() {
+        exec.pending = exec.storage_error;
+        return 1;
+    }
+    let slot = &mut packets.slots[packets.depth - 1];
+    let packed = count > STACK_ARGUMENT_LIMIT as usize;
+    let end = if packed { 6 } else { count };
+    let n = end.saturating_sub(positional);
+    slot.tail.clear();
+    if slot.tail.try_reserve(n.saturating_sub(3)).is_err() {
+        packets.depth -= 1;
+        exec.pending = exec.storage_error;
+        return 1;
+    }
+    for (j, i) in (positional..end).enumerate() {
+        let value = unsafe {
+            if i < 6 {
+                registers.add(i).read()
+            } else {
+                overflow.add(i - 6).read()
+            }
+        };
+        if j < 3 {
+            slot.prefix[j + 1] = value;
+        } else {
+            slot.tail.push(value);
+        }
+    }
+    slot.prefix[0] = n;
+    if packed {
+        // Host and Lisp entry both use this execution's vector. Transfer
+        // ownership in constant time instead of copying a large tail.
+        debug_assert_eq!(unsafe { overflow.read() }, packets.vector.tagged());
+        let mut vector = std::mem::take(&mut packets.vector);
+        vector.retain_rest(positional.saturating_sub(6));
+        slot.rest = Some(vector);
+    }
+    0
+}
+
 // SysV returns the pair in RAX and RDX. Both words must be valid Lisp
 // roots, including when NIL itself is the last remaining item.
 #[repr(C)]
@@ -171,6 +226,12 @@ pub(super) unsafe extern "C" fn pop_value(exec: *mut Execution) -> Popped {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let slot = &mut packets.slots[packets.depth - 1];
+    if let Some(vector) = &mut slot.rest {
+        if let Some(item) = vector.pop_rest() {
+            return Popped { item, present: 0 };
+        }
+        packets.vector = slot.rest.take().unwrap();
+    }
     let n = slot.prefix[0];
     if n == 0 {
         return Popped {

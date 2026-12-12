@@ -24,7 +24,7 @@
          (entry (node nil :entry))
          (effect (value nil :effect entry))
          (seen (make-hash-table)) (joins (make-hash-table))
-         (depth 0) (depths (make-hash-table))
+         (depth (if (core-function-rest-p core) 1 0)) (depths (make-hash-table))
          (previous nil) (active t) (nodes nil))
     (setf (ssa-node-next-effect entry) effect)
     (dotimes (i size)
@@ -294,5 +294,5 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
     (multiple-value-bind (ops plan) (allocated-core g)
       (values (egcl.abi::emit-baseline definition revision
                                        (core-function-arity core)
-                                       (core-function-homes core) ops (core-function-minimum core))
+                                       (core-function-homes core) ops (core-function-minimum core) (core-function-rest-p core))
               plan g))))

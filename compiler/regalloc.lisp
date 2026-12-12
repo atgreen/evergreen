@@ -57,7 +57,7 @@
   ;; The prologue also initializes canonical homes for baseline recovery.
   ;; Only select incoming registers available to this allocation.
   (let ((locations (tagged-slots (core-function-homes core) mask)))
-    (when *register-arguments*
+    (when (and *register-arguments* (not (core-function-rest-p core)))
       ;; Omitted optionals and the hidden count exist only in homes.
       (loop for r in (argument-registers target)
             for h below (or (core-function-minimum core) (core-function-arity core))

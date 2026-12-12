@@ -363,3 +363,19 @@
   (save-body path "RANGE-T2" (specialize core 706 1 nil))
   (setf (core-function-minimum core) 2)
   (save-body path "OTHER-RANGE" (specialize core 706 1 nil)))
+
+(let* ((s (new-session)) (w (session-world s))
+       (path (pathname (second sb-ext:*posix-argv*))))
+  (with-input-from-string (in "
+    (defun rest-all (&rest xs) xs)
+    (defun rest-seven (a b c d e f g &rest xs) (values g xs))")
+    (loop for id from 707 for form = (read-target w in nil nil) while form
+          do (let ((core (lower-seed s form nil)) (name (symbol-name (second form))))
+               (save-body path name (compile-seed s form nil id 1))
+               (save-body path (concatenate 'string name "-T2")
+                          (specialize core id 1 nil)))))
+  (dolist (args '("&rest" "&rest a b" "&rest &optional" "x &rest x" "&rest (x)"))
+    (with-input-from-string (in (format nil "(defun invalid (~A) 0)" args))
+      (let ((form (read-target w in)))
+        (assert (handler-case (progn (lower-seed s form nil) nil)
+                  (error () t)))))))

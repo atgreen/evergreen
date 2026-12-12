@@ -53,7 +53,7 @@ fn bootstrap_header_layouts() {
 
 #[test]
 fn contract() {
-    let current = [1, 1, 4, 1, 6];
+    let current = [1, 1, 5, 1, 7];
     assert_eq!(
         LinuxX64.check_versions(LINUX_X64, [1, 1, 2, 1, 5]),
         Err(Error::Version)

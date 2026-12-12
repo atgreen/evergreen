@@ -85,7 +85,7 @@ For 257 or more it passes one stack word pointing to a vector holding
 argument seven onward. The caller reclaims the stack space on normal
 and exceptional return.
 
-DEFUN supports required parameters, `&optional` and `&aux`. Each
+DEFUN supports required parameters, `&optional`, `&rest` and `&aux`. Each
 optional parameter can have an initializer and a supplied-p variable.
 Passing NIL counts as supplying an argument. Only omitted arguments
 evaluate their defaults, in order. For example, this prints 5, 7, T,
@@ -99,6 +99,11 @@ Each initializer sees earlier parameters
 and bindings, including special bindings. An omitted initializer
 supplies NIL. Auxiliary variables consume homes without changing
 the argument count. See [the binding examples](../tests/preview/aux.lisp).
+
+The [rest parameter](../tests/preview/rest.lisp) receives a fresh list
+of surplus arguments or NIL. The list occupies one home regardless of
+length. Its cells must fit in the available heap. Keyword parameters
+are still unsupported.
 
 For example, this call prints 9 followed by 1 through 6 on separate lines.
 
@@ -205,7 +210,7 @@ target/release/egcl --tier T2 --eval "(apply #'list (values 1 2) (values) (list 
 VALUES and LIST consume the saved arguments directly. Other named
 preview functions check the same required and optional argument bounds
 on both stack and vector paths. The native tests
-exercise APPLY of VALUES through one million arguments using a larger
+exercise APPLY of VALUES and of a function with `&rest` through one million arguments using a larger
 heap than the command-line preview.
 
 NTH-VALUE takes a zero-based, nonnegative fixnum index. It evaluates
