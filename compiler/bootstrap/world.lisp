@@ -1,0 +1,74 @@
+;;; SBCL-hosted bootstrap world. No host package is searched for user names.
+(defpackage #:egcl.xc
+  (:use #:cl)
+  (:export #:make-world #:read-target #:select-package #:define-package
+           #:target-symbol #:world-features #:world-evaluator))
+(in-package #:egcl.xc)
+
+(defstruct (world (:constructor %world))
+  (packages (make-hash-table :test #'equal))
+  (names (make-hash-table))
+  (symbols (make-hash-table))
+  (features '(:egcl :common-lisp :ansi-cl))
+  evaluator current)
+
+(defun lookup-package (world name)
+  (or (gethash name (world-packages world))
+      (error "No target package ~S" name)))
+
+(defun select-package (world name)
+  (setf (world-current world) (lookup-package world name)))
+
+(defun define-package (world name &key nicknames use exports)
+  (dolist (alias (cons name nicknames))
+    (when (gethash alias (world-packages world))
+      (error "Duplicate target package name ~A" alias)))
+  (let ((pkg (make-package (symbol-name (gensym "EGCL.XC."))
+                           :use (mapcar (lambda (n) (lookup-package world n)) use))))
+    (setf (gethash pkg (world-names world)) name)
+    (dolist (alias (cons name nicknames))
+      (setf (gethash alias (world-packages world)) pkg))
+    (dolist (s exports)
+      (export (intern s pkg) pkg))
+    pkg))
+
+(defun target-symbol (world package name &optional internal)
+  (let ((pkg (if package (lookup-package world package) (world-current world))))
+    (multiple-value-bind (symbol status) (find-symbol name pkg)
+      (cond ((eq status :external) symbol)
+            ((eq pkg (find-package :keyword)) (intern name pkg))
+            ((and (or internal (null package))
+                  (not (eq pkg (lookup-package world "CL"))))
+             (intern name pkg))
+            (t (error "Unavailable target symbol ~A:~A"
+                      (gethash pkg (world-names world)) name))))))
+
+(defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
+  (let* ((w (%world :features (copy-list features) :evaluator evaluator))
+         (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
+    (setf (gethash "KEYWORD" (world-packages w)) (find-package :keyword)
+          (gethash (find-package :keyword) (world-names w)) "KEYWORD")
+    ;; Only syntax and operations with compatible expansion-time semantics.
+    (dolist (s '(nil t quote function lambda let let* if progn declare ignore
+                 &optional &rest &body &key &whole &environment &aux &allow-other-keys
+                 list list* append nconc cons car cdr atom eq eql equal
+                 + - * / = < > <= >= integer fixnum unsigned-byte
+                 notinline inline locally))
+      (import (list s) cl)
+      (export (list s) cl)
+      (setf (gethash s (world-symbols w)) "COMMON-LISP"))
+    (dolist (name '("DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
+                    "EVAL-WHEN" "DEFCONSTANT" "DEFSTRUCT" "DEFCLASS" "DEFSETF"
+                    "DEFINE-MODIFY-MACRO" "DEFINE-SETF-EXPANDER" "SETF"
+                    "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
+                    "COUNT-IF" "TYPEP" "SUBTYPEP" "UPGRADED-ARRAY-ELEMENT-TYPE"
+                    "MAKE-LOAD-FORM" "MACROEXPAND" "MACROEXPAND-1" "MACROLET"
+                    "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT"
+                    "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*"
+                    "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
+                    "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
+                    "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "SYMBOL-PACKAGE"))
+      (export (intern name cl) cl))
+    (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
+    (select-package w "CL-USER")
+    w))
