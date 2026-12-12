@@ -1,0 +1,25 @@
+;; All offsets in bytes. Register numbers use instruction encoding order.
+((abi-version 1) (tag-version 1) (call-version 1) (map-version 1)
+ (primitive-version 1) (primitive-invalid 0)
+ (linux-x64 1) (linux-arm64 2) (windows-x64 3)
+ (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
+ (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
+ (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
+ (layout-mask #xffffffff) (size-shift 32)
+ (car-offset 0) (cdr-offset 8) (entry-offset 8)
+ (exec-scratch 0) (exec-capacity 8) (exec-pending 16)
+ (count-limit #x40000000) (status-normal 0) (status-transfer 1)
+ (saved-fp 0) (return-pc 8) (incoming 16)
+ (map-tagged 1) (map-scalar 2) (map-interior 3)
+ (x64
+  (registers rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15)
+  (args rdi rsi rdx r8 r9 r10) (results rax rdx r8)
+  (count rcx) (callable rax) (execution r15) (transition r11)
+  (frame rbp) (stack rsp) (status carry) (temps rbx r12 r13 r14))
+ (arm64
+  (registers x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
+             x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 sp)
+  (args x0 x1 x2 x3 x4 x5) (results x0 x1 x2)
+  (count x6) (callable x7) (execution x28) (transition x9)
+  (frame x29) (stack sp) (status x8)
+  (temps x10 x11 x12 x13 x14 x15 x19 x20 x21 x22 x23 x24 x25 x26 x27)))

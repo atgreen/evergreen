@@ -1,0 +1,6 @@
+[workspace]
+members = ["runtime"]
+resolver = "3"
+
+[profile.release]
+debug = 1

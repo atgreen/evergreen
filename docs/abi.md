@@ -1,4 +1,4 @@
-# Lisp ABI v0 proposal
+# Lisp ABI v1
 
 Use [target-specific mappings](targets.md) with [one native stack per fiber](concurrency.md). [Versioned representation rules](representation.md) forbid managed interior pointers live across any safepoint. This is a private Lisp convention. Version the target, object layout, calling convention, map format and primitive table together. Reject incompatible modules before publishing any entry. All Lisp code, including macro expanders, cleanup functions, generic functions, debugger code and compiler-generated thunks, obeys this contract. A tier is a property of a body, never of a call site.
 
@@ -79,3 +79,20 @@ The ABI version includes the [tier transition contract](tiering.md). Ordinary CA
 Use a stable frame-pointer-relative prefix for a replaceable activation. Keep the original return PC, incoming area, fixed control homes and addresses of live dynamic records intact. Both bodies describe the same prefix layout for a given transition. The replaceable suffix holds body-specific spills and outgoing space. Both tiers treat all allocatable registers as volatile. No save-mask-dependent epilogue is required. Reject incompatible transitions before installation. The walker identifies the current body by PC and a transition stub by its published descriptor.
 
 For a private jump the execution register still names the fiber, FP the stable frame, SP the checked destination low address and the transition register a pointer to a pinned transition descriptor owned by the execution. Other volatile registers are scratch. No Lisp arity, argument or result registers are implied. The landing stub installs mapped homes before releasing the descriptor. Jump targets are verified internal labels, inaccessible via FUNCALL. Never synthesize return addresses, cross a host barrier or unwind a physical frame to change tiers.
+
+## Building and checking the contract
+
+Run `cargo test --offline` with SBCL and Rust installed. The runtime build
+generates Rust, Common Lisp and assembler definitions from
+[the schema](../abi/schema.sexp). To generate separately, run
+`mkdir -p build && sbcl --script abi/generate.lisp build`. Register numbers
+are instruction encoding indices. Status 255 denotes carry in place of a
+status register. The root mask covers general registers with poll spill homes.
+The initial execution prefix contains scratch base, capacity in words and
+a pending transfer pointer. Scratch contents are never implicit roots.
+
+The [metadata verifier](../runtime/src/verify.rs) checks frame extents and
+a live-location directory against independently supplied safepoint PCs.
+An incoming word count must be justified by a dominating arity check.
+The verifier trusts the producer's provenance and instruction boundaries.
+It does not decode machine code or provide an untrusted module sandbox.
