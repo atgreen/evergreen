@@ -145,6 +145,16 @@ packet still active, so traversal continues at the first unread cell.
 The helper drops the cycle reference when it reaches NIL. Packet reuse
 clears it even if an error interrupted the previous traversal.
 
+The Linux x86-64 preview also uses this helper for APPLY. T1 and T2
+snapshot the primary value of each leading form, evaluate the final
+list once and initialize a traced packet with the leading arguments.
+Traversal appends elements to that packet, so the count limit includes
+the prefix. The final list must be proper before the callee can run.
+VALUES returns the completed packet directly. LIST drains it in reverse.
+Other named calls use the fixed register path and report an arity error
+above six arguments. The wide calling convention described earlier
+remains to be implemented.
+
 ## Native dynamic control checkpoint
 
 Linux x86-64 baseline code implements CATCH, THROW and UNWIND-PROTECT

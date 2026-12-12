@@ -772,3 +772,49 @@ fn return_values_from_lists() {
         }
     }
 }
+
+#[test]
+fn spread_apply_arguments() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
+    for tier in ["T1", "ssa", "T2"] {
+        for (entry, expected) in [
+            ("apply-results", Ok("6\n5\n4\n3\nNIL\n1\n")),
+            ("apply-empty", Ok(":EMPTY\n:SECOND\n")),
+            ("apply-excess", Err("wrong argument count")),
+            ("apply-improper", Err("type error")),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", FILE],
+                expected,
+            );
+        }
+        for (form, expected) in [
+            (
+                "(let ((x 1)) (apply #'values x (setf x (+ x 1)) (values 3 99)
+                (values) (list (setf x (+ x 2)) x)))",
+                Ok("1\n2\n3\nNIL\n4\n4\n"),
+            ),
+            (
+                "(multiple-value-call #'values (values :start)
+                 (funcall #'apply 'list 1 (list 2 nil 4)) (values :end))",
+                Ok(":START\n(1 2 NIL 4)\n:END\n"),
+            ),
+            (
+                "(values (apply #'values nil) (apply #'values 2 (list 3)))",
+                Ok("NIL\n2\n"),
+            ),
+            ("(apply #'values nil)", Ok("")),
+            ("(apply #'list 1 (cons 2 :bad))", Err("type error")),
+            ("(apply #'values)", Err("requires a final list")),
+        ] {
+            run(&["--tier", tier, "--eval", form], expected);
+        }
+    }
+    run(
+        &[
+            "--eval",
+            "(catch 'done (apply #'values 1 (throw 'done (values 2 3))))",
+        ],
+        Ok("2\n3\n"),
+    );
+}
