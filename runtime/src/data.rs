@@ -109,13 +109,30 @@ impl PackedString {
     pub fn bytes(&self) -> usize {
         size_of_val(&*self.0)
     }
+    /// General CHARACTER arrays reserve enough room for any replacement.
     pub fn new(s: &str) -> Option<Self> {
+        Self::pack::<32>(s, STRING_LAYOUT)
+    }
+
+    /// Compiled constants cannot be mutated. Pick the smallest width
+    /// covering every scalar without introducing surrogate pairs.
+    pub fn literal(s: &str) -> Option<Self> {
+        match s.chars().max().unwrap_or_default() as u32 {
+            0..=0xff => Self::pack::<8>(s, LATIN1_STRING_LAYOUT),
+            0x100..=0xffff => Self::pack::<16>(s, BMP_STRING_LAYOUT),
+            _ => Self::new(s),
+        }
+    }
+
+    fn pack<const BITS: usize>(s: &str, layout: u32) -> Option<Self> {
         let len = s.chars().count();
-        let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
-        let mut storage = vec![Words::default(); 1 + len.div_ceil(4)].into_boxed_slice();
-        storage[0] = Words([header(STRING_LAYOUT, logical).ok()? as usize, len << 1]);
+        let per_word = 64 / BITS;
+        let logical = u32::try_from(2 + len.div_ceil(per_word)).ok()?;
+        let mut storage = vec![Words::default(); (logical as usize).div_ceil(2)].into_boxed_slice();
+        storage[0] = Words([header(layout, logical).ok()? as usize, len << 1]);
         for (i, ch) in s.chars().enumerate() {
-            storage[1 + i / 4].0[i / 2 % 2] |= (ch as usize) << (32 * (i % 2));
+            let word = i / per_word;
+            storage[1 + word / 2].0[word % 2] |= (ch as usize) << (BITS * (i % per_word));
         }
         Some(Self(storage))
     }
@@ -125,10 +142,21 @@ impl PackedString {
     }
 
     pub fn text(&self) -> String {
+        match self.0[0].0[0] as u32 {
+            LATIN1_STRING_LAYOUT => self.unpack::<8>(),
+            BMP_STRING_LAYOUT => self.unpack::<16>(),
+            STRING_LAYOUT => self.unpack::<32>(),
+            _ => unreachable!("invalid string layout"),
+        }
+    }
+
+    fn unpack<const BITS: usize>(&self) -> String {
+        let per_word = 64 / BITS;
         (0..self.0[0].0[1] >> 1)
             .map(|i| {
-                let ch = (self.0[1 + i / 4].0[i / 2 % 2] >> (32 * (i % 2))) as u32;
-                char::from_u32(ch).unwrap()
+                let word = i / per_word;
+                let bits = self.0[1 + word / 2].0[word % 2] >> (BITS * (i % per_word));
+                char::from_u32((bits & ((1 << BITS) - 1)) as u32).unwrap()
             })
             .collect()
     }
@@ -137,6 +165,29 @@ impl PackedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unicode_string_layout_literals() {
+        for (unit, layout, width) in [
+            ("a", LATIN1_STRING_LAYOUT, 1),
+            ("é", LATIN1_STRING_LAYOUT, 1),
+            ("λ", BMP_STRING_LAYOUT, 2),
+            ("😀", STRING_LAYOUT, 4),
+        ] {
+            for n in 1..=64 {
+                let text = unit.repeat(n);
+                let s = PackedString::literal(&text).unwrap();
+                assert_eq!(s.bytes(), 16 + (n * width).next_multiple_of(16));
+                assert_eq!(s.0[0].0[0] as u32, layout);
+                assert_eq!(s.0[0].0[0] >> 32, 2 + (n * width).div_ceil(8));
+                assert_eq!(s.0[0].0[1], n << 1);
+                assert_eq!(s.text(), text);
+            }
+        }
+        for text in ["", "abcdefg\0ÿ", "ÿĀ\u{ffff}", "aλ\u{10000}😀\u{10ffff}"] {
+            assert_eq!(PackedString::literal(text).unwrap().text(), text);
+        }
+    }
 
     #[test]
     fn unicode_string_layout() {
