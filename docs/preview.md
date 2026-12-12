@@ -160,6 +160,23 @@ This round trip prints 1, NIL, 3 and 4 on separate lines.
 target/release/egcl --tier T2 --eval '(values-list (multiple-value-list (values 1 nil 3 4)))'
 ```
 
+APPLY accepts the same literal function names as MULTIPLE-VALUE-CALL.
+Each argument before the final list contributes exactly one value.
+An expression returning no values contributes NIL. Both compilers
+evaluate the arguments from left to right and append every element of
+the final proper list. These examples print 1, NIL, 3 and 4 on separate
+lines and then the single list `(1 NIL 3 4)`, respectively.
+
+```sh
+target/release/egcl --tier T1 --eval "(apply #'values (values 1 2) (values) (list 3 4))"
+target/release/egcl --tier T2 --eval "(apply #'list (values 1 2) (values) (list 3 4))"
+```
+
+VALUES and LIST consume the saved arguments directly. Other named
+preview functions still take up to six arguments. The native tests
+exercise APPLY of VALUES through one million arguments using a larger
+heap than the command-line preview.
+
 NTH-VALUE takes a zero-based, nonnegative fixnum index. It evaluates
 the index once before the producer and returns one value, NIL if the
 producer returned too few. This example selects the fifth value of

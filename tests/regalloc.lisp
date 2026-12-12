@@ -273,3 +273,20 @@
   (egcl.abi::save-test "VALUES-LIST" 163 1 1 1 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "VALUES-LIST-T2"
              (specialize core 163 1 nil)))
+
+;; Four leading arguments put the last one in the saved packet's tail
+;; before the first list element is appended.
+(let* ((s (new-session)) (w (session-world s))
+       (slots (list (cons (target-symbol w nil "SIX") 0))))
+  (with-input-from-string (in "
+      (defun spread-values (x xs) (apply #'values x 1 2 x xs))
+      (defun spread-six (x xs) (apply #'six x 1 2 x xs))")
+    (loop for id from 164 for form = (read-target w in nil nil)
+          while form
+          do (let* ((core (lower-seed s form slots))
+                    (name (symbol-name (core-function-name core))))
+               (egcl.abi::save-test name id 1 2 (core-function-homes core)
+                                    (core-function-operations core))
+               (save-body (pathname (second sb-ext:*posix-argv*))
+                          (concatenate 'string name "-T2")
+                          (specialize core id 1 nil))))))
