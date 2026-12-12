@@ -1,6 +1,7 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
 mod control;
 mod packets;
+pub mod recovery;
 mod specials;
 use crate::{
     abi::*,
@@ -64,10 +65,12 @@ struct Execution {
     packets: *mut std::ffi::c_void,
     control: unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize,
     chain: *mut std::ffi::c_void,
+    checkpoint: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, checkpoint) == EXEC_CHECKPOINT as usize);
     assert!(offset_of!(Execution, chain) == EXEC_CHAIN as usize);
     assert!(offset_of!(Execution, control) == EXEC_CONTROL as usize);
     assert!(offset_of!(Execution, prepare) == EXEC_PREPARE as usize);
@@ -117,6 +120,9 @@ unsafe extern "C" fn arithmetic(
 }
 
 struct PollContext<'a> {
+    route: Option<&'a mut recovery::Route>,
+    moved: usize,
+    packet_moves: usize,
     registry: Vec<crate::walk::CodeRange<'a>>,
     heap: *mut ConsSpace,
     external: &'a mut [usize],
@@ -140,26 +146,32 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
             roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
-            if heap.collect(&mut roots, false).is_err() {
-                failure = exec.storage_error;
-            } else {
+            if let Ok(report) = heap.collect(&mut roots, false) {
+                context.moved = report.copied + report.promoted;
                 // A completely live nursery needs immediate promotion to
                 // make room. Even if promotion fails, publish the first move.
                 let (next, end) = heap.allocation_range();
-                if next == end && heap.collect(&mut roots, false).is_err() {
-                    failure = exec.storage_error;
+                if next == end {
+                    match heap.collect(&mut roots, false) {
+                        Ok(report) => context.moved += report.copied + report.promoted,
+                        Err(_) => failure = exec.storage_error,
+                    }
                 }
                 slots.copy_from_slice(&roots[..slots.len()]);
                 context
                     .external
                     .copy_from_slice(&roots[slots.len()..packet_start]);
-                for (root, moved) in packets
-                    .roots()
-                    .chain(chain.roots())
-                    .zip(&roots[packet_start..])
-                {
+                let mut rewritten = roots[packet_start..].iter();
+                context.packet_moves = 0;
+                for (root, moved) in packets.roots().zip(&mut rewritten) {
+                    context.packet_moves += usize::from(*root != *moved);
                     *root = *moved;
                 }
+                for (root, moved) in chain.roots().zip(rewritten) {
+                    *root = *moved;
+                }
+            } else {
+                failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
         };
@@ -475,11 +487,15 @@ impl Window {
         external: Option<&mut [usize]>,
     ) -> Result<Vec<usize>, usize> {
         let prefix = unsafe { self.invoke_with_gc(id, args, external) }?;
+        Ok(self.copy_values(prefix))
+    }
+
+    fn copy_values(&self, prefix: [usize; 4]) -> Vec<usize> {
         let n = prefix[0];
         let mut result = Vec::with_capacity(n);
         result.extend_from_slice(&prefix[1..1 + n.min(3)]);
         result.extend_from_slice(&self.packets.scratch[..n.saturating_sub(3)]);
-        Ok(result)
+        result
     }
 
     /// With external roots supplied, force nursery evacuation on every poll.
@@ -495,11 +511,24 @@ impl Window {
         args: &[usize],
         external: Option<&mut [usize]>,
     ) -> Result<[usize; 4], usize> {
+        unsafe { self.enter(id, args, external, None) }
+    }
+
+    unsafe fn enter(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+        route: Option<&mut recovery::Route>,
+    ) -> Result<[usize; 4], usize> {
         assert!(args.len() <= 6);
         let callable = self.callable(id).unwrap();
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            route,
+            moved: 0,
+            packet_moves: 0,
             external,
             heap: std::ptr::from_mut(&mut self.conses),
             registry: self
@@ -516,6 +545,11 @@ impl Window {
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals);
         let mut exec = Execution {
+            checkpoint: if context.is_some() {
+                Some(recovery::checkpoint)
+            } else {
+                None
+            },
             chain: std::ptr::from_mut(&mut chain).cast(),
             control: control::control,
             scratch: self.packets.scratch.as_mut_ptr(),

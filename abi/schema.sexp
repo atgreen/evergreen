@@ -13,7 +13,7 @@
  (exec-poll 80) (exec-host-fp 88)
  (exec-arithmetic 96) (exec-deopts 104)
  (exec-prepare 128) (exec-capture 136) (exec-restore 144)
- (exec-control 160) (exec-chain 168)
+ (exec-control 160) (exec-chain 168) (exec-checkpoint 176)
  (ctrl-catch 1) (ctrl-protect 2) (ctrl-throw 3) (ctrl-pop 4)
  (ctrl-begin 5) (ctrl-end 6) (ctrl-unwind 7)
  (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)
