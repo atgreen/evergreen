@@ -66,6 +66,11 @@
           (ecase op
             (:label (destructuring-bind (name) operands (mark-label c name)))
             (:jump (destructuring-bind (name) operands (branch nil name)))
+            (:symbol
+             (destructuring-bind (dst index) operands
+               (emit #x48 #x8b #x05)
+               (reference c 2 index)
+               (store-home dst 0)))
             (:copy
              (destructuring-bind (dst src) operands
                (load-home 0 src)
