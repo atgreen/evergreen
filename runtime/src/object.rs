@@ -20,6 +20,8 @@ pub(crate) enum Destination {
     Local(u32),
     Slot(u32),
     Symbol(u32),
+    Resume(u32),
+    Expected(u32),
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -138,6 +140,19 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
+            }
+            4 if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
+                Destination::Resume(value)
+            }
+            5 if before.ends_with(&[0x4c, 0x8b, 0x1d])
+                && text[end as usize..].starts_with(&[0x4c, 0x3b, 0x1d]) =>
+            {
+                Destination::Slot(value)
+            }
+            6 if before.ends_with(&[0x4c, 0x3b, 0x1d])
+                && text[end as usize..].starts_with(&[0x0f, 0x85]) =>
+            {
+                Destination::Expected(value)
             }
             _ => return Err(LoadError::Fixup),
         };

@@ -18,6 +18,26 @@
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
 
+(defun finish-object (c definition revision frame homes)
+  (let ((obj (make-body-code)))
+    (flet ((word32 (x) (check-type x (unsigned-byte 32)) (little obj x 4)))
+      (mapc #'word32
+            (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
+                  +call-version+ +map-version+ +primitive-version+
+                  definition revision frame homes (pc c)
+                  (length (body-code-fixups c)) (length (body-code-calls c))
+                  (length (body-code-resumes c))))
+      (loop for (offset kind value) in (reverse (body-code-fixups c))
+            do (word32 offset) (word32 kind)
+               (word32 (if (member kind '(0 3))
+                           (or (cdr (assoc value (body-code-labels c)))
+                               (error "Undefined label ~S" value))
+                           value)))
+      (mapc #'word32 (reverse (body-code-calls c)))
+      (dolist (row (reverse (body-code-resumes c))) (mapc #'word32 row))
+      (loop for b across (body-code-bytes c) do (octets obj b))
+      (body-code-bytes obj))))
+
 (defun emit-baseline (definition revision arity homes operations)
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
@@ -273,21 +293,4 @@
                  (unless (eq label bad-arity) (branch nil transfer)))
       (mark-label c transfer)
       (epilogue #xf9)
-      (let ((obj (make-body-code)))
-        (flet ((word32 (x) (check-type x (unsigned-byte 32)) (little obj x 4)))
-          (mapc #'word32
-                (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
-                      +call-version+ +map-version+ +primitive-version+
-                      definition revision frame homes (pc c)
-                      (length (body-code-fixups c)) (length (body-code-calls c))
-                      (length (body-code-resumes c))))
-          (loop for (offset kind value) in (reverse (body-code-fixups c))
-                do (word32 offset) (word32 kind)
-                   (word32 (if (member kind '(0 3))
-                               (or (cdr (assoc value (body-code-labels c)))
-                                   (error "Undefined label ~S" value))
-                               value)))
-          (mapc #'word32 (reverse (body-code-calls c)))
-          (dolist (row (reverse (body-code-resumes c))) (mapc #'word32 row))
-          (loop for b across (body-code-bytes c) do (octets obj b))
-          (body-code-bytes obj))))))
+      (finish-object c definition revision frame homes))))

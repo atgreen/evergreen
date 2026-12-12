@@ -3,7 +3,7 @@ use crate::{
     abi::*,
     data::{Numbers, rational_parts},
     heap::ConsSpace,
-    object::{Destination, LoadError, Metadata, Verified},
+    object::{Destination, LoadError, Metadata, Phase, Verified},
     verify::header,
 };
 use std::{
@@ -164,6 +164,9 @@ struct Callable {
 }
 
 struct Body {
+    start: usize,
+    len: usize,
+    specialized: bool,
     callable: Box<Callable>,
     metadata: Metadata,
 }
@@ -266,15 +269,73 @@ impl Window {
     }
 
     pub fn install(&mut self, obj: Verified<'_>) -> Result<usize, LoadError> {
+        self.install_body(obj, None, &[])
+    }
+
+    pub fn install_specialized(
+        &mut self,
+        obj: Verified<'_>,
+        baseline: usize,
+        observed: &[usize],
+    ) -> Result<usize, LoadError> {
+        let old = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
+        let a = &old.metadata;
+        let b = &obj.metadata;
+        if old.specialized
+            || a.definition != b.definition
+            || a.revision != b.revision
+            || a.frame.size != b.frame.size
+            || a.frame.tagged_end != b.frame.tagged_end
+        {
+            return Err(LoadError::Resume);
+        }
+        self.install_body(obj, Some(baseline), observed)
+    }
+
+    fn install_body(
+        &mut self,
+        obj: Verified<'_>,
+        baseline: Option<usize>,
+        observed: &[usize],
+    ) -> Result<usize, LoadError> {
         let start = self.next;
         let n = obj.text.len().next_multiple_of(PAGE);
-        if n > WINDOW - start {
+        let guard_bytes = observed
+            .len()
+            .checked_mul(8)
+            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .ok_or(LoadError::Bounds)?;
+        if n > WINDOW - start || guard_bytes > WINDOW - start - n {
             return Err(LoadError::Memory);
         }
+        let guards = observed
+            .iter()
+            .map(|&id| self.callable(id))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut text = obj.text.to_vec();
         for (pos, to) in obj.patches {
             let target = match to {
                 Destination::Local(off) => start + off as usize,
+                Destination::Resume(op) => {
+                    let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
+                    let label = body
+                        .metadata
+                        .resumes
+                        .iter()
+                        .find(|r| r.operation == op && r.phase == Phase::Before)
+                        .ok_or(LoadError::Resume)?;
+                    body.start + label.pc as usize
+                }
+                Destination::Expected(def) => {
+                    let i = observed
+                        .iter()
+                        .position(|&id| {
+                            let m = &self.bodies[id].metadata;
+                            m.definition == def && m.revision == 1
+                        })
+                        .ok_or(LoadError::Fixup)?;
+                    start + n + i * 8
+                }
                 Destination::Symbol(i) => {
                     self.symbol(i as usize).ok_or(LoadError::Bounds)?;
                     (self.slots + i as usize) * size_of::<usize>()
@@ -291,7 +352,17 @@ impl Window {
                 .map_err(|_| LoadError::Fixup)?;
             text[p..p + 4].copy_from_slice(&delta.to_le_bytes());
         }
-        self.protect(start, n, RW)?;
+        self.protect(start, n + guard_bytes, RW)?;
+        if !guards.is_empty() {
+            // The extra page holds pinned expected identities, never executable.
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .add(start + n)
+                    .cast::<usize>()
+                    .copy_from_nonoverlapping(guards.as_ptr(), guards.len());
+            }
+        }
         // This unshared range is writable only until the RX transition.
         let entry = unsafe {
             let dest = self.base.as_ptr().add(start);
@@ -299,7 +370,7 @@ impl Window {
             dest
         };
         if let Err(e) = self.protect(start, n, RX) {
-            self.protect(start, n, NONE)?;
+            self.protect(start, n + guard_bytes, NONE)?;
             return Err(e);
         }
         let callable = Box::new(Callable {
@@ -308,9 +379,12 @@ impl Window {
             environment: 0,
             metadata: 0,
         });
-        self.next += n;
+        self.next += n + guard_bytes;
         let id = self.bodies.len();
         self.bodies.push(Body {
+            start,
+            len: text.len(),
+            specialized: baseline.is_some(),
             callable,
             metadata: obj.metadata,
         });
@@ -330,6 +404,12 @@ impl Window {
 
     pub fn metadata(&self, id: usize) -> Option<&Metadata> {
         self.bodies.get(id).map(|b| &b.metadata)
+    }
+
+    pub fn text(&self, id: usize) -> Option<&[u8]> {
+        let body = self.bodies.get(id)?;
+        // Body text stays RX and is retained until this window is dropped.
+        Some(unsafe { std::slice::from_raw_parts(self.base.as_ptr().add(body.start), body.len) })
     }
 
     pub fn entry(&self, id: usize) -> Option<usize> {
