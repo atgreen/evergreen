@@ -144,6 +144,32 @@
             #x4c #x8b #x40 24   ; tertiary
             #x48 #x8b #x40 8))  ; primary
 
+(defun emit-nth-value (c load-index invalid)
+  ;; Guard before consuming the packet so T2 can resume in T1.
+  ;; LOAD-INDEX reloads RCX from a tagged home across RESTORE.
+  (let ((prefix (gensym)) (missing (gensym)) (done (gensym)))
+    (funcall load-index)
+    (octets c #x48 #x85 #xc9 #x0f #x8c) ; negative
+    (reference c 0 invalid)
+    (octets c #xf6 #xc1 +fixnum-mask+ #x0f #x85)
+    (reference c 0 invalid)
+    (emit-helper c +exec-restore+)
+    (funcall load-index)
+    (octets c #x48 #xd1 #xe9            ; shr rcx,1
+              #x48 #x3b #x08 #x0f #x83) ; index >= count
+    (reference c 0 missing)
+    (octets c #x48 #x83 #xf9 3 #x0f #x82)
+    (reference c 0 prefix)
+    (octets c #x49 #x8b #x07            ; scratch
+              #x48 #x8b #x44 #xc8 #xe8 #xe9) ; scratch[index-3]
+    (reference c 0 done)
+    (mark-label c prefix)
+    (octets c #x48 #x8b #x44 #xc8 8 #xe9) ; prefix[index+1]
+    (reference c 0 done)
+    (mark-label c missing)
+    (octets c #x49 #x8b #x47 +exec-nil+)
+    (mark-label c done)))
+
 (defun emit-bind-values (c destinations store)
   ;; The restored tail is untraced until all tagged homes are filled.
   (emit-helper c +exec-restore+)
@@ -603,6 +629,10 @@
              (destructuring-bind (groups slot) operands
                (emit-combine-values c groups slot transfer)
                (when slot (resume id 1))))
+            (:nth-value
+             (destructuring-bind (dst index) operands
+               (emit-nth-value c (lambda () (load-home 1 index)) bad-list)
+               (store-home dst 0)))
             (:bind-values (emit-bind-values c operands #'store-home))
             (:take-primary
              (destructuring-bind (dst) operands

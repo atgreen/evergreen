@@ -130,6 +130,15 @@ more than six results. Calls to named preview functions accept up to
 six arguments across all producers. Computed functions and closures
 remain unsupported.
 
+NTH-VALUE takes a zero-based, nonnegative fixnum index. It evaluates
+the index once before the producer and returns one value, NIL if the
+producer returned too few. This example selects the fifth value of
+`(relay 41)` and prints 42.
+
+```sh
+target/release/egcl --tier T2 --entry select-result --script tests/preview/packets.lisp 4
+```
+
 During cleanup a suspended packet owns the extra results and the
 collector visits them. SSA tracks packet depth relative to function
 entry, including at joins and before and after calls. Each bound variable

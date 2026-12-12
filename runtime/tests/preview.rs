@@ -602,6 +602,7 @@ fn concatenate_result_packets() {
             ("gather", &["5"][..], Ok("6\n5\n:THIRD\n5\n6\n5\n")),
             ("gather", &["0"][..], Err("wrong argument count")),
             ("nested-call", &["10"][..], Ok("15\n")),
+            ("select-result", &["4"][..], Ok("42\n")),
             ("empty-call", &[][..], Ok(":EMPTY\n:SECOND\n")),
             ("excess", &[][..], Err("wrong argument count")),
         ] {
@@ -651,4 +652,35 @@ fn concatenate_result_packets() {
         ],
         Ok("7\n8\n9\n10\n"),
     );
+}
+
+#[test]
+fn select_saved_value_by_runtime_index() {
+    for tier in ["T1", "ssa", "T2"] {
+        for (form, expected) in [
+            (
+                "(values (nth-value 0 (values))
+                         (nth-value 2 (values 1 2 3 4))
+                         (nth-value 3 (values 1 2 3 4))
+                         (nth-value 4 (values 1 2 3 4))
+                         (nth-value 4611686018427387903 (values 1)))",
+                Ok("NIL\n3\n4\nNIL\nNIL\n"),
+            ),
+            (
+                "(let ((i 3)) (values (nth-value i (values (setf i 0) 2 3 4)) i))",
+                Ok("4\n0\n"),
+            ),
+            (
+                r#"(multiple-value-call #'values (values 7 8)
+                     (nth-value 3
+                       (multiple-value-prog1 (values 1 2 3 (format nil "~D" 5))
+                         (dotimes (i 10000) (format nil "~D" i)))))"#,
+                Ok("7\n8\n\"5\"\n"),
+            ),
+            ("(nth-value -1 (values 1 2))", Err("type error")),
+            ("(nth-value :bad (values 1 2))", Err("type error")),
+        ] {
+            run(&["--tier", tier, "--eval", form], expected);
+        }
+    }
 }

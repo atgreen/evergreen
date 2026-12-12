@@ -235,6 +235,12 @@
                 (when (cdr x) (error "LISP-IMPLEMENTATION-TYPE takes no arguments"))
                 (constant (target-implementation-type)))
                ((scoped-p (car x)) (scoped x vars nil))
+               ((eq (car x) 'nth-value)
+                (destructuring-bind (index producer) (cdr x)
+                  ;; A producer can assign the variable that supplied INDEX.
+                  (let ((saved (new :copy (expr index vars))))
+                    (save-expanded (expand-for-core producer env) vars)
+                    (new :nth-value saved))))
                ((eq (car x) (standard-name s "MULTIPLE-VALUE-BIND")) (value-binding x vars nil))
                ((control-form-p (car x))
                 (save-expanded x vars)

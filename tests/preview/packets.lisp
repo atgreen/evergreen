@@ -45,3 +45,6 @@
 (defun no-args () (values :empty :second))
 (defun empty-call () (multiple-value-call #'no-args))
 (defun excess () (multiple-value-call #'six (values 1 2 3 4) (values 5 6 7)))
+
+(defun select-result (i)
+  (nth-value i (relay 41)))
