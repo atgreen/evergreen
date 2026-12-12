@@ -110,6 +110,12 @@
              (apply #'inputs args)
              (event)
              (incf depth))
+            (:nth-value
+             (destructuring-bind (dst index) args
+               (inputs index)
+               (event)
+               (when (minusp (decf depth)) (error "No saved values to select"))
+               (output dst)))
             (:bind-values
              (event)
              (when (minusp (decf depth)) (error "No saved values to bind"))
@@ -244,7 +250,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
             (push (list* id op
                          (ecase op
                            ((:constant :symbol :string :character) (list dst imm))
-                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :single-add :single-mul) (cons dst args))
+                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :nth-value :single-add :single-mul) (cons dst args))
                            ((:fixnum-test :tag-test) (cons dst (append args imm)))
                            ((:call :format :forward-call :save-call) (list* dst imm args))
                            (:combine-values imm)
