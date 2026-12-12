@@ -48,3 +48,18 @@
 
 (defun select-result (i)
   (nth-value i (relay 41)))
+
+(defun apply-six (xs)
+  (apply #'six (values 1 99) (values) xs))
+
+(defun apply-empty ()
+  (apply 'no-args nil))
+
+(defun apply-excess ()
+  (apply #'six 1 2 3 4 (list 5 6 7)))
+
+(defun apply-results ()
+  (apply-six (list 3 4 5 6)))
+
+(defun apply-improper ()
+  (apply #'six 1 2 3 4 5 6 7 (cons 8 0)))

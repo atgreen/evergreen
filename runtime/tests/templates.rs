@@ -64,6 +64,7 @@ fn native_pipeline() {
     check_register_arguments(&files);
     check_result_list(&files);
     check_values_list(&files);
+    check_apply(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -453,6 +454,57 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(rational_parts(val), Some((-24577, 2)));
             if tier == "SPEC" {
                 assert_eq!(w.last_deopts, 1);
+            }
+        }
+    }
+}
+
+fn check_apply(files: &HashMap<String, Vec<u8>>) {
+    for optimized in [false, true] {
+        let mut w = Window::reserve(1).unwrap();
+        let six = w.install(verify(&files["SIX"]).unwrap()).unwrap();
+        w.bind(0, six).unwrap();
+        let mut install = |name: &str| {
+            let base = w.install(verify(&files[name]).unwrap()).unwrap();
+            if optimized {
+                w.install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+                    .unwrap()
+            } else {
+                base
+            }
+        };
+        let spread = install("SPREAD-VALUES");
+        let fixed = install("SPREAD-SIX");
+        for count in [4, 6, 36, 37, 255, 256, 257, 65_536, 1_000_000] {
+            // Force every traversal poll only on small heaps. The large
+            // cases exercise growth without repeatedly copying the input.
+            let force = count <= 257;
+            w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(
+                count,
+                if force { count } else { 0 },
+            );
+            let old = w.conses.cons(42, 44).unwrap();
+            let mut xs = w.conses.nil();
+            for i in (4..count).rev() {
+                xs = w.conses.cons(2 * i, xs).unwrap();
+            }
+            let called = unsafe { w.invoke_values(fixed, &[old, xs], None) };
+            if count == 6 {
+                assert_eq!(called.unwrap(), [old, 2, 4, old, 8, 10]);
+            } else {
+                assert_eq!(called, Err(1));
+            }
+            let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+            let values = unsafe { w.invoke_values(spread, &[old, xs], roots) }.unwrap();
+            assert_eq!(values.len(), count);
+            assert_eq!(values[0], values[3]);
+            assert_eq!(w.conses.fields(values[0]), Some((42, 44)));
+            assert_eq!(values[0] != old, force && count > 36);
+            assert_eq!(w.last_deopts, usize::from(optimized && force && count > 36));
+            for (i, value) in values.iter().enumerate() {
+                if i != 0 && i != 3 {
+                    assert_eq!(*value, i * 2);
+                }
             }
         }
     }
