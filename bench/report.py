@@ -84,27 +84,28 @@ def summarize(data):
     return passed
 
 
-def policies(data, candidate="SPEC"):
+def policies(data, candidate="SPEC", reference=None):
     for kernel, groups in data.items():
         print(kernel)
         for name, rows in groups.items():
             elapsed = median(r["wall"] for r in rows)
-            ratio, lo, hi = confidence([s["wall"]/r["wall"] for s,r in zip(groups[candidate], rows)])
+            a, b = (name, reference) if reference else (candidate, name)
+            ratio, lo, hi = confidence([s["wall"]/r["wall"] for s, r in zip(groups[a], groups[b])])
             counters = []
             for key in ("instructions", "branches", "cycles", "branch-misses"):
                 if all(r[key] is not None for r in rows):
                     per = median(r[key] / r["ops"] for r in rows)
                     counters.append(f"{per:.4g} {key}/op")
-            print(f"{name:11} {elapsed:.4f} ns/op  {candidate}/{name} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
+            print(f"{name:11} {elapsed:.4f} ns/op  {a}/{b} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
                   *counters)
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--policies":
-        from pairs import POLICIES
-        policies(read(Path(sys.argv[2]), POLICIES))
-    elif sys.argv[1] == "--declared":
-        from pairs import DECLARED
-        policies(read(Path(sys.argv[2]), DECLARED), "EGCL")
+    if sys.argv[1].startswith("--"):
+        from pairs import STUDIES
+        study = sys.argv[1][2:]
+        references = {"loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
+        policies(read(Path(sys.argv[2]), STUDIES[study]),
+                 "EGCL" if study == "declared" else "SPEC", references.get(study))
     elif not summarize(read(Path(sys.argv[1]))):
         sys.exit("The early performance gate did not pass")

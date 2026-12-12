@@ -63,6 +63,8 @@ fn native_pipeline() {
     check_library(&files["WHEN"], &files["UNLESS"]);
     check_kernels(&files);
     check_declared(&files);
+    check_loop_codegen(&files);
+    check_unroll(&files);
     check_single(&files["F32-TEMPLATE"], &files["F32-SSA"]);
     check_source(
         &files["BIAS-FORM"],
@@ -629,4 +631,100 @@ fn check_lexical_transfers(files: &HashMap<String, Vec<u8>>) {
     let stale = unsafe { w.invoke(token, &[]) }.unwrap()[1];
     assert_eq!(unsafe { w.invoke(leave, &[stale]) }, Err(5));
     assert_eq!(unsafe { w.invoke(go, &[stale]) }, Err(5));
+}
+
+fn check_loop_codegen(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let install = |w: &mut Window, name: &str| {
+        let base = w.install(verify(&files[name]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files[&format!("{name}-HOT")]).unwrap(), base, &[])
+            .unwrap();
+        (base, hot)
+    };
+    let hi = isize::MAX as usize - 1;
+    let lo = isize::MIN as usize;
+    let neg = (-2isize) as usize;
+    // Tagged fixnums. Every first case overflows, the second is in range.
+    for (name, miss, hit) in [
+        ("PLUS-TWO", vec![hi, 2], vec![hi, neg]),
+        ("MINUS-TWO", vec![lo, 2], vec![lo, neg]),
+        ("PLUS-NEG", vec![lo], vec![hi]),
+        ("MINUS-NEG", vec![hi], vec![lo]),
+        ("DOUBLE-IT", vec![hi], vec![4]),
+    ] {
+        let (base, hot) = install(&mut w, name);
+        for (args, exits) in [(miss, 1), (hit, 0)] {
+            let expected = unsafe { w.invoke_values(base, &args, None) };
+            assert_eq!(expected.is_err(), exits == 1);
+            assert_eq!(
+                unsafe { w.invoke_values(hot, &args, None) },
+                expected,
+                "{name}"
+            );
+            assert_eq!(w.last_deopts, exits, "{name}");
+        }
+    }
+    let (_, saved) = install(&mut w, "SAVED-LHS");
+    assert_eq!(unsafe { w.invoke_values(saved, &[20], None) }, Ok(vec![32]));
+    let (_, nested) = install(&mut w, "NESTED");
+    for n in [0usize, 1, 2, 15] {
+        let answer = vec![n * n * n.saturating_sub(1)];
+        assert_eq!(
+            unsafe { w.invoke_values(nested, &[n * 2], None) }.unwrap(),
+            answer
+        );
+        assert_eq!(w.last_deopts, 0);
+        assert_eq!(
+            unsafe { w.invoke_values(nested, &[n * 2], Some(&mut [])) }.unwrap(),
+            answer
+        );
+        assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_unroll(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::{SimpleVector, rational_parts};
+    let mut w = Window::reserve(1).unwrap();
+    let base = w
+        .install(verify(&files["BENCH-ARITHMETIC-BASE"]).unwrap())
+        .unwrap();
+    let mut v = SimpleVector::new(8192);
+    for i in 0..32 {
+        v.set(i, 2);
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for copies in [1, 2, 4, 8] {
+        let name = format!("UNROLL-{copies}");
+        let id = w
+            .install_specialized(verify(&files[&name]).unwrap(), base, &[])
+            .unwrap();
+        // All tests keep the vector pinned and use the same baseline for
+        // recovery. Exercise every exit and every duplicated guard.
+        unsafe {
+            for n in 0..=2 * copies + 1 {
+                assert_eq!(
+                    w.invoke(id, &[2 * n, v.tagged(), 10]).unwrap()[1],
+                    2 * n + 10
+                );
+                assert_eq!(w.last_deopts, 0);
+            }
+            for lane in 0..copies {
+                let index = copies + lane;
+                v.set(index, half);
+                let result = w.invoke(id, &[34, v.tagged(), 0]).unwrap()[1];
+                assert_eq!(rational_parts(result), Some((33, 2)));
+                assert_eq!(w.last_deopts, 1);
+                v.set(index, 2);
+                let seed = isize::MAX as usize - 1 - 2 * index;
+                assert_eq!(w.invoke(id, &[34, v.tagged(), seed]), Err(4));
+                assert_eq!(w.last_deopts, 1);
+            }
+            let answer = w
+                .invoke_with_gc(id, &[34, v.tagged(), 0], Some(&mut []))
+                .unwrap();
+            assert_eq!(answer[1], 34);
+            assert_eq!(w.last_deopts, 1);
+        }
+    }
 }
