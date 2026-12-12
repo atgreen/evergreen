@@ -198,6 +198,10 @@ The implementation order follows these dependencies.
    declarations directly from the compiler sources. They project the
    constructor operands into a list on SBCL to test binding and default
    evaluation. The CLI cannot instantiate these plans yet.
+   The expander produces target DEFUN forms with symbolic layout names.
+   For an inherited slot, the closed unit resolves each descendant's
+   effective descriptor in definition order. This keeps narrower child
+   types visible even when the source calls the parent's writer.
 2. **Moving storage** (eg2-6uf). The heap traces all tagged instance slots.
    Mixed cycles, identity hashes, promotion and old-to-young stores have
    collector tests. Both T1 and T2 pass aliased instances through native

@@ -135,3 +135,57 @@ target names to preceding plans. No defaults run at definition time."
                                          (setf (getf entry :index) index
                                                (getf entry :accessor) accessor)
                                          entry)))))))))
+
+(defun structure-definitions (world plan)
+  "Expand a plan into target DEFUNs. Internal operators carry symbolic
+layout names until the unit is linked. Only constructor operands are
+ordinary source expressions."
+  (let ((defun (target-symbol world "CL" "DEFUN"))
+        (setf (target-symbol world "CL" "SETF"))
+        (name (getf plan :name))
+        (definitions nil))
+    (flet ((define (function args operation)
+             (when function
+               (when (find function definitions :key #'second :test #'equal)
+                 (error "Duplicate generated structure function ~S" function))
+               (push (list defun function args operation) definitions))))
+      (dolist (ctor (getf plan :constructors))
+        (define (getf ctor :name) (getf ctor :lambda-list)
+                (list* '%allocate-structure name (getf ctor :values))))
+      (let ((object (make-symbol "OBJECT")))
+        (define (getf plan :predicate) (list object) (list '%structure-p name object))
+        ;; Copy the actual layout, including the extension slots of a child.
+        (define (getf plan :copier) (list object) (list '%copy-structure name object)))
+      (dolist (slot (getf plan :slots))
+        (let ((accessor (getf slot :accessor))
+              (index (getf slot :index))
+              (object (make-symbol "OBJECT"))
+              (value (make-symbol "VALUE")))
+          (define accessor (list object) (list '%structure-ref name index object))
+          (unless (getf slot :read-only)
+            (define (list setf accessor) (list value object)
+                    (list '%structure-set name index object value))))))
+    (nreverse definitions)))
+
+(defun structure-lineage (layouts name)
+  "Return the effective layout first, followed by each included layout."
+  (let ((path nil))
+    (loop while name do
+      (when (member name path) (error "Circular structure inclusion at ~S" name))
+      (push name path)
+      (let ((plan (or (gethash name layouts) (error "Unknown structure ~S" name))))
+        (setf name (getf plan :parent))))
+    (nreverse path)))
+
+(defun structure-variants (layouts order name &optional index)
+  "Resolve a symbolic guard against a closed unit in definition order.
+For a slot operation retain the effective descriptor for each accepted
+layout. A child can narrow the type required by a parent's writer."
+  (unless (gethash name layouts) (error "Unknown structure ~S" name))
+  (loop for candidate in order
+        when (member name (structure-lineage layouts candidate))
+          collect (let ((plan (gethash candidate layouts)))
+                    (cons candidate
+                          (when index
+                            (or (nth index (getf plan :slots))
+                                (error "No slot ~D in ~S" index candidate)))))))
