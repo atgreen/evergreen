@@ -119,6 +119,12 @@ fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<Str
     if let Some(i) = (0..symbols.len()).find(|&i| w.symbol(i) == Some(v)) {
         return Ok(symbols[i].clone());
     }
+    if let Some(text) = w.string_value(v) {
+        return Ok(format!(
+            "\"{}\"",
+            text.replace('\\', "\\\\").replace('"', "\\\"")
+        ));
+    }
     // Only trusted native results are passed here. The owning window
     // keeps the tagged numeric arena live until printing completes.
     match unsafe { rational_parts(v) } {
@@ -141,6 +147,13 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     }
     let symbols = (0..input.word()?)
         .map(|_| input.name())
+        .collect::<Result<Vec<_>, _>>()?;
+    let features = input.word()?;
+    let keywords = (0..input.word()?)
+        .map(|_| input.word())
+        .collect::<Result<Vec<_>, _>>()?;
+    let strings = (0..input.word()?)
+        .map(|_| input.string())
         .collect::<Result<Vec<_>, _>>()?;
     let mut baseline = Vec::new();
     let mut variants = Vec::new();
@@ -165,7 +178,9 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     if !input.0.is_empty() {
         return Err("trailing compiler output".into());
     }
-    let mut w = Window::link_unit(baseline, symbols.len()).map_err(load_error)?;
+    let mut w = Window::link_unit(baseline, symbols.len(), &strings).map_err(load_error)?;
+    w.initialize_symbol_list(features, &keywords)
+        .map_err(load_error)?;
     let mut bodies: Vec<_> = (0..count).collect();
     let mut guarded = 0;
     // Only leaf arithmetic is eligible for inlining. Publish all leaves

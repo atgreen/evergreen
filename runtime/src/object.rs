@@ -20,6 +20,7 @@ pub(crate) enum Destination {
     Local(u32),
     Slot(u32),
     Symbol(u32),
+    String(u32),
     Resume(u32),
     Expected(u32),
 }
@@ -77,6 +78,23 @@ impl Verified<'_> {
             Destination::Expected(id) => Some(*id),
             _ => None,
         })
+    }
+}
+
+fn literal_load(before: &[u8], after: &[u8]) -> bool {
+    // MOV r64,[RIP+disp32]. Templates materialize a home via RAX.
+    // Register-selected code targets an allocatable tagged register.
+    let [.., rex @ (0x48 | 0x4c), 0x8b, modrm] = before else {
+        return false;
+    };
+    if modrm & 0xc7 != 5 {
+        return false;
+    }
+    let reg = ((rex & 4) << 1) | ((modrm >> 3) & 7);
+    if reg == 0 {
+        after.starts_with(&[0x48, 0x89, 0x85])
+    } else {
+        X64_ROOT_MASK & (1 << reg) != 0
     }
 }
 
@@ -156,10 +174,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((end + 3, Site::Return));
                 Destination::Slot(value)
             }
-            2 if before.ends_with(&[0x48, 0x8b, 0x05])
-                && text[end as usize..].starts_with(&[0x48, 0x89, 0x85]) =>
-            {
-                Destination::Symbol(value)
+            2 | 9 if literal_load(before, &text[end as usize..]) => {
+                if kind == 2 {
+                    Destination::Symbol(value)
+                } else {
+                    Destination::String(value)
+                }
             }
             3 if before.ends_with(&[0x48, 0x8d, 0x15])
                 && text[end as usize..].starts_with(&[0xff, 0xd0, 0x85, 0xc0, 0x0f, 0x85])
@@ -332,4 +352,19 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         text,
         patches,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::literal_load;
+
+    #[test]
+    fn literal_relocations_require_rip_relative_tagged_destinations() {
+        assert!(literal_load(&[0x48, 0x8b, 0x05], &[0x48, 0x89, 0x85]));
+        assert!(literal_load(&[0x4c, 0x8b, 0x05], &[])); // R8
+        assert!(!literal_load(&[0x48, 0x8b, 0x05], &[])); // RAX without publication
+        assert!(!literal_load(&[0x48, 0x8b, 0x25], &[])); // RSP
+        assert!(!literal_load(&[0x4c, 0x8b, 0x3d], &[])); // R15
+        assert!(!literal_load(&[0x4c, 0x8b, 0x85], &[])); // RBP-relative
+    }
 }
