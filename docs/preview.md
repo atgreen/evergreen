@@ -104,5 +104,8 @@ The result is `"answer=42"`. The trace shows `format-parses=0` for this
 supports NIL as a destination, ~A, ~S, ~D, ~~ and ~% for simple strings,
 numbers and symbols, plus integer ~X through the runtime parser. The
 printer has limited escaping and package handling. Unsupported controls
-or destinations raise a runtime error. Results stay pinned for the
-lifetime of the invocation.
+or destinations raise a runtime error. Generated strings use the
+[moving collector](concurrency.md#native-collector-checkpoint). The trace
+counts relocations and reports allocated string object bytes at exit,
+including garbage since the last collection and excluding literals,
+allocator overhead and GC tables.

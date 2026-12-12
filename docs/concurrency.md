@@ -44,7 +44,7 @@ Use 512-byte cards indexed by destination slot, with an object-start index for p
 ## Native collector checkpoint
 
 On Linux x86-64 the single-mutator [collector](../runtime/src/heap.rs)
-handles headerless conses. The bootstrap host can supply writable external
+handles headerless conses and generated strings. The bootstrap host can supply writable external
 roots to `Window::invoke_with_gc`. This forces a minor at every explicit
 poll and enables the allocation slow path. Passing an empty root slice
 tests stack and packet roots without host assistance. The noncollecting entry
@@ -68,8 +68,24 @@ leaf and swap tail buffers in constant time. The collector traces only
 the exact count in each suspended packet. Ordinary scratch is invisible
 to GC. The host can request all results through `Window::invoke_values`.
 
-Run `cargo test --offline --test heap --test templates`. This covers
-single-threaded conses only. Other layouts, general SSA packet recovery,
+[String storage](../runtime/src/heap/strings.rs) uses individual aligned
+allocations indexed by tagged address. String payloads have no outgoing
+edges. The collector copies young strings, promotes second survivors,
+transfers identity hashes and sweeps old strings during major collections.
+The cons card barrier covers young strings, including edges created by
+promotion. From-space remains allocated until forwarding is complete.
+
+For units allocating strings without conses, `Window::invoke_with_strings`
+arms the next mapped poll after 64 KiB of fresh allocation. A further
+64 KiB of promotions since the last major requests a full trace. These
+are bootstrap thresholds, and an allocation can exceed them. The
+register tier currently resumes the baseline at a requested poll.
+Units with cons allocation still force a collection at every mapped poll.
+All tagged homes in a suspended frame count as roots, so a dead temporary
+can survive until that home is overwritten or the frame returns.
+
+Run `cargo test --offline --test heap --test templates --test preview`.
+This covers the single-mutator collector. Other layouts, general SSA packet recovery,
 foreign handles, weak references, worker rendezvous and parked fibers still
 need integration. Bootstrap symbol and callable objects remain pinned.
 
