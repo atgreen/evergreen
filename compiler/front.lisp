@@ -3,7 +3,7 @@
 
 (defvar *elide-snapshots* t)
 
-(defstruct core-function name arity minimum homes operations types notinline (recovery :all))
+(defstruct core-function name arity minimum rest-p homes operations types notinline (recovery :all))
 
 (defun symbol-index (s symbol)
   (unless (symbol-home (session-world s) symbol)
@@ -16,12 +16,14 @@
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
            (aux (unless macro-p (member '&aux args)))
-           (positional (if aux (ldiff args aux) args))
+           (params (if aux (ldiff args aux) args))
+           (rest-tail (unless macro-p (member '&rest params)))
+           (positional (if rest-tail (ldiff params rest-tail) params))
            (marker (unless macro-p (member '&optional positional)))
            (required (if marker (ldiff positional marker) positional))
-           (minimum (and (cdr marker) (length required)))
+           (minimum (and (or rest-tail (cdr marker)) (length required)))
            ;; A ranged entry adds a tagged count after the positional homes.
-           (arity (cond (macro-p 2) (minimum (length positional)) (t (length required))))
+           (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
            (notinline nil)
            (env (checked-environment s *source-environment*)))
@@ -538,6 +540,10 @@
                      (when flag-p
                        (push (check-var flag) bindings)
                        (push supplied sources)))))
+               (when rest-tail
+                 (unless (= 2 (length rest-tail)) (error "Expected one rest parameter in ~S" args))
+                 (push (check-var (second rest-tail)) bindings)
+                 (push (lambda (scope) (declare (ignore scope)) (packet-list 1)) sources))
                (setf bindings (nreconc bindings (cdr aux)))
                (let ((names (loop for spec in bindings
                                   collect (check-var (if (consp spec) (car spec) spec))))
@@ -601,7 +607,7 @@
                  (setf env (apply-declarations env (declaration-specs body)))
                  (finish-forms body bindings)))))
         (if macro-p (macro-body) (function-body))
-        (make-core-function :name name :arity arity :minimum minimum :homes next
+        (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null rest-tail)) :homes next
                             :operations (nreverse ops) :types types :notinline notinline :recovery nil)))))
 
 (defun forward-result-calls (core)
@@ -617,7 +623,7 @@
   (let ((core (forward-result-calls (lower-seed s definition slots))))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                              (core-function-homes core)
-                             (core-function-operations core) (core-function-minimum core))))
+                             (core-function-operations core) (core-function-minimum core) (core-function-rest-p core))))
 
 (defun compile-seed-file (session stream slots)
   "Lower each load definition in its own compile-time environment.

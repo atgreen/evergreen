@@ -13,12 +13,14 @@ struct Words([usize; 2]);
 pub(crate) struct ArgumentVector {
     storage: Vec<Words>,
     initialized: usize,
+    start: usize,
 }
 
 impl ArgumentVector {
     pub fn begin(&mut self, len: usize) -> Result<(), std::collections::TryReserveError> {
         self.storage.clear();
         self.initialized = 0;
+        self.start = 0;
         self.storage.try_reserve(1 + len.div_ceil(2))?;
         self.storage.push(Words([
             header(SIMPLE_VECTOR_LAYOUT, (len + 2) as u32).unwrap() as usize,
@@ -42,6 +44,21 @@ impl ArgumentVector {
             .skip(1)
             .flat_map(|pair| &mut pair.0)
             .take(self.initialized)
+            .skip(self.start)
+    }
+
+    // After the entry takes ownership the vector is private again. Only
+    // the undrained suffix represents roots, even across a moving poll.
+    pub fn retain_rest(&mut self, skip: usize) {
+        self.start = skip.min(self.initialized);
+    }
+
+    pub fn pop_rest(&mut self) -> Option<usize> {
+        if self.initialized == self.start {
+            return None;
+        }
+        self.initialized -= 1;
+        Some(self.storage[1 + self.initialized / 2].0[self.initialized % 2])
     }
 
     pub fn tagged(&self) -> usize {

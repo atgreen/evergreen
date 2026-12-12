@@ -103,11 +103,13 @@ still requires Lisp numeric dispatch.
 
 The internal EGC1 envelope contains little-endian u32 magic, target,
 ABI/tag/call/map/primitive versions, definition, revision, frame bytes,
-home layout, text bytes and three directory counts. Call version 4 stores
+home layout, text bytes and three directory counts. Call version 5 stores
 the home count in bits 0–15. For fixed entries bits 16–30 hold the
 incoming stack width excluding padding. Bit 31 marks ranged entries,
-which leave bits 16–30 zero. The loader checks the prologue and
-requires matching argument bounds on tier transitions. Seven and 257
+where bits 16–30 are zero for bounded optional arguments or one plus
+the number of positional parameters for an `&rest` entry. The loader
+checks the prologue and requires matching bounds and rest position
+on tier transitions. Seven and 257
 arguments both occupy one overflow word, so width alone is insufficient.
 For ranged entries the last input home holds the tagged argument count.
 The compiler treats omitted inputs as tagged zero until their defaults

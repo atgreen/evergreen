@@ -51,6 +51,7 @@ pub struct Metadata {
     pub definition: u32,
     pub revision: u32,
     pub arity: std::ops::RangeInclusive<u32>,
+    pub rest_start: Option<u32>,
     pub frame: Frame,
     pub returns: Vec<u32>,
     pub polls: Vec<u32>,
@@ -121,7 +122,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let layout = r.word()?;
     let homes = layout & 0xffff;
     let ranged = layout & 0x8000_0000 != 0;
-    let incoming_words = (layout >> 16) & 0x7fff;
+    let width = (layout >> 16) & 0x7fff;
+    let incoming_words = if ranged { 0 } else { width };
+    let rest_start = if ranged { width.checked_sub(1) } else { None };
     let storage = (homes + u32::from(ranged)) * WORD;
     let len = r.word()?;
     let fixes = r.word()?;
@@ -162,8 +165,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let arity = if ranged {
         // Both unsigned bounds precede the raw count spill at [rsp].
         let code = body.get(11..41).ok_or(LoadError::Format)?;
-        if incoming_words != 0
-            || code[..3] != [0x48, 0x81, 0xf9]
+        if code[..3] != [0x48, 0x81, 0xf9]
             || code[7..9] != [0x0f, 0x82]
             || code[13..16] != [0x48, 0x81, 0xf9]
             || code[20..22] != [0x0f, 0x87]
@@ -173,7 +175,11 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         let min = u32::from_le_bytes(code[3..7].try_into().unwrap());
         let max = u32::from_le_bytes(code[16..20].try_into().unwrap());
-        if min >= max || max >= homes {
+        if let Some(start) = rest_start {
+            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
+                return Err(LoadError::Format);
+            }
+        } else if min >= max || max >= homes {
             return Err(LoadError::Format);
         }
         min..=max
@@ -431,6 +437,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             definition,
             revision,
             arity,
+            rest_start,
             frame,
             returns,
             polls,

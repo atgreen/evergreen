@@ -65,6 +65,7 @@ fn native_pipeline() {
     check_result_list(&files);
     check_values_list(&files);
     check_apply(&files);
+    check_rest(&files);
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_argument_vectors(&files);
@@ -620,6 +621,78 @@ fn check_stack_arguments(files: &HashMap<String, Vec<u8>>) {
         .unwrap();
     bad[cleanup + 3] ^= 16;
     assert!(verify(&bad).is_err());
+}
+
+fn check_rest(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let initial = w.install(verify(&files["REST-ALL"]).unwrap()).unwrap();
+    w.bind(0, initial).unwrap();
+    let mut install = |name: &str| {
+        let base = w.install(verify(&files[name]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+            .unwrap();
+        [base, hot]
+    };
+    let spread = install("SPREAD-SIX");
+    let all = install("REST-ALL");
+    let seven = install("REST-SEVEN");
+    for id in seven {
+        for n in [7, 8, 255, 256, 257, 513] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(n + 1);
+            let cell = w.conses.cons(42, 44).unwrap();
+            let values = unsafe { w.invoke_values(id, &vec![cell; n], Some(&mut [])) }.unwrap();
+            let mut xs = values[1];
+            if n > 7 {
+                assert_ne!(values[0], cell);
+            }
+            for _ in 7..n {
+                let (item, next) = w.conses.fields(xs).unwrap();
+                assert_eq!(item, values[0]);
+                xs = next;
+            }
+            assert_eq!(xs, w.conses.nil());
+            assert_eq!(w.conses.fields(values[0]), Some((42, 44)));
+        }
+    }
+    for target in all {
+        w.bind(0, target).unwrap();
+        for caller in spread {
+            for n in [4, 6, 7, 256, 257, 65_536, 1_000_000] {
+                if n > 257 && caller != spread[1] {
+                    continue;
+                }
+                let force = n <= 257;
+                w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(
+                    2 * n,
+                    if force { 2 * n } else { 0 },
+                );
+                let nil = w.conses.nil();
+                let mut input = nil;
+                for i in (4..n).rev() {
+                    input = w.conses.cons(i * 2, input).unwrap();
+                }
+                let alias = w.conses.cons(2, 4).unwrap();
+                let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+                let result = unsafe { w.invoke_values(caller, &[alias, input], roots) }.unwrap();
+                let mut xs = result[0];
+                let mut first = 0;
+                for i in 0..n {
+                    let (item, next) = w.conses.fields(xs).unwrap();
+                    match i {
+                        0 => {
+                            first = item;
+                            assert_eq!(w.conses.fields(first), Some((2, 4)));
+                        }
+                        3 => assert_eq!(item, first),
+                        _ => assert_eq!(item, i * 2),
+                    }
+                    xs = next;
+                }
+                assert_eq!(xs, nil);
+            }
+        }
+    }
 }
 
 fn check_apply(files: &HashMap<String, Vec<u8>>) {

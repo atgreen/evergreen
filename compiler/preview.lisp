@@ -138,7 +138,7 @@
                         (core-function-name core) arity homes))
                (word (cond ((find :cons ops :key #'second) 1)
                            ((find :format ops :key #'second) 2) (t 0)))
-               (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core)))
+               (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core) (core-function-rest-p core)))
                (unless (equal tier "T1")
                  (handler-case
                      (blob (preview-variant core id tier (gethash core observations)))

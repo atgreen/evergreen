@@ -118,15 +118,15 @@
 (defun entry-frame-size (homes minimum)
   (* +alignment+ (ceiling (* (+ homes (if minimum 1 0)) +word+) +alignment+)))
 
-(defun emit-ranged-entry (c minimum maximum homes registers store failure)
+(defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
-  (assert (<= 0 minimum (1- maximum)))
+  (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
   (flet ((compare-count (count condition label)
            (octets c #x48 #x81 #xf9) (little c count 4)
            (octets c #x0f condition) (reference c 0 label)))
     (compare-count minimum #x82 failure)
-    (compare-count maximum #x87 failure)
+    (compare-count (if rest-p (1- +count-limit+) maximum) #x87 failure)
     (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
     (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
     (funcall store maximum 0)
@@ -141,7 +141,7 @@
               (t
                (when (= i 6)
                  (octets c #x4c #x8d #x5d +incoming+) ; lea r11, [rbp+16]
-                 (when (> maximum +stack-argument-limit+)
+                 (when (or rest-p (> maximum +stack-argument-limit+))
                    (let ((ready (gensym)))
                      (compare-count +stack-argument-limit+ #x86 ready)
                      (octets c #x4d #x8b #x1b #x49 #x83 #xc3 (- (* 2 +word+) +heap-tag+))
@@ -149,7 +149,16 @@
                (octets c #x49 #x8b #x83)
                (little c (* +word+ (- i 6)) 4)
                (funcall store i 0))))
-      (mark-label c done))))
+      (mark-label c done))
+    (when rest-p
+      ;; Spill the register prefix below the frame, in source order.
+      ;; The helper reads only supplied positions and cannot poll.
+      (octets c #x41 #x52 #x41 #x51 #x41 #x50 #x52 #x56 #x57)
+      (octets c #x48 #x89 #xe6 #x48 #x8d #x55 +incoming+ #x41 #xb8)
+      (little c maximum 4)
+      (emit-helper c +exec-save-rest+)
+      (octets c #x48 #x83 #xc4 48 #x85 #xc0 #x0f #x85)
+      (reference c 0 transfer))))
 
 (defun emit-incoming (c arity store)
   ;; Count is checked before the first load. Copy before any mapped PC.
@@ -357,7 +366,7 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
-(defun finish-object (c definition revision frame homes arity &optional minimum)
+(defun finish-object (c definition revision frame homes arity &optional minimum rest-p)
   ;; The fixed header has 15 words. Fixups and resumes each use three,
   ;; call sites one. Reserve the final object once and bulk-copy text.
   (let* ((fixups (length (body-code-fixups c)))
@@ -375,7 +384,7 @@
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
                   definition revision frame
-                  (logior homes (if minimum #x80000000
+                  (logior homes (if minimum (logior #x80000000 (if rest-p (ash arity 16) 0))
                                     (ash (if (> arity +stack-argument-limit+)
                                              1 (max 0 (- arity 6))) 16)))
                   (pc c)
@@ -391,7 +400,7 @@
       (assert (= pos start))
       (replace obj (body-code-bytes c) :start1 start))))
 
-(defun emit-baseline (definition revision arity homes operations &optional minimum)
+(defun emit-baseline (definition revision arity homes operations &optional minimum rest-p)
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
@@ -453,7 +462,7 @@
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+)))
         (if minimum
-            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity)
+            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer)
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
@@ -793,4 +802,4 @@
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))
       (epilogue #xf9)
-      (finish-object c definition revision frame homes arity minimum))))
+      (finish-object c definition revision frame homes arity minimum rest-p))))
