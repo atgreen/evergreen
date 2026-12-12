@@ -78,7 +78,7 @@
                (setf (ssa-node-immediate n) imm)
                (output dst)))
             (:nil (output (first args)))
-            ((:copy :car :cdr :cons :cons-ref :single-add :single-mul)
+            ((:copy :car :cdr :cons :cons-ref :add :sub :aref :logand :single-add :single-mul)
              (unless (eq op :copy) (event))
              (apply #'inputs (rest args))
              (output (first args)))
@@ -99,6 +99,12 @@
                (edge-to slow :miss)
                (event)
                (output dst)))
+            (:exit-ge
+             (destructuring-bind (lhs rhs target) args
+               (inputs lhs rhs)
+               (event)
+               (setf (ssa-node-immediate n) target)
+               (edge-to target :exit)))
             (:branch-nil
              (destructuring-bind (test target) args
                (inputs test)
@@ -196,11 +202,11 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
             (push (list* id op
                          (ecase op
                            ((:constant :symbol) (list dst imm))
-                           ((:copy :car :cdr :cons :cons-ref :nil :single-add :single-mul) (cons dst args))
+                           ((:copy :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :single-add :single-mul) (cons dst args))
                            (:call (list* dst imm args))
                            (:fixnum-add (append (cons dst args) (list imm)))
                            ((:label :jump) (list imm))
-                           (:branch-nil (list (first args) imm))
+                           ((:branch-nil :exit-ge) (append args (list imm)))
                            ((:require-cons :check-end :return :numeric-failure :poll) args)))
                   result)))))
     (values (nreverse result) plan)))

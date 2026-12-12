@@ -153,6 +153,56 @@
                      #x48 #x83 #xc0 +list-tag+)
                (store-home dst 0)))
             (:numeric-failure (branch nil bad-number))
+            ((:add :sub)
+             (destructuring-bind (dst lhs rhs) operands
+               (let ((slow (gensym)) (done (gensym)))
+                 (load-home 0 lhs)
+                 (load-home 2 rhs)
+                 (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+                 (branch #x85 slow)
+                 (emit #x48 (if (eq op :add) #x01 #x29) #xd0)
+                 (branch #x80 bad-number)
+                 (branch nil done)
+                 (mark-label c slow)
+                 ;; Noncollecting Rust helper uses the System V host ABI.
+                 (load-home 6 lhs)
+                 (emit #x4c #x89 #xff #xb9)
+                 (little c (if (eq op :sub) 1 0) 4)
+                 (emit #x41 #xff #x57 +exec-arithmetic+
+                       #x49 #x83 #x7f +exec-pending+ 0)
+                 (branch #x85 transfer)
+                 (mark-label c done)
+                 (store-home dst 0))))
+            (:exit-ge
+             (destructuring-bind (a b done) operands
+               (load-home 0 a)
+               (load-home 2 b)
+               (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+               (branch #x85 bad-number)
+               (emit #x48 #x39 #xd0)
+               (branch #x8d done)))
+            (:logand
+             (destructuring-bind (dst a b) operands
+               (load-home 0 a)
+               (load-home 2 b)
+               (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+               (branch #x85 bad-number)
+               (emit #x48 #x21 #xd0)
+               (store-home dst 0)))
+            (:aref
+             (destructuring-bind (dst array index) operands
+               (load-home 0 array)
+               (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +heap-tag+)
+               (branch #x85 bad-list)
+               (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
+               (branch #x85 bad-list)
+               (load-home 2 index)
+               (emit #xf6 #xc2 +fixnum-mask+)
+               (branch #x85 bad-list)
+               (emit #x48 #x3b #x50 (- 8 +heap-tag+))
+               (branch #x83 bad-list)
+               (emit #x48 #x8b #x44 #x90 (- 16 +heap-tag+))
+               (store-home dst 0)))
             (:constant
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))

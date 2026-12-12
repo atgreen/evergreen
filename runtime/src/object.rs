@@ -111,7 +111,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let destination = match kind {
             0 if value < len
                 && (before.ends_with(&[0xe9])
-                    || matches!(before, [.., 0x0f, 0x80 | 0x82 | 0x84 | 0x85])) =>
+                    || matches!(before, [.., 0x0f, 0x80 | 0x82 | 0x83 | 0x84 | 0x85 | 0x8d])) =>
             {
                 Destination::Local(value)
             }
