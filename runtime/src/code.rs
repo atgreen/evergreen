@@ -165,15 +165,13 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
             roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
             if let Ok(report) = heap.collect(&mut roots, false) {
-                context.moved = report.copied + report.promoted + report.string_moves;
+                context.moved = report.moved();
                 // A completely live nursery needs immediate promotion to
                 // make room. Even if promotion fails, publish the first move.
                 let (next, end) = heap.allocation_range();
                 if next == end {
                     match heap.collect(&mut roots, false) {
-                        Ok(report) => {
-                            context.moved += report.copied + report.promoted + report.string_moves
-                        }
+                        Ok(report) => context.moved += report.moved(),
                         Err(_) => failure = exec.storage_error,
                     }
                 }
@@ -194,7 +192,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
-            if !context.force && !heap.strings.due() {
+            if !context.force && !heap.objects.due() {
                 exec.poll = None;
             }
         };
@@ -670,7 +668,7 @@ impl Window {
         };
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals);
-        let requested = force || self.conses.strings.due();
+        let requested = force || self.conses.objects.due();
         let mut exec = Execution {
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: format::render,
