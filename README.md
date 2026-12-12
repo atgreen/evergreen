@@ -22,6 +22,20 @@ The [first paired native experiment](bench/early.md) passed both early timing th
 * [Native FASLs with core IR and compiler warmup](docs/fasl.md)
 * [Lisp condition system](docs/conditions.md) and [introspection, profiling, GDB and DWARF](docs/tooling.md)
 
+## Check the native baseline
+
+Run `tests/baseline.sh` on Linux x86-64 with Rust and Cargo, SBCL,
+Python 3, Clang, GCC, GNU binutils, GDB and llvm-dwarfdump. It builds
+and exercises native calls, moving collection, special bindings,
+non-local exits and a fixed-frame recovery probe. The probe switches
+between independently emitted loops while preserving pending operands
+and multiple values. Automatic promotion is still under development.
+
+The script also runs each synthetic call path, verifies 10,000 freshly
+emitted functions and summarizes the recorded measurements. For new
+timing evidence follow the [native call](bench/calls/README.md) and
+[template emission](bench/templates/README.md) protocols separately.
+
 ## Run the controls
 
 ```sh

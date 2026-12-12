@@ -6,7 +6,14 @@ trap 'rm -rf -- "$out"' EXIT
 host=$(rustc -vV | sed -n 's/^host: //p')
 linker=$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld
 sbcl --script ../../abi/generate.lisp "$out"
-for target in x86_64 aarch64; do
+targets=(x86_64 aarch64)
+if [[ ${1:-} == --linux-x64-only ]]; then
+    targets=(x86_64)
+elif (( $# )); then
+    echo "usage: $0 [--linux-x64-only]" >&2
+    exit 2
+fi
+for target in "${targets[@]}"; do
     for unit in "$target" "callee-$target" "../../runtime/src/entry-$target"; do
         clang --target="$target-linux-gnu" -I"$out" -gdwarf-5 -c "$unit.S" -o "$out/${unit##*/}.o"
     done
@@ -26,6 +33,7 @@ for target in x86_64 aarch64; do
     fi
     echo "$target register and stack probe passed"
 done
+if [[ ${1:-} == --linux-x64-only ]]; then exit 0; fi
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"
 grep -q "SET_FPREG.*RBP" "$out/unwind"
