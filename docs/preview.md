@@ -54,7 +54,9 @@ compatibility guarantee. SBCL must remain on PATH at run time.
 
 The reader and bootstrap expander handle a subset of Common Lisp,
 including packages, feature conditionals, compile-time macro definitions
-and compiler macros. Scripts contain definitions, with one DEFUN per
+and compiler macros. MACROLET, SYMBOL-MACROLET and LOCALLY carry lexical
+scope into DEFUN bodies. A local NOTINLINE declaration suppresses both
+compiler macros and speculative inlining for the named calls. Scripts contain definitions, with one DEFUN per
 function name. There is no general top-level evaluator or REPL. Functions
 have up to six required arguments and 64 tagged homes. Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,

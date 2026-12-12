@@ -22,6 +22,7 @@ const COMPILER: &str = compiler!(
     "bootstrap/literals",
     "bootstrap/reader",
     "bootstrap/expand",
+    "bootstrap/environment",
     "front",
     "optimize",
     "regalloc",

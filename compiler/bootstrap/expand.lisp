@@ -13,7 +13,9 @@
   (actions (make-array 16 :adjustable t :fill-pointer 0)))
 
 (defstruct (environment (:constructor environment (session &key shadowed notinline)))
-  session shadowed notinline)
+  session shadowed notinline inlining macros variables extent)
+
+(defvar *source-environment* nil)
 
 (defun standard-name (s name)
   (target-symbol (session-world s) "CL" name))
@@ -33,11 +35,8 @@
           for value in (list (1- (ash 1 62)) (- (ash 1 62)) (ash 1 30))
           do (setf (gethash (standard-name s name) (session-constants s)) value))
     (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
-          #'target-implementation-type
-          (gethash (standard-name s "CONSTANTP") (session-helpers s))
-          (lambda (form &optional env)
-            (when env (assert (eq (environment-session env) s)))
-            (known-constant-p s form)))
+          #'target-implementation-type)
+    (install-environment-helpers s)
     s))
 
 (defun binding-order (s a b)
@@ -104,25 +103,6 @@
              (second fn))))
         ((symbolp (car form)) (car form))))
 
-(defun expand-for-core (form env &key (compiler-macros t))
-  (let ((s (environment-session env)) (origins nil))
-    (loop repeat 128
-          for name = (call-name s form)
-          for global = (and name (not (member name (environment-shadowed env) :test #'equal)))
-          for macro = (and global (eq name (car form)) (gethash name (session-macros s)))
-          for expander = (or macro
-                             (and compiler-macros global
-                                  (not (member name (environment-notinline env) :test #'equal))
-                                  (gethash name (session-compiler-macros s))))
-          do (unless expander (return (values form (nreverse origins))))
-             (let ((next (funcall expander form env)))
-               (when (and (null macro) (eq form next))
-                 (return (values form (nreverse origins))))
-               (literal-graph (session-world s) next)
-               (push name origins)
-               (setf form next))
-          finally (error "Expansion cycle through ~S" origins))))
-
 (defun record-action (s form)
   (let ((index (vector-push-extend form (session-actions s))))
     (when (session-on-action s)
@@ -160,19 +140,25 @@
                (build-expander s (first tail) (rest tail) compiler-p)))))
     (when loadp (record-action s form))))
 
-(defun process-top-level (s input &optional mode (loadp t))
-  (let* ((form (expand-for-core input (environment s) :compiler-macros nil))
+(defun process-top-level (s input &optional mode (loadp t) (env (environment s)))
+  (let* ((*source-environment* env)
+         (form (expand-for-core input env :compiler-macros nil))
          (op (car form)) (w (session-world s)))
     (cond
       ((eq op 'progn)
-       (dolist (subform (cdr form)) (process-top-level s subform mode loadp)))
+       (dolist (subform (cdr form)) (process-top-level s subform mode loadp env)))
+      ((scope-operator-p s op)
+       (multiple-value-bind (inner body) (scope-body env form)
+         (loop for tail on body unless (and (consp (car tail)) (eq (caar tail) 'declare))
+               do (dolist (subform tail) (process-top-level s subform mode loadp inner))
+                  (return))))
       ((eq op (standard-name s "EVAL-WHEN"))
        (let* ((situations (second form))
               (now (or (and loadp (member :compile-toplevel situations))
                        (and mode (member :execute situations))))
               (later (and loadp (member :load-toplevel situations))))
          (when (or now later)
-           (dolist (subform (cddr form)) (process-top-level s subform now later)))))
+           (dolist (subform (cddr form)) (process-top-level s subform now later env)))))
       ((eq op (standard-name s "DEFPACKAGE"))
        (let ((options (cddr form)))
          (dolist (option options)

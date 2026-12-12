@@ -131,3 +131,40 @@ fn target_identity_and_literals() {
         Ok("\"\"\n\"a\\\"b\\\\c\"\n\"雪☃🌲abc\"\n"),
     );
 }
+
+#[test]
+fn expansion_scopes_reach_native_code() {
+    const FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/expansion.lisp"
+    );
+    for (entry, out) in [
+        ("main", "12\n"),
+        ("rewritten", "10\n"),
+        ("scoped", "22\n"),
+        ("through-top-level", "15\n"),
+        ("shadow", "22\n11\n"),
+    ] {
+        run(&["--entry", entry, "--script", FILE, "11"], Ok(out));
+    }
+    run(&["--entry", "phases", "--script", FILE], Ok("1\n2\n"));
+}
+
+#[test]
+fn notinline_blocks_both_rewrites() {
+    let log = run(
+        &[
+            "--trace",
+            "--tier",
+            "optimized",
+            "--script",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/preview/notinline.lisp"
+            ),
+            "11",
+        ],
+        Ok("12\n"),
+    );
+    assert!(log.contains("guards=0 "));
+}
