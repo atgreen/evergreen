@@ -2,9 +2,10 @@
 ;;; output on fd 1 is a private stream of names and native EGC1 bodies.
 (in-package #:egcl.xc)
 
-(defun preview-unit (stream entry evalp)
+(defun preview-unit (stream entry evalp providers)
   (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
          (s (new-session w))
+         (exports nil) (observations (make-hash-table))
          (slots (make-hash-table)) (definitions (make-hash-table))
          (names (make-array 16 :adjustable t :fill-pointer 0)))
     (labels ((slot (name)
@@ -13,29 +14,53 @@
                                :test #'equal)
                  (or (gethash name slots)
                      (setf (gethash name slots) (cons name (vector-push-extend name names))))))
-             (action (form id)
-               (declare (ignore id))
-               (when (eq (first form) (standard-name s "DEFUN"))
-                 (let ((name (second form)))
-                   (when (gethash name definitions) (error "Duplicate DEFUN ~S" name))
-                   (slot name)
-                   ;; Lower immediately, before later macros can change the expansion.
-                   (setf (gethash name definitions) (lower-seed s form #'slot))))))
-      (setf (session-on-action s) #'action)
-      (if evalp
-          (let ((form (read-target w stream)) (end (gensym)))
-            (unless (eq end (read-target w stream nil end))
-              (error "--eval expects one form"))
-            (process-top-level s (list (standard-name s "DEFUN")
-                                       (target-symbol w nil "MAIN") nil form)))
-          (process-source s stream))
+             (source (input ordinal expression)
+               (select-package w "CL-USER")
+               (let ((local nil) (pending nil)
+                     (imports
+                       (loop for export in exports
+                             for name = (core-function-name (inline-export-body export))
+                             for observation = (import-inline s export (cdr (slot name)) 1
+                                                              (gethash name definitions))
+                             when observation collect observation)))
+                 (setf (session-on-action s)
+                       (lambda (form id)
+                         (when (eq (first form) (standard-name s "DEFUN"))
+                           (let* ((name (second form))
+                                  (index (cdr (slot name))))
+                             (when (gethash name definitions) (error "Duplicate DEFUN ~S" name))
+                             ;; Later macros must not change this expansion.
+                             (let* ((core (lower-seed s form #'slot))
+                                    (export (retain-inline s core index (list ordinal id) 1)))
+                               (setf (gethash name definitions) core)
+                               (push (list index (1+ index) core) local)
+                               (when export (push export pending)))))))
+                 (if expression
+                     (let ((form (read-target w input)) (end (gensym)))
+                       (unless (eq end (read-target w input nil end))
+                         (error "--eval expects one form"))
+                       (process-top-level s (list (standard-name s "DEFUN")
+                                                  (target-symbol w nil "MAIN") nil form)))
+                     (process-source s input))
+                 (let ((visible (append local imports)))
+                   (dolist (record local)
+                     (setf (gethash (third record) observations) visible)))
+                 (setf exports (append pending exports)))))
+      (loop for path in providers for i from 0 do
+        (with-open-file (input path :external-format :utf-8) (source input i nil))
+        ;; Keep the unit's literal indices but discard compile-time bindings.
+        (let ((next (new-session w)))
+          (setf (session-symbol-pool next) (session-symbol-pool s)
+                (session-string-pool next) (session-string-pool s)
+                s next)))
+      (source stream (length providers) evalp)
       (let* ((name (target-symbol w nil (string-upcase entry)))
              (index (gethash name slots)))
         (unless (gethash name definitions) (error "Missing entry function ~A" entry))
         (values s (cdr index)
                 (map 'vector (lambda (n) (or (gethash n definitions)
                                              (error "Undefined function ~A" (symbol-name n))))
-                     names))))))
+                     names) observations)))))
 
 (defun lower-closed-returns (cores)
   ;; Only the private preview unit has immutable definitions. A general
@@ -69,14 +94,12 @@
   (if (equal tier "ssa") (optimize-body core id 1)
       (specialize core id 1 observations)))
 
-(defun preview-output (session entry cores tier out)
+(defun preview-output (session entry cores observations tier out)
   (let* ((world (session-world session))
         (strings (session-string-pool session))
         (features (symbol-index session (standard-name session "*FEATURES*")))
         (keywords (loop for k in (world-features world) collect (symbol-index session k)))
-        (symbols (session-symbol-pool session))
-        (observations (loop for core across cores for slot from 0
-                            collect (list slot (1+ slot) core))))
+        (symbols (session-symbol-pool session)))
     (unless (equal tier "template") (lower-closed-returns cores))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
@@ -111,7 +134,7 @@
                (blob (egcl.abi::emit-baseline id 1 arity homes ops))
                (unless (equal tier "template")
                  (handler-case
-                     (blob (preview-variant core id tier observations))
+                     (blob (preview-variant core id tier (gethash core observations)))
                    (error (e)
                      (error "Cannot compile ~A at tier ~A: ~A"
                             (core-function-name core) tier e))))))))
@@ -121,11 +144,12 @@
         (*print-length* 10) (*print-level* 5)
         (out (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))))
     (handler-case
-        (destructuring-bind (program mode input entry tier) sb-ext:*posix-argv*
+        (destructuring-bind (program mode input entry tier &rest providers) sb-ext:*posix-argv*
           (declare (ignore program))
           (flet ((compile-input (stream)
-                   (multiple-value-bind (s index cores) (preview-unit stream entry (equal mode "--eval"))
-                     (preview-output s index cores tier out)
+                   (multiple-value-bind (s index cores observations)
+                       (preview-unit stream entry (equal mode "--eval") providers)
+                     (preview-output s index cores observations tier out)
                      (finish-output out))))
             (if (equal mode "--script")
                 (with-open-file (in input :external-format :utf-8) (compile-input in))

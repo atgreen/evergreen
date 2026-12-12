@@ -34,6 +34,8 @@
 (load "../compiler/bootstrap/environment.lisp")
 (load "../compiler/bootstrap/cltl2.lisp")
 (load "../compiler/front.lisp")
+(load "../compiler/interface.lisp")
+(load "../tests/bootstrap/interface.lisp")
 (in-package #:egcl.xc)
 (let* ((s (new-session)) (w (session-world s))
        (helper (target-symbol w nil "BIAS-FORM"))

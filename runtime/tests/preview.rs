@@ -196,3 +196,51 @@ fn compiler_macros_query_target_declarations() {
         Ok("15\n8\n:NO\n:YES\n3\n2\n"),
     );
 }
+
+#[test]
+fn cross_file_inline_scope() {
+    const PROVIDER: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/provider.lisp"
+    );
+    const CONSUMER: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/consumer.lisp"
+    );
+    for tier in ["template", "ssa", "optimized"] {
+        let log = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--provider",
+                PROVIDER,
+                "--script",
+                CONSUMER,
+                "39",
+            ],
+            Ok("42\n"),
+        );
+        assert!(log.contains("deoptimizations=0"));
+        if tier == "optimized" {
+            assert!(log.contains("guards=1"));
+        }
+    }
+    let log = run(
+        &[
+            "--tier",
+            "optimized",
+            "--trace",
+            "--provider",
+            PROVIDER,
+            "--eval",
+            "(locally (declare (notinline math:add)) (math:add 41 1))",
+        ],
+        Ok("42\n"),
+    );
+    assert!(log.contains("guards=0"));
+    run(
+        &["--provider", PROVIDER, "--eval", "(math::private-add 2 3)"],
+        Err("Undefined function PRIVATE-ADD"),
+    );
+}
