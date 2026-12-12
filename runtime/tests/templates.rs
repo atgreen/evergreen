@@ -5,7 +5,7 @@ use egcl_runtime::{
 };
 use std::{fs, process::Command};
 
-fn fixtures() -> [Vec<u8>; 11] {
+fn fixtures() -> [Vec<u8>; 13] {
     let path = std::env::temp_dir().join(format!("egcl-test-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let result = Command::new("sbcl")
@@ -36,6 +36,8 @@ fn fixtures() -> [Vec<u8>; 11] {
         "ENDPOINTS",
         "BEFORE-CHANGE",
         "AFTER-CHANGE",
+        "WHEN",
+        "UNLESS",
     ]
     .map(|name| fs::read(path.join(name)).unwrap());
     assert!(!path.join("COMPILE-ONLY").exists());
@@ -57,7 +59,10 @@ fn install_call_rebind() {
         endpoints,
         before,
         after,
+        when,
+        unless,
     ] = fixtures();
+    check_library(&when, &unless);
     let mut changes = Window::reserve(1).unwrap();
     for (body, expected) in [(before, 6), (after, 18)] {
         let f = changes.install(verify(&body).unwrap()).unwrap();
@@ -170,5 +175,37 @@ fn check_source(helper: &[u8], expander: &[u8], add: &[u8], example: &[u8], endp
         assert_eq!((head, w.conses.fields(tail)), (nil, Some((nil, nil))));
         while w.conses.cons(0, nil).is_some() {}
         assert_eq!(w.invoke(endpoints, &[nil]), Err(3));
+    }
+}
+
+fn check_library(when: &[u8], unless: &[u8]) {
+    let mut missing = Window::reserve(1).unwrap();
+    assert_eq!(
+        missing.install(verify(when).unwrap()),
+        Err(LoadError::Bounds)
+    );
+    let mut w = Window::with_symbols(0, 2).unwrap();
+    let nil = w.conses.nil();
+    // Host asserts this pool order from the seed library before writing code.
+    let if_symbol = w.symbol(0).unwrap();
+    let progn = w.symbol(1).unwrap();
+    assert_ne!(if_symbol, progn);
+    let end = w.conses.cons(6, nil).unwrap();
+    let body = w.conses.cons(4, end).unwrap();
+    let args = w.conses.cons(2, body).unwrap();
+    let whole = w.conses.cons(nil, args).unwrap();
+    for (bytes, inverted) in [(when, false), (unless, true)] {
+        let expander = w.install(verify(bytes).unwrap()).unwrap();
+        // Each trusted library expander receives a proper list. The operator
+        // is unused and all newly constructed lists stay in this window.
+        let expansion = unsafe { w.invoke(expander, &[whole, nil]) }.unwrap()[1];
+        let (head, rest) = w.conses.fields(expansion).unwrap();
+        let (test, rest) = w.conses.fields(rest).unwrap();
+        let (yes, rest) = w.conses.fields(rest).unwrap();
+        let (no, end) = w.conses.fields(rest).unwrap();
+        assert_eq!((head, test, end), (if_symbol, 2, nil));
+        let (active, inactive) = if inverted { (no, yes) } else { (yes, no) };
+        assert_eq!(inactive, nil);
+        assert_eq!(w.conses.fields(active), Some((progn, body)));
     }
 }

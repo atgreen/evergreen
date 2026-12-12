@@ -4,6 +4,12 @@
 
 (defstruct core-function name arity homes operations)
 
+(defun symbol-index (s symbol)
+  (unless (symbol-home (session-world s) symbol)
+    (error "Uninterned literal requires graph serialization"))
+  (let ((pool (session-symbol-pool s)))
+    (or (position symbol pool) (vector-push-extend symbol pool))))
+
 (defun lower-seed (s definition slots)
   "SLOTS maps target function names to stable binding indices."
   (destructuring-bind (kind name args &rest body) definition
@@ -29,6 +35,7 @@
              var)
            (constant (value)
              (cond ((null value) (new :nil))
+                   ((symbolp value) (new :symbol (symbol-index s value)))
                    ((typep value '(signed-byte 63)) (new :constant value))
                    (t (error "Unsupported seed literal ~S" value))))
            (forms (xs vars)
@@ -90,22 +97,29 @@
                     (apply #'new :call (cdr slot)
                            (mapcar (lambda (arg) (expr arg vars)) actuals)))))))
            (parameters ()
-             (mapc #'check-var args)
-             (unless (= (length args) (length (remove-duplicates args)))
-               (error "Duplicate parameter in ~S" args))
-             (if macro-p
-                 ;; An expander receives the whole source form and its
-                 ;; environment. Required arguments begin after the operator.
-                 (progn
-                   (emit :require-cons 0)
-                   (let ((cursor (new :cdr 0)) (vars nil))
-                     (dolist (arg args)
-                       (emit :require-cons cursor)
-                       (push (cons arg (new :car cursor)) vars)
-                       (setf cursor (new :cdr cursor)))
-                     (emit :check-end cursor)
-                     vars))
-                 (loop for arg in args for i from 0 collect (cons arg i)))))
+             (let* ((tail (and macro-p (member-if
+                                       (lambda (x) (member x '(&rest &body))) args)))
+                    (required (if tail (ldiff args tail) args))
+                    (vars (append required (cdr tail))))
+               (when (and tail (/= (length tail) 2))
+                 (error "Expected one rest variable in ~S" args))
+               (mapc #'check-var vars)
+               (unless (= (length vars) (length (remove-duplicates vars)))
+                 (error "Duplicate parameter in ~S" args))
+               (if macro-p
+                   ;; The expander takes a whole form and an environment.
+                   (progn
+                     (emit :require-cons 0)
+                     (let ((cursor (new :cdr 0)) (bindings nil))
+                       (dolist (arg required)
+                         (emit :require-cons cursor)
+                         (push (cons arg (new :car cursor)) bindings)
+                         (setf cursor (new :cdr cursor)))
+                       (if tail
+                           (push (cons (second tail) cursor) bindings)
+                           (emit :check-end cursor))
+                       bindings))
+                   (loop for arg in args for i from 0 collect (cons arg i))))))
         (emit :return (forms body (parameters)))
         (when numeric
           (emit :label slow)
@@ -136,3 +150,14 @@ Only return the collected code objects if the complete source succeeds."
            (process-source session stream)
            (nreverse results))
       (setf (session-on-action session) nil))))
+
+(defun compile-seed-library (session stream)
+  ;; Permit only these definitions to extend target COMMON-LISP, and only
+  ;; while compiling the trusted seed library. All ordinary users are denied.
+  (unwind-protect
+       (progn
+         (setf (session-seed-definitions session)
+               (mapcar (lambda (name) (standard-name session name))
+                       '("WHEN" "UNLESS")))
+         (compile-seed-file session stream nil))
+    (setf (session-seed-definitions session) nil)))

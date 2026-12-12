@@ -19,6 +19,7 @@ pub enum LoadError {
 pub(crate) enum Destination {
     Local(u32),
     Slot(u32),
+    Symbol(u32),
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -124,6 +125,11 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 sites.push((end + 3, Site::Return));
                 Destination::Slot(value)
+            }
+            2 if before.ends_with(&[0x48, 0x8b, 0x05])
+                && text[end as usize..].starts_with(&[0x48, 0x89, 0x85]) =>
+            {
+                Destination::Symbol(value)
             }
             _ => return Err(LoadError::Fixup),
         };
