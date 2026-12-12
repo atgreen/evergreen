@@ -4,20 +4,25 @@ use common::{cpu_ns, sync};
 use egcl_runtime::{code::Window, object::verify};
 use std::{env, fs, path::Path, time::Instant};
 
+fn install(w: &mut Window, dir: &Path, name: &str, bytes: &[u8]) -> usize {
+    let obj = verify(bytes).unwrap();
+    let (tier, part) = name.split_once('-').unwrap();
+    if matches!(tier, "O" | "B") {
+        let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
+        let original = w.install(verify(&base).unwrap()).unwrap();
+        w.install_specialized(obj, original, &[]).unwrap()
+    } else {
+        w.install(obj).unwrap()
+    }
+}
+
 fn inspect(dir: &Path) {
-    for tier in ["T", "reg"] {
+    for tier in ["T", "B", "O"] {
         let mut w = Window::reserve(2).unwrap();
         let mut caller = 0;
         for part in ["step1", "loop"] {
             let bytes = fs::read(dir.join(format!("{tier}-{part}"))).unwrap();
-            let obj = verify(&bytes).unwrap();
-            let id = if tier == "reg" {
-                let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
-                let original = w.install(verify(&base).unwrap()).unwrap();
-                w.install_specialized(obj, original, &[]).unwrap()
-            } else {
-                w.install(obj).unwrap()
-            };
+            let id = install(&mut w, dir, &format!("{tier}-{part}"), &bytes);
             if part == "step1" {
                 w.bind(0, id).unwrap();
             } else {
@@ -63,14 +68,14 @@ fn main() {
     let mut metadata = 0;
     let mut bodies = Vec::new();
     let start = Instant::now();
-    for (i, (_, obj)) in probes.iter().enumerate().rev() {
-        let id = w.install(verify(obj).unwrap()).unwrap();
+    for (i, (name, obj)) in probes.iter().enumerate().rev() {
+        let id = install(&mut w, dir, name, obj);
         if i > 0 {
             w.bind((i - 1) as u32, id).unwrap();
         }
         bodies.push(id);
     }
-    let install = start.elapsed().as_nanos();
+    let install_ns = start.elapsed().as_nanos();
     let caller = *bodies.last().unwrap();
     for (&id, (name, obj)) in bodies.iter().rev().zip(&probes) {
         let code = w.text(id).unwrap();
@@ -107,7 +112,7 @@ fn main() {
     assert_eq!(sum, runs * (N + 17));
     assert_eq!((allocated, w.last_deopts), (0, 0));
     println!(
-        "RESULT {} {sum} {elapsed} {cpu} {allocated} {text} {metadata} {install} {first_ns}",
+        "RESULT {} {sum} {elapsed} {cpu} {allocated} {text} {metadata} {install_ns} {first_ns}",
         runs * N
     );
     sync();
@@ -125,7 +130,7 @@ fn main() {
             } else {
                 obj
             };
-            top = check.install(verify(source).unwrap()).unwrap();
+            top = install(&mut check, dir, name, source);
             if i > 0 {
                 check.bind((i - 1) as u32, top).unwrap();
             }

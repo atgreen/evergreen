@@ -3,7 +3,7 @@
 (in-package #:egcl.xc)
 
 (defstruct placement node before moves inputs result after edge inline)
-(defstruct register-plan target placements live-in)
+(defstruct register-plan target bank placements live-in)
 
 (defun register-bank (target)
   ;; Reserve the primary result and transition registers for legalization
@@ -43,6 +43,25 @@
 (defun tagged-slots (count mask)
   (map 'vector (lambda (i) (when (logbitp i mask) (list :slot i)))
        (loop for i below count collect i)))
+
+(defvar *register-arguments* t)
+
+(defun argument-registers (target)
+  (ecase target
+    (:x64 (list egcl.abi::+x64-args-0+ egcl.abi::+x64-args-1+ egcl.abi::+x64-args-2+
+                egcl.abi::+x64-args-3+ egcl.abi::+x64-args-4+ egcl.abi::+x64-args-5+))
+    (:arm64 (list egcl.abi::+arm64-args-0+ egcl.abi::+arm64-args-1+ egcl.abi::+arm64-args-2+
+                  egcl.abi::+arm64-args-3+ egcl.abi::+arm64-args-4+ egcl.abi::+arm64-args-5+))))
+
+(defun entry-locations (core target bank mask)
+  ;; The prologue also initializes canonical homes for baseline recovery.
+  ;; Only select incoming registers available to this allocation.
+  (let ((locations (tagged-slots (core-function-homes core) mask)))
+    (when *register-arguments*
+      (loop for r in (argument-registers target) for h below (core-function-arity core)
+            when (and (aref locations h) (member r bank))
+              do (setf (aref locations h) (list :reg r))))
+    locations))
 
 (defun home-bits (homes)
   (loop with bits = 0 for i in homes do (setf bits (logior bits (ash 1 i)))
@@ -97,7 +116,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
   (let* ((nodes (coerce (graph-nodes g) 'vector))
          (count (core-function-homes (graph-core g)))
          (live (solve-liveness g nodes))
-         (places (tagged-slots count (aref live 0)))
+         (places (entry-locations (graph-core g) target bank (aref live 0)))
          (joins (make-hash-table))
          (result nil) (fallthrough t))
     ;; Fixed join assignments make both forward and back edges independent
@@ -163,12 +182,17 @@ INLINE-SITES names validated call IDs that have no machine call on success."
              ;; Consume the tail in place before shuffling the prefix.
              (setf inputs (mapcar (lambda (h) (aref places h)) sources)))
             (call
-             ;; Physical calls destroy every allocatable register. Capture
-             ;; the caller's tagged roots and reload only on the next use.
-             (let ((spills (tagged-slots count in-mask)))
+             ;; Direct calls may use argument registers until the jump.
+             ;; A packet reservation or runtime helper clobbers them sooner.
+             (let* ((direct (and *register-arguments* (member op '(:call :forward-call))))
+                    (keep (if (and direct (null (core-function-recovery (graph-core g))))
+                              (logand in-mask (if dst (logandc2 next-mask (ash 1 dst)) next-mask))
+                              in-mask))
+                    (spills (tagged-slots count keep)))
                (record-moves (location-moves places spills))
-               (setf places spills
-                     inputs (mapcar (lambda (h) (aref places h)) sources)
+               (setf inputs (loop for h in sources collect (aref (if direct places spills) h))
+                     before (map 'vector (lambda (slot old) (or slot old)) spills places)
+                     places spills
                      output (and dst (list :slot dst)))))
             (t
              (setf inputs
@@ -192,7 +216,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                             ;; the operation, but spill a live-through source.
                             (when (= (length locked) (length bank)) (setf locked nil))
                             (acquire)))))))
-          (setf before (copy-seq places))
+          (unless before (setf before (copy-seq places)))
           (dolist (v (ssa-node-packet-outputs n))
             (let ((h (ssa-value-home v))) (setf (aref places h) (list :slot h))))
           (when (branch-target n)
@@ -208,7 +232,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                                 :inputs inputs :result output :edge edge :inline inline
                                 :after (copy-seq places))
                 result))))
-    (make-register-plan :target target :placements (nreverse result) :live-in live)))
+    (make-register-plan :target target :bank bank :placements (nreverse result) :live-in live)))
 
 (defun verify-register-plan (g plan)
   "Symbolically replay each allocation boundary, including loop backedges.
@@ -218,10 +242,11 @@ that a reload, move cycle or caller spill preserves the intended value."
          (nodes (coerce (graph-nodes g) 'vector))
          (live (solve-liveness g nodes))
          (target (register-plan-target plan))
-         (bank (register-bank target))
+         (bank (register-plan-bank plan))
          (size (core-function-homes (graph-core g)))
-         (last (tagged-slots size (aref live 0)))
+         (last (entry-locations (graph-core g) target bank (aref live 0)))
          (labels (make-hash-table)))
+    (assert (subsetp bank (register-bank target)))
     (assert (= (length steps) (length nodes)))
     (dolist (p steps)
       (let ((n (placement-node p)))
@@ -280,7 +305,9 @@ that a reload, move cycle or caller spill preserves the intended value."
             (apply-moves state (placement-edge p))
             (check before state (gethash (branch-target n) labels))))
         (when call
-          (assert (every (lambda (loc) (or (null loc) (eq (car loc) :slot))) before)))
+          (assert (every (lambda (loc) (or (null loc) (eq (car loc) :slot))) after))
+          (unless (member op '(:call :forward-call))
+            (assert (every (lambda (loc) (eq (car loc) :slot)) (placement-inputs p)))))
         (when dst
           (assert (equal (placement-result p) (aref after dst)))
           (case op

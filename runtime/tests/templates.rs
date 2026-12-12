@@ -61,6 +61,7 @@ fn native_pipeline() {
     check_lexical_transfers(&files);
     check_moving_gc(&files);
     check_split_gc(&files);
+    check_register_arguments(&files);
     check_allocation_poll(&files["STACK-ONLY"]);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -445,6 +446,24 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             }
         }
     }
+}
+
+fn check_register_arguments(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let callee = w.install(verify(&files["SIX"]).unwrap()).unwrap();
+    w.bind(0, callee).unwrap();
+    let base = w.install(verify(&files["SWAP-SIX"]).unwrap()).unwrap();
+    let caller = w
+        .install_specialized(verify(&files["SWAP-SIX-T2"]).unwrap(), base, &[])
+        .unwrap();
+    let cell = w.conses.cons(4, 6).unwrap();
+    // Trusted T2 caller with a T1 callee. The fourth argument moves at its poll.
+    let args = [2, 4, cell, 8, 10, 12];
+    let results = unsafe { w.invoke_values(caller, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(results, [4, 2, 8, results[3], 12, 10]);
+    assert_ne!(results[3], cell);
+    assert_eq!(w.conses.fields(results[3]), Some((4, 6)));
+    assert_eq!(w.last_deopts, 0);
 }
 
 fn check_split_gc(files: &HashMap<String, Vec<u8>>) {
