@@ -113,14 +113,18 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let definition = r.word()?;
     let revision = r.word()?;
     let size = r.word()?;
-    let homes = r.word()?;
+    let layout = r.word()?;
+    let homes = layout & 0xffff;
+    let incoming_words = layout >> 16;
     let len = r.word()?;
     let fixes = r.word()?;
     let calls = r.word()?;
     let states = r.word()?;
     if definition == 0
         || revision == 0
-        || homes > 64
+        || homes > HOME_LIMIT
+        || incoming_words > STACK_ARGUMENT_LIMIT - 6
+        || (incoming_words != 0 && incoming_words + 6 > homes)
         || states == 0
         || size != (homes * WORD).next_multiple_of(ALIGNMENT)
     {
@@ -132,6 +136,48 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         return Err(LoadError::Bounds);
     }
     let text = &bytes[bytes.len() - len as usize..];
+    // Both emitters check the full count before copying incoming words
+    // into canonical homes. The walker depends on this exact stack extent.
+    // The call matrix can prefix an execution-local entry counter.
+    let body = match text {
+        [0x49, 0xff, 0x87, a, b, c, d, rest @ ..]
+            if u32::from_le_bytes([*a, *b, *c, *d]) == EXEC_DEOPTS =>
+        {
+            rest
+        }
+        _ => text,
+    };
+    if !body.starts_with(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec])
+        || body.get(7..11) != Some(size.to_le_bytes().as_slice())
+    {
+        return Err(LoadError::Format);
+    }
+    let arity = match body.get(11..) {
+        Some([0x48, 0x83, 0xf9, n @ 0..=127, 0x0f, 0x85, ..]) => u32::from(*n),
+        Some([0x48, 0x81, 0xf9, a, b, c, d, 0x0f, 0x85, ..]) => {
+            u32::from_le_bytes([*a, *b, *c, *d])
+        }
+        _ => return Err(LoadError::Format),
+    };
+    if arity > homes || arity.saturating_sub(6) != incoming_words {
+        return Err(LoadError::Format);
+    }
+    // A stack call restores RSP with LEA before testing carry. Require
+    // exactly the caller's fixed frame displacement on that path.
+    let result_start = |pc: usize| -> Option<usize> {
+        let tail = text.get(pc..)?;
+        let cleanup = if tail.starts_with(&[0x48, 0x8d, 0xa5]) {
+            if tail.get(3..7)? != (-(size as i32)).to_le_bytes() {
+                return None;
+            }
+            7
+        } else {
+            0
+        };
+        tail.get(cleanup..)?
+            .starts_with(&[0x0f, 0x82])
+            .then_some(pc + cleanup + 6)
+    };
     let mut checkpoints = Vec::new();
     let mut patches = Vec::new();
     let mut sites = Vec::new();
@@ -167,9 +213,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                     0xff,
                     0x50,
                     (ENTRY_OFFSET - CALLABLE_TAG) as u8,
-                    0x0f,
-                    0x82,
-                ]) =>
+                ])
+                && result_start(end as usize + 3).is_some() =>
             {
                 sites.push((end + 3, Site::Return));
                 Destination::Slot(value)
@@ -244,7 +289,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         control_end: homes * WORD,
         size,
         outgoing_bytes: 0,
-        incoming_words: 0,
+        incoming_words,
     };
     let live: Vec<_> = (1..=homes)
         .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
@@ -276,7 +321,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     // callee. Its normal edge goes straight from JC rel32 to the epilogue,
     // with no after-call point where a raw result packet could be resumed.
     let mut pending = returns.iter().filter(|&&pc| {
-        let start = pc as usize + 6;
+        let Some(start) = result_start(pc as usize) else {
+            return true;
+        };
         text.get(start..start + 7) != Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
     });
     let mut prev = None;
@@ -296,7 +343,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             // After JC rel32 the entire primary store or packet
             // publication must complete before an after-call resume.
             let result = text
-                .get(call as usize + 6..pc as usize)
+                .get(result_start(call as usize).ok_or(LoadError::Resume)?..pc as usize)
                 .ok_or(LoadError::Resume)?;
             let single = result.len() == 7 && result.starts_with(&[0x48, 0x89, 0x85]);
             let packet = result.len() == 13

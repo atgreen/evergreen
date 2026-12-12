@@ -92,8 +92,8 @@ at the bottom. The existing backedge and exit shuffles still apply."
                                                          (register-plan-placements plan)))))
          (left nil) (right nil)
          (exits nil) (edges nil) (undo nil))
-    (assert (<= 0 arity 6))
-    (assert (<= arity homes 64))
+    (assert (<= 0 arity egcl.abi::+stack-argument-limit+))
+    (assert (<= arity homes egcl.abi::+home-limit+))
     (labels
         ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
          (word32 (value) (egcl.abi::little c value 4))
@@ -220,22 +220,27 @@ at the bottom. The existing backedge and exit shuffles still apply."
                  #x4d #x8d #x5f egcl.abi::+exec-deopts+ #xe9)
            (fixup 4 id))
          (direct-call (args slot dst id &optional save)
-           (assert (<= (length args) 6))
+           (egcl.abi::emit-overflow c args #'into)
            (moves (parallel-moves (loop for r in argument-registers for src in args
                                         collect (list (list :reg r) src))))
            (emit #xb9) (word32 (length args))
-           (egcl.abi::emit-named-dispatch c slot transfer)
+           (egcl.abi::emit-named-dispatch c slot transfer (and (> (length args) 6) frame))
            (cond (save (egcl.abi::emit-capture c) (resume id 1))
                  (dst (move-one dst '(:reg 0)) (resume id 1))
                  (t (leave-body #xf8)))))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word32 frame)
-      (emit #x48 #x83 #xf9 arity) (branch #x85 arity-error)
+      (egcl.abi::emit-arity-check c arity) (branch #x85 arity-error)
       (emit #x31 #xc0)
-      (dotimes (i homes) (memory #x89 (if (< i arity) (nth i argument-registers) 0) i))
+      (dotimes (i (min 6 arity)) (memory #x89 (nth i argument-registers) i))
+      (egcl.abi::emit-incoming c arity (lambda (h r) (memory #x89 r h)))
+      (when (> arity 6) (emit #x31 #xc0))
+      (loop for i from arity below homes do (memory #x89 0 i))
       ;; Entry misses precede any user effects. All canonical homes
       ;; already contain the values expected by the first baseline PC.
-      (loop for guard across guards for r in argument-registers
-            do (cond ((integer-fact-p guard)
+      (loop for guard across guards for i from 0
+            for r = (if (< i 6) (nth i argument-registers) 11)
+            do (when (and guard (>= i 6)) (memory #x8b r i))
+               (cond ((integer-fact-p guard)
                       (test-tag r entry-miss)
                       (unless (= (car guard) +fix-low+)
                         (rex 7 r) (emit #x81) (modrm #xc0 7 r)
@@ -362,7 +367,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
             (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
             (:combine-values
              (destructuring-bind (groups slot) imm
-               (egcl.abi::emit-combine-values c groups slot transfer)
+               (egcl.abi::emit-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
             (:nth-value
              (assert (eq (car a) :slot))
@@ -421,7 +426,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
         (loop for loc across (placement-before p) for i from 0
               when loc do (move-one (list :slot i) loc))
         (deopt (ssa-node-id (placement-node p))))
-      (egcl.abi::finish-object c (graph-definition g) (graph-revision g) frame homes))))
+      (egcl.abi::finish-object c (graph-definition g) (graph-revision g) frame homes arity))))
 
 (defun select-inline-sites (g observations)
   "Only admit a complete two-argument, single-operation callee with no effects

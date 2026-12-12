@@ -49,16 +49,19 @@ pub(crate) unsafe fn visit(
         }
         // FP+0 and FP+8 are the saved frame pointer and return address.
         let next = unsafe { base.read() };
+        // Incoming operands have already been copied into tagged
+        // homes. Skip the untraced caller-owned words and padding.
+        let incoming = (meta.frame.incoming_words as usize * 8).next_multiple_of(16);
         if next == host_fp {
             // Six nonvolatile/prefix words and the 16-byte MXCSR save area.
-            if host_fp - fp != 16 + 64 {
+            if host_fp - fp != 16 + 64 + incoming {
                 return Err(());
             }
             break;
         }
         parent_size = Some(
             next.checked_sub(fp)
-                .and_then(|n| n.checked_sub(16))
+                .and_then(|n| n.checked_sub(16 + incoming))
                 .ok_or(())?,
         );
         pc = unsafe { base.add(1).read() };

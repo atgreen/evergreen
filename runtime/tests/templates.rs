@@ -65,6 +65,7 @@ fn native_pipeline() {
     check_result_list(&files);
     check_values_list(&files);
     check_apply(&files);
+    check_stack_arguments(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -457,6 +458,61 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             }
         }
     }
+}
+
+fn check_stack_arguments(files: &HashMap<String, Vec<u8>>) {
+    for n in [7, 8, 127, 128, 255, 256] {
+        let mut w = Window::reserve(1).unwrap();
+        let mut install = |kind: &str| {
+            let name = format!("{kind}-{n}");
+            let base = w.install(verify(&files[&name]).unwrap()).unwrap();
+            if kind == "WIDE" {
+                w.bind(0, base).unwrap();
+            }
+            let opt = w
+                .install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+                .unwrap();
+            [base, opt]
+        };
+        let targets = install("WIDE");
+        let direct = install("DIRECT");
+        let packed = install("PACKED");
+        for (tier, target) in targets.into_iter().enumerate() {
+            w.bind(0, target).unwrap();
+            for caller in direct.into_iter().chain(packed) {
+                for force in [false, true] {
+                    let mut args: Vec<_> = (0..n).map(|i| 2 * i).collect();
+                    let cell = w.conses.cons(18, 20).unwrap();
+                    args[0] = cell;
+                    args[n - 1] = cell;
+                    let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+                    let result = unsafe { w.invoke_values(caller, &args, roots) }.unwrap();
+                    assert_eq!(w.last_deopts, if force { tier } else { 0 });
+                    assert_eq!(result.len(), n);
+                    assert_eq!(result[0] != cell, force);
+                    assert_eq!(w.conses.fields(result[0]), Some((18, 20)));
+                    args[0] = result[0];
+                    args[n - 1] = result[0];
+                    args.reverse();
+                    assert_eq!(result, args);
+                }
+            }
+            let short = vec![0; n - 1];
+            assert_eq!(unsafe { w.invoke(target, &short) }, Err(1));
+        }
+    }
+    let mut bad = files["WIDE-8"].clone();
+    bad[42] = 1; // declared overflow disagrees with arity
+    assert!(verify(&bad).is_err());
+    bad[42] = 0;
+    assert!(verify(&bad).is_err());
+    let mut bad = files["DIRECT-7"].clone();
+    let cleanup = bad
+        .windows(3)
+        .rposition(|v| v == [0x48, 0x8d, 0xa5])
+        .unwrap();
+    bad[cleanup + 3] ^= 16;
+    assert!(verify(&bad).is_err());
 }
 
 fn check_apply(files: &HashMap<String, Vec<u8>>) {

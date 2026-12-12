@@ -110,15 +110,41 @@
   (octets c #x48 #x89 #xc6) ; mov rsi,rax
   (emit-helper c +exec-capture+))
 
-(defun emit-named-dispatch (c slot transfer)
+(defun emit-arity-check (c arity)
+  (if (< arity 128)
+      (octets c #x48 #x83 #xf9 arity)
+      (progn (octets c #x48 #x81 #xf9) (little c arity 4))))
+
+(defun emit-incoming (c arity store)
+  ;; Count is checked before the first load. Copy before any mapped PC.
+  (loop for i from 6 below arity do
+    (octets c #x48 #x8b #x85)
+    (little c (+ +incoming+ (* +word+ (- i 6))) 4)
+    (funcall store i 0)))
+
+(defun emit-overflow (c inputs load-source)
+  ;; Materialize the tail before the parallel register shuffle. RAX
+  ;; is reserved scratch in both compilers.
+  (assert (<= (length inputs) +stack-argument-limit+))
+  (let ((tail (nthcdr 6 inputs)))
+    (when (oddp (length tail)) (octets c #x48 #x83 #xec 8))
+    (dolist (src (reverse tail))
+      (funcall load-source 0 src)
+      (octets c #x50))))
+
+(defun emit-named-dispatch (c slot transfer &optional frame)
   (octets c #x48 #x8b #x05)
   (reference c 1 slot)
   (octets c #xff #x50 (- +entry-offset+ +callable-tag+))
   (push (pc c) (body-code-calls c))
+  ;; Restore the fixed frame on both edges without destroying carry.
+  (when frame
+    (octets c #x48 #x8d #xa5)
+    (little c (- frame) 4))
   (octets c #x0f #x82)
   (reference c 0 transfer))
 
-(defun emit-combine-values (c groups slot transfer)
+(defun emit-combine-values (c groups slot transfer frame)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
   (octets c #xbe) (little c groups 4)
@@ -128,13 +154,22 @@
   (reference c 0 transfer)
   (when slot
     ;; No poll until the callee has taken ownership of the arguments.
-    (octets c #x48 #x8b #x08)
+    (let ((ready (gensym)))
+      (octets c #x48 #x8b #x08 #x48 #x83 #xf9 7 #x0f #x82)
+      (reference c 0 ready)
+      ;; Round (count - 6) words up to 16 bytes and copy in order.
+      (octets c #x4c #x8d #x1c #xcd) (little c (- 15 48) 4)
+      (octets c #x49 #x83 #xe3 #xf0 #x4c #x29 #xdc ; sub rsp,r11
+                #x48 #x8d #x70 56 #x48 #x89 #xe7 ; rsi=tail, rdi=rsp
+                #x48 #x83 #xe9 6 #xf3 #x48 #xa5  ; rep movsq
+                #x48 #x8b #x08)
+      (mark-label c ready))
     (loop for reg in (list +x64-args-0+ +x64-args-1+ +x64-args-2+
                            +x64-args-3+ +x64-args-4+ +x64-args-5+)
           for offset from +word+ by +word+
           do (octets c (if (< reg 8) #x48 #x4c) #x8b
                      (logior #x40 (ash (logand 7 reg) 3)) offset))
-    (emit-named-dispatch c slot transfer)
+    (emit-named-dispatch c slot transfer frame)
     (emit-capture c)))
 
 (defun emit-saved-results (c)
@@ -253,7 +288,7 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
-(defun finish-object (c definition revision frame homes)
+(defun finish-object (c definition revision frame homes arity)
   ;; The fixed header has 15 words. Fixups and resumes each use three,
   ;; call sites one. Reserve the final object once and bulk-copy text.
   (let* ((fixups (length (body-code-fixups c)))
@@ -270,7 +305,7 @@
       (mapc #'word32
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
-                  definition revision frame homes (pc c)
+                  definition revision frame (logior homes (ash (max 0 (- arity 6)) 16)) (pc c)
                   fixups calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
@@ -287,8 +322,8 @@
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
-  (assert (<= 0 arity 6))
-  (assert (<= arity homes 64))
+  (assert (<= 0 arity +stack-argument-limit+))
+  (assert (<= arity homes +home-limit+))
   (let ((c (make-body-code))
         (frame (* +alignment+ (ceiling (* homes +word+) +alignment+)))
         (bad-arity (gensym)) (transfer (gensym))
@@ -346,11 +381,12 @@
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
       (little c frame 4)
-      (emit #x48 #x83 #xf9 arity)
+      (emit-arity-check c arity)
       (branch #x85 bad-arity)
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+)))
-        (dotimes (i arity) (store-home i (aref args i)))
+        (dotimes (i (min 6 arity)) (store-home i (aref args i)))
+        (emit-incoming c arity #'store-home)
         ;; Every home is a valid tagged root even before its first assignment.
         (when (< arity homes)
           (emit #x31 #xc0)
@@ -583,11 +619,11 @@
                  (assert (null dst))
                  (prepare 0))
                (check-type slot (unsigned-byte 32))
-               (assert (<= (length inputs) 6))
+               (emit-overflow c inputs #'load-home)
                (loop for src in inputs for reg across args do (load-home reg src))
                (emit #xb9)
                (little c (length inputs) 4)
-               (emit-named-dispatch c slot transfer)
+               (emit-named-dispatch c slot transfer (and (> (length inputs) 6) frame))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  (:save-call (capture) (resume id 1))
@@ -638,7 +674,7 @@
                (branch nil transfer)))
             (:combine-values
              (destructuring-bind (groups slot) operands
-               (emit-combine-values c groups slot transfer)
+               (emit-combine-values c groups slot transfer frame)
                (when slot (resume id 1))))
             (:nth-value
              (destructuring-bind (dst index) operands
@@ -687,4 +723,4 @@
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))
       (epilogue #xf9)
-      (finish-object c definition revision frame homes))))
+      (finish-object c definition revision frame homes arity))))

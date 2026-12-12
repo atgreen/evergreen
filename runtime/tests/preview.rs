@@ -65,6 +65,10 @@ fn tiers_and_recovery() {
 #[test]
 fn native_control_and_values() {
     run(
+        &["--entry", "catch-wide", "--script", CONTROL],
+        Ok("9\n7\n1\n:RAN\n"),
+    );
+    run(
         &["--script", CONTROL, "4"],
         Ok(":DONE\n(6 4 2 0)\n4\nT\n(4 . 7)\n"),
     );
@@ -817,4 +821,31 @@ fn spread_apply_arguments() {
         ],
         Ok("2\n3\n"),
     );
+}
+
+#[test]
+fn stack_arguments() {
+    const FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/stack-arguments.lisp"
+    );
+    for tier in ["T1", "ssa", "T2"] {
+        for (name, args, expected) in [
+            (
+                "seven",
+                &["1", "2", "3", "4", "5", "6", "7"][..],
+                Ok("7\n1\n2\n3\n4\n5\n6\n"),
+            ),
+            ("forward", &["9"][..], Ok("7\n9\n2\n3\n4\n5\n6\n")),
+            ("scalar", &["9"][..], Ok("18\n")),
+            ("spread", &["9"][..], Ok("9\n1\n2\n3\n4\n5\n6\n")),
+            ("collect-eight", &["8"][..], Ok("8\n7\n6\n5\n4\n3\n2\n1\n")),
+            ("short", &[][..], Err("wrong argument count")),
+            ("excess", &[][..], Err("wrong argument count")),
+        ] {
+            let mut cmd = vec!["--tier", tier, "--entry", name, "--script", FILE];
+            cmd.extend_from_slice(args);
+            run(&cmd, expected);
+        }
+    }
 }
