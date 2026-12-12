@@ -9,6 +9,8 @@ import subprocess as sp
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+POLICIES = {k: ("SPEC", "SBCL", "SPEED", "TYPED", "SPECIALIZED") for k in ("NAMED", "ARITHMETIC")}
+POLICIES["NAMED"] += ("INLINE",)
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
            "allocated", "text", "metadata", "install_ns", "first_ns", "compile_ns", *EVENTS]
@@ -16,8 +18,8 @@ COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns"
 
 def measure(directory, kernel, tier, counters):
     compile_ns = None
-    if tier == "SBCL":
-        cmd = ["sbcl", "--script", "bench/sbcl-pair.lisp", kernel]
+    if tier in POLICIES[kernel] and tier != "SPEC":
+        cmd = ["sbcl", "--script", "bench/sbcl-pair.lisp", kernel, tier]
     else:
         out = sp.check_output(["sbcl", "--script", "../bench/driver.lisp",
                                directory / "abi.lisp", str(directory) + "/", kernel, tier],
@@ -43,7 +45,7 @@ def measure(directory, kernel, tier, counters):
                         raise RuntimeError("perf control failed")
                 print("", file=p.stdin, flush=True)
 
-            if tier == "SBCL":
+            if tier in POLICIES[kernel] and tier != "SPEC":
                 label, compile_ns = p.stdout.readline().split()
                 assert label == "COMPILE"
             assert p.stdout.readline().strip() == "READY"
@@ -84,6 +86,8 @@ def run(args):
             orders = [(k, t) for k in ("NAMED", "ARITHMETIC")
                       for t in ("BASE", "SSA", "SPEC", "SBCL")]
             orders.append(("NAMED","REG"))
+            if args.policies:
+                orders = [(k,t) for k, tiers in POLICIES.items() for t in tiers]
             rng.shuffle(orders)
             for order, (kernel, tier) in enumerate(orders):
                 row = measure(directory, kernel, tier, not args.no_perf)
@@ -103,4 +107,5 @@ if __name__ == "__main__":
     parser.add_argument("--cpu", type=int, default=0)
     parser.add_argument("--blocks", type=int, default=21)
     parser.add_argument("--no-perf", action="store_true")
+    parser.add_argument("--policies", action="store_true")
     run(parser.parse_args())

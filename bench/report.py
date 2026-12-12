@@ -18,14 +18,14 @@ def checksum():
     return total * (BATCH // 8192)
 
 
-def read(path):
+def read(path, tiers=TIERS):
     expected = checksum()
     samples = {}
     positions = set()
     with path.open() as f:
         for row in csv.DictReader(f):
             kernel, tier = row.pop("kernel"), row.pop("tier")
-            if kernel not in TIERS or tier not in TIERS[kernel]:
+            if kernel not in tiers or tier not in tiers[kernel]:
                 raise ValueError("Unexpected cohort")
             r = {k: int(v) if v != "NA" else None for k, v in row.items()}
             key = kernel, tier, r["block"]
@@ -45,9 +45,10 @@ def read(path):
             samples[key] = r
             positions.add(position)
     blocks = len({i for i, _ in positions})
-    if blocks < 21 or positions != {(i, j) for i in range(blocks) for j in range(9)}:
+    width = sum(map(len, tiers.values()))
+    if blocks < 21 or positions != {(i, j) for i in range(blocks) for j in range(width)}:
         raise ValueError("Need at least 21 complete blocks")
-    return {k: {t: [samples[k, t, i] for i in range(blocks)] for t in TIERS[k]} for k in TIERS}
+    return {k: {t: [samples[k, t, i] for i in range(blocks)] for t in tiers[k]} for k in tiers}
 
 
 def confidence(values):
@@ -83,6 +84,18 @@ def summarize(data):
     return passed
 
 
+def policies(data):
+    for kernel, groups in data.items():
+        print(kernel)
+        for name, rows in groups.items():
+            elapsed = median(r["wall"] for r in rows)
+            ratio, lo, hi = confidence([s["wall"]/r["wall"] for s,r in zip(groups["SPEC"], rows)])
+            print(f"{name:11} {elapsed:.4f} ns/op  SPEC/{name} {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
+
+
 if __name__ == "__main__":
-    if not summarize(read(Path(sys.argv[1]))):
+    if sys.argv[1] == "--policies":
+        from pairs import POLICIES
+        policies(read(Path(sys.argv[2]), POLICIES))
+    elif not summarize(read(Path(sys.argv[1]))):
         sys.exit("The early performance gate did not pass")
