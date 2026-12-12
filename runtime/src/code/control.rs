@@ -1,16 +1,20 @@
 //! Cold-path dispatch for cooperative transfers. A landing is local to
 //! the owning frame. No instruction address or Rust stack is unwound here.
-use super::{Execution, Packets};
+use super::{
+    Execution, Packets,
+    specials::{Table, Undo},
+};
 use crate::{abi::*, data::rational_parts};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CONTROL_ERROR: usize = 5;
 const DELIVER: usize = 6;
-const GO_BASE: usize = 7;
+const UNBOUND_VARIABLE: usize = 7;
+const GO_BASE: usize = 1 << 31;
 
 // Opaque even immediates fit a tagged home. Never recycle a token, even
 // across independent executions that reuse the same native frame address.
 fn next_token() -> Option<usize> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(2);
     NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(2))
         .ok()
@@ -18,6 +22,7 @@ fn next_token() -> Option<usize> {
 
 enum Kind {
     Catch(usize),
+    Binding(Undo),
     Lexical { token: usize, tags: usize },
     Protect,
     Running { token: usize, target: usize },
@@ -31,23 +36,35 @@ struct Record {
 }
 
 #[derive(Default)]
-pub(super) struct Chain {
+pub(super) struct Chain<'a> {
+    bindings: Table,
+    globals: &'a mut [AtomicUsize],
     records: Vec<Record>,
     target: usize,
 }
 
-impl Chain {
+impl<'a> Chain<'a> {
+    pub fn new(globals: &'a mut [AtomicUsize]) -> Self {
+        Self {
+            globals,
+            ..Self::default()
+        }
+    }
+
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
         self.records
             .iter_mut()
             .filter_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => Some(tag),
+                Kind::Binding(undo) => undo.previous.as_mut(),
                 _ => None,
             })
+            .chain(self.bindings.roots())
+            .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
     }
 
     pub fn empty(&self) -> bool {
-        self.records.is_empty()
+        self.records.is_empty() && self.bindings.empty()
     }
 
     fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
@@ -55,6 +72,7 @@ impl Chain {
             let mut r = self.records.pop().unwrap();
             packets.unwind_to(r.depth, *pending == DELIVER);
             match r.kind {
+                Kind::Binding(undo) => self.bindings.restore(undo),
                 Kind::Lexical { tags, .. }
                     if *pending >= GO_BASE && self.target == self.records.len() =>
                 {
@@ -114,6 +132,53 @@ pub(super) unsafe extern "C" fn control(
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     match op {
+        CTRL_BIND | CTRL_WRITE | CTRL_READ => {
+            // LANDING carries the session's stable symbol index here.
+            let Some(global) = chain.globals.get(landing) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let index = landing as u32;
+            if op == CTRL_BIND {
+                let Ok(undo) = chain
+                    .records
+                    .try_reserve(1)
+                    .and_then(|_| chain.bindings.bind(index, key))
+                else {
+                    exec.pending = exec.storage_error;
+                    return 0;
+                };
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing: 0,
+                    kind: Kind::Binding(undo),
+                });
+            } else if op == CTRL_WRITE {
+                match chain.bindings.lookup(index) {
+                    Some(cell) => *cell = key,
+                    None => global.store(key, Ordering::Release),
+                }
+            } else {
+                let value = chain
+                    .bindings
+                    .lookup(index)
+                    .copied()
+                    .unwrap_or_else(|| global.load(Ordering::Acquire));
+                if value == MARKER_TAG as usize {
+                    exec.pending = UNBOUND_VARIABLE;
+                }
+                return value;
+            }
+        }
+        CTRL_UNBIND => {
+            let r = chain.records.pop().unwrap();
+            assert_eq!(r.owner, owner);
+            let Kind::Binding(undo) = r.kind else {
+                unreachable!()
+            };
+            chain.bindings.restore(undo);
+        }
         CTRL_CATCH | CTRL_PROTECT => {
             if chain.records.try_reserve(1).is_err() {
                 exec.pending = exec.storage_error;
