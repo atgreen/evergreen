@@ -42,6 +42,8 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 #[test]
 fn native_pipeline() {
     let files = fixtures();
+    check_moving_gc(&files);
+    check_allocation_poll(&files["STACK-ONLY"]);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
     check_single(&files["F32-TEMPLATE"], &files["F32-SSA"]);
@@ -258,4 +260,79 @@ fn check_single(baseline: &[u8], optimized: &[u8]) {
             Err(4)
         );
     }
+}
+
+fn check_moving_gc(files: &HashMap<String, Vec<u8>>) {
+    for name in ["POLL-BASE", "POLL-SSA"] {
+        let bytes = &files[name];
+        let mut w = Window::reserve(1).unwrap();
+        let inner = w.install(verify(bytes).unwrap()).unwrap();
+        assert_eq!(w.metadata(inner).unwrap().polls.len(), 1);
+        w.bind(0, inner).unwrap();
+        let outer = w.install(verify(&files["POLL-OUTER"]).unwrap()).unwrap();
+        let pair = w.conses.cons(42, 84).unwrap();
+        let hash = w.conses.identity_hash(pair);
+        let mut external = [pair];
+        // The inner function polls with both frames fully mapped. The only
+        // live host alias is in external. Re-read it after every call.
+        unsafe {
+            for (offset, expected) in [(16, 84), (0, 42)] {
+                let before = external[0];
+                let [count, inside, outside, allocated] = w
+                    .invoke_with_gc(outer, &[before, offset], Some(&mut external))
+                    .unwrap();
+                assert_ne!(external[0], before);
+                assert_eq!((count, inside, outside), (3, expected, expected));
+                assert_eq!(w.conses.fields(allocated), Some((expected, external[0])));
+                assert_eq!(w.conses.identity_hash(external[0]), hash);
+            }
+            let old = external[0];
+            assert_eq!(
+                w.invoke_with_gc(outer, &[old, 32], Some(&mut external)),
+                Err(2)
+            );
+            assert_eq!(old, external[0]);
+        }
+    }
+}
+
+fn check_allocation_poll(bytes: &[u8]) {
+    let mut w = Window::reserve(1).unwrap();
+    w.conses = egcl_runtime::heap::ConsSpace::new(2);
+    let id = w.install(verify(bytes).unwrap()).unwrap();
+    let old = w.conses.cons(2, 4).unwrap();
+    let hash = w.conses.identity_hash(old);
+    w.conses.cons(6, 8).unwrap(); // unreachable
+    // Only one live argument, exclusively in the mapped native frame.
+    // No external root can keep it alive or supply a corrected address.
+    let [n, pair, moved, _] = unsafe { w.invoke_with_gc(id, &[old], Some(&mut [])) }.unwrap();
+    assert_eq!(n, 2);
+    assert_ne!(moved, old);
+    assert_eq!(w.conses.fields(old), None);
+    assert_eq!(w.conses.fields(moved), Some((2, 4)));
+    assert_eq!(w.conses.fields(pair), Some((moved, 32)));
+    assert_eq!(w.conses.identity_hash(moved), hash);
+
+    for old_capacity in [0, 1] {
+        w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(1, old_capacity);
+        let mut root = [w.conses.cons(2, 4).unwrap()];
+        let old = root[0];
+        // The entire nursery survives. Promotion can fail only after the
+        // first copy has updated the roots, even on the transfer path.
+        let result = unsafe { w.invoke_with_gc(id, &[old], Some(&mut root)) };
+        assert_ne!(root[0], old);
+        assert_eq!(w.conses.fields(root[0]), Some((2, 4)));
+        if old_capacity == 0 {
+            assert_eq!(result, Err(3));
+        } else {
+            assert_eq!(result.unwrap()[2], root[0]);
+        }
+    }
+
+    // The high bit in the sole map PC distinguishes the active poll from a
+    // suspended named call. Corrupt it without changing any instruction.
+    let mut corrupt = bytes.to_vec();
+    let count = u32::from_le_bytes(bytes[48..52].try_into().unwrap()) as usize;
+    corrupt[60 + count * 12 + 3] ^= 0x80;
+    assert!(verify(&corrupt).is_err());
 }
