@@ -1,6 +1,6 @@
 use egcl_runtime::{
     code::{FormatOp, Window},
-    data::rational_parts,
+    data::{character_text, rational_parts},
     object::{LoadError, verify},
 };
 use std::{
@@ -100,6 +100,9 @@ fn number(w: &mut Window, s: &str) -> Result<usize, String> {
 fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<String, String> {
     if depth > 128 {
         return Err("result nesting exceeds preview printer limit".into());
+    }
+    if let Some(ch) = character_text(v, true) {
+        return Ok(ch);
     }
     if v == w.conses.nil() {
         return Ok("NIL".into());

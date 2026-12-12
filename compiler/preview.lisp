@@ -87,7 +87,7 @@
     (unless (and (member (second op)
                          '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :format
                             :poll :add :sub :logand :aref :cons-ref :call :return
-                            :symbol :string :cons :car :cdr))
+                            :symbol :string :character :char :char-code :cons :car :cdr))
                  (or (equal tier "ssa")
                      (and (not (member (second op) '(:cons :car :cdr)))
                           (or (not (eq (second op) :return)) (= (length op) 3)))))

@@ -116,6 +116,8 @@ pub(super) unsafe extern "C" fn render(
             let escape = matches!(op, FormatOp::Readable);
             if value == exec.nil {
                 out.push_str("NIL");
+            } else if let Some(ch) = crate::data::character_text(value, escape) {
+                out.push_str(&ch);
             } else if let Some(name) = state.symbols.get(&value) {
                 out.push_str(if escape {
                     name

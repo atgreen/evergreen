@@ -6,6 +6,9 @@
 (let ((w (make-world)) (other (make-world)))
   (flet ((parse (s &optional (world w))
            (with-input-from-string (in s) (read-target world in))))
+    (assert (equal (parse "(#\\a #\\A #\\é #\\😀 #\\sPaCe #\\; #\\))")
+                   '(#\a #\A #\é #\😀 #\Space #\; #\))))
+    (assert (equal (parse "(#+missing #\\Unknown #\\Tab)") '(#\Tab)))
     (assert (eq (parse "CL:TYPEP") (parse "typep")))
     (assert (eq (parse "common-lisp:quote") 'quote))
     (assert (not (eq (parse "typep") 'typep)))
@@ -19,7 +22,7 @@
       (assert (eq x (aref x 3))))
     (let ((x (parse "#1=(foo . #1#)")))
       (assert (eq x (cdr x))))
-    (dolist (s '("cl:sxhash" "sb-ext:exit" "(a . b c)" "#.1" "#1=#1#" "#2#"
+    (dolist (s '("#\\Unknown" "cl:sxhash" "sb-ext:exit" "(a . b c)" "#.1" "#1=#1#" "#2#"
                  "cl::host-only" ",a" "`,@x" "`(a . ,@b)" "(a" "a:b:c"))
       (assert (handler-case (progn (parse s) nil) (error () t)) () "Accepted ~A" s))
     (let ((form (parse "`(1 ,(+ 1 1) ,@'(3 4) . 5)")))
