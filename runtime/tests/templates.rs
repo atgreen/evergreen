@@ -397,6 +397,27 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.invoke(named, &[2, 0]), Err(2));
             let empty = SimpleVector::new(0);
             assert_eq!(w.invoke(named, &[2, empty.tagged()]), Err(2));
+            // A speculative length check may fail even for a legal access.
+            // Resume at entry, before any effect, including on a zero-trip loop.
+            let mut tiny = SimpleVector::new(1);
+            tiny.set(0, 12);
+            assert_eq!(w.invoke(named, &[2, tiny.tagged()]).unwrap()[1], 12);
+            if matches!(tier, "SPEC" | "SPLIT") {
+                assert_eq!(w.last_deopts, 1);
+            }
+            assert_eq!(w.invoke(named, &[0, 0]).unwrap()[1], 0);
+            assert_eq!(w.invoke(named, &[4, tiny.tagged()]), Err(2));
+            let half = w.numbers.rational(1, 2).unwrap();
+            let result = w.invoke(arith, &[4, v.tagged(), half]).unwrap()[1];
+            assert_eq!(rational_parts(result), Some((3, 2)));
+            // The counter increment is proven safe. The running sum is not.
+            assert_eq!(
+                w.invoke(arith, &[4, v.tagged(), isize::MAX as usize - 1]),
+                Err(4)
+            );
+            if tier == "SPEC" {
+                assert_eq!(w.last_deopts, 1);
+            }
             v.set(777, w.numbers.rational(3, 2).unwrap());
             for id in [named, arith] {
                 let args = [16384, v.tagged(), 0];

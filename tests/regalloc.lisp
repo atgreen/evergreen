@@ -67,3 +67,41 @@
   (verify-register-plan g plan)
   (pop (placement-moves (first (register-plan-placements plan))))
   (assert (handler-case (progn (verify-register-plan g plan) nil) (error () t))))
+
+;; A mask bounds the result even when the counter grows on every backedge.
+;; A copied argument remains speculative. Reassigning that home on a path
+;; reaching the join invalidates the vector proof.
+(let* ((core (test-core 2 6
+               '((1 :constant 2 0)
+                 (2 :label top)
+                 (3 :exit-ge 2 0 stop)
+                 (4 :constant 3 7)
+                 (5 :logand 4 2 3)
+                 (6 :aref 5 1 4)
+                 (7 :constant 3 1)
+                 (8 :add 2 2 3)
+                 (9 :jump top)
+                 (10 :label stop)
+                 (11 :return 2))))
+       (g (build-ssa core 102 1))
+       (guards (entry-guards g))
+       (facts (flow-facts g guards nil)))
+  (assert (equal (aref guards 1) '(:vector . 8)))
+  (assert (equal (aref (aref facts 5) 4) '(0 . 7)))
+  (assert (equal (aref (aref facts 7) 2) (cons 0 (1- +fix-high+))))
+  (assert (equal (aref (aref facts 2) 2) (cons 0 +fix-high+)))
+  (setf (core-function-operations core)
+        (append (subseq (core-function-operations core) 0 8)
+                '((12 :copy 1 5))
+                (nthcdr 8 (core-function-operations core))))
+  (let ((changed (build-ssa core 102 2)))
+    (assert (null (aref (aref (flow-facts changed guards nil) 5) 1)))))
+
+(dolist (case '((:add 4611686018427387903 1 nil)
+                (:sub -4611686018427387904 1 nil)
+                (:sub 4611686018427387903 -1 nil)
+                (:add -4611686018427387904 -1 nil)
+                (:add 4611686018427387902 1 t)
+                (:sub -4611686018427387903 1 t)))
+  (destructuring-bind (op a b safe) case
+    (assert (eq safe (nth-value 1 (numeric-range op (cons a a) (cons b b)))))))

@@ -163,7 +163,13 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                      inputs (mapcar (lambda (h) (aref places h)) sources)
                      output (list :slot dst))))
             (t
-             (setf inputs (mapcar #'pin sources))
+             (setf inputs
+                   (loop for h in sources for k from 0 for loc = (aref places h)
+                         collect (if (and (eq target :x64) (= k 1)
+                                          (member op '(:add :sub :logand))
+                                          (eq (car loc) :imm)
+                                          (typep (second loc) '(signed-byte 31)))
+                                     loc (pin h))))
              (when dst
                ;; Results commit from scratch after the final guard. A dying
                ;; input can share its register with the new definition.
@@ -171,7 +177,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                      (cond ((eq op :constant) (list :imm (ssa-node-immediate n)))
                            ((eq (car (aref places dst)) :reg) (aref places dst))
                            ((loop for h in sources for loc in inputs
-                                  unless (logbitp h next-mask) return loc))
+                                  when (and (eq (car loc) :reg) (not (logbitp h next-mask))) return loc))
                            (t
                             ;; All inputs may need to survive a two-register
                             ;; instruction. Keep their register copies until
