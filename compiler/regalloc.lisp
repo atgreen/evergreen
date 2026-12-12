@@ -58,7 +58,9 @@
   ;; Only select incoming registers available to this allocation.
   (let ((locations (tagged-slots (core-function-homes core) mask)))
     (when *register-arguments*
-      (loop for r in (argument-registers target) for h below (core-function-arity core)
+      ;; Omitted optionals and the hidden count exist only in homes.
+      (loop for r in (argument-registers target)
+            for h below (or (core-function-minimum core) (core-function-arity core))
             when (and (aref locations h) (member r bank))
               do (setf (aref locations h) (list :reg r))))
     locations))

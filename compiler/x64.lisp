@@ -83,7 +83,8 @@ at the bottom. The existing backedge and exit shuffles still apply."
          (core (graph-core g))
          (arity (core-function-arity core))
          (homes (core-function-homes core))
-         (frame (* 16 (ceiling homes 2)))
+         (minimum (core-function-minimum core))
+         (frame (egcl.abi::entry-frame-size homes minimum))
          (argument-registers (argument-registers :x64))
          (arity-error (gensym)) (transfer (gensym))
          (entry-miss (gensym))
@@ -229,17 +230,22 @@ at the bottom. The existing backedge and exit shuffles still apply."
                  (dst (move-one dst '(:reg 0)) (resume id 1))
                  (t (leave-body #xf8)))))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word32 frame)
-      (egcl.abi::emit-arity-check c arity) (branch #x85 arity-error)
-      (emit #x31 #xc0)
-      (dotimes (i (min 6 arity)) (memory #x89 (nth i argument-registers) i))
-      (egcl.abi::emit-incoming c arity (lambda (h r) (memory #x89 r h)))
-      (when (> arity 6) (emit #x31 #xc0))
-      (loop for i from arity below homes do (memory #x89 0 i))
+      (if minimum
+          (egcl.abi::emit-ranged-entry c minimum (1- arity) homes argument-registers
+                                       (lambda (h r) (memory #x89 r h)) arity-error)
+          (progn
+            (egcl.abi::emit-arity-check c arity) (branch #x85 arity-error)
+            (emit #x31 #xc0)
+            (dotimes (i (min 6 arity)) (memory #x89 (nth i argument-registers) i))
+            (egcl.abi::emit-incoming c arity (lambda (h r) (memory #x89 r h)))
+            (when (> arity 6) (emit #x31 #xc0))
+            (loop for i from arity below homes do (memory #x89 0 i))))
       ;; Entry misses precede any user effects. All canonical homes
       ;; already contain the values expected by the first baseline PC.
       (loop for guard across guards for i from 0
-            for r = (if (< i 6) (nth i argument-registers) 11)
-            do (when (and guard (>= i 6)) (memory #x8b r i))
+            for register-p = (< i (min 6 (or minimum arity)))
+            for r = (if register-p (nth i argument-registers) 11)
+            do (when (and guard (not register-p)) (memory #x8b r i))
                (cond ((integer-fact-p guard)
                       (test-tag r entry-miss)
                       (unless (= (car guard) +fix-low+)
@@ -437,7 +443,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
         (loop for loc across (placement-before p) for i from 0
               when loc do (move-one (list :slot i) loc))
         (deopt (ssa-node-id (placement-node p))))
-      (egcl.abi::finish-object c (graph-definition g) (graph-revision g) frame homes arity))))
+      (egcl.abi::finish-object c (graph-definition g) (graph-revision g) frame homes arity minimum))))
 
 (defun select-inline-sites (g observations)
   "Only admit a complete two-argument, single-operation callee with no effects
@@ -451,7 +457,7 @@ other than the checked numeric operation. Observations carry slot, ID and core."
                    (declare (ignore slot))
                    (let* ((ops (core-function-operations callee))
                           (arith (first ops)) (ret (second ops)))
-                     (when (and (= 2 (core-function-arity callee)) (= 2 (length ops))
+                     (when (and (null (core-function-minimum callee)) (= 2 (core-function-arity callee)) (= 2 (length ops))
                                 (member (second arith) '(:add :sub))
                                 (equal (cdddr arith) '(0 1))
                                 (equal (cdr ret) (list :return (third arith))))

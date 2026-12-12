@@ -103,12 +103,15 @@ still requires Lisp numeric dispatch.
 
 The internal EGC1 envelope contains little-endian u32 magic, target,
 ABI/tag/call/map/primitive versions, definition, revision, frame bytes,
-home layout, text bytes and three directory counts. Call version 3 packs
-the home count into the low 16 bits of the layout and the number of
-incoming stack words, excluding padding, into the high 16 bits. The
-loader checks that width against the full count comparison in the
-prologue and requires both width and exact arity to match on tier
-transitions. Seven and 257 arguments both occupy one overflow word.
+home layout, text bytes and three directory counts. Call version 4 stores
+the home count in bits 0–15. For fixed entries bits 16–30 hold the
+incoming stack width excluding padding. Bit 31 marks ranged entries,
+which leave bits 16–30 zero. The loader checks the prologue and
+requires matching argument bounds on tier transitions. Seven and 257
+arguments both occupy one overflow word, so width alone is insufficient.
+For ranged entries the last input home holds the tagged argument count.
+The compiler treats omitted inputs as tagged zero until their defaults
+run and binds each supplied-p flag before compiling the next initializer.
 Fixup triples identify
 a disp32 field, kind (0 local, 1 linkage, 2 symbol, 3 poll continuation)
 and target offset or slot ID. The high bit of a map PC selects a poll.

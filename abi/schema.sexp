@@ -1,5 +1,5 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
-((object-magic #x31434745) (abi-version 1) (tag-version 1) (call-version 3) (map-version 1)
+((object-magic #x31434745) (abi-version 1) (tag-version 1) (call-version 4) (map-version 1)
  (primitive-version 6) (primitive-invalid 0)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)

@@ -182,16 +182,22 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     let mut allocation = 0;
     for slot in 0..count {
         let name = input.name()?;
-        let arity = input.word()?;
-        if slot == entry && arity != args.len() {
+        allocation |= input.word()?;
+        let body = verify(input.blob()?).map_err(load_error)?;
+        let counts = body.argument_counts();
+        if slot == entry && !counts.contains(&(args.len() as u32)) {
+            let expected = if counts.start() == counts.end() {
+                counts.start().to_string()
+            } else {
+                format!("{} to {}", counts.start(), counts.end())
+            };
             return Err(format!(
-                "{name} expects {arity} arguments, got {}",
+                "{name} expects {expected} arguments, got {}",
                 args.len()
             ));
         }
         names.push(name);
-        allocation |= input.word()?;
-        baseline.push(verify(input.blob()?).map_err(load_error)?);
+        baseline.push(body);
         if tier != "T1" {
             variants.push(verify(input.blob()?).map_err(load_error)?);
         }
