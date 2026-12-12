@@ -70,6 +70,16 @@ impl Reader<'_> {
     }
 }
 
+impl Verified<'_> {
+    /// Definitions whose installed callable identities guard inlined sites.
+    pub fn guard_definitions(&self) -> impl Iterator<Item = u32> + '_ {
+        self.patches.iter().filter_map(|(_, dest)| match dest {
+            Destination::Expected(id) => Some(*id),
+            _ => None,
+        })
+    }
+}
+
 /// Only accepts the fixed-home x86-64 template subset. Treat all homes as
 /// tagged at every call. Instruction selection itself is trusted.
 pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {

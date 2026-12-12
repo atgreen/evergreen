@@ -315,7 +315,7 @@ impl Window {
     }
 
     pub fn install(&mut self, obj: Verified<'_>) -> Result<usize, LoadError> {
-        self.install_body(obj, None, &[])
+        self.install_body(obj, None, &[], false)
     }
 
     pub fn install_specialized(
@@ -335,7 +335,25 @@ impl Window {
         {
             return Err(LoadError::Resume);
         }
-        self.install_body(obj, Some(baseline), observed)
+        self.install_body(obj, Some(baseline), observed, false)
+    }
+
+    /// Link a whole compilation unit in a private window. Every slot has
+    /// exactly one definition, so forward and recursive references are safe
+    /// to relocate. A failed installation drops the entire unpublished unit.
+    pub fn link_unit(objects: Vec<Verified<'_>>, symbols: usize) -> Result<Self, LoadError> {
+        if objects.is_empty() {
+            return Err(LoadError::Format);
+        }
+        let mut w = Self::with_symbols(objects.len(), symbols)?;
+        for (slot, obj) in objects.into_iter().enumerate() {
+            if obj.metadata.definition as usize != slot + 1 {
+                return Err(LoadError::Format);
+            }
+            let id = w.install_body(obj, None, &[], true)?;
+            w.bind(slot as u32, id)?;
+        }
+        Ok(w)
     }
 
     fn install_body(
@@ -343,6 +361,7 @@ impl Window {
         obj: Verified<'_>,
         baseline: Option<usize>,
         observed: &[usize],
+        linking: bool,
     ) -> Result<usize, LoadError> {
         let start = self.next;
         let n = obj.text.len().next_multiple_of(PAGE);
@@ -387,7 +406,8 @@ impl Window {
                     (self.slots + i as usize) * size_of::<usize>()
                 }
                 Destination::Slot(i) => {
-                    if self.slot(i)?.load(Ordering::Acquire) == 0 {
+                    let slot = self.slot(i)?;
+                    if !linking && slot.load(Ordering::Acquire) == 0 {
                         return Err(LoadError::Undefined(i));
                     }
                     i as usize * size_of::<AtomicUsize>()
