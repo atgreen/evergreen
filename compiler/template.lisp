@@ -3,14 +3,17 @@
 
 (defstruct body-code
   (bytes (make-array 128 :element-type '(unsigned-byte 8)
-                         :adjustable t :fill-pointer 0))
+                         :adjustable t :fill-pointer 0)
+         :type (vector (unsigned-byte 8)))
   labels fixups calls resumes)
 
 (defun pc (code) (length (body-code-bytes code)))
 (defun octets (code &rest bytes)
+  (declare (dynamic-extent bytes))
   (dolist (b bytes) (vector-push-extend b (body-code-bytes code))))
 (defun little (code value width)
-  (dotimes (i width) (octets code (ldb (byte 8 (* 8 i)) value))))
+  (let ((bytes (body-code-bytes code)))
+    (dotimes (i width) (vector-push-extend (ldb (byte 8 (* 8 i)) value) bytes))))
 (defun mark-label (code label)
   (assert (not (assoc label (body-code-labels code))))
   (push (cons label (pc code)) (body-code-labels code)))
@@ -19,14 +22,24 @@
   (little code 0 4))
 
 (defun finish-object (c definition revision frame homes)
-  (let ((obj (make-body-code)))
-    (flet ((word32 (x) (check-type x (unsigned-byte 32)) (little obj x 4)))
+  ;; The fixed header has 15 words. Fixups and resumes each use three,
+  ;; call sites one. Reserve the final object once and bulk-copy text.
+  (let* ((fixups (length (body-code-fixups c)))
+         (calls (length (body-code-calls c)))
+         (resumes (length (body-code-resumes c)))
+         (start (* 4 (+ 15 (* 3 fixups) calls (* 3 resumes))))
+         (obj (make-array (+ start (pc c)) :element-type '(unsigned-byte 8)))
+         (pos 0))
+    (flet ((word32 (x)
+             (check-type x (unsigned-byte 32))
+             (dotimes (i 4)
+               (setf (aref obj pos) (ldb (byte 8 (* 8 i)) x))
+               (incf pos))))
       (mapc #'word32
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
                   definition revision frame homes (pc c)
-                  (length (body-code-fixups c)) (length (body-code-calls c))
-                  (length (body-code-resumes c))))
+                  fixups calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
                (word32 (if (member kind '(0 3 7 8))
@@ -35,8 +48,8 @@
                            value)))
       (mapc #'word32 (reverse (body-code-calls c)))
       (dolist (row (reverse (body-code-resumes c))) (mapc #'word32 row))
-      (loop for b across (body-code-bytes c) do (octets obj b))
-      (body-code-bytes obj))))
+      (assert (= pos start))
+      (replace obj (body-code-bytes c) :start1 start))))
 
 (defun emit-baseline (definition revision arity homes operations)
   "Return an installable object. Each operation starts with its stable ID."
@@ -49,7 +62,9 @@
         (bad-arity (gensym)) (transfer (gensym))
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
         (landings nil) (seen (make-hash-table)))
-    (labels ((emit (&rest bytes) (apply #'octets c bytes))
+    (labels ((emit (&rest bytes)
+               (declare (dynamic-extent bytes))
+               (dolist (b bytes) (vector-push-extend b (body-code-bytes c))))
              (disp (home)
                (check-type home (integer 0 *))
                (assert (< home homes))
