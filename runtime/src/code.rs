@@ -266,7 +266,7 @@ impl Window {
             .ok_or(LoadError::Bounds)?;
         let strings = strings
             .iter()
-            .map(|s| PackedString::new(s).ok_or(LoadError::Bounds))
+            .map(|s| PackedString::literal(s).ok_or(LoadError::Bounds))
             .collect::<Result<Vec<_>, _>>()?;
         // No requested address or fixed mapping. The window owns this whole range.
         let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, PRIVATE_ANONYMOUS, -1, 0) };

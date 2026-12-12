@@ -32,12 +32,16 @@ These are executable instruction and size comparisons, not measured speedups. Fo
 Each non-cons heap object starts with a 64-bit header. Low 32 bits are the layout ID, high 32 the total logical word count including header, rounded up only when calculating the allocation stride. Reject arithmetic overflow before allocation. The immutable layout descriptor owns kind, representation flags, fixed tagged fields, tail scanning rules, class identity and version. Object-specific mutable flags belong to explicit payload fields or side metadata. Callables retain their entry at byte 8. Keep logical byte lengths for packed tails in the payload.
 
 The Linux x86-64 preview pins literal strings in the code window's
-literal pool. Layout 5 has a tagged character count after the header
-and a packed tail of 32-bit Unicode scalar values, two per logical
-word. Empty strings occupy two words. There are no managed pointers in
-the tail. Internal EGC1 relocation 9 loads the corresponding root from
-the RW table after the symbol roots. The literal pool lives as long as
-the code window. Generated strings use the same layout in the moving
+literal pool. The header is followed by a tagged character count, then
+a pointer-free payload. The loader selects the narrowest fixed width
+that covers every Unicode scalar in a literal. Layout 6 stores Latin-1
+bytes, layout 7 stores 16-bit BMP scalars and layout 5 stores 32-bit
+scalars. No layout uses surrogate pairs. The first character occupies
+the least significant bits of the first payload word. Round the logical
+size up to words and the allocation stride up to 16 bytes. Empty strings
+occupy two words. Internal EGC1 relocation 9 loads the corresponding root
+from the RW table after the symbol roots. The literal pool lives as long
+as the code window. Generated strings retain layout 5 in the moving
 heap. See [measured sizes](../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.
 

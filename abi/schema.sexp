@@ -20,6 +20,7 @@
  (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)
  (ctrl-bind 11) (ctrl-unbind 12) (ctrl-read 13) (ctrl-write 14)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
+ (latin1-string-layout 6) (bmp-string-layout 7)
  (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)
  (map-tagged 1) (map-scalar 2) (map-interior 3)
