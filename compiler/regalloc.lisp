@@ -74,7 +74,7 @@
       (setf changed nil)
       (loop for i downfrom (1- count) to 0 for n = (aref nodes i)
             for target = (branch-target n)
-            for next = (if (member (ssa-node-op n) '(:jump :return :numeric-failure))
+            for next = (if (member (ssa-node-op n) '(:jump :return :forward-call :numeric-failure))
                            0 (aref before (1+ i)))
             for out = (ssa-node-output n)
             for live = (logior (aref uses i)
@@ -109,7 +109,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
           for dst = (and out (ssa-value-home out))
           for sources = (mapcar #'ssa-value-home (ssa-node-inputs n))
           for inline = (and (eq op :call) (assoc (ssa-node-id n) inline-sites))
-          for call = (and (member op '(:call :format)) (null inline))
+          for call = (and (member op '(:call :format :forward-call)) (null inline))
           for in-mask = (aref live i)
           for next-mask = (aref live (1+ i))
           do
@@ -154,6 +154,10 @@ INLINE-SITES names validated call IDs that have no machine call on success."
           (dotimes (h count)
             (unless (logbitp h in-mask) (setf (aref places h) nil)))
           (cond
+            ((eq op :return)
+             ;; The result count can exceed the entire register bank.
+             ;; Consume the tail in place before shuffling the prefix.
+             (setf inputs (mapcar (lambda (h) (aref places h)) sources)))
             (call
              ;; Physical calls destroy every allocatable register. Capture
              ;; the caller's tagged roots and reload only on the next use.
@@ -161,7 +165,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                (record-moves (location-moves places spills))
                (setf places spills
                      inputs (mapcar (lambda (h) (aref places h)) sources)
-                     output (list :slot dst))))
+                     output (and dst (list :slot dst)))))
             (t
              (setf inputs
                    (loop for h in sources for k from 0 for loc = (aref places h)
@@ -193,7 +197,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                 (assert (not (logbitp old next-mask)))
                 (setf (aref places old) nil)))
             (setf (aref places dst) output))
-          (setf fallthrough (not (member op '(:jump :return :numeric-failure))))
+          (setf fallthrough (not (member op '(:jump :return :forward-call :numeric-failure))))
           (push (make-placement :node n :moves (nreverse moves) :before before
                                 :inputs inputs :result output :edge edge :inline inline
                                 :after (copy-seq places))
@@ -252,7 +256,7 @@ that a reload, move cycle or caller spill preserves the intended value."
             for op = (ssa-node-op n) for before = (placement-before p)
             for after = (placement-after p) for out = (ssa-node-output n)
             for dst = (and out (ssa-value-home out))
-            for call = (and (member op '(:call :format)) (not (placement-inline p)))
+            for call = (and (member op '(:call :format :forward-call)) (not (placement-inline p)))
             do
         (assert (eq n (aref nodes i)))
         (loop for loc across before for h from 0
@@ -277,7 +281,7 @@ that a reload, move cycle or caller spill preserves the intended value."
             (:constant (assert (equal (placement-result p) (list :imm (ssa-node-immediate n)))))
             (otherwise (assert (eq (first (placement-result p)) (if call :slot :reg))))))
         (initialize after)
-        (setf last (unless (member op '(:return :jump :numeric-failure))
+        (setf last (unless (member op '(:return :forward-call :jump :numeric-failure))
                      (loop for h below size
                            when (and (/= h (or dst -1)) (logbitp h (aref live (1+ i))))
                              do (assert (and (aref before h)

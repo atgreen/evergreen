@@ -517,6 +517,13 @@ fn check_values(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(w.conses.fields(result[1]), Some((4, nil)));
         assert_eq!(w.conses.fields(result[3]), Some((8, nil)));
         let pass = install(&mut w, "PASS");
+        let meta = w.metadata(pass).unwrap();
+        assert_eq!(meta.returns.len(), 1);
+        assert!(meta.resumes.iter().all(|s| s.phase != Phase::AfterCall));
+        let mut broken = files["PASS"].clone();
+        let start = broken.len() - w.text(pass).unwrap().len();
+        broken[start + meta.returns[0] as usize + 6] = 0xf9; // STC instead of CLC
+        assert!(matches!(verify(&broken), Err(LoadError::Resume)));
         assert_eq!(w.invoke_values(pass, &[nil], None).unwrap(), [14, 16]);
         let values = w.invoke_values(pass, &[0], None).unwrap();
         assert_eq!(values.len(), 5);
@@ -530,6 +537,12 @@ fn check_values(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(car, 4);
         assert_eq!(w.conses.fields(cdr), Some((18, nil)));
         // A redefinition may change the number of returned values.
+        let cleanup = install(&mut w, "GC-CLEANUP");
+        w.bind(0, cleanup).unwrap();
+        assert_eq!(
+            w.invoke_values(pass, &[0], Some(&mut [])).unwrap(),
+            [198; 6]
+        );
         w.bind(0, none).unwrap();
         assert!(w.invoke_values(pass, &[0], None).unwrap().is_empty());
         assert!(

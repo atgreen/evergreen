@@ -102,6 +102,24 @@
       (mark-label c tag)
       (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
+(defun emit-result-tail (c sources grow load-source)
+  ;; GROW may call out while all operands are still rooted. Once the
+  ;; first tail word is written there must be no poll before return.
+  (when sources
+    (let ((ready (gensym)) (tail (length sources)))
+      (assert (< (+ 3 tail) +count-limit+))
+      (octets c #x49 #x81 #x7f +exec-capacity+)
+      (little c tail 4)
+      (octets c #x0f #x83)
+      (reference c 0 ready)
+      (funcall grow tail)
+      (mark-label c ready)
+      (octets c #x4d #x8b #x1f)
+      (loop for src in sources for offset from 0 by +word+
+            do (funcall load-source 0 src)
+               (octets c #x49 #x89 #x83)
+               (little c offset 4)))))
+
 (defun emit-fixnum-test (c low high load-truth)
   ;; RAX carries the operand and result. R11 is reserved in both tiers.
   ;; After the tag check unsigned subtraction also rejects values below LOW.
@@ -469,7 +487,7 @@
              (destructuring-bind (dst plan &rest inputs) operands
                (emit-format c plan inputs homes transfer)
                (store-home dst 0)))
-            ((:call :save-call)
+            ((:call :save-call :forward-call)
              (destructuring-bind (dst slot &rest inputs) operands
                (when (eq op :save-call)
                  (assert (null dst))
@@ -484,10 +502,10 @@
                (emit #xff #x50 (- +entry-offset+ +callable-tag+))
                (push (pc c) (body-code-calls c))
                (branch #x82 transfer)
-               (if (eq op :save-call)
-                   (capture)
-                   (store-home dst +x64-results-0+))
-               (resume id 1)))
+               (ecase op
+                 (:forward-call (assert (null dst)) (epilogue #xf8))
+                 (:save-call (capture) (resume id 1))
+                 (:call (store-home dst +x64-results-0+) (resume id 1)))))
             ((:bind-special :write-special :read-special)
              (destructuring-bind (home index) operands
                (check-type index (unsigned-byte 32))
@@ -555,18 +573,7 @@
              (assert (< (length operands) +count-limit+))
              (when (eq op :save-values) (prepare 0))
              (unless operands (emit #x49 #x8b #x47 +exec-nil+))
-             (when (cdddr operands)
-               (let ((ready (gensym)) (tail (- (length operands) 3)))
-                 (emit #x49 #x81 #x7f +exec-capacity+)
-                 (little c tail 4)
-                 (branch #x83 ready)
-                 (prepare tail)
-                 (mark-label c ready)
-                 (emit #x4d #x8b #x1f) ; mov r11,[r15]
-                 (loop for src in (cdddr operands) for offset from 0 by +word+
-                       do (load-home 0 src)
-                          (emit #x49 #x89 #x83)
-                          (little c offset 4))))
+             (emit-result-tail c (cdddr operands) #'prepare #'load-home)
              (loop for src in operands
                    for reg in (list +x64-results-0+ +x64-results-1+ +x64-results-2+)
                    do (load-home reg src))
@@ -581,7 +588,7 @@
                    #x4c #x8b #x40 24   ; tertiary
                    #x48 #x8b #x40 8)   ; primary
              (epilogue #xf8)))))
-      (assert (member (second (car (last operations))) '(:return :return-saved :numeric-failure)))
+      (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)
