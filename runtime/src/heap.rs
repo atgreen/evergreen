@@ -72,6 +72,10 @@ impl ConsSpace {
         }
     }
 
+    pub fn nursery_bytes(&self) -> usize {
+        self.next * STRIDE
+    }
+
     pub fn nil(&self) -> usize {
         word(&self.nil)
     }
