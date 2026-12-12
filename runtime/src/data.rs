@@ -129,3 +129,21 @@ impl LiteralString {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_string_layout() {
+        for unit in ["a", "é", "λ", "😀"] {
+            for (n, bytes) in [(0, 16), (5, 48), (64, 272)] {
+                let text = unit.repeat(n);
+                let s = LiteralString::new(&text).unwrap();
+                assert_eq!(size_of_val(&*s.0), bytes);
+                assert_eq!(s.0[0].0[1], n << 1);
+                assert_eq!(s.text(), text);
+            }
+        }
+    }
+}
