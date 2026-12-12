@@ -67,7 +67,7 @@
                     "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*"
                     "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
                     "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
-                    "CATCH" "THROW" "UNWIND-PROTECT"
+                    "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"
                     "VALUES" "MULTIPLE-VALUE-PROG1" "DOTIMES" "AREF" "LOGAND" "RETURN"
                     "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "SYMBOL-PACKAGE"))
       (export (intern name cl) cl))

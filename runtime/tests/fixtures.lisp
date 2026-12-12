@@ -107,3 +107,20 @@
   (with-open-file (in "../tests/bootstrap/control.lisp")
     (loop for (name . bytes) in (compile-seed-file s in slots)
           do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes))))
+
+(in-package #:egcl.abi)
+;; Explicit hidden token arguments model a closed-over lexical target.
+(save-test "LEAVE-BLOCK" 220 1 1 2
+           '((1 :constant 1 7) (2 :save-values 1 1 1 1)
+             (3 :return-from 0) (4 :return 1)))
+(save-test "LEAVE-TAGS" 221 1 1 1 '((1 :go 0 1) (2 :return 0)))
+(save-test "REMOTE-BLOCK" 222 1 0 2
+           '((1 :push-block 0 done) (2 :save-call nil 4 0)
+             (3 :pop-target) (4 :label done) (5 :return-saved)))
+(save-test "REMOTE-GO" 223 1 0 2
+           '((1 :push-tags 0 first done) (2 :label first)
+             (3 :call 1 5 0) (4 :constant 1 -10) (5 :jump exit)
+             (6 :label done) (7 :constant 1 18) (8 :label exit)
+             (9 :pop-target) (10 :return 1)))
+(save-test "TOKEN" 224 1 0 1 '((1 :push-block 0 done) (2 :pop-target)
+                                (3 :label done) (4 :return 0)))

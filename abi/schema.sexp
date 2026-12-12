@@ -16,6 +16,7 @@
  (exec-control 160)
  (ctrl-catch 1) (ctrl-protect 2) (ctrl-throw 3) (ctrl-pop 4)
  (ctrl-begin 5) (ctrl-end 6) (ctrl-unwind 7)
+ (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)
  (simple-vector-layout 3) (ratio-layout 4)
  (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)
