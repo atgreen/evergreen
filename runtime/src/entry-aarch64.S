@@ -45,6 +45,12 @@ egcl_enter:
     mov x9,x3
     subs x10,x6,#6
     b.ls .Lregisters
+    cmp x6,#EGCL_STACK_ARGUMENT_LIMIT
+    b.ls .Lstack
+    ldr x11,[x9,#48]
+    str x11,[sp,#-16]!
+    b .Lregisters
+.Lstack:
     add x11,x10,#1
     bic x11,x11,#1
     sub sp,sp,x11,lsl #3

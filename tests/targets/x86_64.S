@@ -14,6 +14,18 @@ caller:
     sub $32,%rsp
     mov %rdx,%rbx
     mov %rbx,-8(%rbp)
+    cmp $257,%rcx
+    jne .Lsmall
+    mov EGCL_INCOMING(%rbp),%r11
+    mov (2016-EGCL_HEAP_TAG)(%r11),%rax
+    mov (%rbp),%rdx
+    sub %rbp,%rdx
+    mov $2,%ecx
+    clc
+    lea (%rbp),%rsp
+    pop %rbp
+    ret
+.Lsmall:
     cmp $7,%rcx
     jne .Lcall
     mov EGCL_INCOMING(%rbp),%r11
@@ -56,3 +68,13 @@ callable:
     .quad (4 << EGCL_SIZE_SHIFT) + 1
     .quad probe
     .quad 0,0
+
+.balign EGCL_ALIGNMENT
+packed_tail:
+    .quad (253 << EGCL_SIZE_SHIFT) + EGCL_SIMPLE_VECTOR_LAYOUT
+    .quad 502
+    .zero 2000
+    .quad 514
+.global packed_slot
+packed_slot:
+    .quad packed_tail+EGCL_HEAP_TAG

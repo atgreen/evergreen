@@ -75,10 +75,12 @@ struct Execution {
     combine: unsafe extern "C" fn(*mut Execution, usize, usize) -> *const usize,
     pop_value: unsafe extern "C" fn(*mut Execution) -> packets::Popped,
     extend_values: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    pack: unsafe extern "C" fn(*mut Execution, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, pack) == EXEC_PACK as usize);
     assert!(offset_of!(Execution, extend_values) == EXEC_EXTEND_VALUES as usize);
     assert!(offset_of!(Execution, pop_value) == EXEC_POP_VALUE as usize);
     assert!(offset_of!(Execution, combine) == EXEC_COMBINE as usize);
@@ -389,7 +391,7 @@ impl Window {
             || a.definition != b.definition
             || a.revision != b.revision
             || a.frame.size != b.frame.size
-            || a.frame.incoming_words != b.frame.incoming_words
+            || a.arity != b.arity
             || a.frame.tagged_end != b.frame.tagged_end
         {
             return Err(LoadError::Resume);
@@ -625,7 +627,7 @@ impl Window {
         route: Option<&mut recovery::Route>,
         force: bool,
     ) -> Result<[usize; 4], usize> {
-        if args.len() > STACK_ARGUMENT_LIMIT as usize {
+        if args.len() >= COUNT_LIMIT as usize {
             return Err(1);
         }
         let callable = self.callable(id).unwrap();
@@ -646,8 +648,17 @@ impl Window {
                 })
                 .collect(),
         });
-        let mut padded = [0; 6];
-        let argv = if args.len() < padded.len() {
+        let mut padded = [0; 7];
+        let mut vector = crate::data::ArgumentVector::default();
+        let argv = if args.len() > STACK_ARGUMENT_LIMIT as usize {
+            vector.begin(args.len() - 6).map_err(|_| 3usize)?;
+            for &word in &args[6..] {
+                vector.push(word);
+            }
+            padded[..6].copy_from_slice(&args[..6]);
+            padded[6] = vector.tagged();
+            &padded[..]
+        } else if args.len() < 6 {
             padded[..args.len()].copy_from_slice(args);
             &padded[..]
         } else {
@@ -677,6 +688,7 @@ impl Window {
             combine: packets::combine,
             pop_value: packets::pop_value,
             extend_values: packets::extend_values,
+            pack: packets::pack,
             pending: 0,
             arity_error: 1,
             nil,

@@ -13,6 +13,17 @@ caller:
     sub sp,sp,#32
     mov x19,x2
     stur x19,[x29,#-8]
+    cmp x6,#257
+    b.ne .Lsmall
+    ldr x9,[x29,#EGCL_INCOMING]
+    sub x9,x9,#EGCL_HEAP_TAG
+    ldr x0,[x9,#2016]
+    ldr x1,[x29]
+    sub x1,x1,x29
+    mov x6,#2
+    mov x8,#0
+    b .Ltransfer
+.Lsmall:
     cmp x6,#7
     b.ne .Lcall
     ldr x9,[x29,#EGCL_INCOMING]
@@ -61,3 +72,13 @@ callable:
     .quad (4 << EGCL_SIZE_SHIFT) + 1
     .quad probe
     .quad 0,0
+
+.balign EGCL_ALIGNMENT
+packed_tail:
+    .quad (253 << EGCL_SIZE_SHIFT) + EGCL_SIMPLE_VECTOR_LAYOUT
+    .quad 502
+    .zero 2000
+    .quad 514
+.global packed_slot
+packed_slot:
+    .quad packed_tail+EGCL_HEAP_TAG
