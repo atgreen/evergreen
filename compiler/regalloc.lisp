@@ -70,7 +70,7 @@
         finally (return bits)))
 
 (defun branch-target (node)
-  (when (member (ssa-node-op node) '(:jump :exit-ge :branch-nil :fixnum-add))
+  (when (member (ssa-node-op node) '(:jump :exit-ge :branch-nil :branch-eq :fixnum-add))
     (ssa-node-immediate node)))
 
 (defun clobbers-registers-p (op)

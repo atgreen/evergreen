@@ -85,7 +85,8 @@ For 257 or more it passes one stack word pointing to a vector holding
 argument seven onward. The caller reclaims the stack space on normal
 and exceptional return.
 
-DEFUN supports required parameters, `&optional`, `&rest` and `&aux`. Each
+DEFUN supports required parameters, `&optional`, `&rest`, `&key`,
+`&allow-other-keys` and `&aux`. Each
 optional parameter can have an initializer and a supplied-p variable.
 Passing NIL counts as supplying an argument. Only omitted arguments
 evaluate their defaults, in order. For example, this prints 5, 7, T,
@@ -102,8 +103,16 @@ the argument count. See [the binding examples](../tests/preview/aux.lisp).
 
 The [rest parameter](../tests/preview/rest.lisp) receives a fresh list
 of surplus arguments or NIL. The list occupies one home regardless of
-length. Its cells must fit in the available heap. Keyword parameters
-are still unsupported.
+length. Its cells must fit in the available heap. With [keyword parameters](../tests/preview/keywords.lisp),
+both compilers scan the extra arguments in reverse order, overwriting
+each match so the leftmost occurrence wins. Only an explicit `&rest`
+requests a list. It preserves every pair in call order.
+
+An explicit name such as `((:second y) 0 yp)` binds Y and YP. Initializers
+run in parameter order and can use earlier supplied-p variables. A true
+leftmost `:allow-other-keys` or a lambda list ending its keyword section
+with `&allow-other-keys` permits unknown names. Odd argument tails always
+fail. The preview reports both failures as `wrong argument count`.
 
 For example, this call prints 9 followed by 1 through 6 on separate lines.
 
