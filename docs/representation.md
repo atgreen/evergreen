@@ -31,6 +31,14 @@ These are executable instruction and size comparisons, not measured speedups. Fo
 
 Each non-cons heap object starts with a 64-bit header. Low 32 bits are the layout ID, high 32 the total logical word count including header, rounded up only when calculating the allocation stride. Reject arithmetic overflow before allocation. The immutable layout descriptor owns kind, representation flags, fixed tagged fields, tail scanning rules, class identity and version. Object-specific mutable flags belong to explicit payload fields or side metadata. Callables retain their entry at byte 8. Keep logical byte lengths for packed tails in the payload.
 
+The Linux x86-64 preview pins literal strings in the code window's
+literal pool. Layout 5 has a tagged character count after the header
+and a packed tail of 32-bit Unicode scalar values, two per logical
+word. Empty strings occupy two words. There are no managed pointers in
+the tail. Internal EGC1 relocation 9 loads the corresponding root from
+the RW table after the symbol roots. The literal pool lives as long as
+the code window.
+
 Reserve layout zero. A sparse two-level directory resolves IDs. Retire a layout only after a full collection and code grace period prove no object, active frame, cached plan, code dependency or pending job retains it. Pair external references with a generation to prevent reuse races. Signal controlled exhaustion rather than wrap. Images serialize layout definitions and relocations, including embedded guards. Test more than 65,536 simultaneously live layouts plus repeated class changes while old instances remain live.
 
 Choose lazy, stable 32-bit identity hashes in sparse per-span side tables indexed by object start, including conses. Zero means unassigned. On first use keep the object rooted through any allocation, recompute its current location, then install a nonzero mixed counter value by CAS. Racing callers use the winner. Hash collisions always compare actual keys. GC transfers assigned entries with forwarding before publishing the destination, drops dead entries and clears recycled offsets. Side metadata never retains a key. Only hashed spans need storage.

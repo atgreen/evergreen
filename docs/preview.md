@@ -4,13 +4,18 @@ On Linux x86-64 install Rust with Cargo, Clang and SBCL. From the repository roo
 
 ```sh
 cargo build --release --offline --locked --bin egcl
-target/release/egcl --eval '(values 42 (list :egcl nil))'
+target/release/egcl --eval '(values (lisp-implementation-type) *features*)'
 target/release/egcl --script tests/preview/sum.lisp 100
 target/release/egcl --tier ssa --script tests/preview/sum.lisp 100
 target/release/egcl --tier optimized --trace --script tests/preview/sum.lisp 100
 target/release/egcl --tier optimized --entry increment --script tests/preview/sum.lisp 1/2
 target/release/egcl --script tests/preview/control.lisp 4
 ```
+
+The identity query prints `"Evergreen Common Lisp"` and
+`(:EGCL :COMMON-LISP :LINUX :X86-64)`. The reader uses the same target
+features for conditionals. The global list is a special variable and
+can be rebound dynamically. The preview does not claim ANSI conformance.
 
 The three sum runs each print 4950. The increment returns 3/2. The
 [control example](../tests/preview/control.lisp) returns five values
@@ -63,7 +68,7 @@ stack. The printer is diagnostic and does not escape symbol names.
 SSA supports a smaller set including arithmetic, loops and ordinary
 calls. Dynamic control and saved packets require templates. The
 register backend currently requires single results and lacks general
-allocation and symbol literals. In forced SSA modes the compiler can
+allocation. All three modes support symbol and Unicode string literals. In forced SSA modes the compiler can
 use a single-result call when the closed unit proves the callee always
 returns one value. Rebindable library code retains the packet protocol.
 Units containing cons allocation request collection at every mapped
