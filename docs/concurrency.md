@@ -40,3 +40,27 @@ Binding saves the index, prior presence and old value on the traced undo trail, 
 Start with a copying nursery and nonmoving mark/sweep old generation. Use worker-local bump regions, flush on handoff, allocate large objects directly old and promote survivors after two minors or on survivor-space pressure. Preflight evacuation space or run a full collection. Preserve identity via forwarding metadata, including headerless conses. A minor scans precise roots, dirty old cards and copied objects transitively. A major traces both generations and rebuilds remembered state. Handle weak references after strong closure. Old-to-young edges created by promotion must be recorded too.
 
 Use 512-byte cards indexed by destination slot, with an object-start index for partial objects. The common heap store IR operation writes the tagged slot then marks the card dirty for old destination and young pointer using a relaxed atomic byte store. No poll or reorder across the pair. Rendezvous publication makes both visible before scanning. Retain or re-dirty cards still pointing into survivor space. Bulk writes mark every affected card before a poll. Apply to Rust helpers, literal patching and initialization of pretenured objects. Root tables use explicit tracing instead. Elide only for proven immediate values or known young destinations without intervening collection. Verify against a full old-space scan in stress builds. Measure minor survival, promoted bytes, remembered-set scanning, allocation throughput, peak RSS and pause percentiles.
+
+## Native collector checkpoint
+
+On Linux x86-64 the single-mutator [collector](../runtime/src/heap.rs)
+handles headerless conses. The bootstrap host can supply writable external
+roots to `Window::invoke_with_gc`. This forces a minor at every explicit
+poll and enables the allocation slow path. Passing an empty root slice
+tests that the stack alone retains live objects. The noncollecting entry
+continues to report storage exhaustion at the end of its allocation span.
+
+The [walker](../runtime/src/walk.rs) validates the active poll PC, suspended
+return PCs and the fixed frame chain before copying tagged homes into a
+temporary root buffer. It writes relocated roots back before native code
+resumes. Cons field references load the tagged owner and checked byte offset
+from their homes after the poll. The collector forwards identities once,
+promotes second survivors, remembers promoted and mutated references and
+sweeps unreachable old cycles. If every cell survives a minor, a second
+evacuation makes room by promotion. A failed promotion still publishes
+every root already moved by the first pass.
+
+Run `cargo test --offline --test heap --test templates`. This covers
+single-threaded conses only. Other layouts, traced multiple-value packets,
+foreign handles, weak references, worker rendezvous and parked fibers still
+need integration. Bootstrap symbol and callable objects remain pinned.

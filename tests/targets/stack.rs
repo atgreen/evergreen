@@ -6,6 +6,7 @@ struct Execution {
     scratch: *mut usize,
     capacity: usize,
     pending: usize,
+    prefix_tail: [usize; 9],
 }
 
 extern "C" {
@@ -35,6 +36,7 @@ pub extern "C" fn rust_bridge(caller_sp: usize) -> usize {
         scratch: tail.as_mut_ptr(),
         capacity: tail.len(),
         pending: 0,
+        prefix_tail: [0; 9],
     };
     let args = [2, 4, 6, 8, 10, 12, 14];
     let mut prefix = [0; 4];

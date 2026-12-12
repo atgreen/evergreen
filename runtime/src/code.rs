@@ -47,10 +47,15 @@ struct Execution {
     type_error: usize,
     storage_error: usize,
     number_error: usize,
+    poll: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
+    host_fp: usize,
+    context: *mut std::ffi::c_void,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
+    assert!(offset_of!(Execution, host_fp) == EXEC_HOST_FP as usize);
     assert!(offset_of!(Execution, scratch) == EXEC_SCRATCH as usize);
     assert!(offset_of!(Execution, capacity) == EXEC_CAPACITY as usize);
     assert!(offset_of!(Execution, pending) == EXEC_PENDING as usize);
@@ -62,6 +67,60 @@ const _: () = {
     assert!(offset_of!(Execution, storage_error) == EXEC_STORAGE_ERROR as usize);
     assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
 };
+
+struct PollContext<'a> {
+    registry: Vec<crate::walk::CodeRange<'a>>,
+    heap: *mut ConsSpace,
+    external: &'a mut [usize],
+}
+
+unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+    // Called synchronously from a mapped poll with the adapter's execution.
+    let exec = unsafe { &mut *exec };
+    let context = unsafe { &mut *exec.context.cast::<PollContext>() };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut failure = 0;
+        let mut collect = |slots: &mut [usize]| {
+            // Managed execution is suspended. The entry adapter owns the
+            // unique borrow of the heap for the duration of this call.
+            let heap = unsafe { &mut *context.heap };
+            heap.advance(exec.cons_next);
+            let mut roots = Vec::with_capacity(slots.len() + context.external.len());
+            roots.extend_from_slice(slots);
+            roots.extend_from_slice(context.external);
+            if heap.collect(&mut roots, false).is_err() {
+                failure = exec.storage_error;
+            } else {
+                // A completely live nursery needs immediate promotion to
+                // make room. Even if promotion fails, publish the first move.
+                let (next, end) = heap.allocation_range();
+                if next == end && heap.collect(&mut roots, false).is_err() {
+                    failure = exec.storage_error;
+                }
+                slots.copy_from_slice(&roots[..slots.len()]);
+                context.external.copy_from_slice(&roots[slots.len()..]);
+            }
+            (exec.cons_next, exec.cons_end) = heap.allocation_range();
+        };
+        // The trusted generated frame chain ends at the current host adapter.
+        unsafe { crate::walk::visit(fp, pc, exec.host_fp, &context.registry, &mut collect) }?;
+        Ok::<_, ()>(failure)
+    }));
+    match outcome {
+        Ok(Ok(0)) => 0,
+        Ok(Ok(token)) => {
+            exec.pending = token;
+            1
+        }
+        Ok(Err(())) => {
+            exec.pending = 5;
+            1
+        }
+        // A panic can occur mid-evacuation. Resuming with stale roots
+        // would corrupt the heap. Do not unwind through generated frames.
+        Err(_) => std::process::abort(),
+    }
+}
 
 #[repr(C, align(16))]
 struct Callable {
@@ -250,28 +309,64 @@ impl Window {
     /// fit the available stack, return at most three values and obey the ABI.
     /// Arguments must be valid tagged words for that graph.
     pub unsafe fn invoke(&mut self, id: usize, args: &[usize]) -> Result<[usize; 4], usize> {
+        // Same call contract, no cooperative visitor.
+        unsafe { self.invoke_with_gc(id, args, None) }
+    }
+
+    /// With external roots supplied, force nursery evacuation on every poll.
+    /// An empty slice enables this even when all roots are in native frames.
+    ///
+    /// # Safety
+    /// The call graph must obey the bounds and tagging rules of [Self::invoke].
+    /// Every live managed reference outside the mapped frames must be in
+    /// the supplied root slice. Original argument words may be stale on exit.
+    pub unsafe fn invoke_with_gc(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+    ) -> Result<[usize; 4], usize> {
         assert!(args.len() <= 6);
+        let callable = self.callable(id).unwrap();
+        let nil = self.conses.nil();
+        let (cons_next, cons_end) = self.conses.allocation_range();
+        let mut context = external.map(|external| PollContext {
+            external,
+            heap: std::ptr::from_mut(&mut self.conses),
+            registry: self
+                .bodies
+                .iter()
+                .map(|b| crate::walk::CodeRange {
+                    start: b.callable.entry.load(Ordering::Acquire),
+                    metadata: &b.metadata,
+                })
+                .collect(),
+        });
         let mut padded = [0; 6];
         padded[..args.len()].copy_from_slice(args);
         let mut prefix = [0; 4];
-        let (cons_next, cons_end) = self.conses.allocation_range();
         let mut exec = Execution {
             scratch: std::ptr::null_mut(),
             capacity: 0,
             pending: 0,
             arity_error: 1,
-            nil: self.conses.nil(),
+            nil,
             cons_next,
             cons_end,
             type_error: 2,
             storage_error: 3,
             number_error: 4,
+            poll: if context.is_some() { Some(poll) } else { None },
+            host_fp: 0,
+            context: context
+                .as_mut()
+                .map_or(std::ptr::null_mut(), |ctx| std::ptr::from_mut(ctx).cast()),
         };
         // Prefix, padded argv and execution remain live through the synchronous call.
         let status = unsafe {
             egcl_enter(
                 &mut exec,
-                self.callable(id).unwrap(),
+                callable,
                 args.len(),
                 padded.as_ptr(),
                 prefix.as_mut_ptr(),

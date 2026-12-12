@@ -29,6 +29,7 @@ egcl_enter:
     movl $0x1f80,-56(%rbp)
     ldmxcsr -56(%rbp)
     mov %rdi,%r15
+    mov %rbp,EGCL_EXEC_HOST_FP(%r15)
     mov %rsi,%rax
     mov %rcx,%r11
     mov %rdx,%rcx
