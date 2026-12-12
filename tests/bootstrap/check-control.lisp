@@ -12,4 +12,8 @@
 (assert (handler-case (progn (compare-tags 1 2) nil) (control-error () t)))
 (let ((tag (list 21)))
   (assert (eq (relocate-tag tag) tag)))
+(assert (equal (multiple-value-list (block-exit)) '(10 20 30 (40))))
+(assert (= (shadow-block) 12))
+(assert (= (go-order) 7))
+(assert (= (replace-go) 55))
 (format t "Dynamic control oracle passed.~%")

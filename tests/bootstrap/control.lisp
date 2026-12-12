@@ -49,3 +49,31 @@
            (unwind-protect (throw tag 7) (setf x (+ x x)))
         (setf x (+ x 9))))
     x))
+
+(defun block-exit ()
+  (block out
+    (unwind-protect (return-from out (values 10 20 30 (cons 40 nil)))
+      (clean))
+    -1))
+
+(defun shadow-block ()
+  (block same
+    (+ 5 (block same (return-from same 7)))))
+
+(defun go-order ()
+  (let ((x 1) (again 1))
+    (tagbody
+     top
+       (unwind-protect (go finish) (setf x (+ x 3)) (clean))
+       (setf x 99)
+     finish
+       (if again (progn (setf again nil) (go top))))
+    x))
+
+(defun replace-go ()
+  (block end
+    (tagbody
+       (unwind-protect (go bad)
+         (return-from end 55))
+     bad)
+    99))

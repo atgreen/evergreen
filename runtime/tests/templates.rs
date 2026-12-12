@@ -55,6 +55,7 @@ fn native_pipeline() {
     let files = fixtures();
     check_values(&files);
     check_control(&files);
+    check_lexical_transfers(&files);
     check_moving_gc(&files);
     check_split_gc(&files);
     check_allocation_poll(&files["STACK-ONLY"]);
@@ -594,4 +595,38 @@ fn check_control(files: &HashMap<String, Vec<u8>>) {
     assert_ne!(result[0], tag);
     assert_eq!(w.conses.fields(result[0]), Some((42, nil)));
     assert_eq!(result[1], 16);
+}
+
+fn check_lexical_transfers(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(6).unwrap();
+    let install = |w: &mut Window, n: &str| w.install(verify(&files[n]).unwrap()).unwrap();
+    let clean = install(&mut w, "GC-CLEANUP");
+    let leave = install(&mut w, "LEAVE-BLOCK");
+    let go = install(&mut w, "LEAVE-TAGS");
+    w.bind(0, clean).unwrap();
+    w.bind(4, leave).unwrap();
+    w.bind(5, go).unwrap();
+    // Trusted bound helpers use the generated hidden target convention.
+    for (name, expected) in [
+        ("SHADOW-BLOCK", vec![24]),
+        ("GO-ORDER", vec![14]),
+        ("REPLACE-GO", vec![110]),
+        ("REMOTE-BLOCK", vec![14; 4]),
+        ("REMOTE-GO", vec![36]),
+    ] {
+        let id = install(&mut w, name);
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[], Some(&mut [])) }.unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    let block = install(&mut w, "BLOCK-EXIT");
+    let result = unsafe { w.invoke_values(block, &[], Some(&mut [])) }.unwrap();
+    assert_eq!(&result[..3], &[20, 40, 60]);
+    assert_eq!(w.conses.fields(result[3]), Some((80, w.conses.nil())));
+    let token = install(&mut w, "TOKEN");
+    let stale = unsafe { w.invoke(token, &[]) }.unwrap()[1];
+    assert_eq!(unsafe { w.invoke(leave, &[stale]) }, Err(5));
+    assert_eq!(unsafe { w.invoke(go, &[stale]) }, Err(5));
 }

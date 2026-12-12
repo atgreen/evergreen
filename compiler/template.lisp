@@ -81,12 +81,14 @@
              (helper (offset)
                (emit #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15; call [r15+disp32]
                (little c offset 4))
-             (control (action &optional key landing)
+             (control (action &optional key landing (index 0) (literal 0))
                (emit #x48 #x89 #xee #xba) ; owner = rbp, action in edx
                (little c action 4)
                (emit #xb9)
-               (little c (if landing (length (push landing landings)) 0) 4)
-               (if key (load-home 8 key) (emit #x45 #x31 #xc0))
+               (little c (if landing (length (push landing landings)) index) 4)
+               (cond (key (load-home 8 key))
+                     ((plusp literal) (emit #x41 #xb8) (little c literal 4))
+                     (t (emit #x45 #x31 #xc0)))
                (helper +exec-control+))
              (capture ()
                (emit #x48 #x89 #xc6) ; mov rsi,rax
@@ -299,11 +301,28 @@
                    (capture)
                    (store-home dst +x64-results-0+))
                (resume id 1)))
+            ((:push-block :push-tags)
+             (destructuring-bind (dst &rest targets) operands
+               (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
+               (let ((base (1+ (length landings))))
+                 (dolist (target targets) (push target landings))
+                 (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
+               (emit #x48 #x85 #xc0) (branch #x84 transfer)
+               (store-home dst 0)))
+            (:return-from
+             (destructuring-bind (key) operands
+               (control +ctrl-return+ key)
+               (branch nil transfer)))
+            (:go
+             (destructuring-bind (key index) operands
+               (check-type index (unsigned-byte 31))
+               (control +ctrl-go+ key nil index)
+               (branch nil transfer)))
             (:push-catch
              (destructuring-bind (tag landing) operands
                (control +ctrl-catch+ tag landing)
                (emit #x85 #xc0) (branch #x85 transfer)))
-            (:pop-catch (control +ctrl-pop+))
+            ((:pop-catch :pop-target) (control +ctrl-pop+))
             (:push-cleanup
              (destructuring-bind (landing) operands
                (control +ctrl-protect+ nil landing)
