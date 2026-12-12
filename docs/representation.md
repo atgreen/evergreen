@@ -9,6 +9,42 @@ Inspected sibling evergreen at c0926876a9811675b1a02722547c18692b59b303. The act
 * crates/egcl-stdlib/src/hashtable.rs near hash_for_test tracks movable address-dependent keys and rebuilds buckets lazily on a movement epoch change. This works but can charge the next reader for an entire table. crates/egcl-compiler/src/t2/emit.rs, emit_list_guard, tests NIL separately and deopts for a fixnum CDR because an interpreter closure can look like a cons. eg2 closures always have callable identity.
 * [SBCL 2.6.10 disassembly](../bench/layout/sbcl.txt) shows one load for declared LIST CAR, a register tag test for checked CAR, a NIL comparison for ENDP and a function tag check before an indirect tail jump. An instance tag alone cannot prove a specific structure type.
 
+### Low tags and widetags
+
+Evergreen uses *low tag* for the three bits of an EgclVal and *widetag*
+for an eight-bit heap discriminator. These fields live in different
+words. EGCL uses the [schema](../abi/schema.sexp) low tags and a
+32-bit layout ID for headered objects. Neither implementation needs
+a header lookup to recognize a fixnum.
+
+| Test or field | Evergreen c0926876 | EGCL |
+|---|---|---|
+| Fixnum | Low three bits zero, signed 61-bit payload | Low bit zero, signed 63-bit payload |
+| Cons | Low tag 1, interpreter closures can share the representation | List tag 1, exclude NIL for CONSP |
+| Callable | Tag 6 on function pointers | Tag 3 on callable objects |
+| Ordinary symbol | Tag 5 on a symbol table index | Heap tag 7 with layout 2 |
+| NIL and T | Immediate words 7 and 15 | NIL is list-tagged, T uses symbol layout |
+| Character | Code shifted by three, tag 3 | Scalar shifted by four, tag 9 |
+| Immediate binary32 | Upper 32 bits, tag 4 | Upper 32 bits, tag 11 |
+| Other heap object | Tag 2, type ID at header bits 63–56 | Tag 7, layout at header bits 31–0 |
+| Instance | Heap type ID for structure or standard object | Tag 5 reserved for instances with layout IDs |
+
+See Evergreen's crates/egcl-rt/src/object.rs and the INTEGER test in
+crates/egcl-compiler/src/t2/emit.rs. Only after checking the heap tag
+does that test compare the high header byte with BIGNUM. The EGCL
+preview has no bignums yet. Its [string access](../compiler/template.lisp)
+checks the heap tag and **all 32 layout bits** before reading length.
+Comparing one byte would mistake layout 261 for layout 5. The wider ID
+fits the same eight-byte header because the other half stores the
+logical size and GC metadata lives elsewhere.
+
+A physical layout guard can decline an unfamiliar representation.
+A Lisp predicate must account for every representation of its type.
+Evergreen's emitter distinguishes simple string guards from STRINGP
+because a displaced string can have a complex array header. A future
+EGCL STRINGP must likewise handle displaced and adjustable strings.
+A class test must consult ancestry or a valid guarded dependency.
+
 ## Chosen low tags
 
 Use 64-bit words and 16-byte allocation starts. Even words are signed 63-bit fixnums shifted left one. Odd low nibbles are 1 list, 3 callable, 5 ordinary instance, 7 other heap object, 9 character code shifted left four, B immediate single float with raw IEEE bits in the upper 32 and zeros in bits 4–31, D internal markers, F reserved. Doubles are boxed in generic contexts. The GC follows only tags 1, 3, 5 and 7. Tags encode neither code tier nor current generation. Serialize this as a new format, incompatible with Evergreen.
