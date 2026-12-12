@@ -1,0 +1,56 @@
+"""Reject incomplete or mismatched performance evidence."""
+import csv
+from pathlib import Path
+import tempfile
+import unittest
+
+import pairs
+import report
+
+
+class Gate(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "raw.csv"
+        self.rows = []
+        checksum = report.checksum()
+        for block in range(21):
+            order = 0
+            for kernel, group in report.TIERS.items():
+                for tier in group:
+                    sample = dict.fromkeys(pairs.COLUMNS, "NA")
+                    sample.update(block=block, order=order, kernel=kernel, tier=tier,
+                                  ops=report.BATCH, sum=checksum, wall_ns=200000000,
+                                  cpu_ns=199000000, install_ns=0, first_ns=1000,
+                                  compile_ns=100)
+                    self.rows.append(sample)
+                    order += 1
+
+    def read(self):
+        with self.path.open("w") as f:
+            writer = csv.DictWriter(f, fieldnames=pairs.COLUMNS)
+            writer.writeheader()
+            writer.writerows(self.rows)
+        return report.read(self.path)
+
+    def test_complete(self):
+        self.assertEqual(len(self.read()["NAMED"]["SPEC"]), 21)
+        self.assertEqual(report.confidence([1.0]*21), (1.0, 1.0, 1.0))
+
+    def test_reject_faults(self):
+        for field, value in (("sum", 0), ("wall_ns", 199999999),
+                             ("ops", 5), ("order", 1), ("tier", "bogus")):
+            with self.subTest(field=field):
+                saved = self.rows[0][field]
+                self.rows[0][field] = value
+                with self.assertRaises(ValueError):
+                    self.read()
+                self.rows[0][field] = saved
+        self.rows.pop()
+        with self.assertRaises(ValueError):
+            self.read()
+
+
+if __name__ == "__main__":
+    unittest.main()

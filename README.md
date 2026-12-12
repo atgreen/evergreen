@@ -8,6 +8,8 @@ A native Common Lisp implementation under development. In the planned architectu
 
 Can speculative compilation beat SBCL on ordinary unannotated Lisp? Test that early on x86-64. FASL loading through first use must match or beat SBCL on each [latency workload](docs/validation.md#fasl-load-through-first-use). The [benchmark plan and reference data](docs/validation.md) define a measurable decision before language breadth. The [implementation sequence](docs/compiler.md) separates that experiment from the later release requirements.
 
+The [first paired native experiment](bench/early.md) passed both early timing thresholds on one Linux x86-64 host. Automatic warmup, FASL latency and broader workloads remain unverified.
+
 ## Design
 
 * [Bootstrap, target symbols, compiler macros and shared source transforms](docs/bootstrap.md)
