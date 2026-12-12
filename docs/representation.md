@@ -87,6 +87,23 @@ and HotSpot comparisons.
 
 Reserve layout zero. A sparse two-level directory resolves IDs. Retire a layout only after a full collection and code grace period prove no object, active frame, cached plan, code dependency or pending job retains it. Pair external references with a generation to prevent reuse races. Signal controlled exhaustion rather than wrap. Images serialize layout definitions and relocations, including embedded guards. Test more than 65,536 simultaneously live layouts plus repeated class changes while old instances remain live.
 
+The [single-mutator collector](../runtime/src/heap.rs) currently uses
+one address-keyed hash map for conses and managed strings. It moves
+assigned entries on evacuation and drops dead entries before reuse.
+The nursery survivor boundary encodes age for conses. Forwarding and
+major marks use temporary side arrays. A 16-byte cons stride therefore
+measures payload density only. Measure total space including metadata
+and spare semispace when comparing collectors.
+
+[SBCL](https://github.com/sbcl/sbcl/blob/master/src/runtime/gc-common.c)
+can mark a table for rehash when an address-sensitive key moves.
+[HotSpot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/oops/markWord.hpp)
+reserves 31 hash bits and four age bits in a 64-bit mark word.
+EGCL pays side lookup and evacuation costs to keep conses headerless
+and avoid invalidating EQ buckets on movement. Compare first lookup
+after GC, steady lookup, collection time and resident bytes across
+sparse and dense sets of hashed objects before claiming a win.
+
 Choose lazy, stable 32-bit identity hashes in sparse per-span side tables indexed by object start, including conses. Zero means unassigned. On first use keep the object rooted through any allocation, recompute its current location, then install a nonzero mixed counter value by CAS. Racing callers use the winner. Hash collisions always compare actual keys. GC transfers assigned entries with forwarding before publishing the destination, drops dead entries and clears recycled offsets. Side metadata never retains a key. Only hashed spans need storage.
 
 EQ uses identity for heap keys. EQL uses equality-compatible numeric and character hashes, including separately allocated equal numbers, and identity elsewhere. Internal table placement is distinct from the CL SXHASH contract and compiler reproducibility. Preserve assigned hashes in saved worlds, rebuild process-dependent buckets on restore and never embed runtime hashes in FASLs. Stress concurrent first use, forced copying, promotion, cons mutation, weak tables, equal bignums and address reuse. No ordinary minor collection may require a whole identity table rehash.
