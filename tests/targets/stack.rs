@@ -11,6 +11,7 @@ struct Execution {
 
 extern "C" {
     static caller_slot: usize;
+    static packed_slot: usize;
     fn callback_sp() -> usize;
     fn egcl_enter(
         exec: *mut Execution,
@@ -55,5 +56,16 @@ pub extern "C" fn rust_bridge(caller_sp: usize) -> usize {
     if enter(0, &mut exec, &mut prefix) != 1 || exec.pending != 1 {
         return 4;
     }
-    usize::from(prefix != [5, 20, 12, 2])
+    if prefix != [5, 20, 12, 2] {
+        return 5;
+    }
+    // The adapter receives only seven physical words for 257 actuals.
+    // Check the last element and the distance to the saved host FP.
+    let packed = [2, 4, 6, 8, 10, 12, unsafe { packed_slot }];
+    let width = if cfg!(target_arch = "x86_64") { 96 } else { 32 };
+    exec.pending = 0;
+    let status = unsafe {
+        egcl_enter(&mut exec, caller_slot, 257, packed.as_ptr(), prefix.as_mut_ptr())
+    };
+    usize::from(status != 0 || prefix[0] != 2 || prefix[1] != 514 || prefix[2] != width)
 }

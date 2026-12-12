@@ -92,7 +92,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
                                                          (register-plan-placements plan)))))
          (left nil) (right nil)
          (exits nil) (edges nil) (undo nil))
-    (assert (<= 0 arity egcl.abi::+stack-argument-limit+))
+    (assert (<= 0 arity egcl.abi::+home-limit+))
     (assert (<= arity homes egcl.abi::+home-limit+))
     (labels
         ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
@@ -365,6 +365,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (egcl.abi::emit-format c imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 0)))
             (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
+            (:pack-arguments
+             (egcl.abi::emit-pack-arguments c imm transfer)
+             (move-one dst '(:reg 0)))
             (:combine-values
              (destructuring-bind (groups slot) imm
                (egcl.abi::emit-combine-values c groups slot transfer frame)

@@ -117,10 +117,15 @@
 
 (defun emit-incoming (c arity store)
   ;; Count is checked before the first load. Copy before any mapped PC.
-  (loop for i from 6 below arity do
-    (octets c #x48 #x8b #x85)
-    (little c (+ +incoming+ (* +word+ (- i 6))) 4)
-    (funcall store i 0)))
+  (let ((packed (> arity +stack-argument-limit+)))
+    (when packed (octets c #x4c #x8b #x5d +incoming+)) ; r11 = tagged vector
+    (loop for i from 6 below arity do
+      (if packed
+          (octets c #x49 #x8b #x83) ; [r11 + disp32]
+          (octets c #x48 #x8b #x85))
+      (little c (+ (if packed (- (* 2 +word+) +heap-tag+) +incoming+)
+                   (* +word+ (- i 6))) 4)
+      (funcall store i 0))))
 
 (defun emit-overflow (c inputs load-source)
   ;; Materialize the tail before the parallel register shuffle. RAX
@@ -144,6 +149,12 @@
   (octets c #x0f #x82)
   (reference c 0 transfer))
 
+(defun emit-pack-arguments (c groups transfer)
+  (octets c #xbe) (little c groups 4)
+  (emit-helper c +exec-pack+)
+  (octets c #x48 #x85 #xc0 #x0f #x84)
+  (reference c 0 transfer))
+
 (defun emit-combine-values (c groups slot transfer frame)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
@@ -154,9 +165,14 @@
   (reference c 0 transfer)
   (when slot
     ;; No poll until the callee has taken ownership of the arguments.
-    (let ((ready (gensym)))
+    (let ((ready (gensym)) (stack (gensym)))
       (octets c #x48 #x8b #x08 #x48 #x83 #xf9 7 #x0f #x82)
       (reference c 0 ready)
+      (octets c #x48 #x81 #xf9) (little c (1+ +stack-argument-limit+) 4)
+      (octets c #x0f #x82) (reference c 0 stack)
+      (octets c #x48 #x83 #xec 8 #xff #x70 56 #xe9) ; pad and push vector
+      (reference c 0 ready)
+      (mark-label c stack)
       ;; Round (count - 6) words up to 16 bytes and copy in order.
       (octets c #x4c #x8d #x1c #xcd) (little c (- 15 48) 4)
       (octets c #x49 #x83 #xe3 #xf0 #x4c #x29 #xdc ; sub rsp,r11
@@ -305,7 +321,7 @@
       (mapc #'word32
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
-                  definition revision frame (logior homes (ash (max 0 (- arity 6)) 16)) (pc c)
+                  definition revision frame (logior homes (ash (if (> arity +stack-argument-limit+) 1 (max 0 (- arity 6))) 16)) (pc c)
                   fixups calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
@@ -322,7 +338,7 @@
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
-  (assert (<= 0 arity +stack-argument-limit+))
+  (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
   (let ((c (make-body-code))
         (frame (* +alignment+ (ceiling (* homes +word+) +alignment+)))
@@ -672,6 +688,10 @@
              (destructuring-bind (tag) operands
                (control +ctrl-throw+ tag)
                (branch nil transfer)))
+            (:pack-arguments
+             (destructuring-bind (dst groups) operands
+               (emit-pack-arguments c groups transfer)
+               (store-home dst 0)))
             (:combine-values
              (destructuring-bind (groups slot) operands
                (emit-combine-values c groups slot transfer frame)

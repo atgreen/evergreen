@@ -87,7 +87,7 @@
     (unless (member (second op)
                     '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :tag-test :format
                        :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
-                       :return-saved :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
+                       :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
                        :symbol :string :character :char :char-code :cons :car :cdr))
       (error "cannot lower ~S. Use --tier T1." (second op))))
   (if (equal tier "T2-stack") (optimize-body core id 1)
@@ -132,8 +132,8 @@
             for homes = (core-function-homes core)
             for ops = (core-function-operations core)
             do (identity-fields (core-function-name core))
-               (unless (and (<= arity egcl.abi::+stack-argument-limit+) (<= homes egcl.abi::+home-limit+))
-                 (error "~A needs ~D arguments and ~D homes (limits 256 and 1024)"
+               (unless (and (<= arity egcl.abi::+home-limit+) (<= homes egcl.abi::+home-limit+))
+                 (error "~A needs ~D arguments and ~D homes (limits 1024 and 1024)"
                         (core-function-name core) arity homes))
                (word arity)
                (word (cond ((find :cons ops :key #'second) 1)

@@ -156,8 +156,8 @@ Other named calls use the same fixed-arity entries as direct calls.
 
 ## Linux x86-64 stack arguments
 
-Call version 2 supports up to 256 arguments in the preview. Rebuild
-older native objects. Direct calls push overflow arguments in reverse
+Rebuild older native objects for call version 3 and primitive version 6.
+Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at
 RBP+16 in the callee. The callee checks RCX before accessing any
@@ -168,7 +168,14 @@ checking the distance between frame pointers, including at host entry.
 The return map points immediately after CALL. On calls that may use
 stack arguments, LEA restores RSP from RBP before the carry branch.
 The loader checks the displacement against the fixed frame size.
-Calls above 256 still need the packed vector path described earlier.
+Above 256 arguments, RBP+16 holds one tagged vector containing argument
+seven onward. RCX still carries the full count. Direct calls use the same
+packet path as APPLY and MULTIPLE-VALUE-CALL. The helper at execution
+offset 240 packs up to 256 items per invocation. Between chunks the
+caller polls with both source packets and the initialized vector prefix
+rooted. The execution owns the reusable buffer. The callee checks arity
+and copies the payload into homes before any poll or nested call.
+Host entry constructs the same layout before entering Lisp.
 
 ## Native dynamic control checkpoint
 
