@@ -1,58 +1,36 @@
-# Freestanding Linux caller. Push tagged 7 as the first overflow argument.
+#include "abi.h"
 .text
 .global _start
 _start:
-    mov %rsp, %rdi
+    mov %rsp,%rdi
     call rust_bridge
-    cmp $1, %rax
-    jne fail
-    sub $16, %rsp
-    movq $14, (%rsp)
-    mov $2, %edi
-    mov $4, %esi
-    mov $6, %edx
-    mov $8, %r8d
-    mov $10, %r9d
-    mov $12, %r10d
-    mov $7, %ecx
-    mov foo_slot(%rip), %rax
-    call *5(%rax)
-    jc fail
-    cmp $3, %rcx
-    jne fail
-    cmp $14, %rax
-    jne fail
-    cmp $12, %rdx
-    jne fail
-    cmp $2, %r8
-    jne fail
-    xor %ecx, %ecx
-    mov foo_slot(%rip), %rax
-    call *5(%rax)
-    jnc fail
-    xor %edi, %edi
-    jmp exit
-fail:
-    mov $1, %edi
-exit:
-    mov $60, %eax
+    mov %rax,%rdi
+    mov $60,%eax
     syscall
-probe:
+
+caller:
     push %rbp
-    mov %rsp, %rbp
-    cmp $7, %rcx
-    jne transfer
-    mov 16(%rbp), %rax
-    mov %r10, %rdx
-    mov %rdi, %r8
-    mov $3, %ecx
+    mov %rsp,%rbp
+    sub $32,%rsp
+    mov %rdx,%rbx
+    mov %rbx,-8(%rbp)
+    cmp $7,%rcx
+    jne .Lcall
+    mov EGCL_INCOMING(%rbp),%r11
+    mov %r11,(%rsp)
+.Lcall:
+    mov foo_slot(%rip),%rax
+    call *(EGCL_ENTRY_OFFSET-EGCL_CALLABLE_TAG)(%rax)
+    jc .Ltransfer
+    mov -8(%rbp),%rbx
+    add %rbx,%rax
     clc
-    lea (%rbp), %rsp
+    lea (%rbp),%rsp
     pop %rbp
     ret
-transfer:
+.Ltransfer:
     stc
-    lea (%rbp), %rsp
+    lea (%rbp),%rsp
     pop %rbp
     ret
 
@@ -64,10 +42,17 @@ callback_sp:
     .cfi_endproc
 
 .data
-.balign 8
+.balign EGCL_ALIGNMENT
+.global caller_slot
+caller_slot:
+    .quad caller_object+EGCL_CALLABLE_TAG
 foo_slot:
-    .quad callable+3
-.balign 16
+    .quad callable+EGCL_CALLABLE_TAG
+caller_object:
+    .quad (4 << EGCL_SIZE_SHIFT) + 1
+    .quad caller
+    .quad 0,0
 callable:
-    .quad 0 // mock header
+    .quad (4 << EGCL_SIZE_SHIFT) + 1
     .quad probe
+    .quad 0,0
