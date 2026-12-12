@@ -55,6 +55,7 @@ fn native_pipeline() {
     let files = fixtures();
     check_values(&files);
     check_control(&files);
+    check_bindings(&files);
     check_lexical_transfers(&files);
     check_moving_gc(&files);
     check_split_gc(&files);
@@ -727,4 +728,66 @@ fn check_unroll(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.last_deopts, 1);
         }
     }
+}
+
+fn check_bindings(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::with_symbols(6, 2).unwrap();
+    let mut ids = HashMap::new();
+    for (slot, name) in [
+        "GC-CLEANUP",
+        "READ-CURRENT",
+        "SET-CURRENT",
+        "INSTALL-PAIR",
+        "NOTE-CURRENT",
+        "LEAVE-BOUND",
+        "OBSERVE-UNWIND",
+        "NORMAL-SHADOW",
+        "PARALLEL-BIND",
+        "SEQUENTIAL-BIND",
+        "NESTED-ROOTS",
+        "ESCAPE-UNMATCHED",
+        "LEXICAL-UNWIND",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = w.install(verify(&files[name]).unwrap()).unwrap();
+        if slot < 6 {
+            w.bind(slot as u32, id).unwrap();
+        }
+        ids.insert(name, id);
+    }
+    let nil = w.conses.nil();
+    // This closed fixture graph uses two session-local special indexes.
+    // CLEAN collects on every invocation. The test retains no unrooted
+    // external references across calls.
+    let call = |w: &mut Window, name: &str, args: &[usize]| unsafe {
+        w.invoke_values(ids[name], args, Some(&mut []))
+    };
+    assert_eq!(call(&mut w, "READ-CURRENT", &[]), Err(7));
+    assert_eq!(call(&mut w, "SET-CURRENT", &[34]), Ok(vec![34]));
+    let result = call(&mut w, "OBSERVE-UNWIND", &[6, nil]).unwrap();
+    assert_eq!(result[0], 6);
+    let (outer, rest) = w.conses.fields(result[1]).unwrap();
+    assert_eq!(outer, 6);
+    assert_eq!(w.conses.fields(rest), Some((8, nil)));
+    let mut log = call(&mut w, "LEXICAL-UNWIND", &[6, nil]).unwrap()[0];
+    for expected in [6, 14, 6, 12] {
+        let (event, rest) = w.conses.fields(log).unwrap();
+        assert_eq!(event, expected);
+        log = rest;
+    }
+    assert_eq!(log, nil);
+    assert_eq!(call(&mut w, "NORMAL-SHADOW", &[]), Ok(vec![20, 20]));
+    assert_eq!(call(&mut w, "PARALLEL-BIND", &[]), Ok(vec![44, 34]));
+    assert_eq!(call(&mut w, "SEQUENTIAL-BIND", &[]), Ok(vec![44, 44]));
+    call(&mut w, "INSTALL-PAIR", &[110]).unwrap();
+    // The only roots for these three objects during collection are
+    // the global cell, a saved binding record and the active radix leaf.
+    let values = call(&mut w, "NESTED-ROOTS", &[]).unwrap();
+    assert_eq!(w.conses.fields(values[0]), Some((66, nil)));
+    assert_eq!(w.conses.fields(values[1]), Some((88, nil)));
+    assert_eq!(call(&mut w, "ESCAPE-UNMATCHED", &[246]), Err(5));
+    let global = call(&mut w, "READ-CURRENT", &[]).unwrap()[0];
+    assert_eq!(w.conses.fields(global), Some((110, nil)));
 }

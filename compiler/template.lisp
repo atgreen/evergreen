@@ -301,6 +301,16 @@
                    (capture)
                    (store-home dst +x64-results-0+))
                (resume id 1)))
+            ((:bind-special :write-special :read-special)
+             (destructuring-bind (home index) operands
+               (check-type index (unsigned-byte 32))
+               (control (ecase op (:bind-special +ctrl-bind+) (:write-special +ctrl-write+)
+                                  (:read-special +ctrl-read+))
+                        (unless (eq op :read-special) home) nil index)
+               (emit #x49 #x83 #x7f +exec-pending+ 0)
+               (branch #x85 transfer)
+               (when (eq op :read-special) (store-home home 0))))
+            (:unbind-special (control +ctrl-unbind+))
             ((:push-block :push-tags)
              (destructuring-bind (dst &rest targets) operands
                (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
@@ -381,7 +391,7 @@
       (mark-label c transfer)
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. Landing numbers never escape their owning body.
-      (when landings
+      (when (or landings (find :bind-special operations :key #'second))
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))

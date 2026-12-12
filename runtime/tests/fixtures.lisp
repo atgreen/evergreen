@@ -124,3 +124,13 @@
              (9 :pop-target) (10 :return 1)))
 (save-test "TOKEN" 224 1 0 1 '((1 :push-block 0 done) (2 :pop-target)
                                 (3 :label done) (4 :return 0)))
+
+(in-package #:egcl.xc)
+(let* ((s (new-session)) (w (session-world s))
+       (slots (loop for name in '("CLEAN" "READ-CURRENT" "SET-CURRENT" "INSTALL-PAIR"
+                                  "NOTE-CURRENT" "LEAVE-BOUND") for i from 0
+                    collect (cons (target-symbol w nil name) i))))
+  (with-open-file (in "../tests/bootstrap/bindings.lisp")
+    (loop for (name . bytes) in (compile-seed-file s in slots)
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes)))
+  (assert (equal (map 'list #'symbol-name (session-symbol-pool s)) '("CURRENT" "TRAIL"))))

@@ -1,6 +1,7 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
 mod control;
 mod packets;
+mod specials;
 use crate::{
     abi::*,
     data::{Numbers, rational_parts},
@@ -67,6 +68,7 @@ struct Execution {
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, chain) == EXEC_CHAIN as usize);
     assert!(offset_of!(Execution, control) == EXEC_CONTROL as usize);
     assert!(offset_of!(Execution, prepare) == EXEC_PREPARE as usize);
     assert!(offset_of!(Execution, capture) == EXEC_CAPTURE as usize);
@@ -211,6 +213,7 @@ pub struct Window {
     slots: usize,
     bodies: Vec<Body>,
     symbols: Box<[Symbol]>,
+    globals: Box<[AtomicUsize]>,
     pub conses: ConsSpace,
     pub numbers: Numbers,
     pub last_deopts: usize,
@@ -245,6 +248,9 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            globals: (0..symbols)
+                .map(|_| AtomicUsize::new(MARKER_TAG as usize))
+                .collect(),
             symbols: (0..symbols)
                 .map(|index| Symbol {
                     header: header(2, 2).unwrap(),
@@ -508,7 +514,7 @@ impl Window {
         let mut padded = [0; 6];
         padded[..args.len()].copy_from_slice(args);
         let mut prefix = [0; 4];
-        let mut chain = control::Chain::default();
+        let mut chain = control::Chain::new(&mut self.globals);
         let mut exec = Execution {
             chain: std::ptr::from_mut(&mut chain).cast(),
             control: control::control,
