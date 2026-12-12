@@ -3,7 +3,8 @@
 (in-package #:egcl.xc)
 
 (defun preview-unit (stream entry evalp)
-  (let* ((s (new-session)) (w (session-world s))
+  (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
+         (s (new-session w))
          (slots (make-hash-table)) (definitions (make-hash-table))
          (names (make-array 16 :adjustable t :fill-pointer 0)))
     (labels ((slot (name)
@@ -60,16 +61,19 @@
     (unless (and (member (second op)
                          '(:label :constant :copy :nil :jump :exit-ge :branch-nil
                             :poll :add :sub :logand :aref :cons-ref :call :return
-                            :symbol :cons :car :cdr))
+                            :symbol :string :cons :car :cdr))
                  (or (equal tier "ssa")
-                     (and (not (member (second op) '(:symbol :cons :car :cdr)))
+                     (and (not (member (second op) '(:cons :car :cdr)))
                           (or (not (eq (second op) :return)) (= (length op) 3)))))
       (error "cannot lower ~S. Use --tier template." (second op))))
   (if (equal tier "ssa") (optimize-body core id 1)
       (specialize core id 1 observations)))
 
 (defun preview-output (session entry cores tier out)
-  (let ((world (session-world session))
+  (let* ((world (session-world session))
+        (strings (session-string-pool session))
+        (features (symbol-index session (standard-name session "*FEATURES*")))
+        (keywords (loop for k in (world-features world) collect (symbol-index session k)))
         (symbols (session-symbol-pool session))
         (observations (loop for core across cores for slot from 0
                             collect (list slot (1+ slot) core))))
@@ -89,6 +93,11 @@
       (word entry)
       (word (length symbols))
       (map nil #'identity-fields symbols)
+      (word features)
+      (word (length keywords))
+      (map nil #'word keywords)
+      (word (length strings))
+      (map nil #'string-field strings)
       (loop for core across cores for id from 1
             for arity = (core-function-arity core)
             for homes = (core-function-homes core)

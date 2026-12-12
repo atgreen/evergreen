@@ -5,7 +5,7 @@ pub mod recovery;
 mod specials;
 use crate::{
     abi::*,
-    data::{Numbers, rational_parts},
+    data::{LiteralString, Numbers, rational_parts},
     heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Phase, Verified},
     verify::header,
@@ -225,6 +225,7 @@ pub struct Window {
     slots: usize,
     bodies: Vec<Body>,
     symbols: Box<[Symbol]>,
+    strings: Vec<LiteralString>,
     globals: Box<[AtomicUsize]>,
     pub conses: ConsSpace,
     pub numbers: Numbers,
@@ -238,13 +239,22 @@ impl Window {
     }
 
     pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
+        Self::with_literals(slots, symbols, &[])
+    }
+
+    fn with_literals(slots: usize, symbols: usize, strings: &[&str]) -> Result<Self, LoadError> {
         let size = slots
             .checked_add(symbols)
+            .and_then(|n| n.checked_add(strings.len()))
             .ok_or(LoadError::Bounds)?
             .checked_mul(size_of::<AtomicUsize>())
             .and_then(|n| n.checked_next_multiple_of(PAGE))
             .filter(|&n| n > 0 && n < WINDOW)
             .ok_or(LoadError::Bounds)?;
+        let strings = strings
+            .iter()
+            .map(|s| LiteralString::new(s).ok_or(LoadError::Bounds))
+            .collect::<Result<Vec<_>, _>>()?;
         // No requested address or fixed mapping. The window owns this whole range.
         let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, PRIVATE_ANONYMOUS, -1, 0) };
         if p.addr() == usize::MAX {
@@ -260,6 +270,7 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            strings,
             globals: (0..symbols)
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
@@ -275,10 +286,11 @@ impl Window {
             packets: Packets::default(),
         };
         window.protect(0, size, RW)?;
-        for index in 0..symbols {
-            // The symbol root table follows the binding slots on RW pages.
-            // Neither the boxed array nor its elements move during execution.
-            let value = window.symbol(index).unwrap();
+        // Pinned literal roots follow the binding slots on RW pages.
+        let roots = (0..symbols)
+            .map(|i| window.symbol(i).unwrap())
+            .chain(window.strings.iter().map(LiteralString::tagged));
+        for (index, value) in roots.enumerate() {
             unsafe {
                 window
                     .base
@@ -295,6 +307,31 @@ impl Window {
         self.symbols
             .get(index)
             .map(|symbol| std::ptr::from_ref(symbol).expose_provenance() | HEAP_TAG as usize)
+    }
+
+    pub fn string_value(&self, value: usize) -> Option<String> {
+        self.strings
+            .iter()
+            .find(|s| s.tagged() == value)
+            .map(LiteralString::text)
+    }
+
+    /// Build a rooted bootstrap special from the compiler's symbol pool.
+    pub fn initialize_symbol_list(
+        &mut self,
+        index: usize,
+        items: &[usize],
+    ) -> Result<(), LoadError> {
+        let mut list = self.conses.nil();
+        for &item in items.iter().rev() {
+            let key = self.symbol(item).ok_or(LoadError::Bounds)?;
+            list = self.conses.cons(key, list).ok_or(LoadError::Memory)?;
+        }
+        self.globals
+            .get(index)
+            .ok_or(LoadError::Bounds)?
+            .store(list, Ordering::Release);
+        Ok(())
     }
 
     fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
@@ -341,11 +378,15 @@ impl Window {
     /// Link a whole compilation unit in a private window. Every slot has
     /// exactly one definition, so forward and recursive references are safe
     /// to relocate. A failed installation drops the entire unpublished unit.
-    pub fn link_unit(objects: Vec<Verified<'_>>, symbols: usize) -> Result<Self, LoadError> {
+    pub fn link_unit(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+    ) -> Result<Self, LoadError> {
         if objects.is_empty() {
             return Err(LoadError::Format);
         }
-        let mut w = Self::with_symbols(objects.len(), symbols)?;
+        let mut w = Self::with_literals(objects.len(), symbols, strings)?;
         for (slot, obj) in objects.into_iter().enumerate() {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);
@@ -400,6 +441,10 @@ impl Window {
                         })
                         .ok_or(LoadError::Fixup)?;
                     start + n + i * 8
+                }
+                Destination::String(i) => {
+                    self.strings.get(i as usize).ok_or(LoadError::Bounds)?;
+                    (self.slots + self.symbols.len() + i as usize) * size_of::<usize>()
                 }
                 Destination::Symbol(i) => {
                     self.symbol(i as usize).ok_or(LoadError::Bounds)?;

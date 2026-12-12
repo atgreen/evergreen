@@ -95,3 +95,39 @@ fn fail_without_running_a_partial_unit() {
     run(&["--eval", "1 2"], Err("one form"));
     run(&["--eval", "(car 42)"], Err("type error"));
 }
+
+#[test]
+fn target_identity_and_literals() {
+    run(
+        &[
+            "--tier",
+            "optimized",
+            "--eval",
+            "(if :egcl (lisp-implementation-type) nil)",
+        ],
+        Ok("\"Evergreen Common Lisp\"\n"),
+    );
+    run(
+        &["--eval", "(values (lisp-implementation-type) *features*)"],
+        Ok("\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :LINUX :X86-64)\n"),
+    );
+    // Poll inside a temporary dynamic binding and print both the moved
+    // list and the global default restored after the binding expires.
+    run(
+        &[
+            "--eval",
+            r#"(values (let ((*features* (list :private "π🦀")))
+                       (dotimes (i 3 *features*))) (car *features*))"#,
+        ],
+        Ok("(:PRIVATE \"π🦀\")\n:EGCL\n"),
+    );
+    run(
+        &[
+            "--tier",
+            "ssa",
+            "--eval",
+            r#"(values "" "a\"b\\c" "雪☃🌲abc")"#,
+        ],
+        Ok("\"\"\n\"a\\\"b\\\\c\"\n\"雪☃🌲abc\"\n"),
+    );
+}

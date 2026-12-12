@@ -3,6 +3,7 @@
 
 (defstruct (session (:constructor %session (world)))
   world on-action seed-definitions
+  (string-pool (make-array 8 :adjustable t :fill-pointer 0))
   (symbol-pool (make-array 8 :adjustable t :fill-pointer 0))
   (constants (make-hash-table))
   (helpers (make-hash-table))
@@ -24,12 +25,16 @@
         ((consp form) (and (eq (car form) 'quote) (= 2 (length form))))
         (t t)))
 
+(defun target-implementation-type () "Evergreen Common Lisp")
+
 (defun new-session (&optional (world (make-world)))
   (let ((s (%session world)))
     (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT")
           for value in (list (1- (ash 1 62)) (- (ash 1 62)) (ash 1 30))
           do (setf (gethash (standard-name s name) (session-constants s)) value))
-    (setf (gethash (standard-name s "CONSTANTP") (session-helpers s))
+    (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
+          #'target-implementation-type
+          (gethash (standard-name s "CONSTANTP") (session-helpers s))
           (lambda (form &optional env)
             (when env (assert (eq (environment-session env) s)))
             (known-constant-p s form)))

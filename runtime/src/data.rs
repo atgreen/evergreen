@@ -99,3 +99,33 @@ pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
     let ratio = unsafe { p.read() };
     Some((ratio.numerator as i128, ratio.denominator as i128))
 }
+
+/// Pinned literal strings contain a tagged length and packed Unicode
+/// scalar values. No scanned references occur in the payload.
+pub(crate) struct LiteralString(Box<[Words]>);
+
+impl LiteralString {
+    pub fn new(s: &str) -> Option<Self> {
+        let len = s.chars().count();
+        let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
+        let mut storage = vec![Words::default(); 1 + len.div_ceil(4)].into_boxed_slice();
+        storage[0] = Words([header(STRING_LAYOUT, logical).ok()? as usize, len << 1]);
+        for (i, ch) in s.chars().enumerate() {
+            storage[1 + i / 4].0[i / 2 % 2] |= (ch as usize) << (32 * (i % 2));
+        }
+        Some(Self(storage))
+    }
+
+    pub fn tagged(&self) -> usize {
+        self.0.as_ptr().expose_provenance() + HEAP_TAG as usize
+    }
+
+    pub fn text(&self) -> String {
+        (0..self.0[0].0[1] >> 1)
+            .map(|i| {
+                let ch = (self.0[1 + i / 4].0[i / 2 % 2] >> (32 * (i % 2))) as u32;
+                char::from_u32(ch).unwrap()
+            })
+            .collect()
+    }
+}

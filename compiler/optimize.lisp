@@ -73,7 +73,7 @@
           (ecase op
             (:label (setf (ssa-node-immediate n) (first args)
                           (ssa-node-before n) (snapshot id :before)))
-            ((:constant :symbol)
+            ((:constant :symbol :string)
              (destructuring-bind (dst imm) args
                (setf (ssa-node-immediate n) imm)
                (output dst)))
@@ -201,7 +201,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                   (setf op :constant imm (+ a b) (gethash out facts) imm))))
             (push (list* id op
                          (ecase op
-                           ((:constant :symbol) (list dst imm))
+                           ((:constant :symbol :string) (list dst imm))
                            ((:copy :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :single-add :single-mul) (cons dst args))
                            (:call (list* dst imm args))
                            (:fixnum-add (append (cons dst args) (list imm)))
