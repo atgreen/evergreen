@@ -84,7 +84,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
          (arity (core-function-arity core))
          (homes (core-function-homes core))
          (frame (* 16 (ceiling homes 2)))
-         (argument-registers '(7 6 2 8 9 10))
+         (argument-registers (argument-registers :x64))
          (arity-error (gensym)) (transfer (gensym))
          (entry-miss (gensym))
          (guards (entry-guards g))
@@ -221,7 +221,8 @@ at the bottom. The existing backedge and exit shuffles still apply."
            (fixup 4 id))
          (direct-call (args slot dst id &optional save)
            (assert (<= (length args) 6))
-           (mapc #'into argument-registers args)
+           (moves (parallel-moves (loop for r in argument-registers for src in args
+                                        collect (list (list :reg r) src))))
            (emit #xb9) (word32 (length args))
            (emit #x48 #x8b #x05) (fixup 1 slot)
            (emit #xff #x50 (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+))

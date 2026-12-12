@@ -7,7 +7,7 @@ sh bench/calls/build.sh "$d"
 (cd runtime && sbcl --script ../bench/calls/inspect.lisp "$d/abi.lisp" "$d/")
 cmp "$d/base-loop" "$d/T-loop"
 cargo run --quiet --offline --release --example calls -- "$d" inspect
-for tier in T reg; do
+for tier in T B O; do
     for part in loop step1; do
         (cd "$d" && objdump -D -b binary -mi386:x86-64 -Mintel "$tier-$part.bin") > "$d/dump"
         sed 's/[[:space:]]*$//' "$d/dump"

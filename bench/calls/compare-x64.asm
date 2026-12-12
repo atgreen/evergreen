@@ -86,7 +86,7 @@ Disassembly of section .data:
   97:	5d                   	pop    rbp
   98:	c3                   	ret
 
-reg-loop.bin:     file format binary
+B-loop.bin:     file format binary
 
 
 Disassembly of section .data:
@@ -142,7 +142,7 @@ Disassembly of section .data:
   db:	4d 8d 5f 68          	lea    r11,[r15+0x68]
   df:	e9 3f ef ff ff       	jmp    0xfffffffffffff023
 
-reg-step1.bin:     file format binary
+B-step1.bin:     file format binary
 
 
 Disassembly of section .data:
@@ -181,6 +181,100 @@ Disassembly of section .data:
   7c:	49 ff 47 68          	inc    QWORD PTR [r15+0x68]
   80:	4d 8d 5f 68          	lea    r11,[r15+0x68]
   84:	e9 ad ef ff ff       	jmp    0xfffffffffffff036
+
+O-loop.bin:     file format binary
+
+
+Disassembly of section .data:
+
+0000000000000000 <.data>:
+   0:	55                   	push   rbp
+   1:	48 89 e5             	mov    rbp,rsp
+   4:	48 81 ec 10 00 00 00 	sub    rsp,0x10
+   b:	48 83 f9 02          	cmp    rcx,0x2
+   f:	0f 85 92 00 00 00    	jne    0xa7
+  15:	31 c0                	xor    eax,eax
+  17:	48 89 bd f8 ff ff ff 	mov    QWORD PTR [rbp-0x8],rdi
+  1e:	48 89 b5 f0 ff ff ff 	mov    QWORD PTR [rbp-0x10],rsi
+  25:	48 f6 c7 01          	rex.W test dil,0x1
+  29:	0f 85 6b 00 00 00    	jne    0x9a
+  2f:	48 f6 c6 01          	rex.W test sil,0x1
+  33:	0f 85 61 00 00 00    	jne    0x9a
+  39:	48 89 fa             	mov    rdx,rdi
+  3c:	48 89 f3             	mov    rbx,rsi
+  3f:	48 f6 c2 01          	rex.W test dl,0x1
+  43:	0f 85 6d 00 00 00    	jne    0xb6
+  49:	48 39 da             	cmp    rdx,rbx
+  4c:	0f 8d 39 00 00 00    	jge    0x8b
+  52:	48 89 9d f0 ff ff ff 	mov    QWORD PTR [rbp-0x10],rbx
+  59:	48 89 d7             	mov    rdi,rdx
+  5c:	b9 01 00 00 00       	mov    ecx,0x1
+  61:	48 8b 05 98 bf ff ff 	mov    rax,QWORD PTR [rip+0xffffffffffffbf98]        # 0xffffffffffffc000
+  68:	ff 50 05             	call   QWORD PTR [rax+0x5]
+  6b:	0f 82 3e 00 00 00    	jb     0xaf
+  71:	48 89 85 f8 ff ff ff 	mov    QWORD PTR [rbp-0x8],rax
+  78:	48 8b 95 f8 ff ff ff 	mov    rdx,QWORD PTR [rbp-0x8]
+  7f:	48 8b 9d f0 ff ff ff 	mov    rbx,QWORD PTR [rbp-0x10]
+  86:	e9 b4 ff ff ff       	jmp    0x3f
+  8b:	48 89 d0             	mov    rax,rdx
+  8e:	b9 01 00 00 00       	mov    ecx,0x1
+  93:	f8                   	clc
+  94:	48 8d 65 00          	lea    rsp,[rbp+0x0]
+  98:	5d                   	pop    rbp
+  99:	c3                   	ret
+  9a:	49 ff 47 68          	inc    QWORD PTR [r15+0x68]
+  9e:	4d 8d 5f 68          	lea    r11,[r15+0x68]
+  a2:	e9 7c ef ff ff       	jmp    0xfffffffffffff023
+  a7:	49 8b 47 18          	mov    rax,QWORD PTR [r15+0x18]
+  ab:	49 89 47 10          	mov    QWORD PTR [r15+0x10],rax
+  af:	f9                   	stc
+  b0:	48 8d 65 00          	lea    rsp,[rbp+0x0]
+  b4:	5d                   	pop    rbp
+  b5:	c3                   	ret
+  b6:	48 89 95 f8 ff ff ff 	mov    QWORD PTR [rbp-0x8],rdx
+  bd:	48 89 9d f0 ff ff ff 	mov    QWORD PTR [rbp-0x10],rbx
+  c4:	49 ff 47 68          	inc    QWORD PTR [r15+0x68]
+  c8:	4d 8d 5f 68          	lea    r11,[r15+0x68]
+  cc:	e9 52 ef ff ff       	jmp    0xfffffffffffff023
+
+O-step1.bin:     file format binary
+
+
+Disassembly of section .data:
+
+0000000000000000 <.data>:
+   0:	55                   	push   rbp
+   1:	48 89 e5             	mov    rbp,rsp
+   4:	48 81 ec 10 00 00 00 	sub    rsp,0x10
+   b:	48 83 f9 01          	cmp    rcx,0x1
+   f:	0f 85 33 00 00 00    	jne    0x48
+  15:	31 c0                	xor    eax,eax
+  17:	48 89 bd f8 ff ff ff 	mov    QWORD PTR [rbp-0x8],rdi
+  1e:	48 89 85 f0 ff ff ff 	mov    QWORD PTR [rbp-0x10],rax
+  25:	48 f6 c7 01          	rex.W test dil,0x1
+  29:	0f 85 31 00 00 00    	jne    0x60
+  2f:	48 83 c7 02          	add    rdi,0x2
+  33:	0f 80 1e 00 00 00    	jo     0x57
+  39:	48 89 f8             	mov    rax,rdi
+  3c:	b9 01 00 00 00       	mov    ecx,0x1
+  41:	f8                   	clc
+  42:	48 8d 65 00          	lea    rsp,[rbp+0x0]
+  46:	5d                   	pop    rbp
+  47:	c3                   	ret
+  48:	49 8b 47 18          	mov    rax,QWORD PTR [r15+0x18]
+  4c:	49 89 47 10          	mov    QWORD PTR [r15+0x10],rax
+  50:	f9                   	stc
+  51:	48 8d 65 00          	lea    rsp,[rbp+0x0]
+  55:	5d                   	pop    rbp
+  56:	c3                   	ret
+  57:	48 83 ef 02          	sub    rdi,0x2
+  5b:	e9 00 00 00 00       	jmp    0x60
+  60:	48 89 bd f8 ff ff ff 	mov    QWORD PTR [rbp-0x8],rdi
+  67:	48 c7 c0 02 00 00 00 	mov    rax,0x2
+  6e:	48 89 85 f0 ff ff ff 	mov    QWORD PTR [rbp-0x10],rax
+  75:	49 ff 47 68          	inc    QWORD PTR [r15+0x68]
+  79:	4d 8d 5f 68          	lea    r11,[r15+0x68]
+  7d:	e9 b4 ef ff ff       	jmp    0xfffffffffffff036
 SBCL 2.6.10-1.fc44
 ; CHAIN
 ; Size: 77 bytes. Origin: #xB800BE91C0
