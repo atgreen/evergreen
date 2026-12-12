@@ -988,6 +988,35 @@ fn rest_parameters() {
 }
 
 #[test]
+fn keyword_parameters() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/keywords.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, expected| {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            )
+        };
+        call(
+            "main",
+            Ok(
+                "4\nNIL\n6\nNIL\n10\nNIL\n7\nT\n9\nT\n16\n(:SECOND 9 :X 7 :X 8)\n0\nT\n0\nNIL\n0\n(:X 0)\nNIL\n5\n6\n42\n8\n12\n",
+            ),
+        );
+        let trace = call("fast", Ok("NIL\nT\nNIL\nNIL\n3\nNIL\n0\nT\n4\nT\n1\nT\n"));
+        assert!(trace.contains("deoptimizations=0"), "{trace}");
+        for entry in ["bad-odd", "bad-key", "bad-allow"] {
+            call(entry, Err("wrong argument count"));
+        }
+    }
+}
+
+#[test]
 fn nested_source_location() {
     let source = concat!(
         env!("CARGO_MANIFEST_DIR"),

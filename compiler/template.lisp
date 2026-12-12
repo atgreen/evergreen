@@ -538,6 +538,12 @@
                (load-home 0 src)
                (emit-fixnum-test c low high (lambda () (load-home 0 truth)))
                (store-home dst 0)))
+            (:branch-eq
+             (destructuring-bind (a b target) operands
+               (load-home 0 a)
+               (load-home 2 b)
+               (emit #x48 #x39 #xd0)
+               (branch #x84 target)))
             (:branch-nil
              (destructuring-bind (src target) operands
                (load-home 0 src)
