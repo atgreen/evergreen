@@ -486,6 +486,17 @@ fn check_argument_ranges(files: &HashMap<String, Vec<u8>>) {
     for target in [base, hot] {
         assert_eq!(unsafe { w.invoke(target, &[]) }, Err(1));
         assert_eq!(unsafe { w.invoke(target, &[0; 258]) }, Err(1));
+        let text = w.conses.string("root").unwrap();
+        let object = w.conses.instance(8, &[text]).unwrap();
+        let hash = w.conses.identity_hash(object).unwrap();
+        let result = unsafe { w.invoke_values(target, &[object; 7], Some(&mut [])) }.unwrap();
+        let moved = result[1];
+        assert_ne!(object, moved);
+        assert_eq!(result[2], moved);
+        assert_eq!(w.conses.identity_hash(moved), Some(hash));
+        let leaf = w.conses.slot(moved, 0).unwrap();
+        assert_ne!(leaf, text);
+        assert_eq!(w.conses.string_value(leaf).as_deref(), Some("root"));
         for n in [1, 5, 6, 7, 8, 9, 255, 256, 257] {
             let cell = w.conses.cons(10, 12).unwrap();
             let args = vec![cell; n];

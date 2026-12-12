@@ -198,9 +198,11 @@ The implementation order follows these dependencies.
    declarations directly from the compiler sources. They project the
    constructor operands into a list on SBCL to test binding and default
    evaluation. The CLI cannot instantiate these plans yet.
-2. **Moving storage** (eg2-6uf). Give the collector a shared description
-   of tagged instance fields. Test mixed cycles, hash stability, promotion
-   and the write barrier on old instances containing young references.
+2. **Moving storage** (eg2-6uf). The heap traces all tagged instance slots.
+   Mixed cycles, identity hashes, promotion and old-to-young stores have
+   collector tests. Both T1 and T2 pass aliased instances through native
+   argument roots at a forced collection. These tests construct the
+   initial instance through the heap API.
 3. **Native operations** (eg2-efg). Lower a positional constructor, reader,
    predicate, shallow copier and SETF writer from Lisp through both
    compilers. Use full layout guards and a Lisp subtype path. An optimized

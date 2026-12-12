@@ -5,8 +5,9 @@ A native Common Lisp implementation under development. In the planned architectu
 **Status** — R1 native compiler preview on Linux x86-64. The `egcl`
 executable runs a restricted Common Lisp subset with a choice of T1
 and T2 compilers. The Rust runtime verifies and installs native bodies.
-A [moving cons collector](docs/concurrency.md#native-collector-checkpoint)
-updates mapped stack roots at safepoints. SBCL hosts the cross-compiler.
+A [moving collector](docs/concurrency.md#native-collector-checkpoint)
+updates mapped stack roots at safepoints for conses, strings and ordinary
+instances. Structure construction is still internal. SBCL hosts the cross-compiler.
 The next milestone covers self-hosting, conditions, native FASLs and
 debugger metadata. Automatic tiering and additional platforms are later
 [release milestones](docs/compiler.md#milestones-and-exit-criteria).
