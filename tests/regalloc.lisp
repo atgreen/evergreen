@@ -290,3 +290,23 @@
                (save-body (pathname (second sb-ext:*posix-argv*))
                           (concatenate 'string name "-T2")
                           (specialize core id 1 nil))))))
+
+;; Cross the stack padding and signed-immediate boundaries. The caller
+;; reverses arguments so words must move between registers and the stack.
+(loop for n in '(7 8 127 128 255 256)
+      for first-id from 500 by 3
+      for inputs = (loop for i below n collect i)
+      do (flet ((fixture (kind id ops)
+                  (let ((name (format nil "~A-~D" kind n))
+                        (core (test-core n n ops)))
+                    (setf (core-function-recovery core) nil)
+                    (egcl.abi::save-test name id 1 n n ops)
+                    (save-body (pathname (second sb-ext:*posix-argv*))
+                               (concatenate 'string name "-T2")
+                               (specialize core id 1 nil)))))
+           (fixture "WIDE" first-id `((1 :poll) (2 :return ,@inputs)))
+           (fixture "DIRECT" (1+ first-id)
+                    `((1 :save-call nil 0 ,@(reverse inputs)) (2 :return-saved)))
+           (fixture "PACKED" (+ first-id 2)
+                    `((1 :save-values ,@(reverse inputs)) (2 :combine-values 1 0)
+                      (3 :return-saved)))))

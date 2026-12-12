@@ -73,7 +73,7 @@
            (simplify (core)
              (let ((dst (core-function-homes core)) (changed nil))
                (loop for (call ret) on (core-function-operations core)
-                     when (and (< dst 64) (eq (second call) :save-call)
+                     when (and (< dst egcl.abi::+home-limit+) (eq (second call) :save-call)
                                (eq (second ret) :return-saved)
                                (single-p (aref cores (fourth call))))
                        do (setf (second call) :call (third call) dst
@@ -132,8 +132,8 @@
             for homes = (core-function-homes core)
             for ops = (core-function-operations core)
             do (identity-fields (core-function-name core))
-               (unless (and (<= arity 6) (<= homes 64))
-                 (error "~A needs ~D arguments and ~D homes (limits 6 and 64)"
+               (unless (and (<= arity egcl.abi::+stack-argument-limit+) (<= homes egcl.abi::+home-limit+))
+                 (error "~A needs ~D arguments and ~D homes (limits 256 and 1024)"
                         (core-function-name core) arity homes))
                (word arity)
                (word (cond ((find :cons ops :key #'second) 1)
