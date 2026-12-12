@@ -77,3 +77,25 @@
 (load "../bench/compile.lisp")
 (compile-kernels (pathname (second sb-ext:*posix-argv*)))
 (load "../tests/regalloc.lisp")
+
+(in-package #:egcl.abi)
+(save-test "GC-CLEANUP" 201 1 0 1
+           '((1 :poll) (2 :constant 0 99) (3 :return 0 0 0 0 0 0)))
+(save-test "DISCARD" 202 1 0 1
+           '((1 :call 0 0) (2 :poll) (3 :return 0)))
+(save-test "LONG" 204 1 1 1 `((1 :return ,@(make-list 130 :initial-element 0))))
+(save-test "FAIL-AFTER-SAVE" 205 1 0 1
+           '((1 :save-call nil 0) (2 :call 0 1 0) (3 :return-saved)))
+
+(in-package #:egcl.xc)
+(let* ((s (new-session)) (w (session-world s))
+       (slots (loop for name in '("PRODUCE" "CLEAN" "INNER") for i from 0
+                    collect (cons (target-symbol w nil name) i))))
+  (with-input-from-string (in "
+      (defun produce () (values 1 (cons 2 nil) 3 (cons 4 nil) 5))
+      (defun inner () (multiple-value-prog1 (produce) (clean)))
+      (defun outer () (multiple-value-prog1 (produce) (inner) (clean)))
+      (defun mutate (x) (values x (setf x 9) x))
+      (defun none () (values))")
+    (loop for (name . bytes) in (compile-seed-file s in slots)
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes))))

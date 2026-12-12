@@ -206,11 +206,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         if phase == Phase::AfterCall {
             let call = *pending.next().ok_or(LoadError::Resume)?;
-            // JC rel32 followed by MOV [rbp+disp32],rax.
-            if prev.is_none_or(|(op, p)| op != operation || p >= call)
-                || call.checked_add(13) != Some(pc)
-                || !text[call as usize + 6..].starts_with(&[0x48, 0x89, 0x85])
-            {
+            // After JC rel32 the entire primary store or packet
+            // publication must complete before an after-call resume.
+            let result = text
+                .get(call as usize + 6..pc as usize)
+                .ok_or(LoadError::Resume)?;
+            let single = result.len() == 7 && result.starts_with(&[0x48, 0x89, 0x85]);
+            let packet = result.len() == 13
+                && result.starts_with(&[0x48, 0x89, 0xc6, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97])
+                && result[9..] == EXEC_CAPTURE.to_le_bytes();
+            if prev.is_none_or(|(op, p)| op != operation || p >= call) || !(single || packet) {
                 return Err(LoadError::Resume);
             }
         }

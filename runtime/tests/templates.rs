@@ -53,6 +53,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 #[test]
 fn native_pipeline() {
     let files = fixtures();
+    check_values(&files);
     check_moving_gc(&files);
     check_split_gc(&files);
     check_allocation_poll(&files["STACK-ONLY"]);
@@ -447,5 +448,51 @@ fn check_split_gc(files: &HashMap<String, Vec<u8>>) {
         assert!(w.conses.cons(0, 0).is_some());
         assert!(w.conses.cons(0, 0).is_some());
         assert!(w.conses.cons(0, 0).is_none());
+    }
+}
+
+fn check_values(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(3).unwrap();
+    let install = |w: &mut Window, name: &str| w.install(verify(&files[name]).unwrap()).unwrap();
+    for (slot, name) in ["PRODUCE", "GC-CLEANUP", "INNER"].into_iter().enumerate() {
+        let body = install(&mut w, name);
+        w.bind(slot as u32, body).unwrap();
+    }
+    // A resume at the ordinary single-value PC would skip part of
+    // publication, leaving the packet empty and the tail untraced.
+    let mut broken = files["OUTER"].clone();
+    let word = |i: usize| u32::from_le_bytes(broken[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+    let calls = 15 + 3 * word(12);
+    let after = (calls + word(13) + 5) * 4;
+    let early = (word(calls) + 13) as u32;
+    broken[after..after + 4].copy_from_slice(&early.to_le_bytes());
+    assert!(matches!(verify(&broken), Err(LoadError::Resume)));
+    let outer = install(&mut w, "OUTER");
+    let discard = install(&mut w, "DISCARD");
+    let failed = install(&mut w, "FAIL-AFTER-SAVE");
+    let long = install(&mut w, "LONG");
+    let mutate = install(&mut w, "MUTATE");
+    let none = install(&mut w, "NONE");
+    let nil = w.conses.nil();
+    // All live references are in the native frames or suspended packets.
+    unsafe {
+        assert_eq!(w.invoke_values(long, &[42], None).unwrap(), vec![42; 130]);
+        assert_eq!(w.invoke(none, &[]).unwrap()[..2], [0, nil]);
+        assert_eq!(w.invoke_values(mutate, &[4], None).unwrap(), [4, 18, 18]);
+        assert_eq!(w.invoke_values(failed, &[], Some(&mut [])), Err(1));
+        assert_eq!(w.invoke_values(discard, &[], Some(&mut [])).unwrap(), [2]);
+        assert_eq!(w.conses.nursery_bytes(), 0);
+        let result = w.invoke_values(outer, &[], Some(&mut [])).unwrap();
+        assert_eq!(result.len(), 5);
+        assert_eq!([result[0], result[2], result[4]], [2, 6, 10]);
+        assert_eq!(w.conses.fields(result[1]), Some((4, nil)));
+        assert_eq!(w.conses.fields(result[3]), Some((8, nil)));
+        // A redefinition may change the number of returned values.
+        w.bind(0, none).unwrap();
+        assert!(
+            w.invoke_values(outer, &[], Some(&mut []))
+                .unwrap()
+                .is_empty()
+        );
     }
 }
