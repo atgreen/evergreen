@@ -1071,7 +1071,7 @@ fn check_unroll(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_bindings(files: &HashMap<String, Vec<u8>>) {
-    let mut w = Window::with_symbols(6, 2).unwrap();
+    let mut w = Window::with_symbols(7, 2).unwrap();
     let mut ids = HashMap::new();
     for (slot, name) in [
         "GC-CLEANUP",
@@ -1106,11 +1106,19 @@ fn check_bindings(files: &HashMap<String, Vec<u8>>) {
     };
     assert_eq!(call(&mut w, "READ-CURRENT", &[]), Err(7));
     assert_eq!(call(&mut w, "SET-CURRENT", &[34]), Ok(vec![34]));
-    let result = call(&mut w, "OBSERVE-UNWIND", &[6, nil]).unwrap();
-    assert_eq!(result[0], 6);
-    let (outer, rest) = w.conses.fields(result[1]).unwrap();
-    assert_eq!(outer, 6);
-    assert_eq!(w.conses.fields(rest), Some((8, nil)));
+    w.bind(6, ids["LEAVE-BOUND"]).unwrap();
+    let relay = w.install(verify(&files["BOUND-RELAY"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["BOUND-RELAY-T2"]).unwrap(), relay, &[])
+        .unwrap();
+    for target in [ids["LEAVE-BOUND"], relay, hot] {
+        w.bind(5, target).unwrap();
+        let result = call(&mut w, "OBSERVE-UNWIND", &[6, nil]).unwrap();
+        assert_eq!(result[0], 6);
+        let (outer, rest) = w.conses.fields(result[1]).unwrap();
+        assert_eq!(outer, 6);
+        assert_eq!(w.conses.fields(rest), Some((8, nil)));
+    }
     let mut log = call(&mut w, "LEXICAL-UNWIND", &[6, nil]).unwrap()[0];
     for expected in [6, 14, 6, 12] {
         let (event, rest) = w.conses.fields(log).unwrap();

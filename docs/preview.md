@@ -84,6 +84,11 @@ arguments the caller places the rest directly on the native stack.
 For 257 or more it passes one stack word pointing to a vector holding
 argument seven onward. The caller reclaims the stack space on normal
 and exceptional return.
+DEFUN also accepts `&aux`. Each initializer sees earlier parameters
+and bindings, including special bindings. An omitted initializer
+supplies NIL. Auxiliary variables consume homes without changing
+the argument count. See [the binding examples](../tests/preview/aux.lisp).
+
 For example, this call prints 9 followed by 1 through 6 on separate lines.
 
 ```sh
@@ -105,7 +110,9 @@ bootstrap range signals an error. Deep recursion can exhaust the native
 stack. The printer is diagnostic and does not escape symbol names.
 
 T2 supports arithmetic, loops, ordinary calls, CONS, LIST, CAR and CDR.
-Dynamic exits and dynamic special bindings require T1. Both compilers support
+Both compilers support binding, reading and assigning special variables.
+Explicit nonlocal control forms such as CATCH and THROW require T1.
+Both compilers support
 symbol and Unicode string literals and [variable result counts](../tests/preview/packets.lisp).
 A final call with no cleanup forwards all results directly through
 the caller's epilogue. The frame stays on the stack during the call.

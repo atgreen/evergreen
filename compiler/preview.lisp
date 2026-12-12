@@ -87,6 +87,7 @@
     (unless (member (second op)
                     '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :tag-test :format
                        :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
+                       :bind-special :read-special :write-special :unbind-special
                        :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
                        :symbol :string :character :char :char-code :cons :car :cdr))
       (error "cannot lower ~S. Use --tier T1." (second op))))

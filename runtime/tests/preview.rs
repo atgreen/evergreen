@@ -893,3 +893,41 @@ fn packed_arguments() {
     std::fs::remove_file(script).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn sequential_aux_bindings() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/aux.lisp");
+    for tier in ["T1", "T2"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok("NIL\n4\n7\n7\n3\n30\n"),
+        );
+        let trace = run(
+            &[
+                "--tier", tier, "--trace", "--entry", "recover", "--script", script, "1/2",
+            ],
+            Ok("3/2\n1\n10\n"),
+        );
+        if tier == "T2" {
+            assert!(trace.contains("deoptimizations=1"));
+        }
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(let ((x 1)) (declare (special x missing)) (values x missing))",
+            ],
+            Err("unbound special variable"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(let ((x 3)) (declare (special x)) (setf x 8) (values x (+ x 1)))",
+            ],
+            Ok("8\n9\n"),
+        );
+    }
+}
