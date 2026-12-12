@@ -98,6 +98,13 @@
              (unless (and (null args) (= depth 1)) (error "Invalid saved return"))
              (event)
              (setf active nil))
+            ((:bind-special :write-special :read-special)
+             (destructuring-bind (home index) args
+               (check-type index (unsigned-byte 32))
+               (event)
+               (setf (ssa-node-immediate n) index)
+               (if (eq op :read-special) (output home) (inputs home))))
+            (:unbind-special (assert (null args)) (event))
             (:pack-arguments
              (destructuring-bind (dst groups) args
                (check-type groups (unsigned-byte 32))
@@ -269,7 +276,9 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                            ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :extend-values :nth-value :single-add :single-mul) (cons dst args))
                            ((:fixnum-test :tag-test) (cons dst (append args imm)))
                            ((:call :format :forward-call :save-call) (list* dst imm args))
-                           (:pack-arguments (list dst imm))
+                           ((:read-special :pack-arguments) (list dst imm))
+                           ((:bind-special :write-special) (list (first args) imm))
+                           (:unbind-special nil)
                            (:combine-values imm)
                            ((:bind-values :pop-value) (mapcar #'home (ssa-node-packet-outputs n)))
                            ((:save-values :return-saved) args)
