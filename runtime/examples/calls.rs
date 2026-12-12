@@ -4,10 +4,42 @@ use common::{cpu_ns, sync};
 use egcl_runtime::{code::Window, object::verify};
 use std::{env, fs, path::Path, time::Instant};
 
+fn inspect(dir: &Path) {
+    for tier in ["T", "reg"] {
+        let mut w = Window::reserve(2).unwrap();
+        let mut caller = 0;
+        for part in ["step1", "loop"] {
+            let bytes = fs::read(dir.join(format!("{tier}-{part}"))).unwrap();
+            let obj = verify(&bytes).unwrap();
+            let id = if tier == "reg" {
+                let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
+                let original = w.install(verify(&base).unwrap()).unwrap();
+                w.install_specialized(obj, original, &[]).unwrap()
+            } else {
+                w.install(obj).unwrap()
+            };
+            if part == "step1" {
+                w.bind(0, id).unwrap();
+            } else {
+                caller = id;
+            }
+            fs::write(dir.join(format!("{tier}-{part}.bin")), w.text(id).unwrap()).unwrap();
+        }
+        // Trusted generated code, same tagged arguments as the call control.
+        let args = [34, 34 + (2 << 22)];
+        let result = unsafe { w.invoke_values(caller, &args, None) }.unwrap();
+        assert_eq!(result, [args[1]]);
+        assert_eq!(w.last_deopts, 0);
+    }
+}
+
 fn main() {
     let params: Vec<_> = env::args().collect();
     let dir = Path::new(&params[1]);
     let workload = params[2].as_str();
+    if workload == "inspect" {
+        return inspect(dir);
+    }
     let chain = &params[3];
     let pressure = workload == "pressure";
     let many = workload == "many";
