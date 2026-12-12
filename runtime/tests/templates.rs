@@ -5,7 +5,7 @@ use egcl_runtime::{
 };
 use std::{fs, process::Command};
 
-fn fixtures() -> [Vec<u8>; 13] {
+fn fixtures() -> [Vec<u8>; 14] {
     let path = std::env::temp_dir().join(format!("egcl-test-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let result = Command::new("sbcl")
@@ -38,6 +38,7 @@ fn fixtures() -> [Vec<u8>; 13] {
         "AFTER-CHANGE",
         "WHEN",
         "UNLESS",
+        "SSA",
     ]
     .map(|name| fs::read(path.join(name)).unwrap());
     assert!(!path.join("COMPILE-ONLY").exists());
@@ -61,7 +62,9 @@ fn install_call_rebind() {
         after,
         when,
         unless,
+        ssa,
     ] = fixtures();
+    check_ssa(&ssa, &add);
     check_library(&when, &unless);
     let mut changes = Window::reserve(1).unwrap();
     for (body, expected) in [(before, 6), (after, 18)] {
@@ -207,5 +210,29 @@ fn check_library(when: &[u8], unless: &[u8]) {
         let (active, inactive) = if inverted { (no, yes) } else { (yes, no) };
         assert_eq!(inactive, nil);
         assert_eq!(w.conses.fields(active), Some((progn, body)));
+    }
+}
+
+fn check_ssa(bytes: &[u8], add: &[u8]) {
+    let mut w = Window::reserve(1).unwrap();
+    let add = w.install(verify(add).unwrap()).unwrap();
+    w.bind(0, add).unwrap();
+    let id = w.install(verify(bytes).unwrap()).unwrap();
+    let meta = w.metadata(id).unwrap();
+    assert_eq!(meta.definition, 42);
+    assert!(
+        meta.resumes
+            .iter()
+            .any(|r| r.phase == Phase::AfterCall && r.operation == 5)
+    );
+    // The fixture computes X + (2 + 3) via a single bounded direct call.
+    unsafe {
+        for x in -1000isize..=1000 {
+            assert_eq!(
+                w.invoke(id, &[(x * 2) as usize]).unwrap()[1],
+                ((x + 5) * 2) as usize
+            );
+        }
+        assert_eq!(w.invoke(id, &[i64::MAX as usize - 1]), Err(4));
     }
 }

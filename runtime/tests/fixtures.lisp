@@ -69,3 +69,6 @@
                            :element-type '(unsigned-byte 8)
                            :direction :output :if-exists :error)
              (write-sequence bytes f))))
+
+(load "../compiler/optimize.lisp")
+(load "../tests/ssa.lisp")
