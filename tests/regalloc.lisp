@@ -126,3 +126,55 @@
     (assert (handler-case (with-input-from-string (in source)
                             (lower-seed s (read-target w in) nil) nil)
               (error () t)))))
+
+;; The overflowing instruction may already have overwritten an operand.
+;; Compare all results and the exact deopt count with the untouched baseline.
+(let* ((s (new-session)) (w (session-world s)))
+  (with-input-from-string (in "
+      (defun plus-two (x y) (+ x y))
+      (defun minus-two (x y) (- x y))
+      (defun plus-neg (x) (+ x -1))
+      (defun minus-neg (x) (- x -1))
+      (defun double-it (x) (+ x x))
+      (defun saved-lhs (x) (+ x (+ 2 (setf x 4))))
+      (defun nested (n)
+        (let ((sum 0))
+          (dotimes (i n sum)
+            (dotimes (j n) (setf sum (+ sum j))))))")
+    (loop for id from 301 for form = (read-target w in nil nil)
+          for core = (and form (lower-seed s form nil))
+          for name = (and core (symbol-name (core-function-name core))) while core
+          do (egcl.abi::save-test name id 1 (core-function-arity core)
+                                  (core-function-homes core) (core-function-operations core))
+             (save-body (pathname (second sb-ext:*posix-argv*)) (concatenate 'string name "-HOT")
+                        (specialize core id 1 nil)))))
+
+(let* ((core (third (benchmark-cores)))
+       (g (build-ssa core 102 1))
+       (plan (allocate-registers g :x64)))
+  (assert (equal (symbol-name (core-function-name core)) "BENCH-ARITHMETIC"))
+  (dolist (*loop-copies* '(1 2 4 8))
+    (dolist (*poll-each-copy* '(t nil))
+      (let* ((order (emission-order plan))
+             (polls (loop for (p index mode) in order
+                          count (and (eq :poll (ssa-node-op (placement-node p)))
+                                     (not (eq mode :shuffle))))))
+        (assert (= polls (if *poll-each-copy* *loop-copies* 1)))
+        (assert (= *loop-copies* (count :exit-ge order
+                                        :key (lambda (entry)
+                                               (ssa-node-op (placement-node (car entry)))))))))
+    (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "UNROLL-~D" *loop-copies*)
+               (specialize core 102 1 nil))))
+
+;; A counter rewrite, a non-unit step, or a changed limit invalidates
+;; the distance proof even if the rest of the loop has the same shape.
+(flet ((group-p (body)
+         (let* ((core (test-core 2 3
+                        (append '((1 :label head) (2 :poll) (3 :exit-ge 0 1 end))
+                                body '((8 :jump head) (9 :label end) (10 :return 0)))))
+                (plan (allocate-registers (build-ssa core 400 1) :x64)))
+           (find :group (emission-order plan) :key #'third))))
+  (assert (group-p '((4 :constant 2 1) (5 :add 0 0 2))))
+  (assert (not (group-p '((4 :constant 2 2) (5 :add 0 0 2)))))
+  (assert (not (group-p '((4 :constant 2 1) (5 :add 0 0 2) (6 :copy 1 2)))))
+  (assert (not (group-p '((4 :constant 2 1) (5 :add 0 0 2) (6 :add 0 0 2))))))

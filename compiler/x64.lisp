@@ -1,6 +1,82 @@
 ;;; Register-selected x86-64 instructions for the first speculative SSA tier.
 (in-package #:egcl.xc)
 
+(defvar *loop-copies* 4)
+(defvar *group-exits* t)
+(defvar *poll-each-copy* nil)
+(defvar *loop-alignment* 1)
+(defvar *rotate-loops* t)
+(defvar *undo-overflow* t)
+
+(defun unit-induction-p (test body)
+  "Require exactly one increment of the tested home, a literal unit step
+and no write to its limit. The caller excludes calls and side exits."
+  (destructuring-bind (counter limit) (mapcar #'ssa-value-home (ssa-node-inputs test))
+    (let ((found nil))
+      (loop for step across body for n = (placement-node step)
+            for value = (ssa-node-output n) for home = (and value (ssa-value-home value))
+            do (cond ((eql home limit) (return nil))
+                     ((eql home counter)
+                      (unless (and (not found) (eq (ssa-node-op n) :add)
+                                   (eq (first (ssa-node-inputs n)) (first (ssa-node-inputs test)))
+                                   (let ((inc (ssa-value-producer (second (ssa-node-inputs n)))))
+                                     (and (eq (ssa-node-op inc) :constant)
+                                          (eql 1 (ssa-node-immediate inc)))))
+                        (return nil))
+                      (setf found t)))
+            finally (return found)))))
+
+(defun emission-order (plan)
+  "Rotate a simple counted loop after allocation. Keep the first-entry
+shuffle outside the loop, then execute exactly the original poll and test
+at the bottom. The existing backedge and exit shuffles still apply."
+  (check-type *loop-copies* (integer 1 8))
+  (let ((steps (coerce (register-plan-placements plan) 'vector))
+        (order nil))
+    (labels ((node-at (i) (and (< i (length steps)) (placement-node (aref steps i))))
+             (op (i) (and (node-at i) (ssa-node-op (node-at i))))
+             (target (i) (ssa-node-immediate (node-at i)))
+             (place (i &optional mode label)
+               (push (list (aref steps i) i mode label) order))
+             (backedge (i)
+               (when (and *rotate-loops* (eq :label (op i))
+                          (eq :poll (op (+ i 1))) (eq :exit-ge (op (+ i 2))))
+                 (loop for j from (+ i 3) below (length steps)
+                       when (member (op j) '(:label :return :jump :branch-nil :exit-ge))
+                         return (and (eq (op j) :jump)
+                                     (eql (target j) (target i))
+                                     (eq (op (1+ j)) :label)
+                                     (eql (target (1+ j)) (target (+ i 2)))
+                                     j)))))
+      (loop for i from 0 below (length steps) for end = (backedge i)
+            do (if end
+                   (let ((body (gensym)))
+                     (place i :enter body)
+                     ;; Duplicate only short, straight-line, call-free regions.
+                     (let* ((start (+ i 3))
+                            (simple (and (<= 1 (- end start) 16)
+                                         (loop for k from start below end
+                                               always (member (op k) '(:constant :copy :add
+                                                                       :sub :logand :aref)))))
+                            (copies (if simple *loop-copies* 1))
+                            (tail (and (> copies 1) *group-exits* (not *poll-each-copy*)
+                                       (unit-induction-p (node-at (+ i 2)) (subseq steps start end))
+                                       (gensym))))
+                       (dotimes (k copies)
+                         (when (plusp k)
+                           (place (1+ i) (if *poll-each-copy* :repeat :shuffle))
+                           (place (+ i 2) (if tail :shuffle :repeat)
+                                  (and (= k (1- copies)) tail)))
+                         (loop for j from start below end do (place j (and (plusp k) :repeat)))
+                         (place end (if (zerop k) :back :repeat)))
+                       (place i :header)
+                       (place (1+ i))
+                       (if tail (place (+ i 2) :group (list body tail copies))
+                           (place (+ i 2) :exit body)))
+                     (setf i end))
+                   (place i))))
+    (nreverse order)))
+
 (defun x64-body (g plan)
   (assert (eq (register-plan-target plan) :x64))
   (let* ((c (egcl.abi::make-body-code))
@@ -15,7 +91,7 @@
          (facts (flow-facts g guards (remove nil (mapcar #'placement-inline
                                                          (register-plan-placements plan)))))
          (left nil) (right nil)
-         (exits nil) (edges nil))
+         (exits nil) (edges nil) (undo nil))
     (assert (<= 0 arity 6))
     (assert (<= arity homes 64))
     (labels
@@ -81,20 +157,29 @@
                     (rr #x09 0 (register b))
                     (emit #xa8 1)
                     (branch #x85 (guard-target p)))))
+         (arithmetic (op r b)
+           (if (eq (car b) :imm)
+               (let* ((imm (* 2 (second b))) (short (typep imm '(signed-byte 8))))
+                 (rex 0 r) (emit (if short #x83 #x81))
+                 (modrm #xc0 (ecase op (:add 0) (:sub 5) (:logand 4)) r)
+                 (if short (emit (logand imm 255)) (word32 imm)))
+               (rr (ecase op (:add #x01) (:sub #x29) (:logand #x21)) r (register b))))
          (binary (op dst a b p)
            (pair-check a b p)
-           ;; A failing guard must still see the old destination.
            (let* ((safe (nth-value 1 (numeric-range op left right)))
-                  (r (if (and safe (or (equal a b) (not (equal dst b))))
+                  ;; On overflow the wrapped result and the unchanged RHS
+                  ;; reconstruct the old LHS exactly modulo 2^64.
+                  (invert (and *undo-overflow* (not safe) (equal dst a) (not (equal a b))))
+                  (r (if (or invert (and safe (or (equal a b) (not (equal dst b)))))
                          (register dst) 0)))
              (into r a)
-             (if (eq (car b) :imm)
-                 (let* ((imm (* 2 (second b))) (short (typep imm '(signed-byte 8))))
-                   (rex 0 r) (emit (if short #x83 #x81))
-                   (modrm #xc0 (ecase op (:add 0) (:sub 5) (:logand 4)) r)
-                   (if short (emit (logand imm 255)) (word32 imm)))
-                 (rr (ecase op (:add #x01) (:sub #x29) (:logand #x21)) r (register b)))
-             (unless safe (branch #x80 (guard-target p)))
+             (arithmetic op r b)
+             (cond (invert
+                    (let ((cold (gensym)))
+                      (branch #x80 cold)
+                      (push (list cold (ecase op (:add :sub) (:sub :add))
+                                  r b (guard-target p)) undo)))
+                   ((not safe) (branch #x80 (guard-target p))))
              (move-one dst (list :reg r))))
          (vector-check (vector failure)
            (into 0 vector)
@@ -149,32 +234,56 @@
                       (when (plusp (cdr guard))
                         (emit #x48 #x81 #x78 1) (word32 (* 2 (cdr guard)))
                         (branch #x82 entry-miss)))))
-      (loop for p in (register-plan-placements plan) for state across facts do
+      (loop for (p index mode body) in (emission-order plan) for state = (aref facts index) do
         (let* ((n (placement-node p)) (id (ssa-node-id n)) (op (ssa-node-op n))
                (imm (ssa-node-immediate n)) (args (placement-inputs p))
                (a (first args)) (b (second args)) (dst (placement-result p)))
           (let ((inputs (ssa-node-inputs n)))
             (setf left (and state inputs (aref state (ssa-value-home (first inputs))))
                   right (and state (second inputs) (aref state (ssa-value-home (second inputs))))))
-          (moves (placement-moves p))
-          (when (eq op :label) (label imm))
-          (resume id 0)
+          (unless (eq mode :header) (moves (placement-moves p)))
+          (if (eq mode :enter)
+              (progn
+                (branch nil imm)
+                ;; First entry jumps over padding. Loop edges target the body.
+                (loop repeat (mod (- (egcl.abi::pc c)) *loop-alignment*) do (emit #x90))
+                (label body))
+              (unless (member mode '(:repeat :shuffle))
+                (when (eq op :label) (label imm)) (resume id 0)))
           (ecase op
             ((:label :constant))
             (:copy (move-one dst a))
-            (:jump (moves (placement-edge p)) (branch nil imm))
+            (:nil
+             (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
+             (move-one dst '(:reg 0)))
+            (:jump (moves (placement-edge p)) (unless (member mode '(:back :repeat)) (branch nil imm)))
             (:exit-ge
-             (pair-check a b p)
-             (rr #x39 (register a) (register b))
-             (branch #x8d (edge-target p imm)))
+             (if (eq mode :shuffle)
+                 (when body (label body))
+                 (progn
+                   (pair-check a b p)
+                   (rr #x39 (register a) (register b))
+                   (case mode
+                     (:exit (branch #x8c body) (moves (placement-edge p)))
+                     (:group
+                      ;; After the signed exit test the positive distance
+                      ;; fits an unsigned word even at opposite fixnum limits.
+                      (branch #x8d (edge-target p imm))
+                      (destructuring-bind (full tail copies) body
+                        (into 0 b) (rr #x29 0 (register a))
+                        (emit #x48 #x83 #xf8 (* copies 2))
+                        (branch #x83 full)
+                        (branch nil tail)))
+                     (t (branch #x8d (edge-target p imm)))))))
             (:branch-nil
              (into 0 a)
              (emit #x49 #x3b #x47 egcl.abi::+exec-nil+)
              (branch #x84 (edge-target p imm)))
             (:poll
              ;; Transfer to the original mapped poll if service is requested.
-             (emit #x49 #x83 #x7f egcl.abi::+exec-poll+ 0)
-             (branch #x85 (guard-target p)))
+             (unless (eq mode :shuffle)
+               (emit #x49 #x83 #x7f egcl.abi::+exec-poll+ 0)
+               (branch #x85 (guard-target p))))
             ((:add :sub :logand) (binary op dst a b p))
             (:aref (read-vector dst a b p))
             (:cons-ref
@@ -209,6 +318,8 @@
       (label transfer) (leave-body #xf9)
       (loop for (stub move-list target) in edges
             do (label stub) (moves move-list) (branch nil target))
+      (loop for (stub inverse r rhs target) in undo
+            do (label stub) (arithmetic inverse r rhs) (branch nil target))
       (loop for (p . stub) in exits do
         (label stub)
         ;; No poll until canonical homes are restored. Only dead slots may

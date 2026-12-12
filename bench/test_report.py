@@ -53,6 +53,14 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_loop_studies(self):
+        for group in (pairs.LOOPS, pairs.ALIGNMENTS, pairs.UNROLL, pairs.GROUPS):
+            self.make_rows(group)
+            self.assertEqual(len(self.read()["ARITHMETIC"]["SBCL3"]), 21)
+            self.rows.pop()
+            with self.assertRaises(ValueError):
+                self.read()
+
     def test_complete(self):
         self.assertEqual(len(self.read()["NAMED"]["SPEC"]), 21)
         self.assertEqual(report.confidence([1.0]*21), (1.0, 1.0, 1.0))

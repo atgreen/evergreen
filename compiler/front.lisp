@@ -1,6 +1,8 @@
 ;;; Fixed-arity seed subset. Dynamic exits publish results in traced packets.
 (in-package #:egcl.xc)
 
+(defvar *elide-snapshots* t)
+
 (defstruct core-function name arity homes operations types (recovery :all))
 
 (defun symbol-index (s symbol)
@@ -143,14 +145,24 @@
                ((member (car x) (list '+ '- (standard-name s "AREF")
                                       (standard-name s "LOGAND")))
                 (destructuring-bind (a b) (cdr x)
-                  (let ((lhs (expr a vars)))
-                    ;; A later argument can assign the source variable.
+                  (let* ((lhs (expr a vars))
+                         (save (and (consp b) (not *elide-snapshots*) (new :copy lhs)))
+                         (prior ops)
+                         (rhs (expr b vars)))
+                    ;; A lexical SETF writes a preexisting home with :COPY.
+                    ;; Only snapshot an operand when lowering the RHS actually
+                    ;; emitted such a write. Never expand the RHS twice.
+                    (when (and *elide-snapshots*
+                               (loop for tail on ops until (eq tail prior)
+                                     thereis (and (eq :copy (second (car tail)))
+                                                  (eql lhs (third (car tail))))))
+                      (let ((later (ldiff ops prior)))
+                        (setf ops prior save (new :copy lhs) ops (nconc later ops))))
                     (new (cond ((eq (car x) '+) :add)
                                ((eq (car x) '-) :sub)
                                ((eq (car x) (standard-name s "AREF")) :aref)
                                (t :logand))
-                         (if (consp b) (new :copy lhs) lhs)
-                         (expr b vars)))))
+                         (or save lhs) rhs))))
                ((member (car x) '(car cdr))
                 (destructuring-bind (src) (cdr x)
                   (new (if (eq (car x) 'car) :car :cdr) (expr src vars))))
