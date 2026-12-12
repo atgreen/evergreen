@@ -143,9 +143,3 @@
     (2 :cons-ref 3 0 1)
     (3 :cons 4 2 0)
     (4 :return 2 3 4)))
-
-(egcl.abi::save-test "STACK-ONLY" 46 1 1 4
-  '((1 :constant 1 16)
-    (2 :cons 2 0 1)
-    (3 :car 3 2)
-    (4 :return 2 3)))

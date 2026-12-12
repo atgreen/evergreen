@@ -87,7 +87,7 @@ fn native_control_and_values() {
 fn fail_without_running_a_partial_unit() {
     run(&["--tier", "invalid", "--eval", "1"], Err("unknown tier"));
     run(
-        &["--tier", "T2", "--eval", "(cons 1 2)"],
+        &["--tier", "T2", "--eval", "(catch 'done 1)"],
         Err("cannot lower"),
     );
     run(&["--eval", "(missing 1)"], Err("Undefined function"));
@@ -454,17 +454,15 @@ fn native_type_predicates() {
         ] {
             run(&["--tier", tier, "--eval", form], Ok(result));
         }
-        if tier != "T2" {
-            run(
-                &[
-                    "--tier",
-                    tier,
-                    "--eval",
-                    "(let ((x (cons 1 2))) (values (listp x) (consp x) (atom x) (symbolp x) (not x)))",
-                ],
-                Ok("T\nT\nNIL\nNIL\nNIL\n"),
-            );
-        }
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(let ((x (cons 1 2))) (values (listp x) (consp x) (atom x) (symbolp x) (not x)))",
+            ],
+            Ok("T\nT\nNIL\nNIL\nNIL\n"),
+        );
     }
 }
 
@@ -682,5 +680,24 @@ fn select_saved_value_by_runtime_index() {
         ] {
             run(&["--tier", tier, "--eval", form], expected);
         }
+    }
+}
+
+#[test]
+fn register_list_operations() {
+    let log = run(
+        &[
+            "--tier",
+            "T2",
+            "--trace",
+            "--eval",
+            "(let* ((x (cons 1 2)) (y (list x x nil)))
+           (values (car x) (cdr x) (car (cdr y)) y (car nil) (cdr nil)))",
+        ],
+        Ok("1\n2\n(1 . 2)\n((1 . 2) (1 . 2) NIL)\nNIL\nNIL\n"),
+    );
+    assert!(log.contains("deoptimizations=0 "), "{log}");
+    for form in ["(car 42)", "(cdr :bad)"] {
+        run(&["--tier", "T2", "--eval", form], Err("type error"));
     }
 }

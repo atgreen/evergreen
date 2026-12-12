@@ -62,7 +62,8 @@ fn native_pipeline() {
     check_moving_gc(&files);
     check_split_gc(&files);
     check_register_arguments(&files);
-    check_allocation_poll(&files["STACK-ONLY"]);
+    check_allocation_poll(&files["STACK-ONLY"], None);
+    check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
     check_kernels(&files);
@@ -319,16 +320,23 @@ fn check_moving_gc(files: &HashMap<String, Vec<u8>>) {
     }
 }
 
-fn check_allocation_poll(bytes: &[u8]) {
+fn check_allocation_poll(bytes: &[u8], optimized: Option<&[u8]>) {
     let mut w = Window::reserve(1).unwrap();
     w.conses = egcl_runtime::heap::ConsSpace::new(2);
     let id = w.install(verify(bytes).unwrap()).unwrap();
+    let id = match optimized {
+        Some(body) => w
+            .install_specialized(verify(body).unwrap(), id, &[])
+            .unwrap(),
+        None => id,
+    };
     let old = w.conses.cons(2, 4).unwrap();
     let hash = w.conses.identity_hash(old);
     w.conses.cons(6, 8).unwrap(); // unreachable
     // Only one live argument, exclusively in the mapped native frame.
     // No external root can keep it alive or supply a corrected address.
     let [n, pair, moved, _] = unsafe { w.invoke_with_gc(id, &[old], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, usize::from(optimized.is_some()));
     assert_eq!(n, 2);
     assert_ne!(moved, old);
     assert_eq!(w.conses.fields(old), None);
@@ -475,6 +483,16 @@ fn check_register_arguments(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(returned, [2, 4, 6, returned[3], 10, 12]);
     assert_ne!(returned[3], args[3]);
     assert_eq!(w.conses.fields(returned[3]), Some((4, 6)));
+    assert_eq!(w.last_deopts, 0);
+
+    let base = w.install(verify(&files["LIVE-PAIR"]).unwrap()).unwrap();
+    let caller = w
+        .install_specialized(verify(&files["LIVE-PAIR-T2"]).unwrap(), base, &[])
+        .unwrap();
+    let [count, pair, head, tail] =
+        unsafe { w.invoke_with_gc(caller, &[12, 14], Some(&mut [])) }.unwrap();
+    assert_eq!([count, head, tail], [3, 12, 14]);
+    assert_eq!(w.conses.fields(pair), Some((12, 14)));
     assert_eq!(w.last_deopts, 0);
 }
 
