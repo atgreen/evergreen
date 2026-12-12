@@ -54,6 +54,111 @@ Use edge frequencies for block layout, cold splitting and register priorities. I
 
 Inline direct lexical bodies and guarded named calls. For closures guard code identity and pass the actual live environment. For generic calls guard applicable class layout and effective method version including method combination. Preserve CALL-NEXT-METHOD context or decline. For sequence functions specialize a known traversal with a profiled closure, retaining evaluation order, termination and element semantics. Materialize each inlined frame in debugger scopes and recovery metadata. Compare disabled, static-only and profile-guided builds under stable, bimorphic and phase-changing distributions. Require redefinition and type-shift tests to miss or deopt correctly.
 
+## From the preview to a general optimizer
+
+The following is the migration design. The [current implementation](#first-ssa-implementation)
+covers only the seed subset. Keep three independently testable paths during
+the migration. Templates define executable recovery points. Canonical-home
+SSA remains a differential test oracle. The production optimizer builds
+a control-flow graph, optimizes it and selects target instructions before
+allocating registers. It must be possible to disable each transformation
+in a compiler job without changing any other job.
+
+| Current code | Keep | Replace |
+|---|---|---|
+| [Core](../compiler/front.lisp) | Ordered effects, source operation IDs and value contexts | Fixed home limit and implicit single-result assumptions |
+| [SSA builder](../compiler/optimize.lisp) | Explicit effects, recovery uses and join edges | Linear label scan with a phi per home at every label |
+| [Facts](../compiler/facts.lisp) | Checked interval arithmetic and widening | Facts indexed by mutable home and inferred from loop shape |
+| [Inliner](../compiler/x64.lisp) | Binding guard, exact argument order and ordinary miss | Callee opcode matching and supplied slot observations |
+| [Allocator](../compiler/regalloc.lisp) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
+| [Selection](../compiler/x64.lisp) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
+
+### Graph and inference
+
+Split blocks at transfers, resumable continuations and handler entries.
+Build a dominator tree and insert phis on iterated dominance frontiers
+for live bindings. Rename along the tree. Captured mutable bindings have
+shared cells. Keep ordinary values, value packets and effect tokens
+distinct. A signaling operation consumes an effect and has an exceptional
+successor. Include nonlocal targets and cleanup edges in reachability.
+Intern snapshots by semantic resume key and parent inline state. The
+baseline home is a recovery destination, never the identity of an SSA
+definition. Verify dominance, phi arity, effect continuity and snapshot
+availability after each graph rewrite.
+
+Propagate facts over executable edges to a fixed point. Start unreachable
+edges at bottom and unknown arguments at top. Track unions of tag classes,
+integer intervals, float widths, known constants, array rank, element
+layout and length intervals. Limit union size by joining to a common
+supertype. Refine success and failure edges of predicates independently.
+At a loop header widen expanding bounds, then narrow using the exit test.
+A declaration requiring a runtime check contributes a fact only on its
+success edge. A sampled type justifies proposing a guard. Only a dominating
+proof or successful guard permits unchecked code. For example, a vector
+length bound proves an index safe without proving that a loaded element
+is numeric. A call that may adjust an array invalidates its storage and
+length facts. Keep immutable shape facts and kill mutable facts at unknown
+writes, calls and invalidation points. Preserve guard dependencies through
+common subexpression elimination and loop motion.
+
+### Profile input and graph inlining
+
+Use the [profile policy](#profile-guided-optimization-and-inlining) to
+freeze a snapshot for a job. Key each site by defining revision and core
+operation ID. Track the chain of caller sites on clones. Reject mismatched
+revisions and dead weak targets. Use explicit feedback for cloned contexts
+when available, otherwise discount the callee's aggregate counts. Keep
+manual observations as replay fixtures. Publish only after revalidating
+dependencies. A changing profile can affect profitability without
+invalidating a correct body.
+
+Split a call block **after** evaluating the operator and arguments once.
+Check the callee identity there. Clone eligible callee blocks into the hit
+edge with fresh value IDs, map parameters to evaluated operands, thread
+the incoming effect through argument binding and give every snapshot the
+caller continuation as parent. Execute optional defaults in the callee
+context. Remap local exits and preserve outward transfers. Merge normal
+returns and the generic miss through phis for effects and result packets.
+Apply the original consumer's value context at the join. A failed guard
+before callee effects can take the original call. A miss inside the clone
+must reconstruct the active callee and its callers at their exact resume
+keys. Until those states are representable, decline the inline. Re-run
+inference and dead-code elimination after cloning. Charge the resulting
+graph and all recovery states against the job budget.
+
+### Loop transforms and allocation
+
+Find natural loops from dominance backedges. Normalize preheaders, latches
+and exits before deriving induction strides from phis. Leave irreducible
+regions in ordinary control flow. Require invariant bounds, safe arithmetic,
+preserved exit effects and a bounded poll distance for grouping. Choose a
+factor from expected trip counts, code growth and target costs. Keep the
+current four-copy loop as a regression case. Never infer profitability
+from source syntax alone.
+
+Lower to machine operations with virtual operands, register classes,
+fixed inputs, tied results, clobbers and early definitions. Number use
+and definition positions separately. Compute live segments including
+snapshot uses and phi uses on predecessor edges. Split at bank conflicts,
+fixed-register uses, calls, pressure peaks and hot/cold boundaries. Weight
+spill and reload costs by edge frequency and next use, discounting safe
+rematerialization. Coalesce compatible moves and color disjoint spill
+ranges within the same root class. Resolve critical-edge moves after
+allocation. Verify physical aliases, stack maps and all recovery recipes
+against the allocated machine graph before publication.
+
+### Evidence for replacing the preview paths
+
+Compare templates, canonical SSA and allocated code on diamonds, nested
+loops with multiple exits, closures, optional arguments, multiple values
+and cleanup transfers. Force misses before and after visible writes,
+move objects at polls and rebind a nested callee during execution. Compare
+results, ordered effects, transfer destinations and reconstructed frames.
+Replay stable, bimorphic and phase-changing profiles on both ISAs. Report
+compilation time, text and metadata bytes, spills, moves and deopts
+alongside application timings. The arithmetic experiment alone cannot
+qualify this pipeline.
+
 ## First SSA implementation
 
 [The bootstrap optimizer](../compiler/optimize.lisp) versions each tagged

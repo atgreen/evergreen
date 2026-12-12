@@ -1,5 +1,7 @@
 """Reject incomplete or mismatched performance evidence."""
+import contextlib
 import csv
+import io
 from pathlib import Path
 import tempfile
 import unittest
@@ -60,6 +62,16 @@ class Gate(unittest.TestCase):
             self.rows.pop()
             with self.assertRaises(ValueError):
                 self.read()
+
+    def test_baseline_is_an_internal_reference(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(report.summarize(self.read()))
+        lines = out.getvalue().splitlines()
+        base = [line for line in lines if line.startswith("BASE ")]
+        self.assertEqual(len(base), 2)
+        self.assertTrue(all("not comparable to SBCL" in line for line in base))
+        self.assertTrue(any(line.startswith("SPEC/BASE ") for line in lines))
 
     def test_complete(self):
         self.assertEqual(len(self.read()["NAMED"]["SPEC"]), 21)
