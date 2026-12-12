@@ -22,6 +22,12 @@ egcl_enter:
     push %r15
     .cfi_offset r15,-56
     push %r8
+    // Preserve the host environment. EGCL starts with round-to-nearest,
+    // masked exceptions, gradual underflow and clear sticky flags.
+    sub $16,%rsp
+    stmxcsr -52(%rbp)
+    movl $0x1f80,-56(%rbp)
+    ldmxcsr -56(%rbp)
     mov %rdi,%r15
     mov %rsi,%rax
     mov %rcx,%r11
@@ -59,6 +65,7 @@ egcl_enter:
 .Ltransfer:
     mov $EGCL_STATUS_TRANSFER,%eax
 .Lrestore:
+    ldmxcsr -52(%rbp)
     lea -40(%rbp),%rsp
     pop %r15
     .cfi_restore r15
