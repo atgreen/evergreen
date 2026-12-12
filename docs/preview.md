@@ -78,13 +78,24 @@ and compiler macros. MACROLET, SYMBOL-MACROLET and LOCALLY carry lexical
 scope into DEFUN bodies. A local NOTINLINE declaration suppresses both
 compiler macros and speculative inlining for the named calls. Scripts contain definitions, with one DEFUN per
 function name. There is no general top-level evaluator or REPL. Functions
-share a budget of 1024 tagged homes between required arguments and
-temporaries. The first six arguments travel in registers. Through 256
+share a budget of 1024 tagged homes among parameters, the optional
+argument count when needed, and temporaries. The first six arguments travel in registers. Through 256
 arguments the caller places the rest directly on the native stack.
 For 257 or more it passes one stack word pointing to a vector holding
 argument seven onward. The caller reclaims the stack space on normal
 and exceptional return.
-DEFUN also accepts `&aux`. Each initializer sees earlier parameters
+
+DEFUN supports required parameters, `&optional` and `&aux`. Each
+optional parameter can have an initializer and a supplied-p variable.
+Passing NIL counts as supplying an argument. Only omitted arguments
+evaluate their defaults, in order. For example, this prints 5, 7, T,
+7, NIL and 12 on separate lines.
+
+```sh
+target/release/egcl --tier T2 --script tests/preview/optional.lisp 5 7
+```
+
+Each initializer sees earlier parameters
 and bindings, including special bindings. An omitted initializer
 supplies NIL. Auxiliary variables consume homes without changing
 the argument count. See [the binding examples](../tests/preview/aux.lisp).
@@ -192,7 +203,8 @@ target/release/egcl --tier T2 --eval "(apply #'list (values 1 2) (values) (list 
 ```
 
 VALUES and LIST consume the saved arguments directly. Other named
-preview functions require an exact argument count even on the vector path. The native tests
+preview functions check the same required and optional argument bounds
+on both stack and vector paths. The native tests
 exercise APPLY of VALUES through one million arguments using a larger
 heap than the command-line preview.
 

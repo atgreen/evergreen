@@ -294,5 +294,5 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
     (multiple-value-bind (ops plan) (allocated-core g)
       (values (egcl.abi::emit-baseline definition revision
                                        (core-function-arity core)
-                                       (core-function-homes core) ops)
+                                       (core-function-homes core) ops (core-function-minimum core))
               plan g))))

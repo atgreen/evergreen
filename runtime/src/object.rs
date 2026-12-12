@@ -50,7 +50,7 @@ pub struct Metadata {
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub definition: u32,
     pub revision: u32,
-    pub arity: u32,
+    pub arity: std::ops::RangeInclusive<u32>,
     pub frame: Frame,
     pub returns: Vec<u32>,
     pub polls: Vec<u32>,
@@ -73,6 +73,10 @@ impl Reader<'_> {
 }
 
 impl Verified<'_> {
+    pub fn argument_counts(&self) -> std::ops::RangeInclusive<u32> {
+        self.metadata.arity.clone()
+    }
+
     /// Definitions whose installed callable identities guard inlined sites.
     pub fn guard_definitions(&self) -> impl Iterator<Item = u32> + '_ {
         self.patches.iter().filter_map(|(_, dest)| match dest {
@@ -116,7 +120,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let size = r.word()?;
     let layout = r.word()?;
     let homes = layout & 0xffff;
-    let incoming_words = layout >> 16;
+    let ranged = layout & 0x8000_0000 != 0;
+    let incoming_words = (layout >> 16) & 0x7fff;
+    let storage = (homes + u32::from(ranged)) * WORD;
     let len = r.word()?;
     let fixes = r.word()?;
     let calls = r.word()?;
@@ -127,7 +133,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         || incoming_words > STACK_ARGUMENT_LIMIT - 6
         || (incoming_words != 0 && incoming_words + 6 > homes)
         || states == 0
-        || size != (homes * WORD).next_multiple_of(ALIGNMENT)
+        || size != storage.next_multiple_of(ALIGNMENT)
     {
         return Err(LoadError::Format);
     }
@@ -153,21 +159,42 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     {
         return Err(LoadError::Format);
     }
-    let arity = match body.get(11..) {
-        Some([0x48, 0x83, 0xf9, n @ 0..=127, 0x0f, 0x85, ..]) => u32::from(*n),
-        Some([0x48, 0x81, 0xf9, a, b, c, d, 0x0f, 0x85, ..]) => {
-            u32::from_le_bytes([*a, *b, *c, *d])
+    let arity = if ranged {
+        // Both unsigned bounds precede the raw count spill at [rsp].
+        let code = body.get(11..41).ok_or(LoadError::Format)?;
+        if incoming_words != 0
+            || code[..3] != [0x48, 0x81, 0xf9]
+            || code[7..9] != [0x0f, 0x82]
+            || code[13..16] != [0x48, 0x81, 0xf9]
+            || code[20..22] != [0x0f, 0x87]
+            || code[26..30] != [0x48, 0x89, 0x0c, 0x24]
+        {
+            return Err(LoadError::Format);
         }
-        _ => return Err(LoadError::Format),
-    };
-    let expected = if arity > STACK_ARGUMENT_LIMIT {
-        1
+        let min = u32::from_le_bytes(code[3..7].try_into().unwrap());
+        let max = u32::from_le_bytes(code[16..20].try_into().unwrap());
+        if min >= max || max >= homes {
+            return Err(LoadError::Format);
+        }
+        min..=max
     } else {
-        arity.saturating_sub(6)
+        let arity = match body.get(11..) {
+            Some([0x48, 0x83, 0xf9, n @ 0..=127, 0x0f, 0x85, ..]) => u32::from(*n),
+            Some([0x48, 0x81, 0xf9, a, b, c, d, 0x0f, 0x85, ..]) => {
+                u32::from_le_bytes([*a, *b, *c, *d])
+            }
+            _ => return Err(LoadError::Format),
+        };
+        let expected = if arity > STACK_ARGUMENT_LIMIT {
+            1
+        } else {
+            arity.saturating_sub(6)
+        };
+        if arity > homes || expected != incoming_words {
+            return Err(LoadError::Format);
+        }
+        arity..=arity
     };
-    if arity > homes || expected != incoming_words {
-        return Err(LoadError::Format);
-    }
     // A stack call restores RSP with LEA before testing carry. Require
     // exactly the caller's fixed frame displacement on that path.
     let result_start = |pc: usize| -> Option<usize> {
@@ -208,7 +235,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                         [
                             ..,
                             0x0f,
-                            0x80 | 0x82 | 0x83 | 0x84 | 0x85 | 0x8c | 0x8d | 0x8f
+                            0x80 | 0x82 | 0x83 | 0x84 | 0x85 | 0x86 | 0x87 | 0x8c | 0x8d | 0x8f
                         ]
                     )) =>
             {
@@ -291,8 +318,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     let frame = Frame {
         tagged_end: homes * WORD,
-        scalar_end: homes * WORD,
-        control_end: homes * WORD,
+        scalar_end: if ranged { size } else { storage },
+        control_end: if ranged { size } else { storage },
         size,
         outgoing_bytes: 0,
         incoming_words,
