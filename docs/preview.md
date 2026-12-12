@@ -6,9 +6,8 @@ On Linux x86-64 install Rust with Cargo, Clang and SBCL. From the repository roo
 cargo build --release --offline --locked --bin egcl
 target/release/egcl --eval '(values (lisp-implementation-type) *features*)'
 target/release/egcl --script tests/preview/sum.lisp 100
-target/release/egcl --tier ssa --script tests/preview/sum.lisp 100
-target/release/egcl --tier optimized --trace --script tests/preview/sum.lisp 100
-target/release/egcl --tier optimized --entry increment --script tests/preview/sum.lisp 1/2
+target/release/egcl --tier T2 --trace --script tests/preview/sum.lisp 100
+target/release/egcl --tier T2 --entry increment --script tests/preview/sum.lisp 1/2
 target/release/egcl --script tests/preview/control.lisp 4
 ```
 
@@ -17,7 +16,7 @@ The identity query prints `"Evergreen Common Lisp"` and
 features for conditionals. The global list is a special variable and
 can be rebound dynamically. The preview does not claim ANSI conformance.
 
-The three sum runs each print 4950. The increment returns 3/2. The
+Both sum runs print 4950. The increment returns 3/2. The
 [control example](../tests/preview/control.lisp) returns five values
 through a throw and cleanup. The printer writes each value to its own
 line, including NIL. Zero values produce no output. Diagnostics and
@@ -30,9 +29,10 @@ optional trace output go to stderr. Errors have nonzero exit status.
   in the final target package. Set `--entry NAME` before `--script` to
   select another function. Entry lookup uppercases the name. Arguments
   are decimal integers or ratios with positive denominators.
-* `--tier template` is the default. It supports the broadest subset.
-  `--tier ssa` runs the SSA pass with stack homes and template selection.
-  `--tier optimized` uses register allocation, guarded inlining of eligible
+* `--tier T1` selects the default compiler. T1 emits native code from
+  templates and supports the broadest subset.
+* `--tier T2` selects the optimizing compiler. T2 uses SSA, register
+  allocation, guarded inlining of eligible
   binary arithmetic functions and native deoptimization. These forced
   choices apply to the whole compilation unit. Unsupported operations
   fail compilation. Only a runtime guard miss or service request can
@@ -42,10 +42,15 @@ optional trace output go to stderr. Errors have nonzero exit status.
   Candidates come from same-file definitions and explicit inline
   exports. The preview has no runtime training or automatic promotion.
 
+Tier names accept either case. Older scripts can still use `template`
+for T1 and `optimized` for T2. The diagnostic option `--tier ssa` runs
+T2 with fixed stack homes and template selection. It reports
+`tier=T2 mode=stack` in traces.
+
 ## Compiling several files
 
 ```sh
-target/release/egcl --tier optimized --trace --provider tests/preview/provider.lisp --script tests/preview/consumer.lisp 39
+target/release/egcl --tier T2 --trace --provider tests/preview/provider.lisp --script tests/preview/consumer.lisp 39
 ```
 
 This prints 42 and reports one guard. The producer declares MATH:ADD
@@ -78,7 +83,7 @@ include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
 counted DOTIMES and LOOP, named calls, FUNCALL of a named function,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
-All three modes support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)
+Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)
 for FIXNUM, bounded integer intervals that fit a fixnum, and the types
 tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, CHARACTERP, STRINGP,
 SIMPLE-STRING-P and SIMPLE-VECTOR-P. These predicates and NOT also
@@ -87,13 +92,13 @@ Syntax and declarations are restricted. Numeric overflow beyond the
 bootstrap range signals an error. Deep recursion can exhaust the native
 stack. The printer is diagnostic and does not escape symbol names.
 
-SSA supports a smaller set including arithmetic, loops and ordinary
-calls. Dynamic exits and dynamic special bindings require templates. The
-register backend lacks general allocation. All three modes support
+T2 supports a smaller set including arithmetic, loops and ordinary
+calls. Dynamic exits and dynamic special bindings require T1. The
+T2 register backend lacks general allocation. Both compilers support
 symbol and Unicode string literals and [variable result counts](../tests/preview/packets.lisp).
 A final call with no cleanup forwards all results directly through
 the caller's epilogue. The frame stays on the stack during the call.
-In forced SSA modes the compiler can use a single-result call when
+In T2 the compiler can use a single-result call when
 the closed unit proves the callee always returns one value.
 Units containing cons allocation request collection at every mapped
 poll for testing. The small cons heap has fixed capacity.
@@ -101,14 +106,14 @@ poll for testing. The small cons heap has fixed capacity.
 ## Binding multiple values
 
 ```sh
-target/release/egcl --tier optimized --entry bind-results --script tests/preview/packets.lisp 5
+target/release/egcl --tier T2 --entry bind-results --script tests/preview/packets.lisp 5
 ```
 
 This binds six variables to five results and prints NIL, 6, 5, :THIRD,
-5 and 6 in reverse binding order. All three tiers support lexical
+5 and 6 in reverse binding order. Both compilers support lexical
 MULTIPLE-VALUE-BIND and MULTIPLE-VALUE-PROG1. Extra results are
 discarded. The producer runs once in the outer environment, even for
-an empty variable list. SPECIAL bindings require template mode.
+an empty variable list. SPECIAL bindings require T1.
 MULTIPLE-VALUE-CALL is still outside the preview.
 
 During cleanup a suspended packet owns the extra results and the
@@ -120,7 +125,7 @@ without a poll between release of the packet and the last home store.
 ## Characters and strings
 
 ```sh
-target/release/egcl --tier optimized --eval '(char-code (char "aλ😀" 2))'
+target/release/egcl --tier T2 --eval '(char-code (char "aλ😀" 2))'
 ```
 
 This returns 128512. CHAR and SCHAR index Unicode scalars in all three
@@ -138,7 +143,7 @@ its case.
 ## Formatting strings
 
 ```sh
-target/release/egcl --tier optimized --trace --eval '(format nil "answer=~D" 42)'
+target/release/egcl --tier T2 --trace --eval '(format nil "answer=~D" 42)'
 ```
 
 The result is `"answer=42"`. The trace shows `format-parses=0` for this

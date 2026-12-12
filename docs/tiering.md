@@ -1,8 +1,8 @@
 # Speculative SSA, deoptimization and on-stack replacement
 
-All three capabilities are required for Tier 2. Promotion changes future calls. OSR changes the current invocation at a loop boundary. Deoptimization resumes the same logical computation in Tier 1. All three destinations are native. The [ordinary ABI](abi.md) remains independent of compilation policy.
+All three capabilities are required for T2. Promotion changes future calls. OSR changes the current invocation at a loop boundary. Deoptimization resumes the same logical computation in T1. All three destinations are native. The [ordinary ABI](abi.md) remains independent of compilation policy.
 
-## Shared contract from Tier 1
+## Shared contract from T1
 
 Assign stable operation, block, lexical binding and loop IDs in shared core before optimization. A resume key is (definition identity, semantic revision, core operation, phase, incoming edge). Code version is separate. Never resume a redefined function using its new source. Pin the original core, baseline and literal pool until all dependents retire.
 
@@ -13,7 +13,7 @@ Assign stable operation, block, lexical binding and loop IDs in shared core befo
 | Loop header | Incoming edge selected and parallel assignments completed. Next iteration's test and body have not run. |
 | After call | Normal return consumed into homes, including any needed result packet. A transfer instead follows the existing exceptional edge. |
 
-Tier 1 emits a compact index from resume keys to canonical tagged homes and native labels. Include loop headers and every potential guard, call continuation and invalidation poll selected by core lowering. Use cold landing stubs to reload the template register cache. Normal execution does not construct packets for deoptimization. A later pass may introduce a guard only if it can prove equivalence to an indexed state. Otherwise keep generic code. Compress shared layouts and measure the baseline cost.
+T1 emits a compact index from resume keys to canonical tagged homes and native labels. Include loop headers and every potential guard, call continuation and invalidation poll selected by core lowering. Use cold landing stubs to reload the template register cache. Normal execution does not construct packets for deoptimization. A later pass may introduce a guard only if it can prove equivalence to an indexed state. Otherwise keep generic code. Compress shared layouts and measure the baseline cost.
 
 ## Speculation and recovery metadata
 
