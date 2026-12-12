@@ -171,3 +171,69 @@ Unicode text, arguments with side effects and runtime controls. The
 preview tests check the runtime parse counter across all modes. This
 transport is local to a single linked unit. A persistent FASL needs
 its own plan references and compatibility checks.
+
+## Structure bootstrap
+
+The compiler uses ordinary structures for environments, core functions,
+SSA nodes, frame states and register plans. The supplied ASDF 3.3.7 has
+no direct DEFSTRUCT forms. Its first unimplemented definition is a
+condition. The shared prerequisite is traced instance storage. Conditions
+and standard classes have their own creation, inheritance and dispatch
+protocols.
+
+The [Lisp planner](../compiler/bootstrap/structures.lisp) describes ordinary
+structures using target symbols and lists. It can describe the compiler's
+records before an EGCL structure constructor exists. A slot index refers
+to logical payload order. The header and the allocation stride follow the
+[representation contract](representation.md#headers-layout-lifetime-and-identity-hashes).
+An included layout is a prefix. Child defaults and reader names may change
+without changing the parent's descriptor. A keyword constructor uses
+private variables so a slot named T, NIL or a special variable cannot
+capture a binding. A by-order-of-arguments constructor has a separate
+lambda list and ordered expressions for the slot values.
+
+The implementation order follows these dependencies.
+
+1. **Definition planning in Lisp** (eg2-9yd). The bootstrap tests read
+   declarations directly from the compiler sources. They project the
+   constructor operands into a list on SBCL to test binding and default
+   evaluation. The CLI cannot instantiate these plans yet.
+2. **Moving storage** (eg2-6uf). Give the collector a shared description
+   of tagged instance fields. Test mixed cycles, hash stability, promotion
+   and the write barrier on old instances containing young references.
+3. **Native operations** (eg2-efg). Lower a positional constructor, reader,
+   predicate, shallow copier and SETF writer from Lisp through both
+   compilers. Use full layout guards and a Lisp subtype path. An optimized
+   writer must miss before performing the store. Keep type checks, naming,
+   slot inheritance and read-only policy out of the collector.
+4. **Default constructors** (eg2-i8d, eg2-z07). Use ordinary keyword
+   parameter binding. Verify the same structure definitions in the
+   cross-compiler and the self-build. Keep symbolic layout dependencies
+   in compiled files so process-local numbers cannot leak into images.
+
+List and vector representations (eg2-25i) are a separate branch. Their
+objects obey sequence layout and indexing rules, including name markers
+and initial offsets. They do not require ordinary structure instances.
+
+### Evergreen evidence
+
+At Evergreen revision `c0926876`, `eval_defstruct` in
+`crates/egcl/src/cli.rs` translates ordinary structures through DEFCLASS.
+It handles constructor and accessor policy in Rust. The list and vector
+expander in `lib/boot.lisp` around lines 6383–6612 already expresses that
+policy in Lisp. The reusable ideas are the separation of constructor
+parameters from slot order, inherited layout prefixes in
+`crates/egcl-stdlib/src/clos.rs`, and preserving syntax while expanding
+initializers in `crates/egcl-compiler/src/macroexpand.rs`. The old evaluator
+and bytecode instructions are unnecessary here.
+
+To exercise the sibling's original declarations in addition to EGCL's
+own tests, run the following from the repository root.
+
+```sh
+(cd tests/bootstrap && sbcl --noinform --script structures.lisp "$HOME/git/evergreen/")
+```
+
+This reads the constant-slot and slot-writer fixtures and the Gabriel
+structure access benchmark. It checks the declarations without loading
+the sibling implementation or executing its test programs.
