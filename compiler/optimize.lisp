@@ -78,7 +78,7 @@
                (setf (ssa-node-immediate n) imm)
                (output dst)))
             (:nil (output (first args)))
-            ((:copy :car :cdr :cons)
+            ((:copy :car :cdr :cons :single-add :single-mul)
              (unless (eq op :copy) (event))
              (apply #'inputs (rest args))
              (output (first args)))
@@ -196,7 +196,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
             (push (list* id op
                          (ecase op
                            ((:constant :symbol) (list dst imm))
-                           ((:copy :car :cdr :cons :nil) (cons dst args))
+                           ((:copy :car :cdr :cons :nil :single-add :single-mul) (cons dst args))
                            (:call (list* dst imm args))
                            (:fixnum-add (append (cons dst args) (list imm)))
                            ((:label :jump) (list imm))

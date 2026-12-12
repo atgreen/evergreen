@@ -3,9 +3,9 @@ use egcl_runtime::{
     code::Window,
     object::{LoadError, Phase, verify},
 };
-use std::{fs, process::Command};
+use std::{collections::HashMap, fs, process::Command};
 
-fn fixtures() -> [Vec<u8>; 14] {
+fn fixtures() -> HashMap<String, Vec<u8>> {
     let path = std::env::temp_dir().join(format!("egcl-test-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let result = Command::new("sbcl")
@@ -24,57 +24,51 @@ fn fixtures() -> [Vec<u8>; 14] {
         .status()
         .unwrap();
     assert!(result.success());
-    let files = [
-        "add1",
-        "add2",
-        "caller",
-        "wrong",
-        "BIAS-FORM",
-        "WITH-BIAS",
-        "ADD",
-        "EXAMPLE",
-        "ENDPOINTS",
-        "BEFORE-CHANGE",
-        "AFTER-CHANGE",
-        "WHEN",
-        "UNLESS",
-        "SSA",
-    ]
-    .map(|name| fs::read(path.join(name)).unwrap());
-    assert!(!path.join("COMPILE-ONLY").exists());
+    let files = fs::read_dir(&path)
+        .unwrap()
+        .map(|entry| {
+            let file = entry.unwrap();
+            (
+                file.file_name().into_string().unwrap(),
+                fs::read(file.path()).unwrap(),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    assert!(!files.contains_key("COMPILE-ONLY"));
     fs::remove_dir_all(path).unwrap();
     files
 }
 
 #[test]
-fn install_call_rebind() {
-    let [
-        one,
-        two,
-        caller,
-        wrong,
-        helper,
-        expander,
-        add,
-        example,
-        endpoints,
-        before,
-        after,
-        when,
-        unless,
-        ssa,
-    ] = fixtures();
-    check_ssa(&ssa, &add);
-    check_library(&when, &unless);
+fn native_pipeline() {
+    let files = fixtures();
+    check_ssa(&files["SSA"], &files["ADD"]);
+    check_library(&files["WHEN"], &files["UNLESS"]);
+    check_single(&files["F32-TEMPLATE"], &files["F32-SSA"]);
+    check_source(
+        &files["BIAS-FORM"],
+        &files["WITH-BIAS"],
+        &files["ADD"],
+        &files["EXAMPLE"],
+        &files["ENDPOINTS"],
+    );
+    check_linkage(
+        &files["add1"],
+        &files["add2"],
+        files["caller"].clone(),
+        &files["wrong"],
+    );
     let mut changes = Window::reserve(1).unwrap();
-    for (body, expected) in [(before, 6), (after, 18)] {
-        let f = changes.install(verify(&body).unwrap()).unwrap();
+    for (body, expected) in [(&files["BEFORE-CHANGE"], 6), (&files["AFTER-CHANGE"], 18)] {
+        let f = changes.install(verify(body).unwrap()).unwrap();
         // Constant-returning seed functions with no calls or memory reads.
         unsafe {
             assert_eq!(changes.invoke(f, &[]).unwrap()[1], expected);
         }
     }
-    check_source(&helper, &expander, &add, &example, &endpoints);
+}
+
+fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8]) {
     for end in 0..caller.len() {
         assert!(verify(&caller[..end]).is_err());
     }
@@ -102,7 +96,7 @@ fn install_call_rebind() {
         window.install(verify(&caller).unwrap()),
         Err(LoadError::Undefined(0))
     );
-    let first = window.install(verify(&one).unwrap()).unwrap();
+    let first = window.install(verify(one).unwrap()).unwrap();
     window.bind(0, first).unwrap();
     let id = window.install(verify(&caller).unwrap()).unwrap();
     let meta = window.metadata(id).unwrap();
@@ -129,7 +123,7 @@ fn install_call_rebind() {
             .contains(&pc)
             && line.contains(" r-xp ")
     }));
-    let fail = window.install(verify(&wrong).unwrap()).unwrap();
+    let fail = window.install(verify(wrong).unwrap()).unwrap();
     // The test emitter produces only bounded leaf arithmetic and two calls
     // with tagged fixnums. No fixture can collect or escape the test window.
     unsafe {
@@ -140,7 +134,7 @@ fn install_call_rebind() {
             window.invoke(first, &[i64::MAX as usize - 1]).unwrap()[1],
             (-2isize) as usize
         );
-        let second = window.install(verify(&two).unwrap()).unwrap();
+        let second = window.install(verify(two).unwrap()).unwrap();
         window.bind(0, second).unwrap();
         assert_eq!(window.invoke(id, &[80]), Ok([3, 88, 84, 80]));
         assert_eq!(window.invoke(first, &[80]).unwrap()[1], 82);
@@ -234,5 +228,34 @@ fn check_ssa(bytes: &[u8], add: &[u8]) {
             );
         }
         assert_eq!(w.invoke(id, &[i64::MAX as usize - 1]), Err(4));
+    }
+}
+
+fn check_single(baseline: &[u8], optimized: &[u8]) {
+    fn single(f: f32) -> usize {
+        ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let epsilon = 1.0f32 / 8192.0;
+    let tiny = f32::from_bits(1);
+    let payload = f32::from_bits(0xffc0abcd);
+    for bytes in [baseline, optimized] {
+        let id = w.install(verify(bytes).unwrap()).unwrap();
+        for (a, b, c, product, sum) in [
+            (1.0 + epsilon, 1.0 - epsilon, -1.0, 1.0, 0.0),
+            (-0.0, 2.0, -0.0, -0.0, -0.0),
+            (tiny, 1.0, tiny, tiny, tiny + tiny),
+            (payload, 1.0, 0.0, f32::NAN, f32::NAN),
+            (f32::INFINITY, 0.0, 1.0, f32::NAN, f32::NAN),
+        ] {
+            // Fixed nonallocating body with three immediate single arguments.
+            let actual = unsafe { w.invoke(id, &[single(a), single(b), single(c)]) }.unwrap();
+            assert_eq!(actual, [3, single(sum), single(product), single(a)]);
+        }
+        // A tagged integer instead of a single must take the checked exit.
+        assert_eq!(
+            unsafe { w.invoke(id, &[0, single(1.0), single(1.0)]) },
+            Err(4)
+        );
     }
 }
