@@ -1,0 +1,116 @@
+# Arithmetic loop investigation
+
+This experiment uses the [same declared source](../declared.lisp) on
+EGCL and SBCL 2.6.10 with speed 3, safety 1 and debug 0. It follows the
+[paired protocol](../early.md#protocol) on the same Intel Core Ultra 7
+255H, CPU 0, Linux x86-64. Each study has 21 randomized complete blocks,
+one fresh process per variant per block. The input is an ordinary simple
+vector of 8,192 tagged fixnums. The kernels repeatedly read the mutable
+vector and check a changed result after mutation. Type errors, overflow
+and actual collection are outside the timed region.
+
+## Why instruction count misled us
+
+The [original loop](../flow-arithmetic.asm) took 16 instructions per
+element. Typed SBCL used ten. Two of the six extra instructions implement
+a poll and its conditional branch. We tested all combinations of three
+changes with a poll on every iteration. The ratios below divide candidate
+wall time by ORIGINAL within each block. Intervals are 95% paired bootstrap
+intervals. See the [189 raw samples](loop-study.csv).
+
+| Changes | Instructions | Median ns/element | Ratio to original |
+|---|---:|---:|---:|
+| Original | 16 | 0.3203 | 1.000 |
+| Remove unnecessary operand snapshots | 15 | 0.2867 | 0.893 [0.890, 0.899] |
+| Undo arithmetic only on overflow | 14 | 0.2840 | 0.884 [0.877, 0.889] |
+| Rotate the loop test to the bottom | 15 | 0.2879 | 0.899 [0.893, 0.904] |
+| Snapshots and overflow | 13 | 0.2820 | 0.880 [0.875, 0.883] |
+| Snapshots and rotation | 14 | 0.2804 | 0.878 [0.868, 0.880] |
+| Overflow and rotation | 13 | 0.2748 | 0.858 [0.854, 0.865] |
+| All three | 12 | 0.3658 | 1.144 [1.135, 1.148] |
+
+With all three changes, the overflow branch crossed a 64-byte boundary.
+The [placement experiment](align-study.csv) varied body alignment while
+keeping the loop instructions identical. The unaligned median was 0.3656
+ns. Four-byte alignment helped at 0.3255 ns. Aligning to 8, 16, 32 or 64
+bytes gave 0.3664–0.3690 ns. Placement alone does not explain the gap.
+The 32- and 64-byte requests produced identical placement in this body.
+
+## Poll frequency and exit tests
+
+The [unrolling experiment](unroll-study.csv) retained a trip test before
+every iteration. EACH polls before every copy. U polls on entry and on
+each native backedge, so the straight-line interval between polls grows
+with the number of copies. Each iteration still checks the loaded value
+and arithmetic overflow. Times are medians in ns per element.
+
+| Copies | EACH | U | U / SBCL, paired 95% interval |
+|---:|---:|---:|---:|
+| 1 | 0.3647 | 0.3647 | 1.739 [1.732, 1.752] |
+| 2 | 0.3650 | 0.2332 | 1.120 [1.114, 1.124] |
+| 4 | 0.3660 | 0.2166 | 1.040 [1.035, 1.043] |
+| 8 | 0.3653 | 0.2094 | 1.006 [0.997, 1.009] |
+
+U1 serves as the one-copy control for both columns. SBCL took 0.2083 ns.
+Unrolling with every poll retained barely moved throughput. Changing poll
+frequency also changes the instruction mix and layout. These measurements
+cannot assign a fixed cycle cost to one poll on other workloads or CPUs.
+
+## One exit test per group
+
+Only group loops with a single unit increment and an invariant limit.
+First test for exhaustion. The unsigned distance between the two tagged
+values then determines whether the full group fits. Run the last copy
+alone when fewer iterations remain. All paths back to the group test
+poll, and every element still has a tag and overflow check.
+
+| [Variant](group-study.csv) | Native bytes | ns/element | Time / SBCL, paired 95% interval |
+|---|---:|---:|---:|
+| Original | 448 | 0.3214 | 1.530 [1.517, 1.547] |
+| Eight copies with individual trip tests | 869 | 0.2106 | 1.004 [0.998, 1.014] |
+| Group of two | 500 | 0.2375 | 1.128 [1.118, 1.139] |
+| Group of four | 592 | 0.2008 | 0.956 [0.946, 0.960] |
+| Group of eight | 776 | 0.2000 | 0.948 [0.939, 0.952] |
+
+SBCL took 0.2106 ns. The paired ratio for eight copies versus four was
+0.995 [0.988, 1.0001]. Choose four for the shorter poll interval and 184
+fewer code bytes. This is a provisional x86-64 choice for short, call-free
+loops. The experiment does not measure pause latency under contention.
+
+## Fresh run after selecting four
+
+The [confirmation run](declared-final.csv) used the default compiler,
+without experiment overrides, for both shared declared functions. In 21
+new randomized blocks, the [four-copy body](group4.asm) took 0.2009 ns
+per element against SBCL's 0.2102 ns. The paired time ratio was 0.952
+[0.932, 0.964]. Counters showed 10 instructions on both sides, 2.75
+versus 3 branches, and 1.002 versus 1.052 cycles per element. The EGCL
+body matches the GROUP4 study disassembly.
+
+Named EGCL took 0.3703 ns versus 0.9334 ns for redefinable SBCL, ratio
+0.396 [0.392, 0.409]. Static SBCL inlining still won at 0.2096 ns, with
+a guarded EGCL / STATIC ratio of 1.768 [1.748, 1.790]. Named calls
+retain their binding guard and are excluded from grouping. The EGCL
+compiler still receives a supplied callee observation. These narrow
+results say little about whole applications or other processors.
+
+## Reproduce
+
+From the repository root, choose unused output names. Each runner also
+writes its installed code disassembly to the build directory.
+
+```sh
+mkdir -p build
+for experiment in loops alignments unroll groups declared
+do
+  python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
+  python3 bench/report.py --"$experiment" "build/$experiment.csv"
+done
+python3 bench/test_report.py
+cargo test --release --offline --test templates
+```
+
+Native tests cover all remainder positions, ratio and overflow misses in
+each copy, nested counted loops, aliasing, mutable operands, forced poll
+recovery and a two-register bank. The plan tests reject changing limits,
+nonunit steps and multiple writes to the counter.

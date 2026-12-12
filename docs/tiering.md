@@ -123,8 +123,27 @@ guarded inline site.
 
 The selector uses signed immediate operands when their tagged bits fit.
 A proven nonoverflowing operation may write its destination directly.
-Otherwise compute in scratch until the overflow guard succeeds so that
-baseline can recover both original operands.
+For checked addition and subtraction with the destination in the first
+operand register and a distinct second operand, the cold overflow path
+undoes the operation modulo 2^64 before reconstructing baseline homes.
+Aliased inputs and other checked cases retain scratch until success.
+
+### Counted loop layout
+
+The x86-64 selector rotates a single straight-line loop ending at its
+own exit label. The initial shuffle runs once and a jump reaches the
+bottom poll and comparison before any iteration. A call-free body of
+at most 16 Core operations from the arithmetic, copy, constant and AREF
+subset can be duplicated four times. Every cycle crosses a poll. Each
+copy replays the register moves and retains its operand guards. A miss
+restores the homes for the current iteration at the original operation.
+
+When the tested induction home is incremented exactly once by one and
+the limit is invariant, compare the unsigned remaining distance after a
+signed exhaustion check. Enter the first copy for a full group and the
+last copy for one remainder iteration. Other steps retain each individual
+trip test. The [paired experiments](../bench/arithmetic/README.md)
+separate loop layout, overflow recovery, placement and polling frequency.
 
 ### Remaining allocation work
 

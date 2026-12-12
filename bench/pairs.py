@@ -12,23 +12,40 @@ ROOT = Path(__file__).resolve().parents[1]
 POLICIES = {k: ("SPEC", "SBCL", "SPEED", "TYPED", "SPECIALIZED") for k in ("NAMED", "ARITHMETIC")}
 POLICIES["NAMED"] += ("INLINE",)
 DECLARED = {"NAMED": ("EGCL", "SBCL3", "STATIC"), "ARITHMETIC": ("EGCL", "SBCL3")}
+VARIANTS = ("ORIGINAL", "COPY", "UNDO", "COPY-UNDO", "ROTATE", "COPY-ROTATE", "UNDO-ROTATE", "EGCL")
+LOOPS = {"ARITHMETIC": (*VARIANTS, "SBCL3")}
+ALIGNMENTS = {"ARITHMETIC": ("ALIGN1", "ALIGN4", "ALIGN8", "ALIGN16", "ALIGN32", "ALIGN64", "SBCL3")}
+UNROLL = {"ARITHMETIC": ("ORIGINAL", "U1", "U2", "U4", "U8", "EACH2", "EACH4", "EACH8", "SBCL3")}
+GROUPS = {"ARITHMETIC": ("ORIGINAL", "U8", "GROUP2", "GROUP4", "GROUP8", "SBCL3")}
+STUDIES = {"policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+           "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
            "allocated", "text", "metadata", "install_ns", "first_ns", "compile_ns", *EVENTS]
 
 
-def measure(directory, kernel, tier, counters):
+def measure(directory, kernel, tier, counters, loops=False):
     compile_ns = None
     sbcl = tier in ("SBCL3", "STATIC") or (tier in POLICIES[kernel] and tier != "SPEC")
     if sbcl:
         cmd = ["sbcl", "--script", "bench/sbcl-pair.lisp", kernel, tier]
     else:
+        flags = []
+        if tier.startswith("GROUP"):
+            flags = ["7", "1", tier[-1], "group"]
+        elif tier.startswith("ALIGN"):
+            flags = ["7", tier[5:], "1"]
+        elif tier in VARIANTS and (loops or tier != "EGCL"):
+            flags = [str(VARIANTS.index(tier)), "1", "1"]
+        elif tier in UNROLL["ARITHMETIC"]:
+            flags = ["7", "1", tier[-1], "each" if tier.startswith("EACH") else "chunk"]
+        mode = "EGCL" if flags else tier
         out = sp.check_output(["sbcl", "--script", "../bench/driver.lisp",
-                               directory / "abi.lisp", str(directory) + "/", kernel, tier],
+                               directory / "abi.lisp", str(directory) + "/", kernel, mode, *flags],
                               cwd="runtime", text=True)
         label, compile_ns = out.split()
         assert label == "COMPILE"
-        cmd = ["target/release/examples/thesis", directory, kernel, tier]
+        cmd = ["target/release/examples/thesis", directory, kernel, mode]
 
     stats = directory / "stats"
     ctl, writer = os.pipe()
@@ -62,6 +79,8 @@ def measure(directory, kernel, tier, counters):
             os.close(writer)
             if p.poll() is None:
                 p.kill()
+    if not sbcl and tier != mode:
+        (directory / f"BENCH-{kernel}-{mode}.bin").replace(directory / f"BENCH-{kernel}-{tier}.bin")
     values = {}
     if counters:
         for fields in csv.reader(stats.read_text().splitlines()):
@@ -88,12 +107,11 @@ def run(args):
             orders = [(k, t) for k in ("NAMED", "ARITHMETIC")
                       for t in ("BASE", "SSA", "SPEC", "SBCL")]
             orders.append(("NAMED","REG"))
-            if args.policies or args.declared:
-                groups = DECLARED if args.declared else POLICIES
-                orders = [(k, t) for k, tiers in groups.items() for t in tiers]
+            if args.study:
+                orders = [(k, t) for k, tiers in STUDIES[args.study].items() for t in tiers]
             rng.shuffle(orders)
             for order, (kernel, tier) in enumerate(orders):
-                row = measure(directory, kernel, tier, not args.no_perf)
+                row = measure(directory, kernel, tier, not args.no_perf, args.study == "loops")
                 output.writerow([block, order, kernel, tier, *row])
                 file.flush()
             print(f"verified block {block+1}/{args.blocks}", flush=True)
@@ -111,6 +129,6 @@ if __name__ == "__main__":
     parser.add_argument("--blocks", type=int, default=21)
     parser.add_argument("--no-perf", action="store_true")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--policies", action="store_true")
-    mode.add_argument("--declared", action="store_true")
+    for name in STUDIES:
+        mode.add_argument("--" + name, action="store_const", dest="study", const=name)
     run(parser.parse_args())

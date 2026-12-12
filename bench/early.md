@@ -1,5 +1,9 @@
 # Early Linux x86-64 compiler experiment
 
+See the [follow-up arithmetic investigation](arithmetic/README.md) for
+the current four-copy loop and fresh declared measurements. The results
+below document earlier compiler revisions.
+
 The [shared source](kernels.lisp) is compiled without declarations. Each
 kernel reads a mutable vector of 8,192 tagged elements repeatedly. The
 input generator, seed and bounds are identical across implementations.
