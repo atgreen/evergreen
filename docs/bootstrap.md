@@ -71,8 +71,8 @@ test driver currently processes the package declarations. The separate host
 compile/load control still uses SBCL's macro definitions.
 
 The [bootstrap reader](../compiler/bootstrap/reader.lisp) supports the
-seed source subset, including decimal integers, strings, quoting, feature
-expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
+seed source subset, including decimal integers, strings, character literals,
+quoting, feature expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
 uses SBCL-specific raw float conversions at the host boundary. Unsupported
 literal objects are rejected. The reader has no default read-time evaluator.
 

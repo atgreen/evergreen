@@ -375,3 +375,50 @@ fn generated_strings_survive_native_polls() {
     // also live in a tagged home when the second poll runs.
     assert!(trace.contains("string-moves=3 "), "{trace}");
 }
+
+#[test]
+fn scalar_character_access() {
+    const FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/characters.lisp"
+    );
+    for tier in ["template", "ssa", "optimized"] {
+        let trace = run(
+            &["--tier", tier, "--trace", "--script", FILE, "16"],
+            Ok("\"255 955 128512 128512\"\n"),
+        );
+        assert!(trace.contains("deoptimizations=0"), "{trace}");
+        run(
+            &["--tier", tier, "--entry", "via-aref", "--script", FILE, "2"],
+            Ok("#\\😀\n"),
+        );
+        run(
+            &["--tier", tier, "--entry", "snapshot", "--script", FILE, "1"],
+            Ok("#\\β\n"),
+        );
+        for index in ["-1", "17", "1/2"] {
+            run(
+                &["--tier", tier, "--script", FILE, index],
+                Err("type error"),
+            );
+        }
+        run(
+            &["--tier", tier, "--eval", r#"(char-code "X")"#],
+            Err("type error"),
+        );
+        run(
+            &["--tier", tier, "--eval", "(char :keyword 0)"],
+            Err("type error"),
+        );
+    }
+    run(
+        &[
+            "--trace",
+            "--eval",
+            r#"(let ((s (format nil "x😀")))
+         (cons nil nil) (format nil "~A" s)
+         (values (char s 1) #\a #\Space #\Newline #\)))"#,
+        ],
+        Ok("#\\😀\n#\\a\n#\\Space\n#\\Newline\n#\\)\n"),
+    );
+}
