@@ -53,6 +53,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 #[test]
 fn native_pipeline() {
     let files = fixtures();
+    check_layout_guard(&files["char-layout"]);
     check_values(&files);
     check_recovery(&files);
     check_control(&files);
@@ -901,6 +902,28 @@ fn check_recovery(files: &HashMap<String, Vec<u8>>) {
                 log = tail;
             }
             assert_eq!(log, w.conses.nil());
+        }
+    }
+}
+
+fn check_layout_guard(bytes: &[u8]) {
+    use egcl_runtime::{abi::*, verify::header};
+    #[repr(C, align(16))]
+    struct Leaf([usize; 4]);
+    let mut window = Window::reserve(1).unwrap();
+    let body = window.install(verify(bytes).unwrap()).unwrap();
+    for layout in [LATIN1_STRING_LAYOUT, BMP_STRING_LAYOUT, STRING_LAYOUT] {
+        for id in [layout, layout + 256] {
+            // A future layout can have the same low byte and different meaning.
+            let leaf = Leaf([header(id, 3).unwrap() as usize, 2, 65, 0]);
+            let value = std::ptr::from_ref(&leaf).expose_provenance() | HEAP_TAG as usize;
+            // The aligned header and payload outlive this noncollecting read.
+            let result = unsafe { window.invoke(body, &[value]) };
+            if id == layout {
+                assert_eq!(result.unwrap()[1], (65 << 4) | CHARACTER_TAG as usize);
+            } else {
+                assert_eq!(result, Err(2));
+            }
         }
     }
 }

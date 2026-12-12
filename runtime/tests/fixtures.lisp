@@ -168,3 +168,6 @@
              (25 :car 14 12) (26 :add 4 14 6)
              (27 :jump head) (28 :label done) (29 :read-special 3 0)
              (30 :unbind-special) (31 :return 5 3 9 10 11 13 15))))
+
+(save-test "char-layout" 302 1 1 3
+           '((1 :constant 1 0) (2 :char 2 0 1) (3 :return 2)))

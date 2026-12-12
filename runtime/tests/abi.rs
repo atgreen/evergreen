@@ -34,6 +34,24 @@ fn layout_and_counts() {
 }
 
 #[test]
+fn bootstrap_header_layouts() {
+    // These IDs live in the header. A tagged pointer alone identifies
+    // neither the kind of a heap object nor the width of a string.
+    assert_eq!(
+        [
+            CALLABLE_LAYOUT,
+            SYMBOL_LAYOUT,
+            SIMPLE_VECTOR_LAYOUT,
+            RATIO_LAYOUT,
+            STRING_LAYOUT,
+            LATIN1_STRING_LAYOUT,
+            BMP_STRING_LAYOUT
+        ],
+        [1, 2, 3, 4, 5, 6, 7]
+    );
+}
+
+#[test]
 fn contract() {
     let current = [1, 1, 1, 1, 2];
     assert_eq!(
