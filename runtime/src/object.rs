@@ -272,7 +272,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut resumes = Vec::new();
     let mut keys = HashSet::new();
     let mut packet_returns = HashSet::new();
-    let mut pending = returns.iter();
+    // A forwarding call needs its return map for stack walks in the
+    // callee. Its normal edge goes straight from JC rel32 to the epilogue,
+    // with no after-call point where a raw result packet could be resumed.
+    let mut pending = returns.iter().filter(|&&pc| {
+        let start = pc as usize + 6;
+        text.get(start..start + 7) != Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
+    });
     let mut prev = None;
     for _ in 0..states {
         let operation = r.word()?;

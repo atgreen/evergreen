@@ -470,8 +470,17 @@
         (make-core-function :name name :arity arity :homes next
                             :operations (nreverse ops) :types types :notinline notinline :recovery nil)))))
 
+(defun forward-result-calls (core)
+  ;; No intervening cleanup, binding restoration or poll needs a saved
+  ;; packet. The caller can pass every result through unchanged.
+  (loop for tail on (core-function-operations core)
+        for (call ret) = tail
+        when (and (eq (second call) :save-call) (eq (second ret) :return-saved))
+          do (setf (second call) :forward-call (cdr tail) (cddr tail)))
+  core)
+
 (defun compile-seed (s definition slots id revision)
-  (let ((core (lower-seed s definition slots)))
+  (let ((core (forward-result-calls (lower-seed s definition slots))))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                              (core-function-homes core)
                              (core-function-operations core))))

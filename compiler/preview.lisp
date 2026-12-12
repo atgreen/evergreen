@@ -86,11 +86,10 @@
   (dolist (op (core-function-operations core))
     (unless (and (member (second op)
                          '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :tag-test :format
-                            :poll :add :sub :logand :aref :cons-ref :call :return
+                            :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
                             :symbol :string :character :char :char-code :cons :car :cdr))
                  (or (equal tier "ssa")
-                     (and (not (member (second op) '(:cons :car :cdr)))
-                          (or (not (eq (second op) :return)) (= (length op) 3)))))
+                     (not (member (second op) '(:cons :car :cdr)))))
       (error "cannot lower ~S. Use --tier template." (second op))))
   (if (equal tier "ssa") (optimize-body core id 1)
       (specialize core id 1 observations)))
@@ -102,6 +101,7 @@
         (keywords (loop for k in (world-features world) collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
     (unless (equal tier "template") (lower-closed-returns cores))
+    (map nil #'forward-result-calls cores)
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
                (dotimes (i 4) (write-byte (ldb (byte 8 (* i 8)) n) out)))

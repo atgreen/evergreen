@@ -89,10 +89,12 @@ stack. The printer is diagnostic and does not escape symbol names.
 
 SSA supports a smaller set including arithmetic, loops and ordinary
 calls. Dynamic control and saved packets require templates. The
-register backend currently requires single results and lacks general
-allocation. All three modes support symbol and Unicode string literals. In forced SSA modes the compiler can
-use a single-result call when the closed unit proves the callee always
-returns one value. Rebindable library code retains the packet protocol.
+register backend lacks general allocation. All three modes support
+symbol and Unicode string literals and [variable result counts](../tests/preview/packets.lisp).
+A final call with no cleanup forwards all results directly through
+the caller's epilogue. The frame stays on the stack during the call.
+In forced SSA modes the compiler can use a single-result call when
+the closed unit proves the callee always returns one value.
 Units containing cons allocation request collection at every mapped
 poll for testing. The small cons heap has fixed capacity.
 
