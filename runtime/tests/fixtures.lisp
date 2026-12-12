@@ -78,6 +78,7 @@
 (load "../compiler/regalloc.lisp")
 (load "../compiler/facts.lisp")
 (load "../compiler/x64.lisp")
+(load "../tests/bootstrap/transforms.lisp")
 (load "../tests/ssa.lisp")
 (load "../bench/compile.lisp")
 (compile-kernels (pathname (second sb-ext:*posix-argv*)))

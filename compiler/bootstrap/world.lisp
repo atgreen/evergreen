@@ -52,7 +52,7 @@
     (dolist (s '(nil t quote function lambda let let* if progn declare ignore special type the simple-vector
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
                  list list* append nconc cons car cdr atom eq eql equal
-                 + - * / = < > <= >= integer fixnum unsigned-byte
+                 + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
                  notinline inline locally ftype optimize declaration
                  speed safety debug space compilation-speed ignorable dynamic-extent
                  assoc nth-value second third or and not))

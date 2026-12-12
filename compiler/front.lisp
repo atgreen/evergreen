@@ -186,6 +186,9 @@
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
+               ((eq (car x) *fixnum-test*)
+                (destructuring-bind (value low high) (cdr x)
+                  (new :fixnum-test (expr value vars) (constant t) low high)))
                ((eq (car x) (standard-name s "LISP-IMPLEMENTATION-TYPE"))
                 (when (cdr x) (error "LISP-IMPLEMENTATION-TYPE takes no arguments"))
                 (constant (target-implementation-type)))
@@ -255,7 +258,7 @@
                    collect (if more (new :copy h) h)))
            (slot-for (x)
              (let ((name (call-name s x)))
-               (when name
+               (when (and name (not (eq name *fixnum-test*)))
                  (if (functionp slots) (funcall slots name)
                      (assoc name slots :test #'equal)))))
            (named-call (x vars save)

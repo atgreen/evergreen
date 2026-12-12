@@ -105,3 +105,20 @@
         (assert (equal '(+ 7 4) (expand-for-core (parse "(plus-four 7)") inner)))
         (assert (= 11 (funcall (query "ENCLOSE" (parse "(lambda () (plus-four 7))") inner))))))))
 (format t "Target CLtL2 queries passed.~%")
+
+(let* ((s (new-session)) (w (session-world s)) (env (session-root s))
+       (typep-name (standard-name s "TYPEP")))
+  (flet ((parse (str) (with-input-from-string (in str) (read-target w in))))
+    (let ((form (parse "(typep x '(integer (-4) (4)))")))
+      (multiple-value-bind (result origins) (expand-for-core form env)
+        (assert (equal (list *fixnum-test* (second form) -3 3) result))
+        (assert (equal (list typep-name) origins)))
+      (assert (eq form (expand-for-core form env :compiler-macros nil)))
+      (assert (eq form (expand-for-core form (environment s :shadowed (list typep-name)))))
+      (assert (eq form (expand-for-core form (environment s :notinline (list typep-name))))))
+    (dolist (text '("(typep x type)" "(typep x 'widget)" "(typep x 'integer)"
+                    "(typep x '(integer 0 *))" "(typep x '(unsigned-byte 63))"
+                    "(typep x '(signed-byte 64))" "(typep x 'fixnum env)"))
+      (let ((form (parse text)))
+        (assert (eq form (expand-for-core form env)))))))
+(format t "Target interval transforms passed.~%")
