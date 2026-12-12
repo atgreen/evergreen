@@ -47,7 +47,7 @@ On Linux x86-64 the single-mutator [collector](../runtime/src/heap.rs)
 handles headerless conses. The bootstrap host can supply writable external
 roots to `Window::invoke_with_gc`. This forces a minor at every explicit
 poll and enables the allocation slow path. Passing an empty root slice
-tests that the stack alone retains live objects. The noncollecting entry
+tests stack and packet roots without host assistance. The noncollecting entry
 continues to report storage exhaustion at the end of its allocation span.
 
 The [walker](../runtime/src/walk.rs) validates the active poll PC, suspended
@@ -60,7 +60,15 @@ sweeps unreachable old cycles. If every cell survives a minor, a second
 evacuation makes room by promotion. A failed promotion still publishes
 every root already moved by the first pass.
 
+The [packet stack](../runtime/src/code/packets.rs) belongs to the single
+execution in the bootstrap window. The baseline supports explicit VALUES
+and MULTIPLE-VALUE-PROG1 of a named call in function return position.
+Reserve a header before calling, attach the result in a noncollecting
+leaf and swap tail buffers in constant time. The collector traces only
+the exact count in each suspended packet. Ordinary scratch is invisible
+to GC. The host can request all results through `Window::invoke_values`.
+
 Run `cargo test --offline --test heap --test templates`. This covers
-single-threaded conses only. Other layouts, traced multiple-value packets,
+single-threaded conses only. Other layouts, general SSA packet recovery,
 foreign handles, weak references, worker rendezvous and parked fibers still
 need integration. Bootstrap symbol and callable objects remain pinned.
