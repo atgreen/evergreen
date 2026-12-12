@@ -100,6 +100,28 @@ pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
     Some((ratio.numerator as i128, ratio.denominator as i128))
 }
 
+/// Decode a tagged character for the bootstrap printer and FORMAT.
+pub fn character_text(value: usize, escape: bool) -> Option<String> {
+    if value & TAG_MASK as usize != CHARACTER_TAG as usize {
+        return None;
+    }
+    let ch = char::from_u32(u32::try_from(value >> 4).ok()?)?;
+    if !escape {
+        return Some(ch.to_string());
+    }
+    let name = match ch {
+        ' ' => "Space",
+        '\n' => "Newline",
+        '\t' => "Tab",
+        '\r' => "Return",
+        '\x0c' => "Page",
+        '\x08' => "Backspace",
+        '\x7f' => "Rubout",
+        _ => return Some(format!("#\\{ch}")),
+    };
+    Some(format!("#\\{name}"))
+}
+
 /// Literal and generated strings contain a tagged length and packed Unicode
 /// scalar values. No scanned references occur in the payload.
 #[derive(Clone)]

@@ -93,6 +93,24 @@ returns one value. Rebindable library code retains the packet protocol.
 Units containing cons allocation request collection at every mapped
 poll for testing. The small cons heap has fixed capacity.
 
+## Characters and strings
+
+```sh
+target/release/egcl --tier optimized --eval '(char-code (char "aλ😀" 2))'
+```
+
+This returns 128512. CHAR and SCHAR index Unicode scalars in all three
+[literal widths](representation.md#headers-layout-lifetime-and-identity-hashes)
+and in generated strings. Both use the same bounds-checked operation
+because all preview strings are simple. The optimized AREF path assumes
+a simple vector and transfers to baseline on a string. Destructive string
+updates and displaced arrays are still unsupported.
+
+The reader accepts a single literal character such as `#\a` or `#\😀`,
+plus Space, Newline, Tab, Return, Page, Backspace and Rubout after
+`#\`. Character names are case insensitive. A single character preserves
+its case.
+
 ## Formatting strings
 
 ```sh
@@ -102,7 +120,7 @@ target/release/egcl --tier optimized --trace --eval '(format nil "answer=~D" 42)
 The result is `"answer=42"`. The trace shows `format-parses=0` for this
 [compiled control](bootstrap.md#format-plans-in-the-preview). The preview
 supports NIL as a destination, ~A, ~S, ~D, ~~ and ~% for simple strings,
-numbers and symbols, plus integer ~X through the runtime parser. The
+characters, numbers and symbols, plus integer ~X through the runtime parser. The
 printer has limited escaping and package handling. Unsupported controls
 or destinations raise a runtime error. Generated strings use the
 [moving collector](concurrency.md#native-collector-checkpoint). The trace

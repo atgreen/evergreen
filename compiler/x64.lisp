@@ -293,6 +293,17 @@ at the bottom. The existing backedge and exit shuffles still apply."
                (emit #x49 #x83 #x7f egcl.abi::+exec-poll+ 0)
                (branch #x85 (guard-target p))))
             ((:add :sub :logand) (binary op dst a b p))
+            (:character
+             (egcl.abi::emit-character c imm)
+             (move-one dst '(:reg 0)))
+            (:char-code
+             (into 0 a)
+             (egcl.abi::emit-char-code c (guard-target p))
+             (move-one dst '(:reg 0)))
+            (:char
+             (into 0 a)
+             (egcl.abi::emit-string-ref c (lambda () (into 11 b)) (guard-target p))
+             (move-one dst '(:reg 0)))
             (:aref (read-vector dst a b p))
             (:cons-ref
              (into 0 a)

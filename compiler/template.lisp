@@ -21,6 +21,57 @@
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
 
+(defun emit-character (c code)
+  (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
+  (octets c #xb8)
+  (little c (logior (ash code 4) +character-tag+) 4))
+
+(defun check-rax-tag (c tag failure)
+  (octets c #x41 #x89 #xc3 #x41 #x83 #xe3 +tag-mask+ ; r11d = eax & mask
+            #x41 #x83 #xfb tag #x0f #x85)
+  (reference c 0 failure))
+
+(defun emit-char-code (c failure)
+  (check-rax-tag c +character-tag+ failure)
+  ;; Remove the low tag and leave the scalar shifted once as a fixnum.
+  (octets c #x34 +character-tag+ #x48 #xc1 #xe8 3))
+
+(defun emit-string-ref (c load-index failure)
+  ;; RAX holds the tagged owner and R11 the tagged index. Both are
+  ;; reserved scratch. No derived pointer survives this operation.
+  (let ((narrow (gensym)) (medium (gensym)) (tag (gensym)))
+    (flet ((branch (cc label)
+             (if cc (octets c #x0f cc) (octets c #xe9))
+             (reference c 0 label))
+           (compare-layout (layout)
+             (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout)))
+      (check-rax-tag c +heap-tag+ failure)
+      ;; Validate the contiguous layout range before reading length.
+      (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
+      (octets c #x44 #x8b #x58 (ldb (byte 8 0) (- +heap-tag+))
+                #x41 #x83 #xeb +string-layout+ #x41 #x83 #xfb 3)
+      (branch #x83 failure)
+      (funcall load-index)
+      (octets c #x41 #xf6 #xc3 +fixnum-mask+)
+      (branch #x85 failure)
+      ;; Unsigned comparison rejects negative fixnums as well.
+      (octets c #x4c #x3b #x58 (- 8 +heap-tag+))
+      (branch #x83 failure)
+      (compare-layout +latin1-string-layout+)
+      (branch #x84 narrow)
+      (compare-layout +bmp-string-layout+)
+      (branch #x84 medium)
+      ;; The tagged index is already twice the character position.
+      (octets c #x42 #x8b #x44 #x58 (- 16 +heap-tag+))
+      (branch nil tag)
+      (mark-label c medium)
+      (octets c #x42 #x0f #xb7 #x44 #x18 (- 16 +heap-tag+))
+      (branch nil tag)
+      (mark-label c narrow)
+      (octets c #x49 #xd1 #xeb #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+))
+      (mark-label c tag)
+      (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
+
 (defun emit-fixnum-test (c low high load-truth)
   ;; RAX carries the operand and result. R11 is reserved in both tiers.
   ;; After the tag check unsigned subtraction also rejects values below LOW.
@@ -308,20 +359,39 @@
                (branch #x85 bad-number)
                (emit #x48 #x21 #xd0)
                (store-home dst 0)))
+            (:character
+             (destructuring-bind (dst code) operands
+               (emit-character c code)
+               (store-home dst 0)))
+            (:char-code
+             (destructuring-bind (dst value) operands
+               (load-home 0 value)
+               (emit-char-code c bad-list)
+               (store-home dst 0)))
+            (:char
+             (destructuring-bind (dst owner index) operands
+               (load-home 0 owner)
+               (emit-string-ref c (lambda () (load-home 11 index)) bad-list)
+               (store-home dst 0)))
             (:aref
              (destructuring-bind (dst array index) operands
                (load-home 0 array)
                (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +heap-tag+)
                (branch #x85 bad-list)
-               (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
-               (branch #x85 bad-list)
-               (load-home 2 index)
-               (emit #xf6 #xc2 +fixnum-mask+)
-               (branch #x85 bad-list)
-               (emit #x48 #x3b #x50 (- 8 +heap-tag+))
-               (branch #x83 bad-list)
-               (emit #x48 #x8b #x44 #x90 (- 16 +heap-tag+))
-               (store-home dst 0)))
+               (let ((string-path (gensym)) (done (gensym)))
+                 (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
+                 (branch #x85 string-path)
+                 (load-home 2 index)
+                 (emit #xf6 #xc2 +fixnum-mask+)
+                 (branch #x85 bad-list)
+                 (emit #x48 #x3b #x50 (- 8 +heap-tag+))
+                 (branch #x83 bad-list)
+                 (emit #x48 #x8b #x44 #x90 (- 16 +heap-tag+))
+                 (branch nil done)
+                 (mark-label c string-path)
+                 (emit-string-ref c (lambda () (load-home 11 index)) bad-list)
+                 (mark-label c done)
+                 (store-home dst 0))))
             (:constant
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))

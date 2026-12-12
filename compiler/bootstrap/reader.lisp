@@ -19,6 +19,22 @@
                  ((eql c #\;) (read-line stream nil nil))
                  (t (return c)))))
 
+(defun character-token (stream)
+  ;; The first character is literal, even when it terminates other tokens.
+  (let* ((first (read-char stream))
+         (name (with-output-to-string (out)
+                 (write-char first out)
+                 (loop for c = (peek-char nil stream nil nil)
+                       until (or (null c) (whitespace c) (find c "()'\";`,"))
+                       do (write-char (read-char stream) out)))))
+    (unless *suppress*
+      (if (= 1 (length name)) first
+          (or (cdr (assoc name '(("Space" . #\Space) ("Newline" . #\Newline)
+                                 ("Tab" . #\Tab) ("Return" . #\Return)
+                                 ("Page" . #\Page) ("Backspace" . #\Backspace)
+                                 ("Rubout" . #\Rubout)) :test #'string-equal))
+              (error "Unknown character name ~A" name))))))
+
 (defun token (w stream &optional fresh)
   (let ((bars nil) (escaped nil) (colons nil)
         (buffer (make-array 12 :element-type 'character :adjustable t :fill-pointer 0)))
@@ -100,6 +116,7 @@
          (dispatch ()
            (let ((ch (read-char stream)))
              (case ch
+               (#\\ (character-token stream))
                (#\' (list 'function (required)))
                (#\( (coerce (sequence-form) 'simple-vector))
                (#\: (token w stream t))
