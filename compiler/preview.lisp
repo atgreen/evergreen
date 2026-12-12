@@ -87,6 +87,7 @@
     (unless (and (member (second op)
                          '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :tag-test :format
                             :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
+                            :return-saved :bind-values :save-values :save-call
                             :symbol :string :character :char :char-code :cons :car :cdr))
                  (or (equal tier "ssa")
                      (not (member (second op) '(:cons :car :cdr)))))

@@ -506,3 +506,78 @@ fn forward_variable_count() {
         }
     }
 }
+
+#[test]
+fn bind_result_packets() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
+    for tier in ["template", "ssa", "optimized"] {
+        for (entry, input, output) in [
+            ("bind-results", "0", "NIL\nNIL\nNIL\nNIL\nNIL\nNIL\n"),
+            ("bind-results", "5", "NIL\n6\n5\n:THIRD\n5\n6\n"),
+            ("nested", "0", "30\n"),
+            ("nested", "5", "11\n"),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", FILE, input],
+                Ok(output),
+            );
+        }
+        for (form, output) in [
+            ("(let ((x 2)) (multiple-value-bind () (setf x 7) x))", "7\n"),
+            (
+                "(+ 1 (multiple-value-bind (x) (values 8 9) (values x 5)))",
+                "9\n",
+            ),
+            (
+                "(multiple-value-bind (x y) (values 1 2) (declare (type fixnum x)) (setf x y) (values x y))",
+                "2\n2\n",
+            ),
+        ] {
+            run(&["--tier", tier, "--eval", form], Ok(output));
+        }
+        // Trigger a minor while the tail is on the packet stack, then
+        // allocate again after binding it into the caller's frame.
+        let form = r#"(multiple-value-bind (a b c d)
+                       (multiple-value-prog1 (values 1 2 3 (format nil "~D" 41))
+                         (dotimes (i 10000) (format nil "~D" i)))
+                       (dotimes (i 10000) (format nil "~D" i))
+                       (values a d))"#;
+        let trace = run(
+            &["--tier", tier, "--trace", "--eval", form],
+            Ok("1\n\"41\"\n"),
+        );
+        assert!(
+            trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
+            "{trace}"
+        );
+        if tier == "optimized" {
+            assert!(trace.contains("deoptimizations=1 "), "{trace}");
+        }
+    }
+    run(
+        &[
+            "--eval",
+            "(let ((x 9)) (multiple-value-bind (x y) (values 1 x) (declare (special x)) (values x y)))",
+        ],
+        Ok("1\n9\n"),
+    );
+}
+
+#[test]
+fn deopt_with_suspended_packet() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
+    let trace = run(
+        &[
+            "--tier",
+            "optimized",
+            "--trace",
+            "--entry",
+            "recover-saved",
+            "--script",
+            FILE,
+            "1/2",
+        ],
+        Ok("1/2\n2\n3\n1/2\n"),
+    );
+    assert!(trace.contains("deoptimizations=1 "));
+}

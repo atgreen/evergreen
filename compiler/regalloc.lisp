@@ -52,6 +52,9 @@
   (when (member (ssa-node-op node) '(:jump :exit-ge :branch-nil :fixnum-add))
     (ssa-node-immediate node)))
 
+(defun clobbers-registers-p (op)
+  (member op '(:call :format :forward-call :save-call :bind-values :save-values)))
+
 (defun solve-liveness (g nodes)
   ;; Home indices identify corresponding phi arguments on each edge.
   ;; A failing checked operation does not kill its old destination.
@@ -74,12 +77,13 @@
       (setf changed nil)
       (loop for i downfrom (1- count) to 0 for n = (aref nodes i)
             for target = (branch-target n)
-            for next = (if (member (ssa-node-op n) '(:jump :return :forward-call :numeric-failure))
+            for next = (if (member (ssa-node-op n) '(:jump :return :return-saved :forward-call :numeric-failure))
                            0 (aref before (1+ i)))
             for out = (ssa-node-output n)
+            for killed = (home-bits (mapcar #'ssa-value-home (ssa-node-packet-outputs n)))
             for live = (logior (aref uses i)
                                (if target (aref before (gethash target entries)) 0)
-                               (if out (logandc2 next (ash 1 (ssa-value-home out))) next))
+                               (logandc2 next (if out (ash 1 (ssa-value-home out)) killed)))
             unless (= live (aref before i))
               do (setf (aref before i) live changed t)))
     before))
@@ -109,7 +113,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
           for dst = (and out (ssa-value-home out))
           for sources = (mapcar #'ssa-value-home (ssa-node-inputs n))
           for inline = (and (eq op :call) (assoc (ssa-node-id n) inline-sites))
-          for call = (and (member op '(:call :format :forward-call)) (null inline))
+          for call = (and (clobbers-registers-p op) (null inline))
           for in-mask = (aref live i)
           for next-mask = (aref live (1+ i))
           do
@@ -189,6 +193,8 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                             (when (= (length locked) (length bank)) (setf locked nil))
                             (acquire)))))))
           (setf before (copy-seq places))
+          (dolist (v (ssa-node-packet-outputs n))
+            (let ((h (ssa-value-home v))) (setf (aref places h) (list :slot h))))
           (when (branch-target n)
             (setf edge (location-moves places (gethash (branch-target n) joins))))
           (when dst
@@ -197,7 +203,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                 (assert (not (logbitp old next-mask)))
                 (setf (aref places old) nil)))
             (setf (aref places dst) output))
-          (setf fallthrough (not (member op '(:jump :return :forward-call :numeric-failure))))
+          (setf fallthrough (not (member op '(:jump :return :return-saved :forward-call :numeric-failure))))
           (push (make-placement :node n :moves (nreverse moves) :before before
                                 :inputs inputs :result output :edge edge :inline inline
                                 :after (copy-seq places))
@@ -256,7 +262,7 @@ that a reload, move cycle or caller spill preserves the intended value."
             for op = (ssa-node-op n) for before = (placement-before p)
             for after = (placement-after p) for out = (ssa-node-output n)
             for dst = (and out (ssa-value-home out))
-            for call = (and (member op '(:call :format :forward-call)) (not (placement-inline p)))
+            for call = (and (clobbers-registers-p op) (not (placement-inline p)))
             do
         (assert (eq n (aref nodes i)))
         (loop for loc across before for h from 0
@@ -280,10 +286,14 @@ that a reload, move cycle or caller spill preserves the intended value."
           (case op
             (:constant (assert (equal (placement-result p) (list :imm (ssa-node-immediate n)))))
             (otherwise (assert (eq (first (placement-result p)) (if call :slot :reg))))))
+        (dolist (v (ssa-node-packet-outputs n))
+          (let ((h (ssa-value-home v))) (assert (equal (aref after h) (list :slot h)))))
         (initialize after)
-        (setf last (unless (member op '(:return :forward-call :jump :numeric-failure))
+        (setf last (unless (member op '(:return :return-saved :forward-call :jump :numeric-failure))
                      (loop for h below size
-                           when (and (/= h (or dst -1)) (logbitp h (aref live (1+ i))))
+                           when (and (/= h (or dst -1))
+                                     (not (find h (ssa-node-packet-outputs n) :key #'ssa-value-home))
+                                     (logbitp h (aref live (1+ i))))
                              do (assert (and (aref before h)
                                              (equal (aref before h) (aref after h))))
                            finally (return after))))))

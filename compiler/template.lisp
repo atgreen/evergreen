@@ -102,6 +102,36 @@
       (mark-label c tag)
       (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
+(defun emit-helper (c offset)
+  (octets c #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15 then call [r15+disp32]
+  (little c offset 4))
+
+(defun emit-capture (c)
+  (octets c #x48 #x89 #xc6) ; mov rsi,rax
+  (emit-helper c +exec-capture+))
+
+(defun emit-saved-results (c)
+  (emit-helper c +exec-restore+)
+  (octets c #x48 #x8b #x08      ; count
+            #x48 #x8b #x50 16   ; secondary
+            #x4c #x8b #x40 24   ; tertiary
+            #x48 #x8b #x40 8))  ; primary
+
+(defun emit-bind-values (c destinations store)
+  ;; The restored tail is untraced until all tagged homes are filled.
+  (emit-helper c +exec-restore+)
+  (octets c #x48 #x8b #x08 #x4d #x8b #x1f)
+  (loop for dst in destinations for i from 0 for ready = (gensym)
+        do (octets c #x49 #x8b #x57 +exec-nil+ #x48 #x81 #xf9)
+           (little c (1+ i) 4)
+           (octets c #x0f #x82)
+           (reference c 0 ready)
+           (if (< i 3)
+               (octets c #x48 #x8b #x50 (* 8 (1+ i)))
+               (progn (octets c #x49 #x8b #x93) (little c (* 8 (- i 3)) 4)))
+           (mark-label c ready)
+           (funcall store dst 2)))
+
 (defun emit-result-tail (c sources grow load-source)
   ;; GROW may call out while all operands are still rooted. Once the
   ;; first tail word is written there must be no poll before return.
@@ -231,9 +261,7 @@
                  (push (logior #x80000000 (pc c)) (body-code-calls c))
                  (emit #x85 #xc0)
                  (branch #x85 transfer)))
-             (helper (offset)
-               (emit #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15; call [r15+disp32]
-               (little c offset 4))
+             (helper (offset) (emit-helper c offset))
              (control (action &optional key landing (index 0) (literal 0))
                (emit #x48 #x89 #xee #xba) ; owner = rbp, action in edx
                (little c action 4)
@@ -243,9 +271,7 @@
                      ((plusp literal) (emit #x41 #xb8) (little c literal 4))
                      (t (emit #x45 #x31 #xc0)))
                (helper +exec-control+))
-             (capture ()
-               (emit #x48 #x89 #xc6) ; mov rsi,rax
-               (helper +exec-capture+))
+             (capture () (emit-capture c))
              (prepare (tail)
                (emit #xbe)
                (little c tail 4)
@@ -550,20 +576,7 @@
              (destructuring-bind (tag) operands
                (control +ctrl-throw+ tag)
                (branch nil transfer)))
-            (:bind-values
-             ;; Consume directly into tagged homes, padding with NIL.
-             ;; The restored tail is untraced until these moves complete.
-             (helper +exec-restore+)
-             (emit #x48 #x8b #x08 #x4d #x8b #x1f)
-             (loop for dst in operands for i from 0 for ready = (gensym)
-                   do (emit #x49 #x8b #x57 +exec-nil+ #x48 #x81 #xf9)
-                      (little c (1+ i) 4)
-                      (branch #x82 ready)
-                      (if (< i 3)
-                          (emit #x48 #x8b #x50 (* 8 (1+ i)))
-                          (progn (emit #x49 #x8b #x93) (little c (* 8 (- i 3)) 4)))
-                      (mark-label c ready)
-                      (store-home dst 2)))
+            (:bind-values (emit-bind-values c operands #'store-home))
             (:take-primary
              (destructuring-bind (dst) operands
                (helper +exec-restore+)
@@ -582,11 +595,7 @@
              (if (eq op :save-values) (capture) (epilogue #xf8)))
             (:return-saved
              (assert (null operands))
-             (helper +exec-restore+)
-             (emit #x48 #x8b #x08      ; count
-                   #x48 #x8b #x50 16   ; secondary
-                   #x4c #x8b #x40 24   ; tertiary
-                   #x48 #x8b #x40 8)   ; primary
+             (emit-saved-results c)
              (epilogue #xf8)))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
