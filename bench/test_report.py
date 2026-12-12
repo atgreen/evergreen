@@ -13,11 +13,15 @@ class Gate(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "raw.csv"
+        self.make_rows(report.TIERS)
+
+    def make_rows(self, tiers):
+        self.tiers = tiers
         self.rows = []
         checksum = report.checksum()
         for block in range(21):
             order = 0
-            for kernel, group in report.TIERS.items():
+            for kernel, group in tiers.items():
                 for tier in group:
                     sample = dict.fromkeys(pairs.COLUMNS, "NA")
                     sample.update(block=block, order=order, kernel=kernel, tier=tier,
@@ -32,7 +36,16 @@ class Gate(unittest.TestCase):
             writer = csv.DictWriter(f, fieldnames=pairs.COLUMNS)
             writer.writeheader()
             writer.writerows(self.rows)
-        return report.read(self.path)
+        return report.read(self.path, self.tiers)
+
+    def test_policies(self):
+        self.make_rows(pairs.POLICIES)
+        self.assertEqual(len(self.read()["NAMED"]["INLINE"]), 21)
+        with self.assertRaises(ValueError):
+            report.read(self.path)
+        self.rows.pop()
+        with self.assertRaises(ValueError):
+            self.read()
 
     def test_complete(self):
         self.assertEqual(len(self.read()["NAMED"]["SPEC"]), 21)

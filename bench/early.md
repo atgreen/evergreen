@@ -98,3 +98,40 @@ the current subset lacks general numeric and condition handling, full
 safepoint policy and automatic profiling. Repeat the comparison as those
 features land and keep the typed, CLOS, closure, allocation and application
 cohorts independent.
+
+## Optimized SBCL controls
+
+**SBCL wins both kernels with type declarations.** Increasing optimization
+alone leaves EGCL ahead on the undeclared source. This separate experiment
+keeps EGCL SPEC undeclared with the same supplied observations. It measures
+the gap to tuned SBCL. An equal-declarations comparison requires further
+EGCL compiler work.
+
+Use the same host, versions, CPU, timing and resampling protocol as above.
+The [231 samples](policies-x64.csv) come from 21 fresh randomized blocks.
+Both SPEC loop disassemblies match the original experiment. Values are
+median ns per element. Ratios are paired EGCL time divided by SBCL time
+with 95% bootstrap intervals. EGCL took 1.0321 ns named and 0.9503 ns
+arithmetic in this run.
+
+| SBCL policy | Named | EGCL/SBCL | Arithmetic | EGCL/SBCL |
+|---|---:|---:|---:|---:|
+| Default, undeclared | 2.9931 | 0.344 [0.340, 0.349] | 2.5234 | 0.377 [0.374, 0.381] |
+| Speed 3, undeclared | 2.9441 | 0.351 [0.348, 0.353] | 2.5185 | 0.378 [0.375, 0.382] |
+| Speed 3, typed | 0.8621 | 1.198 [1.189, 1.212] | 0.2118 | 4.460 [4.412, 4.512] |
+| Speed 3, typed, specialized array | 0.8576 | 1.214 [1.192, 1.224] | 0.2005 | 4.732 [4.709, 4.802] |
+| Speed 3, typed, inline | 0.2128 | 4.820 [4.793, 4.906] | — | — |
+
+All speed 3 runs set safety 1 and debug 0. The [typed source](typed.lisp)
+bounds the loop count, declares the vector length, asserts fixnum elements
+and accumulator, and declares the callee signature. TYPED and INLINE use
+the ordinary simple vector. SPECIALIZED uses a fixnum array. The typed
+controls mutate one element by 1 after timing because a ratio would break
+their contract. TYPED and SPECIALIZED use NOTINLINE and verify redefinition.
+INLINE opts into static inlining and skips that check. The undeclared cases
+retain the original ratio and redefinition tests.
+
+```sh
+python3 bench/pairs.py --policies build/policies.csv
+python3 bench/report.py --policies build/policies.csv
+```
