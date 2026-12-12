@@ -97,6 +97,24 @@ An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
 It does not decode machine code or provide an untrusted module sandbox.
 
+## Native multiple-value calls
+
+Primitive version 3 adds the Linux x86-64 packet combination helper at
+execution offset 216. The loader rejects primitive version mismatches.
+T1 and T2 save each producer's results in a traced packet before
+evaluating the next producer. Combining N packets at depth D leaves
+D − N + 1 packets, preserving any suspended outer consumers. Zero
+producers create one empty packet. The helper checks the total count
+before copying. A null return signals a pending transfer.
+
+For VALUES, the first packet owns the concatenated prefix and tail.
+For a named call, the helper reserves that packet for the result and
+returns an untraced buffer containing a count and six argument words.
+Generated code loads RCX and the argument registers and dispatches
+without an intervening poll. The callee takes ownership before its
+first poll. Normal return captures all results before the after-call
+resume point. A transfer bypasses capture and unwinds packet depth.
+
 ## Native dynamic control checkpoint
 
 Linux x86-64 baseline code implements CATCH, THROW and UNWIND-PROTECT

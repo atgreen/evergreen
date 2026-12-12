@@ -9,6 +9,14 @@ struct Packet {
 }
 
 impl Packet {
+    fn values(&self) -> impl Iterator<Item = usize> + '_ {
+        self.prefix[1..]
+            .iter()
+            .chain(&self.tail)
+            .copied()
+            .take(self.prefix[0])
+    }
+
     fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
         let count = self.prefix[0];
         self.prefix[1..]
@@ -23,6 +31,7 @@ pub(super) struct Packets {
     pub scratch: Vec<usize>,
     slots: Vec<Packet>,
     depth: usize,
+    arguments: [usize; 7], // count and the six fixed argument registers
 }
 
 impl Packets {
@@ -59,6 +68,89 @@ impl Packets {
             self.scratch.resize(tail, 0);
         }
         Ok(())
+    }
+}
+
+enum CombineError {
+    Storage,
+    Arity,
+}
+
+impl Packets {
+    // Collapse the producer suffix into one rooted packet. For a named
+    // call that packet becomes the reservation for the callee's results.
+    fn combine(&mut self, groups: usize, call: bool, nil: usize) -> Result<(), CombineError> {
+        let base = self
+            .depth
+            .checked_sub(groups)
+            .ok_or(CombineError::Storage)?;
+        if groups == 0 {
+            self.prepare(0).map_err(|_| CombineError::Storage)?;
+        }
+        let parts = &mut self.slots[base..self.depth];
+        let count = parts.iter().try_fold(0usize, |n, p| {
+            n.checked_add(p.prefix[0])
+                .filter(|&n| n < COUNT_LIMIT as usize)
+                .ok_or(CombineError::Storage)
+        })?;
+        if call {
+            if count > 6 {
+                return Err(CombineError::Arity);
+            }
+            self.arguments.fill(nil);
+            self.arguments[0] = count;
+            for (dst, value) in self.arguments[1..]
+                .iter_mut()
+                .zip(parts.iter().flat_map(Packet::values))
+            {
+                *dst = value;
+            }
+            parts[0].prefix[0] = 0;
+        } else {
+            let (out, rest) = parts.split_first_mut().unwrap();
+            let tail = count.saturating_sub(3);
+            if tail > out.tail.len() {
+                out.tail
+                    .try_reserve(tail - out.tail.len())
+                    .map_err(|_| CombineError::Storage)?;
+                out.tail.resize(tail, 0);
+            }
+            let start = out.prefix[0];
+            for (i, value) in (start..).zip(rest.iter().flat_map(Packet::values)) {
+                if i < 3 {
+                    out.prefix[i + 1] = value;
+                } else {
+                    out.tail[i - 3] = value;
+                }
+            }
+            if count == 0 {
+                out.prefix[1] = nil;
+            }
+            out.prefix[0] = count;
+        }
+        self.depth = base + 1;
+        Ok(())
+    }
+}
+
+// Noncollecting helper. Generated code must load the six arguments and
+// enter the callee before another service request or packet operation.
+pub(super) unsafe extern "C" fn combine(
+    exec: *mut Execution,
+    groups: usize,
+    call: usize,
+) -> *const usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    match packets.combine(groups, call != 0, exec.nil) {
+        Ok(()) => packets.arguments.as_ptr(),
+        Err(error) => {
+            exec.pending = match error {
+                CombineError::Storage => exec.storage_error,
+                CombineError::Arity => exec.arity_error,
+            };
+            std::ptr::null()
+        }
     }
 }
 
@@ -116,4 +208,30 @@ pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
     let prefix = slot.prefix.as_ptr();
     exec.refresh();
     prefix
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserve_outer_packet_and_reject_overflow_before_copying() {
+        let mut packets = Packets::default();
+        for n in [1, COUNT_LIMIT as usize - 1, 1] {
+            packets.prepare(0).unwrap();
+            packets.slots[packets.depth - 1].prefix = [n, 42, 0, 0];
+        }
+        assert!(matches!(
+            packets.combine(2, false, 7),
+            Err(CombineError::Storage)
+        ));
+        assert_eq!(packets.depth(), 3);
+        packets.slots[1].prefix = [0; 4];
+        assert!(packets.combine(2, false, 7).is_ok());
+        assert_eq!(packets.depth(), 2);
+        assert_eq!(packets.roots().map(|v| *v).collect::<Vec<_>>(), [42, 42]);
+        assert!(packets.combine(1, true, 7).is_ok());
+        assert_eq!(packets.arguments, [1, 42, 7, 7, 7, 7, 7]);
+        assert_eq!(packets.roots().map(|v| *v).collect::<Vec<_>>(), [42]);
+    }
 }

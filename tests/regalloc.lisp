@@ -200,3 +200,14 @@
   (egcl.abi::save-test "SWAP-SIX" 159 1 6 6 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "SWAP-SIX-T2"
              (specialize core 159 1 nil)))
+
+(let* ((ops '((1 :save-values 0 1 2 3) (2 :save-values)
+              (3 :save-values 4 5) (4 :combine-values 3 0) (5 :return-saved)))
+       (core (test-core 6 6 ops))
+       (g (build-ssa core 160 1))
+       (combine (fourth (graph-nodes g))))
+  (assert (= 3 (frame-state-depth (ssa-node-before combine))))
+  (assert (= 1 (frame-state-depth (ssa-node-after combine))))
+  (egcl.abi::save-test "COMBINE-SIX" 160 1 6 6 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "COMBINE-SIX-T2"
+             (specialize core 160 1 nil)))

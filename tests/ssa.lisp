@@ -81,6 +81,8 @@
 
 (dolist (bad '(((1 :jump missing))
                ((1 :return-saved))
+               ((1 :save-values) (2 :combine-values 2 nil) (3 :return-saved))
+               ((1 :combine-values 0 -1) (2 :return-saved))
                ((1 :bind-values 0) (2 :return 0))
                ((1 :save-values) (2 :bind-values 0 0) (3 :return 0))
                ((1 :save-values) (2 :return))

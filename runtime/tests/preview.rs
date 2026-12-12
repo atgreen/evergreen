@@ -593,3 +593,62 @@ fn compiler_names() {
         assert!(log.contains(&format!("tier={name} ")));
     }
 }
+
+#[test]
+fn concatenate_result_packets() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
+    for tier in ["T1", "ssa", "T2"] {
+        for (entry, args, result) in [
+            ("gather", &["5"][..], Ok("6\n5\n:THIRD\n5\n6\n5\n")),
+            ("gather", &["0"][..], Err("wrong argument count")),
+            ("nested-call", &["10"][..], Ok("15\n")),
+            ("empty-call", &[][..], Ok(":EMPTY\n:SECOND\n")),
+            ("excess", &[][..], Err("wrong argument count")),
+        ] {
+            let mut cmd = vec!["--tier", tier, "--entry", entry, "--script", FILE];
+            cmd.extend_from_slice(args);
+            run(&cmd, result);
+        }
+        let trace = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(multiple-value-call #'values
+                   (values 1 2 3 (format nil "~D" 41))
+                   (dotimes (i 10000 (values 6 7)) (format nil "~D" i)))"#,
+            ],
+            Ok("1\n2\n3\n\"41\"\n6\n7\n"),
+        );
+        assert!(
+            trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
+            "{trace}"
+        );
+        if tier == "T2" {
+            assert!(trace.contains("deoptimizations=1 "), "{trace}");
+        }
+        for (form, result) in [
+            ("(multiple-value-call #'values)", ""),
+            ("(multiple-value-call #'values (values) (values))", ""),
+            ("(values (multiple-value-call #'values) 1)", "NIL\n1\n"),
+            (
+                "(let ((x 0)) (multiple-value-call #'values (values (setf x (+ x 1)) x) (values) (setf x (+ x 1))))",
+                "1\n1\n2\n",
+            ),
+            (
+                "(multiple-value-call #'values (values) (values 1 2 3 4 5) (values 6 7 8 9))",
+                "1\n2\n3\n4\n5\n6\n7\n8\n9\n",
+            ),
+        ] {
+            run(&["--tier", tier, "--eval", form], Ok(result));
+        }
+    }
+    run(
+        &[
+            "--eval",
+            "(catch 'done (multiple-value-call #'values (values 1 2 3 4) (throw 'done (values 7 8 9 10))))",
+        ],
+        Ok("7\n8\n9\n10\n"),
+    );
+}
