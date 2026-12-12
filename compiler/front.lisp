@@ -12,7 +12,7 @@
     (or (position symbol pool) (vector-push-extend symbol pool))))
 
 (defun lower-seed (s definition slots)
-  "SLOTS maps target function names to stable binding indices."
+  "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
            (arity (if macro-p 2 (length args)))
@@ -150,6 +150,7 @@
                ((assoc x vars)
                 (let ((place (cdr (assoc x vars))))
                   (if (consp place) (new :read-special (second place)) place)))
+               ((or (eq x t) (keywordp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))
@@ -213,8 +214,13 @@
              (loop for (arg . more) on actuals
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
+           (slot-for (x)
+             (let ((name (call-name s x)))
+               (when name
+                 (if (functionp slots) (funcall slots name)
+                     (assoc name slots :test #'equal)))))
            (named-call (x vars save)
-             (let* ((slot (assoc (call-name s x) slots :test #'equal))
+             (let* ((slot (slot-for x))
                     (actuals (if (eq (car x) (standard-name s "FUNCALL"))
                                  (cddr x) (cdr x))))
                (unless slot (error "Unknown seed callee in ~S" x))
@@ -313,7 +319,7 @@
                       (emit :label else)
                       (save-expanded (expand-for-core no env) vars)
                       (emit :label done))))
-                 ((assoc (call-name s x) slots :test #'equal) (named-call x vars t))
+                 ((slot-for x) (named-call x vars t))
                  (t (emit :save-values (expanded-expr x vars))))))
            (finish-body (vars)
              (unless macro-p
@@ -350,7 +356,7 @@
                       (emit :label else)
                       (finish-forms (list no) vars))))
                  ((or (control-form-p op)
-                      (assoc (call-name s form) slots :test #'equal)
+                      (slot-for form)
                       (and (member op '(let let*)) (special-names (cddr form))))
                   (save-expanded form vars)
                   (emit :return-saved))

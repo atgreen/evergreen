@@ -1,0 +1,70 @@
+# EGCL native compiler preview
+
+On Linux x86-64 install Rust with Cargo, Clang and SBCL. From the repository root run
+
+```sh
+cargo build --release --offline --locked --bin egcl
+target/release/egcl --eval '(values 42 (list :egcl nil))'
+target/release/egcl --script tests/preview/sum.lisp 100
+target/release/egcl --tier ssa --script tests/preview/sum.lisp 100
+target/release/egcl --tier optimized --trace --script tests/preview/sum.lisp 100
+target/release/egcl --tier optimized --entry increment --script tests/preview/sum.lisp 1/2
+target/release/egcl --script tests/preview/control.lisp 4
+```
+
+The three sum runs each print 4950. The increment returns 3/2. The
+[control example](../tests/preview/control.lisp) returns five values
+through a throw and cleanup. The printer writes each value to its own
+line, including NIL. Zero values produce no output. Diagnostics and
+optional trace output go to stderr. Errors have nonzero exit status.
+
+## Interface
+
+* `--eval FORM` compiles one target form as a zero-argument function.
+* `--script FILE [NUMBER ...]` compiles definitions and invokes MAIN
+  in the final target package. Set `--entry NAME` before `--script` to
+  select another function. Entry lookup uppercases the name. Arguments
+  are decimal integers or ratios with positive denominators.
+* `--tier template` is the default. It supports the broadest subset.
+  `--tier ssa` runs the SSA pass with stack homes and template selection.
+  `--tier optimized` uses register allocation, guarded inlining of eligible
+  binary arithmetic functions and native deoptimization. These forced
+  choices apply to the whole compilation unit. Unsupported operations
+  fail compilation. Only a runtime guard miss or service request can
+  transfer specialized code to its corresponding baseline.
+* `--trace` shows the selected tier, entry, definition count, emitted
+  guards for inlined calls, entry text size and deoptimization count.
+  Inlining candidates come from definitions in the file. There is no
+  runtime training or automatic promotion in the preview.
+
+## Current scope
+
+Use trusted source only. Each invocation starts SBCL to host the
+cross-compiler embedded in the executable. The target reader, macro
+expansion, core lowering and machine code generation run there. The
+Rust runtime verifies the private object stream, resolves forward and
+recursive calls in an unpublished window and runs native EGCL code.
+Compilation is fresh each time. This transport has no persistent FASL
+compatibility guarantee. SBCL must remain on PATH at run time.
+
+The reader and bootstrap expander handle a subset of Common Lisp,
+including packages, feature conditionals, compile-time macro definitions
+and compiler macros. Scripts contain definitions, with one DEFUN per
+function name. There is no general top-level evaluator or REPL. Functions
+have up to six required arguments and 64 tagged homes. Template forms
+include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
+counted DOTIMES and LOOP, named calls, FUNCALL of a named function,
+CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-PROG1, special bindings,
+BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
+Syntax and declarations are restricted. Numeric overflow beyond the
+bootstrap range signals an error. Deep recursion can exhaust the native
+stack. The printer is diagnostic and does not escape symbol names.
+
+SSA supports a smaller set including arithmetic, loops and ordinary
+calls. Dynamic control and saved packets require templates. The
+register backend currently requires single results and lacks general
+allocation and symbol literals. In forced SSA modes the compiler can
+use a single-result call when the closed unit proves the callee always
+returns one value. Rebindable library code retains the packet protocol.
+Units containing cons allocation request collection at every mapped
+poll for testing. The small cons heap has fixed capacity.
