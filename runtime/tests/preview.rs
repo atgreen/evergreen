@@ -280,3 +280,58 @@ fn typep_intervals() {
         );
     }
 }
+
+#[test]
+fn format_plans_and_dynamic_controls() {
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/format.lisp");
+    for tier in ["template", "ssa", "optimized"] {
+        for (entry, expected, parses) in [
+            ("main", "\"λ~ n=19 \\\"ok\\\" DONE\"\n", 0),
+            ("dynamic", "\"n=19\"\n", 20),
+            ("ordered", "\"20 21 21 22\"\n", 0),
+            ("generic", "\"20\"\n", 1),
+        ] {
+            let trace = run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", FILE, "20",
+                ],
+                Ok(expected),
+            );
+            assert!(
+                trace.contains(&format!("deoptimizations=0 format-parses={parses}\n")),
+                "{trace}"
+            );
+        }
+        // An unsupported static directive must still reach the dynamic parser.
+        let trace = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(format nil "~X" -255)"#,
+            ],
+            Ok("\"-FF\"\n"),
+        );
+        assert!(trace.contains("format-parses=1"));
+        run(
+            &["--tier", tier, "--eval", r#"(format nil "~D")"#],
+            Err("unsupported FORMAT"),
+        );
+    }
+    // A FORMAT failure must pass through the owning frame's cleanups.
+    run(
+        &[
+            "--eval",
+            r#"(catch 'done (unwind-protect (format nil "~A") (throw 'done 42)))"#,
+        ],
+        Ok("42\n"),
+    );
+    run(
+        &[
+            "--eval",
+            r#"(values (format nil "") (format nil "~A~%~S" nil :ok))"#,
+        ],
+        Ok("\"\"\n\"NIL\n:OK\"\n"),
+    );
+}

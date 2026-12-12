@@ -88,14 +88,15 @@
              (apply #'inputs (rest args))
              (output (first args)))
             ((:check-end :require-cons) (event) (apply #'inputs args))
-            (:call
+            ((:call :format)
              (destructuring-bind (dst slot &rest argv) args
                (check-type slot (unsigned-byte 32))
                (setf (ssa-node-immediate n) slot)
                (apply #'inputs argv)
                (event)
                (output dst)
-               (setf (ssa-node-after n) (snapshot id :after-call))))
+               (when (eq op :call)
+                 (setf (ssa-node-after n) (snapshot id :after-call)))))
             (:fixnum-add
              (destructuring-bind (dst a b slow) args
                (inputs a b)
@@ -209,7 +210,7 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                            ((:constant :symbol :string) (list dst imm))
                            ((:copy :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :single-add :single-mul) (cons dst args))
                            (:fixnum-test (cons dst (append args imm)))
-                           (:call (list* dst imm args))
+                           ((:call :format) (list* dst imm args))
                            (:fixnum-add (append (cons dst args) (list imm)))
                            ((:label :jump) (list imm))
                            ((:branch-nil :exit-ge) (append args (list imm)))
