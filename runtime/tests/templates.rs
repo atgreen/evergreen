@@ -54,6 +54,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 fn native_pipeline() {
     let files = fixtures();
     check_values(&files);
+    check_recovery(&files);
     check_control(&files);
     check_bindings(&files);
     check_lexical_transfers(&files);
@@ -790,4 +791,102 @@ fn check_bindings(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(call(&mut w, "ESCAPE-UNMATCHED", &[246]), Err(5));
     let global = call(&mut w, "READ-CURRENT", &[]).unwrap()[0];
     assert_eq!(w.conses.fields(global), Some((110, nil)));
+}
+
+fn check_recovery(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::code::recovery::Transition;
+    let mut damaged = files["loop"].clone();
+    let jump = damaged
+        .windows(4)
+        .position(|b| b == [0xff, 0xe0, 0x48, 0x8b])
+        .unwrap();
+    damaged[jump + 1] = 0xe1;
+    assert!(matches!(verify(&damaged), Err(LoadError::Resume)));
+    for change in [-1isize, 0, 20000, 39999] {
+        for switch in [false, true] {
+            let mut w = Window::with_symbols(1, 1).unwrap();
+            w.conses = egcl_runtime::heap::ConsSpace::new(125000);
+            let step = w.install(verify(&files["step"]).unwrap()).unwrap();
+            w.bind(0, step).unwrap();
+            let [base, alt, stale] = ["loop", "alternate", "stale"]
+                .map(|key| w.install(verify(&files[key]).unwrap()).unwrap());
+            let half = w.numbers.rational(1, 2).unwrap();
+            let args = [80000, (change * 2) as usize, half];
+            let header = Transition {
+                to: alt,
+                operation: 10,
+                phase: Phase::Before,
+                visit: 10001,
+            };
+            let post = Transition {
+                to: base,
+                operation: 20,
+                phase: Phase::AfterCall,
+                visit: 10001,
+            };
+            let values = unsafe {
+                if switch {
+                    for bad in [
+                        Transition { to: stale, ..post },
+                        Transition { visit: 0, ..post },
+                        Transition {
+                            operation: 21,
+                            ..post
+                        },
+                        Transition {
+                            phase: Phase::Before,
+                            ..post
+                        },
+                    ] {
+                        assert!(matches!(
+                            w.invoke_transitions(base, &args, &mut [], &[header, bad]),
+                            Err(LoadError::Resume)
+                        ));
+                    }
+                    let run = w
+                        .invoke_transitions(base, &args, &mut [], &[header, post])
+                        .unwrap();
+                    assert_eq!(run.events.len(), 2);
+                    for (event, (from, key, depth)) in
+                        run.events.iter().zip([(base, header, 0), (alt, post, 1)])
+                    {
+                        assert_eq!(
+                            (event.from, event.step, event.packet_depth),
+                            (from, key, depth)
+                        );
+                        assert!(event.moved > 0);
+                        assert_eq!(event.packet_moves, depth);
+                    }
+                    run.result.unwrap()
+                } else {
+                    w.invoke_values(base, &args, None).unwrap()
+                }
+            };
+            assert_eq!(
+                &values[2..],
+                &[
+                    79998,
+                    22,
+                    24,
+                    w.conses.nil(),
+                    if switch { 20002 } else { 0 }
+                ]
+            );
+            if change < 0 {
+                assert_eq!(values[0], 80000);
+            } else {
+                assert_eq!(
+                    unsafe { egcl_runtime::data::rational_parts(values[0]) },
+                    Some((79999, 2))
+                );
+            }
+            let mut log = values[1];
+            for i in (0..40000).rev() {
+                let (index, tail) = w.conses.fields(log).unwrap();
+                assert_eq!(index, 2 * i);
+                log = tail;
+            }
+            assert_eq!(log, w.conses.nil());
+        }
+    }
 }

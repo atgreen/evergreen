@@ -134,3 +134,29 @@
     (loop for (name . bytes) in (compile-seed-file s in slots)
           do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes)))
   (assert (equal (map 'list #'symbol-name (session-symbol-pool s)) '("CURRENT" "TRAIL"))))
+
+(in-package #:egcl.abi)
+;; The fifth value is a fresh object reachable only through the packet.
+(save-test "step" 300 1 3 8
+           '((1 :read-special 3 0) (2 :cons 3 0 3) (3 :write-special 3 0)
+             (4 :constant 4 1) (5 :exit-ge 0 1 check) (6 :jump ready)
+             (7 :label check) (8 :exit-ge 1 0 half) (9 :jump ready)
+             (10 :label half) (11 :copy 4 2) (12 :label ready)
+             (13 :constant 5 11) (14 :constant 6 12) (15 :cons 7 0 6)
+             (16 :return 4 0 5 6 7)))
+
+;; Different instruction offsets, identical continuation keys and homes.
+(loop for (name revision alternate) in '(("loop" 1 nil) ("alternate" 1 t) ("stale" 2 t))
+      do (save-test name 301 revision 3 16
+           `((1 :nil 3) (2 :bind-special 3 0) (3 :constant 4 0)
+             (4 :constant 5 0) (5 :constant 6 1)
+             ,(if alternate '(6 :copy 15 4) '(6 :constant 15 0))
+             (9 :label head) (10 :checkpoint :before) (11 :exit-ge 4 0 done)
+             (12 :cons 7 5 3) (13 :nil 5)
+             ,@(when alternate '((14 :add 15 15 6)))
+             (20 :save-call nil 0 4 1 2) (21 :checkpoint :after-call)
+             (22 :bind-values 8 9 10 11 12 13)
+             (23 :car 14 7) (24 :add 5 14 8)
+             (25 :car 14 12) (26 :add 4 14 6)
+             (27 :jump head) (28 :label done) (29 :read-special 3 0)
+             (30 :unbind-special) (31 :return 5 3 9 10 11 13 15))))
