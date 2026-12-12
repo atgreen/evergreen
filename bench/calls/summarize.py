@@ -1,18 +1,19 @@
 """Check the full matrix before computing paired CPU-time intervals."""
+import argparse
 import csv
 from pathlib import Path
 from statistics import median
 import sys
 
-from run import CHAINS
+from run import CHAINS, REGISTER_CHAINS
 from report import confidence
 
 BATCH = 1 << 22
 
 
-def read(path):
+def read(path, matrix=CHAINS):
     positions = set()
-    data = {(k, t): {} for k, tiers in CHAINS.items() for t in tiers}
+    data = {(k, t): {} for k, tiers in matrix.items() for t in tiers}
     with path.open() as f:
         for row in csv.DictReader(f):
             key = row.pop("kernel"), row.pop("tier")
@@ -43,22 +44,40 @@ def ratio(rows, ref):
 
 
 def summarize(data):
+    registers = ("one", "OO") in data
+    def label(tier):
+        if not registers or tier == "SBCL":
+            return tier
+        return "/".join({"T": "T1", "O": "T2", "B": "old T2"}[t] for t in tier)
+
     passed = True
     for (kind, tier), rows in data.items():
         def per(field):
             if any(r[field] is None for r in rows.values()):
                 return float("nan")
             return median(r[field]/r["ops"] for r in rows.values())
-        print(f"{kind:8} {tier:4} {per('cpu_ns'):.4f} CPU ns  {per('instructions'):.1f} insn", end="")
+        print(f"{kind:8} {label(tier):20} {per('cpu_ns'):.4f} CPU ns  {per('instructions'):.1f} insn", end="")
         if tier != "SBCL" and len(set(tier)) == 2:
             homogeneous = tier[0]*len(tier)
             mid, low, high = ratio(rows, data[kind, homogeneous])
-            print(f"  / {homogeneous} {mid:.4f} [{low:.4f}, {high:.4f}]", end="")
-            passed &= high <= 1.05
+            print(f"  / {label(homogeneous)} {mid:.4f} [{low:.4f}, {high:.4f}]", end="")
+            # The 1.05 budget applies only to byte-identical probe bodies.
+            if not registers:
+                passed &= high <= 1.05
         print()
-    print("TT / SBCL", ratio(data["one", "TT"], data["one", "SBCL"]))
+    print("T1/T1 vs SBCL", ratio(data["one", "TT"], data["one", "SBCL"]))
+    if registers:
+        for kind in REGISTER_CHAINS:
+            count = 3 if kind == "forward" else 2
+            print(kind, "T2 vs old T2", ratio(data[kind, "O"*count], data[kind, "B"*count]))
+        print("T2/T2 vs SBCL", ratio(data["one", "OO"], data["one", "SBCL"]))
     return passed
 
 
 if __name__ == "__main__":
-    sys.exit(0 if summarize(read(Path(sys.argv[1]))) else 1)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--registers", action="store_true")
+    args = parser.parse_args()
+    data = read(args.path, REGISTER_CHAINS if args.registers else CHAINS)
+    sys.exit(0 if summarize(data) else 1)

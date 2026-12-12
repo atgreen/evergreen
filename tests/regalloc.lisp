@@ -25,7 +25,7 @@
                          do (assert (member (second loc) bank)))
                  (when (eq op :call)
                    (assert (every (lambda (x) (or (null x) (eq (car x) :slot)))
-                                  (placement-before p)))))))
+                                  (placement-after p)))))))
     (let* ((core (test-core 2 6
                    '((1 :add 2 0 1)
                      (2 :constant 3 4)
@@ -63,7 +63,7 @@
              (specialize core 61 1 nil :bank '(7 6))))
 
 (let* ((g (build-ssa (test-core 2 3 '((1 :add 2 0 1) (2 :return 2))) 11 1))
-       (plan (allocate-registers g :x64)))
+       (plan (allocate-registers g :x64 :bank '(2 3))))
   (verify-register-plan g plan)
   (pop (placement-moves (first (register-plan-placements plan))))
   (assert (handler-case (progn (verify-register-plan g plan) nil) (error () t))))
@@ -178,3 +178,25 @@
   (assert (not (group-p '((4 :constant 2 2) (5 :add 0 0 2)))))
   (assert (not (group-p '((4 :constant 2 1) (5 :add 0 0 2) (6 :copy 1 2)))))
   (assert (not (group-p '((4 :constant 2 1) (5 :add 0 0 2) (6 :add 0 0 2))))))
+
+;; A dead call argument can flow straight from its incoming register.
+;; A live-through one must have a writable home for the callee's polls.
+(let* ((core (test-core 2 3 '((1 :call 2 0 1 0) (2 :return 0 2))))
+       (g (progn (setf (core-function-recovery core) nil) (build-ssa core 157 1)))
+       (plan (verify-register-plan g (allocate-registers g :x64)))
+       (call (first (register-plan-placements plan))))
+  (assert (equal (placement-inputs call) '((:reg 6) (:reg 7))))
+  (assert (equal (placement-moves call) '(((:slot 0) (:reg 7)))))
+  (assert (equal (aref (placement-after call) 0) '(:slot 0)))
+  (assert (null (aref (placement-after call) 1)))
+  (setf (placement-moves call) nil)
+  (assert (handler-case (progn (verify-register-plan g plan) nil) (error () t))))
+
+;; Force three two-register cycles and a collection before returning.
+(egcl.abi::save-test "SIX" 158 1 6 6 '((1 :poll) (2 :return 0 1 2 3 4 5)))
+(let* ((ops '((1 :forward-call nil 0 1 0 3 2 5 4)))
+       (core (test-core 6 6 ops)))
+  (setf (core-function-recovery core) nil)
+  (egcl.abi::save-test "SWAP-SIX" 159 1 6 6 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "SWAP-SIX-T2"
+             (specialize core 159 1 nil)))
