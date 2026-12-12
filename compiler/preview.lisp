@@ -87,7 +87,7 @@
     (unless (member (second op)
                     '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :tag-test :format
                        :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
-                       :return-saved :combine-values :nth-value :bind-values :save-values :save-call
+                       :return-saved :combine-values :nth-value :bind-values :pop-value :save-values :save-call
                        :symbol :string :character :char :char-code :cons :car :cdr))
       (error "cannot lower ~S. Use --tier T1." (second op))))
   (if (equal tier "T2-stack") (optimize-body core id 1)

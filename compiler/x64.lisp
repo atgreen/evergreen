@@ -368,6 +368,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (assert (eq (car a) :slot))
              (egcl.abi::emit-nth-value c (lambda () (into 1 a)) (guard-target p))
              (move-one dst '(:reg 0)))
+            (:pop-value
+             (egcl.abi::emit-pop-value c (mapcar #'ssa-value-home (ssa-node-packet-outputs n))
+                                       (lambda (home r) (memory #x89 r home))))
             (:bind-values
              (egcl.abi::emit-bind-values c (mapcar #'ssa-value-home (ssa-node-packet-outputs n))
                                          (lambda (home r) (memory #x89 r home))))

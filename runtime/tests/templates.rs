@@ -62,6 +62,7 @@ fn native_pipeline() {
     check_moving_gc(&files);
     check_split_gc(&files);
     check_register_arguments(&files);
+    check_result_list(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -453,6 +454,38 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
                 assert_eq!(w.last_deopts, 1);
             }
         }
+    }
+}
+
+fn check_result_list(files: &HashMap<String, Vec<u8>>) {
+    // Deopt either at the loop poll or on the first allocation after
+    // removing an item but before adding it to the partial list.
+    for (force, full) in [(false, false), (true, false), (true, true)] {
+        let mut w = Window::reserve(1).unwrap();
+        if full {
+            w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(2, 160);
+            w.conses.cons(0, 0).unwrap();
+        }
+        let callee = w.install(verify(&files["LONG"]).unwrap()).unwrap();
+        w.bind(0, callee).unwrap();
+        let base = w.install(verify(&files["DRAIN"]).unwrap()).unwrap();
+        let caller = w
+            .install_specialized(verify(&files["DRAIN-T2"]).unwrap(), base, &[])
+            .unwrap();
+        let old = w.conses.cons(4, 6).unwrap();
+        let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+        let [count, mut list, _, _] = unsafe { w.invoke_with_gc(caller, &[old], roots) }.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(w.last_deopts, usize::from(force));
+        let item = w.conses.fields(list).unwrap().0;
+        assert_eq!(item != old, force);
+        assert_eq!(w.conses.fields(item), Some((4, 6)));
+        for _ in 0..130 {
+            let (head, tail) = w.conses.fields(list).unwrap();
+            assert_eq!(head, item);
+            list = tail;
+        }
+        assert_eq!(list, w.conses.nil());
     }
 }
 

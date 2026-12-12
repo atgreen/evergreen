@@ -1,6 +1,6 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 1) (call-version 1) (map-version 1)
- (primitive-version 3) (primitive-invalid 0)
+ (primitive-version 4) (primitive-invalid 0)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -14,7 +14,7 @@
  (exec-arithmetic 96) (exec-deopts 104)
  (exec-prepare 128) (exec-capture 136) (exec-restore 144)
  (exec-control 160) (exec-chain 168) (exec-checkpoint 176)
- (exec-format 184) (exec-combine 216)
+ (exec-format 184) (exec-combine 216) (exec-pop-value 224)
  (ctrl-catch 1) (ctrl-protect 2) (ctrl-throw 3) (ctrl-pop 4)
  (ctrl-begin 5) (ctrl-end 6) (ctrl-unwind 7)
  (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)

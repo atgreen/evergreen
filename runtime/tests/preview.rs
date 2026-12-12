@@ -701,3 +701,47 @@ fn register_list_operations() {
         run(&["--tier", "T2", "--eval", form], Err("type error"));
     }
 }
+
+#[test]
+fn collect_result_lists() {
+    for tier in ["T1", "ssa", "T2"] {
+        for (form, expected) in [
+            (
+                "(values (multiple-value-list (values)) (multiple-value-call #'list))",
+                "NIL\nNIL\n",
+            ),
+            (
+                "(let ((x 0)) (multiple-value-call 'list
+                (values (setf x (+ x 1)) nil 3 4)
+                (values) (values (setf x (+ x 1)) :six 7)))",
+                "(1 NIL 3 4 2 :SIX 7)\n",
+            ),
+            (
+                "(multiple-value-call #'values (values 1 2)
+                 (multiple-value-call #'list (values nil 3) (values 4 5))
+                 (values 6))",
+                "1\n2\n(NIL 3 4 5)\n6\n",
+            ),
+        ] {
+            run(&["--tier", tier, "--eval", form], Ok(expected));
+        }
+        let log = run(
+            &[
+                "--tier",
+                tier,
+                "--trace",
+                "--eval",
+                r#"(multiple-value-list
+                 (values (format nil "~D" 10) (cons :x 2) nil (format nil "~D" 20) (list 5)))"#,
+            ],
+            Ok("(\"10\" (:X . 2) NIL \"20\" (5))\n"),
+        );
+        assert!(
+            log.contains("string-moves=") && !log.contains("string-moves=0 "),
+            "{log}"
+        );
+        if tier == "T2" {
+            assert!(log.contains("deoptimizations=1 "), "{log}");
+        }
+    }
+}
