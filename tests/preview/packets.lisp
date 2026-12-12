@@ -29,3 +29,19 @@
 
 (defun recover-saved (x)
   (multiple-value-prog1 (values x 2 3 x) (+ x 1)))
+
+(defun six (a b c d e f)
+  (values f e d c b a))
+
+(defun gather (x)
+  (multiple-value-call #'six (values x) (values) (produce x)))
+
+(defun nested-call (x)
+  (multiple-value-bind (a b)
+      (multiple-value-call #'six (values 1 2)
+        (multiple-value-call #'values (values 3 4) (values 5 x)))
+    (+ a b)))
+
+(defun no-args () (values :empty :second))
+(defun empty-call () (multiple-value-call #'no-args))
+(defun excess () (multiple-value-call #'six (values 1 2 3 4) (values 5 6 7)))

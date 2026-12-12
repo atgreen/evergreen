@@ -114,7 +114,21 @@ This binds six variables to five results and prints NIL, 6, 5, :THIRD,
 MULTIPLE-VALUE-BIND and MULTIPLE-VALUE-PROG1. Extra results are
 discarded. The producer runs once in the outer environment, even for
 an empty variable list. SPECIAL bindings require T1.
-MULTIPLE-VALUE-CALL is still outside the preview.
+
+Both T1 and T2 evaluate MULTIPLE-VALUE-CALL producers from left to
+right. Each contributes all its values, including zero. For example,
+the first command prints 1 through 5 and the second prints 6, 5,
+:THIRD, 5, 6 and 5, each on its own line.
+
+```sh
+target/release/egcl --tier T1 --eval "(multiple-value-call #'values (values 1 2) (values) (values 3 4 5))"
+target/release/egcl --tier T2 --entry gather --script tests/preview/packets.lisp 5
+```
+
+The function form must expand to `#'name` or `'name`. VALUES accepts
+more than six results. Calls to named preview functions accept up to
+six arguments across all producers. Computed functions and closures
+remain unsupported.
 
 During cleanup a suspended packet owns the extra results and the
 collector visits them. SSA tracks packet depth relative to function

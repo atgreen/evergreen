@@ -224,10 +224,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
            (moves (parallel-moves (loop for r in argument-registers for src in args
                                         collect (list (list :reg r) src))))
            (emit #xb9) (word32 (length args))
-           (emit #x48 #x8b #x05) (fixup 1 slot)
-           (emit #xff #x50 (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+))
-           (push (egcl.abi::pc c) (egcl.abi::body-code-calls c))
-           (branch #x82 transfer)
+           (egcl.abi::emit-named-dispatch c slot transfer)
            (cond (save (egcl.abi::emit-capture c) (resume id 1))
                  (dst (move-one dst '(:reg 0)) (resume id 1))
                  (t (leave-body #xf8)))))
@@ -342,6 +339,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (egcl.abi::emit-format c imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 0)))
             (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
+            (:combine-values
+             (destructuring-bind (groups slot) imm
+               (egcl.abi::emit-combine-values c groups slot transfer)
+               (when slot (resume id 1))))
             (:bind-values
              (egcl.abi::emit-bind-values c (mapcar #'ssa-value-home (ssa-node-packet-outputs n))
                                          (lambda (home r) (memory #x89 r home))))

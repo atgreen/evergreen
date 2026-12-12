@@ -72,10 +72,12 @@ struct Execution {
     formats: *mut std::ffi::c_void,
     literals: *const std::ffi::c_void,
     heap: *mut std::ffi::c_void,
+    combine: unsafe extern "C" fn(*mut Execution, usize, usize) -> *const usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, combine) == EXEC_COMBINE as usize);
     assert!(offset_of!(Execution, format) == EXEC_FORMAT as usize);
     assert!(offset_of!(Execution, checkpoint) == EXEC_CHECKPOINT as usize);
     assert!(offset_of!(Execution, chain) == EXEC_CHAIN as usize);
@@ -660,6 +662,7 @@ impl Window {
             prepare: packets::prepare,
             capture: packets::capture,
             restore: packets::restore,
+            combine: packets::combine,
             pending: 0,
             arity_error: 1,
             nil,
