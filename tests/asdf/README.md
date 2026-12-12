@@ -1,0 +1,26 @@
+# ASDF 3.3.7 compatibility
+
+Use the supplied `lisp/asdf.lisp` with its EGCL-specific UIOP branches.
+The tested file has SHA-256
+`25fbd5dc78e90e66b2f0ed3f557d6a8d0d7a7b6518de2af7ab5eed4ef17b7ee1`.
+Keep the input unchanged as the compiler grows.
+
+Run the checks separately from the repository root.
+
+| Command | What it establishes |
+|---|---|
+| `tests/asdf/run.sh reader` | EGCL's target reader recognizes the package declarations, SYMBOL-CALL and DEFINE-PACKAGE through the first use of that macro. Only DEFPACKAGE and IN-PACKAGE are executed. |
+| `tests/asdf/run.sh sbcl` | A clean SBCL without preloaded ASDF loads the same source and exercises the fixture. This is the reference run. |
+| `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=T2` for T2. This is an open milestone and failures propagate. |
+
+The last two commands each create a private tree and cache. The cold
+process checks the version and advertised feature, exercises UIOP lookup,
+loads the system definition and compiles a package and its consumer in
+dependency order. The consumer uses the first file's macro. A call through
+UIOP must return 42. A fresh warm process must obtain the same answer
+without either compile-time log entry recurring.
+
+The preview currently stops at the definition of NO-SUCH-PACKAGE-ERROR
+inside EVAL-WHEN. The source provider exercises the cross-compiler.
+The self-hosting milestone also requires a fresh EGCL image to perform
+ordinary Lisp LOAD of this file and run the same system checks.

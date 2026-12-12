@@ -1,0 +1,12 @@
+(in-package #:cl-user)
+
+(defun main ()
+  (assert (string= "3.3.7" (asdf:asdf-version)))
+  (assert (member :asdf3.3 *features*))
+  (assert (eq (find-package :cl) (uiop:find-package* :common-lisp)))
+  (assert (null (uiop:find-package* :egcl-asdf-absent nil)))
+  (asdf:load-asd (truename "egcl-asdf-probe.asd"))
+  (asdf:load-system "egcl-asdf-probe")
+  (assert (= 42 (uiop:symbol-call :egcl-asdf-probe :answer)))
+  (format t "~&EGCL-ASDF-PASS ~A ~A~%" (lisp-implementation-type) (asdf:asdf-version))
+  (values))
