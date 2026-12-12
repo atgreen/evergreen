@@ -30,6 +30,18 @@ impl Packets {
         self.slots[..self.depth].iter_mut().flat_map(Packet::roots)
     }
 
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    pub fn unwind_to(&mut self, depth: usize, preserve: bool) {
+        assert!(depth + usize::from(preserve) <= self.depth);
+        if preserve {
+            self.slots.swap(depth, self.depth - 1);
+        }
+        self.depth = depth + usize::from(preserve);
+    }
+
     pub fn reset(&mut self) {
         self.depth = 0;
     }
