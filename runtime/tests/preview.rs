@@ -986,3 +986,21 @@ fn rest_parameters() {
         call("nested", &["3"], Ok("3\n(3 3)\nNIL\n"));
     }
 }
+
+#[test]
+fn nested_source_location() {
+    let source = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/source-error.lisp"
+    );
+    for args in [
+        vec!["--script", source],
+        vec!["--provider", source, "--script", SUM],
+    ] {
+        let message = run(&args, Err("Duplicate parameter"));
+        assert!(
+            message.contains("source-error.lisp:7: in PREVIEW-LOCATION DEFUN DUPLICATE"),
+            "{message}"
+        );
+    }
+}
