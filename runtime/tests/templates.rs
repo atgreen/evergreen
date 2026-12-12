@@ -515,8 +515,22 @@ fn check_values(files: &HashMap<String, Vec<u8>>) {
         assert_eq!([result[0], result[2], result[4]], [2, 6, 10]);
         assert_eq!(w.conses.fields(result[1]), Some((4, nil)));
         assert_eq!(w.conses.fields(result[3]), Some((8, nil)));
+        let pass = install(&mut w, "PASS");
+        assert_eq!(w.invoke_values(pass, &[nil], None).unwrap(), [14, 16]);
+        let values = w.invoke_values(pass, &[0], None).unwrap();
+        assert_eq!(values.len(), 5);
+        assert_eq!(w.conses.fields(values[3]), Some((8, nil)));
+        let list = install(&mut w, "ORDER-LIST");
+        let cons = install(&mut w, "ORDER-CONS");
+        let pair = w.invoke(cons, &[4]).unwrap()[1];
+        assert_eq!(w.conses.fields(pair), Some((4, nil)));
+        let head = w.invoke(list, &[4]).unwrap()[1];
+        let (car, cdr) = w.conses.fields(head).unwrap();
+        assert_eq!(car, 4);
+        assert_eq!(w.conses.fields(cdr), Some((18, nil)));
         // A redefinition may change the number of returned values.
         w.bind(0, none).unwrap();
+        assert!(w.invoke_values(pass, &[0], None).unwrap().is_empty());
         assert!(
             w.invoke_values(outer, &[], Some(&mut []))
                 .unwrap()
