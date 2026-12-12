@@ -2,6 +2,33 @@
 ;;; output on fd 1 is a private stream of names and native EGC1 bodies.
 (in-package #:egcl.xc)
 
+(defun source-line (stream offset)
+  ;; SBCL file positions are byte offsets, including in UTF-8 source.
+  ;; Only pay for line counting on the diagnostic path.
+  (with-open-file (bytes (pathname stream) :element-type '(unsigned-byte 8))
+    (1+ (loop repeat offset count (eql (read-byte bytes nil nil) 10)))))
+
+(defun preview-source (session input)
+  (let* ((world (session-world session))
+         (*source-offsets* (make-hash-table :test #'eq)))
+    (handler-bind
+        ((error
+           (lambda (condition)
+             (declare (ignore condition))
+             ;; A failed source lookup must not mask the compiler error.
+             (ignore-errors
+               (let* ((pos (or (gethash *source-form* *source-offsets*) (file-position input)))
+                      (op (and (consp *source-form*) (car *source-form*)))
+                      (name (and (consp (cdr *source-form*)) (second *source-form*))))
+                 (format *error-output* "~A:~D: in ~A" (pathname input) (source-line input pos)
+                         (gethash (world-current world) (world-names world)))
+                 (when (and op (symbolp op))
+                   (format *error-output* " ~A" (symbol-name op))
+                   (when (and name (symbolp name))
+                     (format *error-output* " ~A" (symbol-name name))))
+                 (terpri *error-output*))))))
+      (process-source session input))))
+
 (defun preview-unit (stream entry evalp providers)
   (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
          (s (new-session w))
@@ -41,7 +68,7 @@
                          (error "--eval expects one form"))
                        (process-top-level s (list (standard-name s "DEFUN")
                                                   (target-symbol w nil "MAIN") nil form)))
-                     (process-source s input))
+                     (preview-source s input))
                  (let ((visible (append local imports)))
                    (dolist (record local)
                      (setf (gethash (third record) observations) visible)))

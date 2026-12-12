@@ -21,6 +21,7 @@
   (policy '((speed 1) (safety 1) (debug 1) (space 1) (compilation-speed 1))))
 
 (defvar *source-environment* nil)
+(defvar *source-form* nil)
 
 (defun standard-name (s name)
   (target-symbol (session-world s) "CL" name))
@@ -161,7 +162,7 @@
               (table (cond (compiler-p (session-compiler-macros s))
                            ((eq op (standard-name s "DEFMACRO")) (session-macros s))
                            ((eq op (standard-name s "DEFTYPE")) (session-types s))
-                           (t (error "Unsupported bootstrap definition ~S" op)))))
+                           (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
          (setf (gethash name table)
                (build-expander s (first tail) (rest tail) compiler-p)))))
     (when loadp (record-action s form))))
@@ -174,7 +175,9 @@
       (process-top-level s form mode loadp (if global (session-root s) env)))))
 
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
-  (let* ((*source-environment* env)
+  (let* ((*source-form* (if (and *source-offsets* (gethash input *source-offsets*))
+                            input *source-form*))
+         (*source-environment* env)
          (form (expand-for-core input env :compiler-macros nil))
          (op (car form)) (w (session-world s)))
     (cond
@@ -215,6 +218,7 @@
 
 (defun process-source (s stream)
   (loop with end = (gensym)
-        for form = (read-target (session-world s) stream nil end)
+        for form = (progn (when *source-offsets* (clrhash *source-offsets*))
+                          (read-target (session-world s) stream nil end))
         until (eq form end) do (process-top-level s form))
   s)
