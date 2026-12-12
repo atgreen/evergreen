@@ -27,6 +27,7 @@
   (let ((c (make-body-code))
         (frame (* +alignment+ (ceiling (* homes +word+) +alignment+)))
         (bad-arity (gensym)) (transfer (gensym))
+        (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
         (seen (make-hash-table)))
     (labels ((emit (&rest bytes) (apply #'octets c bytes))
              (disp (home)
@@ -65,6 +66,51 @@
           (ecase op
             (:label (destructuring-bind (name) operands (mark-label c name)))
             (:jump (destructuring-bind (name) operands (branch nil name)))
+            (:copy
+             (destructuring-bind (dst src) operands
+               (load-home 0 src)
+               (store-home dst 0)))
+            (:nil
+             (destructuring-bind (dst) operands
+               (emit #x49 #x8b #x47 +exec-nil+)
+               (store-home dst 0)))
+            (:branch-nil
+             (destructuring-bind (src target) operands
+               (load-home 0 src)
+               (emit #x49 #x3b #x47 +exec-nil+)
+               (branch #x84 target)))
+            (:check-end
+             (destructuring-bind (src) operands
+               (load-home 0 src)
+               (emit #x49 #x3b #x47 +exec-nil+)
+               (branch #x85 bad-arity)))
+            ((:car :cdr :require-cons)
+             (destructuring-bind (dst src) (if (eq op :require-cons) (cons nil operands) operands)
+               (load-home 0 src)
+               (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
+               (branch #x85 bad-list)
+               (cond ((eq op :require-cons)
+                      (emit #x49 #x3b #x47 +exec-nil+)
+                      (branch #x84 bad-arity))
+                     (t
+                      (emit #x48 #x8b #x40
+                            (ldb (byte 8 0) (- (if (eq op :car) +car-offset+ +cdr-offset+)
+                                               +list-tag+)))
+                      (store-home dst 0)))))
+            (:cons
+             (destructuring-bind (dst car cdr) operands
+               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+               (emit #x49 #x8b #x47 +exec-cons-next+
+                     #x49 #x3b #x47 +exec-cons-end+)
+               (branch #x84 exhausted)
+               (load-home 2 car)
+               (emit #x48 #x89 #x10)
+               (load-home 2 cdr)
+               (emit #x48 #x89 #x50 +cdr-offset+
+                     #x49 #x83 #x47 +exec-cons-next+ +alignment+
+                     #x48 #x83 #xc0 +list-tag+)
+               (store-home dst 0)))
+            (:numeric-failure (branch nil bad-number))
             (:constant
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))
@@ -105,10 +151,14 @@
              (emit #xb9)
              (little c (length operands) 4)
              (epilogue #xf8)))))
-      (assert (eq :return (second (car (last operations)))))
-      (mark-label c bad-arity)
-      ;; Load the preallocated arity failure record from the execution prefix.
-      (emit #x49 #x8b #x47 +exec-arity-error+ #x49 #x89 #x47 +exec-pending+)
+      (assert (member (second (car (last operations))) '(:return :numeric-failure)))
+      (loop for label in (list bad-number bad-list exhausted bad-arity)
+            for offset in (list +exec-number-error+ +exec-type-error+
+                                +exec-storage-error+ +exec-arity-error+)
+            when (find label (body-code-fixups c) :key #'third)
+              do (mark-label c label)
+                 (emit #x49 #x8b #x47 offset #x49 #x89 #x47 +exec-pending+)
+                 (unless (eq label bad-arity) (branch nil transfer)))
       (mark-label c transfer)
       (epilogue #xf9)
       (let ((obj (make-body-code)))
