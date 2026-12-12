@@ -67,6 +67,7 @@
                     "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*"
                     "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
                     "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
+                    "DOTIMES" "AREF" "LOGAND" "RETURN"
                     "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "SYMBOL-PACKAGE"))
       (export (intern name cl) cl))
     (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))

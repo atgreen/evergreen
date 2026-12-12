@@ -72,3 +72,5 @@
 
 (load "../compiler/optimize.lisp")
 (load "../tests/ssa.lisp")
+(load "../bench/compile.lisp")
+(compile-kernels (pathname (second sb-ext:*posix-argv*)))

@@ -1,6 +1,7 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
 use crate::{
     abi::*,
+    data::{Numbers, rational_parts},
     heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Verified},
     verify::header,
@@ -49,11 +50,16 @@ struct Execution {
     number_error: usize,
     poll: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
     host_fp: usize,
+    arithmetic: unsafe extern "C" fn(*mut Execution, usize, usize, usize) -> usize,
+    deopts: usize,
+    numbers: *mut std::ffi::c_void,
     context: *mut std::ffi::c_void,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, arithmetic) == EXEC_ARITHMETIC as usize);
+    assert!(offset_of!(Execution, deopts) == EXEC_DEOPTS as usize);
     assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
     assert!(offset_of!(Execution, host_fp) == EXEC_HOST_FP as usize);
     assert!(offset_of!(Execution, scratch) == EXEC_SCRATCH as usize);
@@ -67,6 +73,33 @@ const _: () = {
     assert!(offset_of!(Execution, storage_error) == EXEC_STORAGE_ERROR as usize);
     assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
 };
+
+// Noncollecting helper. The managed frame has spilled all live operands.
+// The bootstrap numerator and denominator widths bound products to i128.
+unsafe extern "C" fn arithmetic(
+    exec: *mut Execution,
+    l: usize,
+    r: usize,
+    subtract: usize,
+) -> usize {
+    // All arguments come from the active trusted template invocation.
+    let ctx = unsafe { &mut *exec };
+    let result = (|| {
+        let (a, b) = unsafe { rational_parts(l) }?;
+        let (c, d) = unsafe { rational_parts(r) }?;
+        let n = if subtract != 0 {
+            a * d - c * b
+        } else {
+            a * d + c * b
+        };
+        // The host entry retains exclusive ownership of this arena.
+        unsafe { &mut *ctx.numbers.cast::<Numbers>() }.rational(n, b * d)
+    })();
+    result.unwrap_or_else(|| {
+        ctx.pending = ctx.number_error;
+        0
+    })
+}
 
 struct PollContext<'a> {
     registry: Vec<crate::walk::CodeRange<'a>>,
@@ -150,6 +183,8 @@ pub struct Window {
     bodies: Vec<Body>,
     symbols: Box<[Symbol]>,
     pub conses: ConsSpace,
+    pub numbers: Numbers,
+    pub last_deopts: usize,
 }
 
 impl Window {
@@ -187,6 +222,8 @@ impl Window {
                 })
                 .collect(),
             conses: ConsSpace::new(4096),
+            numbers: Numbers::default(),
+            last_deopts: 0,
         };
         window.protect(0, size, RW)?;
         for index in 0..symbols {
@@ -358,6 +395,9 @@ impl Window {
             number_error: 4,
             poll: if context.is_some() { Some(poll) } else { None },
             host_fp: 0,
+            arithmetic,
+            deopts: 0,
+            numbers: std::ptr::from_mut(&mut self.numbers).cast(),
             context: context
                 .as_mut()
                 .map_or(std::ptr::null_mut(), |ctx| std::ptr::from_mut(ctx).cast()),
@@ -372,6 +412,7 @@ impl Window {
                 prefix.as_mut_ptr(),
             )
         };
+        self.last_deopts = exec.deopts;
         self.conses.advance(exec.cons_next);
         if status == 0 {
             Ok(prefix)
