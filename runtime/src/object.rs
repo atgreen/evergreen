@@ -50,6 +50,7 @@ pub struct Metadata {
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub definition: u32,
     pub revision: u32,
+    pub arity: u32,
     pub frame: Frame,
     pub returns: Vec<u32>,
     pub polls: Vec<u32>,
@@ -159,7 +160,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         _ => return Err(LoadError::Format),
     };
-    if arity > homes || arity.saturating_sub(6) != incoming_words {
+    let expected = if arity > STACK_ARGUMENT_LIMIT {
+        1
+    } else {
+        arity.saturating_sub(6)
+    };
+    if arity > homes || expected != incoming_words {
         return Err(LoadError::Format);
     }
     // A stack call restores RSP with LEA before testing carry. Require
@@ -397,6 +403,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             checkpoints,
             definition,
             revision,
+            arity,
             frame,
             returns,
             polls,

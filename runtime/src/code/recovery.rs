@@ -70,7 +70,7 @@ impl Window {
                 || a.definition != b.definition
                 || a.revision != b.revision
                 || a.frame.size != b.frame.size
-                || a.frame.incoming_words != b.frame.incoming_words
+                || a.arity != b.arity
                 || a.frame.tagged_end != b.frame.tagged_end
             {
                 return Err(LoadError::Resume);

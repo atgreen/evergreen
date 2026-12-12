@@ -78,9 +78,12 @@ and compiler macros. MACROLET, SYMBOL-MACROLET and LOCALLY carry lexical
 scope into DEFUN bodies. A local NOTINLINE declaration suppresses both
 compiler macros and speculative inlining for the named calls. Scripts contain definitions, with one DEFUN per
 function name. There is no general top-level evaluator or REPL. Functions
-have up to 256 required arguments and 1024 tagged homes. The first six
-arguments travel in registers. The caller places the rest on the same
-native stack and reclaims them on normal and exceptional return.
+share a budget of 1024 tagged homes between required arguments and
+temporaries. The first six arguments travel in registers. Through 256
+arguments the caller places the rest directly on the native stack.
+For 257 or more it passes one stack word pointing to a vector holding
+argument seven onward. The caller reclaims the stack space on normal
+and exceptional return.
 For example, this call prints 9 followed by 1 through 6 on separate lines.
 
 ```sh
@@ -144,8 +147,8 @@ target/release/egcl --tier T2 --entry gather --script tests/preview/packets.lisp
 ```
 
 The function form must expand to `#'name` or `'name`. VALUES and LIST
-can consume more than 256 results. Calls to named preview functions accept up to
-256 arguments across all producers. Computed functions and closures
+consume the combined results directly. Calls to named preview functions
+use the same argument layout as direct calls across all producers. Computed functions and closures
 remain unsupported.
 
 MULTIPLE-VALUE-LIST collects one producer's results into a fresh list.
@@ -182,7 +185,7 @@ target/release/egcl --tier T2 --eval "(apply #'list (values 1 2) (values) (list 
 ```
 
 VALUES and LIST consume the saved arguments directly. Other named
-preview functions take up to 256 arguments. The native tests
+preview functions require an exact argument count even on the vector path. The native tests
 exercise APPLY of VALUES through one million arguments using a larger
 heap than the command-line preview.
 

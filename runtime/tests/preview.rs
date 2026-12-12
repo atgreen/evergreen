@@ -849,3 +849,47 @@ fn stack_arguments() {
         }
     }
 }
+
+#[test]
+fn packed_arguments() {
+    let dir = std::env::temp_dir().join(format!("egcl-wide-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("wide.lisp");
+    let words = |prefix: &str, start| {
+        (start..257)
+            .map(|i| format!("{prefix}{i}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let args = words("", 0);
+    std::fs::write(
+        &script,
+        format!(
+            "(defun wide ({}) (values x256 x255 x127 x6 x0))
+             (defun direct () (wide {args}))
+             (defun spread () (apply #'wide (list {args})))
+             (defun grouped ()
+               (multiple-value-call #'wide (values 0 1 2) (values) (values {})))",
+            words("x", 0),
+            words("", 3),
+        ),
+    )
+    .unwrap();
+    for tier in ["T1", "T2"] {
+        for entry in ["direct", "spread", "grouped"] {
+            run(
+                &[
+                    "--tier",
+                    tier,
+                    "--entry",
+                    entry,
+                    "--script",
+                    script.to_str().unwrap(),
+                ],
+                Ok("256\n255\n127\n6\n0\n"),
+            );
+        }
+    }
+    std::fs::remove_file(script).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}

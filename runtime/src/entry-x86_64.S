@@ -35,6 +35,14 @@ egcl_enter:
     mov %rdx,%rcx
     cmp $6,%rcx
     jbe .Lregisters
+    cmp $EGCL_STACK_ARGUMENT_LIMIT,%rcx
+    jbe .Lstack
+    // The host has packed the tail into one tagged vector.
+    sub $16,%rsp
+    mov 48(%r11),%rbx
+    mov %rbx,(%rsp)
+    jmp .Lregisters
+.Lstack:
     lea -48(,%rcx,8),%rbx
     add $15,%rbx
     and $-16,%rbx

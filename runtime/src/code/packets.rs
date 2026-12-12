@@ -1,6 +1,7 @@
 //! One owner per execution. Only suspended packets participate in root scans.
 use super::Execution;
-use crate::abi::COUNT_LIMIT;
+use crate::abi::{COUNT_LIMIT, STACK_ARGUMENT_LIMIT};
+use crate::data::ArgumentVector;
 
 #[derive(Default)]
 struct Packet {
@@ -33,12 +34,22 @@ pub(super) struct Packets {
     pub scratch: Vec<usize>,
     slots: Vec<Packet>,
     depth: usize,
-    arguments: Vec<usize>, // count, six register words and an optional stack tail
+    vector: ArgumentVector,
+    packing: Option<(usize, usize, usize)>, // source packet, offset, arguments visited
+    arguments: Vec<usize>,                  // count, six register words and an optional stack tail
 }
 
 impl Packets {
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.slots[..self.depth].iter_mut().flat_map(Packet::roots)
+        let active = self.packing.is_some();
+        self.slots[..self.depth]
+            .iter_mut()
+            .flat_map(Packet::roots)
+            .chain(
+                self.vector
+                    .roots()
+                    .take(if active { usize::MAX } else { 0 }),
+            )
     }
 
     pub fn depth(&self) -> usize {
@@ -46,6 +57,7 @@ impl Packets {
     }
 
     pub fn unwind_to(&mut self, depth: usize, preserve: bool) {
+        self.packing = None;
         assert!(depth + usize::from(preserve) <= self.depth);
         if preserve {
             self.slots.swap(depth, self.depth - 1);
@@ -54,6 +66,7 @@ impl Packets {
     }
 
     pub fn reset(&mut self) {
+        self.packing = None;
         self.depth = 0;
     }
 
@@ -176,10 +189,63 @@ pub(super) unsafe extern "C" fn pop_value(exec: *mut Execution) -> Popped {
 
 enum CombineError {
     Storage,
-    Arity,
 }
 
 impl Packets {
+    fn count(&self, base: usize) -> Result<usize, CombineError> {
+        self.slots[base..self.depth]
+            .iter()
+            .try_fold(0usize, |n, p| {
+                n.checked_add(p.prefix[0])
+                    .filter(|&n| n < COUNT_LIMIT as usize)
+                    .ok_or(CombineError::Storage)
+            })
+    }
+
+    // Suspend only at chunk boundaries. The source packets and initialized
+    // destination prefix remain traced until the final dispatch.
+    fn pack(&mut self, groups: usize) -> Result<bool, CombineError> {
+        if self.packing.is_none() {
+            let base = self
+                .depth
+                .checked_sub(groups)
+                .ok_or(CombineError::Storage)?;
+            let count = self.count(base)?;
+            if count <= STACK_ARGUMENT_LIMIT as usize {
+                return Ok(true);
+            }
+            self.vector
+                .begin(count - 6)
+                .map_err(|_| CombineError::Storage)?;
+            self.packing = Some((base, 0, 0));
+        }
+        let (group, offset, seen) = self.packing.as_mut().unwrap();
+        let mut budget = 256;
+        while *group < self.depth {
+            let part = &self.slots[*group];
+            if *offset == part.prefix[0] {
+                *group += 1;
+                *offset = 0;
+                continue;
+            }
+            if budget == 0 {
+                return Ok(false);
+            }
+            if *seen >= 6 {
+                let item = if *offset < 3 {
+                    part.prefix[*offset + 1]
+                } else {
+                    part.tail[*offset - 3]
+                };
+                self.vector.push(item);
+            }
+            *offset += 1;
+            *seen += 1;
+            budget -= 1;
+        }
+        Ok(true)
+    }
+
     // Collapse the producer suffix into one rooted packet. For a named
     // call that packet becomes the reservation for the callee's results.
     fn combine(&mut self, groups: usize, call: bool, nil: usize) -> Result<(), CombineError> {
@@ -190,28 +256,29 @@ impl Packets {
         if groups == 0 {
             self.prepare(0).map_err(|_| CombineError::Storage)?;
         }
+        let count = self.count(base)?;
         let parts = &mut self.slots[base..self.depth];
-        let count = parts.iter().try_fold(0usize, |n, p| {
-            n.checked_add(p.prefix[0])
-                .filter(|&n| n < COUNT_LIMIT as usize)
-                .ok_or(CombineError::Storage)
-        })?;
         if call {
-            if count > crate::abi::STACK_ARGUMENT_LIMIT as usize {
-                return Err(CombineError::Arity);
-            }
-            let words = 1 + count.max(6);
+            let packed = count > STACK_ARGUMENT_LIMIT as usize;
+            let words = if packed { 8 } else { 1 + count.max(6) };
             self.arguments
                 .try_reserve(words.saturating_sub(self.arguments.len()))
                 .map_err(|_| CombineError::Storage)?;
             self.arguments.resize(words, nil);
-            self.arguments[1 + count..].fill(nil);
+            self.arguments[1 + count.min(6)..].fill(nil);
             self.arguments[0] = count;
-            for (dst, value) in self.arguments[1..]
+            let end = if packed { 7 } else { words };
+            for (dst, value) in self.arguments[1..end]
                 .iter_mut()
                 .zip(parts.iter().flat_map(Packet::values))
             {
                 *dst = value;
+            }
+            if packed {
+                if self.packing.take() != Some((self.depth, 0, count)) {
+                    return Err(CombineError::Storage);
+                }
+                self.arguments[7] = self.vector.tagged();
             }
             parts[0].prefix[0] = 0;
         } else {
@@ -241,6 +308,21 @@ impl Packets {
     }
 }
 
+// The entry adapter owns the execution and packet stack exclusively.
+// Return NIL for ready, tagged one to poll and retry, zero for transfer.
+pub(super) unsafe extern "C" fn pack(exec: *mut Execution, groups: usize) -> usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    match packets.pack(groups) {
+        Ok(true) => exec.nil,
+        Ok(false) => 2,
+        Err(_) => {
+            exec.pending = exec.storage_error;
+            0
+        }
+    }
+}
+
 // Noncollecting helper. Generated code must copy stack and register arguments and
 // enter the callee before another service request or packet operation.
 pub(super) unsafe extern "C" fn combine(
@@ -255,7 +337,6 @@ pub(super) unsafe extern "C" fn combine(
         Err(error) => {
             exec.pending = match error {
                 CombineError::Storage => exec.storage_error,
-                CombineError::Arity => exec.arity_error,
             };
             std::ptr::null()
         }

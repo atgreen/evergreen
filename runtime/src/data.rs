@@ -6,6 +6,50 @@ use crate::{abi::*, verify::header};
 #[repr(C, align(16))]
 struct Words([usize; 2]);
 
+/// Pinned, private simple-vector storage for argument seven onward.
+/// Only initialized elements are roots. The tagged pointer becomes
+/// visible to managed code once the entire vector has been written.
+#[derive(Default)]
+pub(crate) struct ArgumentVector {
+    storage: Vec<Words>,
+    initialized: usize,
+}
+
+impl ArgumentVector {
+    pub fn begin(&mut self, len: usize) -> Result<(), std::collections::TryReserveError> {
+        self.storage.clear();
+        self.initialized = 0;
+        self.storage.try_reserve(1 + len.div_ceil(2))?;
+        self.storage.push(Words([
+            header(SIMPLE_VECTOR_LAYOUT, (len + 2) as u32).unwrap() as usize,
+            len << 1,
+        ]));
+        Ok(())
+    }
+
+    pub fn push(&mut self, word: usize) {
+        if self.initialized.is_multiple_of(2) {
+            self.storage.push(Words([word, 0]));
+        } else {
+            self.storage.last_mut().unwrap().0[1] = word;
+        }
+        self.initialized += 1;
+    }
+
+    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.storage
+            .iter_mut()
+            .skip(1)
+            .flat_map(|pair| &mut pair.0)
+            .take(self.initialized)
+    }
+
+    pub fn tagged(&self) -> usize {
+        assert_eq!(self.initialized << 1, self.storage[0].0[1]);
+        self.storage.as_ptr().expose_provenance() + HEAP_TAG as usize
+    }
+}
+
 /// A mutable, one-dimensional vector of tagged words.
 pub struct SimpleVector(Box<[Words]>);
 impl SimpleVector {

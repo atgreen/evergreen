@@ -66,6 +66,7 @@ fn native_pipeline() {
     check_values_list(&files);
     check_apply(&files);
     check_stack_arguments(&files);
+    check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -455,6 +456,75 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(rational_parts(val), Some((-24577, 2)));
             if tier == "SPEC" {
                 assert_eq!(w.last_deopts, 1);
+            }
+        }
+    }
+}
+
+fn check_argument_vectors(files: &HashMap<String, Vec<u8>>) {
+    for n in [257, 513, 1024] {
+        let mut w = Window::reserve(1).unwrap();
+        let base = w
+            .install(verify(&files[&format!("VECTOR-{n}")]).unwrap())
+            .unwrap();
+        let opt = w
+            .install_specialized(
+                verify(&files[&format!("VECTOR-{n}-T2")]).unwrap(),
+                base,
+                &[],
+            )
+            .unwrap();
+        for target in [base, opt] {
+            let mut args: Vec<_> = (0..n).map(|i| 2 * i).collect();
+            let cell = w.conses.cons(8, 12).unwrap();
+            args[6] = cell;
+            args[n - 1] = cell;
+            let result = unsafe { w.invoke_values(target, &args, Some(&mut [])) }.unwrap();
+            assert_ne!(result[6], cell);
+            assert_eq!(w.conses.fields(result[6]), Some((8, 12)));
+            args[6] = result[6];
+            args[n - 1] = result[6];
+            assert_eq!(result, args);
+            assert_eq!(unsafe { w.invoke(target, &args[..n - 1]) }, Err(1));
+        }
+        if n != 257 {
+            continue;
+        }
+        let padded = w.install(verify(&files["SEVEN-PADDED"]).unwrap()).unwrap();
+        assert_eq!(
+            w.install_specialized(verify(&files["VECTOR-257-T2"]).unwrap(), padded, &[]),
+            Err(LoadError::Resume)
+        );
+        w.bind(0, base).unwrap();
+        let caller = w.install(verify(&files["PACK"]).unwrap()).unwrap();
+        let fast = w
+            .install_specialized(verify(&files["PACK-T2"]).unwrap(), caller, &[])
+            .unwrap();
+        for target in [base, opt] {
+            w.bind(0, target).unwrap();
+            for id in [caller, fast] {
+                for force in [false, true] {
+                    let cell = w.conses.cons(8, 12).unwrap();
+                    let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+                    let result = unsafe { w.invoke_values(id, &[cell], roots) }.unwrap();
+                    assert_eq!(result.len(), n);
+                    assert_eq!(result[6] != cell, force);
+                    assert_eq!(result[6], result[256]);
+                    assert_eq!(w.conses.fields(result[6]), Some((8, 12)));
+                    assert_eq!(
+                        w.last_deopts,
+                        if force {
+                            usize::from(id == fast) + usize::from(target == opt)
+                        } else {
+                            0
+                        }
+                    );
+                    for (i, &v) in result.iter().enumerate() {
+                        if i != 6 && i != 256 {
+                            assert_eq!(v, 2 * i);
+                        }
+                    }
+                }
             }
         }
     }

@@ -310,3 +310,28 @@
            (fixture "PACKED" (+ first-id 2)
                     `((1 :save-values ,@(reverse inputs)) (2 :combine-values 1 0)
                       (3 :return-saved)))))
+
+;; Stack width alone cannot distinguish seven arguments from 257.
+(egcl.abi::save-test "SEVEN-PADDED" 700 1 7 257 '((1 :poll) (2 :return 0)))
+(loop for n in '(257 513 1024)
+      for id from 700
+      for inputs = (loop for i below n collect i)
+      do (let* ((ops `((1 :poll) (2 :return ,@inputs)))
+                (core (test-core n n ops))
+                (name (format nil "VECTOR-~D" n)))
+           (egcl.abi::save-test name id 1 n n ops)
+           (save-body (pathname (second sb-ext:*posix-argv*))
+                      (concatenate 'string name "-T2") (specialize core id 1 nil))))
+;; No source variable survives the call. The vector must keep the moved
+;; element in the first chunk in sync with the remaining source packets.
+(let* ((s (new-session)) (w (session-world s))
+       (slots (list (cons (target-symbol w nil "DESTINATION") 0)))
+       (core (with-input-from-string (in (format nil
+                    "(defun pack (x) (multiple-value-call #'destination
+                      (values 0 1 2 3 4 5 x) (values) (values ~{~D ~} x)))"
+                    (loop for i from 7 below 256 collect i)))
+               (lower-seed s (read-target w in) slots))))
+  (egcl.abi::save-test "PACK" 704 1 1 (core-function-homes core)
+                       (core-function-operations core))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "PACK-T2"
+             (specialize core 704 1 nil)))

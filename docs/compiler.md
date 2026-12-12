@@ -95,18 +95,20 @@ Run `cargo test --offline --test templates` on Linux x86-64 with SBCL
 and Clang. [The fixtures](../runtime/tests/fixtures.lisp) pass numbered
 core operations directly to [the emitter](../compiler/template.lisp).
 Inputs occupy the first homes. Every remaining home starts as tagged zero.
-There are up to six register inputs, 250 stack inputs, 1024 tagged homes
-and three return registers. ADD takes a slow label for tag or overflow failure. The test
+There are up to six register inputs, 1024 tagged homes and three return
+registers. Overflow uses up to 250 individual stack words or one vector
+word above 256 arguments. ADD takes a slow label for tag or overflow failure. The test
 uses a sentinel result there to distinguish the path. Generic arithmetic
 still requires Lisp numeric dispatch.
 
 The internal EGC1 envelope contains little-endian u32 magic, target,
 ABI/tag/call/map/primitive versions, definition, revision, frame bytes,
-home layout, text bytes and three directory counts. Call version 2 packs
+home layout, text bytes and three directory counts. Call version 3 packs
 the home count into the low 16 bits of the layout and the number of
 incoming stack words, excluding padding, into the high 16 bits. The
 loader checks that width against the full count comparison in the
-prologue and requires matching widths on tier transitions.
+prologue and requires both width and exact arity to match on tier
+transitions. Seven and 257 arguments both occupy one overflow word.
 Fixup triples identify
 a disp32 field, kind (0 local, 1 linkage, 2 symbol, 3 poll continuation)
 and target offset or slot ID. The high bit of a map PC selects a poll.
