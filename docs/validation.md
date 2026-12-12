@@ -54,7 +54,7 @@ SBCL 2.6.10-1.fc44 on Intel Core Ultra 7 255H, Linux x86-64. See [captured disas
 
 ## Progressive release matrix
 
-Before the optimizer exists use T (template) and P (independently assembled probe) in TT, TP, PT, PP and alternating chains. Repeat with O (optimized) replacing P before enabling automatic promotion. Pin each function body independently. Disable inlining, constant folding across calls, tail elimination and promotion for comparisons. Confirm emitted call instructions and count selected edges in a separate validation build. Fail on missing edges. Then measure normal policy separately.
+See the [Linux x86-64 baseline call matrix](../bench/calls/README.md) for synthetic measurements. Before the optimizer exists use T (template) and P (independently assembled probe) in TT, TP, PT, PP and alternating chains. Repeat with O (optimized) replacing P before enabling automatic promotion. Pin each function body independently. Disable inlining, constant folding across calls, tail elimination and promotion for comparisons. Confirm emitted call instructions and count selected edges in a separate validation build. Fail on missing edges. Then measure normal policy separately.
 
 * Cross direct lexical, named, captured closure, FUNCALL, APPLY, generic hit/miss, builtin and host callback with arities 0, 1, 3, 6, 7, 8, 20 and boundary errors. Include omitted versus explicit NIL, unknown and duplicate keys, argument side effects and rejected arity while collecting.
 * Cross 0, 1, 2, 3, 4, 8, 20 and boundary-count probes for maximum legal results with primary, discard, forwarding, bind, concatenation and preservation across allocation and unwinding. Poison unused homes. Check identity as well as equality. Validate limit rejection using internal probes.
