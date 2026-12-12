@@ -32,7 +32,7 @@ Record compile effects separately from ordered load thunks. Process DEFCONSTANT 
 
 ## Shared lowering
 
-The interface is `(expand-for-core form env) → expanded-form, origin-chain, dependencies`. Run once before either tier. Carry immutable lexical overlays for value and function namespaces, local macros, symbol macros, special declarations, type facts, INLINE and NOTINLINE, optimization policy and source locations. Expansion environments are valid only during their dynamic extent. Use target CONSTANTP and MACROEXPAND on those overlays. Provide an EG2-CLTL2 compatibility layer with VARIABLE-INFORMATION, FUNCTION-INFORMATION, DECLARATION-INFORMATION, AUGMENT-ENVIRONMENT, DEFINE-DECLARATION, PARSE-MACRO and ENCLOSE. Test lexical shadowing, local declarations and an introspect-environment consumer. Do not claim compatibility until those run.
+The interface is `(expand-for-core form env) → expanded-form, origin-chain, dependencies`. Run once before either tier. Carry immutable lexical overlays for value and function namespaces, local macros, symbol macros, special declarations, type facts, INLINE and NOTINLINE, optimization policy and source locations. Expansion environments are valid only during their dynamic extent. Use target CONSTANTP and MACROEXPAND on those overlays. Provide an EGCL-CLTL2 compatibility layer with VARIABLE-INFORMATION, FUNCTION-INFORMATION, DECLARATION-INFORMATION, AUGMENT-ENVIRONMENT, DEFINE-DECLARATION, PARSE-MACRO and ENCLOSE. Test lexical shadowing, local declarations and an introspect-environment consumer. Do not claim compatibility until those run.
 
 Resolve named calls, (FUNCALL #'F ...) and (FUNCALL #'(SETF F) ...) against lexical bindings before consulting a global compiler macro. Pass the actual whole form and target environment through the macro expansion hook. Support SETF function names as compound keys. Suppress a global rewrite under effective NOTINLINE or a shadowing lexical binding. An EQ return of &whole declines. Continue ordinary processing of that form without invoking the same compiler macro again. Reprocess accepted replacements, bound expansion recursion and diagnose cycles with origins. MACROEXPAND itself does not apply compiler macros. Preserve top-level phase and declaration scope. Keep ordinary SETF place expansion separate from compiler macro dispatch.
 
@@ -96,3 +96,29 @@ index has meaning only within the originating bootstrap world. The test
 checks the manifest order IF, PROGN and verifies both native expansions
 including sharing of the original body tail. This covers the seed subset,
 not a self-hosted compiler or a full package implementation.
+
+### Target environment checks
+
+[Lexical overlays](../compiler/bootstrap/environment.lisp) carry local
+macros, symbol macros, binding facts and per-call inline policy into the
+shared front end. The [EGCL-CLTL2 bridge](../compiler/bootstrap/cltl2.lisp)
+exposes the seven compile-time operations above to hosted expanders.
+A macro receives a temporary view. Queries reject a view from a different
+world or one retained past the expansion. The returned policy and binding
+alists can be inspected without mutating the enclosing scope.
+
+`tests/bootstrap/run.sh` checks augmentation, user declarations,
+PARSE-MACRO, ENCLOSE and shadowing. The [native example](../tests/preview/information.lisp)
+also exercises type and policy queries inside compiler macros. For the
+optional consumer check, use the sibling introspect-environment checkout
+(tested at 69a50ac84b4c23447521dfab008cc20e4bfbee82).
+
+```sh
+(cd tests/bootstrap && sbcl --script introspect.lisp)
+```
+
+This reads the upstream SPECIALP, VARIABLE-TYPE, FUNCTION-TYPE and
+POLICY-QUALITY definitions through the target reader, using EGCL-CLTL2
+in place of the implementation-specific imports. The test covers those
+four compile-time helpers. General runtime CLtL2 support, full library
+loading and host-independent ENCLOSE remain outside this evidence.
