@@ -33,10 +33,10 @@ const COMPILER: &str = compiler!(
     "preview"
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--provider FILE]... [--tier template|ssa|optimized] [--trace] [--entry NAME] --script FILE [NUMBER ...]
-       egcl [--provider FILE]... [--tier template|ssa|optimized] [--trace] --eval FORM
+Usage: egcl [--provider FILE]... [--tier T1|T2] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+       egcl [--provider FILE]... [--tier T1|T2] [--trace] --eval FORM
        egcl --version
-Default entry MAIN, default tier template. Requires SBCL. Use trusted sources only.";
+Default entry MAIN, default tier T1. Requires SBCL. Use trusted sources only.";
 
 fn compile(args: [&str; 4], providers: &[String]) -> Result<Vec<u8>, String> {
     let mut child = Command::new("sbcl")
@@ -192,7 +192,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
         names.push(name);
         allocation |= input.word()?;
         baseline.push(verify(input.blob()?).map_err(load_error)?);
-        if tier != "template" {
+        if tier != "T1" {
             variants.push(verify(input.blob()?).map_err(load_error)?);
         }
     }
@@ -221,7 +221,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
             observed.push(body);
             guarded += 1;
         }
-        let id = if tier == "optimized" {
+        let id = if tier == "T2" {
             w.install_specialized(obj, slot, &observed)
         } else {
             w.install(obj)
@@ -232,6 +232,11 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     }
     let selected = bodies[entry];
     if trace {
+        let tier = if tier == "T2-stack" {
+            "T2 mode=stack"
+        } else {
+            tier
+        };
         eprintln!(
             "tier={tier} entry={} definitions={count} guards={guarded} entry-bytes={}",
             names[entry],
@@ -284,7 +289,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
 
 pub(super) fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
-    let mut tier = String::from("template");
+    let mut tier = "T1";
     let mut providers = Vec::new();
     let mut entry = None;
     let mut trace = false;
@@ -303,10 +308,13 @@ pub(super) fn run() -> Result<(), String> {
             }
             "--trace" => trace = true,
             "--tier" => {
-                tier = args.next().ok_or("missing tier")?;
-                if !matches!(tier.as_str(), "template" | "ssa" | "optimized") {
-                    return Err(format!("unknown tier {tier}"));
-                }
+                let name = args.next().ok_or("missing tier")?;
+                tier = match name.to_ascii_lowercase().as_str() {
+                    "t1" | "template" => "T1",
+                    "t2" | "optimized" => "T2",
+                    "ssa" => "T2-stack",
+                    _ => return Err(format!("unknown tier {name}")),
+                };
             }
             "--provider" => providers.push(args.next().ok_or("missing provider path")?),
             "--entry" => entry = Some(args.next().ok_or("missing entry name")?),
@@ -317,10 +325,10 @@ pub(super) fn run() -> Result<(), String> {
                     return Err("--eval takes one form and no entry name".into());
                 }
                 let bytes = compile(
-                    [&flag, &source, entry.as_deref().unwrap_or("MAIN"), &tier],
+                    [&flag, &source, entry.as_deref().unwrap_or("MAIN"), tier],
                     &providers,
                 )?;
-                return execute(&bytes, &tier, &argv, trace);
+                return execute(&bytes, tier, &argv, trace);
             }
             _ => return Err(format!("unknown option {flag}\n{HELP}")),
         }

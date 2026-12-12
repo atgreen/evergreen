@@ -89,10 +89,10 @@
                             :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
                             :return-saved :bind-values :save-values :save-call
                             :symbol :string :character :char :char-code :cons :car :cdr))
-                 (or (equal tier "ssa")
+                 (or (equal tier "T2-stack")
                      (not (member (second op) '(:cons :car :cdr)))))
-      (error "cannot lower ~S. Use --tier template." (second op))))
-  (if (equal tier "ssa") (optimize-body core id 1)
+      (error "cannot lower ~S. Use --tier T1." (second op))))
+  (if (equal tier "T2-stack") (optimize-body core id 1)
       (specialize core id 1 observations)))
 
 (defun preview-output (session entry cores observations tier out)
@@ -101,7 +101,7 @@
         (features (symbol-index session (standard-name session "*FEATURES*")))
         (keywords (loop for k in (world-features world) collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
-    (unless (equal tier "template") (lower-closed-returns cores))
+    (unless (equal tier "T1") (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
@@ -141,11 +141,11 @@
                (word (cond ((find :cons ops :key #'second) 1)
                            ((find :format ops :key #'second) 2) (t 0)))
                (blob (egcl.abi::emit-baseline id 1 arity homes ops))
-               (unless (equal tier "template")
+               (unless (equal tier "T1")
                  (handler-case
                      (blob (preview-variant core id tier (gethash core observations)))
                    (error (e)
-                     (error "Cannot compile ~A at tier ~A: ~A"
+                     (error "Cannot compile ~A with ~A: ~A"
                             (core-function-name core) tier e))))))))
 
 (defun preview ()
