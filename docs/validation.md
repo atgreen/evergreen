@@ -17,6 +17,8 @@ A profile-guided compiler should beat SBCL when unannotated code repeatedly uses
 
 **Early decision, eg2-y5o.** Use the same named and arithmetic kernels in both systems, same inputs and safety, no extra declarations or hand-specialized machine loop. Run template-only, SSA without speculation, speculative SSA and SBCL. Verify actual guard, inline and deopt paths by disassembly and separate forced misses after a side effect. Record compile plus execution and time to break even. Require the upper 95% paired interval for eg2/SBCL wall time below 1.0 on both kernels to advance the thesis. If either fails, attribute costs and revise before broad implementation. If an interval straddles 1.0, report inconclusive. Do not infer general superiority from two wins.
 
+**First measurement.** The [x86-64 paired experiment](../bench/early.md) passed the two early thresholds at revision `62251a6`. This covers manually selected tiers and the documented seed subset.
+
 **Broader performance claims, eg2-yp6.** Keep the five untyped probes and the typed control diagnostic. Before making an overall performance claim run independent cohorts with identical inputs, compiler safety, memory budgets and correctness checks. Pin versions and corpus digests in the result manifest.
 
 * cl-bench revision 81c6b475d48b5c43d8a5d10d662e20e78baa0575 in the sibling checkout. Include TAK, TAKL, BOYER, CLOS-INSTANTIATE, CLOS-DEFMETHOD, STRING-CONCAT, HASH-STRINGS, HASH-INTEGERS and BIGNUM/ELEM-1000-100. Report unsupported tests.

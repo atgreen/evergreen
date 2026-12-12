@@ -1,0 +1,100 @@
+# Early Linux x86-64 compiler experiment
+
+The [shared source](kernels.lisp) is compiled without declarations. Each
+kernel reads a mutable vector of 8,192 tagged elements repeatedly. The
+input generator, seed and bounds are identical across implementations.
+No timing includes a ratio or redefinition. Each process separately
+checks the changed checksum with a ratio at index 777 and each named
+case rebinds the callee to subtraction. A failed check aborts the run.
+The native tests also force a miss after an allocating call during
+which the collector relocates a live list. They verify one allocation.
+
+## Protocol
+
+Revision `62251a6`, Linux 7.3.4-200.fc44.x86_64, Intel Core Ultra 7 255H,
+logical CPU 0 (sole sibling), performance governor. Rust 1.94.1 Cargo
+release profile with debug information. SBCL 2.6.10-1.fc44 default
+compiler policy. No background optimizing thread is running. Wall time
+uses CLOCK_MONOTONIC with 1 ns reported resolution. CPU time uses the
+process CPU clock. User-mode perf counters are enabled and disabled
+around the timed sample via acknowledged control messages. They include
+the synchronization edges. `NA` means unavailable.
+
+Run from the repository root with a fresh output path.
+
+```sh
+python3 bench/pairs.py build/pairs.csv
+python3 bench/report.py build/pairs.csv
+python3 bench/test_report.py
+```
+
+The [runner](pairs.py) randomizes order with seed 771 within each of 21
+blocks. Each sample runs in a fresh process. After one warmup invocation
+it accumulates complete batches of 8,388,608 elements until at least
+200 ms elapse. The [report](report.py) checks every checksum and sample
+duration. It computes per-block ratios of wall time per element, then
+reports the median and a paired percentile interval from 10,000 resamples
+of blocks with replacement and seed 771.
+
+The EGCL compiler runs inside an already loaded SBCL. Timing includes
+target reading, core lowering, emission and verification/installation.
+SBCL reads and evaluates the same definitions with its compiler loaded.
+The first-batch measure adds a single 8,388,608-element invocation.
+Process startup, compiler loading, file transport between EGCL processes,
+and input construction are excluded. Estimated break-even divides the
+positive incremental compile and install cost by the difference in
+steady-state nanoseconds per element in each block. Nonpositive savings
+count as infinite payback. This estimates compiler amortization, not
+end-to-end application startup or automatic promotion latency.
+
+BASE emits native templates. SSA without speculation uses canonical
+homes and the same instruction templates. REG applies split allocation
+and speculative arithmetic while keeping the named call. SPEC adds a
+guarded inline for the observed addition body. The experiment supplies
+that observation directly. There is no training or automatic tier
+selection. EGCL checks tags, bounds, layout and overflow, but supports
+a smaller numeric range and fewer conditions than SBCL. The vector
+is pinned. Allocation counts cover Lisp heap bytes during the timed
+kernel, using cursor differences in EGCL and GET-BYTES-CONSED in SBCL.
+EGCL text and metadata sizes cover the selected body and its EGC1
+envelope, excluding callees, retained baselines and page padding.
+
+## Decision
+
+**Advance the native compiler experiment.** Both upper bounds are below
+1.0 on the shared workloads. The [189 raw rows](early-x64.csv) give these
+medians. Ratios use paired observations, so they can differ from a ratio
+of the two medians.
+
+| Kernel | Engine | ns/element | Paired time / SBCL [95% interval] | Compile + install (µs) | Through first batch (ms) |
+|---|---|---:|---:|---:|---:|
+| Named | SBCL | 2.9792 | 1.0000 | 942.4 | 25.742 |
+| Named | BASE | 2.1476 | 0.7212 [0.7142, 0.7255] | 182.7 | 17.908 |
+| Named | SSA | 2.1362 | 0.7160 [0.7145, 0.7312] | 221.2 | 17.934 |
+| Named | REG | 1.8888 | 0.6358 [0.6315, 0.6403] | 259.7 | 15.960 |
+| Named | SPEC | 1.0335 | 0.3475 [0.3447, 0.3509] | 252.3 | 8.866 |
+| Arithmetic | SBCL | 2.5010 | 1.0000 | 1003.7 | 21.937 |
+| Arithmetic | BASE | 1.4494 | 0.5796 [0.5730, 0.5833] | 182.9 | 12.078 |
+| Arithmetic | SSA | 1.4437 | 0.5774 [0.5710, 0.5788] | 218.3 | 12.252 |
+| Arithmetic | SPEC | 0.9503 | 0.3791 [0.3778, 0.3817] | 251.3 | 8.230 |
+
+SPEC pays back its additional compilation relative to BASE at an estimated
+63,611 named or 132,041 arithmetic elements. Against SBCL the median model
+has no additional upfront cost in this warm-compiler protocol. That says
+nothing about launching an SBCL-hosted cross-compiler from scratch.
+
+The [named REG control](named-reg.asm) retains the indirect call at 0x14f.
+[Named SPEC](named-spec.asm) reads the current binding at 0x112, checks it
+against a pinned callable at 0x119 and performs checked addition at 0x137.
+A mismatch branches to 0x1c2, restores homes and jumps back into baseline.
+Both SPEC bodies read the vector at 0x10a and jump to 0x94 on the backedge
+(0x167 for named and 0x153 for [arithmetic](arithmetic-spec.asm)).
+The SPEC/REG median paired ratio was 0.5479 [0.5413, 0.5503]. Median
+instructions per named element fell from 84 to 52. This comparison isolates
+the benefit of the guarded inline more closely than SPEC versus BASE.
+
+These tests do not establish general performance parity. In particular,
+the current subset lacks general numeric and condition handling, full
+safepoint policy and automatic profiling. Repeat the comparison as those
+features land and keep the typed, CLOS, closure, allocation and application
+cohorts independent.
