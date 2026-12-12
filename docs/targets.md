@@ -38,3 +38,20 @@ Separate data dependency from [cross-core instruction visibility](https://develo
 Publish initialized callable slots and entries with release stores. Only the generated, aligned, address-dependent slot → entry path can use plain LDR then LDUR. Keep the dependency intact. Independent data such as literal pools or metadata needs its own happens-before edge via the installation handshake or explicit acquire. If the fast path cannot establish this, require the acquire variant. Never patch live instructions in place. Cache synchronization alone is not reclamation.
 
 Follow the [Windows x64 epilogue rules](https://learn.microsoft.com/en-us/cpp/build/prolog-and-epilog). Establish carry before LEA RSP,[RBP], POP RBP, RET. Both Linux x86-64 and Windows probes use this sequence. tests/targets/run.sh checks the COFF frame records. On Windows run RtlVirtualUnwind from every epilogue instruction and both return paths before accepting the backend.
+
+## First independently linked calls
+
+Run `tests/targets/run.sh` to exercise Rust → host adapter → Lisp caller →
+Lisp callee on both Linux targets. The fixture passes tagged 1 through 7.
+The callee destroys the overflow slot and a caller-live register. The caller
+recovers 3 from a stack spill and adds it to 7. Rust checks all five results
+(10, 6, 1, 6, 5), including both scratch words. A zero-argument invocation
+propagates a transfer with a sentinel pending field and leaves the destination
+untouched.
+
+These bootstrap adapters require a noncollecting body, a checked stack
+budget, an already valid count, at least six initialized argument words
+and sufficient scratch capacity. The caller owns a four-word output buffer.
+Only the count and supplied prefix are meaningful on success. Scratch must
+be consumed immediately. The adapters do not yet install a GC transition,
+guard stack growth or handle foreign floating-point environments.
