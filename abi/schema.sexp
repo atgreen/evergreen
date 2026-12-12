@@ -8,6 +8,8 @@
  (layout-mask #xffffffff) (size-shift 32)
  (car-offset 0) (cdr-offset 8) (entry-offset 8)
  (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)
+ (exec-nil 32) (exec-cons-next 40) (exec-cons-end 48)
+ (exec-type-error 56) (exec-storage-error 64) (exec-number-error 72)
  (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)
  (map-tagged 1) (map-scalar 2) (map-interior 3)

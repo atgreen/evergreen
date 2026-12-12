@@ -5,7 +5,7 @@ use egcl_runtime::{
 };
 use std::{fs, process::Command};
 
-fn fixtures() -> [Vec<u8>; 4] {
+fn fixtures() -> [Vec<u8>; 11] {
     let path = std::env::temp_dir().join(format!("egcl-test-{}", std::process::id()));
     fs::create_dir(&path).unwrap();
     let result = Command::new("sbcl")
@@ -24,14 +24,49 @@ fn fixtures() -> [Vec<u8>; 4] {
         .status()
         .unwrap();
     assert!(result.success());
-    let files = ["add1", "add2", "caller", "wrong"].map(|name| fs::read(path.join(name)).unwrap());
+    let files = [
+        "add1",
+        "add2",
+        "caller",
+        "wrong",
+        "BIAS-FORM",
+        "WITH-BIAS",
+        "ADD",
+        "EXAMPLE",
+        "ENDPOINTS",
+        "BEFORE-CHANGE",
+        "AFTER-CHANGE",
+    ]
+    .map(|name| fs::read(path.join(name)).unwrap());
+    assert!(!path.join("COMPILE-ONLY").exists());
     fs::remove_dir_all(path).unwrap();
     files
 }
 
 #[test]
 fn install_call_rebind() {
-    let [one, two, caller, wrong] = fixtures();
+    let [
+        one,
+        two,
+        caller,
+        wrong,
+        helper,
+        expander,
+        add,
+        example,
+        endpoints,
+        before,
+        after,
+    ] = fixtures();
+    let mut changes = Window::reserve(1).unwrap();
+    for (body, expected) in [(before, 6), (after, 18)] {
+        let f = changes.install(verify(&body).unwrap()).unwrap();
+        // Constant-returning seed functions with no calls or memory reads.
+        unsafe {
+            assert_eq!(changes.invoke(f, &[]).unwrap()[1], expected);
+        }
+    }
+    check_source(&helper, &expander, &add, &example, &endpoints);
     for end in 0..caller.len() {
         assert!(verify(&caller[..end]).is_err());
     }
@@ -101,5 +136,39 @@ fn install_call_rebind() {
         window.bind(0, second).unwrap();
         assert_eq!(window.invoke(id, &[80]), Ok([3, 88, 84, 80]));
         assert_eq!(window.invoke(first, &[80]).unwrap()[1], 82);
+    }
+}
+
+fn check_source(helper: &[u8], expander: &[u8], add: &[u8], example: &[u8], endpoints: &[u8]) {
+    let mut w = Window::reserve(2).unwrap();
+    let helper = w.install(verify(helper).unwrap()).unwrap();
+    w.bind(0, helper).unwrap();
+    let expander = w.install(verify(expander).unwrap()).unwrap();
+    let add = w.install(verify(add).unwrap()).unwrap();
+    w.bind(1, add).unwrap();
+    let example = w.install(verify(example).unwrap()).unwrap();
+    let endpoints = w.install(verify(endpoints).unwrap()).unwrap();
+    let nil = w.conses.nil();
+    let last = w.conses.cons(14, nil).unwrap();
+    let args = w.conses.cons(90, last).unwrap();
+    let form = w.conses.cons(92, args).unwrap();
+    // Trusted seed source, acyclic calls, small bounded allocation and
+    // initialized tags. The expander copies opaque operator and value words.
+    unsafe {
+        let expansion = w.invoke(expander, &[form, nil]).unwrap()[1];
+        let (op, tail) = w.conses.fields(expansion).unwrap();
+        let (value, tail) = w.conses.fields(tail).unwrap();
+        assert_eq!((op, value, w.conses.fields(tail)), (90, 14, Some((6, nil))));
+        assert_eq!(w.invoke(expander, &[args, nil]), Err(1));
+        assert_eq!(w.invoke(example, &[68]).unwrap()[1], 84);
+        assert_eq!(w.invoke(example, &[0]).unwrap()[1], 16);
+        assert_eq!(w.invoke(example, &[nil]).unwrap()[1], (-14isize) as usize);
+        assert_eq!(w.invoke(example, &[i64::MAX as usize - 1]), Err(4));
+        assert_eq!(w.invoke(endpoints, &[0]), Err(2));
+        let pair = w.invoke(endpoints, &[nil]).unwrap()[1];
+        let (head, tail) = w.conses.fields(pair).unwrap();
+        assert_eq!((head, w.conses.fields(tail)), (nil, Some((nil, nil))));
+        while w.conses.cons(0, nil).is_some() {}
+        assert_eq!(w.invoke(endpoints, &[nil]), Err(3));
     }
 }

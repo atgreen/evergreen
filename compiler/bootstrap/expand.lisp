@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world
+  world on-action
   (constants (make-hash-table))
   (helpers (make-hash-table))
   (macros (make-hash-table))
@@ -117,6 +117,11 @@
                (setf form next))
           finally (error "Expansion cycle through ~S" origins))))
 
+(defun record-action (s form)
+  (let ((index (vector-push-extend form (session-actions s))))
+    (when (session-on-action s)
+      (funcall (session-on-action s) form (1+ index)))))
+
 (defun install-definition (s form now loadp)
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
@@ -145,7 +150,7 @@
                            (t (error "Unsupported bootstrap definition ~S" op)))))
          (setf (gethash name table)
                (build-expander s (first tail) (rest tail) compiler-p)))))
-    (when loadp (vector-push-extend form (session-actions s)))))
+    (when loadp (record-action s form))))
 
 (defun process-top-level (s input &optional mode (loadp t))
   (let* ((form (expand-for-core input (environment s) :compiler-macros nil))
@@ -168,10 +173,10 @@
          (flet ((names (key) (mapcar #'string (cdr (assoc key options)))))
            (define-package w (string (second form)) :use (names :use)
                            :exports (names :export) :nicknames (names :nicknames))))
-       (when loadp (vector-push-extend form (session-actions s))))
+       (when loadp (record-action s form)))
       ((eq op (standard-name s "IN-PACKAGE"))
        (select-package w (string (second form)))
-       (when loadp (vector-push-extend form (session-actions s))))
+       (when loadp (record-action s form)))
       (t (install-definition s form mode loadp)))))
 
 (defun process-source (s stream)

@@ -1,6 +1,7 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
 use crate::{
     abi::*,
+    heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Verified},
     verify::header,
 };
@@ -40,7 +41,27 @@ struct Execution {
     capacity: usize,
     pending: usize,
     arity_error: usize,
+    nil: usize,
+    cons_next: usize,
+    cons_end: usize,
+    type_error: usize,
+    storage_error: usize,
+    number_error: usize,
 }
+
+const _: () = {
+    use std::mem::offset_of;
+    assert!(offset_of!(Execution, scratch) == EXEC_SCRATCH as usize);
+    assert!(offset_of!(Execution, capacity) == EXEC_CAPACITY as usize);
+    assert!(offset_of!(Execution, pending) == EXEC_PENDING as usize);
+    assert!(offset_of!(Execution, arity_error) == EXEC_ARITY_ERROR as usize);
+    assert!(offset_of!(Execution, nil) == EXEC_NIL as usize);
+    assert!(offset_of!(Execution, cons_next) == EXEC_CONS_NEXT as usize);
+    assert!(offset_of!(Execution, cons_end) == EXEC_CONS_END as usize);
+    assert!(offset_of!(Execution, type_error) == EXEC_TYPE_ERROR as usize);
+    assert!(offset_of!(Execution, storage_error) == EXEC_STORAGE_ERROR as usize);
+    assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
+};
 
 #[repr(C, align(16))]
 struct Callable {
@@ -60,6 +81,7 @@ pub struct Window {
     next: usize,
     slots: usize,
     bodies: Vec<Body>,
+    pub conses: ConsSpace,
 }
 
 impl Window {
@@ -84,6 +106,7 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            conses: ConsSpace::new(4096),
         };
         window.protect(0, size, RW)?;
         Ok(window)
@@ -182,16 +205,23 @@ impl Window {
     /// The complete reachable call graph must be trusted, noncollecting,
     /// fit the available stack, return at most three values and obey the ABI.
     /// Arguments must be valid tagged words for that graph.
-    pub unsafe fn invoke(&self, id: usize, args: &[usize]) -> Result<[usize; 4], usize> {
+    pub unsafe fn invoke(&mut self, id: usize, args: &[usize]) -> Result<[usize; 4], usize> {
         assert!(args.len() <= 6);
         let mut padded = [0; 6];
         padded[..args.len()].copy_from_slice(args);
         let mut prefix = [0; 4];
+        let (cons_next, cons_end) = self.conses.allocation_range();
         let mut exec = Execution {
             scratch: std::ptr::null_mut(),
             capacity: 0,
             pending: 0,
             arity_error: 1,
+            nil: self.conses.nil(),
+            cons_next,
+            cons_end,
+            type_error: 2,
+            storage_error: 3,
+            number_error: 4,
         };
         // Prefix, padded argv and execution remain live through the synchronous call.
         let status = unsafe {
@@ -203,6 +233,7 @@ impl Window {
                 prefix.as_mut_ptr(),
             )
         };
+        self.conses.advance(exec.cons_next);
         if status == 0 {
             Ok(prefix)
         } else {

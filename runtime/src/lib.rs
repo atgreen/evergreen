@@ -3,5 +3,6 @@ pub mod abi {
 }
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod code;
+pub mod heap;
 pub mod object;
 pub mod verify;

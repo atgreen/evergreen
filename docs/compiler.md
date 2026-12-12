@@ -117,3 +117,22 @@ The installer accepts trusted code only. The noncollecting adapter requires
 a bounded call graph and uses a pending token for arity failure. This
 transport is internal to the bootstrap tests. Persistent modules follow
 [the FASL contract](fasl.md).
+
+## First source path
+
+[The seed front end](../compiler/front.lisp) accepts a closed subset of
+single-valued functions. The driver lowers each definition while its
+compile-time environment is current, including inside a top-level PROGN.
+The [seed fixture](../tests/bootstrap/seed.lisp) builds a helper and macro
+for both SBCL-hosted expansion and native execution. Rust invokes the
+generated expander with a whole form and environment argument. The native
+fixture uses opaque operator words to check identity and checks the
+reconstructed list. It also executes a source function containing an
+expanded macro, a LET, an IF and a named FUNCALL.
+
+The call window owns one fixed noncollecting cons span. Its first cell
+represents NIL and contains two self-references. The execution prefix
+exposes a checked allocation cursor. On a transfer the host commits the
+cons cursor too. Arity, list type, exhaustion and numeric failures currently
+return distinct bootstrap tokens. Generic arithmetic, collector slow paths
+and Lisp condition delivery are separate work.
