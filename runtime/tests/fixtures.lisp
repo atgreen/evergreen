@@ -31,6 +31,7 @@
 (load "../compiler/bootstrap/literals.lisp")
 (load "../compiler/bootstrap/reader.lisp")
 (load "../compiler/bootstrap/expand.lisp")
+(load "../compiler/bootstrap/environment.lisp")
 (load "../compiler/front.lisp")
 (in-package #:egcl.xc)
 (let* ((s (new-session)) (w (session-world s))

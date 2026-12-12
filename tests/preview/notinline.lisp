@@ -1,0 +1,5 @@
+(defun add (a b) (+ a b))
+(define-compiler-macro add (a b) (list '- a b))
+(defun main (x)
+  (declare (notinline add))
+  (funcall #'add x 1))
