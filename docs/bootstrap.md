@@ -75,3 +75,11 @@ seed source subset, including decimal integers, strings, quoting, feature
 expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
 uses SBCL-specific raw float conversions at the host boundary. Unsupported
 literal objects are rejected. The reader has no default read-time evaluator.
+
+[The expansion driver](../compiler/bootstrap/expand.lisp) compiles host
+expander functions in a per-session helper environment. It keeps ordered
+load forms separate from the compile-time tables. The expansion test reads
+the corpus through DEFTYPE and separately exercises its HOW-MANY compiler
+macro, including indirect calls and lexical suppression. Structure, class
+and generalized place definitions still require further lowering. Use
+this bootstrap driver only on trusted compiler sources.
