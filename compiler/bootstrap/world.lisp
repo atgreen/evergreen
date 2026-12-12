@@ -19,12 +19,16 @@
 (defun select-package (world name)
   (setf (world-current world) (lookup-package world name)))
 
-(defun define-package (world name &key nicknames use exports)
+(defun define-package (world name &key nicknames use exports shadows)
   (dolist (alias (cons name nicknames))
     (when (gethash alias (world-packages world))
       (error "Duplicate target package name ~A" alias)))
-  (let ((pkg (make-package (symbol-name (gensym "EGCL.XC."))
-                           :use (mapcar (lambda (n) (lookup-package world n)) use))))
+  (let ((packages (mapcar (lambda (n) (lookup-package world n)) use))
+        (pkg (make-package (symbol-name (gensym "EGCL.XC.")) :use nil)))
+    ;; Resolve conflicts before importing any inherited names. SHADOW
+    ;; must create local symbols even for the names T and NIL.
+    (shadow shadows pkg)
+    (use-package packages pkg)
     (setf (gethash pkg (world-names world)) name)
     (dolist (alias (cons name nicknames))
       (setf (gethash alias (world-packages world)) pkg))
