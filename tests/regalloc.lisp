@@ -231,3 +231,25 @@
   (egcl.abi::save-test "LIVE-PAIR" 161 1 2 6 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "LIVE-PAIR-T2"
              (specialize core 161 1 nil)))
+
+;; A T1 callee returns more values than a frame has tagged homes.
+(let* ((ops '((1 :save-call nil 0 0)
+              (2 :nil 1)
+              (3 :label head)
+              (4 :pop-value 2 3)
+              (5 :branch-nil 3 done)
+              (6 :cons 1 2 1)
+              (7 :poll)
+              (8 :jump head)
+              (9 :label done)
+              (10 :bind-values)
+              (11 :return 1)))
+       (core (test-core 1 4 ops))
+       (g (build-ssa core 162 1)))
+  (assert (equal ops (allocated-core g)))
+  (dolist (target '(:x64 :arm64))
+    (verify-register-plan g (allocate-registers g target)))
+  (setf (core-function-recovery core) nil)
+  (egcl.abi::save-test "DRAIN" 162 1 1 4 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "DRAIN-T2"
+             (specialize core 162 1 nil)))

@@ -71,6 +71,37 @@ impl Packets {
     }
 }
 
+// SysV returns the pair in RAX and RDX. Both words must be valid Lisp
+// roots, including when NIL itself is the last remaining item.
+#[repr(C)]
+pub(super) struct Popped {
+    item: usize,
+    present: usize,
+}
+
+// The native adapter grants exclusive access to this execution and its
+// packet storage. The caller owns a top packet, publishes both returned
+// words before any poll and releases the packet only at loop exit.
+pub(super) unsafe extern "C" fn pop_value(exec: *mut Execution) -> Popped {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let slot = &mut packets.slots[packets.depth - 1];
+    let n = slot.prefix[0];
+    if n == 0 {
+        return Popped {
+            item: exec.nil,
+            present: exec.nil,
+        };
+    }
+    slot.prefix[0] = n - 1;
+    let item = if n <= 3 {
+        slot.prefix[n]
+    } else {
+        slot.tail[n - 4]
+    };
+    Popped { item, present: 0 } // tagged fixnum zero is true
+}
+
 enum CombineError {
     Storage,
     Arity,

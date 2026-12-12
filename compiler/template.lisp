@@ -170,6 +170,12 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
+(defun emit-pop-value (c destinations store)
+  (destructuring-bind (item present) destinations
+    (emit-helper c +exec-pop-value+)
+    (funcall store item 0)
+    (funcall store present 2)))
+
 (defun emit-bind-values (c destinations store)
   ;; The restored tail is untraced until all tagged homes are filled.
   (emit-helper c +exec-restore+)
@@ -633,6 +639,7 @@
              (destructuring-bind (dst index) operands
                (emit-nth-value c (lambda () (load-home 1 index)) bad-list)
                (store-home dst 0)))
+            (:pop-value (emit-pop-value c operands #'store-home))
             (:bind-values (emit-bind-values c operands #'store-home))
             (:take-primary
              (destructuring-bind (dst) operands
