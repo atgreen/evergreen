@@ -78,6 +78,15 @@
                  (push (logior #x80000000 (pc c)) (body-code-calls c))
                  (emit #x85 #xc0)
                  (branch #x85 transfer)))
+             (helper (offset)
+               (emit #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15; call [r15+disp32]
+               (little c offset 4))
+             (prepare (tail)
+               (emit #xbe)
+               (little c tail 4)
+               (helper +exec-prepare+)
+               (emit #x85 #xc0)
+               (branch #x85 exhausted))
              (epilogue (flag)
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
@@ -261,8 +270,11 @@
                (emit #x48 #x01 #xd0)
                (branch #x80 slow)
                (store-home dst 0)))
-            (:call
+            ((:call :save-call)
              (destructuring-bind (dst slot &rest inputs) operands
+               (when (eq op :save-call)
+                 (assert (null dst))
+                 (prepare 0))
                (check-type slot (unsigned-byte 32))
                (assert (<= (length inputs) 6))
                (loop for src in inputs for reg across args do (load-home reg src))
@@ -273,17 +285,42 @@
                (emit #xff #x50 (- +entry-offset+ +callable-tag+))
                (push (pc c) (body-code-calls c))
                (branch #x82 transfer)
-               (store-home dst +x64-results-0+)
+               (if (eq op :save-call)
+                   (progn
+                     (emit #x48 #x89 #xc6) ; mov rsi,rax
+                     (helper +exec-capture+))
+                   (store-home dst +x64-results-0+))
                (resume id 1)))
             (:return
-             (assert (<= 1 (length operands) 3))
+             (assert (< (length operands) +count-limit+))
+             (unless operands (emit #x49 #x8b #x47 +exec-nil+))
+             (when (cdddr operands)
+               (let ((ready (gensym)) (tail (- (length operands) 3)))
+                 (emit #x49 #x81 #x7f +exec-capacity+)
+                 (little c tail 4)
+                 (branch #x83 ready)
+                 (prepare tail)
+                 (mark-label c ready)
+                 (emit #x4d #x8b #x1f) ; mov r11,[r15]
+                 (loop for src in (cdddr operands) for offset from 0 by +word+
+                       do (load-home 0 src)
+                          (emit #x49 #x89 #x83)
+                          (little c offset 4))))
              (loop for src in operands
                    for reg in (list +x64-results-0+ +x64-results-1+ +x64-results-2+)
                    do (load-home reg src))
              (emit #xb9)
              (little c (length operands) 4)
+             (epilogue #xf8))
+            (:return-saved
+             (assert (null operands))
+             (helper +exec-restore+)
+             (emit #x48 #x8b #x08      ; count
+                   #x48 #x8b #x50 16   ; secondary
+                   #x4c #x8b #x40 24   ; tertiary
+                   #x48 #x8b #x40 8)   ; primary
              (epilogue #xf8)))))
-      (assert (member (second (car (last operations))) '(:return :numeric-failure)))
+      (assert (member (second (car (last operations))) '(:return :return-saved :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)

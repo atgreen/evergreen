@@ -12,6 +12,7 @@
  (exec-type-error 56) (exec-storage-error 64) (exec-number-error 72)
  (exec-poll 80) (exec-host-fp 88)
  (exec-arithmetic 96) (exec-deopts 104)
+ (exec-prepare 128) (exec-capture 136) (exec-restore 144)
  (simple-vector-layout 3) (ratio-layout 4)
  (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)

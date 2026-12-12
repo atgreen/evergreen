@@ -1,4 +1,5 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
+mod packets;
 use crate::{
     abi::*,
     data::{Numbers, rational_parts},
@@ -6,6 +7,7 @@ use crate::{
     object::{Destination, LoadError, Metadata, Phase, Verified},
     verify::header,
 };
+use packets::Packets;
 use std::{
     ptr::NonNull,
     sync::atomic::{AtomicUsize, Ordering},
@@ -54,10 +56,17 @@ struct Execution {
     deopts: usize,
     numbers: *mut std::ffi::c_void,
     context: *mut std::ffi::c_void,
+    prepare: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    capture: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize),
+    restore: unsafe extern "C" fn(*mut Execution) -> *const usize,
+    packets: *mut std::ffi::c_void,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, prepare) == EXEC_PREPARE as usize);
+    assert!(offset_of!(Execution, capture) == EXEC_CAPTURE as usize);
+    assert!(offset_of!(Execution, restore) == EXEC_RESTORE as usize);
     assert!(offset_of!(Execution, arithmetic) == EXEC_ARITHMETIC as usize);
     assert!(offset_of!(Execution, deopts) == EXEC_DEOPTS as usize);
     assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
@@ -121,6 +130,9 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let mut roots = Vec::with_capacity(slots.len() + context.external.len());
             roots.extend_from_slice(slots);
             roots.extend_from_slice(context.external);
+            let packet_start = roots.len();
+            let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+            roots.extend(packets.roots().map(|v| *v));
             if heap.collect(&mut roots, false).is_err() {
                 failure = exec.storage_error;
             } else {
@@ -131,7 +143,12 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                     failure = exec.storage_error;
                 }
                 slots.copy_from_slice(&roots[..slots.len()]);
-                context.external.copy_from_slice(&roots[slots.len()..]);
+                context
+                    .external
+                    .copy_from_slice(&roots[slots.len()..packet_start]);
+                for (root, moved) in packets.roots().zip(&roots[packet_start..]) {
+                    *root = *moved;
+                }
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
         };
@@ -188,6 +205,7 @@ pub struct Window {
     pub conses: ConsSpace,
     pub numbers: Numbers,
     pub last_deopts: usize,
+    packets: Packets,
 }
 
 impl Window {
@@ -227,6 +245,7 @@ impl Window {
             conses: ConsSpace::new(4096),
             numbers: Numbers::default(),
             last_deopts: 0,
+            packets: Packets::default(),
         };
         window.protect(0, size, RW)?;
         for index in 0..symbols {
@@ -423,11 +442,29 @@ impl Window {
     ///
     /// # Safety
     /// The complete reachable call graph must be trusted, noncollecting,
-    /// fit the available stack, return at most three values and obey the ABI.
+    /// fit the available stack and obey the ABI. Excess values are discarded.
     /// Arguments must be valid tagged words for that graph.
     pub unsafe fn invoke(&mut self, id: usize, args: &[usize]) -> Result<[usize; 4], usize> {
         // Same call contract, no cooperative visitor.
         unsafe { self.invoke_with_gc(id, args, None) }
+    }
+
+    /// Copy the exact returned values before scratch is reused.
+    ///
+    /// # Safety
+    /// See [Self::invoke_with_gc] for stack and rooting requirements.
+    pub unsafe fn invoke_values(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+    ) -> Result<Vec<usize>, usize> {
+        let prefix = unsafe { self.invoke_with_gc(id, args, external) }?;
+        let n = prefix[0];
+        let mut result = Vec::with_capacity(n);
+        result.extend_from_slice(&prefix[1..1 + n.min(3)]);
+        result.extend_from_slice(&self.packets.scratch[..n.saturating_sub(3)]);
+        Ok(result)
     }
 
     /// With external roots supplied, force nursery evacuation on every poll.
@@ -463,8 +500,12 @@ impl Window {
         padded[..args.len()].copy_from_slice(args);
         let mut prefix = [0; 4];
         let mut exec = Execution {
-            scratch: std::ptr::null_mut(),
-            capacity: 0,
+            scratch: self.packets.scratch.as_mut_ptr(),
+            capacity: self.packets.scratch.len(),
+            packets: std::ptr::from_mut(&mut self.packets).cast(),
+            prepare: packets::prepare,
+            capture: packets::capture,
+            restore: packets::restore,
             pending: 0,
             arity_error: 1,
             nil,
@@ -492,6 +533,8 @@ impl Window {
                 prefix.as_mut_ptr(),
             )
         };
+        // An escaping transfer can abandon pending consumers.
+        self.packets.reset();
         self.last_deopts = exec.deopts;
         self.conses.advance(exec.cons_next);
         if status == 0 {
