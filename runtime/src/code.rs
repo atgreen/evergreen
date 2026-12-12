@@ -76,17 +76,32 @@ struct Body {
     metadata: Metadata,
 }
 
+// The bootstrap host assigns identity and package/name pairs. The runtime
+// only creates one pinned object per supplied index.
+#[repr(C, align(16))]
+struct Symbol {
+    header: u64,
+    index: usize,
+}
+
 pub struct Window {
     base: NonNull<u8>,
     next: usize,
     slots: usize,
     bodies: Vec<Body>,
+    symbols: Box<[Symbol]>,
     pub conses: ConsSpace,
 }
 
 impl Window {
     pub fn reserve(slots: usize) -> Result<Self, LoadError> {
+        Self::with_symbols(slots, 0)
+    }
+
+    pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
         let size = slots
+            .checked_add(symbols)
+            .ok_or(LoadError::Bounds)?
             .checked_mul(size_of::<AtomicUsize>())
             .and_then(|n| n.checked_next_multiple_of(PAGE))
             .filter(|&n| n > 0 && n < WINDOW)
@@ -106,10 +121,35 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            symbols: (0..symbols)
+                .map(|index| Symbol {
+                    header: header(2, 2).unwrap(),
+                    index,
+                })
+                .collect(),
             conses: ConsSpace::new(4096),
         };
         window.protect(0, size, RW)?;
+        for index in 0..symbols {
+            // The symbol root table follows the binding slots on RW pages.
+            // Neither the boxed array nor its elements move during execution.
+            let value = window.symbol(index).unwrap();
+            unsafe {
+                window
+                    .base
+                    .as_ptr()
+                    .cast::<usize>()
+                    .add(slots + index)
+                    .write(value)
+            };
+        }
         Ok(window)
+    }
+
+    pub fn symbol(&self, index: usize) -> Option<usize> {
+        self.symbols
+            .get(index)
+            .map(|symbol| std::ptr::from_ref(symbol).expose_provenance() | HEAP_TAG as usize)
     }
 
     fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
@@ -139,6 +179,10 @@ impl Window {
         for (pos, to) in obj.patches {
             let target = match to {
                 Destination::Local(off) => start + off as usize,
+                Destination::Symbol(i) => {
+                    self.symbol(i as usize).ok_or(LoadError::Bounds)?;
+                    (self.slots + i as usize) * size_of::<usize>()
+                }
                 Destination::Slot(i) => {
                     if self.slot(i)?.load(Ordering::Acquire) == 0 {
                         return Err(LoadError::Undefined(i));

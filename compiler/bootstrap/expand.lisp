@@ -2,7 +2,8 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world on-action
+  world on-action seed-definitions
+  (symbol-pool (make-array 8 :adjustable t :fill-pointer 0))
   (constants (make-hash-table))
   (helpers (make-hash-table))
   (macros (make-hash-table))
@@ -127,8 +128,10 @@
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
                          (= 2 (length name))) (second name) name)))
       (unless (and (symbolp base) (symbol-package base)
-                   (not (member (symbol-home (session-world s) base)
-                                '("COMMON-LISP" "KEYWORD") :test #'equal)))
+                   (or (and (eq op (standard-name s "DEFMACRO"))
+                            (member name (session-seed-definitions s)))
+                       (not (member (symbol-home (session-world s) base)
+                                    '("COMMON-LISP" "KEYWORD") :test #'equal))))
         (error "Invalid bootstrap definition name ~S" name)))
     (cond
       ((eq op (standard-name s "DEFCONSTANT"))

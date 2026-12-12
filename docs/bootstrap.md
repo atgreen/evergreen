@@ -83,3 +83,16 @@ the corpus through DEFTYPE and separately exercises its HOW-MANY compiler
 macro, including indirect calls and lexical suppression. Structure, class
 and generalized place definitions still require further lowering. Use
 this bootstrap driver only on trusted compiler sources.
+
+[The first seed library](../lisp/seed.lisp) defines WHEN and UNLESS.
+Only the library driver may install these target COMMON-LISP macros.
+SBCL compiles the helper lambdas in its private environment. The native
+front end independently lowers the same sources, including &BODY tails.
+The bootstrap host assigns pool indices in first-use order for quoted
+interned symbols. EGC1 relocation kind 2 names a symbol root, separate
+from the callable binding namespace. The bootstrap runtime pins one
+identity per index and rejects missing roots before publication. A pool
+index has meaning only within the originating bootstrap world. The test
+checks the manifest order IF, PROGN and verifies both native expansions
+including sharing of the original body tail. This covers the seed subset,
+not a self-hosted compiler or a full package implementation.
