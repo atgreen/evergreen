@@ -103,8 +103,9 @@ still requires Lisp numeric dispatch.
 The internal EGC1 envelope contains little-endian u32 magic, target,
 ABI/tag/call/map/primitive versions, definition, revision, frame bytes,
 home count, text bytes and three directory counts. Fixup triples identify
-a disp32 field, kind (0 local or 1 linkage) and target offset or slot ID.
-Return PCs identify suspended calls. Resume triples contain core ID,
+a disp32 field, kind (0 local, 1 linkage, 2 symbol, 3 poll continuation)
+and target offset or slot ID. The high bit of a map PC selects a poll.
+Other map PCs identify suspended calls. Resume triples contain core ID,
 phase (0 before or 1 after call) and text offset. Raw text follows.
 The fixed home layout applies at every listed PC. A single-value call
 stores its primary result before the after-call PC. No transition stub
@@ -130,8 +131,8 @@ fixture uses opaque operator words to check identity and checks the
 reconstructed list. It also executes a source function containing an
 expanded macro, a LET, an IF and a named FUNCALL.
 
-The call window owns one fixed noncollecting cons span. Its first cell
-represents NIL and contains two self-references. The execution prefix
+The call window owns two nursery semispaces and an old cons span.
+An immortal cell represents NIL and contains two self-references. The execution prefix
 exposes a checked allocation cursor. On a transfer the host commits the
 cons cursor too. Arity, list type, exhaustion and numeric failures currently
 return distinct bootstrap tokens. Generic arithmetic, collector slow paths

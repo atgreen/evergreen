@@ -214,8 +214,13 @@ impl ConsSpace {
             }
         }
         // Drop dead hash entries before any address can be reused.
-        let from = &self.young[..self.next];
-        self.hashes.retain(|&v, _| index(from, v).is_none());
+        if !self.hashes.is_empty() {
+            for (i, &dest) in evacuation.forward.iter().enumerate() {
+                if dest == 0 {
+                    self.hashes.remove(&word(&self.young[i]));
+                }
+            }
+        }
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
         self.spare[..self.next].fill(Pair(usize::MAX, usize::MAX));

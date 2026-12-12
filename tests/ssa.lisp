@@ -88,3 +88,32 @@
                        :direction :output :element-type '(unsigned-byte 8)
                        :if-exists :error)
     (write-sequence (optimize-body core 43 1) out)))
+
+;; The tagged owner and tagged byte offset are ordinary recovery operands.
+;; No base+offset address is formed until after returning from the poll.
+(let* ((read '((1 :poll)
+               (2 :cons-ref 2 0 1)
+               (3 :return 2)))
+       (core (test-core 2 3 read))
+       (g (build-ssa core 44 1))
+       (poll (first (graph-nodes g)))
+       (load (second (graph-nodes g))))
+  (assert (eq (ssa-node-next-effect poll) (ssa-node-prior-effect load)))
+  (assert (every #'eq (ssa-node-inputs load)
+                 (frame-state-homes (ssa-node-before poll))))
+  (egcl.abi::save-test "POLL-BASE" 44 1 2 3 read)
+  (with-open-file (out (merge-pathnames "POLL-SSA" (pathname (second sb-ext:*posix-argv*)))
+                       :direction :output :element-type '(unsigned-byte 8)
+                       :if-exists :error)
+    (write-sequence (optimize-body core 44 1) out)))
+(egcl.abi::save-test "POLL-OUTER" 45 1 2 5
+  '((1 :call 2 0 0 1)
+    (2 :cons-ref 3 0 1)
+    (3 :cons 4 2 0)
+    (4 :return 2 3 4)))
+
+(egcl.abi::save-test "STACK-ONLY" 46 1 1 4
+  '((1 :constant 1 16)
+    (2 :cons 2 0 1)
+    (3 :car 3 2)
+    (4 :return 2 3)))

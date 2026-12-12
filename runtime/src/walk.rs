@@ -1,0 +1,77 @@
+//! Cooperative traversal for the fixed-home System V bootstrap adapter.
+use crate::object::Metadata;
+
+pub(crate) struct CodeRange<'a> {
+    pub start: usize,
+    pub metadata: &'a Metadata,
+}
+
+/// Walk from the polling body to the bottom adapter. Collect all locations
+/// before invoking the mutator so bad metadata cannot cause a partial update.
+///
+/// # Safety
+/// FP and host_fp must delimit a live, uncorrupted frame chain on the
+/// current thread. All PCs must belong to trusted fixed-home bodies.
+/// No managed code may run while the homes are being visited.
+pub(crate) unsafe fn visit(
+    mut fp: usize,
+    mut pc: usize,
+    host_fp: usize,
+    registry: &[CodeRange<'_>],
+    visitor: &mut dyn FnMut(&mut [usize]),
+) -> Result<(), ()> {
+    let mut locations = Vec::new();
+    let mut parent_size = None;
+    loop {
+        if !fp.is_multiple_of(16) || fp >= host_fp {
+            return Err(());
+        }
+        let meta = registry
+            .iter()
+            .find_map(|range| {
+                let offset = u32::try_from(pc.checked_sub(range.start)?).ok()?;
+                let sites = if parent_size.is_none() {
+                    &range.metadata.polls
+                } else {
+                    &range.metadata.returns
+                };
+                sites.binary_search(&offset).ok().map(|_| range.metadata)
+            })
+            .ok_or(())?;
+        if parent_size.is_some_and(|n| n != meta.frame.size as usize) {
+            return Err(());
+        }
+        // The installer verified tagged_end <= frame.size and the generated
+        // prologue reserves exactly that frame before reaching a mapped PC.
+        let base = std::ptr::with_exposed_provenance_mut::<usize>(fp);
+        for i in 1..=meta.frame.tagged_end / 8 {
+            locations.push(base.wrapping_sub(i as usize));
+        }
+        // FP+0 and FP+8 are the saved frame pointer and return address.
+        let next = unsafe { base.read() };
+        if next == host_fp {
+            // Six nonvolatile/prefix words and the 16-byte MXCSR save area.
+            if host_fp - fp != 16 + 64 {
+                return Err(());
+            }
+            break;
+        }
+        parent_size = Some(
+            next.checked_sub(fp)
+                .and_then(|n| n.checked_sub(16))
+                .ok_or(())?,
+        );
+        pc = unsafe { base.add(1).read() };
+        fp = next;
+    }
+    // All slots are initialized and the native frames remain suspended.
+    let mut values: Vec<_> = locations.iter().map(|p| unsafe { p.read() }).collect();
+    visitor(&mut values);
+    for (p, v) in locations.into_iter().zip(values) {
+        // Only the current thread owns these stack slots.
+        unsafe {
+            p.write(v);
+        }
+    }
+    Ok(())
+}

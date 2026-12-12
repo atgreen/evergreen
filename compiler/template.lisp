@@ -45,6 +45,19 @@
                (reference c 0 target))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
+             (poll (disabled)
+               ;; All live tagged values already have writable FP-relative homes.
+               (let ((return (gensym)))
+                 (emit #x49 #x8b #x47 +exec-poll+ #x48 #x85 #xc0)
+                 (branch #x84 disabled)
+                 (emit #x4c #x89 #xff #x48 #x89 #xee ; exec and FP
+                       #x48 #x8d #x15)               ; exact return PC
+                 (reference c 3 return)
+                 (emit #xff #xd0)
+                 (mark-label c return)
+                 (push (logior #x80000000 (pc c)) (body-code-calls c))
+                 (emit #x85 #xc0)
+                 (branch #x85 transfer)))
              (epilogue (flag)
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
       (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
@@ -70,6 +83,23 @@
              (destructuring-bind (dst index) operands
                (emit #x48 #x8b #x05)
                (reference c 2 index)
+               (store-home dst 0)))
+            (:poll
+             (let ((resume (gensym)))
+               (poll resume)
+               (mark-label c resume)))
+            (:cons-ref
+             ;; Only materialize a derived address inside the final load.
+             ;; The byte offset is a tagged fixnum, either 0 or 8.
+             (destructuring-bind (dst owner offset) operands
+               (load-home 0 owner)
+               (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
+               (branch #x85 bad-list)
+               (load-home 2 offset)
+               (emit #x48 #xf7 #xc2)
+               (little c (lognot (* 2 +cdr-offset+)) 4)
+               (branch #x85 bad-list)
+               (emit #x48 #xd1 #xea #x48 #x8b #x44 #x10 (ldb (byte 8 0) (- +list-tag+)))
                (store-home dst 0)))
             (:copy
              (destructuring-bind (dst src) operands
@@ -107,7 +137,14 @@
                ;; Bump a 16-byte cons span. The cursor and limit are aligned.
                (emit #x49 #x8b #x47 +exec-cons-next+
                      #x49 #x3b #x47 +exec-cons-end+)
-               (branch #x84 exhausted)
+               (let ((ready (gensym)))
+                 (branch #x85 ready)
+                 (poll exhausted)
+                 ;; Reload the new semispace and all operands after collection.
+                 (emit #x49 #x8b #x47 +exec-cons-next+
+                       #x49 #x3b #x47 +exec-cons-end+)
+                 (branch #x84 exhausted)
+                 (mark-label c ready))
                (load-home 2 car)
                (emit #x48 #x89 #x10)
                (load-home 2 cdr)
@@ -196,7 +233,7 @@
                       (length (body-code-resumes c))))
           (loop for (offset kind value) in (reverse (body-code-fixups c))
                 do (word32 offset) (word32 kind)
-                   (word32 (if (zerop kind)
+                   (word32 (if (member kind '(0 3))
                                (or (cdr (assoc value (body-code-labels c)))
                                    (error "Undefined label ~S" value))
                                value)))

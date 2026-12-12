@@ -40,6 +40,7 @@ pub struct Metadata {
     pub revision: u32,
     pub frame: Frame,
     pub returns: Vec<u32>,
+    pub polls: Vec<u32>,
     pub resumes: Vec<Resume>,
 }
 
@@ -131,6 +132,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 Destination::Symbol(value)
             }
+            3 if before.ends_with(&[0x48, 0x8d, 0x15])
+                && text[end as usize..].starts_with(&[0xff, 0xd0, 0x85, 0xc0, 0x0f, 0x85])
+                && value == end + 2 =>
+            {
+                sites.push((value, Site::Poll));
+                Destination::Local(value)
+            }
             _ => return Err(LoadError::Fixup),
         };
         patches.push((pos, destination));
@@ -146,17 +154,25 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let live: Vec<_> = (1..=homes)
         .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
         .collect();
-    let returns = (0..calls)
-        .map(|_| r.word())
-        .collect::<Result<Vec<_>, _>>()?;
-    let maps: Vec<_> = returns
-        .iter()
-        .map(|&pc| Map {
+    let mut returns = Vec::new();
+    let mut polls = Vec::new();
+    let mut maps = Vec::new();
+    for _ in 0..calls {
+        let word = r.word()?;
+        let pc = word & 0x7fff_ffff;
+        let site = if word == pc {
+            returns.push(pc);
+            Site::Return
+        } else {
+            polls.push(pc);
+            Site::Poll
+        };
+        maps.push(Map {
             pc,
-            site: Site::Return,
+            site,
             live: &live,
-        })
-        .collect();
+        });
+    }
     verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::new();
     let mut keys = HashSet::new();
@@ -199,6 +215,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             revision,
             frame,
             returns,
+            polls,
             resumes,
         },
         text,
