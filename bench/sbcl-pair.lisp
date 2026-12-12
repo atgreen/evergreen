@@ -28,7 +28,9 @@
 
 (let* ((named (string= (second sb-ext:*posix-argv*) "NAMED"))
        (policy (or (third sb-ext:*posix-argv*) "SBCL"))
-       (typed (member policy '("TYPED" "SPECIALIZED" "INLINE") :test #'equal))
+       (shared (member policy '("SBCL3" "STATIC") :test #'equal))
+       (static (member policy '("INLINE" "STATIC") :test #'equal))
+       (typed (member policy '("SBCL3" "STATIC" "TYPED" "SPECIALIZED" "INLINE") :test #'equal))
        (specialized (equal policy "SPECIALIZED"))
        (n 8388608) (xs (make-array 8192 :element-type (if specialized 'fixnum t))) (seed 42)
        (start (ns)))
@@ -36,14 +38,18 @@
     (assert (or typed (equal policy "SPEED")))
     (proclaim '(optimize (speed 3) (safety 1) (debug 0))))
   (when typed
-    (eval `(deftype input-vector () ',(if specialized
-                                         '(simple-array fixnum (8192))
-                                         '(simple-vector 8192))))
-    (if (equal policy "INLINE")
+    (unless shared
+      (eval `(deftype input-vector () ',(if specialized
+                                            '(simple-array fixnum (8192))
+                                            '(simple-vector 8192)))))
+    (if static
         (proclaim '(inline bench-inc))
         (proclaim '(notinline bench-inc))))
-  (with-open-file (in (merge-pathnames (if typed "typed.lisp" "kernels.lisp") *load-truename*))
-    (when typed (eval (read in)))
+  (with-open-file (in (merge-pathnames (cond (shared "declared.lisp")
+                                              (typed "typed.lisp")
+                                              (t "kernels.lisp"))
+                                        *load-truename*))
+    (when (and typed (not shared)) (eval (read in)))
     (let ((inc (read in)) (a (read in)) (b (read in)))
       (eval inc)
       (eval (if named a b))))
@@ -62,7 +68,7 @@
     (let ((change (if typed 1 1/2)))
       (incf (aref xs 777) change)
       (assert (= (funcall fn) (+ expected (* change (/ n 8192))))))
-    (when (and named (not (equal policy "INLINE")))
+    (when (and named (not static))
       (setf (symbol-function 'bench-inc) (lambda (x delta) (- x delta)))
       (assert (= (bench-named 8192 xs) (- (reduce #'+ xs))))))
   (write-line "VERIFIED"))

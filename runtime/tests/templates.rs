@@ -60,6 +60,7 @@ fn native_pipeline() {
     check_ssa(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
     check_kernels(&files);
+    check_declared(&files);
     check_single(&files["F32-TEMPLATE"], &files["F32-SSA"]);
     check_source(
         &files["BIAS-FORM"],
@@ -515,5 +516,31 @@ fn check_values(files: &HashMap<String, Vec<u8>>) {
                 .unwrap()
                 .is_empty()
         );
+    }
+}
+
+fn check_declared(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::SimpleVector;
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["BOUNDED"]).unwrap()).unwrap();
+    let id = w
+        .install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), base, &[])
+        .unwrap();
+    let mut v = SimpleVector::new(5);
+    for i in 0..5 {
+        v.set(i, 2 * i + 10);
+    }
+    // The pinned vector lives through each call. Pass values outside the
+    // declared domain to test both cold edges against the checked baseline.
+    unsafe {
+        for x in -3isize..=3 {
+            let args = [(2 * x) as usize, v.tagged()];
+            let expected = w.invoke_values(base, &args, None);
+            assert_eq!(w.invoke_values(id, &args, None), expected);
+            assert_eq!(w.last_deopts, usize::from(x.abs() > 2));
+        }
+        let short = SimpleVector::new(3);
+        assert_eq!(w.invoke(id, &[0, short.tagged()]).unwrap()[1], 0);
+        assert_eq!(w.last_deopts, 1);
     }
 }

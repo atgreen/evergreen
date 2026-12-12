@@ -133,3 +133,14 @@ frequency-weighted split costs, slot reuse and allocation latency in
 eg2-5s1. Preserve fixed operand interference, writable root maps and
 reconstructible states through every added register class. Test forced
 shortages and randomized legal move cycles against the symbolic verifier.
+
+### Bootstrap declaration subset
+
+The seed front end accepts TYPE declarations for FIXNUM, closed integer
+intervals within the target fixnum domain and fixed-size SIMPLE-VECTOR.
+It records types by home. Only argument types seed speculative guards.
+A declared vector size provides a minimum length after the runtime check.
+Integer endpoints outside the immediate encoding range retain only the
+fixnum guard. Local declarations and single-value THE do not justify guard
+elimination on their own. General lexical type checking, safety policies
+and multiple-value THE remain open in eg2-mhi.

@@ -46,7 +46,7 @@ fn main() {
     let id = match tier.as_str() {
         "BASE" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
-        "SPEC" | "REG" => w
+        "SPEC" | "REG" | "EGCL" => w
             .install_specialized(verify(&variant).unwrap(), original, &[callee])
             .unwrap(),
         _ => panic!("unknown tier"),
@@ -107,8 +107,17 @@ fn main() {
         variant.len() - text
     );
     sync();
-    v.set(777, w.numbers.rational((2 * delta + 1) as i128, 2).unwrap());
-    assert_eq!(run(&mut w), (expected + n / 16384) << 1);
+    // Declared kernels must keep each element a fixnum.
+    let declared = tier == "EGCL";
+    let change = if declared { 2 } else { 1 };
+    v.set(
+        777,
+        w.numbers.rational((2 * delta + change) as i128, 2).unwrap(),
+    );
+    assert_eq!(run(&mut w), (expected + change * n / 16384) << 1);
+    if declared {
+        assert_eq!(w.last_deopts, 0);
+    }
     if tier == "SPEC" {
         assert_eq!(w.last_deopts, 1);
     }
@@ -117,14 +126,16 @@ fn main() {
             .install(verify(&load("REPLACEMENT-BASE")).unwrap())
             .unwrap();
         w.bind(0, sub).unwrap();
-        // Re-read the vector tag after the mutation. The replacement returns
-        // a pinned rational, so the arena must outlive result decoding.
+        // Re-read the vector tag after the mutation. The generic result may
+        // be a pinned ratio, so the arena must outlive result decoding.
         let result = unsafe { w.invoke(id, &[8192 << 1, v.tagged()]) }.unwrap()[1];
-        assert_eq!(
-            unsafe { rational_parts(result) },
-            Some((-(2 * total as i128 + 1), 2))
-        );
-        if tier == "SPEC" {
+        let expected = if declared {
+            (-(total as i128 + 1), 1)
+        } else {
+            (-(2 * total as i128 + 1), 2)
+        };
+        assert_eq!(unsafe { rational_parts(result) }, Some(expected));
+        if tier == "SPEC" || declared {
             assert_eq!(w.last_deopts, 1);
         }
     }
