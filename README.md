@@ -25,6 +25,12 @@ See the [preview guide](docs/preview.md) for the supported subset,
 forced tiers, example programs and current limits. Use trusted source.
 The cross-compiler still requires SBCL at run time.
 
+## ASDF compatibility
+
+The [ASDF milestone](tests/asdf/README.md) uses the supplied ASDF 3.3.7
+source and a two-file system. The target reader handles the initial
+UIOP/PACKAGE section. EGCL cannot yet compile that section.
+
 ## First decision
 
 Can speculative compilation beat SBCL on ordinary unannotated Lisp? Test that early on x86-64. FASL loading through first use must match or beat SBCL on each [latency workload](docs/validation.md#fasl-load-through-first-use). The [benchmark plan and reference data](docs/validation.md) define a measurable decision before language breadth. The [implementation sequence](docs/compiler.md) separates that experiment from the later release requirements.
