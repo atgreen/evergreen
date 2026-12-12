@@ -144,6 +144,22 @@
                                 (let ((half (ash 1 (1- n))))
                                   (list (- half) (1- half))))))))))))
 
+(defvar *tag-test* (make-symbol "TAG-TEST"))
+
+;; Match target symbols by identity, including the imported syntax names.
+(defparameter *tag-predicates*
+  '(("LIST" "LISTP" :list) ("CONS" "CONSP" :cons) ("ATOM" "ATOM" :atom)
+    ("NULL" "NULL" :null) ("SYMBOL" "SYMBOLP" :symbol)
+    ("CHARACTER" "CHARACTERP" :character) ("STRING" "STRINGP" :string)
+    ("SIMPLE-STRING" "SIMPLE-STRING-P" :simple-string)
+    ("SIMPLE-VECTOR" "SIMPLE-VECTOR-P" :simple-vector)))
+
+(defun tag-kind (s name column)
+  (when (symbolp name)
+    (let ((entry (find (symbol-name name) *tag-predicates* :key column :test #'string=)))
+      (when (and entry (eq name (standard-name s (funcall column entry))))
+        (third entry)))))
+
 (defun transform-typep (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
@@ -153,7 +169,9 @@
                           (second type))
                          ((symbolp type) (gethash type (session-constants s)))))
              (bounds (target-fixnum-interval s spec)))
-        (when bounds (return-from transform-typep (list* *fixnum-test* (first args) bounds)))))
+        (when bounds (return-from transform-typep (list* *fixnum-test* (first args) bounds)))
+        (let ((kind (tag-kind s spec #'first)))
+          (when kind (return-from transform-typep (list *tag-test* (first args) kind))))))
     form))
 
 (defvar *format-plan* (make-symbol "FORMAT-PLAN"))

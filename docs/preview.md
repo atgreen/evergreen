@@ -79,7 +79,10 @@ counted DOTIMES and LOOP, named calls, FUNCALL of a named function,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 All three modes support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)
-for FIXNUM and bounded integer intervals that fit a fixnum.
+for FIXNUM, bounded integer intervals that fit a fixnum, and the types
+tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, CHARACTERP, STRINGP,
+SIMPLE-STRING-P and SIMPLE-VECTOR-P. These predicates and NOT also
+work directly or via FUNCALL with a literal function name.
 Syntax and declarations are restricted. Numeric overflow beyond the
 bootstrap range signals an error. Deep recursion can exhaust the native
 stack. The printer is diagnostic and does not escape symbol names.

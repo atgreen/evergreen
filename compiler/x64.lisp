@@ -279,6 +279,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
                         (branch #x83 full)
                         (branch nil tail)))
                      (t (branch #x8d (edge-target p imm)))))))
+            (:tag-test
+             (into 0 a)
+             (egcl.abi::emit-tag-test c (first imm) (lambda () (into 0 b)))
+             (move-one dst '(:reg 0)))
             (:fixnum-test
              (into 0 a)
              (egcl.abi::emit-fixnum-test c (first imm) (second imm) (lambda () (into 0 b)))

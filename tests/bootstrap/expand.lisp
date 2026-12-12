@@ -116,7 +116,10 @@
       (assert (eq form (expand-for-core form env :compiler-macros nil)))
       (assert (eq form (expand-for-core form (environment s :shadowed (list typep-name)))))
       (assert (eq form (expand-for-core form (environment s :notinline (list typep-name))))))
-    (dolist (text '("(typep x type)" "(typep x 'widget)" "(typep x 'integer)"
+    (let ((form (parse "(funcall #'typep x 'symbol)")))
+      (assert (equal (list *tag-test* (third form) :symbol) (expand-for-core form env)))
+      (assert (eq form (expand-for-core form (environment s :notinline (list typep-name))))))
+    (dolist (text '("(typep x ':symbol)" "(typep x ':cons)" "(typep x type)" "(typep x 'widget)" "(typep x 'integer)"
                     "(typep x '(integer 0 *))" "(typep x '(unsigned-byte 63))"
                     "(typep x '(signed-byte 64))" "(typep x 'fixnum env)"))
       (let ((form (parse text)))

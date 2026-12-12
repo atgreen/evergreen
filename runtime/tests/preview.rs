@@ -422,3 +422,43 @@ fn scalar_character_access() {
         Ok("#\\😀\n#\\a\n#\\Space\n#\\Newline\n#\\)\n"),
     );
 }
+
+#[test]
+fn native_type_predicates() {
+    for tier in ["template", "ssa", "optimized"] {
+        for (form, result) in [
+            (
+                "(if (listp nil) (if (consp nil) nil (if (atom nil) (symbolp nil))))",
+                "T\n",
+            ),
+            (
+                "(if (symbolp t) (if (funcall #'symbolp :a) (null nil)))",
+                "T\n",
+            ),
+            (
+                "(if (symbolp \"x\") t (if (characterp 9) t (listp 1)))",
+                "NIL\n",
+            ),
+            (
+                "(if (stringp \"abc\") (if (typep \"λ\" 'string) (simple-string-p \"🐈\")))",
+                "T\n",
+            ),
+            ("(if (stringp :x) nil (typep #\\a 'character))", "T\n"),
+            (
+                "(if (typep nil 'symbol) (if (typep nil 'list) (not (typep nil 'cons))))",
+                "T\n",
+            ),
+            ("(if (typep 2 'atom) (typep t 'null) t)", "NIL\n"),
+            ("(simple-vector-p \"x\")", "NIL\n"),
+        ] {
+            run(&["--tier", tier, "--eval", form], Ok(result));
+        }
+        if tier != "optimized" {
+            run(
+                &["--tier", tier, "--eval",
+                  "(let ((x (cons 1 2))) (values (listp x) (consp x) (atom x) (symbolp x) (not x)))"],
+                Ok("T\nT\nNIL\nNIL\nNIL\n"),
+            );
+        }
+    }
+}
