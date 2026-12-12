@@ -92,16 +92,25 @@ Syntax and declarations are restricted. Numeric overflow beyond the
 bootstrap range signals an error. Deep recursion can exhaust the native
 stack. The printer is diagnostic and does not escape symbol names.
 
-T2 supports a smaller set including arithmetic, loops and ordinary
-calls. Dynamic exits and dynamic special bindings require T1. The
-T2 register backend lacks general allocation. Both compilers support
+T2 supports arithmetic, loops, ordinary calls, CONS, LIST, CAR and CDR.
+Dynamic exits and dynamic special bindings require T1. Both compilers support
 symbol and Unicode string literals and [variable result counts](../tests/preview/packets.lisp).
 A final call with no cleanup forwards all results directly through
 the caller's epilogue. The frame stays on the stack during the call.
 In T2 the compiler can use a single-result call when
 the closed unit proves the callee always returns one value.
+T2 allocates conses directly in the nursery. If the nursery is full,
+it resumes in T1 before writing either field. T1 can then collect and
+reload the operands from their updated homes. CAR and CDR check the
+list tag and read NIL through its two self-referencing fields.
 Units containing cons allocation request collection at every mapped
 poll for testing. The small cons heap has fixed capacity.
+
+```sh
+target/release/egcl --tier T2 --trace --eval '(let ((x (cons 1 2))) (list (cdr x) (car x) (car nil)))'
+```
+
+This prints `(2 1 NIL)` with zero deoptimizations.
 
 ## Binding multiple values
 

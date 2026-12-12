@@ -323,6 +323,27 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (egcl.abi::emit-string-ref c (lambda () (into 11 b)) (guard-target p))
              (move-one dst '(:reg 0)))
             (:aref (read-vector dst a b p))
+            ((:car :cdr)
+             (into 0 a)
+             (egcl.abi::check-rax-tag c egcl.abi::+list-tag+ (guard-target p))
+             ;; NIL has two self-referencing fields at the cons offsets.
+             (emit #x48 #x8b #x40
+                   (ldb (byte 8 0)
+                        (- (if (eq op :car) egcl.abi::+car-offset+ egcl.abi::+cdr-offset+)
+                           egcl.abi::+list-tag+)))
+             (move-one dst '(:reg 0)))
+            (:cons
+             ;; Exit before either store. T1 owns the mapped allocation
+             ;; poll and reloads both operands after possible evacuation.
+             (emit #x49 #x8b #x47 egcl.abi::+exec-cons-next+
+                   #x49 #x3b #x47 egcl.abi::+exec-cons-end+)
+             (branch #x84 (guard-target p))
+             (rex (register a) 0) (emit #x89) (modrm 0 (register a) 0)
+             (rex (register b) 0) (emit #x89) (modrm #x40 (register b) 0)
+             (emit egcl.abi::+cdr-offset+
+                   #x49 #x83 #x47 egcl.abi::+exec-cons-next+ egcl.abi::+alignment+
+                   #x48 #x83 #xc0 egcl.abi::+list-tag+)
+             (move-one dst '(:reg 0)))
             (:cons-ref
              (into 0 a)
              (emit #x83 #xe0 egcl.abi::+tag-mask+ #x83 #xf8 egcl.abi::+list-tag+)

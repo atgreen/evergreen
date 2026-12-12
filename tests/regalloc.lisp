@@ -211,3 +211,23 @@
   (egcl.abi::save-test "COMBINE-SIX" 160 1 6 6 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "COMBINE-SIX-T2"
              (specialize core 160 1 nil)))
+
+(let ((ops '((1 :constant 1 16)
+             (2 :cons 2 0 1)
+             (3 :car 3 2)
+             (4 :return 2 3))))
+  (egcl.abi::save-test "STACK-ONLY" 46 1 1 4 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "STACK-ONLY-T2"
+             (specialize (test-core 1 4 ops) 46 1 nil)))
+
+;; Only the suspended caller retains the new pair during the T1 poll.
+(let* ((ops '((1 :cons 2 0 1)
+              (2 :call 3 0 0 1 0 1 0 1)
+              (3 :car 4 2)
+              (4 :cdr 5 2)
+              (5 :return 2 4 5)))
+       (core (test-core 2 6 ops)))
+  (setf (core-function-recovery core) nil)
+  (egcl.abi::save-test "LIVE-PAIR" 161 1 2 6 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "LIVE-PAIR-T2"
+             (specialize core 161 1 nil)))
