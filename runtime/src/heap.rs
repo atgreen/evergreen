@@ -1,6 +1,6 @@
-//! Single-mutator generational cons spans and string leaves. Keep all managed references
+//! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
-mod strings;
+mod objects;
 use crate::abi::{ALIGNMENT, LIST_TAG};
 use std::{
     collections::{HashMap, HashSet},
@@ -28,13 +28,20 @@ pub struct Collection {
     pub promoted: usize,
     pub scanned_cards: usize,
     pub string_moves: usize,
+    pub instance_moves: usize,
+}
+
+impl Collection {
+    pub fn moved(&self) -> usize {
+        self.copied + self.promoted + self.string_moves + self.instance_moves
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromotionFailure;
 
 pub struct ConsSpace {
-    pub(crate) strings: strings::Strings,
+    pub(crate) objects: objects::Objects,
     nil: Box<Pair>,
     young: Box<[Pair]>,
     spare: Box<[Pair]>,
@@ -59,7 +66,7 @@ impl ConsSpace {
         let address = word(&nil);
         *nil = Pair(address, address);
         Self {
-            strings: strings::Strings::default(),
+            objects: objects::Objects::default(),
             nil,
             young: vec![Pair::default(); capacity].into_boxed_slice(),
             spare: vec![Pair::default(); capacity].into_boxed_slice(),
@@ -109,24 +116,42 @@ impl ConsSpace {
     }
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
-        self.strings.allocate(text)
+        self.objects.string(text)
     }
     pub fn string_value(&self, value: usize) -> Option<String> {
-        self.strings.text(value)
+        self.objects.text(value)
     }
     pub fn string_bytes(&self) -> usize {
-        self.strings.bytes()
+        self.objects.string_bytes()
     }
     pub fn string_moves(&self) -> usize {
-        self.strings.moves
+        self.objects.string_moves
+    }
+
+    /// Allocate an instance whose payload consists entirely of tagged fields.
+    pub fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
+        self.objects.instance(layout, slots)
+    }
+
+    pub fn instance_layout(&self, value: usize) -> Option<u32> {
+        self.objects.layout(value)
+    }
+
+    pub fn slot(&self, value: usize, index: usize) -> Option<usize> {
+        self.objects.read(value, index)
+    }
+
+    pub fn store_slot(&mut self, value: usize, index: usize, new: usize) -> bool {
+        let young = self.young_reference(new);
+        self.objects.write(value, index, new, young).is_some()
     }
 
     fn young_reference(&self, word: usize) -> bool {
-        self.nursery(word).is_some() || self.strings.is_young(word)
+        self.nursery(word).is_some() || self.objects.is_young(word)
     }
 
     pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
-        if !self.strings.is_young(v) && !self.strings.is_old(v) {
+        if self.objects.get(v).is_none() {
             self.fields(v)?;
         }
         Some(*self.hashes.entry(v).or_insert_with(|| {
@@ -162,7 +187,7 @@ impl ConsSpace {
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn sweep(&mut self, roots: &[usize]) -> usize {
-        let mut strings = HashSet::new();
+        let mut objects = HashSet::new();
         let mut marked = vec![false; self.old.len()];
         let mut seen = vec![false; self.next];
         let mut work = roots.to_vec();
@@ -178,14 +203,16 @@ impl ConsSpace {
                 }
                 self.old[i]
             } else {
-                if self.strings.is_old(v) {
-                    strings.insert(v);
+                if let Some(object) = self.objects.get(v)
+                    && objects.insert(v)
+                {
+                    work.extend(object.fields());
                 }
                 continue;
             };
             work.extend([a, d]);
         }
-        self.strings.sweep(&strings, &mut self.hashes);
+        self.objects.sweep(&objects, &mut self.hashes);
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
         }
@@ -210,15 +237,15 @@ impl ConsSpace {
         major: bool,
     ) -> Result<Collection, PromotionFailure> {
         // No forwarding or root mutation until every possible promotion fits.
-        if major || self.strings.major_due() || self.free.len() < self.survivors {
+        if major || self.objects.major_due() || self.free.len() < self.survivors {
             let needed = self.sweep(roots);
             if needed > self.free.len() {
                 return Err(PromotionFailure);
             }
         }
-        let previous_moves = self.strings.moves;
+        let previous_moves = self.objects.string_moves;
         let mut evacuation = Evacuation {
-            strings: strings::Copies::default(),
+            objects: objects::Copies::default(),
             forward: vec![0; self.next],
             work: Vec::with_capacity(self.next),
             stats: Collection {
@@ -226,6 +253,7 @@ impl ConsSpace {
                 promoted: 0,
                 scanned_cards: 0,
                 string_moves: 0,
+                instance_moves: 0,
             },
         };
         for slot in roots {
@@ -242,10 +270,18 @@ impl ConsSpace {
                 }
             }
         }
+        for (value, card) in std::mem::take(&mut self.objects.dirty) {
+            evacuation.stats.scanned_cards += 1;
+            evacuation.scan_instance(self, value, Some(card));
+        }
         while let Some(dest) = evacuation.work.pop() {
             match dest {
                 Destination::Young(i) => self.spare[i] = evacuation.scan(self, self.spare[i]),
                 Destination::Old(i) => evacuation.scan_old(self, i),
+                Destination::Instance(value) => {
+                    evacuation.stats.instance_moves += 1;
+                    evacuation.scan_instance(self, value, None);
+                }
             }
         }
         // Drop dead hash entries before any address can be reused.
@@ -257,14 +293,14 @@ impl ConsSpace {
             }
         }
         evacuation
-            .strings
-            .finish(&mut self.strings, &mut self.hashes);
+            .objects
+            .finish(&mut self.objects, &mut self.hashes);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
         self.spare[..self.next].fill(Pair(usize::MAX, usize::MAX));
         self.survivors = evacuation.stats.copied;
         self.next = self.survivors;
-        evacuation.stats.string_moves = self.strings.moves - previous_moves;
+        evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
         Ok(evacuation.stats)
     }
 
@@ -286,9 +322,10 @@ impl ConsSpace {
 enum Destination {
     Young(usize),
     Old(usize),
+    Instance(usize),
 }
 struct Evacuation {
-    strings: strings::Copies,
+    objects: objects::Copies,
     forward: Vec<usize>,
     work: Vec<Destination>,
     stats: Collection,
@@ -297,7 +334,9 @@ struct Evacuation {
 impl Evacuation {
     fn copy(&mut self, h: &mut ConsSpace, v: usize) -> usize {
         let Some(i) = h.nursery(v) else {
-            return self.strings.copy(&mut h.strings, v, &mut h.hashes);
+            return self
+                .objects
+                .copy(&mut h.objects, v, &mut h.hashes, &mut self.work);
         };
         if self.forward[i] != 0 {
             return self.forward[i];
@@ -326,15 +365,14 @@ impl Evacuation {
     fn scan(&mut self, h: &mut ConsSpace, Pair(a, d): Pair) -> Pair {
         Pair(self.copy(h, a), self.copy(h, d))
     }
+    fn survived(&self, h: &ConsSpace, value: usize) -> bool {
+        index(&h.spare[..self.stats.copied], value).is_some() || self.objects.contains(value)
+    }
+
     fn scan_old(&mut self, h: &mut ConsSpace, i: usize) {
         let pair = self.scan(h, h.old[i]);
         h.old[i] = pair;
-        let survivors = &h.spare[..self.stats.copied];
-        if index(survivors, pair.0).is_some()
-            || index(survivors, pair.1).is_some()
-            || self.strings.contains(pair.0)
-            || self.strings.contains(pair.1)
-        {
+        if self.survived(h, pair.0) || self.survived(h, pair.1) {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }
     }

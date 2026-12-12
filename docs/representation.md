@@ -27,7 +27,7 @@ a header lookup to recognize a fixnum.
 | Character | Code shifted by three, tag 3 | Scalar shifted by four, tag 9 |
 | Immediate binary32 | Upper 32 bits, tag 4 | Upper 32 bits, tag 11 |
 | Other heap object | Tag 2, type ID at header bits 63–56 | Tag 7, layout at header bits 31–0 |
-| Instance | Heap type ID for structure or standard object | Tag 5 reserved for instances with layout IDs |
+| Instance | Heap type ID for structure or standard object | Tag 5 for instances with layout IDs |
 
 See Evergreen's crates/egcl-rt/src/object.rs and the INTEGER test in
 crates/egcl-compiler/src/t2/emit.rs. Only after checking the heap tag
@@ -87,8 +87,17 @@ and HotSpot comparisons.
 
 Reserve layout zero. A sparse two-level directory resolves IDs. Retire a layout only after a full collection and code grace period prove no object, active frame, cached plan, code dependency or pending job retains it. Pair external references with a generation to prevent reuse races. Signal controlled exhaustion rather than wrap. Images serialize layout definitions and relocations, including embedded guards. Test more than 65,536 simultaneously live layouts plus repeated class changes while old instances remain live.
 
+The bootstrap heap accepts ordinary instance layout IDs from 8 through
+#xffffffff. Each heap records the logical width on first allocation and
+rejects conflicting widths for its lifetime. The low 32 bits of the header
+hold the ID. The high 32 count the header and tagged slots in words,
+excluding trailing alignment padding. The collector skips the header and
+padding even for a zero-slot object. Lisp owns the meaning of the slots
+and the subtype relation. Unboxed fields and layout recycling require
+additional metadata.
+
 The [single-mutator collector](../runtime/src/heap.rs) currently uses
-one address-keyed hash map for conses and managed strings. It moves
+one address-keyed hash map for conses, managed strings and instances. It moves
 assigned entries on evacuation and drops dead entries before reuse.
 The nursery survivor boundary encodes age for conses. Forwarding and
 major marks use temporary side arrays. A 16-byte cons stride therefore

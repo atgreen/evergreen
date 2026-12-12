@@ -82,9 +82,9 @@ pub(super) unsafe extern "C" fn render(
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
     // The generated stack is suspended. Borrow only the string space,
     // leaving the native cons bump range untouched until the next poll.
-    let strings = unsafe { &mut (*exec.heap.cast::<super::ConsSpace>()).strings };
+    let objects = unsafe { &mut (*exec.heap.cast::<super::ConsSpace>()).objects };
     let string = |value| {
-        strings.text(value).or_else(|| {
+        objects.text(value).or_else(|| {
             literals
                 .iter()
                 .find(|s| s.tagged() == value)
@@ -155,8 +155,8 @@ pub(super) unsafe extern "C" fn render(
         Some(out)
     })();
     if let Some(out) = result {
-        if let Some(word) = strings.allocate(&out) {
-            if strings.due() && !exec.context.is_null() {
+        if let Some(word) = objects.string(&out) {
+            if objects.due() && !exec.context.is_null() {
                 exec.poll = Some(super::poll);
             }
             return word;

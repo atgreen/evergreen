@@ -129,3 +129,127 @@ fn repeated_string_promotion_triggers_major_collection() {
         assert!(h.string_bytes() < 80 * 1024);
     }
 }
+
+#[test]
+fn instance_layout_and_bounds() {
+    use egcl_runtime::abi::{FIRST_INSTANCE_LAYOUT, INSTANCE_TAG, TAG_MASK};
+    let mut heap = ConsSpace::new(1);
+    for id in 0..FIRST_INSTANCE_LAYOUT {
+        assert!(heap.instance(id, &[]).is_none());
+    }
+    let empty = heap.instance(FIRST_INSTANCE_LAYOUT, &[]).unwrap();
+    assert_eq!(empty & TAG_MASK as usize, INSTANCE_TAG as usize);
+    assert_eq!(heap.slot(empty, 0), None);
+    assert!(!heap.store_slot(empty, 0, 2));
+    assert!(heap.instance(FIRST_INSTANCE_LAYOUT, &[2]).is_none());
+    let id = FIRST_INSTANCE_LAYOUT + 0x8001_0000;
+    let full = heap.instance(id, &[10, 12]).unwrap();
+    assert_eq!(heap.instance_layout(full), Some(id));
+    assert_eq!(heap.slot(full, 1), Some(12));
+    for index in [2, usize::MAX] {
+        assert_eq!(heap.slot(full, index), None);
+        assert!(!heap.store_slot(full, index, 42));
+    }
+    let string = heap.string("leaf").unwrap();
+    for other in [string, heap.nil(), 0, INSTANCE_TAG as usize] {
+        assert_eq!(heap.instance_layout(other), None);
+        assert!(!heap.store_slot(other, 0, 2));
+    }
+    assert_eq!(heap.string_value(string).as_deref(), Some("leaf"));
+    assert_eq!(heap.string_bytes(), 32);
+}
+
+#[test]
+fn mixed_cycle_keeps_aliases_and_hashes_until_sweep() {
+    let mut heap = ConsSpace::new(2);
+    let text = heap.string("shared").unwrap();
+    let left = heap.instance(8, &[0, text]).unwrap();
+    let link = heap.cons(left, text).unwrap();
+    let right = heap.instance(9, &[link, left, 0]).unwrap();
+    assert!(heap.store_slot(left, 0, right));
+    assert!(heap.store_slot(right, 2, right));
+    let hash = heap.identity_hash(right).unwrap();
+    let mut roots = [left, left];
+    for i in 0..3 {
+        let before = roots[0];
+        let report = heap.collect(&mut roots, i == 2).unwrap();
+        assert_eq!(report.string_moves, usize::from(i != 2));
+        assert_eq!(report.instance_moves, 2 * usize::from(i != 2));
+        assert_eq!(roots[0] != before, i != 2);
+        assert_eq!(roots[0], roots[1]);
+        let left = roots[0];
+        let right = heap.slot(left, 0).unwrap();
+        let text = heap.slot(left, 1).unwrap();
+        let link = heap.slot(right, 0).unwrap();
+        assert_eq!(heap.slot(right, 1), Some(left));
+        assert_eq!(heap.slot(right, 2), Some(right));
+        assert_eq!(heap.fields(link), Some((left, text)));
+        assert_eq!(heap.identity_hash(right), Some(hash));
+        assert_eq!(heap.string_value(text).as_deref(), Some("shared"));
+    }
+    // A dead young instance pointing into the old cycle is not a root.
+    let old = roots[0];
+    let right = heap.slot(old, 0).unwrap();
+    heap.instance(10, &[old]).unwrap();
+    heap.collect(&mut [], true).unwrap();
+    assert_eq!(heap.identity_hash(right), None);
+    assert_eq!(heap.instance_layout(old), None);
+    assert_eq!(heap.string_bytes(), 0);
+}
+
+#[test]
+fn instance_cards_cover_promotion_and_both_sides_of_boundary() {
+    let mut heap = ConsSpace::new(4);
+    let mut roots = [heap.instance(8, &[0; 128]).unwrap()];
+    heap.collect(&mut roots, false).unwrap();
+    let link = heap.cons(roots[0], 0).unwrap();
+    assert!(heap.store_slot(roots[0], 62, link));
+    heap.collect(&mut roots, false).unwrap();
+    let owner = roots[0];
+    let fresh = heap.instance(9, &[42]).unwrap();
+    let string = heap.string("young").unwrap();
+    // Slot zero follows the header. Slots 62 and 63 straddle a card.
+    assert!(heap.store_slot(owner, 63, fresh));
+    assert!(heap.store_slot(owner, 64, string));
+    let report = heap.collect(&mut roots, false).unwrap();
+    assert_eq!(report.scanned_cards, 2);
+    let old_pair = heap.slot(owner, 62).unwrap();
+    assert_eq!(heap.fields(old_pair), Some((owner, 0)));
+    assert_ne!(heap.slot(owner, 63), Some(fresh));
+    assert_eq!(heap.collect(&mut roots, true).unwrap().scanned_cards, 1);
+    let child = heap.slot(owner, 63).unwrap();
+    assert_eq!(heap.slot(child, 0), Some(42));
+    assert_eq!(
+        heap.string_value(heap.slot(owner, 64).unwrap()).as_deref(),
+        Some("young")
+    );
+    assert_eq!(heap.collect(&mut roots, false).unwrap().scanned_cards, 0);
+
+    let inner = heap.instance(9, &[child]).unwrap();
+    assert!(heap.store(old_pair, true, inner));
+    for _ in 0..2 {
+        assert_eq!(heap.collect(&mut roots, false).unwrap().scanned_cards, 1);
+        assert_eq!(heap.slot(heap.fields(old_pair).unwrap().1, 0), Some(child));
+    }
+    let dead = heap.instance(9, &[0]).unwrap();
+    assert!(heap.store_slot(owner, 127, dead));
+    assert_eq!(heap.collect(&mut [], true).unwrap().scanned_cards, 0);
+}
+
+#[test]
+fn promotion_preflight_traces_instance_slots_before_moving() {
+    let mut heap = ConsSpace::with_old_capacity(2, 1);
+    let a = heap.cons(2, 4).unwrap();
+    let b = heap.cons(6, 8).unwrap();
+    let mut roots = [heap.instance(8, &[a, b]).unwrap()];
+    heap.collect(&mut roots, false).unwrap();
+    let saved = roots[0];
+    let hash = heap.identity_hash(saved).unwrap();
+    assert_eq!(heap.collect(&mut roots, false), Err(PromotionFailure));
+    assert_eq!(roots[0], saved);
+    assert_eq!(heap.fields(heap.slot(saved, 1).unwrap()), Some((6, 8)));
+    assert!(heap.store_slot(saved, 1, 0));
+    assert_eq!(heap.collect(&mut roots, false).unwrap().promoted, 1);
+    assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+    assert_eq!(heap.fields(heap.slot(roots[0], 0).unwrap()), Some((2, 4)));
+}
