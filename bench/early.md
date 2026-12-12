@@ -135,3 +135,39 @@ retain the original ratio and redefinition tests.
 python3 bench/pairs.py --policies build/policies.csv
 python3 bench/report.py --policies build/policies.csv
 ```
+
+### Where the arithmetic time goes
+
+The policy report also normalizes hardware counters per element. Compare
+[EGCL SPEC](arithmetic-spec.asm) from 0x94 through 0x153 to SBCL's L0
+through the branch back to L0.
+
+```sh
+sbcl --script bench/sbcl-pair.lisp ARITHMETIC TYPED DISASSEMBLE
+sbcl --script bench/sbcl-pair.lisp NAMED TYPED DISASSEMBLE
+```
+
+| Arithmetic | Instructions | Branches | Cycles |
+|---|---:|---:|---:|
+| EGCL SPEC | 49 | 13 | 4.715 |
+| SBCL SPEED | 71 | 20 | 12.054 |
+| SBCL TYPED | 10 | 3 | 1.052 |
+| SBCL SPECIALIZED | 8 | 2 | 1.001 |
+
+Both ordinary-vector loops keep state in registers. Each averages fewer
+than two branch misses per million elements. SBCL TYPED masks the index
+with an immediate, loads the element, tests its fixnum tag, adds with
+overflow detection, increments the counter and compares against the limit.
+The length declaration and index mask establish the bounds.
+
+EGCL's [emitter](../compiler/x64.lisp) checks each operation independently.
+The counter passes a fixnum test at loop exit comparison, again for LOGAND
+and again at increment. The masked result gets another tag check at AREF.
+The vector tag, layout and length are checked on every read. Operations
+copy through RAX and R11 and materialize constants in registers. The poll
+also costs a comparison and branch. These counts describe aggregate work.
+They do not isolate the cycle cost of each check.
+
+The named result has the same underlying problem. Even with guarded
+inlining, EGCL retires 52 instructions per element. Typed SBCL executes
+31 including a real call and stack traffic, or 10 with explicit inlining.
