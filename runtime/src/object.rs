@@ -37,7 +37,16 @@ pub struct Resume {
     pub pc: u32,
 }
 
+#[derive(Debug)]
+pub(crate) struct Checkpoint {
+    pub operation: u32,
+    pub phase: Phase,
+    pub return_pc: u32,
+    pub landing: u32,
+}
+
 pub struct Metadata {
+    pub(crate) checkpoints: Vec<Checkpoint>,
     pub definition: u32,
     pub revision: u32,
     pub frame: Frame,
@@ -95,6 +104,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         return Err(LoadError::Bounds);
     }
     let text = &bytes[bytes.len() - len as usize..];
+    let mut checkpoints = Vec::new();
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut end = 0;
@@ -148,6 +158,39 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
+            7 | 8 if value == end + 2 && before.ends_with(&[0x48, 0x8d, 0x15]) => {
+                // Verify the complete checkpoint template. The local skips
+                // both land just beyond the indirect jump.
+                let start = value.checked_sub(31).ok_or(LoadError::Resume)?;
+                let landing = value
+                    .checked_add(18)
+                    .filter(|&v| v < len)
+                    .ok_or(LoadError::Resume)?;
+                let block = &text[start as usize..landing as usize];
+                if !block.starts_with(&[0x49, 0x8b, 0x87])
+                    || block[3..7] != EXEC_CHECKPOINT.to_le_bytes()
+                    || block[7..12] != [0x48, 0x85, 0xc0, 0x0f, 0x84]
+                    || block[16..25] != [0x4c, 0x89, 0xff, 0x48, 0x89, 0xee, 0x48, 0x8d, 0x15]
+                    || block[29..37] != [0xff, 0xd0, 0x48, 0x83, 0xf8, 1, 0x0f, 0x84]
+                    || block[41..43] != [0x0f, 0x82]
+                    || block[47..] != [0xff, 0xe0]
+                {
+                    return Err(LoadError::Resume);
+                }
+                let phase = if kind == 7 {
+                    Phase::Before
+                } else {
+                    Phase::AfterCall
+                };
+                checkpoints.push(Checkpoint {
+                    operation: 0,
+                    phase,
+                    return_pc: value,
+                    landing,
+                });
+                sites.push((value, Site::Poll));
+                Destination::Local(value)
+            }
             4 if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
                 Destination::Resume(value)
             }
@@ -198,6 +241,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::new();
     let mut keys = HashSet::new();
+    let mut packet_returns = HashSet::new();
     let mut pending = returns.iter();
     let mut prev = None;
     for _ in 0..states {
@@ -222,6 +266,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             let packet = result.len() == 13
                 && result.starts_with(&[0x48, 0x89, 0xc6, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97])
                 && result[9..] == EXEC_CAPTURE.to_le_bytes();
+            if packet {
+                packet_returns.insert(pc);
+            }
             if prev.is_none_or(|(op, p)| op != operation || p >= call) || !(single || packet) {
                 return Err(LoadError::Resume);
             }
@@ -236,8 +283,35 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if pending.next().is_some() {
         return Err(LoadError::Resume);
     }
+    for point in &mut checkpoints {
+        let start = point.return_pc - 31;
+        if !patches
+            .iter()
+            .any(|(p, d)| *p == start + 37 && matches!(d, Destination::Local(_)))
+        {
+            return Err(LoadError::Resume);
+        }
+        for pos in [start + 12, start + 43] {
+            if !patches
+                .iter()
+                .any(|(p, d)| *p == pos && matches!(d, Destination::Local(t) if *t==point.landing))
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        let r = resumes
+            .iter()
+            .rev()
+            .find(|r| r.phase == point.phase && r.pc == start)
+            .ok_or(LoadError::Resume)?;
+        if point.phase == Phase::AfterCall && !packet_returns.contains(&start) {
+            return Err(LoadError::Resume);
+        }
+        point.operation = r.operation;
+    }
     Ok(Verified {
         metadata: Metadata {
+            checkpoints,
             definition,
             revision,
             frame,

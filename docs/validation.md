@@ -78,6 +78,15 @@ Provisional budgets, open to revision with recorded data:
 Run `sbcl --noinform --script tests/tiering.lisp` for reference results. The loop returns five values through a restart and cleanup. Its step function records an effect before returning five values to a pending addition. An optional ratio disrupts the fixnum profile. The reference checks the entire event sequence, sum, handler binding, restart, cleanup count and outer scope. It cannot prove that any tier transition occurred.
 
 * Before baseline core acceptance, use synthetic fixtures to force the independent probe to round-trip at a loop header and after the step call, with relocation while staging. Verify exactly the same result and trace.
+  On Linux x86-64, `cargo test --offline --test templates` runs
+  `check_recovery` with two independently emitted baseline bodies sharing
+  tagged homes. Switch at header 10000 and after call 20000, evacuating
+  the nursery at each switch. Check the pending sum, all 40000 effects,
+  10001 alternate iterations and relocation of a cons reachable only from
+  the fifth returned value. Repeat with no ratio and with the ratio at
+  0, 20000 and 39999. This probe uses a special binding for the log.
+  Optimizer frame reconstruction and the reference restart remain separate
+  tests.
 * For Tier 2, force OSR at header 10000 and force deoptimization after step 20000 returns in the same invocation. Require transition logs matching both keys, no second function entry and no repeated step. Separately train on integers, then require an actual speculative miss on the ratio with baseline recovery. Require a one-shot hot loop to promote under normal policy before it returns.
 * Sweep forced exits through every guard, poll and suspended return, including nested inlining, closure aliases, arithmetic overflow, method changes, class changes and redefinition during compilation. Compare with baseline-only execution. Force GC during preparation, verify control token identity and exercise non-local exits immediately after resumption. Reject malformed recipes and failed imports without partial mutation.
 * Force 10,000 alternating transitions in one invocation. Require bounded stack, retired-code and staging memory. Then enable backoff and verify the unstable site stops recompiling while unrelated sites still optimize. Report transition latency percentiles, deopt counts by reason, time to first OSR, speedup including compilation, text and metadata growth and baseline overhead with tiering disabled. Retain the ordinary call gates. Fail tests that silently stay in one tier.

@@ -29,7 +29,7 @@
                   (length (body-code-resumes c))))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
-               (word32 (if (member kind '(0 3))
+               (word32 (if (member kind '(0 3 7 8))
                            (or (cdr (assoc value (body-code-labels c)))
                                (error "Undefined label ~S" value))
                            value)))
@@ -125,6 +125,25 @@
                (emit #x48 #x8b #x05)
                (reference c 2 index)
                (store-home dst 0)))
+            (:checkpoint
+             ;; A probe can request an in-frame transition at a canonical
+             ;; loop header or just after packet publication. No active
+             ;; scratch values or register-only roots may cross this call.
+             (destructuring-bind (phase) operands
+               (let ((done (gensym)) (return (gensym)))
+                 (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
+                 (emit #x48 #x85 #xc0)
+                 (branch #x84 done)
+                 (emit #x4c #x89 #xff #x48 #x89 #xee #x48 #x8d #x15)
+                 (reference c (ecase phase (:before 7) (:after-call 8)) return)
+                 (emit #xff #xd0)
+                 (mark-label c return)
+                 (push (logior #x80000000 (pc c)) (body-code-calls c))
+                 (emit #x48 #x83 #xf8 1)
+                 (branch #x84 transfer)
+                 (branch #x82 done)
+                 (emit #xff #xe0)
+                 (mark-label c done))))
             (:poll
              (let ((resume (gensym)))
                (poll resume)
@@ -345,6 +364,20 @@
              (destructuring-bind (tag) operands
                (control +ctrl-throw+ tag)
                (branch nil transfer)))
+            (:bind-values
+             ;; Consume directly into tagged homes, padding with NIL.
+             ;; The restored tail is untraced until these moves complete.
+             (helper +exec-restore+)
+             (emit #x48 #x8b #x08 #x4d #x8b #x1f)
+             (loop for dst in operands for i from 0 for ready = (gensym)
+                   do (emit #x49 #x8b #x57 +exec-nil+ #x48 #x81 #xf9)
+                      (little c (1+ i) 4)
+                      (branch #x82 ready)
+                      (if (< i 3)
+                          (emit #x48 #x8b #x50 (* 8 (1+ i)))
+                          (progn (emit #x49 #x8b #x93) (little c (* 8 (- i 3)) 4)))
+                      (mark-label c ready)
+                      (store-home dst 2)))
             (:take-primary
              (destructuring-bind (dst) operands
                (helper +exec-restore+)
