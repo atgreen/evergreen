@@ -137,7 +137,8 @@
                  (error "~A needs ~D arguments and ~D homes (limits 6 and 64)"
                         (core-function-name core) arity homes))
                (word arity)
-               (word (if (find :cons ops :key #'second) 1 0))
+               (word (cond ((find :cons ops :key #'second) 1)
+                           ((find :format ops :key #'second) 2) (t 0)))
                (blob (egcl.abi::emit-baseline id 1 arity homes ops))
                (unless (equal tier "template")
                  (handler-case

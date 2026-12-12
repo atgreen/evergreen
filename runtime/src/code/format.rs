@@ -1,6 +1,6 @@
 //! String destination for the bootstrap FORMAT subset. The Rust helper
-//! never polls or invokes Lisp. Its result lives for the code window.
-use super::{Execution, LiteralString, Window, rational_parts};
+//! never polls or invokes Lisp. Allocation requests collection at the next mapped poll.
+use super::{Execution, PackedString, Window, rational_parts};
 use std::collections::HashMap;
 
 pub enum FormatOp {
@@ -15,7 +15,6 @@ pub enum FormatOp {
 pub(super) struct Formats {
     plans: Vec<Vec<FormatOp>>,
     symbols: HashMap<usize, String>,
-    results: HashMap<usize, LiteralString>,
     parses: usize,
 }
 
@@ -31,21 +30,6 @@ impl Window {
 
     pub fn format_parses(&self) -> usize {
         self.formats.parses
-    }
-}
-
-impl Formats {
-    pub(super) fn result(&self, value: usize) -> Option<String> {
-        self.results.get(&value).map(LiteralString::text)
-    }
-
-    fn string(&self, literals: &[LiteralString], value: usize) -> Option<String> {
-        self.result(value).or_else(|| {
-            literals
-                .iter()
-                .find(|s| s.tagged() == value)
-                .map(LiteralString::text)
-        })
     }
 }
 
@@ -95,7 +79,18 @@ pub(super) unsafe extern "C" fn render(
 ) -> usize {
     let exec = unsafe { &mut *exec };
     let state = unsafe { &mut *exec.formats.cast::<Formats>() };
-    let literals = unsafe { &*exec.literals.cast::<Vec<LiteralString>>() };
+    let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
+    // The generated stack is suspended. Borrow only the string space,
+    // leaving the native cons bump range untouched until the next poll.
+    let strings = unsafe { &mut (*exec.heap.cast::<super::ConsSpace>()).strings };
+    let string = |value| {
+        strings.text(value).or_else(|| {
+            literals
+                .iter()
+                .find(|s| s.tagged() == value)
+                .map(PackedString::text)
+        })
+    };
     let mut args = unsafe { std::slice::from_raw_parts(argv, count) }
         .iter()
         .copied();
@@ -106,7 +101,7 @@ pub(super) unsafe extern "C" fn render(
         let dynamic;
         let plan = if index == 0 {
             state.parses += 1;
-            dynamic = parse(&state.string(literals, args.next()?)?)?;
+            dynamic = parse(&string(args.next()?)?)?;
             &dynamic
         } else {
             state.plans.get(index - 1)?
@@ -127,7 +122,7 @@ pub(super) unsafe extern "C" fn render(
                 } else {
                     name.rsplit(':').next()?
                 });
-            } else if let Some(text) = state.string(literals, value) {
+            } else if let Some(text) = string(value) {
                 if escape {
                     out.push('"');
                     for ch in text.chars() {
@@ -155,13 +150,18 @@ pub(super) unsafe extern "C" fn render(
                 }
             }
         }
-        let string = LiteralString::new(&out)?;
-        let word = string.tagged();
-        state.results.insert(word, string);
-        Some(word)
+        Some(out)
     })();
-    result.unwrap_or_else(|| {
+    if let Some(out) = result {
+        if let Some(word) = strings.allocate(&out) {
+            if strings.due() && !exec.context.is_null() {
+                exec.poll = Some(super::poll);
+            }
+            return word;
+        }
+        exec.pending = exec.storage_error;
+    } else {
         exec.pending = 8;
-        0
-    })
+    }
+    0
 }

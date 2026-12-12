@@ -156,9 +156,10 @@ Primitive version 2 adds a noncollecting Linux x86-64 FORMAT helper at
 execution offset 184. Both emitters spill live operands, place arguments
 in order on the aligned native stack and reclaim the slice before testing
 the return value. A zero return indicates a pending transfer. Success
-always returns a fresh tagged layout 5 string. The window pins these
-results until destruction, so repeated formatting grows live storage
-even when Lisp drops the result. The helper cannot call Lisp or poll.
+always returns a fresh tagged layout 5 string. The helper requests
+collection on allocation pressure. It cannot call Lisp or collect while
+the stack slice is exposed. The compiler emits a mapped poll after
+evaluating arguments and before creating the slice.
 
 [The loop fixture](../tests/preview/format.lisp) exercises nested plans,
 Unicode text, arguments with side effects and runtime controls. The
