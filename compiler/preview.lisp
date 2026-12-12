@@ -52,6 +52,7 @@
         (let ((next (new-session w)))
           (setf (session-symbol-pool next) (session-symbol-pool s)
                 (session-string-pool next) (session-string-pool s)
+                (session-format-plans next) (session-format-plans s)
                 s next)))
       (source stream (length providers) evalp)
       (let* ((name (target-symbol w nil (string-upcase entry)))
@@ -84,7 +85,7 @@
 (defun preview-variant (core id tier observations)
   (dolist (op (core-function-operations core))
     (unless (and (member (second op)
-                         '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test
+                         '(:label :constant :copy :nil :jump :exit-ge :branch-nil :fixnum-test :format
                             :poll :add :sub :logand :aref :cons-ref :call :return
                             :symbol :string :cons :car :cdr))
                  (or (equal tier "ssa")
@@ -121,6 +122,12 @@
       (map nil #'word keywords)
       (word (length strings))
       (map nil #'string-field strings)
+      (word (length (session-format-plans session)))
+      (loop for plan across (session-format-plans session) do
+        (word (length plan))
+        (dolist (op plan)
+          (if (stringp op) (progn (word 0) (string-field op))
+              (word (ecase op (:a 1) (:s 2) (:d 3))))))
       (loop for core across cores for id from 1
             for arity = (core-function-arity core)
             for homes = (core-function-homes core)

@@ -1,5 +1,5 @@
 use egcl_runtime::{
-    code::Window,
+    code::{FormatOp, Window},
     data::rational_parts,
     object::{LoadError, verify},
 };
@@ -159,6 +159,20 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     let strings = (0..input.word()?)
         .map(|_| input.string())
         .collect::<Result<Vec<_>, _>>()?;
+    let mut plans = Vec::new();
+    for _ in 0..input.word()? {
+        let mut plan = Vec::new();
+        for _ in 0..input.word()? {
+            plan.push(match input.word()? {
+                0 => FormatOp::Text(input.string()?.to_owned()),
+                1 => FormatOp::Aesthetic,
+                2 => FormatOp::Readable,
+                3 => FormatOp::Decimal,
+                _ => return Err("invalid FORMAT operation".into()),
+            });
+        }
+        plans.push(plan);
+    }
     let mut baseline = Vec::new();
     let mut variants = Vec::new();
     let mut names = Vec::new();
@@ -183,6 +197,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
         return Err("trailing compiler output".into());
     }
     let mut w = Window::link_unit(baseline, symbols.len(), &strings).map_err(load_error)?;
+    w.install_formats(plans, &symbols);
     w.initialize_symbol_list(features, &keywords)
         .map_err(load_error)?;
     let mut bodies: Vec<_> = (0..count).collect();
@@ -235,7 +250,11 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
         )
     };
     if trace {
-        eprintln!("deoptimizations={}", w.last_deopts);
+        eprintln!(
+            "deoptimizations={} format-parses={}",
+            w.last_deopts,
+            w.format_parses()
+        );
     }
     let values = result.map_err(|code| {
         match code {
@@ -245,6 +264,7 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
             4 => "numeric error",
             5 => "invalid control transfer",
             7 => "unbound special variable",
+            8 => "unsupported FORMAT destination, directive or argument",
             _ => "unhandled transfer",
         }
         .to_string()

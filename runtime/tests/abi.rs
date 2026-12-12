@@ -35,16 +35,21 @@ fn layout_and_counts() {
 
 #[test]
 fn contract() {
+    let current = [1, 1, 1, 1, 2];
+    assert_eq!(
+        LinuxX64.check_versions(LINUX_X64, [1; 5]),
+        Err(Error::Version)
+    );
     for i in 0..5 {
-        let mut v = [1; 5];
+        let mut v = current;
         v[i] = 0;
         assert_eq!(LinuxX64.check_versions(LINUX_X64, v), Err(Error::Version));
     }
     assert_eq!(
-        LinuxX64.check_versions(WINDOWS_X64, [1; 5]),
+        LinuxX64.check_versions(WINDOWS_X64, current),
         Err(Error::Target)
     );
-    assert_eq!(LinuxX64.check_versions(LINUX_X64, [1; 5]), Ok(()));
+    assert_eq!(LinuxX64.check_versions(LINUX_X64, current), Ok(()));
     assert_eq!(
         [
             X64_ARGS_0, X64_ARGS_1, X64_ARGS_2, X64_ARGS_3, X64_ARGS_4, X64_ARGS_5

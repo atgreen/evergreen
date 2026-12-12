@@ -44,6 +44,22 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
+(defun emit-format (c plan inputs homes transfer)
+  ;; Noncollecting SysV helper. Both allocators have spilled live words.
+  ;; Stack arguments are a temporary contiguous slice in source order.
+  (let ((n (length inputs)))
+    (assert (plusp n))
+    (when (oddp n) (octets c #x48 #x83 #xec 8))
+    (dolist (h (reverse inputs))
+      (assert (<= 0 h (1- homes)))
+      (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))
+    (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
+    (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
+    (octets c #x41 #xff #x97) (little c +exec-format+ 4)
+    (octets c #x48 #x81 #xc4) (little c (* 16 (ceiling n 2)) 4)
+    (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
+    (reference c 0 transfer)))
+
 (defun finish-object (c definition revision frame homes)
   ;; The fixed header has 15 words. Fixups and resumes each use three,
   ;; call sites one. Reserve the final object once and bulk-copy text.
@@ -343,6 +359,10 @@
                (branch #x85 slow)
                (emit #x48 #x01 #xd0)
                (branch #x80 slow)
+               (store-home dst 0)))
+            (:format
+             (destructuring-bind (dst plan &rest inputs) operands
+               (emit-format c plan inputs homes transfer)
                (store-home dst 0)))
             ((:call :save-call)
              (destructuring-bind (dst slot &rest inputs) operands

@@ -1,5 +1,7 @@
 //! Single-mutator Linux x86-64 bootstrap code window.
 mod control;
+mod format;
+pub use format::FormatOp;
 mod packets;
 pub mod recovery;
 mod specials;
@@ -66,10 +68,14 @@ struct Execution {
     control: unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize,
     chain: *mut std::ffi::c_void,
     checkpoint: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
+    format: unsafe extern "C" fn(*mut Execution, usize, *const usize, usize) -> usize,
+    formats: *mut std::ffi::c_void,
+    literals: *const std::ffi::c_void,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, format) == EXEC_FORMAT as usize);
     assert!(offset_of!(Execution, checkpoint) == EXEC_CHECKPOINT as usize);
     assert!(offset_of!(Execution, chain) == EXEC_CHAIN as usize);
     assert!(offset_of!(Execution, control) == EXEC_CONTROL as usize);
@@ -226,6 +232,7 @@ pub struct Window {
     bodies: Vec<Body>,
     symbols: Box<[Symbol]>,
     strings: Vec<LiteralString>,
+    formats: format::Formats,
     globals: Box<[AtomicUsize]>,
     pub conses: ConsSpace,
     pub numbers: Numbers,
@@ -271,6 +278,7 @@ impl Window {
             slots,
             bodies: Vec::new(),
             strings,
+            formats: format::Formats::default(),
             globals: (0..symbols)
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
@@ -314,6 +322,7 @@ impl Window {
             .iter()
             .find(|s| s.tagged() == value)
             .map(LiteralString::text)
+            .or_else(|| self.formats.result(value))
     }
 
     /// Build a rooted bootstrap special from the compiler's symbol pool.
@@ -610,6 +619,9 @@ impl Window {
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals);
         let mut exec = Execution {
+            format: format::render,
+            formats: std::ptr::from_mut(&mut self.formats).cast(),
+            literals: std::ptr::from_ref(&self.strings).cast(),
             checkpoint: if context.is_some() {
                 Some(recovery::checkpoint)
             } else {

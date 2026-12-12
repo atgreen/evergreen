@@ -305,6 +305,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (branch #x85 (guard-target p))
              (emit #x49 #xd1 #xeb #x4a #x8b #x44 #x18 #xff)
              (move-one dst '(:reg 0)))
+            (:format
+             (assert (every (lambda (loc) (eq :slot (car loc))) args))
+             (egcl.abi::emit-format c imm (mapcar #'second args) homes transfer)
+             (move-one dst '(:reg 0)))
             (:call
              (if (placement-inline p)
                  (destructuring-bind (site definition operation) (placement-inline p)

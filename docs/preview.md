@@ -92,3 +92,17 @@ use a single-result call when the closed unit proves the callee always
 returns one value. Rebindable library code retains the packet protocol.
 Units containing cons allocation request collection at every mapped
 poll for testing. The small cons heap has fixed capacity.
+
+## Formatting strings
+
+```sh
+target/release/egcl --tier optimized --trace --eval '(format nil "answer=~D" 42)'
+```
+
+The result is `"answer=42"`. The trace shows `format-parses=0` for this
+[compiled control](bootstrap.md#format-plans-in-the-preview). The preview
+supports NIL as a destination, ~A, ~S, ~D, ~~ and ~% for simple strings,
+numbers and symbols, plus integer ~X through the runtime parser. The
+printer has limited escaping and package handling. Unsupported controls
+or destinations raise a runtime error. Results stay pinned for the
+lifetime of the invocation.
