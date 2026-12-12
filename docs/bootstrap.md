@@ -61,3 +61,17 @@ Use the same manifest and a fresh, phase-restricted compile environment at every
 [The pinned Miser bootstrap](https://github.com/coalton-lang/miser/blob/ea13339cc10e6fa56f0c03144ac384b957c7d679/docs/design.md) demonstrates host Lisp genesis, separate host/target file roles and a self-host check. Follow those decisions with eg2's own code format. Keep SBCL as primary during development. Use Miser as an independent stage-0 host for the portable cross-compiler, never as a runtime execution tier. Keep SBCL-only timing and disassembly in tooling adapters. A host build must output eg2 machine code and core IR regardless of the host's internal execution mechanism.
 
 Run `tests/bootstrap/miser.sh` with the sibling checkout or MISER_SOURCE. On this Linux host Miser's three stage images matched byte for byte. Its isolated expander, fresh-process macro corpus, ABI, tiering and float reference checks also passed. This demonstrates feasibility. eg2-fpc still requires the actual cross-compiler to produce the same target artifacts under both hosts. eg2-8ie compares against the eg2 self-build.
+
+## Running the bootstrap reader
+
+Run `tests/bootstrap/run.sh`. The reader test creates two isolated worlds,
+checks target CL symbols and feature dispatch, moves cyclic literals between
+the worlds, and reads the macro corpus one top-level form at a time. The
+test driver currently processes the package declarations. The separate host
+compile/load control still uses SBCL's macro definitions.
+
+The [bootstrap reader](../compiler/bootstrap/reader.lisp) supports the
+seed source subset, including decimal integers, strings, quoting, feature
+expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
+uses SBCL-specific raw float conversions at the host boundary. Unsupported
+literal objects are rejected. The reader has no default read-time evaluator.
