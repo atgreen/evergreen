@@ -2,7 +2,7 @@
 ;;; value. Global calls are only to other functions in the same subset.
 (in-package #:egcl.xc)
 
-(defstruct core-function name arity homes operations)
+(defstruct core-function name arity homes operations (recovery :all))
 
 (defun symbol-index (s symbol)
   (unless (symbol-home (session-world s) symbol)
@@ -164,7 +164,7 @@
                    (loop for arg in args for i from 0 collect (cons arg i))))))
         (emit :return (forms body (parameters)))
         (make-core-function :name name :arity arity :homes next
-                            :operations (nreverse ops))))))
+                            :operations (nreverse ops) :recovery nil)))))
 
 (defun compile-seed (s definition slots id revision)
   (let ((core (lower-seed s definition slots)))
