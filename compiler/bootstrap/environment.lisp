@@ -156,7 +156,36 @@
         (when bounds (return-from transform-typep (list* *fixnum-test* (first args) bounds)))))
     form))
 
+(defvar *format-plan* (make-symbol "FORMAT-PLAN"))
+
+(defun parse-format-plan (control)
+  ;; NIL is a valid empty plan. The second value distinguishes a decline.
+  (let ((ops nil) (start 0))
+    (flet ((literal (end)
+             (when (< start end) (push (subseq control start end) ops))))
+      (loop for i from 0 below (length control)
+            when (char= #\~ (char control i)) do
+              (literal i)
+              (when (= (incf i) (length control)) (return-from parse-format-plan nil))
+              (push (case (char control i)
+                      ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d)
+                      (#\~ "~") (#\% (string #\Newline))
+                      (otherwise (return-from parse-format-plan nil))) ops)
+              (setf start (1+ i)))
+      (literal (length control)))
+    (values (nreverse ops) t)))
+
+(defun transform-format (form env)
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (control (second args)))
+    (when (stringp control)
+      (multiple-value-bind (plan valid) (parse-format-plan control)
+        (when valid (return-from transform-format (list* *format-plan* plan (first args) (cddr args))))))
+    form))
+
 (defun install-environment-helpers (s)
+  (setf (gethash (standard-name s "FORMAT") (session-compiler-macros s)) #'transform-format)
   (setf (gethash (standard-name s "TYPEP") (session-compiler-macros s)) #'transform-typep)
   (flet ((helper (name fn)
            (setf (gethash (standard-name s name) (session-helpers s)) fn)))

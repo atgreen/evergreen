@@ -141,3 +141,27 @@ after tagging. The [counter test](../tests/bootstrap/transforms.lisp)
 checks that one source site expands once across all three modes. The
 [native tests](../tests/preview/typep.lisp) exercise the same operation
 in a loop, at both target limits and on a non-integral ratio.
+
+### FORMAT plans in the preview
+
+The hosted compiler macro parses a literal control string once per site.
+It emits literal text and operations for ~A, ~S and ~D. It folds ~~ and
+~% into text. The private preview stream carries a table shared across
+provider files. Each core FORMAT operation carries a one-based plan
+index. Index zero passes the evaluated control to the runtime parser.
+Dynamic controls, NOTINLINE and unsupported static directives take this
+path. The runtime subset additionally handles ~X for integers.
+
+Primitive version 2 adds a noncollecting Linux x86-64 FORMAT helper at
+execution offset 184. Both emitters spill live operands, place arguments
+in order on the aligned native stack and reclaim the slice before testing
+the return value. A zero return indicates a pending transfer. Success
+always returns a fresh tagged layout 5 string. The window pins these
+results until destruction, so repeated formatting grows live storage
+even when Lisp drops the result. The helper cannot call Lisp or poll.
+
+[The loop fixture](../tests/preview/format.lisp) exercises nested plans,
+Unicode text, arguments with side effects and runtime controls. The
+preview tests check the runtime parse counter across all modes. This
+transport is local to a single linked unit. A persistent FASL needs
+its own plan references and compatibility checks.

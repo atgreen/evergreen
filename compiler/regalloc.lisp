@@ -109,7 +109,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
           for dst = (and out (ssa-value-home out))
           for sources = (mapcar #'ssa-value-home (ssa-node-inputs n))
           for inline = (and (eq op :call) (assoc (ssa-node-id n) inline-sites))
-          for call = (and (eq op :call) (null inline))
+          for call = (and (member op '(:call :format)) (null inline))
           for in-mask = (aref live i)
           for next-mask = (aref live (1+ i))
           do
@@ -252,7 +252,7 @@ that a reload, move cycle or caller spill preserves the intended value."
             for op = (ssa-node-op n) for before = (placement-before p)
             for after = (placement-after p) for out = (ssa-node-output n)
             for dst = (and out (ssa-value-home out))
-            for call = (and (eq op :call) (not (placement-inline p)))
+            for call = (and (member op '(:call :format)) (not (placement-inline p)))
             do
         (assert (eq n (aref nodes i)))
         (loop for loc across before for h from 0
