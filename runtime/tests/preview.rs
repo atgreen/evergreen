@@ -30,21 +30,22 @@ fn run(args: &[&str], expected: Result<&str, &str>) -> String {
 
 #[test]
 fn tiers_and_recovery() {
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         let log = run(
             &["--tier", tier, "--trace", "--script", SUM, "100"],
             Ok("4950\n"),
         );
-        assert!(log.contains(&format!("tier={tier} entry=MAIN definitions=3")));
+        let name = if tier == "ssa" { "T2 mode=stack" } else { tier };
+        assert!(log.contains(&format!("tier={name} entry=MAIN definitions=3")));
         assert!(log.contains("deoptimizations=0"));
-        if tier == "optimized" {
+        if tier == "T2" {
             assert!(log.contains("guards=2"));
         }
     }
     let log = run(
         &[
             "--tier",
-            "optimized",
+            "T2",
             "--trace",
             "--entry",
             "increment",
@@ -86,7 +87,7 @@ fn native_control_and_values() {
 fn fail_without_running_a_partial_unit() {
     run(&["--tier", "invalid", "--eval", "1"], Err("unknown tier"));
     run(
-        &["--tier", "optimized", "--eval", "(cons 1 2)"],
+        &["--tier", "T2", "--eval", "(cons 1 2)"],
         Err("cannot lower"),
     );
     run(&["--eval", "(missing 1)"], Err("Undefined function"));
@@ -101,7 +102,7 @@ fn target_identity_and_literals() {
     run(
         &[
             "--tier",
-            "optimized",
+            "T2",
             "--eval",
             "(if :egcl (lisp-implementation-type) nil)",
         ],
@@ -156,7 +157,7 @@ fn notinline_blocks_both_rewrites() {
         &[
             "--trace",
             "--tier",
-            "optimized",
+            "T2",
             "--script",
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -207,7 +208,7 @@ fn cross_file_inline_scope() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/consumer.lisp"
     );
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         let log = run(
             &[
                 "--tier",
@@ -222,14 +223,14 @@ fn cross_file_inline_scope() {
             Ok("42\n"),
         );
         assert!(log.contains("deoptimizations=0"));
-        if tier == "optimized" {
+        if tier == "T2" {
             assert!(log.contains("guards=1"));
         }
     }
     let log = run(
         &[
             "--tier",
-            "optimized",
+            "T2",
             "--trace",
             "--provider",
             PROVIDER,
@@ -248,7 +249,7 @@ fn cross_file_inline_scope() {
 #[test]
 fn typep_intervals() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/typep.lisp");
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         for (entry, input, output) in [
             ("main", "-3", "101\n"),
             ("main", "4", "1\n"),
@@ -284,7 +285,7 @@ fn typep_intervals() {
 #[test]
 fn format_plans_and_dynamic_controls() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/format.lisp");
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         for (entry, expected, parses) in [
             ("main", "\"λ~ n=19 \\\"ok\\\" DONE\"\n", 0),
             ("dynamic", "\"n=19\"\n", 20),
@@ -339,7 +340,7 @@ fn format_plans_and_dynamic_controls() {
 #[test]
 fn generated_strings_survive_native_polls() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/format.lisp");
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         let trace = run(
             &["--tier", tier, "--trace", "--script", FILE, "20000"],
             Ok("\"λ~ n=19999 \\\"ok\\\" DONE\"\n"),
@@ -382,7 +383,7 @@ fn scalar_character_access() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/characters.lisp"
     );
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         let trace = run(
             &["--tier", tier, "--trace", "--script", FILE, "16"],
             Ok("\"255 955 128512 128512\"\n"),
@@ -425,7 +426,7 @@ fn scalar_character_access() {
 
 #[test]
 fn native_type_predicates() {
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         for (form, result) in [
             (
                 "(if (listp nil) (if (consp nil) nil (if (atom nil) (symbolp nil))))",
@@ -453,7 +454,7 @@ fn native_type_predicates() {
         ] {
             run(&["--tier", tier, "--eval", form], Ok(result));
         }
-        if tier != "optimized" {
+        if tier != "T2" {
             run(
                 &[
                     "--tier",
@@ -480,10 +481,7 @@ fn optimized_result_packets() {
             "\"42\"\n:B\n\"42\"\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n\"42\"\n",
         ),
     ] {
-        let trace = run(
-            &["--tier", "optimized", "--trace", "--eval", form],
-            Ok(expected),
-        );
+        let trace = run(&["--tier", "T2", "--trace", "--eval", form], Ok(expected));
         assert!(trace.contains("deoptimizations=0"));
     }
 }
@@ -491,7 +489,7 @@ fn optimized_result_packets() {
 #[test]
 fn forward_variable_count() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         for (entry, input, output) in [
             ("main", "0", ""),
             ("main", "5", "6\n5\n:THIRD\n5\n6\n"),
@@ -510,7 +508,7 @@ fn forward_variable_count() {
 #[test]
 fn bind_result_packets() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
-    for tier in ["template", "ssa", "optimized"] {
+    for tier in ["T1", "ssa", "T2"] {
         for (entry, input, output) in [
             ("bind-results", "0", "NIL\nNIL\nNIL\nNIL\nNIL\nNIL\n"),
             ("bind-results", "5", "NIL\n6\n5\n:THIRD\n5\n6\n"),
@@ -550,7 +548,7 @@ fn bind_result_packets() {
             trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
             "{trace}"
         );
-        if tier == "optimized" {
+        if tier == "T2" {
             assert!(trace.contains("deoptimizations=1 "), "{trace}");
         }
     }
@@ -569,7 +567,7 @@ fn deopt_with_suspended_packet() {
     let trace = run(
         &[
             "--tier",
-            "optimized",
+            "T2",
             "--trace",
             "--entry",
             "recover-saved",
@@ -580,4 +578,18 @@ fn deopt_with_suspended_packet() {
         Ok("1/2\n2\n3\n1/2\n"),
     );
     assert!(trace.contains("deoptimizations=1 "));
+}
+
+#[test]
+fn compiler_names() {
+    assert!(run(&["--trace", "--eval", "7"], Ok("7\n")).contains("tier=T1 "));
+    for (option, name) in [
+        ("t1", "T1"),
+        ("template", "T1"),
+        ("t2", "T2"),
+        ("optimized", "T2"),
+    ] {
+        let log = run(&["--tier", option, "--trace", "--eval", "7"], Ok("7\n"));
+        assert!(log.contains(&format!("tier={name} ")));
+    }
 }

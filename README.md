@@ -1,10 +1,10 @@
 # Evergreen Common Lisp (EGCL)
 
-A native Common Lisp implementation under development. In the planned architecture, Tier 1 emits machine code from templates. Tier 2 uses profiles, guarded inlining and speculative SSA. OSR enters optimized loops already running. Deoptimization resumes native baseline code. Both tiers use one Lisp calling convention and share a single native stack with Rust on each fiber.
+A native Common Lisp implementation under development. In the planned architecture, T1 emits machine code from templates. T2 uses profiles, guarded inlining and speculative SSA. OSR enters optimized loops already running. Deoptimization resumes native baseline code. Both tiers use one Lisp calling convention and share a single native stack with Rust on each fiber.
 
 **Status** — R1 native compiler preview on Linux x86-64. The `egcl`
-executable runs a restricted Common Lisp subset with selectable template
-and SSA compilation. The Rust runtime verifies and installs native bodies.
+executable runs a restricted Common Lisp subset with a choice of T1
+and T2 compilers. The Rust runtime verifies and installs native bodies.
 A [moving cons collector](docs/concurrency.md#native-collector-checkpoint)
 updates mapped stack roots at safepoints. SBCL hosts the cross-compiler.
 The next milestone covers self-hosting, conditions, native FASLs and
@@ -18,7 +18,7 @@ On Linux x86-64 with Rust, Clang and SBCL, try
 ```sh
 cargo build --release --offline --locked --bin egcl
 target/release/egcl --eval '(+ 40 2)'
-target/release/egcl --tier optimized --trace --script tests/preview/sum.lisp 100
+target/release/egcl --tier T2 --trace --script tests/preview/sum.lisp 100
 ```
 
 See the [preview guide](docs/preview.md) for the supported subset,

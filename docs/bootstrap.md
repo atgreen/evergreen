@@ -44,7 +44,7 @@ Resolve named calls, (FUNCALL #'F ...) and (FUNCALL #'(SETF F) ...) against lexi
 | CONCATENATE and MAP | Resolve constant result type, traversal and final length validation. Preserve NIL result behavior for MAP. |
 | Sequence :KEY and :TEST | Specialize known functions and list/vector traversal. Preserve order, duplicates, short-circuiting and function designators. |
 
-Apply only when the binding and declarations permit. Bind actual arguments exactly once in original order, even those removed from the fast operation. Do not hoist side effects, change condition timing or bake in mutable global values. A decline emits the generic operation. Test template-only execution with counters proving constant type and format syntax are not reparsed at each invocation. Tier 2 consumes the resulting IR without repeating compile-time actions.
+Apply only when the binding and declarations permit. Bind actual arguments exactly once in original order, even those removed from the fast operation. Do not hoist side effects, change condition timing or bake in mutable global values. A decline emits the generic operation. Test template-only execution with counters proving constant type and format syntax are not reparsed at each invocation. T2 consumes the resulting IR without repeating compile-time actions.
 
 ## Bootstrap acceptance
 
