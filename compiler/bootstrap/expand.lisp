@@ -87,6 +87,18 @@
                                   (declare (ignore ,args))
                                   (invoke-expander ',fn ,whole ',env)) locals)))
         (setf body `((macrolet ,locals ,@body)))))
+    ;; Expand target control names only inside the compiled host helper.
+    ;; Quoted source keeps its target symbols and never receives host macros.
+    (when (world-package-library (session-world s))
+      (let ((aliases
+              (loop for op in '(when unless block return return-from multiple-value-bind)
+                    for rest = (gensym)
+                    collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
+                              (cons ',op ,rest)))))
+        (setf body `((macrolet ,aliases
+                       (symbol-macrolet ((,(standard-name s "*PACKAGE*")
+                                          (world-current ',(session-world s))))
+                         (locally ,@body)))))))
     (let ((form `(lambda ,args
                    (flet ,bindings
                      (symbol-macrolet

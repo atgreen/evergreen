@@ -14,6 +14,25 @@ This choice requires maintaining the facade and auditing new dependencies. A com
 * Read one top-level form at a time. Process package, readtable and feature changes before reading the next. Implement target backquote with private syntax nodes for nesting, comma, comma-at and destructive splice, track depth, validate dotted contexts and lower to portable constructors before expansion. No SBCL-private comma objects. Interpret feature expressions against the target's feature set with correct skipped-form suppression. Honor *READ-EVAL*. When allowed, #. evaluates immediately in the current compile world. Reject host-only results. Escape handling, case, labels, shared subgraphs and circular literals must survive.
 * Encode literals through a graph builder with shell allocation before filling, preserving cycles and EQ sharing. Reconstruct arrays from requested element type and target upgrading, dimensions, fill pointer, adjustability and displacement. Track requested type at construction or reject ambiguous host upgrades. Transfer floats by target format and exact bits including signed zero. Encode structures by target class and slot IDs or explicit MAKE-LOAD-FORM creation and initialization actions. Rebuild hash tables with target tests, rehash EQ keys after identity resolution and preserve distinct uninterned symbols. Never serialize host hashes, addresses or layouts.
 
+### Package lookup in the linked preview
+
+The [bootstrap facade](../compiler/bootstrap/packages.lisp) maps package
+queries to the current target world. It tracks target keywords separately
+because the host keyword package also contains names from SBCL and the
+cross-compiler. The link step sorts canonical names, nicknames, use lists
+and local symbol entries before encoding the package graph as literals.
+It takes this snapshot before reading the private runtime libraries.
+
+[Target Lisp](../lisp/packages.lisp) builds the lookup tables for a unit
+that references package operations or `*PACKAGE*`. The entry binds the
+registry and the source package around the call. Aliases share a package
+object. Direct symbol entries carry a separate status, so an external
+NIL remains distinguishable from a missing name. Inherited lookup checks
+only external entries of used packages after checking local entries.
+The bootstrap registry lasts for one entry invocation. Dynamic interning,
+package mutation, package-local nicknames and identity across independent
+FASL loads require the persistent image registry.
+
 ## Two dependency graphs
 
 Each source unit declares host compile requirements, compile exports, cold-load requirements and load exports. Topologically sort each graph separately and report cycles with the missing definition and phase. Split cycles using declared identities and explicit initialization steps. Do not invent a forward function body. Dependencies needed by the first macro use must already be callable in SBCL, even if the target module containing them loads late.

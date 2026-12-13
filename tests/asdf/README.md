@@ -11,7 +11,7 @@ Run the checks separately from the repository root.
 |---|---|
 | `tests/asdf/run.sh reader` | EGCL's target reader recognizes the package declarations, SYMBOL-CALL and DEFINE-PACKAGE through the first use of that macro. Only DEFPACKAGE and IN-PACKAGE are executed. |
 | `tests/asdf/run.sh sbcl` | A clean SBCL without preloaded ASDF loads the same source and exercises the fixture. This is the reference run. |
-| `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=T2` for T2. This is an open milestone and failures propagate. |
+| `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=allocated` for the general T2 compiler. This is an open milestone and failures propagate. |
 
 The last two commands each create a private tree and cache. The cold
 process checks the version and advertised feature, exercises UIOP lookup,
@@ -20,10 +20,10 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The preview processes NO-SUCH-PACKAGE-ERROR and its PACKAGE-DESIGNATOR
-method inside EVAL-WHEN. The full provider stops compiling FIND-PACKAGE*
-(line 161). The separate `asdf_condition_report_and_method` regression
-closes EVAL-WHEN just before FIND-PACKAGE*, links that source prefix and
-checks both the missing-package report and method result in T1 and T2.
+The full provider stops at INTERN* (line 190). The `asdf_package_lookup`
+regression closes EVAL-WHEN just before INTERN* and links that source
+prefix in T1 and T2. It exercises the missing-package report, generic
+method, FIND-PACKAGE*, FIND-SYMBOL* and SYMBOL-CALL. The last lookup
+resolves a consumer function by package and name and calls it to obtain 42.
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

@@ -1860,11 +1860,11 @@ fn string_output_streams() {
 }
 
 #[test]
-fn asdf_condition_report_and_method() {
-    // Close the surrounding EVAL-WHEN just after the first method.
+fn asdf_package_lookup() {
+    // Close the surrounding EVAL-WHEN after SYMBOL-CALL.
     let source =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
-    let (prefix, _) = source.split_once("(defun find-package* ").unwrap();
+    let (prefix, _) = source.split_once("(defun intern* ").unwrap();
     let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let provider = dir.join("provider.lisp");
@@ -1891,6 +1891,19 @@ fn asdf_condition_report_and_method() {
                 "(uiop/package::package-designator (make-condition 'uiop/package::no-such-package-error :datum :missing))",
             ],
             Ok(":MISSING\n"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--provider",
+                provider.to_str().unwrap(),
+                "--script",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/asdf/lookup.lisp"),
+            ],
+            Ok(
+                "\"UIOP/PACKAGE\"\nNIL\n:MISSING\n(CAR :INHERITED)\n(NIL :EXTERNAL)\n(NIL NIL)\n42\n",
+            ),
         );
     }
     std::fs::remove_file(provider).unwrap();
@@ -1973,5 +1986,35 @@ fn replace_method_across_files() {
             ],
             Ok("100\n12\n"),
         );
+    }
+}
+
+#[test]
+fn target_packages_and_conditionals() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/packages.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        for (entry, output) in [
+            (
+                "main",
+                concat!(
+                    "\"LOOKUP-PROVIDER\"\n\"LOOKUP-PROVIDER\"\nT\nT\nT\nT\nNIL\n(\"LP\")\n",
+                    "\"COMMON-LISP-USER\"\nNIL\nNIL\nNIL\n(NIL :EXTERNAL)\n(NIL NIL)\n",
+                    ":INTERNAL\n:EXTERNAL\n:INHERITED\n:INTERNAL\n42\nT\n\"KEYWORD\"\n"
+                ),
+            ),
+            (
+                "conditional",
+                "T\nNIL\nNIL\n1\n1\nNIL\n(4 5)\n(6 7)\n(8 9)\n(1 10)\n",
+            ),
+            ("absent", ":ABSENT\n"),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                Ok(output),
+            );
+        }
     }
 }

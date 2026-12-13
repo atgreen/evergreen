@@ -57,10 +57,13 @@ slots. Assign each ID before following either edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
+           (pkg (cond ((member op '("FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
+                                    "FIND-SYMBOL" "SYMBOL-PACKAGE") :test #'equal)
+                       (world-package-library w))
+                      ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
-                      ((member op '("SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                      ((member op '("PACKAGE-ERROR-PACKAGE" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                                     "MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
@@ -100,7 +103,8 @@ slots. Assign each ID before following either edge, including backedges."
            (render-list (when streams (intern "%RENDER-LIST" streams)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes sequences streams (world-condition-package (session-world s)))
+                              (loop for pkg in (list library hashes sequences streams (world-condition-package (session-world s))
+                                                      (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))

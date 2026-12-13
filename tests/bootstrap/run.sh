@@ -16,6 +16,7 @@ rm -f "$out/provider.lisp"
 sbcl --noinform --script metadata.lisp "$out/abi.lisp" "$out/layouts"
 sbcl --noinform --script expand.lisp
 sbcl --noinform --script conditions.lisp
+sbcl --noinform --script packages.lisp
 sbcl --noinform --script check-control.lisp
 sbcl --noinform --non-interactive --eval \
   "(multiple-value-bind (path warnings failed) (compile-file \"corpus.lisp\" :output-file \"$out/corpus.fasl\") (declare (ignore warnings)) (assert (and path (not failed))))"

@@ -11,6 +11,7 @@
   (symbols (make-hash-table))
   (features '(:egcl :common-lisp :ansi-cl))
   evaluator current vector-package hash-package sequence-package condition-package condition-plans stream-package
+  package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
 
 (defun lookup-package (world name)
@@ -40,8 +41,9 @@
 (defun target-symbol (world package name &optional internal)
   (let ((pkg (if package (lookup-package world package) (world-current world))))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
-      (cond ((eq status :external) symbol)
-            ((eq pkg (find-package :keyword)) (intern name pkg))
+      (cond ((eq pkg (find-package :keyword))
+             (setf (gethash name (world-keywords world)) (intern name pkg)))
+            ((eq status :external) symbol)
             ((and (or internal (null package))
                   (not (eq pkg (lookup-package world "CL"))))
              (intern name pkg))
@@ -53,6 +55,8 @@
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
     (setf (gethash "KEYWORD" (world-packages w)) (find-package :keyword)
           (gethash (find-package :keyword) (world-names w)) "KEYWORD")
+    (dolist (key (append '(:internal :external :inherited) features))
+      (when (keywordp key) (setf (gethash (symbol-name key) (world-keywords w)) key)))
     ;; Only syntax and operations with compatible expansion-time semantics.
     (dolist (s '(nil t quote function lambda let let* if progn declare ignore special type the simple-vector
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
@@ -60,7 +64,7 @@
                  + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
                  notinline inline locally ftype optimize declaration
                  speed safety debug space compilation-speed ignorable dynamic-extent
-                 assoc nth-value second third or and not))
+                 assoc nth-value second third or and not cond))
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
@@ -94,6 +98,8 @@
                     "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "SVREF" "ARRAY-TOTAL-SIZE"
                     "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"
                     "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "CHAR" "SCHAR" "CHAR-CODE" "AREF" "LOGAND" "RETURN"
+                    "PACKAGE-ERROR" "PACKAGE-ERROR-PACKAGE"
+                    "PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES" "*PACKAGE*"
                     "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "SYMBOL-PACKAGE"))
       (export (intern name cl) cl))
     (define-package w "EGCL-CLTL2"

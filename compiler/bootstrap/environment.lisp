@@ -20,6 +20,7 @@
 
 (defun globally-special-p (s name)
   (or (eq name (standard-name s "*FEATURES*"))
+      (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))
 
 (defun bind-variable (env name kind &optional expansion)
@@ -175,6 +176,9 @@
                           (second type))
                          ((symbolp type) (gethash type (session-constants s)))))
              (bounds (target-fixnum-interval s spec)))
+        (when (and (world-package-library (session-world s))
+                   (eq spec (standard-name s "PACKAGE")))
+          (return-from transform-typep (list (standard-name s "PACKAGEP") (first args))))
         (when (octet-vector-type-p s spec)
           (return-from transform-typep (list *tag-test* (first args) :octet-vector)))
         (when (or (assoc spec (session-compile-conditions s))
