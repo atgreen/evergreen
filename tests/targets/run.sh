@@ -6,6 +6,39 @@ trap 'rm -rf -- "$out"' EXIT
 host=$(rustc -vV | sed -n 's/^host: //p')
 linker=$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld
 sbcl --script ../../abi/generate.lisp "$out"
+# Optional native Linux AArch64 execution. Only send the specific test
+# binaries and raw units. Compile feedback locally from the native batch.
+run_arm() {
+    local binary=$1
+    shift
+    if [[ -n ${EGCL_ARM_SSH:-} ]]; then
+        local options=(-o BatchMode=yes -o ConnectTimeout=10)
+        if [[ -n ${EGCL_ARM_KNOWN_HOSTS:-} ]]; then
+            options+=(-o "UserKnownHostsFile=$EGCL_ARM_KNOWN_HOSTS")
+        fi
+        (
+            cd "$out"
+            if [[ $binary == moving ]]; then
+                tar -cf - moving unit*.maps unit*.text
+            else
+                tar -cf - "$binary"
+            fi
+        ) |
+            ssh "${options[@]}" -- "$EGCL_ARM_SSH" 'set -eu
+                test "$(uname -sm)" = "Linux aarch64"
+                test "$(getconf PAGESIZE)" = 4096
+                umask 077
+                dir=$(mktemp -d "$HOME/.egcl-test.XXXXXXXX")
+                trap '\''rm -rf -- "$dir"'\'' EXIT
+                cd "$dir"
+                tar -xf -
+                ' "./$binary" "$@"
+    elif [[ $(uname -m) == aarch64 ]]; then
+        (cd "$out" && "./$binary" "$@")
+    else
+        (cd "$out" && qemu-aarch64 "./$binary" "$@")
+    fi
+}
 targets=(x86_64 aarch64)
 if [[ ${1:-} == --linux-x64-only ]]; then
     targets=(x86_64)
@@ -26,7 +59,9 @@ for target in "${targets[@]}"; do
     grep -q "Line .*\.S" "$out/lines"
     grep -q "Breakpoint 1 at" "$out/lines"
     grep -q "eg2_d42_t1_v3.*function" "$out/lines"
-    if [[ $(uname -m) == "$target" ]]; then
+    if [[ $target == aarch64 ]]; then
+        run_arm aarch64
+    elif [[ $(uname -m) == "$target" ]]; then
         "$out/$target"
     else
         "qemu-$target" "$out/$target"
@@ -38,11 +73,7 @@ sbcl --script assigned.lisp "$out/abi.lisp" "$out/bodies.s" "$out"
 clang --target=aarch64-linux-gnu -c "$out/bodies.s" -o "$out/bodies.o"
 clang --target=aarch64-linux-gnu -I"$out" -c assigned-aarch64.S -o "$out/assigned.o"
 "$linker" -flavor gnu -static -e _start "$out/assigned.o" "$out/bodies.o" -o "$out/assigned"
-if [[ $(uname -m) == aarch64 ]]; then
-    "$out/assigned"
-else
-    qemu-aarch64 "$out/assigned"
-fi
+run_arm assigned
 echo "AArch64 assigned arithmetic, managed call and recovery probes passed"
 assemble_unit() {
     local unit=$1
@@ -54,12 +85,10 @@ target=aarch64-unknown-linux-musl
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
     --extern egcl_runtime="$out/target/$target/release/libegcl_runtime.rlib" moving.rs -o "$out/moving"
-runner=()
-if [[ $(uname -m) != aarch64 ]]; then runner=(qemu-aarch64); fi
-"${runner[@]}" "$out/moving" "$out" train > "$out/batches"
+run_arm moving . train > "$out/batches"
 sbcl --script feedback.lisp "$out/abi.lisp" "$out" < "$out/batches"
 for id in 132 351 352; do assemble_unit "$out/unit$id.s"; done
-"${runner[@]}" "$out/moving" "$out"
+run_arm moving .
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"
 grep -q "SET_FPREG.*RBP" "$out/unwind"
