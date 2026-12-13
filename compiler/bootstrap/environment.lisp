@@ -529,7 +529,10 @@
                      (:list listp)
                      (:vector `(not ,listp))
                      (:simple (list (standard-name s "SIMPLE-VECTOR-P") seq))
-                     (:string (identity-string seq))
+                     (:string (if (eq (if (consp (second type)) (car (second type)) (second type))
+                                      (standard-name s "SIMPLE-STRING"))
+                                  (list (standard-name s "SIMPLE-STRING-P") seq)
+                                  (identity-string seq)))
                      (:octets (identity-octets seq))
                      (:general `(if ,listp nil
                                     (if ,(identity-string seq) nil

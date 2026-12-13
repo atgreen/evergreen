@@ -124,7 +124,9 @@
 
 (defun %coerce (seq spec)
   (multiple-value-bind (kind dimension) (%result-type spec)
-    (if (if (%matches seq kind)
+    (if (if (and (%matches seq kind)
+                 (or (not (eq (if (consp spec) (car spec) spec) 'simple-string))
+                     (simple-string-p seq)))
             (if dimension (eq dimension (array-total-size seq)) t))
         seq (%join kind dimension (list seq)))))
 

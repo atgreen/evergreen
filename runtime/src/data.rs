@@ -250,17 +250,22 @@ impl PackedString {
     }
 
     pub fn text(&self) -> String {
+        self.prefix(self.0[0].0[1] >> 1)
+    }
+
+    pub(crate) fn prefix(&self, count: usize) -> String {
+        let count = count.min(self.0[0].0[1] >> 1);
         match self.0[0].0[0] as u32 {
-            LATIN1_STRING_LAYOUT => self.unpack::<8>(),
-            BMP_STRING_LAYOUT => self.unpack::<16>(),
-            STRING_LAYOUT => self.unpack::<32>(),
+            LATIN1_STRING_LAYOUT => self.unpack::<8>(count),
+            BMP_STRING_LAYOUT => self.unpack::<16>(count),
+            STRING_LAYOUT => self.unpack::<32>(count),
             _ => unreachable!("invalid string layout"),
         }
     }
 
-    fn unpack<const BITS: usize>(&self) -> String {
+    fn unpack<const BITS: usize>(&self, count: usize) -> String {
         let per_word = 64 / BITS;
-        (0..self.0[0].0[1] >> 1)
+        (0..count)
             .map(|i| {
                 let word = i / per_word;
                 let bits = self.0[1 + word / 2].0[word % 2] >> lane_shift::<BITS>(i);

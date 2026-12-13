@@ -47,9 +47,10 @@
           (%require (%vector-adjustable v))
           (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
                  (size (+ index delta))
-                 (next (if (typep storage '(vector (unsigned-byte 8)))
-                           (make-array size :element-type '(unsigned-byte 8))
-                           (make-array size))))
+                 (next (cond ((stringp storage) (make-string size))
+                             ((typep storage '(vector (unsigned-byte 8)))
+                              (make-array size :element-type '(unsigned-byte 8)))
+                             (t (make-array size)))))
             (dotimes (i index) (setf (aref next i) (aref storage i)))
             ;; Check the element before publishing either change.
             (setf (aref next index) value)

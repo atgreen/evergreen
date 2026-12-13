@@ -251,6 +251,17 @@ impl Objects {
     pub fn text(&self, value: usize) -> Option<String> {
         match self.get(value)? {
             Object::String(s) => Some(s.text()),
+            Object::Slots(words) if words[0].0[0] as u32 == ADJUSTABLE_VECTOR_LAYOUT => {
+                let Object::String(storage) = self.get(self.read(value, 0)?)? else {
+                    return None;
+                };
+                let fill = self.read(value, 1)?;
+                Some(if fill & crate::abi::FIXNUM_MASK as usize == 0 {
+                    storage.prefix(fill >> 1)
+                } else {
+                    storage.text()
+                })
+            }
             _ => None,
         }
     }

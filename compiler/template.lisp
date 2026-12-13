@@ -184,7 +184,8 @@
         (:octet-vector (check-octet-vector c miss))
         (:function (check-rax-tag c +callable-tag+ miss))
         (:character (check-rax-tag c +character-tag+ miss))
-        ((:string :simple-string) (check-simple-string c miss))
+        (:string (unwrap-vector c) (check-simple-string c miss))
+        (:simple-string (check-simple-string c miss))
         ((:symbol :simple-vector)
          (when (eq kind :symbol) (if-nil hit))
          (check-rax-tag c +heap-tag+ miss)
@@ -221,7 +222,8 @@
   (cond ((= layout +octet-vector-layout+) (octets c #x48 #xd1 #xe0))
         ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
-(defun emit-string-ref (c load-index failure)
+(defun emit-string-ref (c load-index failure &optional unwrapped)
+  (unless unwrapped (unwrap-vector c))
   (let ((narrow (gensym)) (medium (gensym)) (tag (gensym)))
     (flet ((branch (cc label)
              (if cc (octets c #x0f cc) (octets c #xe9))
@@ -553,7 +555,7 @@
         (otherwise
          (let ((octets (gensym)))
            (if-layout +octet-vector-layout+ octets)
-           (cond (strings (emit-string-ref c load-index failure) (jump done))
+           (cond (strings (emit-string-ref c load-index failure t) (jump done))
                  (store-character
                   (check-simple-string c failure)
                   (index)
@@ -614,13 +616,17 @@
       ((:store :svstore :char-store)
        (destructuring-bind (owner index value) inputs
          (load-input 0 owner)
-         (when (eq mode :char-store) (check-simple-string c failure))
+         (when (eq mode :char-store) (unwrap-vector c) (check-simple-string c failure))
          (emit-vector-access c mode (lambda () (load-input 11 index)) failure
                              :store-character
                              (lambda ()
-                               (load-input 0 value)
-                               (check-rax-tag c +character-tag+ failure)
-                               (emit-buffer-call c +exec-store-slot+ 1 inputs homes transfer))
+                               ;; Preserve the unwrapped string in RAX.
+                               (load-input 11 value)
+                               (octets c #x41 #x83 #xe3 +tag-mask+
+                                         #x41 #x83 #xfb +character-tag+ #x0f #x85)
+                               (reference c 0 failure)
+                               (emit-buffer-call c +exec-store-slot+ 1 inputs homes transfer
+                                                 :owner-in-rax t))
                              :load-byte (lambda () (load-input 2 value))
                              :store-word (lambda ()
                                            (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer :owner-in-rax t)))

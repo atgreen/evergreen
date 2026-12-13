@@ -1,21 +1,34 @@
 ;;; Store completed writes in reverse order. Drain into a single fresh
 ;;; string, copying from the end so no temporary reversal is needed.
-(defstruct (%output (:constructor %open ()) (:copier nil))
-  chunks (size 0))
+(defstruct (%output (:constructor %open (&optional target)) (:copier nil))
+  chunks (size 0) target closed)
 
 (defun %make-string-output-stream (&key (element-type 'character))
   (%require (eq element-type 'character))
   (%open))
 
+(defun %open-on-string (target &key (element-type 'character))
+  (%require (and (stringp target) (array-has-fill-pointer-p target)
+                 (eq element-type 'character)))
+  (%open target))
+
+(defun %close-output (stream)
+  (setf (%output-closed stream) t))
+
 (defun %send (destination text)
-  (if destination
-      (let ((size (+ (%output-size destination) (length text))))
-        (setf (%output-chunks destination) (cons text (%output-chunks destination)))
-        (setf (%output-size destination) size)
-        nil)
-      text))
+  (unless destination (return-from %send text))
+  (%require (not (%output-closed destination)))
+  (let ((target (%output-target destination)))
+    ;; Write through immediately, including before a non-local exit.
+    (if target
+        (dotimes (i (length text)) (vector-push-extend (char text i) target))
+        (let ((size (+ (%output-size destination) (length text))))
+          (setf (%output-chunks destination) (cons text (%output-chunks destination)))
+          (setf (%output-size destination) size))))
+  nil)
 
 (defun %get-output-stream-string (stream)
+  (%require (not (or (%output-closed stream) (%output-target stream))))
   (let* ((pos (%output-size stream)) (result (make-string pos))
          (chunks (%output-chunks stream)))
     (loop while chunks do
