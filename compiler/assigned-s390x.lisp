@@ -28,6 +28,37 @@
             (t (unless s (funcall load 2 (s390x-assigned-slot src homes)))
                (funcall store (s390x-assigned-slot dst homes) (or s 2)))))))
 
+(defun encode-assigned-single-s390x (machine choice c homes load store bad-number)
+  ;; Unboxed singles live in FPRs 2-15. A short BFP value is the high
+  ;; word of its FPR, which is where a tagged single keeps its bits.
+  (multiple-value-bind (inputs dst) (single-locations machine choice)
+    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
+           (output (single-placement-result choice))
+           (r (or output 0)))
+      (flet ((input (i)
+               (let ((reg (nth i (single-placement-inputs choice))))
+                 (when (logbitp i (single-placement-loads choice))
+                   (encode-assigned-move-s390x c homes load store '(:reg 2) (nth i inputs))
+                   ;; The entire low word is the immediate single tag.
+                   (egcl.abi::s390-ril c #xc2f 2 egcl.abi::+single-tag+) ; CLFI
+                   (egcl.abi::s390-branch c 7 bad-number)
+                   (egcl.abi::s390-rre c #xb3c1 reg 2))                  ; LDGR
+                 reg)))
+        (let ((a (input 0)) (b (input 1)))
+          ;; Both operations commute after computed NaNs are canonicalized.
+          (when (= r b) (rotatef a b))
+          (unless (= r a) (egcl.abi::s390-rr c #x28 r a))                ; LDR
+          (egcl.abi::s390-rre c (ecase op (:single-add #xb30a) (:single-mul #xb317)) r b)
+          ;; Only further ADD/MUL operations consume the raw register.
+          ;; Canonicalize each tagged result, including recovery copies.
+          (egcl.abi::s390-rre c #xb302 r r)                              ; LTEBR
+          (egcl.abi::s390-rre c #xb3cd 2 r)                              ; LGDR R2
+          (egcl.abi::s390-ri c #xa74 14 5)                               ; BRC over NaN
+          (egcl.abi::s390-ril c #xc08 2 #x7fc00000)                      ; IIHF
+          (egcl.abi::s390-ril c #xc09 2 egcl.abi::+single-tag+)          ; IILF
+          (encode-assigned-move-s390x c homes load store dst '(:reg 2))
+          t)))))
+
 (defun s390x-vector-read (c owner index result)
   ;; LG result,9(index*4,owner) with the tagged index scaled in R9.
   (egcl.abi::octets c #xeb (logior (ash 9 4) index) 0 2 0 #x0d) ; SLLG R9,INDEX,2
@@ -247,8 +278,9 @@
                  (return-from shuffle t))
                (ecase phase
                  (:single
-                  (when (and (assignment-singles plan) (gethash id (assignment-singles plan)))
-                    (error "Assigned single-float operations are not ported to s390x yet")))
+                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
+                    (when choice
+                      (encode-assigned-single-s390x machine choice c homes load store bad-number))))
                  (:inline-guard (funcall inline-encoder :guard id c load store) t)
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))
