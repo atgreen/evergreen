@@ -16,7 +16,7 @@
               (13 :constant 1 0) (14 :add 0 0 1) (15 :return 0)))
        (core (test-core 1 2 ops))
        (x64 (build-selected-ssa core 11 1))
-       (arm (build-selected-ssa core 11 1 :target :aarch64))
+       (arm (build-selected-ssa core 11 1 :target :arm64))
        (off (build-selected-ssa core 11 1 :optimize nil)))
   (flet ((site (m id) (gethash id (machine-function-sites m))))
     (assert (null (site x64 2)))
