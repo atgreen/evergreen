@@ -41,3 +41,32 @@
 (defun %random (limit)
   (unless *generator* (setf *generator* (%initial-state)))
   (%bounded-random limit *generator*))
+
+(defun %zerop (x)
+  (%require (typep x 'fixnum))
+  (eq x 0))
+
+;;; Only subtract like-signed fixnums. Opposite signs determine the
+;;; order even when the mathematical difference would require a bignum.
+(defun %less (x y)
+  (let ((negative-x (typep x '(integer -4611686018427387904 -1)))
+        (negative-y (typep y '(integer -4611686018427387904 -1))))
+    (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
+
+(defun %ordered (relation first more)
+  (%require (typep first 'fixnum))
+  (loop for next in more do
+    (%require (typep next 'fixnum))
+    (unless (cond ((eq first next) (not (or (eq relation :<) (eq relation :>))))
+                  ((eq relation :=) nil)
+                  ((or (eq relation :<) (eq relation :<=)) (%less first next))
+                  (t (%less next first)))
+      (return-from %ordered nil))
+    (setf first next))
+  t)
+
+(defun %< (x &rest xs) (%ordered :< x xs))
+(defun %> (x &rest xs) (%ordered :> x xs))
+(defun %<= (x &rest xs) (%ordered :<= x xs))
+(defun %>= (x &rest xs) (%ordered :>= x xs))
+(defun %= (x &rest xs) (%ordered := x xs))

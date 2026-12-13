@@ -36,8 +36,12 @@ lists.
 The [reexport probe](reexport.lisp) continues through UIOP/PACKAGE* and
 UIOP/COMMON-LISP. The original DEFINE-PACKAGE expansion runs at compile
 time and in native load initializers. The probe checks the UIOP/CL nickname,
-symbol identity and external status in each package. The next helper in
-the full provider is FROB-SUBSTRINGS on line 1128.
+symbol identity and external status in each package.
+
+The [substring probe](frob.lisp) continues through COMPATFMT. A macro
+and a native call both run FROB-SUBSTRINGS with replacement, omission,
+no match and a callback that writes twice through the local emitter.
+The next failure is WITH-UPGRADABILITY on line 1240.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

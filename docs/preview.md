@@ -234,6 +234,11 @@ predicates, keys and tests, :TEST-NOT, :START, :END and :FROM-END.
 Reverse list scans copy the selected spine before invoking callbacks.
 A match on NIL still ends FIND immediately.
 
+[SEARCH](../tests/preview/search.lisp) scans lists, vectors and strings
+with independent bounds, keys, tests and :FROM-END. It retains the last
+match when scanning from the end. Matching advances list cursors and
+indexes vectors without constructing subsequences.
+
 [Sequence results](../tests/preview/sequence-results.lisp) support MAP
 with a named function, CONCATENATE and sequence COERCE for constant
 LIST, VECTOR, SIMPLE-VECTOR, STRING, SIMPLE-STRING and octet vector types.
@@ -266,7 +271,8 @@ COPY-LIST preserves dotted terminators and APPEND shares its last
 argument, including the tail of a spliced backquote.
 
 The [numeric bootstrap library](../lisp/numbers.lisp) supplies fixnum
-PLUSP and RANDOM with a positive fixnum limit. The host compiler and
+PLUSP, ZEROP and chained `<`, `>`, `<=`, `>=` and `=` comparisons, plus
+RANDOM with a positive fixnum limit. The host compiler and
 target entry each start their own deterministic subtractive generator.
 Rejection sampling handles non-power-of-two limits. This bootstrap
 stream has a fixed seed. Explicit random states, entropy seeding, floats

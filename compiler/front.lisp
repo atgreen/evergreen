@@ -67,7 +67,7 @@ slots. Assign each ID before following either edge, including backedges."
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("RANDOM" "PLUSP") :test #'equal) (world-number-package w))
+                      ((member op '("RANDOM" "PLUSP" "ZEROP" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
@@ -84,7 +84,7 @@ slots. Assign each ID before following either edge, including backedges."
                            (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
-                                        "SORT" "STRING<" "COPY-LIST" "LAST" "APPEND") :test #'equal))
+                                        "SORT" "STRING<" "COPY-LIST" "LAST" "APPEND" "SEARCH") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
@@ -96,6 +96,8 @@ slots. Assign each ID before following either edge, including backedges."
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
+    ;; A lone string is a result, not a documentation prefix.
+    (when (and (stringp (car body)) (cdr body)) (pop body))
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
            (aux (unless macro-p (member '&aux args)))
            (before-aux (if aux (ldiff args aux) args))
