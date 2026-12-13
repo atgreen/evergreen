@@ -203,7 +203,10 @@
                    (multiple-value-bind (s index cores observations)
                        (preview-unit stream entry (equal mode "--eval") providers)
                      (preview-output s index cores observations tier out)
-                     (finish-output out))))
+                     (finish-output out)
+                     (when *profile-receiver*
+                       (close out)
+                       (funcall *profile-receiver* cores)))))
             (if (equal mode "--script")
                 (with-open-file (in input :external-format :utf-8) (compile-input in))
                 (with-input-from-string (in input)

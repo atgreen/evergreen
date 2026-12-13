@@ -5,7 +5,7 @@ from pathlib import Path
 from statistics import median
 import sys
 
-from run import CHAINS, REGISTER_CHAINS
+from run import CHAINS, REGISTER_CHAINS, PROFILE_CHAINS
 from report import confidence
 
 BATCH = 1 << 22
@@ -74,10 +74,27 @@ def summarize(data):
     return passed
 
 
+def summarize_profiles(data):
+    reference = data["one", "TT"]
+    for label in ("TT", "WW", "SS"):
+        rows = data["one", label]
+        def per(key):
+            return median(r[key] / r["ops"] for r in rows.values())
+        cycles = confidence([(r["cycles"] * reference[i]["ops"]) /
+                             (reference[i]["cycles"] * r["ops"]) for i, r in rows.items()])
+        print(label, f"{per('cycles'):.3f} cycles  {per('instructions'):.2f} insn",
+              "ratio %.4f [%.4f, %.4f]" % cycles, "CPU ratio %.4f [%.4f, %.4f]" % ratio(rows, reference))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("path", type=Path)
-    parser.add_argument("--registers", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--registers", action="store_true")
+    mode.add_argument("--profiles", action="store_true")
     args = parser.parse_args()
+    if args.profiles:
+        summarize_profiles(read(args.path, PROFILE_CHAINS))
+        sys.exit(0)
     data = read(args.path, REGISTER_CHAINS if args.registers else CHAINS)
     sys.exit(0 if summarize(data) else 1)

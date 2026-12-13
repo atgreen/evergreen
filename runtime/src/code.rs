@@ -3,6 +3,7 @@ mod control;
 mod format;
 pub use format::FormatOp;
 mod packets;
+pub mod profile;
 pub mod recovery;
 mod specials;
 use crate::{
@@ -303,7 +304,7 @@ struct Callable {
     header: u64,
     entry: AtomicUsize,
     environment: usize,
-    metadata: usize,
+    version: u64,
 }
 
 struct Body {
@@ -327,6 +328,7 @@ pub struct Window {
     next: usize,
     slots: usize,
     bodies: Vec<Body>,
+    profiles: std::collections::BTreeMap<profile::Site, usize>,
     symbols: Box<[Symbol]>,
     strings: Vec<PackedString>,
     literal_roots: *mut [usize],
@@ -392,6 +394,7 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            profiles: Default::default(),
             strings,
             formats: format::Formats::default(),
             globals: (0..symbols)
@@ -615,9 +618,26 @@ impl Window {
             .iter()
             .map(|&id| self.callable(id))
             .collect::<Result<Vec<_>, _>>()?;
+        let mut new_sites = Vec::new();
+        let data_start = page + n + guard_bytes;
         let mut text = obj.text.to_vec();
         for (pos, to) in obj.patches {
             let target = match to {
+                Destination::Profile { kind, operation } => {
+                    let site = profile::Site {
+                        definition: obj.metadata.definition,
+                        revision: obj.metadata.revision,
+                        operation,
+                        kind,
+                    };
+                    if let Some(&offset) = self.profiles.get(&site) {
+                        offset
+                    } else {
+                        let offset = data_start + new_sites.len() * size_of::<profile::Counts>();
+                        new_sites.push((site, offset));
+                        offset
+                    }
+                }
                 Destination::Local(off) => start + off as usize,
                 Destination::Resume(op) => {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
@@ -667,7 +687,21 @@ impl Window {
                 .map_err(|_| LoadError::Fixup)?;
             text[p..p + 4].copy_from_slice(&delta.to_le_bytes());
         }
-        self.protect(page, n + guard_bytes, RW)?;
+        let data_size = (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(PAGE);
+        if data_size > WINDOW - data_start {
+            return Err(LoadError::Memory);
+        }
+        self.protect(page, n + guard_bytes + data_size, RW)?;
+        for &(site, offset) in &new_sites {
+            // Page-aligned fresh RW suffix with one complete record per site.
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .add(offset)
+                    .cast::<profile::Counts>()
+                    .write(site.initial())
+            };
+        }
         if !guards.is_empty() {
             // The extra page holds pinned expected identities, never executable.
             unsafe {
@@ -685,16 +719,17 @@ impl Window {
             dest
         };
         if let Err(e) = self.protect(page, n, RX) {
-            self.protect(page, n + guard_bytes, NONE)?;
+            self.protect(page, n + guard_bytes + data_size, NONE)?;
             return Err(e);
         }
         let callable = Box::new(Callable {
             header: header(CALLABLE_LAYOUT, 4).unwrap(),
             entry: AtomicUsize::new(entry.addr()),
             environment: 0,
-            metadata: 0,
+            version: (u64::from(obj.metadata.definition) << 32) | u64::from(obj.metadata.revision),
         });
-        self.next += n + guard_bytes;
+        self.next = data_start + data_size;
+        self.profiles.extend(new_sites);
         let id = self.bodies.len();
         self.bodies.push(Body {
             start,

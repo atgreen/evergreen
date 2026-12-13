@@ -1182,3 +1182,48 @@ fn packed_octets() {
         }
     }
 }
+
+#[test]
+fn native_profile_feedback() {
+    let log = run(&["--profile", "--script", SUM, "20000"], Ok("199990000\n"));
+    assert!(log.contains("(:egcl-profile 1 "), "{log}");
+    assert!(log.contains(" 13 20000 0 (8589934593 "), "{log}");
+    assert!(log.contains(" 12 20000 0)"), "{log}");
+    assert!(log.contains(" 14 20001 0 "), "{log}");
+    assert!(log.contains(" 15 20000 0 (1 "), "{log}");
+    assert!(
+        log.contains(":REASON :MONOMORPHIC :TARGETS (8589934593)"),
+        "{log}"
+    );
+    assert!(!log.contains("WARNING"), "{log}");
+    let cold = run(&["--profile", "--script", SUM, "3"], Ok("3\n"));
+    assert!(cold.contains(":REASON :COLD"), "{cold}");
+    run(
+        &["--profile", "--tier", "T2", "--script", SUM, "3"],
+        Err("requires T1"),
+    );
+    run(&["--profile", "--script", SUM], Err("expects 1 arguments"));
+    run(
+        &["--profile", "--eval", "(missing 1)"],
+        Err("Undefined function"),
+    );
+    let control = run(
+        &["--profile", "--entry", "catch-wide", "--script", CONTROL],
+        Ok("9\n7\n1\n:RAN\n"),
+    );
+    assert!(control.contains(":DECLINED :PUSH-CATCH"), "{control}");
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/stack-arguments.lisp"
+    );
+    for (entry, expected) in [
+        ("forward", "7\n9\n2\n3\n4\n5\n6\n"),
+        ("spread", "9\n1\n2\n3\n4\n5\n6\n"),
+        ("collect-eight", "9\n7\n6\n5\n4\n3\n2\n1\n"),
+    ] {
+        run(
+            &["--profile", "--entry", entry, "--script", file, "9"],
+            Ok(expected),
+        );
+    }
+}

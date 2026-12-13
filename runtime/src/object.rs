@@ -24,6 +24,7 @@ pub(crate) enum Destination {
     Literal(u32),
     Resume(u32),
     Expected(u32),
+    Profile { kind: u32, operation: u32 },
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
@@ -221,6 +222,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut checkpoints = Vec::new();
     let mut patches = Vec::new();
     let mut sites = Vec::new();
+    let mut profile_sites = Vec::new();
+    let mut profile_keys = HashSet::new();
+    let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -234,7 +238,53 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         if text[pos as usize..end as usize] != [0; 4] {
             return Err(LoadError::Fixup);
         }
+        // A sampled dispatch still calls the exact callable loaded from
+        // the slot. Require the whole relocation chain and its return map.
+        let expected = required_patch.take();
+        if expected.is_some_and(|pair| pair != (pos, kind))
+            || (matches!(kind, PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
+        {
+            return Err(LoadError::Fixup);
+        }
         let destination = match kind {
+            PROFILE_SLOT if before.ends_with(&[0x48, 0x8b, 0x05]) => {
+                let call = end.checked_add(32).ok_or(LoadError::Fixup)?;
+                let pc = call.checked_add(3).ok_or(LoadError::Fixup)?;
+                if text.get(call as usize..pc as usize)
+                    != Some(&[0xff, 0x50, (ENTRY_OFFSET - CALLABLE_TAG) as u8])
+                    || result_start(pc as usize).is_none()
+                {
+                    return Err(LoadError::Fixup);
+                }
+                required_patch = Some((end + 3, PROFILE_CALL));
+                sites.push((pc, Site::Return));
+                Destination::Slot(value)
+            }
+            PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
+                if before.ends_with(&[0x4c, 0x8d, 0x1d]) =>
+            {
+                let sampled = matches!(kind, PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS);
+                let tail = &text[end as usize..];
+                let skip = if sampled { 17 } else { 6 };
+                if !tail.starts_with(&[
+                    0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, skip, 0x83, 0xc3, 1, 0x41, 0x89, 0x1b,
+                ]) || !profile_keys.insert((kind, value))
+                {
+                    return Err(LoadError::Fixup);
+                }
+                if sampled {
+                    if !tail[14..].starts_with(&[0x41, 0x3b, 0x5b, 4, 0x72, 5, 0xe8]) {
+                        return Err(LoadError::Fixup);
+                    }
+                    required_patch = Some((end + 21, PROFILE_SAMPLE));
+                }
+                profile_sites.push((pos, kind, value));
+                Destination::Profile {
+                    kind,
+                    operation: value,
+                }
+            }
+            PROFILE_SAMPLE if value < len => Destination::Local(value),
             0 if value < len
                 && (before.ends_with(&[0xe9])
                     || matches!(
@@ -403,6 +453,22 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             pc,
         });
         prev = Some((operation, pc));
+    }
+    if required_patch.is_some() {
+        return Err(LoadError::Fixup);
+    }
+    for (pos, kind, operation) in profile_sites {
+        let index = resumes.partition_point(|r| r.pc <= pos);
+        if kind == PROFILE_ENTRY {
+            if operation != 0 || index != 0 {
+                return Err(LoadError::Resume);
+            }
+        } else if index == 0
+            || resumes[index - 1].operation != operation
+            || resumes[index - 1].phase != Phase::Before
+        {
+            return Err(LoadError::Resume);
+        }
     }
     if pending.next().is_some() {
         return Err(LoadError::Resume);
