@@ -185,6 +185,57 @@ struct Iteration {
     remaining: usize,
 }
 
+// Walk both arms without consuming the native stack. Only ancestors are
+// active, so shared tails print again while a back edge fails promptly.
+fn print_list(
+    heap: &super::ConsSpace,
+    root: usize,
+    out: &mut String,
+    mut atom: impl FnMut(usize, &mut String) -> Option<()>,
+) -> Option<()> {
+    enum Step {
+        Value(usize),
+        Tail(usize),
+        Leave(usize),
+    }
+    let mut active = std::collections::HashSet::new();
+    let mut work = vec![Step::Value(root)];
+    while let Some(step) = work.pop() {
+        let value = match step {
+            Step::Leave(pair) => {
+                active.remove(&pair);
+                continue;
+            }
+            Step::Tail(v) if v == heap.nil() => {
+                out.push(')');
+                continue;
+            }
+            Step::Value(v) | Step::Tail(v) => v,
+        };
+        let tail = matches!(step, Step::Tail(_));
+        if value != heap.nil()
+            && let Some((car, cdr)) = heap.fields(value)
+        {
+            if !active.insert(value) {
+                return None;
+            }
+            out.push(if tail { ' ' } else { '(' });
+            work.push(Step::Leave(value));
+            work.push(Step::Tail(cdr));
+            work.push(Step::Value(car));
+        } else {
+            if tail {
+                out.push_str(" . ");
+            }
+            atom(value, out)?;
+            if tail {
+                out.push(')');
+            }
+        }
+    }
+    Some(())
+}
+
 // SAFETY: The emitter passes the active execution and a nonempty, aligned
 // stack slice of live tagged words. The single mutator owns the arenas
 // throughout the call. No argument pointer survives the return.
@@ -384,40 +435,51 @@ pub(super) unsafe extern "C" fn render(
                 continue;
             }
             let escape = matches!(op, FormatOp::Readable);
-            if value == exec.nil {
-                out.push_str("NIL");
-            } else if let Some(ch) = crate::data::character_text(value, escape) {
-                out.push_str(&ch);
-            } else if let Some((name, start)) = state.symbols.get(&value) {
-                out.push_str(if escape { name } else { &name[*start..] });
-            } else if let Some(name) = symbol_text(heap, value, escape, string) {
-                out.push_str(&name);
-            } else if let Some(text) = string(value) {
-                if escape {
-                    out.push('"');
-                    for ch in text.chars() {
-                        if matches!(ch, '"' | '\\') {
-                            out.push('\\');
+            let atom = |value: usize, out: &mut String| {
+                if value == exec.nil {
+                    out.push_str("NIL");
+                } else if let Some(ch) = crate::data::character_text(value, escape) {
+                    out.push_str(&ch);
+                } else if let Some((name, start)) = state.symbols.get(&value) {
+                    out.push_str(if escape { name } else { &name[*start..] });
+                } else if let Some(name) = symbol_text(heap, value, escape, string) {
+                    out.push_str(&name);
+                } else if let Some(text) = string(value) {
+                    if escape {
+                        out.push('"');
+                        for ch in text.chars() {
+                            if matches!(ch, '"' | '\\') {
+                                out.push('\\');
+                            }
+                            out.push(ch);
                         }
-                        out.push(ch);
+                        out.push('"');
+                    } else {
+                        out.push_str(&text);
                     }
-                    out.push('"');
                 } else {
-                    out.push_str(&text);
+                    // Tagged numeric objects remain pinned during this helper.
+                    let (n, d) = unsafe { rational_parts(value) }?;
+                    if d != 1 {
+                        out.push_str(&format!("{n}/{d}"));
+                    } else if matches!(op, FormatOp::Hex) {
+                        if n < 0 {
+                            out.push('-');
+                        }
+                        out.push_str(&format!("{:X}", n.unsigned_abs()));
+                    } else {
+                        out.push_str(&n.to_string());
+                    }
                 }
+                Some(())
+            };
+            if matches!(op, FormatOp::Aesthetic | FormatOp::Readable)
+                && value != exec.nil
+                && value & crate::abi::TAG_MASK as usize == crate::abi::LIST_TAG as usize
+            {
+                print_list(heap, value, &mut out, atom)?;
             } else {
-                // Tagged numeric objects remain pinned during this helper.
-                let (n, d) = unsafe { rational_parts(value) }?;
-                if d != 1 {
-                    out.push_str(&format!("{n}/{d}"));
-                } else if matches!(op, FormatOp::Hex) {
-                    if n < 0 {
-                        out.push('-');
-                    }
-                    out.push_str(&format!("{:X}", n.unsigned_abs()));
-                } else {
-                    out.push_str(&n.to_string());
-                }
+                atom(value, &mut out)?;
             }
         }
         (depth == 0 && loops.is_empty()).then_some(out)
@@ -439,4 +501,22 @@ pub(super) unsafe extern "C" fn render(
         exec.pending = 8;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_printer_rejects_cycles_on_either_arm() {
+        let mut heap = super::super::ConsSpace::new(4);
+        for cdr in [false, true] {
+            let pair = heap.cons(heap.nil(), heap.nil()).unwrap();
+            assert!(heap.store(pair, cdr, pair));
+            assert_eq!(
+                print_list(&heap, pair, &mut String::new(), |_, _| Some(())),
+                None
+            );
+        }
+    }
 }
