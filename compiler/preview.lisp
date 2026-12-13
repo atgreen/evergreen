@@ -191,9 +191,7 @@
                        (funcall (symbol-function 'compile-osr-pair) core id 1)
                      (blob base)
                      (blob hot))
-                   (blob (egcl.abi::emit-baseline id 1 arity homes ops
-                                                  (core-function-minimum core)
-                                                  (core-function-rest-p core))))
+                   (blob (emit-core-t1 core id 1)))
                (when all-hot
                  (handler-case
                      (blob (if machines
