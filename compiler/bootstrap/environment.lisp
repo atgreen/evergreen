@@ -292,6 +292,8 @@
                                     ((eq type (named "BASE-CHAR")) (test '(integer 0 255) code))
                                     (t `(if ,(test '(integer 0 255) code) nil t))))
                            nil))))
+                 ((eq type (named "PATHNAME"))
+                  (list (named "PATHNAMEP") value))
                  ((eq type (named "NUMBER"))
                   (test (list 'or (named "REAL") (named "COMPLEX")) value))
                  ((eq type (named "REAL"))

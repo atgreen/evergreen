@@ -500,6 +500,7 @@
 #+egcl
 (defun %type-of (x)
   (cond ((null x) 'null)
+        ((%path-p x) 'pathname)
         ((symbolp x) (if (keywordp x) 'keyword 'symbol))
         ((consp x) 'cons)
         ((typep x 'fixnum) 'fixnum)

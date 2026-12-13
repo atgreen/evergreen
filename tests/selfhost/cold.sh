@@ -11,6 +11,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 "$bin" --build-cold "$out/roots.lisp" "$out/roots"
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
+cp -f tests/selfhost/pathnames.lisp "$out/pathnames.lisp"
 cp -f tests/selfhost/cold-unit.lisp "$out/unit.lisp"
 cp -f tests/selfhost/cold-load.lisp "$out/load.lisp"
 sbcl --noinform --no-sysinit --no-userinit --non-interactive \
@@ -147,6 +148,9 @@ cat >numeric-types.lisp <<'LISP'
 LISP
 file numeric-types.lisp >actual
 diff -u <(printf 'T\n1\nNIL\nT\nNIL\nT\nT\nNIL\n') actual
+file pathnames.lisp >actual
+expected='(T T NIL T "lib/λ.lisp" "lib/" "λ.lisp" "" "")'
+diff -u <(printf '%s\n%s\nPATHNAME\n' "$expected" "$expected") actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual

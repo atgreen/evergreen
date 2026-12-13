@@ -59,6 +59,7 @@ const PREVIEW: &str = concat!(
     "(in-package #:egcl.xc)\n(defun %require (ok) (assert ok))\n",
     include_str!("../../../../lisp/numbers.lisp"),
     include_str!("../../../../lisp/characters.lisp"),
+    include_str!("../../../../lisp/pathnames.lisp"),
     include_str!("../../../../lisp/case-table.lisp"),
     include_str!("../../../../lisp/case.lisp"),
     include_str!("../../../../compiler/preview.lisp")
@@ -144,7 +145,14 @@ fn cross_compile(
                     include_str!("../../../../lisp/characters.lisp")
                 ),
             ),
-            ("package", include_str!("../../../../lisp/packages.lisp")),
+            (
+                "package",
+                concat!(
+                    include_str!("../../../../lisp/packages.lisp"),
+                    "\n",
+                    include_str!("../../../../lisp/pathnames.lisp")
+                ),
+            ),
             ("mop", include_str!("../../../../lisp/mop.lisp")),
             ("input", include_str!("../../../../lisp/input.lisp")),
             ("stream", include_str!("../../../../lisp/streams.lisp")),

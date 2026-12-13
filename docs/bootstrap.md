@@ -534,6 +534,14 @@ mutual recursion. Calling an empty cell signals an error. Computed
 symbol calls consult the active helper table. Ordinary file bodies
 continue to use native linkage slots.
 
+The [physical pathname library](../lisp/pathnames.lisp) runs in
+the SBCL preview and in the target. Unix string designators create
+a traced object with a private copy of the text and the index after
+the final slash. NAMESTRING, DIRECTORY-NAMESTRING and FILE-NAMESTRING
+return fresh strings. This first slice does not parse logical hosts,
+resolve symlinks or accept streams. Pathname literals cannot yet cross
+the cold image boundary.
+
 Cold file calls to missing public functions signal UNDEFINED-FUNCTION
 with the referenced name at invocation. This permits independent code
 to run when an optional facility is unavailable. The single-file driver

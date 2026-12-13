@@ -42,7 +42,12 @@
           (lambda (a b &optional env)
             (checked-environment s env)
             (%subtypep (type-name a) (type-name b)))))
-  (setf (gethash (standard-name s "RANDOM") (session-helpers s)) #'%random
+  (setf (gethash (standard-name s "PATHNAMEP") (session-helpers s)) #'%pathnamep
+        (gethash (standard-name s "PATHNAME") (session-helpers s)) #'%pathname
+        (gethash (standard-name s "NAMESTRING") (session-helpers s)) #'%namestring
+        (gethash (standard-name s "DIRECTORY-NAMESTRING") (session-helpers s)) #'%directory-namestring
+        (gethash (standard-name s "FILE-NAMESTRING") (session-helpers s)) #'%file-namestring
+        (gethash (standard-name s "RANDOM") (session-helpers s)) #'%random
         (gethash (standard-name s "PARSE-INTEGER") (session-helpers s)) #'%parse-integer
         (gethash (standard-name s "DIGIT-CHAR-P") (session-helpers s)) #'%digit-char-p
         (gethash (standard-name s "PLUSP") (session-helpers s)) #'%plusp))
