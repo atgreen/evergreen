@@ -559,3 +559,16 @@
 ;;; Only first-class APPLY needs a body. Direct calls spread into packets.
 (defun %apply (fn first &rest more)
   (apply fn (%splice-tail first more)))
+
+;;; As in Evergreen, only walk non-final arguments. The last one may
+;;; be an atom, a shared tail or even a circular list.
+(defun %nconc (&rest parts)
+  (let ((head nil) (tail nil))
+    (loop while (cdr parts) do
+      (let ((part (car parts)))
+        (when part
+          (let ((last (%last part)))
+            (if tail (%write-cdr tail part) (setf head part))
+            (setf tail last)))
+        (setf parts (cdr parts))))
+    (if tail (progn (%write-cdr tail (car parts)) head) (car parts))))

@@ -45,8 +45,13 @@
 (defun new-session (&optional (world (make-world)))
   (let ((s (%session world)))
     (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT")
-          for value in (list (1- (ash 1 62)) (- (ash 1 62)) (ash 1 30))
+          ;; Positive 2^62 would overflow before subtracting one on target.
+          for value in (list 4611686018427387903 -4611686018427387904 (ash 1 30))
           do (setf (gethash (standard-name s name) (session-constants s)) value))
+    ;; These syntax symbols are shared by the host and the target world.
+    ;; Do not import implementation-specific lambda list extensions.
+    (setf (gethash (standard-name s "LAMBDA-LIST-KEYWORDS") (session-constants s))
+          '(&optional &rest &body &key &whole &environment &aux &allow-other-keys))
     (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
           #'target-implementation-type)
     (setf (gethash (standard-name s "VALUES") (session-helpers s)) #'values
