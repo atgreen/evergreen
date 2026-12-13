@@ -3,6 +3,7 @@
 (in-package #:egcl.xc)
 (load "../profile-array.lisp")
 (load "../rotation.lisp")
+(load "../single.lisp")
 (load "../osr.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
@@ -121,6 +122,12 @@
               unless (and packet (= id 340))
                 do (save-unit id (arm64-t1-assembly core id 1)))))
     (save-unit 343 (arm64-t1-assembly (test-core 3 3 '((1 :return 2 1))) 340 2))
+    (save-unit 363 (arm64-t1-assembly (single-core) 43 1))
+    (save-unit 364 (arm64-assembly (build-assigned-machine (single-core) 43 1 :target :arm64)
+                                  :installable t))
+    (save-unit 365 (arm64-assembly (build-assigned-machine (single-exit-core) 365 1
+                                                         :target :arm64 :guard-fixnums t)
+                                  :installable t))
     (save-unit 360 (arm64-t1-assembly (pressure-core) 360 1))
     (dotimes (hot 2)
       (save-unit (+ 361 hot) (arm64-assembly (pressure-machine :arm64 hot) :installable t)))
