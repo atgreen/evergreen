@@ -160,7 +160,7 @@
 (defun fixed-prefix (target op)
   (case op
     ((:call :save-call :forward-call) (argument-registers target))
-    ((:return :save-values) (result-registers target))))
+    ((:return :save-values :inline-publish) (result-registers target))))
 
 (defun assign-fixed-transfers (machine allocation)
   ;; Materialize the tail before loading the fixed prefix. Register

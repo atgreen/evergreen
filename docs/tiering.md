@@ -417,7 +417,31 @@ This path supports a synchronous top-frame exit with tagged values.
 Both bodies remain resident in the same window. It uses the preview
 counter marker in R11. It does not publish the general transition
 descriptor or support asynchronous inspection during the copy,
-unboxed materialization or inline frame expansion.
+unboxed materialization. Inline expansion uses a separate exit sequence.
+
+### Forced inline recovery on x86-64
+
+`compile-inline-path` takes an explicit chain of straight-line, fixed
+arity Core bodies. Each body passes independent SSA checks before the
+compiler combines their homes. A named call compares the current slot
+with the observed callable before passing arguments. A mismatch resumes
+T1 before that call. A multiple-value caller reserves its result packet
+after the guard and before the child starts, just as T1 does.
+
+On a failed arithmetic guard, parallel moves restore tagged homes and
+the exit copies them into preallocated execution scratch. Relocation 22
+returns to the original parent's indirect CALL with a temporary entry
+point for the next frame. This pushes a real mapped return PC so the
+existing T1 result consumer and transfer branch run unchanged. The last
+stub uses relocation 23 to resume before the failing operation. The
+installer checks the chain, pinned body revisions, frame sizes, arities
+and packet consumers. No collection or scheduling is allowed until all
+frames are in place.
+
+The native tests force three frames and change each named callee
+independently. This single-mutator experiment excludes local dynamic
+records and uses explicitly selected sites. Profile-driven selection
+and general control flow remain separate work under eg2-dik.7.
 
 The optional `:return-barriers` mode adds EGC1 relocation 20 at each
 normal after-call and after-poll continuation. Its R11 load checks one aligned RW

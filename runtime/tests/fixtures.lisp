@@ -86,6 +86,7 @@
 (load "../compiler/live.lisp")
 (load "../compiler/assign.lisp")
 (load "../compiler/assigned-x64.lisp")
+(load "../compiler/inline.lisp")
 (load "../compiler/profiles.lisp")
 (load "../compiler/x64.lisp")
 (load "../tests/bootstrap/transforms.lisp")

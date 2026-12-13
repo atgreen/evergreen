@@ -85,6 +85,7 @@ fn native_pipeline() {
     check_profile(&files);
     check_pruned_ssa(&files);
     check_assigned(&files);
+    check_inline_recovery(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
     check_active_poll(&files);
@@ -278,6 +279,103 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let mut w = Window::with_symbols(2, 1).unwrap();
+    let leaf = w.install(body("PATH-33")).unwrap();
+    w.bind(1, leaf).unwrap();
+    let middle = w.install(body("PATH-32")).unwrap();
+    w.bind(0, middle).unwrap();
+    let base = w.install(body("PATH-31")).unwrap();
+    let new_mid = w.install(body("PATH-NEW-MIDDLE")).unwrap();
+    let new_leaf = w.install(body("PATH-NEW-LEAF")).unwrap();
+    let obj = &files["PATH-HOT-0"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let start = obj.len() - word(44);
+    let fix = (60..60 + 12 * word(48))
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::INLINE_CALL as usize)
+        .unwrap();
+    let jump = start + word(fix);
+    let child = jump + 28;
+    // Private entry address, child prologue, copy bounds and frame stride.
+    for at in [
+        jump - 19,
+        child,
+        child + 8,
+        child + 21,
+        child + 34,
+        jump + 20,
+        jump + 24,
+    ] {
+        let mut bad = obj.clone();
+        bad[at] ^= 1;
+        assert!(verify(&bad).is_err(), "offset {at}");
+    }
+    // Valid encoding but wrong revision, continuation, packet shape or arity.
+    for at in [jump + 8, fix + 8, jump + 19, jump + 16] {
+        let mut bad = obj.clone();
+        bad[at] ^= if at == jump + 19 {
+            128
+        } else if at == jump + 8 {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            w.install_specialized(verify(&bad).unwrap(), base, &[middle, leaf]),
+            Err(LoadError::Resume)
+        );
+    }
+    assert!(
+        w.install_specialized(body("PATH-HOT-0"), base, &[middle, new_leaf])
+            .is_err()
+    );
+    let half = w.numbers.rational(1, 2).unwrap();
+    for key in ["PATH-HOT-0", "PATH-HOT-1", "PATH-HOT-2"] {
+        let hot = w
+            .install_specialized(body(key), base, &[middle, leaf])
+            .unwrap();
+        assert!(w.metadata(hot).unwrap().returns.is_empty());
+        for (arg, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(8);
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(hot, &[arg, old], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, exits, "{key}");
+            assert_eq!(values.len(), 4);
+            assert_eq!(
+                unsafe { egcl_runtime::data::rational_parts(values[0]) },
+                Some(expected)
+            );
+            assert_ne!(values[1], old);
+            assert_eq!(values[1], values[3]);
+            assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
+            assert_eq!(values[2], 2);
+        }
+        assert_eq!(
+            unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) },
+            Err(4)
+        );
+        assert_eq!(w.last_deopts, 1);
+        // A miss before entering either callee resumes its caller's
+        // original lookup. The new leaf does not perform the increment.
+        w.bind(1, new_leaf).unwrap();
+        assert_eq!(
+            unsafe { w.invoke_values(hot, &[4, 6], Some(&mut [])) }.unwrap(),
+            [84, 6, 0, 6]
+        );
+        assert_eq!(w.last_deopts, 1);
+        w.bind(1, leaf).unwrap();
+        w.bind(0, new_mid).unwrap();
+        assert_eq!(
+            unsafe { w.invoke_values(hot, &[4, 6], Some(&mut [])) }.unwrap(),
+            [6, 4, 0, 6]
+        );
+        assert_eq!(w.last_deopts, 1);
+        w.bind(0, middle).unwrap();
+    }
 }
 
 fn check_active_poll(files: &HashMap<String, Vec<u8>>) {

@@ -24,6 +24,7 @@ pub(crate) enum Destination {
     Literal(u32),
     Resume(u32, Phase, Option<u32>),
     ReturnBarrier(u32),
+    Inline(InlineTarget),
     Expected(u32),
     Profile { kind: u32, operation: u32 },
 }
@@ -41,6 +42,7 @@ pub struct Resume {
     pub phase: Phase,
     pub pc: u32,
     pub(crate) packet: bool,
+    pub(crate) direct_call: Option<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -115,6 +117,105 @@ fn literal_load(before: &[u8], after: &[u8]) -> bool {
     } else {
         X64_ROOT_MASK & (1 << reg) != 0
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct InlineTarget {
+    pub definition: u32,
+    pub revision: u32,
+    pub homes: u32,
+    pub arity: u32,
+    pub base: u32,
+    pub total: u32,
+    pub operation: u32,
+    pub descend: bool,
+    pub packet: bool,
+}
+
+// A chain consists of consecutive cold stubs. Check the slice of
+// staging memory, the reconstructed stack extent and the private
+// entry address before making any of the jumps executable.
+fn inline_target(
+    text: &[u8],
+    jump: usize,
+    operation: u32,
+    descend: bool,
+    capacity: u32,
+    next: &mut Option<(usize, u32, u32)>,
+) -> Result<InlineTarget, LoadError> {
+    let mut r = Reader(text.get(jump + 4..).ok_or(LoadError::Bounds)?);
+    let mut t = InlineTarget {
+        definition: r.word()?,
+        revision: r.word()?,
+        homes: r.word()?,
+        arity: r.word()?,
+        base: r.word()?,
+        total: r.word()?,
+        operation,
+        descend,
+        packet: false,
+    };
+    t.packet = t.arity & 0x8000_0000 != 0;
+    t.arity &= 0x7fff_ffff;
+    if (t.packet && !descend)
+        || t.total > capacity
+        || t.base > t.total
+        || t.homes == 0
+        || t.homes > t.total - t.base
+        || t.arity > 6
+        || t.arity > t.homes
+        || t.definition == 0
+        || t.revision == 0
+    {
+        return Err(LoadError::Resume);
+    }
+    let size = (t.homes * WORD).next_multiple_of(ALIGNMENT);
+    let head = if t.base == 0 { 33 } else { 40 };
+    let start = jump
+        .checked_sub(1 + head + if descend { 21 } else { 0 })
+        .ok_or(LoadError::Resume)?;
+    if next.take() != (t.base != 0).then_some((start, t.base, t.total)) {
+        return Err(LoadError::Resume);
+    }
+    let mut code = &text[start..jump];
+    let mut take = |expected: &[u8]| -> Result<(), LoadError> {
+        code = code.strip_prefix(expected).ok_or(LoadError::Resume)?;
+        Ok(())
+    };
+    if t.base == 0 {
+        take(&[0x49, 0xff, 0x47, EXEC_DEOPTS as u8, 0x49, 0x8b, 0xbf])?;
+        take(&EXEC_INLINE_DATA.to_le_bytes())?;
+        take(&[0x48, 0x8d, 0xb5])?;
+        take(&(t.total * WORD).wrapping_neg().to_le_bytes())?;
+        take(&[0xb9])?;
+        take(&t.total.to_le_bytes())?;
+        take(&[0xf3, 0x48, 0xa5, 0x48, 0x8d, 0xa5])?;
+        take(&size.wrapping_neg().to_le_bytes())?;
+    } else {
+        take(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec])?;
+        take(&size.to_le_bytes())?;
+        take(&[0x49, 0x8b, 0xb7])?;
+        take(&EXEC_INLINE_DATA.to_le_bytes())?;
+        take(&[0x48, 0x81, 0xc6])?;
+        take(&((t.total - t.base - t.homes) * WORD).to_le_bytes())?;
+        take(&[0x48, 0x8d, 0xbd])?;
+        take(&(t.homes * WORD).wrapping_neg().to_le_bytes())?;
+        take(&[0xb9])?;
+        take(&t.homes.to_le_bytes())?;
+        take(&[0xf3, 0x48, 0xa5])?;
+    }
+    if descend {
+        take(&[0x4c, 0x8d, 0x1d, 43, 0, 0, 0, 0x4d, 0x89, 0x9f])?;
+        take(&EXEC_INLINE_ENTRY.to_le_bytes())?;
+        take(&[0x49, 0x8d, 0x87])?;
+        take(&(EXEC_INLINE_ENTRY - (ENTRY_OFFSET - CALLABLE_TAG)).to_le_bytes())?;
+        *next = Some((jump + 28, t.base + size / WORD + 2, t.total));
+    }
+    take(&[0xe9])?;
+    if !code.is_empty() {
+        return Err(LoadError::Resume);
+    }
+    Ok(t)
 }
 
 // Check the complete no-poll stack adjustment ending at a resume fixup.
@@ -275,6 +376,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut profile_sites = Vec::new();
     let mut profile_keys = HashSet::new();
     let mut required_patch = None;
+    let mut next_inline = None;
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -296,7 +398,18 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         {
             return Err(LoadError::Fixup);
         }
+        if next_inline.is_some() && !matches!(kind, INLINE_CALL | INLINE_LEAF) {
+            return Err(LoadError::Resume);
+        }
         let destination = match kind {
+            INLINE_CALL | INLINE_LEAF if !ranged => Destination::Inline(inline_target(
+                text,
+                pos as usize,
+                value,
+                kind == INLINE_CALL,
+                homes,
+                &mut next_inline,
+            )?),
             PROFILE_SLOT if before.ends_with(&[0x48, 0x8b, 0x05]) => {
                 let call = end.checked_add(32).ok_or(LoadError::Fixup)?;
                 let pc = call.checked_add(3).ok_or(LoadError::Fixup)?;
@@ -505,8 +618,33 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 return Err(LoadError::Resume);
             }
         }
+        let mut direct_call = None;
         if phase == Phase::AfterCall {
             let call = *pending.next().ok_or(LoadError::Resume)?;
+            // Re-enter only the ordinary fixed-prefix named CALL. The
+            // inline trampoline supplies its private entry in RAX.
+            if let [
+                ..,
+                0xb9,
+                a,
+                b,
+                c,
+                d,
+                0x48,
+                0x8b,
+                0x05,
+                _,
+                _,
+                _,
+                _,
+                0xff,
+                0x50,
+                disp,
+            ] = &text[..call as usize]
+                && u32::from(*disp) == ENTRY_OFFSET - CALLABLE_TAG
+            {
+                direct_call = Some((call - 3, u32::from_le_bytes([*a, *b, *c, *d])));
+            }
             // After JC rel32 the entire primary store or packet
             // publication must complete before an after-call resume.
             let result = text
@@ -527,9 +665,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             operation,
             phase,
             pc,
+            direct_call,
             packet: phase == Phase::AfterCall && packet_returns.contains(&pc),
         });
         prev = Some((operation, pc));
+    }
+    if next_inline.is_some() {
+        return Err(LoadError::Resume);
     }
     if required_patch.is_some() {
         return Err(LoadError::Fixup);

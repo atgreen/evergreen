@@ -727,6 +727,8 @@
           (resume id 0)
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
           (ecase (if replacement :selected op)
+            (:inline-guard
+             (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
              (assert (and (not *profile-t1*) (member op '(:add :sub :logand))))
              (funcall encoder replacement c #'load-home #'store-home))
@@ -1037,7 +1039,8 @@
                (helper +exec-restore+)
                (emit #x48 #x8b #x40 8)
                (store-home dst 0)))
-            ((:return :save-values)
+            ((:return :save-values :inline-publish)
+             (when (eq op :inline-publish) (assert shuffle))
              (assert (< (length operands) +count-limit+))
              (when (eq op :save-values) (prepare 0))
              (unless operands (emit #x49 #x8b #x47 +exec-nil+))
@@ -1048,7 +1051,7 @@
                      do (load-home reg src)))
              (emit #xb9)
              (little c (length operands) 4)
-             (if (eq op :save-values) (capture) (epilogue #xf8)))
+             (if (eq op :return) (epilogue #xf8) (capture)))
             (:return-saved
              (assert (null operands))
              (emit-saved-results c)

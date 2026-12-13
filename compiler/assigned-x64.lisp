@@ -75,15 +75,18 @@
                             (:after-call egcl.abi::+exit-after-call+)
                             (:after-poll egcl.abi::+exit-after-poll+)) id))
 
-(defun emit-recipe-exit (c core recipe id phase load store)
+(defun restore-tagged-homes (c core recipe load store)
   (let ((homes (core-function-homes core)))
     (loop for (dst src) in
           (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
                                 collect (list (list :slot home) loc)))
-          do (encode-assigned-move c homes load store dst src))
-    (emit-frame-exit c homes (core-function-minimum core) id phase)))
+          do (encode-assigned-move c homes load store dst src))))
 
-(defun encode-guarded-arithmetic (machine op c load store)
+(defun emit-recipe-exit (c core recipe id phase load store)
+  (restore-tagged-homes c core recipe load store)
+  (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
+
+(defun encode-guarded-arithmetic (machine op c load store inline-encoder)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
@@ -105,7 +108,9 @@
       (x64-rr c (ecase (machine-op-opcode op) (:guard-add #x01) (:guard-sub #x29)) 0 11)
       (branch #x81 commit) ; jno
       (egcl.abi::mark-label c fail)
-      (emit-recipe-exit c core recipe (third key) :before load store)
+      (if inline-encoder
+          (funcall inline-encoder :exit (third key) c load store)
+          (emit-recipe-exit c core recipe (third key) :before load store))
       (egcl.abi::mark-label c commit)
       (move (assigned-location plan (first (machine-op-outputs op)) (+ at 2)) '(:reg 0)))))
 
@@ -121,9 +126,9 @@
     (egcl.abi::mark-label c valid)))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
-                                    return-barriers)
+                                    return-barriers inline-encoder)
   (assert (eq :x64 (machine-function-target machine)))
-  (assert (not (and force-exit return-barriers)))
+  (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
@@ -139,7 +144,7 @@
       (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store)
              (if (member (machine-op-opcode op) '(:guard-add :guard-sub))
-                 (encode-guarded-arithmetic machine op c load store)
+                 (encode-guarded-arithmetic machine op c load store inline-encoder)
                  (encode-assigned-operation machine op c load store)))
            (shuffle (phase id c load store)
              (flet ((moves (pairs)
@@ -154,6 +159,7 @@
                  (emit-recipe-exit c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
+                 (:inline-guard (funcall inline-encoder :guard id c load store) t)
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))
                     (when fixed
