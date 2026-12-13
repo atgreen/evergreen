@@ -44,6 +44,11 @@
   (octets c #x0f #x83)
   (reference c 0 failure))
 
+(defun check-octet-vector (c failure)
+  (check-rax-tag c +heap-tag+ failure)
+  (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+ #x0f #x85)
+  (reference c 0 failure))
+
 (defun emit-tag-test (c kind load-truth)
   (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
     (flet ((if-nil (label)
@@ -55,6 +60,7 @@
         (:cons (if-nil miss) (check-rax-tag c +list-tag+ miss))
         (:atom (if-nil hit) (check-rax-tag c +list-tag+ hit)
                (octets c #xe9) (reference c 0 miss))
+        (:octet-vector (check-octet-vector c miss))
         (:character (check-rax-tag c +character-tag+ miss))
         ((:string :simple-string) (check-simple-string c miss))
         ((:symbol :simple-vector)
@@ -368,44 +374,79 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
-(defun emit-vector-access (c op load-index failure)
-  ;; RAX holds the tagged owner. Validate the layout before reading length.
-  (check-rax-tag c +heap-tag+ failure)
-  (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
-  (if (eq op :array-size)
-      (let ((ready (gensym)))
-        (octets c #x0f #x84) (reference c 0 ready)
-        (check-simple-string c failure)
-        (mark-label c ready)
-        (octets c #x48 #x8b #x40 (- 8 +heap-tag+)))
-      (progn
-        (octets c #x0f #x85) (reference c 0 failure)
-        (funcall load-index)
-        (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
-        (reference c 0 failure)
-        ;; Unsigned comparison also rejects a negative tagged index.
-        (octets c #x4c #x3b #x58 (- 8 +heap-tag+) #x0f #x83)
-        (reference c 0 failure)
-        (when (eq op :svref)
-          (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+))))))
+(defun emit-vector-access (c op load-index failure &key strings store-word load-byte)
+  ;; Both vector layouts have a tagged length. No interior address survives
+  ;; a poll. Only tagged writes need the remembered-set helper.
+  (let ((words (gensym)) (done (gensym)))
+    (labels ((if-layout (layout label)
+               (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
+               (reference c 0 label))
+             (jump (label) (octets c #xe9) (reference c 0 label))
+             (index ()
+               (funcall load-index)
+               (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
+               (reference c 0 failure)
+               ;; Unsigned comparison also rejects a negative tagged index.
+               (octets c #x4c #x3b #x58 (- 8 +heap-tag+) #x0f #x83)
+               (reference c 0 failure)))
+      (check-rax-tag c +heap-tag+ failure)
+      (if-layout +simple-vector-layout+ words)
+      (case op
+        (:array-size
+         (if-layout +octet-vector-layout+ words)
+         (check-simple-string c failure))
+        ((:svref :svstore) (jump failure))
+        (otherwise
+         (let ((octets (gensym)))
+           (if-layout +octet-vector-layout+ octets)
+           (if strings
+               (progn (emit-string-ref c load-index failure) (jump done))
+               (jump failure))
+           (mark-label c octets)
+           (index)
+           (octets c #x49 #xd1 #xeb) ; R11 = byte offset
+           (if load-byte
+               (progn
+                 (funcall load-byte) ; RDX = tagged value
+                 (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x85)
+                 (reference c 0 failure)
+                 (octets c #x48 #x81 #xfa) (little c 510 4)
+                 (octets c #x0f #x87) (reference c 0 failure)
+                 (octets c #x48 #xd1 #xea #x42 #x88 #x54 #x18 (- 16 +heap-tag+)))
+               (octets c #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+) #x48 #xd1 #xe0))
+           (jump done))))
+      (mark-label c words)
+      (if (eq op :array-size)
+          (octets c #x48 #x8b #x40 (- 8 +heap-tag+))
+          (progn
+            (index)
+            (if store-word
+                (funcall store-word)
+                (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+)))))
+      (mark-label c done))))
 
 (defun emit-vector-call (c mode inputs homes failure transfer)
   (flet ((load-input (reg h)
            (assert (<= 0 h (1- homes)))
-           (octets c (if (= reg 0) #x48 #x4c) #x8b (if (= reg 0) #x85 #x9d))
+           (octets c (if (< reg 8) #x48 #x4c) #x8b (logior #x85 (ash (logand reg 7) 3)))
            (little c (* -8 (1+ h)) 4)))
     (ecase mode
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      (:fill
+      ((:fill :octets)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (emit-fixnum-guard c 0 (- #xffffffff 2) failure)
-       (emit-buffer-call c +exec-vector+ 1 inputs homes transfer))
-      (:store
+       (when (eq mode :octets)
+         (load-input 0 (second inputs))
+         (emit-fixnum-guard c 0 255 failure))
+       (emit-buffer-call c +exec-vector+ (if (eq mode :octets) 2 1) inputs homes transfer))
+      ((:store :svstore)
        (destructuring-bind (owner index value) inputs
          (load-input 0 owner)
-         (emit-vector-access c :store (lambda () (load-input 11 index)) failure)
-         (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer)
+         (emit-vector-access c mode (lambda () (load-input 11 index)) failure
+                             :load-byte (lambda () (load-input 2 value))
+                             :store-word (lambda ()
+                                           (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer)))
          (load-input 0 value))))))
 
 (defun emit-structure (c descriptor inputs homes failure transfer)
@@ -420,7 +461,9 @@
                (check-field (home bounds)
                  (when bounds
                    (load-argument home)
-                   (emit-fixnum-guard c (first bounds) (second bounds) failure)))
+                   (if (eq bounds :octet-vector)
+                       (check-octet-vector c failure)
+                       (emit-fixnum-guard c (first bounds) (second bounds) failure))))
                (dispatch ()
                  (load-argument (first inputs))
                  (check-rax-tag c +instance-tag+ miss)
@@ -747,22 +790,8 @@
             (:aref
              (destructuring-bind (dst array index) operands
                (load-home 0 array)
-               (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +heap-tag+)
-               (branch #x85 bad-list)
-               (let ((string-path (gensym)) (done (gensym)))
-                 (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
-                 (branch #x85 string-path)
-                 (load-home 2 index)
-                 (emit #xf6 #xc2 +fixnum-mask+)
-                 (branch #x85 bad-list)
-                 (emit #x48 #x3b #x50 (- 8 +heap-tag+))
-                 (branch #x83 bad-list)
-                 (emit #x48 #x8b #x44 #x90 (- 16 +heap-tag+))
-                 (branch nil done)
-                 (mark-label c string-path)
-                 (emit-string-ref c (lambda () (load-home 11 index)) bad-list)
-                 (mark-label c done)
-                 (store-home dst 0))))
+               (emit-vector-access c :aref (lambda () (load-home 11 index)) bad-list :strings t)
+               (store-home dst 0)))
             (:constant
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))

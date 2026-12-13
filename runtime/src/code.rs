@@ -143,6 +143,9 @@ unsafe extern "C" fn allocate_vector(
     let result = match (mode, args) {
         (0, values) => objects.vector(values.iter().copied()),
         (1, &[size, initial]) => objects.vector(std::iter::repeat_n(initial, size >> 1)),
+        (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
+            objects.octets(size >> 1, (initial >> 1) as u8)
+        }
         _ => None,
     };
     allocation_result(exec, result, objects.due())

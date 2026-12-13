@@ -103,13 +103,13 @@ slots. Assign each ID before following either edge, including backedges."
                result))
            (vector-call (mode forms vars)
              (let ((homes (inputs forms vars)))
-               (unless (eq mode :store) (emit :poll))
+               (unless (member mode '(:store :svstore)) (emit :poll))
                (apply #'new :vector-call mode homes)))
            (make-array-call (args vars)
              ;; The simple-vector path only consumes literal representation
              ;; options. Snapshot dimensions before evaluating any initializer.
              (destructuring-bind (size &rest options) args
-               (let ((initial nil) (seen nil))
+               (let ((initial nil) (seen nil) (octets nil))
                  (loop for remaining on options by #'cddr
                        for key = (first remaining) for value = (second remaining) do
                    (unless (and (cdr remaining) (not (member key seen)))
@@ -118,12 +118,15 @@ slots. Assign each ID before following either edge, including backedges."
                    (case key
                      (:initial-element (setf initial value))
                      (:element-type
-                      (unless (or (eq value t) (equal value '(quote t)))
-                        (error "Unsupported vector element type ~S" value)))
+                      (cond ((equal value '(quote (unsigned-byte 8))) (setf octets t))
+                            ((or (eq value t) (equal value '(quote t))))
+                            (t (error "Unsupported vector element type ~S" value))))
                      ((:adjustable :fill-pointer :displaced-to)
                       (when value (error "Unsupported array option ~S" key)))
                      (otherwise (error "Unsupported MAKE-ARRAY option ~S" key))))
-                 (vector-call :fill (list size initial) vars))))
+                 (when (and octets (not (member :initial-element seen)))
+                   (setf initial 0))
+                 (vector-call (if octets :octets :fill) (list size initial) vars))))
            (check-var (var)
              (unless (and (symbolp var) (not (known-constant-p s var))
                           (not (member var lambda-list-keywords)))
@@ -397,7 +400,8 @@ slots. Assign each ID before following either edge, including backedges."
                                                        (standard-name s "SVREF"))))
                     (destructuring-bind (array index) (cdr place)
                       (return-from expanded-expr
-                        (vector-call :store (list array index rhs) vars))))
+                        (vector-call (if (eq (car place) (standard-name s "SVREF")) :svstore :store)
+                                     (list array index rhs) vars))))
                   (when (and (consp place) (symbolp (car place)))
                     (let* ((writer (list (standard-name s "SETF") (car place)))
                            (slot (and (gethash writer (session-functions s))
@@ -842,13 +846,15 @@ slots. Assign each ID before following either edge, including backedges."
     (labels ((constraint (slot)
                (let ((type (getf slot :type)))
                  (unless (eq type t)
-                   (or (target-fixnum-interval session type)
+                   (or (and (octet-vector-type-p session type) :octet-vector)
+                       (target-fixnum-interval session type)
                        (error "Unsupported structure slot type ~S" type)))))
              (field (slot inherited)
                (let ((bounds (constraint slot)) (parent (cdr inherited)))
-                 (when (and parent
-                            (not (and bounds (<= (first parent) (first bounds)
-                                                 (second bounds) (second parent)))))
+                 (when (and parent (not (equal bounds parent))
+                            (not (and (consp parent) (consp bounds)
+                                      (<= (first parent) (first bounds)
+                                          (second bounds) (second parent)))))
                    (error "Widened inherited slot ~S" (getf slot :name)))
                  (cons (getf slot :read-only) bounds)))
              (variant (kind candidate index)

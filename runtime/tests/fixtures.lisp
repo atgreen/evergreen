@@ -174,7 +174,7 @@
            '((1 :constant 1 0) (2 :char 2 0 1) (3 :return 2)))
 
 (in-package #:egcl.xc)
-(let* ((ops '((1 :structure 2 (:write 0 ((8 (0 5)))) 0 1) (2 :return 2)))
+(let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ (0 5)))) 0 1) (2 :return 2)))
        (core (test-core 2 3 ops)))
   (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-SLOT-T2"
@@ -193,3 +193,13 @@
   (egcl.abi::save-test "LITERAL" 1 1 0 2 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "LITERAL-T2"
              (specialize core 1 1 nil)))
+
+(egcl.abi::save-test "OCTET-BUFFER" 304 1 2 3
+                     '((1 :vector-call 2 :octets 0 1) (2 :return 2)))
+(egcl.abi::save-test "OCTET-READ" 305 1 2 3
+                     '((1 :aref 2 0 1) (2 :return 2)))
+(let* ((ops '((1 :vector-call 3 :store 0 1 2) (2 :return 3)))
+       (core (test-core 3 4 ops)))
+  (egcl.abi::save-test "OCTET-STORE" 306 1 3 4 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OCTET-STORE-T2"
+             (specialize core 306 1 nil)))

@@ -19,6 +19,7 @@ pub(super) struct Block([usize; 2]);
 #[derive(Clone)]
 pub(super) enum Object {
     String(PackedString),
+    Octets(Box<[Block]>),
     Slots(Box<[Block]>),
 }
 
@@ -26,6 +27,7 @@ impl Object {
     fn tagged(&self) -> usize {
         match self {
             Self::String(s) => s.tagged(),
+            Self::Octets(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::Slots(words) => {
                 words.as_ptr().expose_provenance()
                     + if self.vector_p() {
@@ -40,14 +42,14 @@ impl Object {
     fn bytes(&self) -> usize {
         match self {
             Self::String(s) => s.bytes(),
-            Self::Slots(words) => size_of_val(&**words),
+            Self::Slots(words) | Self::Octets(words) => size_of_val(&**words),
         }
     }
 
     fn header(&self) -> Option<usize> {
         match self {
             Self::Slots(words) => Some(words[0].0[0]),
-            Self::String(_) => None,
+            Self::String(_) | Self::Octets(_) => None,
         }
     }
 
@@ -64,7 +66,7 @@ impl Object {
     pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
         let words: &[Block] = match self {
             Self::Slots(words) => words,
-            Self::String(_) => &[],
+            Self::String(_) | Self::Octets(_) => &[],
         };
         words
             .iter()
@@ -108,6 +110,20 @@ impl Objects {
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.insert(Object::String(PackedString::new(text)?))
+    }
+
+    // A leaf has no tagged fields, even when its bytes look like pointers.
+    pub(crate) fn octets(&mut self, len: usize, initial: u8) -> Option<usize> {
+        let count = u32::try_from(len.div_ceil(8)).ok()?.checked_add(2)?;
+        let mut blocks = Vec::new();
+        let size = (count as usize).div_ceil(2);
+        blocks.try_reserve_exact(size).ok()?;
+        blocks.push(Block([
+            header(crate::abi::OCTET_VECTOR_LAYOUT, count).ok()? as usize,
+            len << 1,
+        ]));
+        blocks.resize(size, Block([usize::from_ne_bytes([initial; 8]); 2]));
+        self.insert(Object::Octets(blocks.into_boxed_slice()))
     }
 
     pub(crate) fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
@@ -245,6 +261,7 @@ impl Objects {
 #[derive(Default)]
 pub(super) struct Copies {
     forward: HashMap<usize, usize>,
+    pub(super) octet_moves: usize,
     survivors: HashMap<usize, Object>,
 }
 
@@ -264,10 +281,10 @@ impl Copies {
         }
         let copy = source.clone();
         let target = copy.tagged();
-        if matches!(copy, Object::String(_)) {
-            space.string_moves += 1;
-        } else {
-            work.push(super::Destination::Slots(target));
+        match copy {
+            Object::String(_) => space.string_moves += 1,
+            Object::Octets(_) => self.octet_moves += 1,
+            Object::Slots(_) => work.push(super::Destination::Slots(target)),
         }
         if space.survivors.contains_key(&value) {
             space.promoted += copy.bytes();
@@ -330,5 +347,37 @@ impl super::Evacuation {
         } else {
             self.objects.survivors.insert(value, obj);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn octet_payload_is_never_traced_or_rewritten() {
+        let mut heap = ConsSpace::new(4);
+        let mut roots = [heap.objects.octets(17, 0xff).unwrap()];
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        let dead = heap.cons(10, 12).unwrap();
+        let Object::Octets(words) = heap.objects.fresh.get_mut(&roots[0]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(words.len(), 3);
+        words[1].0[0] = dead;
+        for pass in 0..3 {
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.vector_moves, usize::from(pass != 2));
+            assert_eq!(report.copied + report.promoted, 0);
+            assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+            let Object::Octets(data) = heap.objects.get(roots[0]).unwrap() else {
+                panic!()
+            };
+            assert_eq!(data[1].0, [dead, usize::MAX]);
+            assert_eq!(data[2].0[0] & 255, 255);
+            assert!(!heap.store_element(roots[0], 0, 2));
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.identity_hash(roots[0]), None);
     }
 }

@@ -1,5 +1,6 @@
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use egcl_runtime::{
+    abi::FIRST_INSTANCE_LAYOUT,
     code::Window,
     object::{LoadError, Phase, verify},
 };
@@ -69,6 +70,7 @@ fn native_pipeline() {
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
+    check_octet_guard(&files);
     check_literal_roots(&files);
     let mut w = Window::reserve(2).unwrap();
     let read = w.install(verify(&files["PARENT-X"]).unwrap()).unwrap();
@@ -494,7 +496,7 @@ fn check_argument_ranges(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(unsafe { w.invoke(target, &[]) }, Err(1));
         assert_eq!(unsafe { w.invoke(target, &[0; 258]) }, Err(1));
         let text = w.conses.string("root").unwrap();
-        let object = w.conses.instance(8, &[text]).unwrap();
+        let object = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[text]).unwrap();
         let hash = w.conses.identity_hash(object).unwrap();
         let result = unsafe { w.invoke_values(target, &[object; 7], Some(&mut [])) }.unwrap();
         let moved = result[1];
@@ -1391,7 +1393,7 @@ fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
         .install_specialized(verify(&files["STORE-SLOT-T2"]).unwrap(), base, &[])
         .unwrap();
     for target in [base, hot] {
-        let obj = w.conses.instance(8, &[2]).unwrap();
+        let obj = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[2]).unwrap();
         for bad in [12, usize::MAX - 1, w.conses.nil()] {
             assert_eq!(unsafe { w.invoke(target, &[obj, bad]) }, Err(2));
             assert_eq!(w.last_deopts, usize::from(target == hot));
@@ -1440,5 +1442,31 @@ fn check_literal_roots(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(a, b);
         assert_eq!(w.conses.fields(a), Some((42, after)));
         previous = after;
+    }
+}
+
+fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(3).unwrap();
+    let make = w.install(verify(&files["OCTET-BUFFER"]).unwrap()).unwrap();
+    let read = w.install(verify(&files["OCTET-READ"]).unwrap()).unwrap();
+    let base = w.install(verify(&files["OCTET-STORE"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    for target in [base, hot] {
+        let bytes = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
+        for (index, bad) in [
+            (2, 512),
+            (2, usize::MAX - 1),
+            (2, w.conses.nil()),
+            (4, 10),
+            (1, 10),
+        ] {
+            assert_eq!(unsafe { w.invoke(target, &[bytes, index, bad]) }, Err(2));
+            assert_eq!(w.last_deopts, usize::from(target == hot));
+            for i in [0, 2] {
+                assert_eq!(unsafe { w.invoke(read, &[bytes, i]) }.unwrap()[1], 14);
+            }
+        }
     }
 }
