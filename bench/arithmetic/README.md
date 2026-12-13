@@ -698,3 +698,14 @@ varied widely. Neither pilot establishes timing parity.
 To reproduce the aligned pilot from the repository root, run
 `PYTHONPATH=bench python3 -c 'import adaptive as a; a.KERNELS=("ARITHMETIC",); a.run(a.Path("build/aligned.csv"), 2, 0)'`.
 The complete gate still uses the default two kernels and 21 blocks.
+
+## Grouping after inlining
+
+The [NAMED pilot](inline-grouped-x64.csv) used the alignment pilot
+command with NAMED as the only kernel. Passing the caller's completed
+trip histogram to the flattened graph let the same grouping policy
+select four iterations while retaining a callable check in every copy.
+Across eight x86-64 AUTO processes the median fell to 13 instructions
+and 1.492 cycles per element. Preview SPEC took 15 and 1.807. Median
+wall times were 0.299 and 0.362 ns. Installed AUTO text grew from 821
+to 1,886 bytes. Two blocks cannot pass the timing gate.

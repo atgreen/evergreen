@@ -179,9 +179,13 @@
          (guards (inline-job-guards job))
          (misses nil)
          (recipes (assignment-recipes (machine-function-assignment machine))))
-    (labels ((exit-at (id c load store)
+    ;; Each cloned site has its own allocated recipe, but still names
+    ;; the original logical stack and the same guarded definition.
+    (labels ((original (id)
+               (or (and (cfg-origins cfg) (gethash id (cfg-origins cfg))) id))
+             (exit-at (id c load store)
                (let ((recipe (gethash (list definition 1 id :before) recipes))
-                     (frames (gethash id sites)))
+                     (frames (gethash (original id) sites)))
                  (check-inline-recipe frames recipe)
                  (restore-tagged-homes c core recipe load store)
                  (emit-inline-exit c (core-function-homes core) frames)))
@@ -195,7 +199,7 @@
                     (assert (and root (zerop (inline-frame-base root))))
                     (emit-inline-exit c (core-function-homes core) (list root))))
                  (:guard
-                  (destructuring-bind (slot expected) (gethash id guards)
+                  (destructuring-bind (slot expected) (gethash (original id) guards)
                     (let ((fail (gensym)))
                       (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
                       (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)

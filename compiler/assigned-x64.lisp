@@ -276,8 +276,9 @@
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (append (butlast form) (list target)) form))))
     (when (or checks (cfg-origins cfg))
-      (assert (not (or (and inline-encoder (cfg-origins cfg)) osr-entries force-exit))))
-    (when (cfg-origins cfg)
+      (assert (not (or osr-entries force-exit))))
+    ;; Inline misses reconstruct logical frames directly for each copy.
+    (when (and (cfg-origins cfg) (not inline-encoder))
       (maphash (lambda (id op)
                  (let ((source (gethash id (cfg-origins cfg))))
                    (when (and source (guarded-operation-p op))

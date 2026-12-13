@@ -474,7 +474,8 @@ With `:group t`, assigned T2 tries to put three copies before the
 original scalar body. The copies and the scalar body share one poll.
 Require a single latch, a unit stride, an invariant bound and at most
 16 operations drawn from constants, copies, arithmetic, LOGAND, AREF
-and equality branches to the same exit. No internal labels, calls or
+and equality branches to the same exit. On x86-64 a flattened body
+may also contain inline identity guards. No internal labels, calls or
 polls are allowed. The first signed comparison proves both tags and
 I < N. Compare the tagged difference N-I as an unsigned word against
 eight. Even across the full signed fixnum range that difference fits.
@@ -510,7 +511,12 @@ frame exit. This keeps one verified resume relocation per original
 guard. AArch64 uses each clone's own move recipe and the corresponding
 landing label in a baseline built from the unmodified Core. Neither
 target needs a new object format. Grouped jobs currently use ordinary
-entry, separate from inline paths and OSR imports.
+entry without OSR imports. The x86-64 profiled inliner transfers both
+branch observations and completed trip counts from the original
+caller. Each grouped copy checks the current callable. An inline miss
+uses the clone's physical allocation and the source site's logical
+frames to resume the caller or child. AArch64 keeps inline loops
+ungrouped.
 
 The profiled builder accepts the same opt-in switch with additional
 filters. Require a current header sample of at least 1,024 observations

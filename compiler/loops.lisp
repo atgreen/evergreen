@@ -199,7 +199,8 @@ The signed comparison already established I < N and both fixnum tags."
                    (<= (+ fresh (group-growth (1- end) rotate)) #xffffffff))
           (let ((body (subseq tail 1 end)) (scalar (gensym "SCALAR")))
             (when (and (loop for op in body always
-                         (or (member (second op) '(:add :sub :copy :constant :logand :aref))
+                         (or (member (second op) '(:add :sub :copy :constant :logand :aref
+                                                 :inline-guard))
                              (and (eq (second op) :branch-eq)
                                   (eql (fifth op) (fifth (first tail))))))
                        (or (eq policy t) (funcall policy cfg test body (group-growth (length body) rotate))))

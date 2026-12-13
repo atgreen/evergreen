@@ -104,6 +104,7 @@ fn native_pipeline() {
     check_pruned_ssa(&files);
     check_assigned(&files);
     check_inline_recovery(&files);
+    check_grouped_inline(&files);
     check_osr(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
@@ -380,6 +381,45 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_grouped_inline(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = w.install(body("GROUP-LEAF")).unwrap();
+    w.bind(0, leaf).unwrap();
+    let caller = w.install(body("GROUP-CALLER")).unwrap();
+    let hot = w
+        .install_specialized(body("GROUP-INLINE"), caller, &[leaf])
+        .unwrap();
+    let mut root = [w.conses.vector(12, 2).unwrap()];
+    for n in 0..=12 {
+        let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 6], Some(&mut root)) }.unwrap();
+        assert_eq!(got, [6 + 2 * n, 2 * n, root[0]]);
+        assert_eq!(w.last_deopts, 0);
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for i in 4..8 {
+        assert!(w.conses.store_element(root[0], i, half));
+        let got = unsafe { w.invoke_values(hot, &[22, root[0], 6], None) }.unwrap();
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(got[0]) },
+            Some((27, 2))
+        );
+        assert_eq!(&got[1..], &[22, root[0]]);
+        assert_eq!(w.last_deopts, 1);
+        assert!(w.conses.store_element(root[0], i, 2));
+        let seed = (isize::MAX as usize - 1) - i * 2;
+        assert_eq!(unsafe { w.invoke(hot, &[22, root[0], seed]) }, Err(4));
+        assert_eq!(w.last_deopts, 1);
+    }
+    let sub = w.install(body("GROUP-NEW")).unwrap();
+    w.bind(0, sub).unwrap();
+    for n in [1, 11] {
+        let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
+        assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
+        assert_eq!(w.last_deopts, 1);
+    }
 }
 
 fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {

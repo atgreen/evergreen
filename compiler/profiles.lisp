@@ -398,14 +398,20 @@ and recovery uses for precisely the arithmetic guards we actually emit."
     (maphash
      (lambda (id frames)
        (let* ((frame (car (last frames)))
-              (kind (case (instruction-op (inline-frame-instruction frame))
-                      ((:branch-eq :branch-nil :exit-ge :exit-lt) egcl.abi::+profile-branch+)
-                      (:aref egcl.abi::+profile-layout+)
-                      ((:add :sub) egcl.abi::+profile-tags+)))
-              (key (list (inline-frame-definition frame) 1 (inline-frame-site frame) kind))
-              (site (and kind (gethash key (profile-snapshot-sites snapshot)))))
-         (when site
-           (setf (gethash (list definition 1 id kind) (profile-snapshot-sites view)) site))))
+              (op (instruction-op (inline-frame-instruction frame))))
+         (flet ((transfer (kind)
+                  (let* ((key (list (inline-frame-definition frame) 1 (inline-frame-site frame) kind))
+                         (site (gethash key (profile-snapshot-sites snapshot))))
+                    (when site
+                      (setf (gethash (list definition 1 id kind) (profile-snapshot-sites view))
+                            site)))))
+           (case op
+             ((:branch-eq :branch-nil) (transfer egcl.abi::+profile-branch+))
+             ((:exit-ge :exit-lt)
+              (transfer egcl.abi::+profile-branch+)
+              (transfer egcl.abi::+profile-trips+))
+             (:aref (transfer egcl.abi::+profile-layout+))
+             ((:add :sub) (transfer egcl.abi::+profile-tags+))))))
      sites)
     view))
 
@@ -419,6 +425,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                    (lambda (core sites)
                      (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
                                              :target target :rotate (eq target :x64)
+                                             :group (eq target :x64)
                                              :hoist (eq target :x64)))))
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
