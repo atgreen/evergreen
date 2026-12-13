@@ -9,6 +9,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn main() {
+    inline_recovery();
     transfers();
     packets();
     let mut w = Window::reserve(1).unwrap();
@@ -243,4 +244,105 @@ fn transfers() {
         );
     }
     println!("AArch64 lexical exits, special restoration, cleanup, throw and GO passed");
+}
+
+fn inline_recovery() {
+    let mut w = Window::with_symbols(2, 1).unwrap();
+    let leaf = install(&mut w, 33);
+    w.bind(1, leaf).unwrap();
+    let middle = install(&mut w, 32);
+    w.bind(0, middle).unwrap();
+    let root = install(&mut w, 31);
+    let new_middle = install(&mut w, 37);
+    let new_leaf = install(&mut w, 38);
+    let half = w.numbers.rational(1, 2).unwrap();
+    for id in 34..=36 {
+        let (text, maps) = unit(id);
+        let originals = [root, middle, leaf];
+        assert!(
+            w.install_arm64_path(&text, &maps, &[root, middle, new_leaf])
+                .is_err()
+        );
+        assert!(
+            w.install_arm64_path(&text, &maps, &[root, leaf, middle])
+                .is_err()
+        );
+        let record = |kind| {
+            (44..maps.len())
+                .step_by(12)
+                .find(|&i| maps[i + 4] == kind)
+                .unwrap()
+        };
+        let jump =
+            u32::from_le_bytes(maps[record(11)..record(11) + 4].try_into().unwrap()) as usize;
+        // ADR, page pair, branch, child frame link, FP adjustment and SP.
+        for at in (jump - 4..=jump + 20).step_by(4) {
+            let mut bad = text.clone();
+            bad[at] ^= 1;
+            assert!(
+                w.install_arm64_path(&bad, &maps, &originals).is_err(),
+                "offset {at}"
+            );
+        }
+        for at in [
+            record(7),
+            record(8) + 8,
+            record(9) + 8,
+            record(11) + 4,
+            record(12) + 8,
+        ] {
+            let mut bad = maps.clone();
+            bad[at] ^= 1;
+            assert!(
+                w.install_arm64_path(&text, &bad, &originals).is_err(),
+                "record {at}"
+            );
+        }
+        let hot = w
+            .install_arm64_path(&text, &maps, &[root, middle, leaf])
+            .unwrap();
+        assert!(w.metadata(hot).unwrap().returns.is_empty());
+        for (input, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(hot, &[input, old], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, exits);
+            assert_eq!(values.len(), 4);
+            assert_eq!(unsafe { rational_parts(values[0]) }, Some(expected));
+            assert_ne!(values[1], old);
+            assert_eq!(values[1], values[3]);
+            assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
+            assert_eq!(values[2], 2);
+        }
+        assert_eq!(
+            unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) },
+            Err(4)
+        );
+        assert_eq!(w.last_deopts, 1);
+        // Rebind inside the recovered leaf. Suspended T1 callers must
+        // keep their original continuations until this invocation returns.
+        let old = w.conses.cons(30, 32).unwrap();
+        let (res, changed) =
+            unsafe { w.invoke_rebinding(hot, &[half, old], &mut [], leaf, 1, new_leaf) }.unwrap();
+        assert!(changed);
+        let values = res.unwrap();
+        assert_eq!(unsafe { rational_parts(values[0]) }, Some((3, 2)));
+        assert_eq!(values[1], values[3]);
+        assert_eq!(w.conses.fields(values[1]), Some((30, 32)));
+        assert_eq!(values[2], 2);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(
+            unsafe { w.invoke_values(hot, &[4, 6], Some(&mut [])) }.unwrap(),
+            [84, 6, 0, 6]
+        );
+        assert_eq!(w.last_deopts, 1);
+        w.bind(1, leaf).unwrap();
+        w.bind(0, new_middle).unwrap();
+        assert_eq!(
+            unsafe { w.invoke_values(hot, &[4, 6], Some(&mut [])) }.unwrap(),
+            [6, 4, 0, 6]
+        );
+        assert_eq!(w.last_deopts, 1);
+        w.bind(0, middle).unwrap();
+    }
+    println!("AArch64 three-frame inline recovery and guard misses passed");
 }

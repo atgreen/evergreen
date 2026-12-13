@@ -16,7 +16,7 @@
 
 (defun arm64-assembly (machine &key baseline return-barriers installable
                                     (exits (make-hash-table :test #'equal))
-                                    template definition revision)
+                                    template definition revision inline-path inline-sites inline-guards)
   (if machine
       (assert (and (not template) (eq :arm64 (machine-function-target machine))))
       (assert (and template installable (not baseline) (not return-barriers))))
@@ -88,8 +88,47 @@
              (line "ldr x9,[x28,#~D]" egcl.abi::+exec-deopts+)
              (line "add x9,x9,#1")
              (line "str x9,[x28,#~D]" egcl.abi::+exec-deopts+)
-             (line "sub sp,x29,#~D" (* 16 (ceiling homes 2)))
-             (line "b ~A" (landing key)))
+             (if inline-path
+                 (let ((frames (gethash (third key) inline-sites)))
+                   (check-inline-recipe frames recipe)
+                   (expand-frames frames))
+                 (progn
+                   (line "sub sp,x29,#~D" (* 16 (ceiling homes 2)))
+                   (line "b ~A" (landing key)))))
+           (expand-frames (frames)
+             ;; Homes are already in T1 order. Keep SP below every slice
+             ;; until the final FP is installed. BLR in the actual parent
+             ;; supplies the mapped return address for each next child.
+             (assert frames)
+             (loop for (frame child) on frames
+                   for size = (* 16 (ceiling (core-function-homes (inline-frame-core frame)) 2))
+                   for stride = (+ size 16) do
+               (if child
+                   (progn
+                     (assert (= (+ (inline-frame-base frame) (/ stride 8)) (inline-frame-base child)))
+                     (line "adr x9,.+16"))
+                   (line "sub sp,x29,#~D" size))
+               (record (cond ((not child) 12) ((inline-frame-packet frame) 11) (t 10))
+                       (inline-frame-site frame))
+               (line ".inst 0x90000010") ; ADRP X16
+               (line "add x16,x16,#0")
+               (line "br x16")
+               (when child
+                 (line "stp x29,x30,[x29,#-~D]" stride)
+                 (line "sub x29,x29,#~D" stride))))
+           (guard-callee (id)
+             (destructuring-bind (slot expected) (gethash id inline-guards)
+               (let* ((done (label (gensym))) (key (list def rev id :before)))
+                 (record 8 slot)
+                 (line ".inst 0x90000009")
+                 (line "ldr x7,[x9]")
+                 (record 9 expected)
+                 (line ".inst 0x90000009")
+                 (line "ldr x9,[x9]")
+                 (line "cmp x7,x9")
+                 (line "b.eq ~A" done)
+                 (recover key (gethash key (assignment-recipes plan)))
+                 (line "~A:" done))))
            (record (kind value)
              (when installable
                (line "0:")
@@ -139,7 +178,7 @@
                (continuation id t)))
            (guarded (op)
              (assert (not baseline))
-             (setf needs-baseline t)
+             (unless inline-path (setf needs-baseline t))
              (let* ((key (resume-state-key (instruction-before (machine-op-source op))))
                     (recipe (gethash key (assignment-recipes plan)))
                     (at (frame-recipe-point recipe))
@@ -297,6 +336,9 @@
                         egcl.abi::+abi-version+ egcl.abi::+tag-version+
                         egcl.abi::+call-version+ egcl.abi::+map-version+
                         egcl.abi::+primitive-version+ def rev arity homes))
+            (loop for (identity original) in inline-path do
+              (line ".long ~D,7,~D" (+ (ash (core-function-arity original) 16)
+                                       (core-function-homes original)) identity))
             (line ".popsection"))
           (record 0 total))
         (unless baseline (line ".global egcl_body_~D" def))
@@ -319,6 +361,9 @@
               for target = (gethash id (move-schedule-targets schedule))
               when (or template (gethash id reachable)) do
                 (moves (gethash id (move-schedule-before schedule)))
+                (when (and template (or (member kind '(:add :sub))
+                                        (and (member kind '(:call :save-call)) (<= (length args) 8))))
+                  (record 6 id))
                 (ecase (if selected :selected kind)
                   (:selected (if (member (machine-op-opcode selected) '(:guard-add :guard-sub))
                                  (guarded selected) (arithmetic selected)))
@@ -380,6 +425,7 @@
                               (:go egcl.abi::+ctrl-go+))
                             :home (first args) :index (or (second args) 0))
                    (line "b ~A" (label transfer)))
+                  (:inline-guard (guard-callee id))
                   (:poll (poll id))
                   ((:call :save-call :forward-call)
                    (named-call fixed (second args) kind)
@@ -426,3 +472,11 @@
 (defun arm64-t1-assembly (core definition revision)
   "Emit directly from trusted Core, including exceptional landing blocks."
   (arm64-assembly nil :template core :definition definition :revision revision :installable t))
+
+(defun arm64-inline-assembly (path &key (bank (register-bank :arm64)))
+  (assert (= (length path) (length (remove-duplicates path :key #'first))))
+  (multiple-value-bind (core sites guards) (flatten-inline-path path)
+    (let ((machine (build-assigned-machine core (caar path) 1 :target :arm64
+                                           :bank bank :guard-fixnums t)))
+      (arm64-assembly machine :installable t :inline-path path
+                              :inline-sites sites :inline-guards guards))))

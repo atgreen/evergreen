@@ -105,9 +105,26 @@ impl Unit {
         let mut required = Vec::new();
         for (i, &insn) in code.iter().enumerate() {
             let pc = i as u32 * 4;
+            if insn == 0x90000010 {
+                if i == 0 || !code[i + 1..].starts_with(&[0x91000210, 0xd61f0200]) {
+                    return Err(LoadError::Resume);
+                }
+                required.push((pc + base, 10));
+            }
             if insn == 0x90000009 {
                 let kind = match code.get(i + 1) {
                     Some(0xf9400127) if code[i + 2..].starts_with(&[0xf84050e9, 0xd63f0120]) => 1,
+                    Some(0xf9400127)
+                        if code[i + 2..].starts_with(&[0x90000009, 0xf9400129, 0xeb0900ff]) =>
+                    {
+                        8
+                    }
+                    Some(0xf9400129)
+                        if code[i + 2..].starts_with(&[0xeb0900ff])
+                            && code[..i].ends_with(&[0x90000009, 0xf9400127]) =>
+                    {
+                        9
+                    }
                     Some(0xf9400129)
                         if base == 0
                             && code
@@ -172,9 +189,10 @@ impl Unit {
             required.push((base + pc + 4, kind));
             sites.push((pc + 4, site));
         }
-        if !required
-            .into_iter()
-            .eq(records.chunks_exact(3).map(|r| (r[0], r[1])))
+        if !required.into_iter().eq(records
+            .chunks_exact(3)
+            .filter(|r| r[1] != 6)
+            .map(|r| (r[0], if matches!(r[1], 11 | 12) { 10 } else { r[1] })))
         {
             return Err(LoadError::Fixup);
         }
@@ -220,15 +238,184 @@ impl Unit {
             returns: pcs(Site::Return),
             rest_start: None,
             checkpoints: vec![],
-            resumes: vec![],
+            resumes: resume_points(code, records)?,
         })
     }
+}
+
+// Only trusted T1 templates carry operation sites. Derive the parent's
+// call PC and count from its verified sequence, never from the inline unit.
+fn resume_points(code: &[u32], records: &[u32]) -> Result<Vec<crate::object::Resume>, LoadError> {
+    let mut points = vec![];
+    let mut ids = BTreeSet::new();
+    let load = |op: u32, r: u32| op & !0x1ff000 == 0xf84003a0 | r;
+    for (i, r) in records
+        .chunks_exact(3)
+        .enumerate()
+        .filter(|(_, r)| r[1] == 6)
+    {
+        let pc = r[0];
+        if !pc.is_multiple_of(4) || !ids.insert(r[2]) {
+            return Err(LoadError::Resume);
+        }
+        let ops = code.get(pc as usize / 4..).ok_or(LoadError::Resume)?;
+        let mut packet = false;
+        let mut direct_call = None;
+        let arithmetic = matches!(ops,
+            [a,b,0xaa1c03e0,0xd2800003|0xd2800023,0xf9403389,0xd63f0120,..]
+                if load(*a,1) && load(*b,2));
+        if !arithmetic {
+            let [slot, 1, _, ret, kind @ (3 | 5), _, ..] = &records[(i + 1) * 3..] else {
+                return Err(LoadError::Resume);
+            };
+            if slot.checked_add(16) != Some(*ret) || *slot <= pc {
+                return Err(LoadError::Resume);
+            }
+            let count = code[*slot as usize / 4 - 1];
+            if count & !0x1fffe0 != 0xd2800006 {
+                return Err(LoadError::Resume);
+            }
+            let argc = (count >> 5) & 0xffff;
+            packet = *kind == 5;
+            // The inline path admits register arguments only.
+            if argc > 6 {
+                return Err(LoadError::Resume);
+            }
+            let skip = if packet { 5 } else { 0 };
+            if *slot - pc != (skip + argc + 1) * 4
+                || (packet
+                    && (!ops.starts_with(&[
+                        0xd2800001,
+                        0xaa1c03e0,
+                        helper_load(EXEC_PREPARE),
+                        0xd63f0120,
+                    ]) || ops[4] & 0xff00001f != 0xb5000000))
+                || !(0..argc).all(|n| load(ops[(skip + n) as usize], n))
+            {
+                return Err(LoadError::Resume);
+            }
+            direct_call = Some((ret - 4, argc));
+        }
+        points.push(crate::object::Resume {
+            operation: r[2],
+            pc,
+            phase: Phase::Before,
+            slot: direct_call.map(|_| records[(i + 1) * 3 + 2]),
+            packet,
+            direct_call,
+        });
+    }
+    Ok(points)
+}
+
+fn inline_targets(
+    frames: &[&Body],
+    code: &[u32],
+    records: &[u32],
+) -> Result<std::collections::BTreeMap<u32, usize>, LoadError> {
+    let mut targets = std::collections::BTreeMap::new();
+    let mut depth = 0;
+    let mut next = None;
+    let mut guards = vec![];
+    let mut pending_slot = None;
+    for r in records.chunks_exact(3) {
+        let (pc, kind, op) = (r[0], r[1], r[2]);
+        if next.is_some_and(|p| p != pc || !matches!(kind, 10..=12)) {
+            return Err(LoadError::Resume);
+        }
+        if kind == 8 && pending_slot.replace(op).is_some() {
+            return Err(LoadError::Resume);
+        }
+        if kind == 9 {
+            if frames
+                .get(guards.len() + 1)
+                .is_none_or(|b| b.metadata.definition != op)
+            {
+                return Err(LoadError::Resume);
+            }
+            if pending_slot.is_none()
+                || code
+                    .get(pc as usize / 4 + 3)
+                    .is_none_or(|op| op & 0xff00001f != 0x54000000)
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        if !(10..=12).contains(&kind) {
+            continue;
+        }
+        let body = frames.get(depth).ok_or(LoadError::Resume)?;
+        let m = &body.metadata;
+        let point = m
+            .resumes
+            .iter()
+            .find(|p| p.operation == op)
+            .ok_or(LoadError::Resume)?;
+        let i = pc as usize / 4;
+        let size = m.frame.size;
+        let target = if kind == 12 {
+            // A guard miss resumes the guarded lookup. Every parent
+            // in subsequent chains must refer to that exact call site.
+            if let Some(slot) = pending_slot.take() {
+                if depth != guards.len() || point.slot != Some(slot) {
+                    return Err(LoadError::Resume);
+                }
+                guards.push(op);
+            } else if point.direct_call.is_some() {
+                return Err(LoadError::Resume);
+            }
+            if code[i - 1] != 0xd10003bf | size << 10 {
+                return Err(LoadError::Resume);
+            }
+            depth = 0;
+            next = None;
+            point.pc
+        } else {
+            if guards.get(depth) != Some(&op) {
+                return Err(LoadError::Resume);
+            }
+            let (call, argc) = point.direct_call.ok_or(LoadError::Resume)?;
+            depth += 1;
+            let child = frames.get(depth).ok_or(LoadError::Resume)?;
+            let stride = size + 16;
+            if !child.metadata.arity.contains(&argc)
+                || point.packet != (kind == 11)
+                || code[i - 1] != 0x10000089
+                || !code[i + 3..].starts_with(&[
+                    0xa9007bbd | ((128 - stride / 8) << 15),
+                    0xd10003bd | stride << 10,
+                ])
+            {
+                return Err(LoadError::Resume);
+            }
+            next = Some(pc + 24);
+            call
+        };
+        targets.insert(pc, body.start + target as usize);
+    }
+    if next.is_some()
+        || pending_slot.is_some()
+        || (!frames.is_empty() && (guards.len() + 1 != frames.len() || targets.is_empty()))
+    {
+        return Err(LoadError::Resume);
+    }
+    Ok(targets)
 }
 
 impl Window {
     /// Install one trusted compiler unit and its optional canonical fallback.
     /// This validates transport and maps, not arbitrary native instructions.
     pub fn install_arm64(&mut self, text: &[u8], section: &[u8]) -> Result<usize, LoadError> {
+        self.install_arm64_path(text, section, &[])
+    }
+
+    /// Original T1 bodies, outermost first, are pinned by this window.
+    pub fn install_arm64_path(
+        &mut self,
+        text: &[u8],
+        section: &[u8],
+        originals: &[usize],
+    ) -> Result<usize, LoadError> {
         let table = words(section)?;
         let &[
             OBJECT_MAGIC,
@@ -274,6 +461,38 @@ impl Window {
         };
         let mut parts = vec![];
         let mut rest = records;
+        let mut frames = vec![];
+        let mut identities = BTreeSet::new();
+        let mut budget = 0;
+        for &id in originals {
+            let body = self.bodies.get(id).ok_or(LoadError::Resume)?;
+            let m = &body.metadata;
+            let [layout, 7, identity, tail @ ..] = rest else {
+                return Err(LoadError::Resume);
+            };
+            if body.specialized
+                || m.definition != *identity
+                || m.revision != 1
+                || !identities.insert(*identity)
+                || *m.arity.start() > 6
+                || layout >> 16 != *m.arity.start()
+                || (layout & 0xffff) * 8 != m.frame.tagged_end
+            {
+                return Err(LoadError::Resume);
+            }
+            budget += m.frame.size / 8 + 2;
+            frames.push(body);
+            rest = tail;
+        }
+        if let Some(root) = frames.first()
+            && (frames.len() < 2
+                || budget != homes
+                || root.metadata.definition != definition
+                || revision != 1
+                || !root.metadata.arity.contains(&arity))
+        {
+            return Err(LoadError::Resume);
+        }
         let mut slots = BTreeSet::new();
         let mut revocable = false;
         while !rest.is_empty() {
@@ -291,14 +510,25 @@ impl Window {
             let (sites, next) = tail.split_at(count * 3);
             let end = next.first().map_or(text.len(), |&pc| pc as usize);
             let body = code.get(base / 4..end / 4).ok_or(LoadError::Bounds)?;
+            // Inline sites and original T1 entries use unit-relative PCs.
+            // A paired fallback has only the ordinary call and poll records.
+            if (base != 0 || !next.is_empty()) && sites.chunks_exact(3).any(|r| r[1] >= 6) {
+                return Err(LoadError::Resume);
+            }
             let meta = unit.metadata(body, header[0], header[2], sites)?;
+            let targets = inline_targets(&frames, body, sites)?;
+            if !frames.is_empty()
+                && (!next.is_empty() || sites.chunks_exact(3).any(|r| matches!(r[1], 2 | 6)))
+            {
+                return Err(LoadError::Resume);
+            }
             parts.push((base, end - base, meta));
             for r in sites.chunks_exact(3) {
-                if r[1] != 1 && r[2] != 0 {
+                if matches!(r[1], 2..=5) && r[2] != 0 {
                     return Err(LoadError::Format);
                 }
                 let offset = match r[1] {
-                    1 => {
+                    1 | 8 => {
                         let slot = self.slot(r[2])?;
                         if slot.load(Ordering::Acquire) == 0 {
                             return Err(LoadError::Undefined(r[2]));
@@ -306,6 +536,15 @@ impl Window {
                         slots.insert(r[2]);
                         r[2] as usize * 8
                     }
+                    9 => {
+                        start
+                            + size
+                            + 8 * frames
+                                .iter()
+                                .position(|b| b.metadata.definition == r[2])
+                                .ok_or(LoadError::Resume)?
+                    }
+                    10..=12 => targets[&r[0]],
                     2 => {
                         revocable = true;
                         start + size
@@ -317,16 +556,31 @@ impl Window {
                 let pc = r[0] as usize;
                 let delta = ((offset >> 12) as i64 - ((start + pc) >> 12) as i64) as u32;
                 code[pc / 4] |= ((delta & 3) << 29) | (((delta >> 2) & 0x7ffff) << 5);
-                code[pc / 4 + 1] |= ((offset as u32 & 4095) >> 3) << 10;
+                let low = offset as u32 & 4095;
+                code[pc / 4 + 1] |= (if r[1] >= 10 { low } else { low >> 3 }) << 10;
             }
             rest = next;
         }
-        let extent = size + if revocable { granule } else { 0 };
+        let extent = size
+            + if revocable || !frames.is_empty() {
+                granule
+            } else {
+                0
+            };
         if parts.is_empty() || extent > WINDOW - start || (revocable && parts.len() != 2) {
             return Err(LoadError::Bounds);
         }
         self.protect(start, extent, RW)?;
         let entry = unsafe { self.base.as_ptr().add(start) };
+        for (i, &id) in originals.iter().enumerate() {
+            unsafe {
+                entry
+                    .add(size)
+                    .cast::<usize>()
+                    .add(i)
+                    .write(self.callable(id)?);
+            }
+        }
         // One mutator. No entry can be observed until after cache maintenance.
         unsafe {
             entry
@@ -349,7 +603,7 @@ impl Window {
             }
             (word, entry.addr() + parts[1].0)
         });
-        let paired = parts.len() == 2;
+        let paired = parts.len() == 2 || !frames.is_empty();
         for (offset, len, metadata) in parts {
             let callable = Box::new(Callable {
                 header: header(CALLABLE_LAYOUT, 4).unwrap(),

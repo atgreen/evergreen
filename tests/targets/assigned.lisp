@@ -3,7 +3,7 @@
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
                 "front" "optimize" "regalloc" "facts" "cfg" "pruned" "loops"
-                "ranges" "select" "live" "assign" "assigned-arm64"))
+                "ranges" "select" "live" "assign" "inline" "assigned-arm64"))
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
@@ -103,3 +103,25 @@
       do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                               :direction :output :if-exists :supersede)
            (write-string (arm64-t1-assembly core id 1) out)))))
+
+(when (fourth sb-ext:*posix-argv*)
+  (flet ((test-core (arity homes ops)
+           (make-core-function :arity arity :homes homes :operations ops))
+         (save-unit (id text)
+           (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                                :direction :output :if-exists :supersede)
+             (write-string text out))))
+    (let* ((root (test-core 2 5 '((1 :constant 2 0) (2 :write-special 2 0)
+                                  (3 :save-call nil 0 0 1) (4 :poll)
+                                  (5 :bind-values 2 3) (6 :read-special 4 0)
+                                  (7 :return 2 3 4 1))))
+           (middle (test-core 2 3 '((1 :call 2 1 0) (2 :poll) (3 :return 2 1))))
+           (leaf (test-core 1 3 '((1 :read-special 1 0) (2 :constant 2 1)
+                                  (3 :add 1 1 2) (4 :write-special 1 0)
+                                  (5 :add 0 0 1) (6 :poll) (7 :return 0))))
+           (path (list (list 31 root 3) (list 32 middle 1) (list 33 leaf nil))))
+      (loop for (id core) in path do (save-unit id (arm64-t1-assembly core id 1)))
+      (loop for bank in '(nil (10) (10 11 19)) for id from 34
+            do (save-unit id (arm64-inline-assembly path :bank bank)))
+      (save-unit 37 (arm64-t1-assembly (test-core 2 2 '((1 :return 1 0))) 32 2))
+      (save-unit 38 (arm64-t1-assembly (test-core 1 1 '((1 :constant 0 42) (2 :return 0))) 33 2)))))
