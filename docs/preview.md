@@ -660,3 +660,39 @@ Run `python3 tests/selfhost/core.py build/compiler.cold` for host-free
 dump, restore, file integrity and startup checks. Pass the explicit
 companion path as a second argument to `tests/selfhost/repl.py` to
 require mapped startup during the pipe and terminal checks.
+
+## Saving a native application
+
+Compile the following file with `target/release/egcl --cold-file
+build/compiler.cold hello.lisp` on Linux x86-64.
+
+```lisp
+(defun hello ()
+  (write-line "Hello from the saved heap"))
+(defun main ()
+  (egcl-ext:save-lisp-and-die "hello" :executable t
+                              :application t :toplevel #'hello))
+```
+
+Run `./hello` in a fresh process. For a separate image, omit
+`:executable t` and run `target/release/egcl --image hello` with the
+same runtime build. Both forms read the new process command line.
+Choose an unused path. Saving unwinds the Lisp stack, including
+UNWIND-PROTECT cleanups, before writing the heap. Open input files
+prevent saving. The destination appears only after a successful write.
+
+The loader verifies and relinks the saved T1 file unit, maps its heap,
+and invokes a dedicated Lisp entry. Load forms and MAIN do not rerun.
+The entry calls each function designator in `EGCL-EXT:*INIT-HOOKS*` in
+list order and then the zero-argument toplevel. Normal return exits
+successfully. Use `EGCL::%EXIT` to return another status. Application
+mode requires a toplevel. Without either option, only the hooks run.
+
+The executable contains the runtime followed by the application image
+and a footer with its offset. Build identity covers the runtime prefix.
+The separate image begins with EGUNIT01, compiler identity, entry ordinal,
+code length and checksum, followed by the native unit and 16-byte-aligned
+heap. Checksums detect accidental damage. **Only load trusted files.**
+Saving a live REPL with its incremental compiler and saving T2 code are
+outside this file-unit path. Run `python3 tests/selfhost/application.py
+build/compiler.cold` to check both formats.

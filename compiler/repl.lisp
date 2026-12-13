@@ -80,6 +80,7 @@
                             (loop for v in specials collect `(setf ,v nil)))
                         ,@(cond (first `((setf ,registry (,(intern "%LOAD" packages) ',rows))
                                          (setf *gensym-counter* 0)
+                                         (setf egcl-ext:*init-hooks* nil)
                                          ,@(loop for binding in (io-bindings s nil)
                                                  collect (cons 'setf binding))
                                          ,@(loop for binding in (standard-stream-bindings s)

@@ -68,6 +68,7 @@ const PREVIEW: &str = concat!(
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
 Usage: egcl [--repl [IMAGE [CORE]]]
        egcl --dump-core IMAGE CORE
+       egcl --image APPLICATION [-- ARG ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
        egcl --build-cold SOURCE IMAGE
@@ -438,6 +439,15 @@ fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), Stri
     write().map_err(|e| e.to_string())
 }
 
+#[path = "application.rs"]
+mod application;
+
+enum Image<'a> {
+    Interactive(Interactive<'a>),
+    File,
+    Application(application::Restore),
+}
+
 struct Interactive<'a> {
     window: &'a mut Window,
     initialized: bool,
@@ -453,11 +463,20 @@ fn execute(
     trace: bool,
     profile: Option<&mut dyn Write>,
     listing: bool,
-    image: Option<Interactive<'_>>,
+    image: Option<Image<'_>>,
 ) -> Completion {
     // One compiler per CLI process. The nested file execution and REPL
     // windows inherit the image identity, never a hash of the user's file.
     static COMPILER_ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let (image, mut application, can_save) = match image {
+        Some(Image::Application(app)) => (None, Some(app), true),
+        Some(Image::File) => (None, None, true),
+        Some(Image::Interactive(i)) => (Some(i), None, false),
+        None => (None, None, false),
+    };
+    if let Some(app) = &application {
+        let _ = COMPILER_ID.set(app.compiler);
+    }
     let implicit = tier == "auto-core";
     let repl = implicit || matches!(tier, "repl" | "dump-core");
     let dump = tier == "dump-core";
@@ -537,7 +556,7 @@ fn execute(
         } else {
             args.len()
         };
-        if !listing && slot == entry && !counts.contains(&(argc as u32)) {
+        if application.is_none() && !listing && slot == entry && !counts.contains(&(argc as u32)) {
             let expected = if counts.start() == counts.end() {
                 counts.start().to_string()
             } else {
@@ -615,6 +634,11 @@ fn execute(
         }
         bodies[slot] = id;
     }
+    let entry = if let Some(app) = &mut application {
+        app.restore(w, count)?
+    } else {
+        entry
+    };
     let selected = bodies[entry];
     if listing {
         return disassemble(w, selected, &names[entry], tier).map(|_| None);
@@ -745,6 +769,24 @@ fn execute(
     if let Some(status) = exit_status(w, unhandled, &values) {
         return Ok(Some(status));
     }
+    if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
+        && w.symbol(index) == Some(*tag)
+    {
+        if !can_save {
+            return Err("save-lisp-and-die requires a native --cold-file unit".into());
+        }
+        let name = w.string_value(*path).ok_or("invalid image path")?;
+        let start = w.image_entry(*resume).ok_or("invalid image entry")?;
+        application::save(
+            w,
+            &name,
+            *executable != w.conses.nil(),
+            bytes,
+            *COMPILER_ID.get().unwrap(),
+            start,
+        )?;
+        return Ok(Some(0));
+    }
     if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
         && w.symbol(index) == Some(*tag)
     {
@@ -762,7 +804,15 @@ fn execute(
         if rebuild {
             return save_cold(&args[1], &unit).map(|_| None);
         }
-        return execute(&unit, "T1", &args[1..], trace, None, false, None);
+        return execute(
+            &unit,
+            "T1",
+            &args[1..],
+            trace,
+            None,
+            false,
+            Some(Image::File),
+        );
     }
     if cold {
         return run_cold(w, &values, &args[1..], trace).map(|_| None);
@@ -901,7 +951,15 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
 mod repl;
 
 pub(super) fn run() -> Completion {
+    let mut runtime = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+    if let Some(offset) = Window::application_offset(&mut runtime).map_err(|e| e.to_string())? {
+        return application::start(runtime, offset);
+    }
     let mut args = env::args().skip(1);
+    if env::args().nth(1).as_deref() == Some("--image") {
+        let path = args.nth(1).ok_or("missing application image")?;
+        return application::start(std::fs::File::open(path).map_err(|e| e.to_string())?, 0);
+    }
     if args.len() == 0
         || matches!(
             env::args().nth(1).as_deref(),

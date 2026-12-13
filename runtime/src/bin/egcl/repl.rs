@@ -31,13 +31,13 @@ fn initialize(
         false,
         None,
         false,
-        Some(Interactive {
+        Some(Image::Interactive(Interactive {
             window: image,
             initialized: false,
             installed: &mut installed,
             transcript: None,
             restore,
-        }),
+        })),
     )?
     .map_or(Ok(()), |code| {
         Err(format!("unexpected exit {code} during core initialization"))
@@ -163,13 +163,13 @@ pub(super) fn run(
                     false,
                     None,
                     false,
-                    Some(Interactive {
+                    Some(Image::Interactive(Interactive {
                         window: &mut image,
                         initialized,
                         installed: &mut installed,
                         transcript: Some(transcript >> 1),
                         restore: None,
-                    }),
+                    })),
                 );
                 if !installed || matches!(result, Ok(Some(_))) {
                     return result;

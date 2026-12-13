@@ -146,6 +146,7 @@
                (setf (gethash sym (session-helpers s)) fn
                      (gethash (library-binding s sym) (session-helpers s)) fn)))
         (extension 'egcl::%exit #'egcl::%exit)
+        (extension 'egcl-ext:save-lisp-and-die #'egcl-ext:save-lisp-and-die)
         (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
         (extension 'egcl-ext:raw-command-line-arguments #'egcl-ext:raw-command-line-arguments)
         (extension 'egcl-ext:getcwd #'egcl-ext:getcwd)
@@ -442,6 +443,7 @@
                (,store ,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
                        (,(intern "%PATHNAME" pkg) (or (,(intern "%GETCWD" pkg)) "")))
                ,@(loop for binding in (standard-stream-bindings s) collect (cons store binding))
+               (,store ,(target-symbol (session-world s) "EGCL-EXT" "*INIT-HOOKS*") nil)
                (,store ,(standard-name s "*GENSYM-COUNTER*") 0)
                ,@(loop for binding in (io-bindings s nil) collect (cons store binding))
                ,@initializers))
@@ -563,6 +565,7 @@
                               (needed (world-stream-package world))
                               (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
                               (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+                              (position (target-symbol world "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))
                               (position (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*") (session-symbol-pool s))
                               (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
                       (slot (library-binding s (standard-name s "FIND-PACKAGE"))))

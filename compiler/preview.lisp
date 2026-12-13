@@ -294,6 +294,7 @@
         (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers)))) names)
                   (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
                   (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+                  (position (target-symbol w "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))
                   (position (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*") (session-symbol-pool s))
                   (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
           (allocate-slot (intern "%FIND-PACKAGE" packages)))

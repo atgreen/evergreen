@@ -14,6 +14,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 tests/selfhost/readtable.sh "$out/image"
 python3 tests/selfhost/exit.py "$out/image"
 python3 tests/selfhost/argv.py "$out/image"
+python3 tests/selfhost/application.py "$out/image"
 cp -f tests/selfhost/stdio.lisp "$out/stdio.lisp"
 cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"

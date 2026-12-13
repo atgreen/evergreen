@@ -506,6 +506,7 @@
                  (,(standard-name s "*PACKAGE*") (,(standard-name s "FIND-PACKAGE") ,current))
                  (,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
                   (,(intern "%PATHNAME" pkg) (or (,(intern "%GETCWD" pkg)) "")))
+                 (,(target-symbol (session-world s) "EGCL-EXT" "*INIT-HOOKS*") nil)
                  (,(standard-name s "*GENSYM-COUNTER*") 0)
                  ,@(io-bindings s nil))
              ,@(loop for init in initializers collect (list init))

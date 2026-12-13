@@ -125,8 +125,22 @@
     (%write-diagnostic (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
     nil))
 
-;; Return to the embedding boundary through normal Lisp cleanup. Two
-;; values distinguish an exit request from a three-value condition.
+;; Unwind before snapshotting. Keep the closure in a traced global and
+;; use a fixed native entry to reestablish dynamic handler state.
+(declaim (special *saved-toplevel*))
+
+(defun %resume-image ()
+  (let ((*handlers* nil) (*restarts* nil) (*associations* nil))
+    (catch '%unhandled
+      (dolist (hook egcl-ext:*init-hooks*) (funcall hook))
+      (when *saved-toplevel* (funcall *saved-toplevel*))
+      (values))))
+
+(defun %save-image (filename executable toplevel)
+  (setf *saved-toplevel* toplevel)
+  (throw '%unhandled (values '%unhandled filename executable #'%resume-image)))
+
+;; Two values distinguish exit from a condition (three) or save (four).
 (defun %exit (&optional (code 0))
   (throw '%unhandled (values '%unhandled (if (typep code 'fixnum) code 0))))
 

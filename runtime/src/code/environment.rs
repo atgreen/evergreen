@@ -13,6 +13,19 @@ impl Window {
         self.compiler_id = id;
     }
 
+    /// An application appends its image to the unmodified Linux runtime.
+    pub fn application_offset(file: &mut std::fs::File) -> std::io::Result<Option<u64>> {
+        use std::io::{Read, Seek, SeekFrom};
+        if file.metadata()?.len() < 16 {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::End(-16))?;
+        let mut footer = [0; 16];
+        file.read_exact(&mut footer)?;
+        Ok((&footer[8..] == b"EGCLAPP1")
+            .then(|| u64::from_le_bytes(footer[..8].try_into().unwrap())))
+    }
+
     /// Cache partition only. FASL readers must still validate the ABI.
     pub fn build_fingerprint(compiler_id: u64) -> Option<String> {
         use std::{
@@ -22,7 +35,15 @@ impl Window {
         static BINARY: OnceLock<u64> = OnceLock::new();
         if BINARY.get().is_none() {
             let mut hash = DefaultHasher::new();
-            hash.write(&std::fs::read("/proc/self/exe").ok()?);
+            use std::io::{Read, Seek};
+            let mut file = std::fs::File::open("/proc/self/exe").ok()?;
+            let len = Self::application_offset(&mut file)
+                .ok()?
+                .unwrap_or(file.metadata().ok()?.len());
+            file.rewind().ok()?;
+            let mut binary = Vec::new();
+            file.take(len).read_to_end(&mut binary).ok()?;
+            hash.write(&binary);
             let _ = BINARY.set(hash.finish());
         }
         Some(format!("{:016x}{compiler_id:016x}", BINARY.get()?))

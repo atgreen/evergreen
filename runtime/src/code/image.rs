@@ -10,6 +10,11 @@ impl Window {
         values
     }
 
+    /// Persist the entry ordinal, never a process-local callable address.
+    pub fn image_entry(&self, callable: usize) -> Option<usize> {
+        (0..self.bodies.len()).find(|&i| self.callable(i) == Ok(callable))
+    }
+
     pub fn record_helpers(&mut self) {
         self.helpers.as_mut().expect("compiler enabled").recording = Some(Vec::new());
     }

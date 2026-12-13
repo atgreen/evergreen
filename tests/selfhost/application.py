@@ -1,0 +1,59 @@
+"""Start a saved native application without source or a host compiler."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
+image = Path(sys.argv[1]).resolve()
+
+
+def run(command, status, output):
+    p = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
+                       capture_output=True, text=True, timeout=120)
+    assert (p.returncode, p.stdout, p.stderr) == (status, output, ""), p
+
+
+with tempfile.TemporaryDirectory() as work:
+    source = Path(work) / "hooks.lisp"
+    source.write_text("(defun main () egcl-ext:*init-hooks*)")
+    run([binary, "--cold-file", image, source], 0, "NIL\n")
+    repl = subprocess.run([binary, "--repl", image, str(image) + ".core"],
+                          cwd=work, env={"PATH": "/nonexistent"},
+                          input="egcl-ext:*init-hooks*\n", capture_output=True,
+                          text=True, timeout=90)
+    assert (repl.returncode, repl.stdout, repl.stderr) == (0, "NIL\n", ""), repl
+
+for executable in (False, True):
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "app.lisp"
+        app = Path(work) / "saved"
+        source.write_text("""
+(defparameter *state* (list 40))
+(defun initialize () (incf (car *state*)))
+(defun main ()
+  (write-string "saving")
+  (push 'initialize egcl-ext:*init-hooks*)
+  (let ((delta 1))
+    (unwind-protect
+        (egcl-ext:save-lisp-and-die #P"saved" :executable EXEC-P :application t
+          :toplevel (lambda ()
+                      (write-string (car (last (egcl-ext:raw-command-line-arguments))))
+                      (egcl::%exit (+ delta (car *state*)))))
+      (write-string "cleanup"))))
+""".replace("EXEC-P", "t" if executable else "nil"))
+        run([binary, "--cold-file", image, source], 0, "savingcleanup")
+        source.unlink()
+        command = [app] if executable else [binary, "--image", app]
+        for arg in ["first", "second λ"]:
+            run([*command, "--", arg], 42, arg)
+        if not executable:
+            clean = app.read_bytes()
+            for offset, message in [(40, "damaged application code"), (-1, "damaged core")]:
+                damaged = bytearray(clean)
+                damaged[offset] ^= 1
+                app.write_bytes(damaged)
+                result = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
+                                        capture_output=True, text=True, timeout=30)
+                assert result.returncode == 1 and not result.stdout and message in result.stderr, result
+print("Native application image and executable passed.")

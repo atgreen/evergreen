@@ -21,6 +21,12 @@
         (setf end i)))
     args))
 
+(defun %save-lisp-and-die (filename &key executable application toplevel)
+  (when (and application (not toplevel))
+    (error "An application needs a toplevel"))
+  (egcl::%save-image (if (stringp filename) filename (namestring filename))
+                     executable toplevel))
+
 (defun %getcwd () (%current-directory))
 
 (defun %chdir (namestring)

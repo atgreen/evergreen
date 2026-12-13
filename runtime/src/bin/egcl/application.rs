@@ -1,0 +1,140 @@
+//! A trusted native file unit followed by its relocatable heap.
+use super::*;
+use std::{
+    fs::{self, File, OpenOptions},
+    hash::{DefaultHasher, Hasher},
+    io::{self, Seek, SeekFrom},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
+
+const MAGIC: &[u8; 8] = b"EGUNIT01";
+
+fn checksum(compiler: u64, entry: u64, code: &[u8]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    hash.write_u64(compiler);
+    hash.write_u64(entry);
+    hash.write(code);
+    hash.finish()
+}
+
+pub(super) fn save(
+    w: &Window,
+    name: &str,
+    executable: bool,
+    code: &[u8],
+    compiler: u64,
+    entry: usize,
+) -> Result<(), String> {
+    let destination = Path::new(name);
+    let temp = destination.with_file_name(format!(".egcl-{}.tmp", std::process::id()));
+    if destination.file_name().is_none() || destination == temp {
+        return Err("invalid destination".into());
+    }
+    let mut out = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(if executable { 0o700 } else { 0o600 })
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    let result = (|| -> io::Result<()> {
+        let offset = if executable {
+            let mut runtime = File::open("/proc/self/exe")?;
+            let len =
+                Window::application_offset(&mut runtime)?.unwrap_or(runtime.metadata()?.len());
+            runtime.rewind()?;
+            io::copy(&mut runtime.take(len), &mut out)?
+        } else {
+            0
+        };
+        out.write_all(MAGIC)?;
+        for word in [
+            compiler,
+            entry as u64,
+            code.len() as u64,
+            checksum(compiler, entry as u64, code),
+        ] {
+            out.write_all(&word.to_le_bytes())?;
+        }
+        out.write_all(code)?;
+        let aligned = out.stream_position()?.next_multiple_of(16);
+        out.seek(SeekFrom::Start(aligned))?;
+        w.dump_window(&mut out, &[]).map_err(io::Error::other)?;
+        if executable {
+            out.write_all(&offset.to_le_bytes())?;
+            out.write_all(b"EGCLAPP1")?;
+        }
+        out.sync_all()?;
+        drop(out);
+        // Never truncate a mapped image, even on a failed save.
+        fs::hard_link(&temp, destination)
+    })();
+    let _ = fs::remove_file(temp);
+    result.map_err(|e| format!("{name}: {e}"))
+}
+
+pub(super) struct Restore {
+    file: File,
+    pub(super) compiler: u64,
+    entry: usize,
+    end: u64,
+}
+
+impl Restore {
+    pub(super) fn restore(&mut self, w: &mut Window, count: usize) -> Result<usize, String> {
+        if self.entry >= count {
+            return Err("invalid saved entry".into());
+        }
+        // SAFETY: The CLI accepts trusted build-local images only. The
+        // original unit has just been linked in a fresh window.
+        let extra = unsafe { w.restore_window(&mut self.file) }?;
+        if !extra.is_empty() || self.file.stream_position().map_err(|e| e.to_string())? != self.end
+        {
+            return Err("trailing application data".into());
+        }
+        Ok(self.entry)
+    }
+}
+
+pub(super) fn start(mut file: File, offset: u64) -> Completion {
+    let read = (|| -> io::Result<_> {
+        let end = file
+            .metadata()?
+            .len()
+            .saturating_sub(if offset == 0 { 0 } else { 16 });
+        file.seek(SeekFrom::Start(offset))?;
+        let mut header = [0; 40];
+        file.read_exact(&mut header)?;
+        let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
+        let (compiler, entry, len) = (word(8), word(16), word(24));
+        if &header[..8] != MAGIC || len > end.saturating_sub(file.stream_position()?) {
+            return Err(io::Error::other("invalid application header"));
+        }
+        let mut code = vec![0; len as usize];
+        file.read_exact(&mut code)?;
+        if checksum(compiler, entry, &code) != word(32) {
+            return Err(io::Error::other("damaged application code"));
+        }
+        let aligned = file.stream_position()?.next_multiple_of(16);
+        file.seek(SeekFrom::Start(aligned))?;
+        Ok((
+            code,
+            Restore {
+                file,
+                compiler,
+                entry: entry as usize,
+                end,
+            },
+        ))
+    })();
+    let (code, app) = read.map_err(|e| e.to_string())?;
+    execute(
+        &code,
+        "T1",
+        &[],
+        false,
+        None,
+        false,
+        Some(Image::Application(app)),
+    )
+}
