@@ -896,12 +896,14 @@ slots. Assign each ID before following either edge, including backedges."
           (when (eq (second op) :structure)
             (setf (fourth op) (apply #'resolve (fourth op)))))))))
 
+(defun trip-profile-sites (core)
+  (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))
+    (let ((sites (make-hash-table)))
+      (dolist (test (core-function-trip-tests core) sites)
+        (setf (gethash test sites) t)))))
+
 (defun emit-core-t1 (core id revision)
-  (let ((egcl.abi::*profile-trip-tests*
-          (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))
-            (let ((sites (make-hash-table)))
-              (dolist (test (core-function-trip-tests core) sites)
-                (setf (gethash test sites) t))))))
+  (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (core-function-operations core)
                             (core-function-minimum core) (core-function-rest-p core))))

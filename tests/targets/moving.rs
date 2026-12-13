@@ -60,6 +60,7 @@ fn main() {
     println!("AArch64 SSA rotation, grouping, side exits and recovery passed");
     osr();
     keywords();
+    profiles();
     inline_recovery();
     transfers();
     packets();
@@ -720,4 +721,72 @@ fn keywords() {
     check(empty, &[other, 2, allow, nil, allow, truth], Err(1));
     check(named_allow, &[allow, 16, other, nil], Ok(&[16]));
     println!("AArch64 keyword binding, symbol relocation and mid-scan OSR passed");
+}
+
+fn profiles() {
+    use egcl_runtime::abi::{PROFILE_BRANCH, PROFILE_TRIPS};
+    let mut w = Window::with_symbols(1, 1).unwrap();
+    let initial = install(&mut w, 3);
+    w.bind(0, initial).unwrap();
+    let (text, maps) = unit(311);
+    let record = (44..maps.len())
+        .step_by(12)
+        .find(|&i| maps[i + 4] == 18)
+        .unwrap();
+    let pc = u32::from_le_bytes(maps[record..record + 4].try_into().unwrap()) as usize;
+    for at in (pc..pc + 40).step_by(4) {
+        let mut bad = text.clone();
+        bad[at] ^= 1;
+        assert!(w.install_arm64(&bad, &maps).is_err());
+    }
+    for (field, value) in [(4, 17u32), (8, 0)] {
+        let mut bad = maps.clone();
+        bad[record + field..record + field + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(w.install_arm64(&text, &bad).is_err());
+    }
+    assert!(w.drain_profiles().is_empty());
+    let nested = install(&mut w, 311);
+    w.bind(0, nested).unwrap();
+    let main = install(&mut w, 312);
+    for body in [nested, install(&mut w, 311)] {
+        w.bind(0, body).unwrap();
+        assert_eq!(
+            unsafe { w.invoke_values(main, &[512], None) }.unwrap(),
+            [8192]
+        );
+    }
+    let batch = w.drain_profiles();
+    let counts = |kind| {
+        &batch
+            .iter()
+            .find(|(s, _)| s.definition == 311 && s.operation == 5 && s.kind == kind)
+            .unwrap()
+            .1
+    };
+    let trips = counts(PROFILE_TRIPS);
+    assert_eq!(trips.heat, 1024);
+    assert_eq!(trips.keys, [0, 2, 0, 4]);
+    assert!(trips.hits[1] > 0 && trips.hits[3] > 0);
+    let branches = counts(PROFILE_BRANCH);
+    assert_eq!(branches.heat, 10240);
+    assert_eq!(branches.keys, [1, 2, 0, 0]);
+    assert!(branches.hits[0] > 0 && branches.hits[1] > 0);
+    assert!(
+        w.drain_profiles()
+            .iter()
+            .all(|(_, row)| row.heat == 0 && row.hits == [0; 4])
+    );
+    let mutated = install(&mut w, 313);
+    assert_eq!(
+        unsafe { w.invoke_values(mutated, &[20], None) }.unwrap(),
+        [20]
+    );
+    let batch = w.drain_profiles();
+    let loops: Vec<_> = batch
+        .iter()
+        .filter(|(s, _)| s.definition == 313 && s.kind == PROFILE_TRIPS)
+        .map(|(s, row)| (s.operation, row.heat, row.keys))
+        .collect();
+    assert_eq!(loops, [(11, 5, [0, 2, 0, 0])]);
+    println!("AArch64 recursive T1 trip and branch sampling passed");
 }
