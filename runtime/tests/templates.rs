@@ -86,6 +86,7 @@ fn native_pipeline() {
     check_pruned_ssa(&files);
     check_assigned(&files);
     check_suspended_callers(&files);
+    check_dynamic_exit(&files);
     check_active_poll(&files);
     check_exit_records(&files);
     check_assigned_guards(&files);
@@ -337,6 +338,37 @@ fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.conses.nursery_bytes(), 16);
         }
     }
+}
+
+fn check_dynamic_exit(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::with_symbols(3, 1).unwrap();
+    let old = w.install(body("REBIND-LEAF")).unwrap();
+    let new = w.install(body("add2")).unwrap();
+    let escape = w.install(body("EXIT-ESCAPE")).unwrap();
+    w.bind(0, old).unwrap();
+    w.bind(1, escape).unwrap();
+    let base = w.install(body("EXIT-SHADOW-T1")).unwrap();
+    let hot = w
+        .install_specialized(body("EXIT-SHADOW"), base, &[])
+        .unwrap();
+    w.bind(2, hot).unwrap();
+    let owner = w.install(body("EXIT-OWNER")).unwrap();
+    // The discarded local copies cannot keep either the binding value
+    // or the lexical target alive. The call publishes exactly one +1.
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(owner, &[], &mut [], old, 0, new) }.unwrap();
+    assert!(changed);
+    assert_eq!(w.last_deopts, 1);
+    let values = result.unwrap();
+    assert_eq!(w.conses.fields(values[0]), Some((10, 10)));
+    assert_eq!(values[1..], [12, 20]);
+    // Re-enter with fresh control records. The shadow must unwind again,
+    // and only the replacement +2 may affect the second delivered value.
+    let values = unsafe { w.invoke_values(owner, &[], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(w.conses.fields(values[0]), Some((10, 10)));
+    assert_eq!(values[1..], [14, 20]);
 }
 
 fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {

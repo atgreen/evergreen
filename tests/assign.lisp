@@ -223,3 +223,23 @@
       do (egcl.abi::save-test (format nil "ACTIVE-~A-T1" name) id 1 3 3 ops)
          (save-assigned (format nil "ACTIVE-~A" name)
                         (build-assigned-machine (test-core 3 3 ops) id 1) nil t))
+
+;; T1 owns the lexical target and the cleanup. The assigned middle
+;; frame shadows the outer binding and saves the target in a packet.
+(egcl.abi::save-test "EXIT-OWNER" 20 1 0 5
+  '((1 :constant 1 9) (2 :bind-special 1 0)
+    (3 :push-block 0 done) (4 :push-cleanup cleanup)
+    (5 :save-call nil 2 0) (6 :begin-cleanup)
+    (7 :label cleanup) (8 :poll) (9 :read-special 1 0)
+    (10 :constant 2 1) (11 :add 1 1 2) (12 :write-special 1 0)
+    (13 :end-cleanup) (14 :pop-target)
+    (15 :label done) (16 :bind-values 3 4)
+    (17 :read-special 1 0) (18 :unbind-special) (19 :return 3 4 1)))
+(egcl.abi::save-test "EXIT-ESCAPE" 21 1 2 3
+  '((1 :read-special 2 0) (2 :save-values 2 1) (3 :return-from 0) (4 :return)))
+(let ((ops '((1 :constant 1 5) (2 :cons 2 1 1) (3 :bind-special 2 0)
+             (4 :save-values 0) (5 :constant 0 0) (6 :constant 2 0)
+             (7 :call 1 0 1) (8 :poll) (9 :bind-values 0)
+             (10 :call 2 1 0 1) (11 :unbind-special) (12 :return 2))))
+  (egcl.abi::save-test "EXIT-SHADOW-T1" 22 1 1 3 ops)
+  (save-assigned "EXIT-SHADOW" (build-assigned-machine (test-core 1 3 ops) 22 1) nil t))
