@@ -1280,3 +1280,31 @@ fn assigned_arithmetic_guard() {
         assert!(log.contains(&format!("deoptimizations={exits} ")), "{log}");
     }
 }
+
+#[test]
+fn forced_loop_entry() {
+    let log = run(
+        &["--tier", "osr", "--trace", "--script", SUM, "100"],
+        Ok("4950\n"),
+    );
+    assert!(
+        log.contains("osr-visits=3 osr-entries=1 osr-refusal=None"),
+        "{log}"
+    );
+    let log = run(
+        &[
+            "--tier",
+            "osr",
+            "--trace",
+            "--script",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/osr.lisp"),
+            "1/2",
+        ],
+        Ok("5\n"),
+    );
+    assert!(log.contains("deoptimizations=8 "), "{log}");
+    run(
+        &["--tier", "osr", "--eval", "(+ 1 2)"],
+        Err("OSR requires a natural loop"),
+    );
+}

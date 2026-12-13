@@ -1,0 +1,74 @@
+;;; OSR supplies the header's SSA parameters from the current T1 frame.
+(in-package #:egcl.xc)
+
+(defstruct osr-edge site label depth imports)
+
+(defun osr-entry-edge (machine region)
+  (let* ((header (natural-loop-header region))
+         (inst (first (bb-instructions header)))
+         (snapshot (instruction-before inst))
+         (params (tagged-operands (bb-parameters header)))
+         (plan (machine-function-assignment machine))
+         (recipe (gethash (resume-state-key snapshot) (assignment-recipes plan))))
+    (assert (and (eq :label (instruction-op inst))
+                 (equal params (recovery-names snapshot))
+                 (= (bb-depth header) (frame-recipe-depth recipe))))
+    ;; Backedges supply different names for phis. A T1 edge reads the
+    ;; value already committed under the destination variable's home.
+    (dolist (edge (natural-loop-backedges region))
+      (assert (equal (mapcar #'ssa-name-variable params)
+                     (mapcar #'ssa-name-variable (tagged-operands (arc-arguments edge))))))
+    (make-osr-edge
+     :site (instruction-id inst) :label (first (instruction-args inst))
+     :depth (bb-depth header)
+     :imports
+     (loop for name in params
+           for home = (ssa-name-variable name)
+           for loc = (assigned-location plan name (frame-recipe-point recipe))
+           do (assert (equal loc (second (assoc home (frame-recipe-sources recipe)))))
+              (when (eq (first loc) :slot) (assert (= home (second loc))))
+           unless (eq (first loc) :slot) collect (list loc home)))))
+
+(defun emit-osr-entry (c load store edge homes spills)
+  ;; All copies read canonical homes and write disjoint registers or
+  ;; fresh spills. Initialize even dead spill slots for the next poll.
+  (push (list (osr-edge-site edge) 4 (egcl.abi::pc c)) (egcl.abi::body-code-resumes c))
+  (egcl.abi::octets c #xb8)
+  (egcl.abi::little c homes 4)
+  (egcl.abi::octets c #x41 #xbb)
+  (egcl.abi::little c (osr-edge-depth edge) 4)
+  (egcl.abi::octets c #x48 #x8d #xa5)
+  (egcl.abi::little c (- (egcl.abi::entry-frame-size (+ homes spills) nil)) 4)
+  (egcl.abi::octets c #x31 #xc0)
+  (dotimes (i spills) (funcall store (+ homes i) 0))
+  (loop for ((kind dest) home) in (osr-edge-imports edge) do
+    (ecase kind
+      (:reg (funcall load dest home))
+      (:spill (funcall load 0 home) (funcall store (+ homes dest) 0))))
+  (egcl.abi::octets c #xe9)
+  (egcl.abi::reference c 0 (osr-edge-label edge)))
+
+(defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
+  ;; Ordinary-entry range facts may depend on code bypassed by OSR.
+  ;; Select guarded arithmetic until the alternate predecessor has its
+  ;; own range proof. Keep the normal optimized entry independent.
+  (when (or (core-function-minimum core) (core-function-rest-p core))
+    (error "OSR requires a fixed-arity entry"))
+  (let* ((machine (build-assigned-machine core definition revision :bank bank
+                                           :optimize nil :guard-fixnums t))
+         (homes (core-function-homes core))
+         (spills (assignment-spill-count (machine-function-assignment machine)))
+         (edges (loop for loop-region in (machine-function-regions machine)
+                      collect (osr-entry-edge machine loop-region))))
+    (unless edges (error "OSR requires a natural loop in the selected entry"))
+    (values
+     (egcl.abi::emit-baseline
+      definition revision (core-function-arity core) homes
+      (loop for op in (core-function-operations core)
+            for edge = (find (first op) edges :key #'osr-edge-site)
+            collect (if edge (list (first op) :osr-header (osr-edge-label edge)
+                                   (osr-edge-depth edge)) op)))
+     (emit-assigned-x64 machine :osr-entries
+                        (lambda (c load store)
+                          (dolist (edge edges) (emit-osr-entry c load store edge homes spills))))
+     edges)))

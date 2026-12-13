@@ -9,6 +9,7 @@ pub mod code;
 pub mod data;
 pub mod heap;
 pub mod object;
+pub mod osr;
 pub mod verify;
 #[cfg(all(
     any(target_arch = "x86_64", target_arch = "aarch64"),

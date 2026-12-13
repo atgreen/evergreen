@@ -743,11 +743,14 @@
                (emit #x48 #x8b #x05)
                (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
                (store-home dst 0)))
-            (:checkpoint
+            ((:checkpoint :osr-header)
              ;; A probe can request an in-frame transition at a canonical
              ;; loop header or just after packet publication. No active
              ;; scratch values or register-only roots may cross this call.
-             (destructuring-bind (phase) operands
+             (let ((phase (if (eq op :osr-header) :before (first operands))))
+               (when (eq op :osr-header)
+                 (mark-label c (first operands))
+                 (resume id 3))
                (let ((done (gensym)) (return (gensym)))
                  (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
                  (emit #x48 #x85 #xc0)
@@ -761,7 +764,9 @@
                  (branch #x84 transfer)
                  (branch #x82 done)
                  (emit #xff #xe0)
-                 (mark-label c done))))
+                 (mark-label c done)
+                 (when (eq op :osr-header)
+                   (emit #x41 #xbb) (little c (second operands) 4)))))
             (:poll
              (let ((resume (gensym)))
                (poll resume id)
