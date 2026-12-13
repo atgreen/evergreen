@@ -1,6 +1,6 @@
 //! T1 writes approximate counts directly into non-executable site records.
 //! Only the window owner takes snapshots, between managed invocations.
-use super::{Callable, Window};
+use super::{Callable, Compilation, LoadError, Window};
 use crate::abi::*;
 use std::mem::{offset_of, size_of};
 
@@ -78,10 +78,55 @@ impl Window {
         }
     }
 
+    /// Between native invocations, admit a hot T1 entry using accumulated
+    /// counters. A cold probe consumes no observations. Only the owner and
+    /// its captured dependencies contribute to this compilation epoch.
+    pub fn hot_compilation(
+        &mut self,
+        slot: u32,
+        id: usize,
+        dependencies: &[(u32, usize)],
+    ) -> Result<Option<(Compilation, Site, u32, String)>, LoadError> {
+        let body = self.bodies.get(id).ok_or(LoadError::Bounds)?;
+        if body.specialized || self.entry(id) != Some(self.base.as_ptr().addr() + body.start) {
+            return Ok(None);
+        }
+        let owner = &body.metadata;
+        let trigger = self.profiles.iter().find_map(|(&site, &offset)| {
+            if (site.definition, site.revision) != (owner.definition, owner.revision) {
+                return None;
+            }
+            let threshold = match site.kind {
+                PROFILE_ENTRY => 1024,
+                PROFILE_BACKEDGE => 16384,
+                _ => return None,
+            };
+            // The window owner is outside native execution. Each record
+            // was initialized at this aligned offset during installation.
+            let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
+            (heat >= threshold).then_some((site, heat))
+        });
+        let Some((site, heat)) = trigger else {
+            return Ok(None);
+        };
+        let job = self.begin_compilation(slot, id, dependencies)?;
+        let mut revisions = vec![(owner.definition, owner.revision)];
+        for &(_, dep) in dependencies {
+            let m = &self.bodies[dep].metadata;
+            revisions.push((m.definition, m.revision));
+        }
+        let rows = self.take_profiles(|s| revisions.contains(&(s.definition, s.revision)));
+        Ok(Some((job, site, heat, Self::encode_batch(rows))))
+    }
+
     /// Serialize one owner-drained epoch for the Lisp optimizer.
     pub fn drain_profile_batch(&mut self) -> String {
+        Self::encode_batch(self.drain_profiles())
+    }
+
+    fn encode_batch(rows: Vec<(Site, Counts)>) -> String {
         let mut batch = String::from("(:egcl-profile 1");
-        for (site, counts) in self.drain_profiles() {
+        for (site, counts) in rows {
             batch.push_str(&format!(
                 " ({} {} {} {} {} {}",
                 site.definition,
@@ -105,8 +150,13 @@ impl Window {
     /// Freeze one batch in stable site order. Reopen the four buckets for
     /// new targets each epoch. Never retain a pointer into the code window.
     pub fn drain_profiles(&mut self) -> Vec<(Site, Counts)> {
+        self.take_profiles(|_| true)
+    }
+
+    fn take_profiles(&mut self, include: impl Fn(&Site) -> bool) -> Vec<(Site, Counts)> {
         self.profiles
             .iter()
+            .filter(|(site, _)| include(site))
             .map(|(&site, &offset)| {
                 // Exclusive window access. Every offset was allocated, initialized
                 // and aligned in the RW suffix by the loader.

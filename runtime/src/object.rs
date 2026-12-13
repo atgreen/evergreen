@@ -384,6 +384,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut profile_sites = Vec::new();
+    let mut sampled_calls = Vec::new();
     let mut profile_keys = HashSet::new();
     let mut required_patch = None;
     let mut next_inline = None;
@@ -429,6 +430,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 {
                     return Err(LoadError::Fixup);
                 }
+                // Recovery enters CALL with a private callable in RAX.
+                // The verified sampler is skipped, including its profile
+                // update. Look up arity at the original slot load.
+                sampled_calls.push((pc, end));
                 required_patch = Some((end + 3, PROFILE_CALL));
                 sites.push((pc, Site::Return));
                 Destination::Slot(value)
@@ -673,27 +678,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let mut direct_call = None;
         if phase == Phase::AfterCall {
             let call = *pending.next().ok_or(LoadError::Resume)?;
-            // Re-enter only the ordinary fixed-prefix named CALL. The
-            // inline trampoline supplies its private entry in RAX.
-            if let [
-                ..,
-                0xb9,
-                a,
-                b,
-                c,
-                d,
-                0x48,
-                0x8b,
-                0x05,
-                _,
-                _,
-                _,
-                _,
-                0xff,
-                0x50,
-                disp,
-            ] = &text[..call as usize]
-                && u32::from(*disp) == ENTRY_OFFSET - CALLABLE_TAG
+            // Both named call forms have a verified slot load and
+            // CALL. Only direct fixed-prefix sites set ECX immediately
+            // before that load. APPLY computes its count dynamically.
+            let slot_end = sampled_calls
+                .binary_search_by_key(&call, |&(pc, _)| pc)
+                .map_or(call - 3, |i| sampled_calls[i].1);
+            if let [.., 0xb9, a, b, c, d, 0x48, 0x8b, 0x05, _, _, _, _] = &text[..slot_end as usize]
             {
                 direct_call = Some((call - 3, u32::from_le_bytes([*a, *b, *c, *d])));
             }
