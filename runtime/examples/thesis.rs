@@ -158,6 +158,7 @@ fn main() {
         assert_eq!(w.entry(original), w.entry(installed));
         assert_ne!(w.entry(original), Some(initial));
         assert!(w.hot_compilation(1, original, deps).unwrap().is_none());
+        fs::write(dir.join("profile.batch"), batch).unwrap();
         fs::write(
             dir.join("promotion"),
             format!(
@@ -170,7 +171,9 @@ fn main() {
     let text = w.text(installed).unwrap();
     fs::write(dir.join(format!("{prefix}-{tier}.bin")), text).unwrap();
     if auto || tier == "SPEC" {
-        assert_eq!(w.entry(id).unwrap() % 4096, offset);
+        let entry = w.entry(id).unwrap();
+        assert_eq!(entry % 4096, offset);
+        fs::write(dir.join("entry.pc"), entry.to_string()).unwrap();
     }
     // Caller and callee are trusted outputs of the local cross-compiler.
     // The managed vector stays live in a run without collection.
@@ -193,8 +196,10 @@ fn main() {
     let now = Instant::now();
     let mut sum = 0;
     let mut runs = 0;
+    let mut steady_exits = 0;
     let elapsed = loop {
         sum += run(&mut w) >> 1;
+        steady_exits += w.last_deopts;
         runs += 1;
         let t = now.elapsed().as_nanos();
         if t >= 200_000_000 {
@@ -203,6 +208,7 @@ fn main() {
     };
     let cpu = cpu_ns() - cpu;
     assert_eq!(sum, expected * runs);
+    assert_eq!(steady_exits, 0);
     assert_eq!(w.last_deopts, 0);
     let allocated = bytes(&w) - previous;
     let text = w.text(installed).unwrap().len();
@@ -249,6 +255,7 @@ fn main() {
     ) {
         assert_eq!(w.last_deopts, 1);
     }
+    let mut recovery_exits = w.last_deopts;
     if named {
         if auto {
             // The hoisted length proof fails, but two reads are legal.
@@ -256,6 +263,7 @@ fn main() {
             let short = w.conses.vector(2, 14).unwrap();
             assert_eq!(unsafe { w.invoke(id, &[4, short]) }.unwrap()[1], 28);
             assert_eq!(w.last_deopts, 1);
+            recovery_exits += w.last_deopts;
         }
         let sub = w
             .install(verify(&load("REPLACEMENT-BASE")).unwrap())
@@ -272,6 +280,14 @@ fn main() {
         if tier == "SPEC" || auto || declared {
             assert_eq!(w.last_deopts, 1);
         }
+        recovery_exits += w.last_deopts;
+    }
+    if auto || tier == "SPEC" {
+        fs::write(
+            dir.join("execution"),
+            format!("{runs} {steady_exits} {recovery_exits}"),
+        )
+        .unwrap();
     }
     println!("VERIFIED");
 }

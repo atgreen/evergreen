@@ -4,26 +4,70 @@ import csv
 import os
 from pathlib import Path
 import random
+import re
+import shutil
 import subprocess as sp
 import tempfile
 
 from pairs import ROOT, COLUMNS, measure, timed_process
 
 
+KERNELS = ("ARITHMETIC", "NAMED")
+OFFSETS = (0, 16, 32, 48)
+CONTROLS = ("SBCL", "SPEED", "TYPED")
+
+
+def loop_pc(assembly, entry):
+    # The preview arithmetic remainder also jumps backwards through the
+    # poll. The full iteration begins at the outermost backward target.
+    polls = re.findall(r"^\s*([\da-f]+):\s+cmpq\s+\$0x0,0x50\(%r15\)", assembly, re.M)
+    if len(polls) != 1:
+        raise ValueError("Expected one x86 loop poll")
+    poll = int(polls[0], 16)
+    jumps = re.findall(r"^\s*([\da-f]+):\s+j\w+\s+0x([\da-f]+)", assembly, re.M)
+    return min(int(dst, 16) for src, dst in jumps if entry <= int(dst, 16) <= poll < int(src, 16))
+
+
+def archive(directory, dest, kernel, tier, offset):
+    entry = int((directory / "entry.pc").read_text())
+    if entry % 4096 != offset:
+        raise ValueError("Wrong entry placement")
+    binary = directory / f"BENCH-{kernel}-{tier}.bin"
+    assembly = sp.check_output(["objdump", "-D", "-b", "binary", "-mi386:x86-64",
+                                "--no-show-raw-insn", f"--adjust-vma={entry}", binary.name],
+                               cwd=directory, text=True)
+    loop = loop_pc(assembly, entry)
+    if not entry <= loop < entry + binary.stat().st_size:
+        raise ValueError("Loop outside installed text")
+    dest.mkdir()
+    (dest / "disassembly").write_text(assembly)
+    shutil.copy(binary, dest)
+    if tier == "AUTO":
+        shutil.copy(directory / "profile.batch", dest)
+    runs, exits, recoveries = map(int, (directory / "execution").read_text().split())
+    return [entry, loop, runs, exits, recoveries]
+
+
 def run(output, blocks, cpu):
     os.chdir(ROOT)
+    if not __debug__ or blocks < 1:
+        raise ValueError("Enable Python assertions and request at least one block")
     sp.run(["cargo", "build", "--release", "--offline", "--example", "thesis"], check=True)
     os.sched_setaffinity(0, [cpu])
     rng = random.Random(771)
+    artifacts = output.with_suffix(".evidence")
+    artifacts.mkdir()
     with tempfile.TemporaryDirectory() as tmp, output.open("x") as file:
         directory = Path(tmp)
         sp.run(["sbcl", "--script", "abi/generate.lisp", directory], check=True)
         out = csv.writer(file, lineterminator="\n")
         out.writerow([*COLUMNS, "offset", "site", "heat", "t1_calls", "warm_ns",
-                      "publication_ns", "decision", "t2_compile_ns"])
+                      "publication_ns", "decision", "t2_compile_ns", "entry_pc",
+                      "loop_pc", "timed_calls", "steady_exits", "recovery_exits"])
         for block in range(blocks):
-            jobs = [(k, off, tier) for k in ("ARITHMETIC", "NAMED")
-                    for off in (0, 16, 32, 48) for tier in ("SPEC", "AUTO")]
+            jobs = [(k, off, tier) for k in KERNELS
+                    for off in OFFSETS for tier in ("SPEC", "AUTO")]
+            jobs.extend((k, "", tier) for k in KERNELS for tier in CONTROLS)
             rng.shuffle(jobs)
             for order, (kernel, offset, tier) in enumerate(jobs):
                 os.environ["EGCL_STUDY_OFFSET"] = str(offset)
@@ -36,7 +80,10 @@ def run(output, blocks, cpu):
                 else:
                     row = measure(directory, kernel, tier, True)
                     data = [""] * 7
-                out.writerow([block, order, kernel, tier, *row, offset, *data])
+                native = [""] * 5
+                if tier not in CONTROLS:
+                    native = archive(directory, artifacts / f"{block}-{order}", kernel, tier, offset)
+                out.writerow([block, order, kernel, tier, *row, offset, *data, *native])
                 file.flush()
                 print(block, kernel, tier, offset, row[0], row[11], flush=True)
 

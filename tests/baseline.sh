@@ -28,6 +28,7 @@ sbcl --script bench/templates/emit.lisp "$out/abi.lisp" compiler/template.lisp "
 target/release/examples/templates "$out/corpus" > "$out/results.csv"
 python3 bench/calls/test_matrix.py
 python3 bench/test_report.py
+python3 bench/test_parity.py
 echo "Current baseline paths passed. Checking recorded performance evidence."
 python3 bench/calls/summarize.py bench/calls/x64.csv
 python3 bench/calls/summarize.py --profiles bench/calls/profiles-x64.csv

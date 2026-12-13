@@ -19,31 +19,35 @@ def checksum():
 
 
 def read(path, tiers=TIERS):
+    with path.open() as f:
+        return read_rows(csv.DictReader(f), tiers)
+
+
+def read_rows(rows, tiers):
     expected = checksum()
     samples = {}
     positions = set()
-    with path.open() as f:
-        for row in csv.DictReader(f):
-            kernel, tier = row.pop("kernel"), row.pop("tier")
-            if kernel not in tiers or tier not in tiers[kernel]:
-                raise ValueError("Unexpected cohort")
-            r = {k: int(v) if v != "NA" else None for k, v in row.items()}
-            key = kernel, tier, r["block"]
-            position = r["block"], r["order"]
-            if key in samples or position in positions:
-                raise ValueError("Duplicate sample")
-            runs, rest = divmod(r["ops"], BATCH)
-            if runs < 1 or rest or runs * expected != r["sum"]:
-                raise ValueError(f"Bad checksum or batch size at {key}")
-            if r["wall_ns"] < 200_000_000 or r["cpu_ns"] <= 0:
-                raise ValueError(f"Invalid timing at {key}")
-            if r["first_ns"] <= 0 or r["compile_ns"] <= 0 or r["install_ns"] < 0:
-                raise ValueError(f"Missing compile or first invocation at {key}")
-            r["wall"] = r["wall_ns"] / r["ops"]
-            r["compile"] = r["compile_ns"] + r["install_ns"]
-            r["first"] = r["first_ns"] + r["compile"]
-            samples[key] = r
-            positions.add(position)
+    for row in rows:
+        kernel, tier = row.pop("kernel"), row.pop("tier")
+        if kernel not in tiers or tier not in tiers[kernel]:
+            raise ValueError("Unexpected cohort")
+        r = {k: int(v) if v != "NA" else None for k, v in row.items()}
+        key = kernel, tier, r["block"]
+        position = r["block"], r["order"]
+        if key in samples or position in positions:
+            raise ValueError("Duplicate sample")
+        runs, rest = divmod(r["ops"], BATCH)
+        if runs < 1 or rest or runs * expected != r["sum"]:
+            raise ValueError(f"Bad checksum or batch size at {key}")
+        if r["wall_ns"] < 200_000_000 or r["cpu_ns"] <= 0:
+            raise ValueError(f"Invalid timing at {key}")
+        if r["first_ns"] <= 0 or r["compile_ns"] <= 0 or r["install_ns"] < 0:
+            raise ValueError(f"Missing compile or first invocation at {key}")
+        r["wall"] = r["wall_ns"] / r["ops"]
+        r["compile"] = r["compile_ns"] + r["install_ns"]
+        r["first"] = r["first_ns"] + r["compile"]
+        samples[key] = r
+        positions.add(position)
     blocks = len({i for i, _ in positions})
     width = sum(map(len, tiers.values()))
     if blocks < 21 or positions != {(i, j) for i in range(blocks) for j in range(width)}:

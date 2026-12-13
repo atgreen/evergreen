@@ -595,3 +595,42 @@ Median wall time fell from 0.237 to 0.202 ns and median T2 compile
 time rose from 436 to 457 µs. NAMED still retired 15 instructions
 per element. The two runs were separate and the ranges are sample
 extrema. The 21-block paired gate with SBCL controls remains open.
+
+## Measuring preview retirement
+
+Run `python3 bench/adaptive.py build/parity.csv` on Linux x86-64 with
+access to the PMU. Choose a new output name for each run. The driver
+writes the installed bytes, disassembly and frozen AUTO batches under
+`build/parity.evidence/BLOCK-ORDER/`. It aborts on decline, failed
+publication or incorrect recovery. Each randomized block contains 16
+fresh EGCL processes and six SBCL processes. Each kernel shares the
+same three SBCL controls across its four placement comparisons within
+a block. SPEED uses speed 3 and safety 1. TYPED adds type declarations
+and NOTINLINE with the same mutable simple vector.
+
+Run `python3 bench/parity.py build/parity.csv --archive build/parity.txt`.
+The analyzer checks each recorded loop address against its disassembly
+and compares installed text hashes across blocks before saving the
+compact archive. It keeps one disassembly per kernel and tier at entry
+offset zero and one verified common profile per kernel. Keep the full
+artifacts if the profiles or code vary. Omit `--archive` to recompute
+the timing decision from a saved CSV alone.
+
+The timing check requires 21 complete blocks. It resamples paired
+per-element ratios within each placement using the early experiment's
+10,000-draw median bootstrap. An upper bound above 1 for AUTO/SPEC
+on either CPU or wall time keeps the preview. For AUTO versus default
+SBCL the upper wall bound must be strictly below 1. SPEED and TYPED
+provide context. A nonzero exit can indicate a valid run that missed
+the timing thresholds. The [other retirement checks](../../docs/validation.md#preview-t2-retirement)
+still apply.
+
+Startup includes compilation, installation, any T1 training and full
+promotion round trip, then the first batch of 8,388,608 elements.
+The crossover estimate divides any excess startup cost by the measured
+steady wall saving per element in that pair. It reports the median
+additional elements after the first batch. A slower steady rate has
+no sustained crossover. Timings exclude starting the host Lisp and
+loading the compiler. Each process makes one untimed full invocation
+before counting steady T2 calls. Recovery counts cover the separate
+ratio and, for NAMED, redefinition probes plus AUTO's short vector.

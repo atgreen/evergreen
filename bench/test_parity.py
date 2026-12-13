@@ -1,0 +1,105 @@
+"""Exercise the preview timing gate without perf or a native toolchain."""
+import contextlib
+import csv
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import adaptive
+import pairs
+import parity
+import report
+
+
+class Parity(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "samples.csv"
+        self.rows = []
+        checksum = report.checksum()
+        for block in range(21):
+            order = 0
+            for kernel, tiers in parity.TIERS.items():
+                for item in tiers:
+                    row = dict.fromkeys(pairs.COLUMNS, 1)
+                    row.update(dict.fromkeys((*parity.PROMOTION, *parity.EXECUTION,
+                                              "offset", "decision"), ""))
+                    row.update(kernel=kernel, block=block, order=order, ops=report.BATCH,
+                               sum=checksum, wall_ns=200000000, cpu_ns=190000000)
+                    if item in parity.CONTROLS:
+                        row.update(tier=item, wall_ns=300000000)
+                    else:
+                        tier, offset = item
+                        row.update(tier=tier, offset=offset, entry_pc=4096+offset,
+                                   loop_pc=4100+offset, text=256, steady_exits=0, timed_calls=1,
+                                   recovery_exits=1 if kernel == "ARITHMETIC" else
+                                   (3 if tier == "AUTO" else 2))
+                        if tier == "AUTO":
+                            row.update(decision="INLINE" if kernel == "NAMED" else "GROUPED",
+                                       site=14, heat=16384, t1_calls=2, warm_ns=10,
+                                       publication_ns=50, t2_compile_ns=30)
+                    self.rows.append(row)
+                    order += 1
+
+    def read(self):
+        with self.path.open("w") as file:
+            out = csv.DictWriter(file, self.rows[0].keys())
+            out.writeheader()
+            out.writerows(self.rows)
+        return parity.read(self.path)
+
+    def test_incomplete(self):
+        for count in (1, 21):
+            del self.rows[-count:]
+            with self.assertRaises(ValueError):
+                self.read()
+
+    def test_reject_invalid_auto(self):
+        row = next(r for r in self.rows if r["tier"] == "AUTO")
+        for field, value in (("heat", 8192), ("decision", "DECLINED"), ("entry_pc", 4097),
+                             ("offset", 16), ("timed_calls", 0), ("steady_exits", 1),
+                             ("recovery_exits", 0), ("loop_pc", 5000), ("cycles", "NA"),
+                             ("sum", 0), ("publication_ns", 1)):
+            with self.subTest(field=field), patch.dict(row, {field: value}):
+                with self.assertRaises(ValueError):
+                    self.read()
+
+    def test_thresholds(self):
+        data = self.read()
+        auto = data["NAMED"]["AUTO", 48]
+        self.assertEqual(auto[0]["first"], 63)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(parity.summarize(data))
+            for r in auto:
+                r["cpu_ns"] += 1
+            self.assertFalse(parity.summarize(data))
+            for r in auto:
+                r["cpu_ns"] -= 1
+            for r in data["ARITHMETIC"]["SBCL"]:
+                r["wall_ns"] = 200000000
+            self.assertFalse(parity.summarize(data))
+
+    def test_break_even(self):
+        other = dict(wall=2, first=100)
+        self.assertEqual(parity.crossover(dict(wall=1, first=300), other), 200)
+        self.assertEqual(parity.crossover(dict(wall=1, first=50), other), 0)
+        self.assertEqual(parity.crossover(dict(wall=2, first=100), other), 0)
+        self.assertEqual(parity.crossover(dict(wall=3, first=300), other), float("inf"))
+
+    def test_backedge(self):
+        # Ignore the cold jump into a preceding function and the short tail.
+        asm = """1000: mov %rax,%rcx
+1010: cmpq $0x0,0x50(%r15)
+1020: jae 0x1000
+1026: jmp 0x1008
+1028: jmp 0xf08"""
+        self.assertEqual(adaptive.loop_pc(asm, 4096), 4096)
+        with self.assertRaises(ValueError):
+            adaptive.loop_pc(asm.replace("cmpq", "nop"), 4096)
+
+
+if __name__ == "__main__":
+    unittest.main()
