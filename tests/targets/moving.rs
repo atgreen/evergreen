@@ -441,6 +441,46 @@ mod activation;
 
 fn osr() {
     let mut w = Window::with_symbols(1, 1).unwrap();
+    let (text, maps) = unit(301);
+    let mut adjustments = 0;
+    for (i, word) in text.chunks_exact(4).enumerate() {
+        if word == 0xf94003e9u32.to_le_bytes() {
+            adjustments += 1;
+            for at in [4 * i, 4 * i + 4, 4 * i + 8] {
+                let mut bad = text.clone();
+                bad[at] ^= 1;
+                assert!(w.install_arm64(&bad, &maps).is_err(), "resize at {at}");
+            }
+        }
+    }
+    assert!(adjustments >= 2);
+    for at in [12, 16, 20, 24, 28, 32, 36, 40] {
+        let mut bad = text.clone();
+        bad[at] ^= 1;
+        assert!(w.install_arm64(&bad, &maps).is_err(), "entry at {at}");
+    }
+    let hot = install(&mut w, 301);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    assert!(w.metadata(hot).unwrap().frame.size > w.metadata(base).unwrap().frame.size);
+    let site = w.metadata(base).unwrap().osr_sources[0].operation;
+    let (out, stats) = unsafe { w.invoke_osr(base, &[20], hot, site, 3) }.unwrap();
+    assert_eq!(out.unwrap(), [40]);
+    assert_eq!((stats.entries, w.last_deopts), (1, 0));
+    let half = w.numbers.rational(1, 2).unwrap();
+    let (out, stats) = unsafe { w.invoke_osr(base, &[20, half], hot, site, 3) }.unwrap();
+    assert_eq!(unsafe { rational_parts(out.unwrap()[0]) }, Some((5, 1)));
+    assert_eq!((stats.entries, w.last_deopts), (9, 8));
+
+    let hot = install(&mut w, 302);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    let site = w.metadata(base).unwrap().osr_sources[0].operation;
+    let args = [20, 0, 0, 0, 0, 0, 6, 14];
+    for (argc, expected) in [(6, 42), (7, 62), (8, 74)] {
+        let (out, stats) = unsafe { w.invoke_osr(base, &args[..argc], hot, site, 3) }.unwrap();
+        assert_eq!(out.unwrap(), [expected]);
+        assert_eq!((stats.entries, w.last_deopts), (1, 0));
+    }
+    println!("AArch64 optional register and stack arguments across OSR and deopt passed");
     for id in 41..=43 {
         let (text, maps) = unit(id);
         let record = |kind| {

@@ -1,4 +1,4 @@
-;;; Fixed-arity AArch64 output. For runtime installation keep position
+;;; AArch64 output. For runtime installation keep position
 ;;; independent text and a side section of frame and relocation records.
 (in-package #:egcl.xc)
 
@@ -26,6 +26,7 @@
          (schedule (if machine (schedule-assignment machine) (make-move-schedule)))
          (sites (if machine (machine-function-sites machine) (make-hash-table)))
          (positions (when machine (live-plan-positions (machine-function-liveness machine))))
+         (minimum (core-function-minimum core))
          (arity (core-function-arity core)) (homes (core-function-homes core))
          (total (+ homes (if plan (assignment-spill-count plan) 0)))
          (def (if cfg (cfg-definition cfg) definition))
@@ -46,7 +47,7 @@
                         (recipe (gethash source (assignment-recipes plan))))
                    (assert (= depth (frame-recipe-depth recipe)))))
                exits))
-    (assert (and (not (core-function-minimum core)) (not (core-function-rest-p core))
+    (assert (and (or (null minimum) (and installable (null inline-path))) (not (core-function-rest-p core))
                  (<= 0 arity homes total 32)))
     (loop for block across (if machine (machine-function-blocks machine) #()) do
       (dolist (op block)
@@ -95,7 +96,7 @@
                    (check-inline-recipe frames recipe)
                    (expand-frames frames))
                  (progn
-                   (line "sub sp,x29,#~D" (* 16 (ceiling homes 2)))
+                   (resize-frame homes)
                    (line "b ~A" (landing key)))))
            (expand-frames (frames)
              ;; Homes are already in T1 order. Keep SP below every slice
@@ -176,10 +177,44 @@
                (line "br x0")
                (line "~A:" done)
                (literal 9 (if edge (osr-edge-depth edge) 0))))
+           (resize-frame (slots)
+             ;; The walker reads the raw count at SP even after its tagged copy dies.
+             (when minimum (line "ldr x9,[sp]"))
+             (line "sub sp,x29,#~D" (egcl.abi::entry-frame-size slots minimum))
+             (when minimum (line "str x9,[sp]")))
+           (copy-argument (i)
+             (if (< i 6)
+                 (move (list :slot i) (list :reg i))
+                 (progn
+                   (line "ldr x9,[x29,#~D]" (+ 16 (* 8 (- i 6))))
+                   (move (list :slot i) '(:reg 9)))))
+           (fixed-entry ()
+             (line "cmp x6,#~D" arity)
+             (line "b.ne ~A" (label arity-error))
+             (loop for i below total do
+               (if (< i arity) (copy-argument i)
+                   (line "stur xzr,[x29,#~D]" (* -8 (1+ i))))))
+           (optional-entry ()
+             (let ((done (label (gensym))) (positional (1- arity)))
+               (line "cmp x6,#~D" minimum)
+               (line "b.lo ~A" (label arity-error))
+               (line "cmp x6,#~D" positional)
+               (line "b.hi ~A" (label arity-error))
+               (line "str x6,[sp]")
+               (line "add x9,x6,x6")
+               (move (list :slot positional) '(:reg 9))
+               (loop for i from minimum below total unless (= i positional)
+                     do (line "stur xzr,[x29,#~D]" (* -8 (1+ i))))
+               (loop for i below positional do
+                 (when (>= i minimum)
+                   (line "cmp x6,#~D" i)
+                   (line "b.eq ~A" done))
+                 (copy-argument i))
+               (line "~A:" done)))
            (import-loop (edge)
              (record 14 (osr-edge-site edge))
              (literal 9 (osr-edge-depth edge))
-             (line "sub sp,x29,#~D" (* 16 (ceiling total 2)))
+             (resize-frame total)
              (loop for i from homes below total do
                (line "stur xzr,[x29,#~D]" (* -8 (1+ i))))
              (loop for (dst home) in (osr-edge-imports edge)
@@ -440,7 +475,8 @@
                   (list egcl.abi::+object-magic+ egcl.abi::+linux-arm64+
                         egcl.abi::+abi-version+ egcl.abi::+tag-version+
                         egcl.abi::+call-version+ egcl.abi::+map-version+
-                        egcl.abi::+primitive-version+ def rev arity homes))
+                        egcl.abi::+primitive-version+ def rev
+                        (if minimum (logior arity (ash (1+ minimum) 16)) arity) homes))
             (loop for (identity original) in inline-path do
               (line ".long ~D,7,~D" (+ (ash (core-function-arity original) 16)
                                        (core-function-homes original)) identity))
@@ -450,14 +486,8 @@
         (line "~A~D:" (if baseline ".Lbaseline_" "egcl_body_") def)
         (line "stp x29,x30,[sp,#-16]!")
         (line "mov x29,sp")
-        (line "sub sp,sp,#~D" (* 16 (ceiling total 2)))
-        (line "cmp x6,#~D" arity)
-        (line "b.ne ~A" (label arity-error))
-        (loop for i below total do
-          (cond ((>= i arity) (line "stur xzr,[x29,#~D]" (* -8 (1+ i))))
-                ((< i 6) (move (list :slot i) (list :reg i)))
-                (t (line "ldr x9,[x29,#~D]" (+ 16 (* 8 (- i 6))))
-                   (move (list :slot i) '(:reg 9)))))
+        (line "sub sp,sp,#~D" (egcl.abi::entry-frame-size total minimum))
+        (if minimum (optional-entry) (fixed-entry))
         (when (and baseline osr-edges) (checkpoint nil))
         (when baseline (line ".Lentry_~D_~D:" def rev))
         (when (and machine (machine-function-entry-checks machine))
@@ -485,7 +515,7 @@
             (line "ldr x9,[x28,#~D]" egcl.abi::+exec-deopts+)
             (line "add x9,x9,#1")
             (line "str x9,[x28,#~D]" egcl.abi::+exec-deopts+)
-            (line "sub sp,x29,#~D" (* 16 (ceiling homes 2)))
+            (resize-frame homes)
             (line "b .Lentry_~D_~D" def rev)
             (line "~A:" done)))
         (moves (move-schedule-entry schedule))
@@ -613,7 +643,7 @@
         (line "~A:" (label transfer))
         (when unwind-p
           ;; Discard caller-owned overflow arguments before a local landing.
-          (line "sub sp,x29,#~D" (* 16 (ceiling total 2)))
+          (line "sub sp,x29,#~D" (egcl.abi::entry-frame-size total minimum))
           (control egcl.abi::+ctrl-unwind+)
           ;; Unused TAGBODY labels may have been pruned. Keep their
           ;; indices reserved in the table shared with the unwinder.
