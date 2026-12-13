@@ -618,6 +618,12 @@ A leading dot alone does not introduce a type. Directory components
 retain :UP for ".." and represent whole-component wildcards explicitly.
 WILD-PATHNAME-P can inspect a single component or the entire pathname.
 Parsed components with unescaped *, ? or [ retain private pattern text.
+PATHNAME-MATCH-P and TRANSLATE-PATHNAME share a physical matcher.
+Directory ** can consume zero or more components. A component pattern
+matches characters with *, ? and bracketed sets. Translation keeps
+directory captures separate from name and type captures. The matcher
+advances the latest variable-length run on a mismatch without recursive
+backtracking through directory levels.
 A literal string supplied to MAKE-PATHNAME stays literal when printed
 and parsed again because the writer quotes wildcard characters.
 MAKE-PATHNAME distinguishes omitted components from explicit NIL when

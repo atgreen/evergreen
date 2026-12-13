@@ -137,6 +137,8 @@
         (gethash (standard-name s "PATHNAME-NAME") (session-helpers s)) #'%pathname-name
         (gethash (standard-name s "PATHNAME-TYPE") (session-helpers s)) #'%pathname-type
         (gethash (standard-name s "PATHNAME-VERSION") (session-helpers s)) #'%pathname-version
+        (gethash (standard-name s "PATHNAME-MATCH-P") (session-helpers s)) #'%pathname-match-p
+        (gethash (standard-name s "TRANSLATE-PATHNAME") (session-helpers s)) #'%translate-pathname
         (gethash (standard-name s "WILD-PATHNAME-P") (session-helpers s)) #'%wild-pathname-p
         (gethash (standard-name s "PATHNAMEP") (session-helpers s)) #'%pathnamep
         (gethash (standard-name s "PARSE-NAMESTRING") (session-helpers s)) #'%parse-namestring

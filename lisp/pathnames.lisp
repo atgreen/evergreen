@@ -162,6 +162,119 @@
                   (and (integerp ver) (plusp ver))))
     (%new-path text (length prefix) dir stem ext ver)))
 
+;;; Keep directory runs separate from filename captures, as in
+;;; Evergreen's pathnames.rs. A string passed to MAKE-PATHNAME is literal.
+(defun %pattern-tokens (pattern)
+  (let* ((text (%pattern-text pattern)) (n (length text)) (i 0) (tokens nil))
+    (loop while (< i n) do
+      (let ((ch (char text i)))
+        (incf i)
+        (push (cond ((eql ch #\*) :wild-inferiors)
+                    ((eql ch #\?) :wild)
+                    ((and (eql ch #\\) (< i n)) (prog1 (char text i) (incf i)))
+                    ((eql ch #\[)
+                     (let ((end (position #\] text :start i)))
+                       (unless end (error "Unclosed pathname character set"))
+                       (prog1 (subseq text i end) (setf i (1+ end)))))
+                    (t ch))
+              tokens)))
+    (nreverse tokens)))
+
+(defun %match-path-parts (source tokens directoryp)
+  ;; Try a variable-length run empty first. Only the most recent run
+  ;; needs to grow on a mismatch. Save ranges until a match succeeds.
+  (let ((i 0) (n (length source)) (captures nil)
+        (retry nil) (start nil) (stop nil) (saved nil))
+    (loop
+      (let ((token (car tokens)) (fragments nil))
+        (cond
+          ((and (= i n) (null tokens))
+           (return-from %match-path-parts
+             (values t (loop for range in (reverse captures)
+                             collect (if (consp range)
+                                         (subseq source (car range) (cdr range))
+                                         range)))))
+          ((eq token :wild-inferiors)
+           (setf retry (cdr tokens) start i stop i saved captures tokens retry)
+           (push (cons i i) captures))
+          ((and tokens (< i n)
+                (let ((item (aref source i)))
+                  (cond ((eq token :wild) t)
+                        ((and directoryp (%pattern-p token))
+                         (and (stringp item)
+                              (multiple-value-bind (ok parts)
+                                  (%match-path-parts item (%pattern-tokens token) nil)
+                                (when ok (setf fragments (coerce parts 'vector))))))
+                        ((and (not directoryp) (stringp token))
+                         (position item token))
+                        (t (equal token item)))))
+           (when (%wild-part-p token) (push (or fragments (cons i (1+ i))) captures))
+           (incf i)
+           (setf tokens (cdr tokens)))
+          ((and start (< stop n))
+           (incf stop)
+           (setf i stop tokens retry captures (cons (cons start stop) saved)))
+          (t (return-from %match-path-parts nil)))))))
+
+(defun %match-path-component (part pattern)
+  (cond ((or (null pattern) (eq pattern :wild)) (values t (list part)))
+        ((and (%pattern-p pattern) (stringp part))
+         (%match-path-parts part (%pattern-tokens pattern) nil))
+        (t (equal part pattern))))
+
+(defun %path-captures (source from)
+  (let ((actual (%path-directory source)) (dir (%path-directory from))
+        (version (%path-version from)))
+    (when (and (or (null dir) (eq (car dir) (or (car actual) :relative)))
+               (or (member version '(nil :wild :newest)) (eql version (%path-version source))))
+      (multiple-value-bind (ok dirs)
+          (if dir (%match-path-parts (coerce (cdr actual) 'vector) (cdr dir) t) t)
+        (when ok
+          (multiple-value-bind (matched names)
+              (%match-path-component (%path-name source) (%path-name from))
+            (when matched
+              (multiple-value-bind (matched-type types)
+                  (%match-path-component (%path-type source) (%path-type from))
+                (when matched-type (list dirs names types))))))))))
+
+(defun %pathname-match-p (source wildcard)
+  (not (null (%path-captures (%pathname source) (%pathname wildcard)))))
+
+(defun %translated-part (source part captures)
+  (cond ((or (null part) (eq part :wild)) source)
+        ((%pattern-p part)
+         (with-output-to-string (out)
+           (dolist (token (%pattern-tokens part))
+             (cond ((characterp token) (write-char token out))
+                   ((and captures (stringp (car captures))) (write-string (pop captures) out))
+                   (t (error "Missing pathname capture"))))))
+        (t part)))
+
+(defun %translated-directory (source target captures)
+  (unless target (return-from %translated-directory source))
+  (let ((parts nil))
+    (dolist (part (cdr target))
+      (if (%wild-part-p part)
+          (let ((run (pop captures)))
+            (if (eq part :wild-inferiors)
+                (when run (dotimes (i (length run)) (push (aref run i) parts)))
+                (progn
+                  (unless (and run (plusp (length run))) (error "Missing directory capture"))
+                  (push (%translated-part (aref run 0) part (coerce run 'list)) parts))))
+          (push part parts)))
+    (cons (if (eq (car source) :absolute) :absolute (car target)) (nreverse parts))))
+
+(defun %translate-pathname (source from to)
+  (let* ((path (%pathname source)) (target (%pathname to))
+         (captures (%path-captures path (%pathname from))))
+    (unless captures (error "Source does not match translation pattern"))
+    (%make-pathname
+     :directory (%translated-directory (%path-directory path) (%path-directory target) (first captures))
+     :name (%translated-part (%path-name path) (%path-name target) (second captures))
+     :type (%translated-part (%path-type path) (%path-type target) (third captures))
+     :version (if (member (%path-version target) '(nil :wild))
+                  (%path-version path) (%path-version target)))))
+
 (defun %compilation-path (defaults input &key (output-file nil supplied) &allow-other-keys)
   ;; A bare output name inherits the source directory. An explicit
   ;; relative directory is based on the caller's pathname defaults.
