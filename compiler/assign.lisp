@@ -1,9 +1,10 @@
-;;; Global tagged allocation for selected T2 operations.
+;;; Tagged and single-float register allocation for selected T2 operations.
 (in-package #:egcl.xc)
 
 (defstruct fragment name segment start end location (weight 0))
 (defstruct frame-recipe point depth sources)
-(defstruct assignment bank fragments splits edges (fixed (make-hash-table))
+(defstruct assignment bank single-bank singles fragments splits edges
+  (fixed (make-hash-table))
   (recipes (make-hash-table :test #'equal)) (spill-count 0))
 
 (defvar *direct-operands* t "Use allocated inputs for vector reads and guarded arithmetic.")
@@ -32,6 +33,75 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defun assigned-location (allocation name point)
   (fragment-location (fragment-at allocation name point)))
+
+;; S and XMM registers carry an unboxed copy of a computed single.
+;; The tagged assignment remains valid at every recovery point, so
+;; dropping a copy never requires another spill slot or a root map.
+(defstruct single-placement op inputs result)
+
+(defun single-register-bank (target)
+  ;; Reserve registers 0 and 1 for checked inputs. Each scalar occupies
+  ;; the entire architectural vector register, including upper lanes.
+  (loop for i from 2 below (ecase target (:x64 16) (:arm64 32)) collect i))
+
+(defun allocate-single-run (ops bank table)
+  ;; Each name's use queue is in execution order. With a full bank,
+  ;; keep the values needed soonest, including the prospective result.
+  (let ((uses (make-hash-table)) (resident (make-hash-table)))
+    (loop for op in (reverse ops) for p downfrom (length ops) do
+      (dolist (name (machine-op-inputs op)) (push p (gethash name uses))))
+    (loop for op in ops for p from 1
+          for name = (first (machine-op-outputs op))
+          for inputs = (loop for arg in (machine-op-inputs op)
+                             for use = (pop (gethash arg uses))
+                             do (assert (= p use))
+                             collect (find-if (lambda (r) (eq arg (gethash r resident))) bank))
+          for next = (first (gethash name uses))
+          for result = (when next
+                         (loop with farthest = next with victim
+                               for reg in bank
+                               for occupant = (gethash reg resident)
+                               for needed = (first (gethash occupant uses))
+                               unless needed return reg
+                               when (> needed farthest)
+                                 do (setf farthest needed victim reg)
+                               finally (return victim)))
+          do (when result (setf (gethash result resident) name))
+             (setf (gethash (instruction-id (machine-op-source op)) table)
+                   (make-single-placement :op op :inputs inputs :result result)))))
+
+(defun verify-single-registers (machine plan)
+  (let ((bank (assignment-single-bank plan))
+        (table (assignment-singles plan)) (count 0))
+    (unless (machine-function-single-runs machine)
+      (assert (null table))
+      (return-from verify-single-registers))
+    (assert (and (subsetp bank (single-register-bank (machine-function-target machine)))
+                 (= (length bank) (length (remove-duplicates bank)))))
+    (dolist (run (machine-function-single-runs machine))
+      (let ((state (make-hash-table)))
+        (dolist (op run)
+          (let* ((id (instruction-id (machine-op-source op)))
+                 (choice (gethash id table))
+                 (dst (single-placement-result choice)))
+            (incf count)
+            (assert (and (eq op (single-placement-op choice))
+                         (= 2 (length (single-placement-inputs choice)))))
+            (loop for reg in (single-placement-inputs choice)
+                  for name in (machine-op-inputs op)
+                  when reg do (assert (eq name (gethash reg state))))
+            (when dst
+              (assert (member dst bank))
+              (setf (gethash dst state) (first (machine-op-outputs op))))))))
+    (assert (= count (hash-table-count table)))))
+
+(defun single-locations (machine choice)
+  (let* ((op (single-placement-op choice))
+         (plan (machine-function-assignment machine))
+         (at (gethash op (live-plan-positions (machine-function-liveness machine)))))
+    (values (loop for name in (machine-op-inputs op)
+                  collect (assigned-location plan name at))
+            (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))))
 
 (defun split-interval (range live)
   ;; Shared templates consume and commit homes. Reserve the complete
@@ -419,6 +489,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   ;; block's entry independently and prove each successor's contract
   ;; with the predecessor's actual arguments, including critical edges.
   (check-physical-ranges machine allocation)
+  (verify-single-registers machine allocation)
   (let* ((cfg (machine-function-cfg machine))
          (live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
@@ -503,8 +574,16 @@ lets the overflow edge invert an in-place operation modulo word size."
     (assert (= checked (hash-table-count recipes))))
   allocation)
 
-(defun assign-machine (machine &key (bank (register-bank (machine-function-target machine))))
-  (verify-assignment machine (assign-moves machine (assign-fragments machine bank))))
+(defun assign-machine (machine &key (bank (register-bank (machine-function-target machine)))
+                                   (single-bank (and (machine-function-single-runs machine)
+                                                     (single-register-bank (machine-function-target machine)))))
+  (let ((plan (assign-moves machine (assign-fragments machine bank))))
+    (when (machine-function-single-runs machine)
+      (setf (assignment-single-bank plan) single-bank
+            (assignment-singles plan) (make-hash-table)))
+    (dolist (run (machine-function-single-runs machine))
+      (allocate-single-run run single-bank (assignment-singles plan)))
+    (verify-assignment machine plan)))
 
 (defun attach-assignment (machine bank)
   (setf (machine-function-assignment machine) (assign-machine machine :bank bank))

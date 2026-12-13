@@ -967,25 +967,26 @@
                (little c (ash number 1) 8)
                (store-home dst 0)))
             ((:single-add :single-mul)
-             (destructuring-bind (dst lhs rhs) operands
-               (load-home 0 lhs)
-               (load-home 2 rhs)
-               ;; The entire low word is the immediate single tag.
-               (emit #x83 #xf8 +single-tag+)
-               (branch #x85 bad-number)
-               (emit #x83 #xfa +single-tag+)
-               (branch #x85 bad-number)
-               (emit #x48 #xc1 #xe8 32 #x48 #xc1 #xea 32
-                     #x66 #x0f #x6e #xc0   ; MOVD xmm0,eax
-                     #x66 #x0f #x6e #xca   ; MOVD xmm1,edx
-                     #xf3 #x0f (if (eq op :single-add) #x58 #x59) #xc1
-                     #x0f #x2e #xc0        ; UCOMISS xmm0,xmm0
-                     #x66 #x0f #x7e #xc0   ; MOVD eax,xmm0
-                     #xba)
-               (little c #x7fc00000 4)
-               (emit #x0f #x4a #xc2        ; CMOVP eax,edx for computed NaNs
-                     #x48 #xc1 #xe0 32 #x0c +single-tag+)
-               (store-home dst 0)))
+             (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+               (destructuring-bind (dst lhs rhs) operands
+                 (load-home 0 lhs)
+                 (load-home 2 rhs)
+                 ;; The entire low word is the immediate single tag.
+                 (emit #x83 #xf8 +single-tag+)
+                 (branch #x85 bad-number)
+                 (emit #x83 #xfa +single-tag+)
+                 (branch #x85 bad-number)
+                 (emit #x48 #xc1 #xe8 32 #x48 #xc1 #xea 32
+                       #x66 #x0f #x6e #xc0   ; MOVD xmm0,eax
+                       #x66 #x0f #x6e #xca   ; MOVD xmm1,edx
+                       #xf3 #x0f (if (eq op :single-add) #x58 #x59) #xc1
+                       #x0f #x2e #xc0        ; UCOMISS xmm0,xmm0
+                       #x66 #x0f #x7e #xc0   ; MOVD eax,xmm0
+                       #xba)
+                 (little c #x7fc00000 4)
+                 (emit #x0f #x4a #xc2        ; CMOVP eax,edx for computed NaNs
+                       #x48 #xc1 #xe0 32 #x0c +single-tag+)
+                 (store-home dst 0))))
             (:fixnum-add
              ;; Both tag failures and overflow branch before committing DST.
              (destructuring-bind (dst lhs rhs slow) operands

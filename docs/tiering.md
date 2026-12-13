@@ -664,6 +664,25 @@ speculative policy. A zero count still gets weight one. Values
 carried unchanged through a loop with a call and used only for recovery
 or exit are marked to stay in their homes.
 
+### Single-float register assignment
+
+The general allocator assigns unboxed binary32 copies to XMM2–15 on
+x86-64 and S2–31 on AArch64. Each scalar reserves its entire vector
+register. Registers 0 and 1 in each vector bank hold checked inputs.
+Across a straight-line sequence of single ADD and MUL operations, track
+the next use of each SSA result. Reuse dying operands, then evict the
+value whose next use is farthest away, including the new result among
+the candidates. On x86-64 commute these operations when the destination
+reuses the second input. Keep separate arithmetic instructions.
+
+A selected integer operation can preserve these registers on its fast
+path. A label, branch, poll, call or unknown template ends the sequence.
+Each result also has a tagged assignment for recovery and for uses
+outside that sequence. Only the tagged assignment enters root maps.
+Eviction drops the raw copy. A later use extracts the payload from the
+tagged value. The verifier replays vector register writes independently
+of the tagged assignment and checks the reaching SSA name on every read.
+
 ### General T2 tagged assignment
 
 [The global allocator](../compiler/assign.lisp) cuts live segments at
