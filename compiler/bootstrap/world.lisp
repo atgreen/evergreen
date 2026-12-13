@@ -10,7 +10,7 @@
   (names (make-hash-table))
   (symbols (make-hash-table))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current vector-package hash-package)
+  evaluator current vector-package hash-package sequence-package)
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))

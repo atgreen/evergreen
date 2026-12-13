@@ -49,6 +49,23 @@ slots. Assign each ID before following either edge, including backedges."
                (vector-push-extend (edge (cdr cell)) words)))
     words))
 
+(defun standard-function-name-p (s name)
+  (and name (symbolp name)
+       (eq name (find-symbol (symbol-name name) (lookup-package (session-world s) "CL")))))
+
+(defun library-binding (s name)
+  ;; Static calls and first-class symbol designators must share a slot.
+  (when (standard-function-name-p s name)
+    (let* ((w (session-world s)) (op (symbol-name name))
+           (pkg (cond ((or (assoc op *sequence-scans* :test #'equal)
+                           (member op '("MAP" "COERCE" "CONCATENATE") :test #'equal))
+                       (world-sequence-package w))
+                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
+                                    "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
+                                    "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
+                       (world-hash-package w)))))
+      (when pkg (intern (concatenate 'string "%" op) pkg)))))
+
 (defun lower-seed (s definition slots &key primitive-slot)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
@@ -68,13 +85,10 @@ slots. Assign each ID before following either edge, including backedges."
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
-           (hash-functions (when hashes
-                             (mapcar (lambda (name) (standard-name s name))
-                                     '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
-                                       "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
-                                       "HASH-TABLE-P" "EQL" "EQUAL"))))
+           (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes) when pkg collect (intern "%REQUIRE" pkg))))
+                              (loop for pkg in (list library hashes sequences)
+                                    when pkg collect (intern "%REQUIRE" pkg))))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
                                      '("ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
@@ -545,8 +559,7 @@ slots. Assign each ID before following either edge, including backedges."
                    collect (if more (new :copy h) h)))
            (slot-for (x)
              (let ((name (call-name s x)))
-               (when (member name hash-functions)
-                 (setf name (intern (concatenate 'string "%" (symbol-name name)) hashes)))
+               (setf name (or (library-binding s name) name))
                (when (and name (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
@@ -587,7 +600,7 @@ slots. Assign each ID before following either edge, including backedges."
                              (unless save (new :bind-values)))
                             (save (apply #'emit :save-call nil (cdr slot) (inputs actuals vars)))
                             (t (apply #'new :call (cdr slot) (inputs actuals vars))))
-                 (when (member (car slot) (environment-notinline env) :test #'equal)
+                 (when (member (call-name s x) (environment-notinline env) :test #'equal)
                    (push id notinline)))))
            (spread-call-p (form)
              (let ((name (call-name s form)))
@@ -938,7 +951,7 @@ slots. Assign each ID before following either edge, including backedges."
 (defun primitive-adapter (s name)
   ;; Only address-taken primitives need callable bodies. Keep the same
   ;; lambda binding, error edges and multiple-value ABI as user DEFUNs.
-  (unless (and (symbolp name) (equal (symbol-home (session-world s) name) "COMMON-LISP"))
+  (unless (standard-function-name-p s name)
     (return-from primitive-adapter nil))
   (let ((x (gensym)) (y (gensym)))
     (flet ((body (args form)
@@ -959,7 +972,11 @@ slots. Assign each ID before following either edge, including backedges."
                (if (eq name '+)
                    (body (list '&rest y) `(let ((,x 0)) ,fold))
                    (body (list x '&rest y) `(if ,y ,fold (- 0 ,x))))))
-            ((member name '(car cdr)) (body (list x) (list name x)))
+            ((or (member name '(car cdr not))
+                 (member (symbol-name name)
+                         '("ODDP" "EVENP" "NULL" "CONSP" "LISTP" "CHARACTERP" "STRINGP")
+                         :test #'equal))
+             (body (list x) (list name x)))
             ((member name '(cons eq)) (body (list x y) (list name x y)))))))
 
 (defun forward-result-calls (core)

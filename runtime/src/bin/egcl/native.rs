@@ -99,6 +99,7 @@ fn compile_and_run(
             )?;
         }
         for (name, source) in [
+            ("sequence", include_str!("../../../../lisp/sequences.lisp")),
             ("vector", include_str!("../../../../lisp/vectors.lisp")),
             ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
         ] {

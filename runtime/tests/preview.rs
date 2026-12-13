@@ -1224,6 +1224,49 @@ fn mutable_strings() {
 }
 
 #[test]
+fn generic_sequences() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/generic-sequences.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        let call = |entry: &str, expected| {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                expected,
+            )
+        };
+        call(
+            "scans",
+            Ok(concat!(
+                ":B\n(:B :A)\n:B\n(:B :A)\n2\n1\n2\n2\n2\nNIL\n3\n0\n",
+                "(:B 2 1 (1 2 2 3) (#\\a #\\b) \"ab\")\n"
+            )),
+        );
+        call(
+            "results",
+            Ok(concat!(
+                "(11 22)\n(2 1)\n(11 22)\n(2 1)\nNIL\n(2 1 2 1)\n",
+                "(21 42)\n\"aλ😀\"\n255\nT\n2\n(7 7)\nNIL\n"
+            )),
+        );
+        // No static reference to COUNT can pull in the library here.
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(funcall (car '(count)) 3 '(2 3 4 3))",
+            ],
+            Ok("2\n"),
+        );
+        for entry in ["bad-range", "past-end", "bad-dimension"] {
+            call(entry, Err("type error"));
+        }
+    }
+}
+
+#[test]
 fn sequence_results() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

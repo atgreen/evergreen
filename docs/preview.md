@@ -215,8 +215,11 @@ compiler macros accept named predicates and keys and a named `:test` on
 the item variants. Both traversal paths share one callback site. FIND
 returns the original element even when the key changes it. Vector scans
 use the logical length. ODDP and EVENP lower to fixnum parity checks.
-Dynamic callbacks, additional keywords and NOTINLINE scans still require
-a generic sequence library.
+When a transform declines, T1 and allocated T2 call the
+[target Lisp library](../lisp/sequences.lisp). It accepts computed
+predicates, keys and tests, :TEST-NOT, :START, :END and :FROM-END.
+Reverse list scans copy the selected spine before invoking callbacks.
+A match on NIL still ends FIND immediately.
 
 [Sequence results](../tests/preview/sequence-results.lisp) support MAP
 with a named function, CONCATENATE and sequence COERCE for constant
@@ -226,8 +229,12 @@ at the shortest input and accepts NIL to discard callback results.
 List results currently use a temporary general vector and a backwards
 consing pass. COERCE checks the capacity for an existing vector type
 match and copies only the logical sequence when conversion is required.
-The same checks apply to exact result dimensions. Dynamic result types
-and computed callbacks remain outside the transform.
+The same checks apply to exact result dimensions. The library handles
+dynamic designators and runtime result types for these same storage
+classes. Generic MAP keeps a cursor per input and builds an APPLY list
+per iteration. [Fallback tests](../tests/preview/generic-sequences.lisp)
+compare callback effects, NOTINLINE calls and dimension checks. Invalid
+bounds and result dimensions currently use the preview type error exit.
 
 [Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
 with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
@@ -342,7 +349,9 @@ and other invalid designators report a type error. The preview still
 uses transfer codes for these errors.
 
 The linker provides callable bodies for LIST, VALUES, IDENTITY, CAR,
-CDR, CONS, EQ, + and - as needed. The arithmetic adapters use the
+CDR, CONS, EQ, +, -, NOT, ODDP, EVENP, NULL, CONSP, LISTP, CHARACTERP
+and STRINGP as needed. Sequence and hash library symbols share the
+linkage slots used by their direct calls. The arithmetic adapters use the
 preview numeric subset. VALUES publishes the saved arguments as a
 result packet, including the packed suffix above 256 arguments.
 Closures and general access to function cells remain outside this
