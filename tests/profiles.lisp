@@ -85,3 +85,18 @@
   (apply-profile-weights cfg empty)
   (assert (every #'null (mapcar #'arc-samples edges)))
   (assert (null (instruction-tag-hint add))))
+
+;; A two-operation body costs six. Only two edges fit in the root's
+;; sixteen-operation budget even when every intermediate site is hot.
+(let* ((core (test-core 1 1 '((1 :call 0 1 0) (2 :return 0))))
+       (cfg (build-pruned-ssa core 1 1)))
+  (flet ((resolve (def rev) (and (= rev 1) (<= 1 def 4) core)))
+    (dolist (targets '((2 3 4) (2 3 1)))
+      (let* ((batch (list* :egcl-profile 1
+                           (loop for child in targets for def from 1
+                                 collect (list def 1 1 egcl.abi::+profile-call+ 500 0
+                                               (list (1+ (ash child 32)) 500)))))
+             (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve))
+             (path (profiled-inline-path cfg snapshot #'resolve)))
+        (assert (equal '(1 2 3) (mapcar #'first path)))
+        (assert (equal '(1 1 nil) (mapcar #'third path)))))))

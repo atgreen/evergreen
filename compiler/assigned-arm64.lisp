@@ -512,13 +512,12 @@
   "Emit directly from trusted Core, including exceptional landing blocks."
   (arm64-assembly nil :template core :definition definition :revision revision :installable t))
 
+(defun arm64-inline-job (job)
+  (arm64-assembly (inline-job-machine job) :installable t :inline-path (inline-job-path job)
+                  :inline-sites (inline-job-sites job) :inline-guards (inline-job-guards job)))
+
 (defun arm64-inline-assembly (path &key (bank (register-bank :arm64)))
-  (assert (= (length path) (length (remove-duplicates path :key #'first))))
-  (multiple-value-bind (core sites guards) (flatten-inline-path path)
-    (let ((machine (build-assigned-machine core (caar path) 1 :target :arm64
-                                           :bank bank :guard-fixnums t)))
-      (arm64-assembly machine :installable t :inline-path path
-                              :inline-sites sites :inline-guards guards))))
+  (arm64-inline-job (prepare-inline-job path :arm64 bank)))
 
 (defun arm64-osr-assembly (core definition revision &key (bank (register-bank :arm64)))
   (let* ((machine (build-assigned-machine core definition revision :target :arm64

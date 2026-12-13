@@ -23,6 +23,11 @@
   ;; of the next child. Every reserved word starts as a tagged zero.
   (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
 
+(defun inline-operation-p (op)
+  (member op '(:constant :nil :copy :add :sub :logand :poll
+               :read-special :write-special :call :save-call
+               :save-values :bind-values :return)))
+
 (defun flatten-inline-path (path)
   "Each entry supplies (definition Core call-site), ending with a NIL site."
   (let ((sites (make-hash-table)) (guards (make-hash-table))
@@ -55,9 +60,7 @@
                            for stack = (cons frame parents) do
                        ;; A local dynamic record would have a different owner
                        ;; after recovery. Keep such callees out of this path.
-                       (assert (member op '(:constant :nil :copy :add :sub :logand :poll
-                                            :read-special :write-special :call :save-call
-                                            :save-values :bind-values :return)))
+                       (assert (inline-operation-p op))
                        (multiple-value-bind (reads dst outputs immediate)
                            (egcl.abi::decode-operands contract args (core-function-homes core))
                          (let ((inputs (mapcar #'home reads)))
@@ -132,23 +135,41 @@
                     (if (and child (inline-frame-packet frame)) #x80000000 0)))
       (word base) (word total))))
 
-(defun compile-inline-path (path &key (bank (register-bank :x64)))
+(defstruct inline-job path sites guards machine)
+
+(defun prepare-inline-job (path target bank &optional builder)
+  (assert (= (length path) (length (remove-duplicates path :key #'first))))
   (multiple-value-bind (core sites guards) (flatten-inline-path path)
-    (let* ((definition (first (first path)))
-           (machine (build-assigned-machine core definition 1 :bank bank :guard-fixnums t))
-           (recipes (assignment-recipes (machine-function-assignment machine))))
-      (flet ((encode (kind id c load store)
-               (let ((fail (gensym)) (done (gensym))
-                     (recipe (gethash (list definition 1 id :before) recipes)))
-                 (when (eq kind :guard)
-                   (destructuring-bind (slot expected) (gethash id guards)
-                     (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
-                     (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
-                     (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
-                     (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 done)
-                     (egcl.abi::mark-label c fail)))
-                 (check-inline-recipe (gethash id sites) recipe)
-                 (restore-tagged-homes c core recipe load store)
-                 (emit-inline-exit c (core-function-homes core) (gethash id sites))
-                 (egcl.abi::mark-label c done))))
-        (emit-assigned-x64 machine :inline-encoder #'encode)))))
+    (let ((machine (if builder
+                       (funcall builder core sites)
+                       (build-assigned-machine core (caar path) 1 :target target
+                                               :bank bank :guard-fixnums t))))
+      (assert (eq target (machine-function-target machine)))
+      (make-inline-job :path path :sites sites :guards guards :machine machine))))
+
+(defun emit-inline-job (job)
+  (let* ((machine (inline-job-machine job))
+         (cfg (machine-function-cfg machine))
+         (core (cfg-core cfg))
+         (definition (cfg-definition cfg))
+         (sites (inline-job-sites job))
+         (guards (inline-job-guards job))
+         (recipes (assignment-recipes (machine-function-assignment machine))))
+    (flet ((encode (kind id c load store)
+             (let ((fail (gensym)) (done (gensym))
+                   (recipe (gethash (list definition 1 id :before) recipes)))
+               (when (eq kind :guard)
+                 (destructuring-bind (slot expected) (gethash id guards)
+                   (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
+                   (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
+                   (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
+                   (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 done)
+                   (egcl.abi::mark-label c fail)))
+               (check-inline-recipe (gethash id sites) recipe)
+               (restore-tagged-homes c core recipe load store)
+               (emit-inline-exit c (core-function-homes core) (gethash id sites))
+               (egcl.abi::mark-label c done))))
+      (emit-assigned-x64 machine :inline-encoder #'encode))))
+
+(defun compile-inline-path (path &key (bank (register-bank :x64)))
+  (emit-inline-job (prepare-inline-job path :x64 bank)))

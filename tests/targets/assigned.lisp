@@ -3,9 +3,10 @@
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
                 "front" "optimize" "regalloc" "facts" "cfg" "pruned" "loops"
-                "ranges" "select" "live" "assign" "inline" "osr" "assigned-arm64"))
+                "ranges" "select" "live" "assign" "inline" "profiles" "osr" "assigned-arm64"))
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
+(load "../profile-path.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
   (let ((core (make-core-function :arity arity :homes homes :operations ops)))
@@ -125,6 +126,9 @@
                                   (3 :add 1 1 2) (4 :write-special 1 0)
                                   (5 :add 0 0 1) (6 :poll) (7 :return 0))))
            (path (list (list 31 root 3) (list 32 middle 1) (list 33 leaf nil))))
+      (multiple-value-bind (caller job) (test-profiled-path leaf :arm64)
+        (save-unit 131 (arm64-t1-assembly caller 131 1))
+        (save-unit 132 (arm64-inline-job job)))
       (loop for (id core) in path do (save-unit id (arm64-t1-assembly core id 1)))
       (loop for bank in '(nil (10) (10 11 19)) for id from 34
             do (save-unit id (arm64-inline-assembly path :bank bank)))
