@@ -47,6 +47,16 @@ patch ADRP/ADD pairs targeting pinned T1 code through X16. The loader
 checks the original slot, consumer, argument count, child FP stride
 and final stack adjustment before publishing the unit.
 
+Paired OSR units use kinds 13, 14 and 15 for the assigned loop header,
+its import stub and the canonical checkpoint return PC. Each payload
+names the same Core operation. The loader verifies the checkpoint as a
+poll, compares packet depths, decodes the SP adjustment and checks every
+import from a canonical home to an allowed register or fresh spill. The
+final branch must return to the matching header. The harness imports
+either loop of a nested DOTIMES, forces guard misses across 128 repeated
+entries and checks that collection relocates saved values. On x86-64
+hosts this runs under QEMU. Physical Arm validation is still required.
+
 The runtime checks the frame prologue and initialization, derives expected
 records from instruction sequences, verifies maps, patches ADRP/LDR pairs,
 cleans data and invalidates instruction caches, then seals and publishes
