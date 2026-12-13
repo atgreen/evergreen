@@ -395,6 +395,9 @@ provider files. Each core FORMAT operation carries a one-based plan
 index. Index zero passes the evaluated control to the runtime parser.
 Dynamic controls, NOTINLINE and unsupported static directives take this
 path. The runtime subset additionally handles ~X for integers.
+It renders ~@<...~:> and ~@<...~@:> logical blocks on one line.
+Each block consumes the remaining arguments in its current source and
+scopes ~^ to that block. Line wrapping and indentation are pending.
 
 Primitive version 2 introduced a noncollecting Linux x86-64 FORMAT helper at
 execution offset 184. Both emitters spill live operands, place arguments

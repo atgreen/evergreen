@@ -52,6 +52,8 @@ pub enum FormatOp {
     End,
     Iterate(usize),
     IterateRemaining(usize),
+    LogicalBlock(usize),
+    EndBlock,
     Lowercase,
     EndLowercase,
     Repeat,
@@ -129,6 +131,13 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             '@' => match chars.next()? {
                 '[' => FormatOp::Optional,
                 '{' => FormatOp::IterateRemaining(0),
+                '<' => FormatOp::LogicalBlock(0),
+                ':' if chars.next()? == '>' => FormatOp::EndBlock,
+                _ => return None,
+            },
+            ':' => match chars.next()? {
+                '>' => FormatOp::EndBlock,
+                '@' if chars.next()? == '>' => FormatOp::EndBlock,
                 _ => return None,
             },
             '(' => FormatOp::Lowercase,
@@ -146,12 +155,16 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             FormatOp::Optional
             | FormatOp::Iterate(_)
             | FormatOp::IterateRemaining(_)
+            | FormatOp::LogicalBlock(_)
             | FormatOp::Lowercase => nest.push(ops.len()),
-            FormatOp::End | FormatOp::Repeat | FormatOp::EndLowercase => {
+            FormatOp::End | FormatOp::Repeat | FormatOp::EndBlock | FormatOp::EndLowercase => {
                 let start = nest.pop()?;
                 match (&ops[start], &op) {
                     (FormatOp::Optional, FormatOp::End)
                     | (FormatOp::Lowercase, FormatOp::EndLowercase) => {}
+                    (FormatOp::LogicalBlock(_), FormatOp::EndBlock) => {
+                        ops[start] = FormatOp::LogicalBlock(ops.len() - start - 1);
+                    }
                     (FormatOp::IterateRemaining(_), FormatOp::Repeat) => {
                         ops[start] = FormatOp::IterateRemaining(ops.len() - start - 1);
                     }
@@ -350,6 +363,22 @@ pub(super) unsafe extern "C" fn render(
                 }
                 continue;
             }
+            if matches!(op, FormatOp::EndBlock) {
+                // Flat output for ~@<...~:> and its fill variant. Enter
+                // once, even with no arguments, and consume the remainder
+                // of this argument source without disturbing outer lists.
+                let frame = loops.pop()?;
+                if pc != frame.end + 1 || depth != frame.depth {
+                    return None;
+                }
+                pending = None;
+                if list_source {
+                    rest = exec.nil;
+                } else {
+                    args = [].iter().copied();
+                }
+                continue;
+            }
             if matches!(op, FormatOp::Repeat) {
                 let frame = loops.last_mut()?;
                 if pc != frame.end + 1 || depth != frame.depth {
@@ -393,9 +422,16 @@ pub(super) unsafe extern "C" fn render(
                     args.next()?
                 })
             };
-            if let FormatOp::Iterate(count) | FormatOp::IterateRemaining(count) = op {
+            if let FormatOp::Iterate(count)
+            | FormatOp::IterateRemaining(count)
+            | FormatOp::LogicalBlock(count) = op
+            {
                 let end = pc.checked_add(*count)?;
-                if !matches!(plan.get(end)?, FormatOp::Repeat) {
+                let block = matches!(op, FormatOp::LogicalBlock(_));
+                if !matches!(
+                    (block, plan.get(end)?),
+                    (true, FormatOp::EndBlock) | (false, FormatOp::Repeat)
+                ) {
                     return None;
                 }
                 let outer = if matches!(op, FormatOp::Iterate(_)) {
@@ -406,7 +442,7 @@ pub(super) unsafe extern "C" fn render(
                     }
                     lists += 1;
                     Some(std::mem::replace(&mut rest, value))
-                } else if exhausted {
+                } else if exhausted && !block {
                     pc = end + 1;
                     continue;
                 } else {
@@ -506,6 +542,14 @@ pub(super) unsafe extern "C" fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_blocks_require_matching_delimiters() {
+        assert!(parse("~@<~@<text~:>~@:>").is_some());
+        for bad in ["~@<", "~:>", "~@<~}", "~@<~@[~:>~]", "~@{~@:>"] {
+            assert!(parse(bad).is_none());
+        }
+    }
 
     #[test]
     fn list_printer_rejects_cycles_on_either_arm() {
