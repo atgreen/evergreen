@@ -71,11 +71,15 @@ slots. Assign each ID before following either edge, including backedges."
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
                       ((member op '("CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                                    "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
+                                    "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
+                                    "CONTINUE" "ABORT" "MUFFLE-WARNING"
                                     "MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
-                      ((or (assoc op *sequence-scans* :test #'equal)
+                      ((or (member name *ordinal-accessors*) (member name '(rest nth nthcdr))
+                           (assoc op *sequence-scans* :test #'equal)
                            (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
                                         "MAPCAR" "REMOVE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING<" "COPY-LIST" "APPEND") :test #'equal))
@@ -632,11 +636,27 @@ slots. Assign each ID before following either edge, including backedges."
                                    (sequence-length src)
                                    (new :array-size src))))))))
                ((eq (car x) (standard-name s "SETF"))
+                (unless (= (length (cdr x)) 2)
+                  (when (oddp (length (cdr x))) (error "Unpaired SETF place ~S" x))
+                  (return-from expanded-expr
+                    (expr `(progn ,@(loop for (place rhs) on (cdr x) by #'cddr
+                                         collect (list (car x) place rhs))) vars)))
                 (destructuring-bind (place rhs) (cdr x)
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
                   (when (and packages (consp place))
-                    (cond ((eq (car place) (standard-name s "GET"))
+                    (cond ((or (member (car place) *ordinal-accessors*)
+                               (member (car place) '(car cdr rest nth)))
+                           (let* ((op (car place))
+                                  (writer (if (member op '(cdr rest)) "%WRITE-CDR" "%WRITE-CAR"))
+                                  (cell (if (eq op 'nth)
+                                            (cons 'nthcdr (cdr place))
+                                            (destructuring-bind (arg) (cdr place)
+                                              (if (member op *ordinal-accessors*)
+                                                  (accessor-cell op arg) arg)))))
+                             (return-from expanded-expr
+                               (expr (list (intern writer packages) cell rhs) vars))))
+                          ((eq (car place) (standard-name s "GET"))
                            (destructuring-bind (symbol key &optional default) (cdr place)
                              (return-from expanded-expr
                                (named-call (list (intern "%PUTPROP" packages) symbol key default rhs)

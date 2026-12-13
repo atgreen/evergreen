@@ -31,5 +31,30 @@ slot names and values. An inaccessible symbol marks an unbound slot.
 SLOT-VALUE writes and generated writers use the normal vector barrier.
 The named handler protocol and batch reports run in target Lisp.
 Shared class slots and generic accessor dispatch belong to eg2-9ts.1.
-Standard runtime error integration, compound handler types, restarts
-and the interactive debugger remain under eg2-2ec.8.
+
+## Restart support in the compiler preview
+
+The [restart regression](../tests/preview/restarts.lisp) runs in T1 and
+allocated T2. RESTART-BIND pushes a dynamically bound list of objects.
+Each object holds a name, action, test, report and interactive function.
+WITH-CONDITION-RESTARTS adds associations in a separate dynamic scope.
+Search visits clusters from inner to outer in binding order. An
+object selected with a condition-specific test can be invoked by identity
+while active. Invoking it after scope exit signals CONTROL-ERROR.
+
+RESTART-CASE saves the selected clause and its arguments, exits the
+binding through RETURN-FROM and applies the clause after cleanup.
+Direct ERROR and SIGNAL expressions associate the condition with that
+cluster. The test re-signals from a nested handler and allocates five
+large vectors while holding the selected restart.
+
+CHECK-TYPE binds the arguments of a simple accessor place once. On
+failure STORE-VALUE supplies a replacement, the setter stores it and
+the getter reads back the value for a fresh check. The test corrects a
+SECOND place twice. EGCL evaluates its list argument once, SBCL five
+times. Both store 42. ASSERT supports retry via CONTINUE without an
+interactive place list. Both passing paths skip restart construction.
+
+Standard runtime error integration, compound handler types, interactive
+ASSERT places, arbitrary SETF expanders for CHECK-TYPE, restart report
+printing and the interactive debugger remain under eg2-2ec.8.

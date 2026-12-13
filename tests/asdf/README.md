@@ -20,8 +20,17 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops compiling ENSURE-SHADOWING-IMPORT (line 477).
-Its CHECK-TYPE calls require package, string and hash-table type checks.
+The full provider reaches ENSURE-PACKAGE (line 726) in both tiers.
+The first missing writer is (SETF DOCUMENTATION) on a package.
+
+The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
+and closes its surrounding EVAL-WHEN. A compile-time macro and a native
+call operate on separate destination packages. Both must retain the first
+provider of a mixed symbol, record the shadowing import, remove its old
+inheritance record, reject a conflicting import and select the first
+home symbol during recycling. The ten results in each phase match SBCL.
+The source also exercises CHECK-TYPE on packages, symbols, strings,
+lists, hash tables and compound types.
 
 The `asdf_package_lookup` regression links the complete source prefix
 through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the

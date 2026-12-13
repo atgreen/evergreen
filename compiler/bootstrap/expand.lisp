@@ -82,6 +82,21 @@
               (if (boundp name) (setf (gethash name table) (symbol-value name))
                   (remhash name table))))))))
 
+(defun host-handlers (s op first rest)
+  ;; Translate only built-in condition names. User-defined target classes
+  ;; cannot be looked up in the host's class registry.
+  (flet ((clause (entry)
+           (let ((name (car entry)))
+             (cond ((eq name :no-error) entry)
+                   ((and (symbolp name)
+                         (equal (symbol-home (session-world s) name) "COMMON-LISP")
+                         (find-symbol (symbol-name name) :cl))
+                    (cons (find-symbol (symbol-name name) :cl) (cdr entry)))
+                   (t (error "Unsupported bootstrap handler ~S" name))))))
+    (if (eq op 'handler-case)
+        (list* op first (mapcar #'clause rest))
+        (list* op (mapcar #'clause first) rest))))
+
 (defun host-local-functions (s operator definitions body)
   ;; SBCL recognizes CL:SETF only in compound function names. Keep the
   ;; target accessor itself as the binding key and quoted forms opaque.
@@ -148,10 +163,14 @@
                 (check-type symbol symbol)
                 (setf (getf (gethash symbol ,table) key) value)) bindings))
       (let ((aliases
-              (loop for op in '(when unless block return return-from ecase multiple-value-bind push setf tagbody go)
+              (loop for op in '(when unless dolist assert block return return-from ecase multiple-value-bind push setf tagbody go)
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
+        (dolist (op '(handler-case handler-bind))
+          (push `(,(standard-name s (symbol-name op)) (first &rest more)
+                   (host-handlers ',s ',op first more))
+                aliases))
         (dolist (op '(flet labels))
           (push `(,(standard-name s (symbol-name op)) (definitions &body forms)
                    (host-local-functions ',s ',op definitions forms))
@@ -164,6 +183,10 @@
         (push `(,(standard-name s "LOOP") (&whole form &rest args)
                  (declare (ignore args))
                  (expand-loop ',s form :host t))
+              aliases)
+        (push `(,(standard-name s "CHECK-TYPE") (&whole form &rest args)
+                 (declare (ignore args))
+                 (expand-check-type ',s form :host t))
               aliases)
         (push `(,(standard-name s "TYPEP") (&rest args)
                  (or (constant-type-test ',s args :host t)

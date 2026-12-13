@@ -250,6 +250,11 @@
                (cond
                  ((or (eq type t) (null type)) `(progn ,value ,type))
                  ((eq type (named "KEYWORD")) `(,(named "KEYWORDP") ,value))
+                 ((eq type (named "HASH-TABLE"))
+                  (list (if host 'hash-table-p (named "HASH-TABLE-P")) value))
+                 ((and (not host) (world-condition-package (session-world s))
+                       (eq type (named "RESTART")))
+                  (list (intern "%RESTART-P" (world-condition-package (session-world s))) value))
                  ((and (world-package-library (session-world s)) (eq type (named "PACKAGE")))
                   `(,(named "PACKAGEP") ,value))
                  ((and (consp type) (member (car type) (list 'and 'or (named "MEMBER"))))
@@ -560,12 +565,27 @@
              ,@(loop for x in cursors collect `(,set ,x (cdr ,x)))))
          (cdr ,head)))))
 
+(defparameter *ordinal-accessors* '(first second third fourth fifth sixth seventh eighth ninth tenth))
+
+(defun accessor-cell (name arg)
+  (loop repeat (position name *ordinal-accessors*) do (setf arg (list 'cdr arg)))
+  arg)
+
+(defun transform-accessor (form env)
+  (let* ((s (environment-session env)) (name (call-name s form))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+    (cond ((/= (length args) 1) form)
+          ((eq name 'rest) (list 'cdr (car args)))
+          (t (list 'car (accessor-cell name (car args)))))))
+
 (defun transform-identity (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
 (defun install-environment-helpers (s)
+  (dolist (name (cons 'rest *ordinal-accessors*))
+    (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))

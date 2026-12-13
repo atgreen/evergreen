@@ -139,6 +139,26 @@
   (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))
+  ;; Evergreen lib/boot.lisp DOLIST, with target control names. Each
+  ;; iteration binds a fresh cell and the result sees a final NIL.
+  (setf (gethash (standard-name s "DOLIST") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op (var list &optional result) &body body) form
+            (declare (ignore op))
+            (let ((tail (gensym "TAIL")) (top (gensym)) (end (gensym))
+                  (tagbody (standard-name s "TAGBODY")) (go (standard-name s "GO"))
+                  (decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                               collect (pop body))))
+              `(,(standard-name s "BLOCK") nil
+                (let ((,tail ,list))
+                  (,tagbody
+                   ,top (if (not ,tail) (,go ,end))
+                   (let ((,var (car ,tail))) ,@decls (,tagbody ,@body))
+                   (,(standard-name s "SETF") ,tail (cdr ,tail))
+                   (,go ,top)
+                   ,end)
+                  (let ((,var nil)) ,@decls ,result)))))))
   (setf (gethash (standard-name s "LOOP") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-loop s form)))
   (setf (gethash (standard-name s "PUSH") (session-macros s))

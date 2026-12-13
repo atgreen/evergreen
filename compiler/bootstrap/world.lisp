@@ -67,7 +67,8 @@
                  + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
                  notinline inline locally ftype optimize declaration
                  speed safety debug space compilation-speed ignorable dynamic-extent
-                 assoc nth-value second third or and not cond))
+                 assoc nth-value first second third fourth fifth sixth seventh eighth ninth tenth
+                 rest nth nthcdr or and not cond))
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
@@ -88,6 +89,10 @@
                     "LISP-IMPLEMENTATION-TYPE"
                     "DEFGENERIC" "DEFMETHOD" "CALL-NEXT-METHOD" "NEXT-METHOD-P"
                     "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                    "CHECK-TYPE" "HASH-TABLE" "CONTROL-ERROR" "RESTART" "RESTART-NAME"
+                    "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART" "INVOKE-RESTART-INTERACTIVELY"
+                    "RESTART-CASE" "RESTART-BIND" "WITH-CONDITION-RESTARTS" "WITH-SIMPLE-RESTART"
+                    "STORE-VALUE" "USE-VALUE" "CONTINUE" "ABORT" "MUFFLE-WARNING"
                     "DEFINE-CONDITION" "MAKE-CONDITION" "SIGNAL" "HANDLER-BIND" "IGNORE-ERRORS"
                     "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR"
                     "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
@@ -101,7 +106,7 @@
                     "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP"
                     "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "SVREF" "ARRAY-TOTAL-SIZE"
                     "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"
-                    "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "CHAR" "SCHAR" "CHAR-CODE" "AREF" "LOGAND" "RETURN"
+                    "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "DOLIST" "CHAR" "SCHAR" "CHAR-CODE" "AREF" "LOGAND" "RETURN"
                     "ETYPECASE" "KEYWORD" "SATISFIES" "MEMBER" "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
                     "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
                     "GET" "REMPROP" "SYMBOL-PLIST" "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND"

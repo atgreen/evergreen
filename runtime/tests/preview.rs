@@ -1936,6 +1936,21 @@ fn symbol_properties() {
 }
 
 #[test]
+fn restart_transfer_and_correctable_places() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/restarts.lisp"
+    );
+    let expected = concat!(
+        "(NIL T NIL 17)\n\"kept42\"\n(NIL 3 2)\n((1 42) 1 (:AGAIN :BAD))\n(8 T 10)\n(FIX NIL T)\n",
+        "(NIL T)\n42\n:EXPIRED\n(11 12 (13 NIL) NIL NIL)\n-1\n",
+    );
+    for tier in ["T1", "allocated"] {
+        run(&["--tier", tier, "--script", script], Ok(expected));
+    }
+}
+
+#[test]
 fn compound_iteration() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/loop.lisp");
     let reference =
@@ -2100,6 +2115,13 @@ fn asdf_package_lookup() {
         .unwrap();
     let checks = include_str!("../../tests/asdf/dummy.lisp");
     std::fs::write(&dummy, format!("{through_names}\n{checks}")).unwrap();
+    // Close the surrounding EVAL-WHEN after ENSURE-EXPORT.
+    let imports = dir.join("imports.lisp");
+    let (through_exports, _) = source
+        .split_once("  #+package-local-nicknames\n  (defun install-package-local-nicknames ")
+        .unwrap();
+    let checks = include_str!("../../tests/asdf/imports.lisp");
+    std::fs::write(&imports, format!("{through_exports})\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -2107,6 +2129,10 @@ fn asdf_package_lookup() {
     let checks = include_str!("../../tests/asdf/reify.lisp");
     std::fs::write(&reify, format!("{prefix}\n{checks}")).unwrap();
     for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", imports.to_str().unwrap()],
+            Ok(&"(T T T T T T T :INTERNAL NIL T :CONFLICT)\n".repeat(2)),
+        );
         run(
             &[
                 "--tier",
@@ -2201,6 +2227,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(imports).unwrap();
     std::fs::remove_file(dummy).unwrap();
     std::fs::remove_file(fish).unwrap();
     std::fs::remove_file(reify).unwrap();

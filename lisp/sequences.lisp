@@ -305,3 +305,25 @@
         (setf width (+ width width))))
     (if (listp seq) (%finish :list src n)
         (dotimes (i n seq) (setf (aref seq i) (aref src i))))))
+
+;; Adapted from Evergreen lib/boot.lisp. Stop at the end even for a
+;; large index. Calls through function objects use the same list walk.
+(defun %nthcdr (n cells)
+  (unless (typep n '(integer 0 4611686018427387903))
+    (error 'type-error :datum n :expected-type '(integer 0)))
+  (loop while (and cells (not (eq n 0))) do
+    (progn (setf cells (cdr cells)) (setf n (- n 1))))
+  cells)
+
+(defun %nth (n cells) (car (%nthcdr n cells)))
+(defun %rest (cells) (cdr cells))
+(defun %first (cells) (first cells))
+(defun %second (cells) (second cells))
+(defun %third (cells) (third cells))
+(defun %fourth (cells) (fourth cells))
+(defun %fifth (cells) (fifth cells))
+(defun %sixth (cells) (sixth cells))
+(defun %seventh (cells) (seventh cells))
+(defun %eighth (cells) (eighth cells))
+(defun %ninth (cells) (ninth cells))
+(defun %tenth (cells) (tenth cells))

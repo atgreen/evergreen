@@ -1,5 +1,5 @@
 ;;; All handler state belongs to the current dynamic environment.
-(declaim (special *handlers*))
+(declaim (special *handlers* *restarts* *associations*))
 
 (defstruct (%condition (:constructor %new (classes fields report)) (:copier nil))
   classes fields report)
@@ -97,3 +97,89 @@
     (%dispatch condition)
     (throw '%unhandled
       (values '%unhandled (car (%condition-classes condition)) (%report condition)))))
+
+;;; Restart objects have identity independent of the names that shadow
+;;; one another. Association scopes never mutate these shared objects.
+(defstruct (%restart (:constructor %new-restart (name action test report interactive))
+                     (:copier nil))
+  name action test report interactive)
+
+(defun %restarts () *restarts*)
+(defun %associations () *associations*)
+
+(defun %associated (restart condition)
+  (let ((unrestricted t))
+    (loop for link in *associations* do
+      (loop for item in (cdr link) do
+        (when (eq item restart)
+          (when (eq condition (car link)) (return-from %associated t))
+          (setf unrestricted nil))))
+    unrestricted))
+
+(defun %search-restarts (name condition all)
+  (let ((matches nil))
+    (loop for cluster in *restarts* do
+      (loop for item in cluster do
+        (when (and (or all (eq item name) (and name (eq name (%restart-name item))))
+                   (or (not condition) (%associated item condition))
+                   (or (not (%restart-test item)) (funcall (%restart-test item) condition)))
+          (unless all (return-from %search-restarts item))
+          (push item matches))))
+    (let ((result nil))
+      (loop for item in matches do (push item result))
+      result)))
+
+(defun %compute-restarts (&optional condition)
+  (%search-restarts nil condition t))
+
+(defun %find-restart (name &optional condition)
+  (%search-restarts name condition nil))
+
+(defun %active (designator)
+  ;; A handler can select an object using a condition-specific test.
+  ;; Do not repeat that test with NIL when invoking the selected object.
+  (if (%restart-p designator)
+      (loop for cluster in *restarts* do
+        (loop for item in cluster do
+          (when (eq item designator) (return-from %active item))))
+      (let ((item (%find-restart designator)))
+        (when item (return-from %active item))))
+  (error 'control-error))
+
+(defun %invoke-restart (designator &rest args)
+  (apply (%restart-action (%active designator)) args))
+
+(defun %invoke-restart-interactively (designator)
+  (let* ((item (%active designator)) (input (%restart-interactive item)))
+    (apply (%restart-action item) (if input (funcall input)))))
+
+(defun %store-value (value &optional condition)
+  (let ((item (%find-restart 'store-value condition)))
+    (when item (%invoke-restart item value))))
+
+(defun %use-value (value &optional condition)
+  (let ((item (%find-restart 'use-value condition)))
+    (when item (%invoke-restart item value))))
+
+(defun %continue (&optional condition)
+  (let ((item (%find-restart 'continue condition)))
+    (when item (%invoke-restart item))))
+
+(defun %muffle-warning (&optional condition)
+  (let ((item (%find-restart 'muffle-warning condition)))
+    (unless item (error 'control-error))
+    (%invoke-restart item)))
+
+(defun %abort (&optional condition)
+  (let ((item (%find-restart 'abort condition)))
+    (when item (%invoke-restart item))
+    (error 'control-error)))
+
+(defun %check-type-error (datum type description)
+  (let ((condition
+          (if description
+              (make-condition 'simple-type-error :datum datum :expected-type type
+                              :format-control "Expected ~A" :format-arguments (list description))
+              (make-condition 'type-error :datum datum :expected-type type))))
+    (restart-case (error condition)
+      (store-value (value) :report "Supply a replacement value." value))))

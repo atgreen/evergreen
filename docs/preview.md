@@ -275,10 +275,16 @@ rehash policies remain outside this subset.
 
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
-counted DOTIMES and LOOP, single-form LOOP WHILE DO,
+DOLIST with a result form, counted DOTIMES and LOOP, single-form LOOP WHILE DO,
 [compound LOOP drivers](../tests/preview/loop.lisp), named calls, FUNCALL,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
+The shared front end expands direct FIRST through TENTH and REST calls
+to CAR and CDR. The sequence library provides function objects and an
+iterative NTHCDR for runtime indices. SETF handles these ordinal places,
+NTH, CAR, CDR and REST and evaluates successive pairs in order.
+See [restart support](conditions.md#restart-support-in-the-compiler-preview)
+for CHECK-TYPE correction and ASSERT retry.
 Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)
 for FIXNUM, bounded integer intervals that fit a fixnum, and the types
 tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, FUNCTIONP, CHARACTERP, STRINGP,

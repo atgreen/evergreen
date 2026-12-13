@@ -163,8 +163,10 @@
                    (let ((run (condition-symbol s "%RUN")) (args (gensym)))
                      (install-definition s
                        `(,(standard-name s "DEFUN") ,run (&rest ,args)
-                          (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
-                            (,(standard-name s "APPLY") (function ,entry) ,args))) nil t)
+                          (let ((,(condition-symbol s "*RESTARTS*") nil)
+                                (,(condition-symbol s "*ASSOCIATIONS*") nil))
+                            (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
+                              (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
                      (setf entry run)))
                  (let ((visible (append local imports)))
                    (dolist (record local)
@@ -211,8 +213,10 @@
         (when (some (lambda (n) (and (symbolp n) (eq (symbol-package n) packages))) names)
           (setf descriptors (package-descriptors w)
                 current-package (public-package-name w (world-current w))))
-        (loop for package in (list packages mop numbers conditions sequences streams hashes library)
-              for text in (list *package-source* *mop-source* *number-source* *condition-source* *sequence-source* *stream-source* *hash-source* *vector-source*)
+        ;; NTHCDR can signal TYPE-ERROR. Resolve its condition calls
+        ;; before deciding whether to load the condition library.
+        (loop for package in (list packages mop numbers sequences conditions streams hashes library)
+              for text in (list *package-source* *mop-source* *number-source* *sequence-source* *condition-source* *stream-source* *hash-source* *vector-source*)
               for ordinal from (1+ (length providers))
               when (some (lambda (n) (and (symbolp n) (eq (symbol-package n) package))) names)
               do (let ((current (world-current w)))

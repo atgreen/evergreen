@@ -31,7 +31,140 @@
                               (,exit ,done (let ,(when vars `((,(car vars) ,object)))
                                              ,@body))))))))
 
+(defun restart-scope (s variable accessor frame body)
+  (let ((stack (condition-symbol s variable)))
+    `(let ((,stack (cons ,frame (,(condition-symbol s accessor)))))
+       (declare (special ,stack))
+       ,@body)))
+
+(defun expand-associations (s form)
+  (destructuring-bind (op condition items &rest body) form
+    (declare (ignore op))
+    (restart-scope s "*ASSOCIATIONS*" "%ASSOCIATIONS" `(cons ,condition ,items) body)))
+
+(defun restart-object (s name action options casep)
+  (unless (symbolp name) (error "Invalid restart name ~S" name))
+  ;; RESTART-BIND supplies forms. Preserve evaluation order even when
+  ;; the options occur in a different order from the structure slots.
+  (let* ((fn (gensym "ACTION")) (bindings (list (list fn action)))
+         (test nil) (report nil) (interactive nil))
+    (loop while options for key = (pop options) do
+      (unless options (error "Missing value for ~S" key))
+      (let* ((value (pop options)) (temp (gensym "OPTION"))
+             (form (if (and casep (not (and (eq key :report) (stringp value))))
+                       `(function ,value) value)))
+        (push (list temp form) bindings)
+        (cond ((eq key (if casep :test :test-function)) (setf test temp))
+              ((eq key (if casep :report :report-function)) (setf report temp))
+              ((eq key (if casep :interactive :interactive-function)) (setf interactive temp))
+              (t (error "Invalid restart option ~S" key)))))
+    `(let ,(nreverse bindings)
+       (,(condition-symbol s "%NEW-RESTART") ',name ,fn ,test ,report ,interactive))))
+
+(defun expand-restart-bind (s form)
+  (destructuring-bind (op bindings &rest body) form
+    (declare (ignore op))
+    (restart-scope s "*RESTARTS*" "%RESTARTS"
+                   `(list ,@(loop for (name fn . options) in bindings
+                                 collect (restart-object s name fn options nil))) body)))
+
+(defun expand-restart-case (s form env)
+  ;; Capture the argument list, exit the protected scope, then bind
+  ;; clause parameters. Cleanups and special restoration run first.
+  (let* ((group (gensym "CLUSTER")) (done (gensym)) (escape (gensym))
+         (choice (gensym)) (args (gensym)) (items nil) (cases nil)
+         (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
+         (set (standard-name s "SETF"))
+         (expression (expand-for-core (second form) env :compiler-macros nil))
+         (op (and (consp expression) (car expression))))
+    (loop for (name parameters . body) in (cddr form) for i from 0
+          for actuals = (gensym)
+          for options = (loop while (member (car body) '(:report :test :interactive))
+                              collect (pop body) collect (pop body))
+          do (push (restart-object s name
+                     `(lambda (&rest ,actuals)
+                        (,set ,args ,actuals) (,set ,choice ,i) (,exit ,escape nil))
+                     options t) items)
+             (push `(if (eq ,choice ,i)
+                        (,exit ,done
+                          (,(standard-name s "APPLY") (lambda ,parameters ,@body) ,args)))
+                   cases))
+    (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
+      (let ((c (gensym)) (default (if (eq op (standard-name s "ERROR"))
+                                     "SIMPLE-ERROR" "SIMPLE-CONDITION")))
+        (setf expression
+              `(let ((,c (,(condition-symbol s "%COERCE-CONDITION")
+                           ,(second expression) (list ,@(cddr expression)) ',(standard-name s default))))
+                 (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
+    `(let ((,choice nil) (,args nil))
+       (,block ,done
+         (,block ,escape
+           (let ((,group (list ,@(nreverse items))))
+             ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
+                             `((,exit ,done ,expression)))))
+         ,@(nreverse cases)))))
+
+(defun expand-check-type (s form &key host)
+  (destructuring-bind (op place type &optional description) form
+    (declare (ignore op))
+    (let* ((temps (when (consp place) (loop for x in (cdr place) collect (gensym "ARG"))))
+           (saved (if (consp place) (cons (car place) temps) place))
+           (datum (gensym "VALUE")) (retry (gensym "RETRY"))
+           (test (if host (or (type-test-form s type datum :host t)
+                              (error "Unsupported bootstrap CHECK-TYPE ~S" type))
+                     `(,(standard-name s "TYPEP") ,datum ',type)))
+           (correction
+             (if host
+                 `(restart-case (error 'type-error :datum ,datum :expected-type ',type)
+                    (store-value (new) new))
+                 `(,(condition-symbol s "%CHECK-TYPE-ERROR") ,datum ',type ,description))))
+      ;; Allocate no restart on the passing path. Re-read after the
+      ;; setter runs because it can normalize the supplied value.
+      (flet ((name (x) (if host x (standard-name s (symbol-name x)))))
+        `(let* (,@(when temps (mapcar #'list temps (cdr place))) (,datum ,saved))
+           (if ,test nil
+               (,(name 'tagbody)
+                  ,retry
+                  (,(name 'setf) ,saved ,correction)
+                  (,(name 'setf) ,datum ,saved)
+                  (if ,test nil (,(name 'go) ,retry)))))))))
+
+(defun expand-assert (s form)
+  ;; Evergreen lib/boot.lisp retry protocol. Keep the successful path
+  ;; free of restart allocation and argument evaluation.
+  (destructuring-bind (op test &optional places &rest arguments) form
+    (declare (ignore op))
+    (when places (error "Interactive ASSERT places require the debugger"))
+    (let ((retry (gensym "RETRY")))
+      `(,(standard-name s "TAGBODY") ,retry
+        (if ,test nil
+            (progn
+              (,(standard-name s "RESTART-CASE")
+               (,(standard-name s "ERROR")
+                ,@(or arguments `("Assertion failed: ~S" ',test)))
+               (,(standard-name s "CONTINUE") () :report "Retry assertion." nil))
+              (,(standard-name s "GO") ,retry)))))))
+
 (defun install-condition-macros (s)
+  (flet ((install (name fn)
+           (setf (gethash (standard-name s name) (session-macros s))
+                 (lambda (form env) (declare (ignore env)) (funcall fn s form)))))
+    (install "ASSERT" #'expand-assert)
+    (install "CHECK-TYPE" #'expand-check-type)
+    (install "WITH-CONDITION-RESTARTS" #'expand-associations)
+    (install "RESTART-BIND" #'expand-restart-bind))
+  (setf (gethash (standard-name s "RESTART-CASE") (session-macros s))
+        (lambda (form env) (expand-restart-case s form env))
+        (gethash (standard-name s "WITH-SIMPLE-RESTART") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op (name control &rest args) &rest body) form
+            (declare (ignore op))
+            (let ((stream (gensym)))
+              `(,(standard-name s "RESTART-CASE") (progn ,@body)
+                (,name () :report (lambda (,stream)
+                                   (,(standard-name s "FORMAT") ,stream ,control ,@args))
+                  (,(standard-name s "VALUES") nil t)))))))
   (let ((stack (condition-symbol s "*HANDLERS*")))
     (setf (gethash (standard-name s "HANDLER-BIND") (session-macros s))
           (lambda (form env)
@@ -169,7 +302,7 @@
 
 (defun seed-conditions (s)
   (dolist (spec '(("CONDITION") ("SERIOUS-CONDITION" "CONDITION")
-                  ("ERROR" "SERIOUS-CONDITION") ("WARNING") ("STYLE-WARNING" "WARNING")
+                  ("ERROR" "SERIOUS-CONDITION") ("CONTROL-ERROR" "ERROR") ("WARNING") ("STYLE-WARNING" "WARNING")
                   ("SIMPLE-CONDITION") ("TYPE-ERROR" "ERROR") ("PACKAGE-ERROR" "ERROR")
                   ("CELL-ERROR" "ERROR") ("UNBOUND-VARIABLE" "CELL-ERROR")
                   ("SIMPLE-ERROR" "SIMPLE-CONDITION" "ERROR")
