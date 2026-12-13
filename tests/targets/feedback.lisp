@@ -5,7 +5,7 @@
 (defun save-feedback (id selected)
   (with-open-file (out (format nil "~A/unit~D.s" (third sb-ext:*posix-argv*) id)
                        :direction :output :if-exists :supersede)
-    (write-string (arm64-inline-job selected) out)))
+    (write-arm-unit (arm64-inline-job selected) out)))
 
 (let* ((*read-eval* nil)
        (caller (profile-caller))

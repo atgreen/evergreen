@@ -41,7 +41,7 @@
                                                      :guard-fixnums t :bank '(10)))))
              (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                   :direction :output :if-exists :supersede)
-               (write-string (if t1 (arm64-t1-assembly core id 1)
+               (write-arm-unit (if t1 (arm64-t1-assembly core id 1)
                                  (arm64-assembly machine :installable t :return-barriers t))
                              out)))))
     (closure-probes #'emit)
@@ -128,7 +128,7 @@
                    (lower-seed s (read-target (session-world s) in) nil))
       do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                               :direction :output :if-exists :supersede)
-           (write-string (arm64-t1-assembly core id 1) out)))))
+           (write-arm-unit (arm64-t1-assembly core id 1) out)))))
 
 (when (fourth sb-ext:*posix-argv*)
   (flet ((test-core (arity homes ops)
@@ -136,7 +136,7 @@
          (save-unit (id text)
            (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                 :direction :output :if-exists :supersede)
-             (write-string text out))))
+             (write-arm-unit text out))))
     (let ((egcl.abi::*profile-t1* t))
       (dolist (packet '(nil t))
         (loop for (id core) in (branching-path packet)
@@ -204,7 +204,7 @@
   (flet ((emit-loop (core id bank)
            (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                 :direction :output :if-exists :supersede)
-             (write-string (arm64-osr-assembly core id 1 :bank bank) out))))
+             (write-arm-unit (arm64-osr-assembly core id 1 :bank bank) out))))
     (loop for bank in '(nil (10) (10 11 19)) for id from 41
           do (emit-loop (packet-loop-core) id bank))
     (emit-loop (nested-loop-core) 44 '(10 11 19))
@@ -220,7 +220,7 @@
   (loop for suspended in '(nil t :retry) for id in '(45 46 48) do
     (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                          :direction :output :if-exists :supersede)
-      (write-string (arm64-t1-assembly (protected-loop-caller suspended) id 1) out))))
+      (write-arm-unit (arm64-t1-assembly (protected-loop-caller suspended) id 1) out))))
 
 ;; Keep one symbol pool across functions, just as the runtime window does.
 (when (fourth sb-ext:*posix-argv*)
@@ -233,7 +233,7 @@
             for core = (lower-seed session form nil)
             do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                     :direction :output :if-exists :supersede)
-                 (write-string (arm64-osr-assembly core id 1) out))))))
+                 (write-arm-unit (arm64-osr-assembly core id 1) out))))))
 
 (when (fourth sb-ext:*posix-argv*)
   (let* ((session (new-session))
@@ -245,7 +245,7 @@
             for core = (lower-seed session (read-target world in) slots)
             do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                     :direction :output :if-exists :supersede)
-                 (write-string (arm64-t1-assembly core id 1) out))))))
+                 (write-arm-unit (arm64-t1-assembly core id 1) out))))))
 
 ;; Exercise the actual source paths in both emitters, with stable linkage
 ;; and literal indices across independently installed bodies.
@@ -262,7 +262,7 @@
                                                   :installable t :return-barriers t))
                    do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                            :direction :output :if-exists :supersede)
-                        (write-string text out)))))
+                        (write-arm-unit text out)))))
       (with-open-file (in "../preview/callable.lisp")
         (loop for form = (read-target world in nil)
               for slot = (assoc (second form) slots) while form
@@ -280,7 +280,7 @@
                                                     :installable t :return-barriers t))
                      do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                              :direction :output :if-exists :supersede)
-                          (write-string text out))))
+                          (write-arm-unit text out))))
              (lift (builder)
                (let ((i (prog1 slot (incf slot))))
                  (save i (funcall builder (gensym)))

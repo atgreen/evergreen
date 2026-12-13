@@ -26,9 +26,24 @@ execution record. These bodies cannot collect or enter Rust.
 
 A second harness, `tests/targets/moving.rs`, links the release runtime
 for `aarch64-unknown-linux-musl` and requires that additional Rust target.
-Clang resolves local branches. LLVM objcopy extracts text and a separate
-`.egcl` section per unit. Its little-endian words give magic, target,
-five ABI versions, definition, revision, arity and canonical home count.
+The [A64 writer](../compiler/a64.lisp) compiles literal instruction
+templates into Lisp field writes when the cross-compiler loads. During
+T1 and T2 emission it writes little-endian instruction words, binds
+labels, checks displacement ranges and resolves local branches after
+the last paired body. The returned A64-UNIT holds two octet vectors.
+A64-UNIT-TEXT contains code and A64-UNIT-MAPS contains the records
+formerly extracted from an ELF `.egcl` section. Its little-endian words
+give magic, target, five ABI versions, definition, revision, arity
+and canonical home count. The runtime loader still owns external
+relocations and publication.
+
+The freestanding harness uses Clang for static linkage. For installable
+units the tests enable *A64-LISTING*, assemble that optional listing
+with Clang and compare both sections to the direct output. The loader
+receives the Lisp vectors. An independent [decoder](../lisp/disasm-a64.lisp)
+reads their bytes and emits a second listing with PC and map comments.
+The suite rejects unknown instructions and checks the reassembled
+listing against every code byte, including the profile feedback units.
 
 For fixed entries the arity word is the argument count. For optional
 and rest entries bits 0–15 count positional homes plus one tagged

@@ -146,6 +146,20 @@ fn allocation_revocation() {
 }
 
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("snapshot") {
+        // The paired T2 and T1 bodies share unit-relative map offsets.
+        use std::io::Write;
+        let mut w = Window::reserve(2).unwrap();
+        let leaf = install(&mut w, 1);
+        w.bind(0, leaf).unwrap();
+        let (raw, maps) = unit(2);
+        let caller = w.install_arm64(&raw, &maps).unwrap();
+        let text = [w.text(caller).unwrap(), w.text(caller + 1).unwrap()].concat();
+        assert_eq!(text.len(), raw.len());
+        assert_ne!(text, raw);
+        std::io::stdout().lock().write_all(&text).unwrap();
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("train") {
         return train();
     }

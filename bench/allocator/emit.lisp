@@ -1,9 +1,15 @@
 ;;; Write binary and assembly comparison streams, one per backend.
 (load "bench/allocator/setup.lisp")
 (in-package #:egcl.xc)
-(dolist (file '("assigned-x64" "inline" "profiles" "osr" "assigned-arm64"))
-  (load (format nil "~A/compiler/~A.lisp" (third sb-ext:*posix-argv*) file)))
+(dolist (file '("assigned-x64" "inline" "profiles" "osr" "a64" "assigned-arm64"))
+  (let ((path (format nil "~A/compiler/~A.lisp" (third sb-ext:*posix-argv*) file)))
+    ;; Historical baselines returned assembly directly.
+    (when (or (not (equal file "a64")) (probe-file path)) (load path))))
 (load "tests/rotation.lisp")
+(defvar *a64-listing*)
+(defun comparison-assembly (machine)
+  (let* ((*a64-listing* t) (unit (arm64-assembly machine :installable t)))
+    (if (stringp unit) unit (funcall (symbol-function 'a64-unit-listing) unit))))
 
 (defun emit-comparison (target out)
   (let ((bank (register-bank target)))
@@ -16,7 +22,7 @@
                                            :bank (subseq bank 0 n))))
             (ecase target
               (:x64 (write-sequence (emit-assigned-x64 m) out))
-              (:arm64 (write-string (arm64-assembly m :installable t) out)))))))))
+              (:arm64 (write-string (comparison-assembly m) out)))))))))
 
 (let ((prefix (fourth sb-ext:*posix-argv*)))
   (with-open-file (out (concatenate 'string prefix ".s") :direction :output)
@@ -35,4 +41,4 @@
                            :element-type '(unsigned-byte 8))
         (write-sequence object out :start (- (length object) size)))
       (with-open-file (out (concatenate 'string prefix ".s") :direction :output)
-        (write-string (arm64-assembly (single-reuse-machine :arm64 n) :installable t) out)))))
+        (write-string (comparison-assembly (single-reuse-machine :arm64 n)) out)))))

@@ -17,7 +17,15 @@
          :tail (loop for src in (nthcdr (length regs) reads) collect (list :slot src))
          :result (when (member op '(:call :invoke)) (list (list :slot dst) '(:reg 0))))))))
 
-(defun arm64-assembly (machine &key baseline entry-exit return-barriers installable osr-edges
+(defun arm64-assembly (machine &rest options &key installable &allow-other-keys)
+  (if (and installable (not *a64-unit*))
+      (let* ((*a64-unit* (new-a64-unit))
+             (listing (apply #'emit-arm64-body machine options)))
+        (when *a64-listing* (setf (a64-unit-listing *a64-unit*) listing))
+        (a64-finish *a64-unit*))
+      (apply #'emit-arm64-body machine options)))
+
+(defun emit-arm64-body (machine &key baseline entry-exit return-barriers installable osr-edges
                                     (exits (make-hash-table :test #'equal))
                                     template definition revision inline-path inline-sites inline-guards)
   (if machine
@@ -61,10 +69,10 @@
     (loop for block across (if machine (machine-function-blocks machine) #()) do
       (dolist (op block)
         (setf (gethash (instruction-id (machine-op-source op)) reachable) t)))
-    (with-output-to-string (out)
-      (labels
-          ((line (fmt &rest args) (apply #'format out fmt args) (terpri out))
-           (label (key)
+    (with-output-to-string (assembly-stream)
+      (macrolet ((line (fmt &rest args) `(a64-line assembly-stream ,fmt ,@args)))
+        (labels
+          ((label (key)
              (or (gethash key labels)
                  (setf (gethash key labels)
                        (format nil ".L~D_~A~D" def (if baseline "base" "") (hash-table-count labels)))))
@@ -214,18 +222,20 @@
                (literal 14 egcl.abi::+sample-increment+)
                (line "madd w11,w11,w13,w14")
                (line "str w11,[x17,#~D]" egcl.abi::+profile-seed+)
-               (flet ((space-sample (warm)
-                        (multiple-value-bind (shift minimum) (egcl.abi::sample-spacing warm)
-                          (line "add w10,w10,w11,lsr #~D" shift)
-                          (line "add w10,w10,#~D" minimum))))
-                 (when branch
-                   (line "cmp w10,#~D" egcl.abi::+branch-warm-visits+)
-                   (line "b.hs 1f")
-                   (space-sample t)
-                   (line "b 2f")
-                   (line "1:"))
-                 (space-sample nil)
-                 (when branch (line "2:")))
+               (let ((warm-label (and branch (label (gensym))))
+                     (end-label (and branch (label (gensym)))))
+                 (flet ((space-sample (warm)
+                          (multiple-value-bind (shift minimum) (egcl.abi::sample-spacing warm)
+                            (line "add w10,w10,w11,lsr #~D" shift)
+                            (line "add w10,w10,#~D" minimum))))
+                   (when branch
+                     (line "cmp w10,#~D" egcl.abi::+branch-warm-visits+)
+                     (line "b.hs ~A" warm-label)
+                     (space-sample t)
+                     (line "b ~A" end-label)
+                     (line "~A:" warm-label))
+                   (space-sample nil)
+                   (when branch (line "~A:" end-label))))
                (line "str w10,[x17,#4]"))
            (bump-hit ()
              (line "add x14,x17,#~D" egcl.abi::+profile-counts+)
@@ -1039,7 +1049,7 @@
                                                    :target :arm64 :optimize nil :bank nil)
                            :baseline t :entry-exit (machine-function-entry-checks machine)
                            :installable installable :exits exits :osr-edges osr-edges)
-           out))))))
+           assembly-stream)))))))
 
 (defun arm64-t1-assembly (core definition revision)
   "Emit directly from trusted Core, including exceptional landing blocks."

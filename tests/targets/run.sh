@@ -113,19 +113,35 @@ clang --target=aarch64-linux-gnu -I"$out" -c assigned-aarch64.S -o "$out/assigne
 "$linker" -flavor gnu -static -e _start "$out/assigned.o" "$out/bodies.o" -o "$out/assigned"
 run_arm assigned
 echo "AArch64 assigned arithmetic, managed call and recovery probes passed"
-assemble_unit() {
+# The moving runtime consumes Lisp-produced bytes. Clang only supplies
+# an independent reference, including offsets in the recovery records.
+check_unit() {
     local unit=$1
     clang --target=aarch64-linux-gnu -c "$unit" -o "$unit.o"
-    llvm-objcopy --dump-section .text="${unit%.s}.text" --dump-section .egcl="${unit%.s}.maps" "$unit.o"
+    llvm-objcopy --dump-section .text="$unit.ref-text" --dump-section .egcl="$unit.ref-maps" "$unit.o"
+    cmp "${unit%.s}.text" "$unit.ref-text"
+    cmp "${unit%.s}.maps" "$unit.ref-maps"
 }
-for unit in "$out"/unit*.s; do assemble_unit "$unit"; done
+for unit in "$out"/unit*.s; do check_unit "$unit"; done
 target=aarch64-unknown-linux-musl
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
     --extern egcl_runtime="$out/target/$target/release/libegcl_runtime.rlib" moving.rs -o "$out/moving"
+run_arm moving . snapshot > "$out/installed.text"
+sbcl --script ../../compiler/disassemble-a64.lisp "$out/installed.text" "$out/unit2.maps" > "$out/installed.s"
+grep -q '^adrp .*link=0' "$out/installed.s"
+grep -q 'poll=' "$out/installed.s"
 run_arm moving . train > "$out/batches"
 sbcl --script feedback.lisp "$out/abi.lisp" "$out" < "$out/batches"
-for id in 132 351 352; do assemble_unit "$out/unit$id.s"; done
+for id in 132 351 352; do check_unit "$out/unit$id.s"; done
+# Decode actual words, reassemble the complete listing and compare all
+# branch displacements. The decoder rejects unrecognized words above.
+cat "$out"/unit*.decoded > "$out/decoded.s"
+cat "$out"/unit*.text > "$out/original"
+clang --target=aarch64-linux-gnu -c "$out/decoded.s" -o "$out/decoded.o"
+llvm-objcopy --dump-section .text="$out/decoded" "$out/decoded.o"
+cmp "$out/original" "$out/decoded"
+echo "AArch64 direct emission and disassembly matched for $(wc -l < "$out/decoded.s") instructions"
 run_arm moving .
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"
