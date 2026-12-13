@@ -18,6 +18,21 @@
 (defstruct (allocation (:constructor allocation (locations recipes)))
   locations recipes)
 
+(define-condition t2-decline (error)
+  ((name :initarg :name :reader decline-name)
+   (site :initarg :site :reader decline-site)
+   (operation :initarg :operation :reader decline-operation))
+  (:report (lambda (c stream)
+             (format stream "~A cannot lower ~S at Core site ~D. Use --tier T1."
+                     (decline-name c) (decline-operation c) (decline-site c)))))
+
+(defun check-t2-support (core)
+  "Decline a known unsupported operation before constructing a variant.
+Unknown operations are malformed Core and must remain compiler errors."
+  (loop for (site op) in (core-function-operations core)
+        unless (eq :both (egcl.abi::core-contract-support (egcl.abi::core-contract op)))
+          do (error 't2-decline :name (core-function-name core) :site site :operation op)))
+
 (defun build-ssa (core definition revision)
   (let* ((size (core-function-homes core))
          (slots (make-array size))
@@ -58,141 +73,46 @@
            (aref slots i)))
       (loop for n in nodes for (id op . args) in (core-function-operations core) do
         (unless (or active (eq op :label)) (error "Unreachable instruction ~D" id))
-        (flet ((inputs (&rest homes)
-                 (setf (ssa-node-inputs n) (mapcar #'operand homes)))
-               (output (dst)
-                 (operand dst)
-                 (setf (aref slots dst) (value dst :tagged n)
-                       (ssa-node-output n) (aref slots dst)))
-               (event ()
-                 (setf (ssa-node-before n) (snapshot id :before)
-                       (ssa-node-prior-effect n) effect
-                       effect (value nil :effect n)
-                       (ssa-node-next-effect n) effect)))
-          (when (eq op :label)
-            (let ((j (gethash (first args) joins)))
-              (when active (edge-to (first args) :fallthrough))
-              (setf depth (or (gethash (first args) depths) (error "Missing packet depth"))
-                    slots (copy-seq (join-phis j))
-                    effect (join-effect j) active t)))
-          (setf previous id)
-          (ecase op
-            (:label (setf (ssa-node-immediate n) (first args)
-                          (ssa-node-before n) (snapshot id :before)))
-            ((:constant :symbol :string :literal :character)
-             (destructuring-bind (dst imm) args
-               (setf (ssa-node-immediate n) imm)
-               (output dst)))
-            ((:fixnum-test :tag-test)
-             (destructuring-bind (dst src truth &rest parameters) args
-               (inputs src truth)
-               (setf (ssa-node-immediate n) parameters)
-               (output dst)))
-            (:nil (output (first args)))
-            ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :svref :array-size :logand :single-add :single-mul)
-             (unless (eq op :copy) (event))
-             (apply #'inputs (rest args))
-             (output (first args)))
-            ((:check-end :require-cons) (event) (apply #'inputs args))
-            (:return-saved
-             (unless (and (null args) (= depth 1)) (error "Invalid saved return"))
-             (event)
-             (setf active nil))
-            ((:bind-special :write-special :read-special)
-             (destructuring-bind (home index) args
-               (check-type index (unsigned-byte 32))
-               (event)
-               (setf (ssa-node-immediate n) index)
-               (if (eq op :read-special) (output home) (inputs home))))
-            (:unbind-special (assert (null args)) (event))
-            (:pack-arguments
-             (destructuring-bind (dst groups) args
-               (check-type groups (unsigned-byte 32))
-               (when (> groups depth) (error "Missing argument packets"))
-               (event)
-               (setf (ssa-node-immediate n) groups)
-               (output dst)))
-            (:combine-values
-             (destructuring-bind (groups slot) args
-               (check-type groups (unsigned-byte 32))
-               (check-type slot (or null (unsigned-byte 32)))
-               (when (> groups depth) (error "Missing producer packets"))
-               (event)
-               (setf (ssa-node-immediate n) args depth (1+ (- depth groups)))
-               (when slot (setf (ssa-node-after n) (snapshot id :after-call)))))
-            (:save-values
-             (apply #'inputs args)
-             (event)
-             (incf depth))
-            (:extend-values
-             (destructuring-bind (dst cursor) args
-               (when (zerop depth) (error "No packet to extend"))
-               (inputs cursor)
-               (event)
-               (output dst)))
-            (:nth-value
-             (destructuring-bind (dst index) args
-               (inputs index)
-               (event)
-               (when (minusp (decf depth)) (error "No saved values to select"))
-               (output dst)))
-            ((:bind-values :pop-value)
-             (event)
-             (when (zerop depth) (error "No saved values to consume"))
-             (if (eq op :bind-values)
-                 (decf depth)
-                 (unless (= 2 (length args)) (error "Expected item and presence homes")))
-             (unless (= (length args) (length (remove-duplicates args)))
-               (error "Overlapping packet destinations"))
-             (setf (ssa-node-packet-outputs n)
-                   (loop for h in args do (operand h)
-                         collect (setf (aref slots h) (value h :tagged n)))))
-            ((:call :format :structure :vector-call :forward-call :save-call)
-             (destructuring-bind (dst slot &rest argv) args
-               (unless (member op '(:structure :vector-call)) (check-type slot (unsigned-byte 32)))
-               (setf (ssa-node-immediate n) slot)
-               (apply #'inputs argv)
-               (event)
-               (case op
-                 (:save-call (assert (null dst)) (incf depth))
-                 (:forward-call
-                  (assert (and (null dst) (zerop depth))) (setf active nil))
-                 (otherwise (output dst)))
-               (when (member op '(:call :save-call))
-                 (setf (ssa-node-after n) (snapshot id :after-call)))))
-            (:fixnum-add
-             (destructuring-bind (dst a b slow) args
-               (inputs a b)
-               (setf (ssa-node-immediate n) slow)
-               ;; On failure neither the destination nor the effect advances.
-               (edge-to slow :miss)
-               (event)
-               (output dst)))
-            (:exit-ge
-             (destructuring-bind (lhs rhs target) args
-               (inputs lhs rhs)
-               (event)
-               (setf (ssa-node-immediate n) target)
-               (edge-to target :exit)))
-            (:branch-eq
-             (destructuring-bind (lhs rhs target) args
-               (inputs lhs rhs)
-               (setf (ssa-node-immediate n) target)
-               (edge-to target :eq)))
-            (:branch-nil
-             (destructuring-bind (test target) args
-               (inputs test)
-               (setf (ssa-node-immediate n) target)
-               (edge-to target :nil)))
-            (:jump
-             (edge-to (first args) :jump)
-             (setf active nil (ssa-node-immediate n) (first args)))
-            (:poll (event))
-            (:numeric-failure (event) (setf active nil))
-            (:return
-             (unless (zerop depth) (error "Unconsumed saved values"))
-             (apply #'inputs args)
-             (setf (ssa-node-prior-effect n) effect active nil)))))
+        (let* ((contract (egcl.abi::core-contract op))
+               (control (egcl.abi::core-contract-control contract))
+               (kind (egcl.abi::core-contract-effect contract)))
+          (when (eq :t1 (egcl.abi::core-contract-support contract))
+            (error "No SSA lowering for ~S at ~D" op id))
+          (multiple-value-bind (inputs dst outputs immediate)
+              (egcl.abi::decode-operands contract args size)
+            (when (eq control :label)
+              (let ((j (gethash immediate joins)))
+                (when active (edge-to immediate :fallthrough))
+                (setf depth (or (gethash immediate depths) (error "Missing packet depth"))
+                      slots (copy-seq (join-phis j))
+                      effect (join-effect j) active t
+                      (ssa-node-before n) (snapshot id :before))))
+            (setf previous id
+                  (ssa-node-immediate n) immediate
+                  (ssa-node-inputs n) (mapcar #'operand inputs))
+            ;; Checked arithmetic branches before committing its result.
+            (when (eq control :miss) (edge-to immediate :miss))
+            (case kind
+              (:pure)
+              (:consume (setf (ssa-node-prior-effect n) effect))
+              (otherwise
+               (setf (ssa-node-before n) (snapshot id :before)
+                     (ssa-node-prior-effect n) effect
+                     effect (value nil :effect n)
+                     (ssa-node-next-effect n) effect)))
+            (setf depth (egcl.abi::packet-depth-after contract args depth))
+            (when dst
+              (setf (aref slots dst) (value dst :tagged n)
+                    (ssa-node-output n) (aref slots dst)))
+            (setf (ssa-node-packet-outputs n)
+                  (loop for h in outputs collect (setf (aref slots h) (value h :tagged n))))
+            (when (egcl.abi::after-call-p contract (egcl.abi::core-safepoint contract args))
+              (setf (ssa-node-after n) (snapshot id :after-call)))
+            (ecase control
+              ((:label :next :miss))
+              ((:exit :eq :nil) (edge-to immediate control))
+              (:jump (edge-to immediate :jump) (setf active nil))
+              ((:return :transfer) (setf active nil))))))
       (when active (error "Core falls off end")))
     (maphash (lambda (name j)
                (unless (join-edges j) (error "No incoming edge at ~S" name))
@@ -215,7 +135,8 @@
                  (map nil #'need (frame-state-homes state)))))
       (dolist (n (graph-nodes g))
         (when (or (ssa-node-next-effect n)
-                  (member (ssa-node-op n) '(:label :jump :branch-nil :branch-eq :return)))
+                  (not (eq :next (egcl.abi::core-contract-control
+                                   (egcl.abi::core-contract (ssa-node-op n))))))
           (enqueue n)))
       (loop while queue for n = (pop queue) do
         (mapc #'need (ssa-node-inputs n))
@@ -276,21 +197,9 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
                 (when (and a b (typep (+ a b) '(signed-byte 63)))
                   (setf op :constant imm (+ a b) (gethash out facts) imm))))
             (push (list* id op
-                         (ecase op
-                           ((:constant :symbol :string :literal :character) (list dst imm))
-                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :svref :array-size :logand :nil :extend-values :nth-value :single-add :single-mul) (cons dst args))
-                           ((:fixnum-test :tag-test) (cons dst (append args imm)))
-                           ((:call :format :structure :vector-call :forward-call :save-call) (list* dst imm args))
-                           ((:read-special :pack-arguments) (list dst imm))
-                           ((:bind-special :write-special) (list (first args) imm))
-                           (:unbind-special nil)
-                           (:combine-values imm)
-                           ((:bind-values :pop-value) (mapcar #'home (ssa-node-packet-outputs n)))
-                           ((:save-values :return-saved) args)
-                           (:fixnum-add (append (cons dst args) (list imm)))
-                           ((:label :jump) (list imm))
-                           ((:branch-nil :branch-eq :exit-ge) (append args (list imm)))
-                           ((:require-cons :check-end :return :numeric-failure :poll) args)))
+                         (egcl.abi::encode-operands
+                          (egcl.abi::core-contract op) args dst
+                          (mapcar #'home (ssa-node-packet-outputs n)) imm))
                   result)))))
     (values (nreverse result) plan)))
 
