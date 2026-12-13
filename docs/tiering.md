@@ -40,9 +40,9 @@ Install a loop target separately from ordinary entry. OSR replaces the current f
 ### Forced x86-64 and AArch64 paths
 
 The x86-64 preview pairs a fixed or ranged T1 body with a separately
-installed assigned T2 body. The Arm harness currently requires fixed
-arity and installs the two bodies together
-using [target-specific records](targets.md). Each natural loop gets an alternate edge from tagged
+installed assigned T2 body. The AArch64 harness installs both bodies
+together using [target-specific records](targets.md). Both support
+optional and rest arguments. Each natural loop gets an alternate edge from tagged
 T1 homes to the header parameter assignments. The compiler checks
 backedge variable identities and the header recovery recipe. Seed every
 importable header as reachable with unknown parameter ranges. These
@@ -60,8 +60,9 @@ same operation's before-state. The compiler owns the SSA value mapping.
 
 A ranged entry reserves an untraced count word at the bottom of the
 frame. Both the import stub and the reverse transfer load that word
-from [RSP] before adjusting RSP relative to RBP and store it at the new
-[RSP] before any spills or polls. Require the same sequence even for
+from the current stack pointer before resizing relative to the frame
+pointer and store it at the new stack pointer before any spills or polls.
+Use RSP and RBP on x86-64, SP and X29 on AArch64. Require the same sequence even for
 equally padded frame sizes. The object verifier checks both moves and
 the size against the destination's tagged extent plus the raw word.
 The stack walker uses the count to skip incoming stack arguments or

@@ -222,8 +222,8 @@ pub(super) unsafe extern "C" fn save_rest(
     0
 }
 
-// SysV returns the pair in RAX and RDX. Both words must be valid Lisp
-// roots, including when NIL itself is the last remaining item.
+// SysV x86-64 returns the pair in RAX and RDX, AAPCS64 in X0 and X1.
+// Both must be valid roots, including when the last item is NIL.
 #[repr(C)]
 pub(super) struct Popped {
     item: usize,

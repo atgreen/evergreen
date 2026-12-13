@@ -27,6 +27,7 @@
          (sites (if machine (machine-function-sites machine) (make-hash-table)))
          (positions (when machine (live-plan-positions (machine-function-liveness machine))))
          (minimum (core-function-minimum core))
+         (rest-p (core-function-rest-p core))
          (arity (core-function-arity core)) (homes (core-function-homes core))
          (total (+ homes (if plan (assignment-spill-count plan) 0)))
          (def (if cfg (cfg-definition cfg) definition))
@@ -47,7 +48,8 @@
                         (recipe (gethash source (assignment-recipes plan))))
                    (assert (= depth (frame-recipe-depth recipe)))))
                exits))
-    (assert (and (or (null minimum) (and installable (null inline-path))) (not (core-function-rest-p core))
+    (assert (and (or (null minimum) (and installable (null inline-path)))
+                 (or (not rest-p) minimum)
                  (<= 0 arity homes total 32)))
     (loop for block across (if machine (machine-function-blocks machine) #()) do
       (dolist (op block)
@@ -186,7 +188,18 @@
              (if (< i 6)
                  (move (list :slot i) (list :reg i))
                  (progn
-                   (line "ldr x9,[x29,#~D]" (+ 16 (* 8 (- i 6))))
+                   (if rest-p
+                       (progn
+                         (when (= i 6)
+                           (let ((ready (label (gensym))))
+                             (line "add x10,x29,#16")
+                             (line "cmp x6,#~D" egcl.abi::+stack-argument-limit+)
+                             (line "b.ls ~A" ready)
+                             (line "ldr x10,[x10]")
+                             (line "add x10,x10,#~D" (- 16 egcl.abi::+heap-tag+))
+                             (line "~A:" ready)))
+                         (line "ldr x9,[x10,#~D]" (* 8 (- i 6))))
+                       (line "ldr x9,[x29,#~D]" (+ 16 (* 8 (- i 6)))))
                    (move (list :slot i) '(:reg 9)))))
            (fixed-entry ()
              (line "cmp x6,#~D" arity)
@@ -194,12 +207,17 @@
              (loop for i below total do
                (if (< i arity) (copy-argument i)
                    (line "stur xzr,[x29,#~D]" (* -8 (1+ i))))))
-           (optional-entry ()
+           (ranged-entry ()
              (let ((done (label (gensym))) (positional (1- arity)))
                (line "cmp x6,#~D" minimum)
                (line "b.lo ~A" (label arity-error))
-               (line "cmp x6,#~D" positional)
-               (line "b.hi ~A" (label arity-error))
+               (if rest-p
+                   (progn
+                     (line "lsr x9,x6,#~D" (1- (integer-length egcl.abi::+count-limit+)))
+                     (line "cbnz x9,~A" (label arity-error)))
+                   (progn
+                     (line "cmp x6,#~D" positional)
+                     (line "b.hi ~A" (label arity-error))))
                (line "str x6,[sp]")
                (line "add x9,x6,x6")
                (move (list :slot positional) '(:reg 9))
@@ -210,7 +228,20 @@
                    (line "cmp x6,#~D" i)
                    (line "b.eq ~A" done))
                  (copy-argument i))
-               (line "~A:" done)))
+               (line "~A:" done)
+               (when rest-p
+                 ;; The noncollecting helper consumes only supplied arguments.
+                 (line "sub sp,sp,#48")
+                 (line "stp x0,x1,[sp]")
+                 (line "stp x2,x3,[sp,#16]")
+                 (line "stp x4,x5,[sp,#32]")
+                 (line "mov x1,sp")
+                 (line "add x2,x29,#16")
+                 (line "mov x3,x6")
+                 (line "mov x4,#~D" positional)
+                 (helper egcl.abi::+exec-save-rest+)
+                 (line "add sp,sp,#48")
+                 (line "cbnz x0,~A" (label transfer)))))
            (import-loop (edge)
              (record 14 (osr-edge-site edge))
              (literal 9 (osr-edge-depth edge))
@@ -220,7 +251,7 @@
              (loop for (dst home) in (osr-edge-imports edge)
                    do (move dst (list :slot home)))
              (line "b ~A" (label (osr-edge-label edge))))
-           (poll (id)
+           (poll (id &optional allocation)
              (assert installable)
              (let ((done (label (gensym))) (pc (label (gensym))))
                (line "ldr x9,[x28,#~D]" egcl.abi::+exec-poll+)
@@ -237,7 +268,11 @@
                (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
                      do (move reg slot))
                (line "~A:" done)
-               (continuation id t)))
+               (unless allocation (continuation id t))))
+           (cons-space ()
+             (line "ldr x0,[x28,#~D]" egcl.abi::+exec-cons-next+)
+             (line "ldr x9,[x28,#~D]" egcl.abi::+exec-cons-end+)
+             (line "cmp x0,x9"))
            (array-load (expected fail)
              ;; X0 holds the owner, X9 the tagged index. X16 and X17
              ;; are scratch. No calls or polls until the load completes.
@@ -476,7 +511,8 @@
                         egcl.abi::+abi-version+ egcl.abi::+tag-version+
                         egcl.abi::+call-version+ egcl.abi::+map-version+
                         egcl.abi::+primitive-version+ def rev
-                        (if minimum (logior arity (ash (1+ minimum) 16)) arity) homes))
+                        (if minimum (logior arity (ash (1+ minimum) 16)
+                                            (if rest-p #x80000000 0)) arity) homes))
             (loop for (identity original) in inline-path do
               (line ".long ~D,7,~D" (+ (ash (core-function-arity original) 16)
                                        (core-function-homes original)) identity))
@@ -487,7 +523,7 @@
         (line "stp x29,x30,[sp,#-16]!")
         (line "mov x29,sp")
         (line "sub sp,sp,#~D" (egcl.abi::entry-frame-size total minimum))
-        (if minimum (optional-entry) (fixed-entry))
+        (if minimum (ranged-entry) (fixed-entry))
         (when (and baseline osr-edges) (checkpoint nil))
         (when baseline (line ".Lentry_~D_~D:" def rev))
         (when (and machine (machine-function-entry-checks machine))
@@ -547,6 +583,34 @@
                      (when edge
                        (if baseline (checkpoint edge) (record 13 id)))))
                   (:jump (line "b ~A" (label (or target (first args)))))
+                  (:pop-value
+                   (helper egcl.abi::+exec-pop-value+)
+                   (move (list :slot (first args)) '(:reg 0))
+                   (move (list :slot (second args)) '(:reg 1)))
+                  (:cons
+                   (let ((ready (label (gensym))))
+                     (cons-space)
+                     (line "b.ne ~A" ready)
+                     (poll id t)
+                     (cons-space)
+                     (line "b.eq ~A" (label storage-error-label))
+                     (line "~A:" ready))
+                   ;; The collection above may have moved both inputs.
+                   (load-into 1 (list :slot (second args)))
+                   (load-into 2 (list :slot (third args)))
+                   (line "stp x1,x2,[x0]")
+                   (line "add x9,x0,#~D" egcl.abi::+alignment+)
+                   (line "str x9,[x28,#~D]" egcl.abi::+exec-cons-next+)
+                   (line "add x0,x0,#~D" egcl.abi::+list-tag+)
+                   (move (list :slot (first args)) '(:reg 0)))
+                  ((:car :cdr)
+                   (load-into 0 (list :slot (second args)))
+                   (line "and x9,x0,#~D" egcl.abi::+tag-mask+)
+                   (line "cmp x9,#~D" egcl.abi::+list-tag+)
+                   (line "b.ne ~A" (label array-error))
+                   (line "ldur x0,[x0,#~D]" (- (if (eq kind :car) egcl.abi::+car-offset+
+                                                   egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
+                   (move (list :slot (first args)) '(:reg 0)))
                   (:nil
                    (line "ldr x0,[x28,#~D]" egcl.abi::+exec-nil+)
                    (move (list :slot (first args)) '(:reg 0)))

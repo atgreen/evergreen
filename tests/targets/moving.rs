@@ -481,6 +481,49 @@ fn osr() {
         assert_eq!((stats.entries, w.last_deopts), (1, 0));
     }
     println!("AArch64 optional register and stack arguments across OSR and deopt passed");
+    let hot = install(&mut w, 303);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    w.bind(0, base).unwrap();
+    let caller = install(&mut w, 304);
+    activation::rest(&mut w, base, hot, caller);
+    let (text, maps) = unit(305);
+    let save = text
+        .chunks_exact(4)
+        .position(|x| x == 0xd100c3ffu32.to_le_bytes())
+        .unwrap();
+    for i in save..=save + 12 {
+        let mut bad = text.clone();
+        bad[4 * i] ^= 1;
+        assert!(
+            w.install_arm64(&bad, &maps).is_err(),
+            "rest helper word {i}"
+        );
+    }
+    let hot = install(&mut w, 305);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    let site = w
+        .metadata(hot)
+        .unwrap()
+        .osr_entries
+        .iter()
+        .find(|e| e.depth == 0)
+        .unwrap()
+        .operation;
+    let nil = w.conses.nil();
+    for argc in [6, 7, 8, 256, 257] {
+        let mut args = vec![20, 0, 0, 0, 0, 0, 6, 14];
+        args.resize(argc, 20);
+        let (out, stats) = unsafe { w.invoke_osr(base, &args, hot, site, 3) }.unwrap();
+        assert_eq!(
+            out.unwrap(),
+            [
+                if argc == 6 { 40 } else { 60 },
+                if argc < 8 { nil } else { 14 }
+            ]
+        );
+        assert_eq!((stats.entries, w.last_deopts), (1, 0));
+    }
+    println!("AArch64 rest packet aliases and packed arguments across OSR passed");
     for id in 41..=43 {
         let (text, maps) = unit(id);
         let record = |kind| {

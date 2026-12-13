@@ -96,6 +96,7 @@ struct Unit {
     revision: u32,
     arity: u32,
     minimum: Option<u32>,
+    has_rest: bool,
     homes: u32,
 }
 
@@ -110,7 +111,7 @@ fn ranged_resize(size: u32) -> [u32; 3] {
 // Derive the required maps independently from the emitted call sequences.
 // Offsets in .egcl are relative to the whole unit, PCs in Metadata to one body.
 impl Unit {
-    fn check_entry(&self, code: &[u32], total: u32) -> Option<()> {
+    fn check_entry(&self, code: &[u32], total: u32) -> Option<usize> {
         let store = |slot: u32, reg: u32| 0xf80003a0 | ((512 - 8 * (slot + 1)) << 12) | reg;
         let cmp = |count: u32| 0xf10000df | count << 10;
         let mut init = code.get(3..)?;
@@ -122,10 +123,15 @@ impl Unit {
             };
             // Both forward branches must reach the same arity failure.
             let failure = 4 + ((lo >> 5) & 0x7ffff) as usize;
+            let (bound, branch) = if self.has_rest {
+                (0xd340fcc9 | COUNT_LIMIT.trailing_zeros() << 16, 0xb5000009)
+            } else {
+                (cmp(max), 0x54000008)
+            };
             if *low != cmp(min)
                 || lo & 0xff00001f != 0x54000003
-                || *high != cmp(max)
-                || hi & 0xff00001f != 0x54000008
+                || *high != bound
+                || hi & 0xff00001f != branch
                 || failure != 6 + ((hi >> 5) & 0x7ffff) as usize
                 || !code.get(failure..)?.starts_with(&[
                     helper_load(EXEC_ARITY_ERROR),
@@ -158,7 +164,22 @@ impl Unit {
             let src = if i < 6 {
                 i
             } else {
-                init = init.strip_prefix(&[0xf94003a9 | ((i - 4) << 10)])?;
+                if self.has_rest {
+                    if i == 6 {
+                        // X10 addresses the first overflow word, either on
+                        // the caller stack or in the packed argument vector.
+                        init = init.strip_prefix(&[
+                            0x910043aa,
+                            cmp(STACK_ARGUMENT_LIMIT),
+                            0x54000069,
+                            0xf940014a,
+                            0x9100254a,
+                        ])?;
+                    }
+                    init = init.strip_prefix(&[0xf9400149 | ((i - 6) << 10)])?;
+                } else {
+                    init = init.strip_prefix(&[0xf94003a9 | ((i - 4) << 10)])?;
+                }
                 9
             };
             init = init.strip_prefix(&[store(i, src)])?;
@@ -169,12 +190,31 @@ impl Unit {
                 return None;
             }
         }
+        if self.has_rest {
+            init = init.strip_prefix(&[
+                0xd100c3ff,
+                0xa90007e0,
+                0xa9010fe2,
+                0xa90217e4,
+                0x910003e1,
+                0x910043a2,
+                0xaa0603e3,
+                0xd2800004 | (positional << 5),
+                0xaa1c03e0,
+                helper_load(EXEC_SAVE_REST),
+                0xd63f0120,
+                0x9100c3ff,
+            ])?;
+            if init.first()? & 0xff00001f != 0xb5000000 {
+                return None;
+            }
+        }
         if self.minimum.is_none() {
             for i in positional..total {
                 init = init.strip_prefix(&[store(i, 31)])?;
             }
         }
-        Some(())
+        Some(code.len() - init.len())
     }
 
     fn metadata(
@@ -194,7 +234,7 @@ impl Unit {
         {
             return Err(LoadError::Format);
         }
-        self.check_entry(code, total).ok_or(LoadError::Format)?;
+        let entry_end = self.check_entry(code, total).ok_or(LoadError::Format)?;
         let scalar_end = if ranged { size } else { total * 8 };
         let mut sites = Vec::new();
         let mut required = Vec::new();
@@ -285,9 +325,9 @@ impl Unit {
                     return Err(LoadError::Format);
                 }
                 continue;
-            } else if code[..=i].ends_with(&CAPTURE) {
+            } else if i < entry_end || code[..=i].ends_with(&CAPTURE) {
                 continue;
-            } else if [EXEC_PREPARE, EXEC_RESTORE]
+            } else if [EXEC_PREPARE, EXEC_RESTORE, EXEC_POP_VALUE]
                 .into_iter()
                 .any(|offset| before.ends_with(&[0xaa1c03e0, helper_load(offset)]))
             {
@@ -349,11 +389,15 @@ impl Unit {
             osr_entries: vec![],
             definition: self.definition,
             revision: self.revision,
-            arity: self.minimum.unwrap_or(self.arity)..=self.arity - u32::from(ranged),
+            arity: self.minimum.unwrap_or(self.arity)..=if self.has_rest {
+                COUNT_LIMIT - 1
+            } else {
+                self.arity - u32::from(ranged)
+            },
             frame,
             polls: pcs(Site::Poll),
             returns: pcs(Site::Return),
-            rest_start: None,
+            rest_start: self.has_rest.then(|| self.arity - 1),
             checkpoints: vec![],
             resumes: resume_points(code, records)?,
         })
@@ -586,9 +630,12 @@ impl Window {
         // Fixed entries keep their old encoding. Ranged entries reserve
         // the last argument home for the tagged actual count.
         let arity = signature & 0xffff;
-        let minimum = (signature >> 16).checked_sub(1);
+        let has_rest = signature >> 31 != 0;
+        let minimum = ((signature >> 16) & 0x7fff).checked_sub(1);
         if definition == 0
-            || minimum.is_some_and(|min| min + 1 >= arity || !originals.is_empty())
+            || (has_rest && minimum.is_none())
+            || minimum
+                .is_some_and(|min| min + u32::from(!has_rest) >= arity || !originals.is_empty())
             || revision == 0
             || arity > homes
             || homes > 32
@@ -609,6 +656,7 @@ impl Window {
             revision,
             arity,
             minimum,
+            has_rest,
             homes,
         };
         let mut parts = vec![];
