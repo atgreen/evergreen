@@ -545,10 +545,10 @@
           (ecase op
             (:label (destructuring-bind (name) operands (mark-label c name)))
             (:jump (destructuring-bind (name) operands (branch nil name)))
-            ((:symbol :string)
+            ((:symbol :string :literal)
              (destructuring-bind (dst index) operands
                (emit #x48 #x8b #x05)
-               (reference c (if (eq op :symbol) 2 9) index)
+               (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
                (store-home dst 0)))
             (:checkpoint
              ;; A probe can request an in-frame transition at a canonical

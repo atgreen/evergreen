@@ -278,10 +278,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
                 (when (eq op :label) (label imm)) (resume id 0)))
           (ecase op
             ((:label :constant))
-            ((:symbol :string)
+            ((:symbol :string :literal)
              ;; Literal roots live in the RW table beside linkage slots.
              (rex (register dst) 5) (emit #x8b) (modrm 0 (register dst) 5)
-             (fixup (if (eq op :symbol) 2 9) imm))
+             (fixup (ecase op (:symbol 2) (:string 9) (:literal 10)) imm))
             (:copy (move-one dst a))
             (:nil
              (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
