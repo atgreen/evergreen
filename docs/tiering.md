@@ -206,8 +206,21 @@ generic sum may return a non-fixnum. Sampled tags provide no proof.
 
 The profile report lists proven arithmetic sites under `:ARITHMETIC`
 with either a constant result or a safe fixnum operation. The native
-test projection consumes constant folds with an off switch. Preview
-code generation still uses its own arithmetic analysis.
+test projection consumes constant folds with an off switch.
+
+[Instruction selection](../compiler/select.lisp) runs before allocation
+in `--tier ssa`. Each block retains its SSA operands and source operations.
+Select a tagged literal, proven arithmetic or a shared template. The
+x86-64 arithmetic result is tied to the first operand and clobbers flags.
+Use sign-extended immediates when the tagged value fits. AArch64 selects
+independent results and unshifted 12-bit unsigned add/sub immediates.
+Only x86-64 has an executable encoder here. Template operations currently
+require canonical homes and conservatively clobber all registers.
+
+The stack assignment coalesces all versions of a home, so synthetic
+preheaders and edge moves emit no bytes. Original site IDs, polls and
+resume keys pass through the shared object writer. The register-allocated
+preview T2 still uses its own arithmetic analysis and instruction selection.
 
 Propagate facts over executable edges to a fixed point. Start unreachable
 edges at bottom and unknown arguments at top. Track unions of tag classes,
