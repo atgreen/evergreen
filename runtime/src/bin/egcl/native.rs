@@ -304,32 +304,25 @@ fn execute(
         .map_err(load_error)?;
     let mut bodies: Vec<_> = (0..count).collect();
     let mut guarded = 0;
-    // Only leaf arithmetic is eligible for inlining. Publish all leaves
-    // first so guards compare against their selected version, even for
-    // forward calls. There is no profile collection in this forced mode.
-    let mut ordered = variants;
-    ordered.sort_by_key(|(_, obj)| obj.guard_definitions().next().is_some());
-    for (slot, obj) in ordered {
-        let mut observed = Vec::new();
+    // Guards refer to the original callable even when its entry changes.
+    // Forward references therefore need no installation order.
+    for (slot, obj) in variants {
+        let mut dependencies = Vec::new();
         for def in obj.guard_definitions() {
-            let dep = def.checked_sub(1).ok_or("invalid guard")? as usize;
-            let &body = bodies.get(dep).ok_or("unknown guard dependency")?;
-            if body < count {
-                return Err("guard requires a compiled leaf".into());
+            let dep = def.checked_sub(1).ok_or("invalid guard")?;
+            if dep as usize >= count {
+                return Err("unknown guard dependency".into());
             }
-            observed.push(body);
+            dependencies.push((dep, dep as usize));
             guarded += 1;
         }
-        let exits = obj.frame_exits();
-        guarded += exits;
-        let id = if matches!(tier, "T2" | "T2-osr") || exits != 0 {
-            w.install_specialized(obj, slot, &observed)
-        } else {
-            w.install(obj)
-        }
-        .map_err(load_error)?;
+        guarded += obj.frame_exits();
+        let job = w
+            .begin_compilation(slot as u32, slot, &dependencies)
+            .map_err(load_error)?;
+        let id = w.install_compilation(&job, obj).map_err(load_error)?;
         if tier != "T2-osr" {
-            w.bind(slot as u32, id).map_err(load_error)?;
+            w.promote(job, id).map_err(load_error)?;
         }
         bodies[slot] = id;
     }
@@ -377,9 +370,9 @@ fn execute(
             out
         } else {
             match allocation {
-                0 => w.invoke_values(selected, &argv, None),
-                2 => w.invoke_with_strings(selected, &argv, &mut []),
-                _ => w.invoke_values(selected, &argv, Some(&mut [])),
+                0 => w.invoke_values(entry, &argv, None),
+                2 => w.invoke_with_strings(entry, &argv, &mut []),
+                _ => w.invoke_values(entry, &argv, Some(&mut [])),
             }
         }
     };

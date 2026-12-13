@@ -9,6 +9,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 mod array;
+mod publication;
 
 fn main() {
     array::check(&mut Window::reserve(1).unwrap(), install);
@@ -17,7 +18,7 @@ fn main() {
     inline_recovery();
     transfers();
     packets();
-    let mut w = Window::reserve(1).unwrap();
+    let mut w = Window::reserve(2).unwrap();
     let (text, maps) = unit(1);
     let leaf = w.install_arm64(&text, &maps).unwrap();
     w.bind(0, leaf).unwrap();
@@ -38,6 +39,12 @@ fn main() {
         assert!(w.install_arm64(&text, &bad).is_err());
     }
     let caller = w.install_arm64(&text, &maps).unwrap();
+    let canonical = caller + 1;
+    let original = w.entry(canonical);
+    w.bind(1, canonical).unwrap();
+    let job = w.begin_compilation(1, canonical, &[(0, leaf)]).unwrap();
+    w.promote(job, caller).unwrap();
+    assert_eq!(w.entry(canonical), w.entry(caller));
     let half = w.numbers.rational(1, 2).unwrap();
     for (x, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
         let old = w.conses.cons(42, 44).unwrap();
@@ -53,10 +60,20 @@ fn main() {
         assert_eq!(w.last_deopts, exits);
     }
     let mut roots = [w.conses.cons(22, 24).unwrap()];
-    let (values, changed) =
-        unsafe { w.invoke_rebinding(caller, &[roots[0], 4, 2], &mut roots, leaf, 0, replacement) }
-            .unwrap();
+    let (values, changed) = unsafe {
+        w.invoke_rebinding(
+            canonical,
+            &[roots[0], 4, 2],
+            &mut roots,
+            leaf,
+            0,
+            replacement,
+        )
+    }
+    .unwrap();
     assert!(changed);
+    assert_eq!(w.entry(canonical), original);
+    assert_eq!(w.entry(caller), original);
     assert_eq!(values.unwrap(), [roots[0], roots[0], 6]);
     assert_eq!(w.last_deopts, 1);
     let [n, x, y, z] =
@@ -257,7 +274,7 @@ fn transfers() {
 }
 
 fn inline_recovery() {
-    let mut w = Window::with_symbols(2, 1).unwrap();
+    let mut w = Window::with_symbols(3, 1).unwrap();
     let leaf = install(&mut w, 33);
     w.bind(1, leaf).unwrap();
     let middle = install(&mut w, 32);
@@ -269,6 +286,7 @@ fn inline_recovery() {
     let caller = install(&mut w, 131);
     let (text, maps) = unit(132);
     let selected = w.install_arm64_path(&text, &maps, &[caller, leaf]).unwrap();
+    publication::check(&mut w, caller, leaf, new_leaf, selected);
     assert!(w.metadata(selected).unwrap().returns.is_empty());
     for (arg, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
         let result = unsafe { w.invoke_values(selected, &[arg], None) }.unwrap();
