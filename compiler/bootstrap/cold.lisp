@@ -74,6 +74,7 @@
                (remhash name (world-packages w))
                pkg)))
       (setf (world-package-library w) (private "EGCL-PACKAGES")
+            (world-mop-package w) (private "EGCL-MOP")
             (world-input-package w) (private "EGCL-INPUT")
             (world-number-package w) (private "EGCL-NUMBERS")
             (world-vector-package w) (private "EGCL-ARRAY")
@@ -81,6 +82,9 @@
             (world-sequence-package w) (private "EGCL-SEQUENCE")
             (world-stream-package w) (private "EGCL-STREAMS")
             (world-condition-package w) (private "EGCL-CONDITIONS"))
+      (import (list (condition-symbol s "%CONDITION-P")
+                    (condition-symbol s "%CONDITION-CLASSES"))
+              (world-mop-package w))
       (import (intern "%TABLE-VALUES" (world-hash-package w)) (world-package-library w))
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
       ;; Destructuring checks in native expanders signal in the compiler.
@@ -89,6 +93,7 @@
       (install-condition-macros s)
       (seed-conditions s)
       (list (cons (world-package-library w) #'cold-package-source)
+            (cons (world-mop-package w) #'cold-mop-source)
             (cons (world-input-package w) #'cold-input-source)
             (cons (world-number-package w) #'cold-number-source)
             (cons (world-sequence-package w) #'cold-sequence-source)
@@ -209,6 +214,7 @@
                         (session-load-initializer s) #'initializer)
                   (let ((libraries (cold-libraries s)))
                     (process-source s stream)
+                    (emit-generic-entries s)
                     ;; Discover function designators inside quoted lists
                     ;; before package initialization adds the CL exports.
                     (when (some (lambda (body)

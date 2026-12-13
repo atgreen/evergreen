@@ -4,6 +4,29 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
+  native|method)
+        image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
+        image=$(realpath "$image")
+        bin="$root/target/release/egcl"
+        if [[ $1 == method ]]; then
+            work=$(mktemp -d)
+            trap 'rm -rf -- "$work"' EXIT
+            # Stop at the next DEFUN and close the surrounding EVAL-WHEN.
+            sed '/^  (defun find-package\* /,$d' "$root/lisp/asdf.lisp" >"$work/method.lisp"
+            cat >>"$work/method.lisp" <<'LISP'
+)
+(defun main ()
+  (package-designator (make-condition 'no-such-package-error :datum :absent)))
+LISP
+            sbcl --noinform --no-sysinit --no-userinit --non-interactive \
+                --load "$work/method.lisp" --eval '(format t "~S~%" (uiop/package::main))' >"$work/expected"
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/method.lisp" >"$work/result"
+            diff -u "$work/expected" "$work/result"
+            grep -Fx ':ABSENT' "$work/result"
+            exit 0
+        fi
+        implementation="Evergreen Common Lisp"
+        command=(env PATH=/nonexistent "$bin" --cold-file "$image" native.lisp) ;;
   egcl) implementation="Evergreen Common Lisp"
         cargo build --offline --locked --release --manifest-path "$root/Cargo.toml" --bin egcl
         command=("$root/target/release/egcl" --tier "${TIER:-T1}" --provider "$root/lisp/asdf.lisp" --script check.lisp) ;;
@@ -11,12 +34,17 @@ case ${1:-egcl} in
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cp "$root"/tests/asdf/{egcl-asdf-probe.asd,package.lisp,consumer.lisp,check.lisp} "$work/"
 cd "$work"
+if [[ ${1:-egcl} == native ]]; then
+  # File mode expects MAIN in the last package. Keep the vendor file
+  # intact, followed by the same driver used by the other two modes.
+  cat "$root/lisp/asdf.lisp" check.lisp >native.lisp
+fi
 export HOME="$work" XDG_CACHE_HOME="$work/cache" XDG_CONFIG_HOME="$work/config"
 export CL_SOURCE_REGISTRY="(:source-registry :ignore-inherited-configuration)"
 unset ASDF_OUTPUT_TRANSLATIONS
