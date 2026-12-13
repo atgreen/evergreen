@@ -2,7 +2,7 @@
 //! The window owns named linkage, revocation and executable publication.
 use super::*;
 use crate::verify::{Frame, Location, Map, Site, Target, maps};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Single mutator on Linux. Clean writes to the point of unification,
 // then invalidate each instruction line and synchronize this thread.
@@ -149,8 +149,12 @@ fn frame_size(total: u32, ranged: bool) -> u32 {
     (8 * (total + u32::from(ranged))).next_multiple_of(16)
 }
 
+fn resize_sp(size: u32) -> u32 {
+    0xd10003bf | (size << 10)
+}
+
 fn ranged_resize(size: u32) -> [u32; 3] {
-    [0xf94003e9, 0xd10003bf | (size << 10), 0xf90003e9]
+    [0xf94003e9, resize_sp(size), 0xf90003e9]
 }
 
 // Derive the required maps independently from the emitted call sequences.
@@ -268,6 +272,7 @@ impl Unit {
         base: u32,
         total: u32,
         records: &[u32],
+        exits: &mut BTreeMap<(u32, u32), i64>,
     ) -> Result<Metadata, LoadError> {
         if total < self.homes || total > 32 {
             return Err(LoadError::Bounds);
@@ -284,17 +289,46 @@ impl Unit {
         let mut sites = Vec::new();
         let mut required = Vec::new();
         let revocable = records.chunks_exact(3).any(|r| r[1] == 2);
+        let mut recovery = records.chunks_exact(3).filter(|r| matches!(r[1], 21..=24));
+        // Every distinct exit key must have exactly one canonical landing.
+        // Several optimized copies may branch to that same continuation.
+        if base != 0 {
+            for r in recovery.by_ref() {
+                let pc = r[0] as i64;
+                if pc % 4 != 0
+                    || pc < base as i64 + 4 * entry_end as i64
+                    || pc >= base as i64 + 4 * code.len() as i64
+                    || exits.remove(&(r[1], r[2])) != Some(pc)
+                {
+                    return Err(LoadError::Resume);
+                }
+            }
+        }
         let mut managed_call = None;
         for (i, &insn) in code.iter().enumerate() {
             let pc = i as u32 * 4;
-            // A direct branch into the paired T1 body must relocate the
-            // untraced count before entering the recovery continuation.
-            if ranged && insn >> 26 == 5 {
-                let delta = ((insn << 6) as i32 >> 6) as i64;
-                if i as i64 + delta >= code.len() as i64
-                    && !code[..i].ends_with(&ranged_resize(frame_size(self.homes, true)))
-                {
+            if insn >> 26 == 5 {
+                let target = i as i64 + ((insn << 6) as i32 >> 6) as i64;
+                if target < 0 {
                     return Err(LoadError::Resume);
+                }
+                if target >= code.len() as i64 {
+                    let r = recovery.next().ok_or(LoadError::Resume)?;
+                    let size = frame_size(self.homes, ranged);
+                    let resized = if ranged {
+                        code[..i].ends_with(&ranged_resize(size))
+                    } else {
+                        code[..i].ends_with(&[resize_sp(size)])
+                    };
+                    if r[0] != pc
+                        || (r[1] == 21) != (r[2] == 0)
+                        || !resized
+                        || exits
+                            .insert((r[1], r[2]), target * 4)
+                            .is_some_and(|old| old != target * 4)
+                    {
+                        return Err(LoadError::Resume);
+                    }
                 }
             }
             if insn == 0x90000011 {
@@ -407,9 +441,12 @@ impl Unit {
             required.push((base + pc + 4, kind));
             sites.push((pc + 4, site));
         }
+        if recovery.next().is_some() {
+            return Err(LoadError::Resume);
+        }
         if !required.into_iter().eq(records
             .chunks_exact(3)
-            .filter(|r| !matches!(r[1], 6 | 13 | 14))
+            .filter(|r| !matches!(r[1], 6 | 13 | 14 | 21..=24))
             .map(|r| (r[0], if matches!(r[1], 11 | 12) { 10 } else { r[1] })))
         {
             return Err(LoadError::Fixup);
@@ -800,6 +837,7 @@ impl Window {
         let mut revocable = false;
         let mut new_sites = Vec::new();
         let mut sampled = BTreeSet::new();
+        let mut exits = BTreeMap::new();
         while !rest.is_empty() {
             let (header, tail) = rest.split_at(3);
             let base = header[0] as usize;
@@ -822,7 +860,7 @@ impl Window {
             {
                 return Err(LoadError::Resume);
             }
-            let mut meta = unit.metadata(body, header[0], header[2], sites)?;
+            let mut meta = unit.metadata(body, header[0], header[2], sites, &mut exits)?;
             arm_osr(&mut meta, body, header[0], homes, header[2], sites)?;
             let targets = inline_targets(&frames, body, sites)?;
             if !frames.is_empty()
@@ -904,6 +942,9 @@ impl Window {
                 }) << 10;
             }
             rest = next;
+        }
+        if !exits.is_empty() {
+            return Err(LoadError::Resume);
         }
         let profile_bytes =
             (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(granule);

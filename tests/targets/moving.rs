@@ -15,6 +15,63 @@ mod publication;
 mod rotation;
 mod single;
 
+fn reject_bad_recovery() {
+    let (text, maps) = unit(371);
+    let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let split = maps[44..]
+        .chunks_exact(12)
+        .filter(|r| word(&r[4..]) == 0)
+        .nth(1)
+        .map(word)
+        .unwrap() as usize;
+    assert_ne!(word(&text[8..]), word(&text[split + 8..]));
+    let branch = (0..split)
+        .step_by(4)
+        .find(|&pc| {
+            let op = word(&text[pc..]);
+            op >> 26 == 5 && pc as i64 + ((op << 6) as i32 >> 4) as i64 >= split as i64
+        })
+        .unwrap();
+    let mut w = Window::reserve(1).unwrap();
+    w.install_arm64(&text, &maps).unwrap();
+    let mut bad = text.clone();
+    bad[branch - 4..branch].copy_from_slice(&0xd503201fu32.to_le_bytes());
+    assert!(
+        w.install_arm64(&bad, &maps).is_err(),
+        "missing frame resize"
+    );
+    let dest = branch + ((word(&text[branch..]) & 0x03ffffff) as usize * 4);
+    let at = 44
+        + 12 * maps[44..]
+            .chunks_exact(12)
+            .position(|r| word(r) as usize == dest && word(&r[4..]) == 22)
+            .unwrap();
+    let other = maps[at + 12..]
+        .chunks_exact(12)
+        .find(|r| word(&r[4..]) == 22 && word(r) as usize != dest)
+        .unwrap();
+    for (pc, op) in [
+        (branch - 4, word(&text[branch - 4..]) ^ (16 << 10)),
+        (branch, 0x14000000 | ((word(other) - branch as u32) / 4)),
+    ] {
+        let mut bad = text.clone();
+        bad[pc..pc + 4].copy_from_slice(&op.to_le_bytes());
+        assert!(w.install_arm64(&bad, &maps).is_err());
+    }
+    for (offset, value) in [(0, dest as u32 + 4), (4, 23), (8, u32::MAX)] {
+        let mut bad = maps.clone();
+        bad[at + offset..at + offset + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(w.install_arm64(&text, &bad).is_err());
+    }
+    let mut missing = maps.clone();
+    missing.drain(at..at + 12);
+    assert!(w.install_arm64(&text, &missing).is_err());
+    let mut duplicate = maps.clone();
+    duplicate.extend_from_slice(&maps[at..at + 12]);
+    assert!(w.install_arm64(&text, &duplicate).is_err());
+    println!("AArch64 deopt frame size and recovery identity checks passed");
+}
+
 fn reject_bad_poll_saves() {
     let (text, maps) = unit(229);
     let words: Vec<_> = text.chunks_exact(4)
@@ -91,6 +148,7 @@ fn main() {
         return train();
     }
     reject_bad_poll_saves();
+    reject_bad_recovery();
     allocation_revocation();
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");

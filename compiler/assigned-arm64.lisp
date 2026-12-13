@@ -14,7 +14,7 @@
          :tail (loop for src in (nthcdr (length regs) reads) collect (list :slot src))
          :result (when (eq op :call) (list (list :slot dst) '(:reg 0))))))))
 
-(defun arm64-assembly (machine &key baseline return-barriers installable osr-edges
+(defun arm64-assembly (machine &key baseline entry-exit return-barriers installable osr-edges
                                     (exits (make-hash-table :test #'equal))
                                     template definition revision inline-path inline-sites inline-guards)
   (if machine
@@ -88,6 +88,12 @@
            (landing (key)
              (format nil ".Lresume_~D_~D_~D_~A" def rev (third key)
                      (ecase (fourth key) (:before "before") (:after-call "after") (:after-poll "poll"))))
+           (resume-record (key)
+             (record (ecase (fourth key) (:before 22) (:after-call 23) (:after-poll 24))
+                     (third key)))
+           (resume-label (key)
+             (when (gethash key exits) (resume-record key))
+             (line "~A:" (landing key)))
            (recover (key recipe)
              ;; Recovery preserves the execution's packet stack. Compare
              ;; depths with the canonical body before returning the paired bodies.
@@ -103,6 +109,7 @@
                    (expand-frames frames))
                  (progn
                    (resize-frame homes)
+                   (resume-record key)
                    (line "b ~A" (landing key)))))
            (expand-frames (frames)
              ;; Homes are already in T1 order. Keep SP below every slice
@@ -261,7 +268,7 @@
                     (line "ldr x9,[x9,:lo12:egcl_revoked_~D_~D]" def rev))))
            (continuation (id &optional poll)
              (let ((key (list def rev id (if poll :after-poll :after-call))))
-               (cond (baseline (line "~A:" (landing key)))
+               (cond (baseline (resume-label key))
                      (return-barriers
                       (setf needs-baseline t)
                       (let ((done (label (gensym))))
@@ -468,7 +475,7 @@
                  (recover (if source (list def rev source :before) key) recipe))
                (line "~A:" done)))
            (generic-arithmetic (id kind args)
-             (when baseline (line "~A:" (landing (list def rev id :before))))
+             (when baseline (resume-label (list def rev id :before)))
              (destructuring-bind (dst a b) args
                (load-into 1 (list :slot a))
                (load-into 2 (list :slot b))
@@ -635,6 +642,7 @@
         (line "sub sp,sp,#~D" (egcl.abi::entry-frame-size total minimum))
         (if minimum (ranged-entry) (fixed-entry))
         (when (and baseline osr-edges) (checkpoint nil))
+        (when entry-exit (record 21 0))
         (when baseline (line ".Lentry_~D_~D:" def rev))
         (when (and machine (machine-function-entry-checks machine))
           (assert (not (or baseline inline-path osr-edges)))
@@ -662,6 +670,7 @@
             (line "add x9,x9,#1")
             (line "str x9,[x28,#~D]" egcl.abi::+exec-deopts+)
             (resize-frame homes)
+            (record 21 0)
             (line "b .Lentry_~D_~D" def rev)
             (line "~A:" done)))
         (moves (move-schedule-entry schedule))
@@ -680,7 +689,7 @@
                                  (guarded selected) (arithmetic selected)))
                   ((:add :sub) (generic-arithmetic id kind args))
                   (:aref
-                   (when baseline (line "~A:" (landing (list def rev id :before))))
+                   (when baseline (resume-label (list def rev id :before)))
                    (destructuring-bind (dst owner index) args
                      (load-into 0 (list :slot owner))
                      (load-into 9 (list :slot index))
@@ -874,7 +883,8 @@
           (write-string
            (arm64-assembly (build-assigned-machine (or (cfg-original cfg) core) def rev
                                                    :target :arm64 :optimize nil :bank nil)
-                           :baseline t :installable installable :exits exits :osr-edges osr-edges)
+                           :baseline t :entry-exit (machine-function-entry-checks machine)
+                           :installable installable :exits exits :osr-edges osr-edges)
            out))))))
 
 (defun arm64-t1-assembly (core definition revision)
