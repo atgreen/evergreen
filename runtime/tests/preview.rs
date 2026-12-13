@@ -1254,3 +1254,29 @@ fn assigned_arithmetic() {
     };
     assert!(bytes("allocated") < bytes("ssa"));
 }
+
+#[test]
+fn assigned_arithmetic_guard() {
+    for (a, b, value, exits) in [
+        ("5", "2", "7\n", 0),
+        ("5", "1/2", "11/2\n", 1),
+        ("1/2", "5", "11/2\n", 1),
+    ] {
+        let log = run(
+            &[
+                "--tier",
+                "allocated",
+                "--trace",
+                "--entry",
+                "add",
+                "--script",
+                SUM,
+                a,
+                b,
+            ],
+            Ok(value),
+        );
+        assert!(log.contains("guards=1 "), "{log}");
+        assert!(log.contains(&format!("deoptimizations={exits} ")), "{log}");
+    }
+}
