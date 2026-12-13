@@ -632,6 +632,13 @@ initialized globals, plists, literal roots and helper pools without
 running the library entry again. The first actual input sees a fresh
 CL-USER session with NIL history.
 
+Each window appends one root triple per linkage slot published after
+initial linking, in slot order. The triple holds the tagged slot index,
+current callable and either NIL or the pinned definition displaced by
+FMAKUNBOUND. The ordinary heap walk relocates the signaling closure.
+Restore validates slot order and callable kinds before publishing the
+changes and registering removed slots for subsequent collections.
+
 **Heap placement.** Starting at each window's roots, follow typed fields,
 deduplicate by identity and visit CDR before CAR. Pack headerless pairs
 together, then scanned objects by layout, then strings, packed vectors

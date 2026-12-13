@@ -30,8 +30,15 @@ for executable in (False, True):
         app = Path(work) / "saved"
         source.write_text("""
 (defparameter *state* (list 40))
-(defun initialize () (incf (car *state*)))
+(defun removed () 99)
+(defun initialize () (egcl::%exit 98))
+(fmakunbound 'initialize)
+(defun initialize ()
+  (handler-case (removed)
+    (undefined-function (c)
+      (when (eq (cell-error-name c) 'removed) (incf (car *state*))))))
 (defun main ()
+  (fmakunbound 'removed)
   (write-string "saving")
   (push 'initialize egcl-ext:*init-hooks*)
   (let ((delta 1))

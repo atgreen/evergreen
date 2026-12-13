@@ -51,6 +51,24 @@ impl Window {
         if let Some(helpers) = self.helpers.as_ref() {
             roots.extend(helpers.roots().map(|v| v.load(Ordering::Relaxed)));
         }
+        // The linker publishes the first definition at epoch one. Append
+        // only later publications as tagged slot, current body, displaced
+        // body. The heap encoder relocates both pinned bodies and closures.
+        for (i, epoch) in self.epochs.iter().enumerate() {
+            if epoch.get() <= 1 {
+                continue;
+            }
+            let current = self
+                .slot(i as u32)
+                .map_err(|_| "bad linkage slot")?
+                .load(Ordering::Acquire);
+            let original = self
+                .removed
+                .get(&(i as u32))
+                .filter(|r| r.epoch == epoch.get())
+                .map_or(self.conses.nil(), |r| r.original);
+            roots.extend([i << 1, current, original]);
+        }
         self.conses.dump(file, &build, &payload, &pins, &roots)
     }
 
@@ -101,13 +119,31 @@ impl Window {
                 },
             )?
         };
-        if roots.len()
-            != self.globals.len()
-                + self.plists.len()
-                + self.literal_roots.len()
-                + arena.as_ref().map_or(0, |h| h.roots().count())
-        {
-            return Err("core root count mismatch".into());
+        let fixed = self.globals.len()
+            + self.plists.len()
+            + self.literal_roots.len()
+            + arena.as_ref().map_or(0, |h| h.roots().count());
+        let (roots, changes) = roots
+            .split_at_checked(fixed)
+            .ok_or("core root count mismatch")?;
+        if !changes.len().is_multiple_of(3) {
+            return Err("incomplete saved binding".into());
+        }
+        let mut previous = None;
+        for entry in changes.chunks_exact(3) {
+            let slot = entry[0] >> 1;
+            if entry[0] & 1 != 0 || slot >= self.slots || previous.is_some_and(|p| slot <= p) {
+                return Err("invalid saved linkage slot".into());
+            }
+            previous = Some(slot);
+            let removed = entry[2] != heap.nil();
+            let pinned = if removed { entry[2] } else { entry[1] };
+            if !self.bodies.iter().any(|b| {
+                (std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize) == pinned
+            }) || (removed && heap.objects.layout(entry[1]) != Some(CALLABLE_LAYOUT))
+            {
+                return Err("invalid saved function".into());
+            }
         }
         let (globals, rest) = roots.split_at(self.globals.len());
         let (plists, literals) = rest.split_at(self.plists.len());
@@ -115,6 +151,26 @@ impl Window {
         if let Some(helpers) = arena {
             for (slot, &v) in helpers.roots().zip(pool) {
                 slot.store(v, Ordering::Relaxed)
+            }
+        }
+        for entry in changes.chunks_exact(3) {
+            let slot = (entry[0] >> 1) as u32;
+            let epoch = &self.epochs[slot as usize];
+            publish(
+                self.slot(slot).map_err(|_| "bad linkage slot")?,
+                epoch,
+                entry[1],
+                &self.bodies,
+                self.dependents.get(&slot),
+            );
+            if entry[2] != heap.nil() {
+                self.removed.insert(
+                    slot,
+                    RemovedFunction {
+                        original: entry[2],
+                        epoch: epoch.get(),
+                    },
+                );
             }
         }
         self.conses = heap;
