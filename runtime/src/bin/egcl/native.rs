@@ -51,11 +51,12 @@ const GRAPH_CHECK: &str = concat!(
 );
 const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2] [--trace] [--entry NAME] --script FILE [NUMBER ...]
-       egcl [--profile] [--provider FILE]... [--tier T1|T2] [--trace] --eval FORM
+Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+       egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
        egcl --version
 --profile collects a T1 sample batch on stderr.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
+Use --tier osr to enter assigned T2 on the third visit to a loop header.
 Default entry MAIN, default tier T1. Requires SBCL. Use trusted sources only.";
 
 fn compile_and_run(
@@ -76,14 +77,17 @@ fn compile_and_run(
     let mut input = child.stdin.take().unwrap();
     let written = (|| {
         input.write_all(COMPILER.as_bytes())?;
-        if matches!(args[3], "T2-stack" | "T2-assigned")
+        if matches!(args[3], "T2-stack" | "T2-assigned" | "T2-osr")
             || (args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1"))
         {
             input.write_all(GRAPH_CHECK.as_bytes())?;
         }
-        if args[3] == "T2-assigned" {
+        if matches!(args[3], "T2-assigned" | "T2-osr") {
             input.write_all(include_bytes!("../../../../compiler/assigned-x64.lisp"))?;
             input.write_all(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n")?;
+        }
+        if args[3] == "T2-osr" {
+            input.write_all(include_bytes!("../../../../compiler/osr.lisp"))?;
         }
         if profile {
             input.write_all(GRAPH_CHECK.as_bytes())?;
@@ -284,8 +288,8 @@ fn execute(
         }
         names.push(name);
         baseline.push(body);
-        if tier != "T1" {
-            variants.push(verify(input.blob()?).map_err(load_error)?);
+        if tier != "T1" && (tier != "T2-osr" || slot == entry) {
+            variants.push((slot, verify(input.blob()?).map_err(load_error)?));
         }
     }
     if !input.0.is_empty() {
@@ -301,7 +305,7 @@ fn execute(
     // Only leaf arithmetic is eligible for inlining. Publish all leaves
     // first so guards compare against their selected version, even for
     // forward calls. There is no profile collection in this forced mode.
-    let mut ordered: Vec<_> = variants.into_iter().enumerate().collect();
+    let mut ordered = variants;
     ordered.sort_by_key(|(_, obj)| obj.guard_definitions().next().is_some());
     for (slot, obj) in ordered {
         let mut observed = Vec::new();
@@ -316,13 +320,15 @@ fn execute(
         }
         let exits = obj.frame_exits();
         guarded += exits;
-        let id = if tier == "T2" || exits != 0 {
+        let id = if matches!(tier, "T2" | "T2-osr") || exits != 0 {
             w.install_specialized(obj, slot, &observed)
         } else {
             w.install(obj)
         }
         .map_err(load_error)?;
-        w.bind(slot as u32, id).map_err(load_error)?;
+        if tier != "T2-osr" {
+            w.bind(slot as u32, id).map_err(load_error)?;
+        }
         bodies[slot] = id;
     }
     let selected = bodies[entry];
@@ -331,6 +337,8 @@ fn execute(
             "T2 mode=stack"
         } else if tier == "T2-assigned" {
             "T2 mode=assigned"
+        } else if tier == "T2-osr" {
+            "T1 mode=osr"
         } else {
             tier
         };
@@ -347,10 +355,30 @@ fn execute(
     // The compiler produced the complete trusted native graph. Arguments
     // are immediate fixnums or pinned ratios. No external roots survive.
     let result = unsafe {
-        match allocation {
-            0 => w.invoke_values(selected, &argv, None),
-            2 => w.invoke_with_strings(selected, &argv, &mut []),
-            _ => w.invoke_values(selected, &argv, Some(&mut [])),
+        if tier == "T2-osr" {
+            let site = w
+                .metadata(entry)
+                .unwrap()
+                .osr_sources
+                .first()
+                .ok_or("missing OSR header")?
+                .operation;
+            let (out, stats) = w
+                .invoke_osr(entry, &argv, selected, site, 3)
+                .map_err(load_error)?;
+            if trace {
+                eprintln!(
+                    "osr-site={site} osr-visits={} osr-entries={} osr-refusal={:?}",
+                    stats.visits, stats.entries, stats.refused
+                );
+            }
+            out
+        } else {
+            match allocation {
+                0 => w.invoke_values(selected, &argv, None),
+                2 => w.invoke_with_strings(selected, &argv, &mut []),
+                _ => w.invoke_values(selected, &argv, Some(&mut [])),
+            }
         }
     };
     if trace {
@@ -436,6 +464,7 @@ pub(super) fn run() -> Result<(), String> {
                     "t2" | "optimized" => "T2",
                     "ssa" => "T2-stack",
                     "allocated" => "T2-assigned",
+                    "osr" => "T2-osr",
                     _ => return Err(format!("unknown tier {name}")),
                 };
             }

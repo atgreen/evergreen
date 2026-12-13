@@ -123,6 +123,8 @@
 
 (defun preview-output (session entry cores observations tier out)
   (let* ((world (session-world session))
+         (osr (equal tier "T2-osr"))
+         (all-hot (not (or osr (equal tier "T1"))))
         (machines (when (member tier '("T2-stack" "T2-assigned") :test #'equal)
                     (make-array (length cores))))
         (edges (encode-cons-graph session))
@@ -131,10 +133,10 @@
         (keywords (loop for k in (world-features world) collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
     (link-structures session cores)
-    (unless (equal tier "T1") (lower-closed-returns cores))
+    (when all-hot (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
     ;; Forced T2 is all-or-nothing. Decline before the first output byte.
-    (unless (equal tier "T1")
+    (when all-hot
       (map nil #'check-t2-support cores)
       (when *graph-check*
         (loop for core across cores for id from 1
@@ -184,8 +186,15 @@
                         (core-function-name core) arity homes))
                (word (cond ((find :cons ops :key #'second) 1)
                            ((some (lambda (op) (member (second op) '(:format :structure :vector-call))) ops) 2) (t 0)))
-               (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core) (core-function-rest-p core)))
-               (unless (equal tier "T1")
+               (if (and osr (= entry (1- id)))
+                   (multiple-value-bind (base hot)
+                       (funcall (symbol-function 'compile-osr-pair) core id 1)
+                     (blob base)
+                     (blob hot))
+                   (blob (egcl.abi::emit-baseline id 1 arity homes ops
+                                                  (core-function-minimum core)
+                                                  (core-function-rest-p core))))
+               (when all-hot
                  (handler-case
                      (blob (if machines
                                (funcall *graph-emitter* (aref machines (1- id)))

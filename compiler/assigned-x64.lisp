@@ -126,7 +126,7 @@
     (egcl.abi::mark-label c valid)))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
-                                    return-barriers inline-encoder)
+                                    return-barriers inline-encoder osr-entries)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -185,6 +185,8 @@
                       (when after (emit-return-barrier c core after id :after-call load store))))
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
+                  (when osr-entries
+                    (funcall osr-entries c load store))
                   (loop for (label pairs target) in (move-schedule-stubs schedule) do
                     (egcl.abi::mark-label c label)
                     (moves pairs)

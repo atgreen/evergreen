@@ -86,6 +86,7 @@ fn native_pipeline() {
     check_pruned_ssa(&files);
     check_assigned(&files);
     check_inline_recovery(&files);
+    check_osr(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
     check_active_poll(&files);
@@ -2108,5 +2109,93 @@ fn check_profile(files: &HashMap<String, Vec<u8>>) {
             patch[4..8].copy_from_slice(&0_u32.to_le_bytes());
         }
         assert!(verify(&broken).is_err());
+    }
+}
+
+fn check_osr(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::{code::recovery::Refusal, data::rational_parts};
+    let mut w = Window::with_symbols(1, 1).unwrap();
+    for i in 0..3 {
+        let base_bytes = &files[&format!("OSR-BASE-{i}")];
+        let hot_bytes = &files[&format!("OSR-HOT-{i}")];
+        let base = w.install(verify(base_bytes).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(hot_bytes).unwrap(), base, &[])
+            .unwrap();
+        let entry = &w.metadata(hot).unwrap().osr_entries[0];
+        assert!(entry.imports > 0);
+        let text_start =
+            hot_bytes.len() - u32::from_le_bytes(hot_bytes[44..48].try_into().unwrap()) as usize;
+        let at = text_start + entry.pc as usize;
+        for off in [0, 5, 11, 14, 18, 20] {
+            let mut bad = hot_bytes.clone();
+            bad[at + off] ^= 1;
+            assert!(verify(&bad).is_err(), "stub byte {off}");
+        }
+        let mut bad = hot_bytes.clone();
+        bad[at + 7] ^= 1;
+        assert_eq!(
+            w.install_specialized(verify(&bad).unwrap(), base, &[]),
+            Err(LoadError::Resume)
+        );
+        assert_eq!(
+            w.install(verify(hot_bytes).unwrap()),
+            Err(LoadError::Resume)
+        );
+        if i == 0 {
+            assert!(w.metadata(hot).unwrap().frame.size > w.metadata(base).unwrap().frame.size);
+        }
+        let cell = w.conses.cons(22, 44).unwrap();
+        let (result, stats) = unsafe { w.invoke_osr(base, &[40, 6, cell], hot, 7, 4) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, stats.visits, w.last_deopts), (1, 4, 0));
+        let values = result.unwrap();
+        assert_eq!(values, [40, 120, values[2], 2]);
+        assert_ne!(cell, values[2]);
+        assert_eq!(w.conses.fields(values[2]), Some((22, 44)));
+        let half = w.numbers.rational(1, 2).unwrap();
+        let cell = w.conses.cons(12, 16).unwrap();
+        let (result, stats) = unsafe { w.invoke_osr(base, &[256, half, cell], hot, 7, 1) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!(
+            (stats.entries, stats.visits, w.last_deopts),
+            (128, 128, 128)
+        );
+        assert!(stats.packet_moves > 0);
+        let values = result.unwrap();
+        assert_eq!(values[0], 256);
+        assert_eq!(unsafe { rational_parts(values[1]) }, Some((64, 1)));
+        assert_eq!(w.conses.fields(values[2]), Some((12, 16)));
+        assert_eq!(values[3], 2);
+        let wrong = w.install(verify(base_bytes).unwrap()).unwrap();
+        let (result, stats) = unsafe { w.invoke_osr(wrong, &[16, 4, 8], hot, 7, 1) }.unwrap();
+        assert_eq!(stats.refused, Some(Refusal::WrongBaseline));
+        assert_eq!(stats.entries, 0);
+        assert_eq!(result.unwrap(), [16, 32, 8, 2]);
+    }
+
+    let base = w
+        .install(verify(&files["OSR-COUNTED-BASE"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-COUNTED-HOT"]).unwrap(), base, &[])
+        .unwrap();
+    let mut headers: Vec<_> = w
+        .metadata(base)
+        .unwrap()
+        .osr_sources
+        .iter()
+        .map(|s| s.operation)
+        .collect();
+    headers.sort_unstable();
+    assert_eq!(headers.len(), 2);
+    for header in headers {
+        let (result, stats) = unsafe { w.invoke_osr(base, &[10, 6, 22], hot, header, 3) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, stats.visits), (1, 3));
+        assert_eq!(result.unwrap(), [10, 22]);
+        let (result, stats) = unsafe { w.invoke_osr(base, &[0, 6, 22], hot, header, 4) }.unwrap();
+        assert_eq!(stats.entries, 0);
+        assert_eq!(result.unwrap(), [0, 22]);
     }
 }

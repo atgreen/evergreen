@@ -56,6 +56,8 @@ pub(crate) struct Checkpoint {
 }
 
 pub struct Metadata {
+    pub osr_sources: Vec<crate::osr::Entry>,
+    pub osr_entries: Vec<crate::osr::Entry>,
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub definition: u32,
     pub revision: u32,
@@ -589,16 +591,47 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         };
         text.get(start..start + 7) != Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
     });
+    let mut osr_sources: Vec<crate::osr::Entry> = Vec::new();
+    let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();
     let mut prev = None;
     for _ in 0..states {
         let operation = r.word()?;
-        let phase = match r.word()? {
+        let kind = r.word()?;
+        let pc = r.word()?;
+        if matches!(kind, 3 | 4) && !ranged {
+            if kind == 3 {
+                if prev != Some((operation, pc))
+                    || !osr_entries.is_empty()
+                    || osr_sources.iter().any(|e| e.operation == operation)
+                {
+                    return Err(LoadError::Resume);
+                }
+                osr_sources.push(crate::osr::source(operation, pc, homes, text)?);
+            } else {
+                if !osr_sources.is_empty()
+                    || prev.is_none_or(|(_, p)| p >= pc)
+                    || osr_entries
+                        .iter()
+                        .any(|e| e.operation == operation || e.pc >= pc)
+                {
+                    return Err(LoadError::Resume);
+                }
+                osr_entries.push(
+                    crate::osr::target(operation, pc, homes, text, &patches, &resumes)
+                        .ok_or(LoadError::Resume)?,
+                );
+            }
+            continue;
+        }
+        if !osr_entries.is_empty() {
+            return Err(LoadError::Resume);
+        }
+        let phase = match kind {
             0 => Phase::Before,
             1 => Phase::AfterCall,
             2 => Phase::AfterPoll,
             _ => return Err(LoadError::Resume),
         };
-        let pc = r.word()?;
         if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert((operation, phase)) {
             return Err(LoadError::Resume);
         }
@@ -782,8 +815,19 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         point.operation = r.operation;
     }
+    for source in &osr_sources {
+        if !checkpoints.iter().any(|c| {
+            c.operation == source.operation
+                && c.phase == Phase::Before
+                && c.return_pc == source.pc + 31
+        }) {
+            return Err(LoadError::Resume);
+        }
+    }
     Ok(Verified {
         metadata: Metadata {
+            osr_sources,
+            osr_entries,
             checkpoints,
             definition,
             revision,

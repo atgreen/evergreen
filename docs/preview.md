@@ -47,6 +47,22 @@ optional trace output go to stderr. Errors have nonzero exit status.
   for the new optimizer. They do not change the selected machine code.
   Combining this option with a forced T2 run is an error.
 
+On Linux x86-64, try a forced transition with
+
+```sh
+target/release/egcl --tier osr --trace --script tests/preview/sum.lisp 100
+target/release/egcl --tier osr --trace --script tests/preview/osr.lisp 1/2
+```
+
+This diagnostic compiles both bodies ahead of time. Ordinary calls stay
+in T1. The outer invocation enters assigned T2 on the third T1 visit
+to its first marked loop header and retries on each later T1 visit.
+The selected entry must have fixed arity and a natural loop. The sum
+prints 4950 after one transition. The second example prints 5 after
+eight guard failures and nine entries, including the final loop test.
+The trace reports header visits, entries, refusal and deoptimizations.
+The forced polls collect garbage, so use this mode for correctness checks.
+
 Tier names accept either case. Older scripts can still use `template`
 for T1 and `optimized` for T2. The diagnostic option `--tier ssa` runs
 the general T2 graph with fixed stack homes. It folds proven arithmetic

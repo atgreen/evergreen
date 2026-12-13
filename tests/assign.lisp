@@ -290,3 +290,28 @@
                       (compile-inline-path path :bank bank))))
 (egcl.abi::save-test "PATH-NEW-MIDDLE" 32 2 2 2 '((1 :return 1 0)))
 (egcl.abi::save-test "PATH-NEW-LEAF" 33 2 1 1 '((1 :constant 0 42) (2 :return 0)))
+
+(let ((core (test-core 3 8
+              '((1 :save-values 2) (2 :constant 2 0) (3 :constant 3 0)
+                (4 :constant 4 0) (5 :constant 5 1) (6 :bind-special 5 0)
+                (7 :label head) (8 :add 3 3 5) (9 :add 4 4 1)
+                (10 :branch-eq 3 0 done) (11 :jump head) (12 :label done)
+                (13 :poll) (14 :bind-values 6) (15 :read-special 7 0)
+                (16 :unbind-special) (17 :return 3 4 6 7)))))
+  (loop for bank in '(nil (12) (12 13 14)) for i from 0 do
+    (multiple-value-bind (base hot edges) (compile-osr-pair core 41 1 :bank bank)
+      (assert (and (= 1 (length edges)) (= 7 (osr-edge-site (first edges)))
+                   (= 1 (osr-edge-depth (first edges)))
+                   (osr-edge-imports (first edges))))
+      (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "OSR-BASE-~D" i) base)
+      (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "OSR-HOT-~D" i) hot))))
+
+(let* ((session (new-session))
+       (core (with-input-from-string (in "(defun counted (n m x)
+                 (dotimes (i n (values i x))
+                   (dotimes (j m) (+ x j))))")
+               (lower-seed session (read-target (session-world session) in) nil))))
+  (multiple-value-bind (base hot edges) (compile-osr-pair core 42 1)
+    (assert (= 2 (length edges)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-COUNTED-BASE" base)
+    (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-COUNTED-HOT" hot)))
