@@ -2,16 +2,9 @@
 (in-package #:egcl.xc)
 
 #+egcl
-(defun emit-cold-helper (unit core)
-  ;; Special-variable instructions carry an immediate index into the
-  ;; running compiler's globals. The helper's symbol pool is local.
-  (dolist (op (core-function-operations core))
-    (when (member (second op) '(:bind-special :read-special :write-special))
-      (let* ((symbol (aref (session-symbol-pool unit) (fourth op)))
-             (index (egcl-prim:pinned-symbol-index symbol)))
-        (unless index (error "No compiler binding index for ~S" symbol))
-        (setf (fourth op) index))))
-  (emit-seed core 1 1))
+(defun helper-binding (symbol value)
+  ;; Same single-binding packet as %PROGV-BINDINGS.
+  (vector 1 symbol value))
 
 #+egcl
 (defun install-cold-helper (s form env)
@@ -27,13 +20,19 @@
           (session-literal-indices unit) (make-hash-table :test #'eq))
     (let* ((definition (list* 'defun (gensym "HELPER") (cdr form)))
            (links (make-array 4 :adjustable t :fill-pointer 0))
-           (core (lower-seed unit definition
-                             (lambda (name)
-                               (let ((fn (gethash name (session-helpers s))))
-                                 (when fn
-                                   (cons name (or (position fn links)
-                                                  (vector-push-extend fn links))))))))
-           (object (emit-cold-helper unit core)))
+           (core (flet ((link (fn)
+                          (or (position fn links) (vector-push-extend fn links))))
+                   (lower-seed unit definition
+                               (lambda (name)
+                                 (let ((fn (gethash name (session-helpers s))))
+                                   (when fn (cons name (link fn)))))
+                               ;; Use the actual session symbol even when it
+                               ;; has no pinned index in the boot image.
+                               :helper-slot (lambda (kind)
+                                              (link (ecase kind
+                                                      (:read #'symbol-value)
+                                                      (:bind #'helper-binding)))))))
+           (object (emit-seed core 1 1)))
       (egcl-prim:install-code
        (coerce object 'simple-vector)
        (vector (coerce links 'simple-vector)
@@ -67,6 +66,62 @@
       (install-conditionals session)
       session)))
 
+#+egcl
+(defun install-native-helpers (s)
+  (let ((w (session-world s)))
+    (flet ((helper (name fn)
+             (let* ((sym (standard-name s name)) (binding (library-binding s sym)))
+               (setf (gethash sym (session-helpers s)) fn)
+               (when binding (setf (gethash binding (session-helpers s)) fn)))))
+      (install-registry-helpers w #'helper)
+      (helper "COPY-SYMBOL" #'copy-symbol)
+      (helper "STRING" #'string)
+      (helper "MEMBER" #'member)
+      (helper "APPEND" #'append)
+      (helper "NREVERSE" #'nreverse)
+      (helper "REVERSE" #'reverse)
+      (helper "REMOVE" #'remove)
+      (helper "REMOVE-DUPLICATES" #'remove-duplicates)
+      (helper "MAPCAR" #'mapcar)
+      (helper "SORT" #'sort)
+      (helper "REMOVE-IF" #'remove-if)
+      (helper "REMOVE-IF-NOT" #'remove-if-not)
+      (helper "SOME" #'some)
+      (helper "EVERY" #'every)
+      (helper "SET-DIFFERENCE" #'set-difference)
+      (helper "INTERSECTION" #'intersection)
+      (helper "ADJOIN" #'adjoin)
+      (helper "ASSOC" #'assoc)
+      (setf (gethash (intern "%PACKAGE-SYMBOLS" (world-package-library w)) (session-helpers s))
+            (lambda (pkg external &optional present)
+              (target-package-symbols w pkg external present)))
+      (setf (gethash (intern "%PUTPROP" (world-package-library w)) (session-helpers s))
+            (lambda (symbol key default value)
+              (declare (ignore default))
+              (setf (get symbol key) value)))
+      (helper "GET" #'get)
+      (helper "REMPROP" #'remprop)
+      (helper "GETF" #'getf)
+      (helper "LIST*" #'list*)
+      (helper "STRING=" #'string=)
+      (helper "STRING<" #'string<)
+      (helper "COPY-LIST" #'copy-list)
+      (helper "MAKE-HASH-TABLE" #'make-hash-table)
+      (setf (gethash (intern "%PUT" (world-hash-package w)) (session-helpers s))
+            (lambda (key table default value)
+              (declare (ignore default))
+              (setf (gethash key table) value)))
+      (helper "GETHASH" #'gethash)
+      (helper "=" #'=)
+      (helper "RANDOM" #'random)
+      (helper "PLUSP" #'plusp)
+      (helper "1+" #'1+)
+      (helper "1-" #'1-)
+      (helper "TYPE-ERROR-DATUM" #'type-error-datum)
+      (helper "EQL" #'eql)
+      (helper "EQUAL" #'equal)
+      (helper "APPLY" #'apply))))
+
 (defun cold-libraries (s)
   (let ((w (session-world s)))
     (flet ((private (name)
@@ -89,6 +144,8 @@
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
       ;; Destructuring checks in native expanders signal in the compiler.
       (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
+      #+egcl
+      (install-native-helpers s)
       (install-place-macros s)
       (install-condition-macros s)
       (seed-conditions s)

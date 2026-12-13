@@ -113,7 +113,7 @@ slots. Assign each ID before following any edge, including backedges."
                        (world-hash-package w)))))
       (when pkg (intern (concatenate 'string "%" op) pkg)))))
 
-(defun lower-seed (s definition slots &key primitive-slot lift nested
+(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
@@ -453,6 +453,10 @@ slots. Assign each ID before following any edge, including backedges."
                    (emit :pop-target)
                    (emit :label landing)
                    (when (eq context :return) (emit :return-saved))))))
+           (special-read (index)
+             (if helper-slot
+                 (new :call (funcall helper-slot :read) (new :symbol index))
+                 (new :read-special index)))
            (binding-body (form vars save &optional homes named)
              (destructuring-bind (op bindings &rest body) form
                (let ((extended vars) (raw nil) (bound 0) (specials (binding-specials body bindings)))
@@ -462,7 +466,12 @@ slots. Assign each ID before following any edge, including backedges."
                                                       :special :lexical)))
                           (if (member (car pair) specials)
                               (progn
-                                (emit :bind-special (cdr pair) (symbol-index s (car pair)))
+                                (let ((index (symbol-index s (car pair))))
+                                  (if helper-slot
+                                      (emit :bind-progv
+                                            (new :call (funcall helper-slot :bind)
+                                                 (new :symbol index) (cdr pair)))
+                                      (emit :bind-special (cdr pair) index)))
                                 (incf bound)
                                 (setf extended (dynamic-vars (list (car pair)) extended)))
                               (progn
@@ -484,7 +493,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (let ((xs (declarations body raw))
                        (scope (dynamic-vars specials extended)))
                    (prog1 (if named (named-body xs scope save) (in-context xs scope save))
-                     (loop repeat bound do (emit :unbind-special)))))))
+                     (loop repeat bound do (emit (if helper-slot :end-progv :unbind-special))))))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form
                (declare (ignore op))
@@ -562,10 +571,10 @@ slots. Assign each ID before following any edge, including backedges."
              (cond
                ((assoc x vars)
                 (let ((place (cdr (assoc x vars))))
-                  (cond ((consp place) (new :read-special (second place)))
+                  (cond ((consp place) (special-read (second place)))
                         ((functionp place) (new :car (resolve place)))
                         (t (lexical-value place)))))
-               ((and (symbolp x) (globally-special-p s x)) (new :read-special (symbol-index s x)))
+               ((and (symbolp x) (globally-special-p s x)) (special-read (symbol-index s x)))
                ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
@@ -787,7 +796,11 @@ slots. Assign each ID before following any edge, including backedges."
                                       (list place :special (symbol-index s place))))))
                     (unless dst (error "Unsupported seed place ~S" place))
                     (let ((src (expr rhs vars)))
-                      (cond ((consp (cdr dst)) (emit :write-special src (third dst)) src)
+                      (cond ((consp (cdr dst))
+                             (if helper-slot
+                                 (new :symbol-cell 1 (new :symbol (third dst)) src)
+                                 (emit :write-special src (third dst)))
+                             src)
                             ((functionp (cdr dst)) (emit :cell-store (resolve (cdr dst)) src) src)
                             (t
                              (let ((counter (assoc (cdr dst) active-counters)))

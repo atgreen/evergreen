@@ -46,6 +46,19 @@ cd "$out"
 file() {
     env -i PATH=/nonexistent "$bin" --cold-file image "$@"
 }
+cat >dynamic.lisp <<'LISP'
+(eval-when (:compile-toplevel)
+  (defvar *counter* 40)
+  (defun advance () (incf *counter*)))
+(defmacro sample ()
+  (let ((*counter* 100))
+    (dotimes (i 30000) (cons i nil))
+    (unless (= (advance) 101) (error "Lost inner binding")))
+  (advance))
+(defun main () (values (sample) (sample)))
+LISP
+file dynamic.lisp >actual
+diff -u <(printf '41\n42\n') actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual

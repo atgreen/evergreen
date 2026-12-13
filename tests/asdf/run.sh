@@ -4,10 +4,31 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method)
+  native|method|lookup)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
+        if [[ $1 == lookup ]]; then
+            work=$(mktemp -d)
+            trap 'rm -rf -- "$work"' EXIT
+            # Keep complete top-level forms through NOTE-PACKAGE-FISHINESS.
+            sed '/^  (defmacro note-package-fishiness /{n;q;}' "$root/lisp/asdf.lisp" >"$work/lookup.lisp"
+            echo '(in-package :cl-user)' >>"$work/lookup.lisp"
+            cat "$root/tests/asdf/lookup.lisp" >>"$work/lookup.lisp"
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/lookup.lisp" >"$work/result"
+            diff -u - "$work/result" <<'EXPECTED'
+"UIOP/PACKAGE"
+NIL
+:MISSING
+(CAR :INHERITED)
+(NIL :EXTERNAL)
+(NIL NIL)
+(FRESH NIL)
+(FRESH :INTERNAL)
+42
+EXPECTED
+            exit 0
+        fi
         if [[ $1 == method ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
@@ -34,7 +55,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
