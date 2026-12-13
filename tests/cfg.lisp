@@ -249,7 +249,7 @@
         (let ((core (test-core 4 4 (nreverse forms))))
           (check-dominance (test-ssa core))
           (dolist (target '(:x64 :arm64))
-            (build-live-machine core 11 1 :target target))
+            (assign-machine (build-live-machine core 11 1 :target target)))
           (multiple-value-bind (cfg regions) (build-analyzed-ssa core 11 1)
             (check-dominance cfg)
             (check-loop-sets cfg regions)))))))
