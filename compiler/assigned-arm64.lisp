@@ -30,7 +30,7 @@
          (total (+ homes (if plan (assignment-spill-count plan) 0)))
          (def (if cfg (cfg-definition cfg) definition))
          (rev (if cfg (cfg-revision cfg) revision))
-         (landings nil)
+         (landings nil) (emitted-labels (make-hash-table))
          (unwind-p (loop for (nil op) in (core-function-operations core)
                          thereis (member op '(:bind-special :push-catch :push-block
                                               :push-tags :push-cleanup))))
@@ -395,6 +395,7 @@
                                  (guarded selected) (arithmetic selected)))
                   ((:add :sub) (generic-arithmetic id kind args))
                   (:label
+                   (setf (gethash (first args) emitted-labels) t)
                    (line "~A:" (label (first args)))
                    (let ((edge (find id osr-edges :key #'osr-edge-site)))
                      (when edge
@@ -487,10 +488,13 @@
           ;; Discard caller-owned overflow arguments before a local landing.
           (line "sub sp,x29,#~D" (* 16 (ceiling total 2)))
           (control egcl.abi::+ctrl-unwind+)
-          (loop for target in (reverse landings) for index from 1 do
-            (literal 9 index)
-            (line "cmp x0,x9")
-            (line "b.eq ~A" (label target))))
+          ;; Unused TAGBODY labels may have been pruned. Keep their
+          ;; indices reserved in the table shared with the unwinder.
+          (loop for target in (reverse landings) for index from 1
+                when (gethash target emitted-labels) do
+                  (literal 9 index)
+                  (line "cmp x0,x9")
+                  (line "b.eq ~A" (label target))))
         (line "mov x8,#~D" egcl.abi::+status-transfer+)
         (line "~A:" (label leave))
         (line "mov sp,x29")

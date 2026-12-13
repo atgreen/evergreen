@@ -45,28 +45,60 @@
                   when (gethash (arc-from edge) seen) collect edge)))
     order))
 
-(defun connect-local-transfers (entry labels)
+(defun connect-local-transfers (entry labels token-homes)
   ;; Propagate dynamic owners along normal paths. An exceptional path sees
   ;; the homes before the failed operation defines its result. The runtime
   ;; tests tags, so every intervening catch is a possible destination, but
   ;; the first armed cleanup always runs before searching farther out.
-  (let ((stacks (make-hash-table)) (landings (make-hash-table)) work)
+  (let ((stacks (make-hash-table)) (landings (make-hash-table)) (synthetic 0) work)
     (labels ((enqueue (b owners)
                (multiple-value-bind (prior known) (gethash b stacks)
                  (if known
                      (unless (equal prior owners) (error "Inconsistent dynamic owners at join"))
                      (progn (setf (gethash b stacks) owners) (push b work)))))
              (pseudo (op inst)
-               (make-instruction :id (lognot (+ (* 2 (instruction-id inst)) (if (eq op :deliver) 1 0))) :op op
+               (make-instruction :id (decf synthetic) :op op
                                  :contract (egcl.abi::make-core-contract
                                             :effect :dynamic
                                             :packet (if (eq op :deliver) :push :same))
                                  :immediate inst))
-             (destinations (owners)
-               (loop for owner in owners
-                     unless (consp owner) collect (gethash owner landings)
-                     until (and (not (consp owner))
-                                (eq (instruction-op owner) :push-cleanup))))
+             (delivery (owner to)
+               ;; Keep the actual tag, not a shared unwind stub, as the
+               ;; loop header when GO is the only way to reach a tag.
+               (let ((edge-block (make-basic-block
+                                  :instructions (list (pseudo :deliver owner))
+                                  :canonical t)))
+                 (connect-blocks edge-block to :landing)
+                 edge-block))
+             (destinations (owners inst)
+               (let* ((op (instruction-op inst))
+                      ;; A freshly bound lexical key has one writer. A
+                      ;; copied or overwritten key can name an older owner.
+                      (key (and token-homes (member op '(:go :return-from))
+                                (gethash (first (instruction-reads inst)) token-homes)))
+                      (known (and (instruction-p key) (member key owners) key))
+                      (indirect (or (eq op :end-cleanup)
+                                    (eq :call (egcl.abi::core-safepoint
+                                               (instruction-contract inst)
+                                               (instruction-args inst))))))
+                 (loop for owner in owners when (instruction-p owner)
+                       append
+                       (let ((targets (gethash owner landings)))
+                         (case (instruction-op owner)
+                           (:push-tags
+                            (cond (indirect (loop for to in targets collect (delivery owner to)))
+                                  ((and (eq op :go) (or (null known) (eq owner known)))
+                                   (let ((to (nth (instruction-immediate inst) targets)))
+                                     (when to (list (delivery owner to)))))))
+                           (:push-block
+                            (when (or indirect (and (eq op :return-from)
+                                                    (or (null known) (eq owner known))))
+                              targets))
+                           (:push-catch
+                            (when (or indirect (eq op :throw)) targets))
+                           (:push-cleanup targets)))
+                       until (and (instruction-p owner)
+                                  (eq (instruction-op owner) :push-cleanup)))))
              (split (b inst targets)
                (let ((normal (make-basic-block :instructions (list inst)
                                                :outgoing (bb-outgoing b) :canonical t)))
@@ -83,24 +115,34 @@
             for inst = (car (last (bb-instructions b)))
             for op = (and inst (instruction-op inst))
             for targets = (and owners (find :transfer (bb-outgoing b) :key #'arc-kind)
-                               (destinations owners))
+                               (destinations owners inst))
             for normal = (if targets (split b inst targets) b) do
         (case op
-          ((:push-catch :push-cleanup)
-           (let ((to (or (gethash (instruction-immediate inst) labels)
-                         (error "Unknown control landing")))
-                 (landing (make-basic-block :instructions (list (pseudo :deliver inst))
-                                            :canonical t)))
-             (setf (gethash inst landings) landing (bb-canonical to) t)
-             (connect-blocks landing to :landing)
-             (enqueue to (if (eq op :push-cleanup) (cons (list inst) owners) owners))
+          ((:push-catch :push-cleanup :push-block :push-tags)
+           (let* ((tags (eq op :push-tags))
+                  (imm (instruction-immediate inst))
+                  (names (if tags imm (list imm)))
+                  (outer (case op
+                           (:push-cleanup (cons (list inst) owners))
+                           (:push-tags (cons inst owners))
+                           (otherwise owners))))
+             (unless names (error "Empty TAGBODY target table"))
+             (setf (gethash inst landings)
+                   (loop for name in names
+                         for to = (or (gethash name labels) (error "Unknown control landing"))
+                         do (setf (bb-canonical to) t)
+                            (enqueue to outer)
+                         collect (if tags to (delivery inst to))))
              (push inst owners)))
-          ((:pop-catch :begin-cleanup)
-           (unless (and (instruction-p (first owners))
-                        (eq (instruction-op (first owners))
-                            (if (eq op :pop-catch) :push-catch :push-cleanup)))
-             (error "Unmatched ~S" op))
+          ((:pop-catch :pop-target :begin-cleanup)
            (let ((armed (pop owners)))
+             (unless (and (instruction-p armed)
+                          (member (instruction-op armed)
+                                  (ecase op
+                                    (:pop-catch '(:push-catch))
+                                    (:pop-target '(:push-block :push-tags))
+                                    (:begin-cleanup '(:push-cleanup)))))
+               (error "Unmatched ~S" op))
              (when (eq op :begin-cleanup) (push (list armed) owners))))
           (:end-cleanup
            (unless (consp (pop owners)) (error "Unmatched cleanup end"))))
@@ -111,17 +153,21 @@
   (if (member (arc-kind edge) '(:transfer :unwind)) 0 depth))
 
 (defun next-packet-depth (inst depth)
-  ;; The unwinder truncates to the owner's prefix and supplies a fresh
-  ;; result packet. For an error or GO the runtime supplies a reserved
-  ;; empty packet until the cleanup resumes the pending transfer.
+  ;; A GO landing restores only the saved prefix and rearms its owner.
+  ;; Every other landing also gets one packet, empty during cleanup
+  ;; for errors and GO until the suspended transfer resumes.
   (if (eq (instruction-op inst) :deliver)
-      (1+ (instruction-depth (instruction-immediate inst)))
+      (let ((owner (instruction-immediate inst)))
+        (+ (instruction-depth owner) (if (eq :push-tags (instruction-op owner)) 0 1)))
       (egcl.abi::packet-depth-after (instruction-contract inst) (instruction-args inst) depth)))
 
 (defun build-cfg (core)
   (let* ((entry (make-basic-block))
          (labels (make-hash-table))
          (seen (make-hash-table))
+         (token-homes (when (loop for (nil op) in (core-function-operations core)
+                                  thereis (member op '(:push-block :push-tags)))
+                        (make-hash-table)))
          (current nil) (previous entry) (fallthrough :entry) jumps)
     (labels ((finish ()
                (when current
@@ -139,6 +185,10 @@
                (control (egcl.abi::core-contract-control contract))
                (effect (egcl.abi::core-contract-effect contract))
                (imm (instruction-immediate inst)))
+          (when token-homes
+            (dolist (v (instruction-writes inst))
+              (setf (gethash v token-homes)
+                    (if (gethash v token-homes) :multiple inst))))
           (when (gethash id seen) (error "Repeated Core site ~D" id))
           (setf (gethash id seen) t)
           (when (or (null current) (eq control :label)) (begin))
@@ -174,8 +224,9 @@
       (loop for (from label kind) in (nreverse jumps) do
         (connect-blocks from (or (gethash label labels) (error "Unknown label ~S" label)) kind))
       (when (loop for (nil op) in (core-function-operations core)
-                  thereis (member op '(:push-catch :push-cleanup :pop-catch :begin-cleanup :end-cleanup)))
-        (connect-local-transfers entry labels))
+                  thereis (member op '(:push-catch :push-cleanup :pop-catch :begin-cleanup
+                                         :end-cleanup :push-block :push-tags :pop-target)))
+        (connect-local-transfers entry labels token-homes))
       (let ((blocks (reachable-blocks entry)))
         (when (and previous (bb-index previous)) (error "Reachable fallthrough at end of Core"))
         (make-cfg :core core :entry entry :blocks blocks)))))

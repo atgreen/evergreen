@@ -198,8 +198,19 @@ are dynamic, so each enclosing catch is a candidate up to the first
 armed cleanup. A running cleanup cannot reenter itself. A second throw
 can supersede the first before the original transfer resumes.
 
-A delivery block introduces a fresh effect and packet token above the
-owner's saved prefix. Normal completion and THROW each provide one
+The graph resolves a direct lexical exit by the unique writer of its
+active token home. Copied tokens, calls and resumption after cleanup
+can require several candidate edges. The runtime checks the actual
+token, target kind and tag index. RETURN-FROM consumes the block
+record. GO restores the packet prefix without adding a result and
+reinstalls the TAGBODY record for another transfer. Each GO edge has
+a separate delivery block so a backward jump enters the source label
+even when the first visit also comes through GO. Unreachable labels
+retain their original indices in the native landing table.
+
+Delivery establishes a fresh effect. A block exit, catch or cleanup
+also receives one packet above the saved prefix. Normal completion,
+RETURN-FROM and THROW each provide one
 packet, which can hold zero or more values. Before arming a cleanup,
 the runtime reserves space for an empty packet so an error or GO can
 enter at the same depth without allocating during unwind. Resuming
@@ -487,8 +498,9 @@ frames propagate X8 and the pending token. The tests force a lexical
 return through a recovered caller that shadows a special binding.
 The T1 owner then runs cleanup and delivers the saved values. Separate
 source tests exercise a cleanup that replaces the original throw,
-normal cleanup, RETURN-FROM and GO. T2 accepts dynamic catches and
-cleanup landings. Lexical targets still require T1.
+normal cleanup, RETURN-FROM and GO. The shared lexical loop tests a
+moving argument and a protected backward GO followed by RETURN-FROM
+in the same frame across repeated OSR and guard failures.
 
 ### Forced inline recovery on AArch64
 
