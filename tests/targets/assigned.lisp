@@ -32,13 +32,16 @@
                            out))))
 
 (when (fourth sb-ext:*posix-argv*)
-  (flet ((emit (id arity homes ops)
+  (flet ((emit (id arity homes ops &optional t1)
            (let* ((core (make-core-function :arity arity :homes homes :operations ops))
-                  (machine (build-assigned-machine core id 1 :target :arm64
-                                                   :guard-fixnums t :bank '(10))))
+                  (machine (unless t1
+                             (build-assigned-machine core id 1 :target :arm64
+                                                     :guard-fixnums t :bank '(10)))))
              (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                   :direction :output :if-exists :supersede)
-               (write-string (arm64-assembly machine :installable t :return-barriers t) out)))))
+               (write-string (if t1 (arm64-t1-assembly core id 1)
+                                 (arm64-assembly machine :installable t :return-barriers t))
+                             out)))))
     (emit 1 1 1 '((1 :poll) (2 :return 0)))
     (emit 2 3 4 '((1 :call 3 0 0) (2 :add 1 1 2) (3 :poll) (4 :return 3 0 1)))
     (emit 3 1 1 '((1 :constant 0 17) (2 :return 0)))
@@ -57,4 +60,46 @@
     (emit 10 1 1 '((1 :forward-call nil 0 0)))
     (emit 11 1 3 '((1 :constant 1 12) (2 :save-values 1 1 1 0)
                    (3 :constant 0 0) (4 :poll) (5 :return-saved)))
-    (emit 12 2 2 '((1 :return 0 1)))))
+    (emit 12 2 2 '((1 :return 0 1)))
+    ;; T1 owns the block and runs the cleanup after the assigned caller
+    ;; has resumed in its canonical version and unwound the shadow binding.
+    (emit 13 1 5 '((1 :constant 1 9) (2 :bind-special 1 0)
+                   (3 :push-block 2 done) (4 :push-cleanup cleanup)
+                   (5 :save-call nil 2 2 0) (6 :begin-cleanup)
+                   (7 :label cleanup) (8 :poll) (9 :read-special 1 0)
+                   (10 :constant 2 1) (11 :add 1 1 2) (12 :write-special 1 0)
+                   (13 :end-cleanup) (14 :pop-target)
+                   (15 :label done) (16 :bind-values 3 4)
+                   (17 :read-special 1 0) (18 :unbind-special) (19 :return 3 4 1)) t)
+    (emit 14 2 3 '((1 :read-special 2 0) (2 :save-values 2 1)
+                   (3 :return-from 0) (4 :return)) t)
+    (emit 15 2 3 '((1 :bind-special 1 0) (2 :save-values 0) (3 :constant 0 0)
+                   (4 :constant 1 5) (5 :call 1 0 1) (6 :poll) (7 :bind-values 0)
+                   (8 :call 2 1 0 1) (9 :unbind-special) (10 :return 2)))
+    (emit 16 1 3 '((1 :push-catch 0 done) (2 :save-call nil 1 0 0 0 0 0 0 0)
+                   (3 :pop-catch) (4 :label done) (5 :poll)
+                   (6 :bind-values 1 2) (7 :return 1 2)) t)
+    (emit 17 7 7 '((1 :poll) (2 :save-values 6 0) (3 :throw 6) (4 :return)) t)
+    (emit 18 0 2 '((1 :push-tags 0 first second) (2 :label first)
+                   (3 :go 0 1) (4 :label second) (5 :pop-target)
+                   (6 :constant 1 23) (7 :return 1)) t)))
+
+(when (fourth sb-ext:*posix-argv*)
+  (let ((s (new-session)))
+    (loop for id from 19 for source in
+      '("(defun override-exit (tag)
+           (catch tag
+             (unwind-protect (throw tag 11)
+               (throw tag (values 22 33)))))"
+        "(defun normal-exit (x)
+           (unwind-protect (values x (+ x 1)) (+ x 2)))"
+        "(defun lexical-exit (x)
+           (block here (return-from here (values x 10)) 99))"
+        "(defun tag-exit (x)
+           (tagbody (go done) (throw x 0) done)
+           x)")
+      for core = (with-input-from-string (in source)
+                   (lower-seed s (read-target (session-world s) in) nil))
+      do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                              :direction :output :if-exists :supersede)
+           (write-string (arm64-t1-assembly core id 1) out)))))
