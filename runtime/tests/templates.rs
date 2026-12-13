@@ -81,6 +81,7 @@ fn native_pipeline() {
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_ssa(&files["SSA"], &files["ADD"]);
+    check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
     check_kernels(&files);
     check_declared(&files);
@@ -247,6 +248,26 @@ fn check_library(when: &[u8], unless: &[u8]) {
         assert_eq!(inactive, nil);
         assert_eq!(w.conses.fields(active), Some((progn, body)));
     }
+}
+
+fn check_offset(bytes: &[u8], add: &[u8]) {
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = w
+        .install_at_offset(verify(add).unwrap(), None, &[], 4095)
+        .unwrap();
+    w.bind(0, leaf).unwrap();
+    assert_eq!(w.entry(leaf).unwrap() % 4096, 4095);
+    assert_eq!(
+        w.install_at_offset(verify(bytes).unwrap(), None, &[], 4096),
+        Err(LoadError::Bounds)
+    );
+    let base = w.install(verify(bytes).unwrap()).unwrap();
+    let id = w
+        .install_at_offset(verify(bytes).unwrap(), Some(base), &[], 17)
+        .unwrap();
+    assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
+    // The same trusted caller and callee as check_ssa, crossing an RX page.
+    assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
 }
 
 fn check_ssa(bytes: &[u8], add: &[u8]) {
