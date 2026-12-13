@@ -128,3 +128,29 @@ pub fn entry_guards(w: &mut Window, bodies: [usize; 3]) {
         assert_eq!(w.last_deopts, usize::from(tier != 0));
     }
 }
+
+pub fn extremes(w: &mut Window, bodies: [usize; 2]) {
+    // Work in tagged words. Even the largest positive distance fits
+    // unsigned, though subtracting the endpoints as signed would overflow.
+    let lo = isize::MIN as usize;
+    let hi = isize::MAX as usize - 1;
+    for body in bodies {
+        let mut check = |start, bound, stop, expected| {
+            let got = unsafe { w.invoke(body, &[start, bound, stop]) }.unwrap();
+            assert_eq!((got[0], got[1]), (1, expected));
+            assert_eq!(w.last_deopts, 0);
+        };
+        for n in 0..=13 {
+            for start in [lo, hi - 2 * n, (0usize).wrapping_sub(12)] {
+                let bound = start.wrapping_add(2 * n);
+                check(start, bound, bound, bound);
+                for k in 0..n {
+                    let stop = start.wrapping_add(2 * k);
+                    check(start, bound, stop, stop);
+                }
+            }
+            check(lo, hi, lo + 2 * n, lo + 2 * n);
+        }
+        check(hi, lo, 0, hi);
+    }
+}

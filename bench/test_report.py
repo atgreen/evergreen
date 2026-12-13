@@ -55,6 +55,13 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_ranges(self):
+        self.make_rows(pairs.RANGES)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="POLL4")
+        self.assertEqual(output.getvalue().count("RANGE4/POLL4 "), 2)
+
     def test_polls(self):
         self.make_rows(pairs.POLLS)
         output = io.StringIO()

@@ -398,3 +398,6 @@
       (assert (equal '(0) (result target :guard-add c a b))))
     (assert (equal '(0) (result :x64 :guard-sub b a b)))
     (assert (equal '(3 :right) (result :arm64 :guard-sub b a b)))))
+
+(egcl.abi::save-test "EXTREME-T1" 232 1 3 4 (core-function-operations (extreme-core)))
+(save-assigned "EXTREME-T2" (extreme-machine :x64))

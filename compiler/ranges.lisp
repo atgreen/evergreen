@@ -49,15 +49,29 @@
              (setf (gethash inst (range-analysis-constants analysis)) (car range))))
          range)))))
 
-(defun comparison-ranges (kind left right same)
+(defvar *group-distance-proof* t "Refine ranges on a proved four-iteration edge.")
+
+(defun full-group-edge-p (block test kind)
+  ;; Unsigned tagged N-I >= 8 implies I+4 <= N only after a signed
+  ;; comparison establishes fixnums and I < N for these exact values.
+  (when (and *group-distance-proof* (eq kind :next)
+             (eq (instruction-op test) :short-group)
+             (null (rest (bb-incoming block))))
+    (let* ((edge (first (bb-incoming block)))
+           (pred (and edge (car (last (bb-instructions (arc-from edge)))))))
+      (and pred (eq :next (arc-kind edge)) (eq :exit-ge (instruction-op pred))
+           (eq (first (instruction-inputs pred)) (first (instruction-inputs test)))
+           (eq (second (instruction-inputs pred)) (second (instruction-inputs test)))))))
+
+(defun comparison-ranges (kind left right same &optional (gap 1))
   ;; Only normal EXIT-GE edges establish both tags. Empty intersections
   ;; suppress the edge, including X < X for a single reaching name.
   (let ((a (or left (fix-range))) (b (or right (fix-range))))
     (ecase kind
       (:next
-       (when (and (not same) (< (car a) (cdr b)))
-         (values (cons (car a) (min (cdr a) (1- (cdr b))))
-                 (cons (max (car b) (1+ (car a))) (cdr b)))))
+       (when (and (not same) (<= (+ (car a) gap) (cdr b)))
+         (values (cons (car a) (min (cdr a) (- (cdr b) gap)))
+                 (cons (max (car b) (+ (car a) gap)) (cdr b)))))
       (:exit
        (when (>= (cdr a) (car b))
          (values (cons (max (car a) (car b)) (cdr a))
@@ -77,15 +91,19 @@
               (setf (gethash dst env) result)))))
       (dolist (edge (bb-outgoing block))
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
-          (if (and last (member (instruction-op last) '(:exit-ge :exit-lt)) (member kind '(:next :exit)))
-              (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
-                (multiple-value-bind (a b) (comparison-ranges (comparison-edge (instruction-op last) kind) (fact x) (fact y) (eq x y))
-                  (when a
-                    (funcall emit edge
-                             (loop for name in args
-                                   collect (cond ((eq name x) a) ((eq name y) b)
-                                                 (t (fact name))))))))
-              (funcall emit edge (mapcar #'fact args))))))))
+          (let ((group (and last (full-group-edge-p block last kind))))
+            (if (or group (and last (member (instruction-op last) '(:exit-ge :exit-lt))
+                               (member kind '(:next :exit))))
+                (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
+                  (multiple-value-bind (a b)
+                      (comparison-ranges (comparison-edge (instruction-op last) kind)
+                                         (fact x) (fact y) (eq x y) (if group 4 1))
+                    (when a
+                      (funcall emit edge
+                               (loop for name in args
+                                     collect (cond ((eq name x) a) ((eq name y) b)
+                                                   (t (fact name))))))))
+                (funcall emit edge (mapcar #'fact args)))))))))
 
 (defun analyze-ranges (cfg)
   (let* ((analysis (make-range-analysis))

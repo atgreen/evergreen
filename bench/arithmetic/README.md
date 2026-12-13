@@ -320,6 +320,27 @@ RBX and RSI directly. The scalar join and latch still spill the index
 and accumulator. Three increments still materialize tagged one and
 check overflow. No native Arm or SBCL timings were taken in this run.
 
+## Group distance and counter overflow on x86-64
+
+[84 samples](ssa-ranges-x64.csv) in 21 randomized blocks on Linux,
+Core Ultra 7 255H, CPU 0. Both variants replay the same [native T1
+profiles](ssa-ranges-x64.profiles) on the untyped four-way loop.
+Validation ran on CPU 6 during part of the study. POLL4 uses signed
+comparison facts alone. RANGE4 also uses the full-group distance on
+the fallthrough edge. Reported times are medians per element, with
+paired bootstrap intervals for the ratios.
+
+| Kernel | ns (POLL4 → RANGE4) | Instructions | Cycles | RANGE4 / POLL4 (95%) |
+|---|---:|---:|---:|---:|
+| Arithmetic | 0.3805 → 0.2864 | 16.25 → 14.75 | 1.882 → 1.394 | 0.7480 [0.7443, 0.7578] |
+| Side exit | 0.4567 → 0.3192 | 18.25 → 16.75 | 2.282 → 1.547 | 0.6993 [0.6943, 0.7051] |
+
+Arithmetic text shrank from 1,056 to 882 bytes. All four increments
+use ADD with immediate 2, the tagged unit. Each accumulator addition
+still branches on overflow to preserve T1 recovery. The scalar join
+and latch still store and reload the accumulator and index. The study
+compares these T2 variants only. Arm validation ran under QEMU.
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
@@ -327,7 +348,7 @@ writes its installed code disassembly to the build directory.
 
 ```sh
 mkdir -p build
-for experiment in loops alignments unroll groups declared direct polls
+for experiment in loops alignments unroll groups declared direct polls ranges
 do
   python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
   python3 bench/report.py --"$experiment" "build/$experiment.csv"
