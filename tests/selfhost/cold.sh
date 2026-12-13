@@ -12,6 +12,10 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
 cp -f tests/selfhost/cold-unit.lisp "$out/unit.lisp"
+cp -f tests/selfhost/cold-load.lisp "$out/load.lisp"
+sbcl --noinform --no-sysinit --no-userinit --non-interactive \
+    --eval "(load (compile-file \"$out/load.lisp\" :verbose nil :print nil))" \
+    --eval '(format t "~{~S~%~}" (multiple-value-list (main 31)))' >"$out/load.expected"
 cat "$out/abi.lisp" >"$out/constants.lisp"
 echo '(defun main () (values +object-magic+ +primitive-version+))' >>"$out/constants.lisp"
 sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/constants.lisp" \
@@ -22,6 +26,8 @@ file() {
 }
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
+file load.lisp 31 >actual
+diff -u load.expected actual
 file constants.lisp >actual
 diff -u constants.expected actual
 bad_file() {

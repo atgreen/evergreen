@@ -544,14 +544,19 @@ they arrive so later macro definitions cannot change earlier bodies.
 The first reference reserves a slot, including forward references.
 After checking for duplicate or missing definitions, the compiler
 resolves structure layouts and emits each body with its slot-based ID.
-MAIN is looked up in the final source package.
+MAIN is looked up in the final source package. The unit includes lifted
+local functions and closures. DEFVAR, DEFPARAMETER and load-time
+expressions become private functions at their source positions. A Lisp
+entry wrapper runs them once in order before forwarding the arguments
+to MAIN. DEFVAR reads its cell with a private sentinel so a previous
+binding to NIL suppresses the initializer.
 
 Both modes return six values in cold image version 2. They carry the
 body vector, symbol and string pools, literal root count, graph edges
 and entry index. Rust copies these across the window boundary, verifies
 every object and links the complete unit before invoking its entry.
 Rebuild version 1 images with the matching driver. The new window
-cannot yet call the compiler's library or run general load actions.
+cannot yet call the compiler's library.
 File mode executes in memory and does not write a persistent FASL.
 
 Run `tests/selfhost/cold.sh` to build once and exercise new inputs from
