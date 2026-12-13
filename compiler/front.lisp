@@ -81,7 +81,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("*" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("*" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "PEEK-CHAR" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
@@ -144,13 +144,18 @@ slots. Assign each ID before following any edge, including backedges."
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
-           (float-casts
-             (let ((pkg (lookup-package (session-world s) "EGCL-PRIM")))
-               (list (cons (find-symbol "SINGLE-BITS" pkg) :single-bits)
-                     (cons (find-symbol "BITS-SINGLE" pkg) :bits-single)
-                     (cons (find-symbol "WORDS-DOUBLE" pkg) :words-double)
-                     (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
-                     (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high))))
+           (numeric-primitives
+             (let ((pkg (lookup-package (session-world s) "EGCL-PRIM"))
+                   (numbers (world-number-package (session-world s))))
+               (append (when numbers
+                         (list (cons (intern "%MAKE-COMPLEX" numbers) :make-complex)
+                               (cons (intern "%COMPLEX-REAL" numbers) :complex-real)
+                               (cons (intern "%COMPLEX-IMAG" numbers) :complex-imag)))
+                       (list (cons (find-symbol "SINGLE-BITS" pkg) :single-bits)
+                             (cons (find-symbol "BITS-SINGLE" pkg) :bits-single)
+                             (cons (find-symbol "WORDS-DOUBLE" pkg) :words-double)
+                             (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
+                             (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high)))))
            (cell-ops (when packages
                        (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                            "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
@@ -759,9 +764,9 @@ slots. Assign each ID before following any edge, including backedges."
                              (emit :copy (cdr dst) src)
                              (when lift (push (list nil :update-cell (cdr dst)) ops))
                              (lexical-value (cdr dst))))))))
-               ((assoc (car x) float-casts)
-                (let ((op (cdr (assoc (car x) float-casts))))
-                  (if (eq op :words-double)
+               ((assoc (car x) numeric-primitives)
+                (let ((op (cdr (assoc (car x) numeric-primitives))))
+                  (if (member op '(:words-double :make-complex))
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
                           (emit :poll)
@@ -830,7 +835,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (return-from slot-for nil))
                (setf name (or (library-binding s name) name))
                (when (and name (not (eq name new-symbol)) (not (member name cell-ops))
-                          (not (assoc name float-casts))
+                          (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))

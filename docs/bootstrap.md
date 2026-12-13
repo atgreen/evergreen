@@ -490,8 +490,9 @@ target uses native bit casts. Binary32 fits in a fixnum. Binary64 uses
 two unsigned 32-bit fixnums, low word first, so the literal graph can
 preserve every payload without bignum arithmetic. Metadata still writes
 eight little-endian bytes. The [binary64 probe](../tests/selfhost/binary64.lisp)
-checks the same adapters against SBCL in both tiers. The next unsupported
-type in the combined LITERAL-GRAPH probe is COMPLEX.
+checks the same adapters against SBCL in both tiers. The [complex probe](../tests/selfhost/complex.lisp)
+checks construction, component access and value hashing. The combined
+LITERAL-GRAPH probe now reaches SIMPLE-BIT-VECTOR.
 
 The [expander probe](../tests/selfhost/expander.lisp) builds a session
 and runs EXPANDER-LAMBDA and CALL-NAME in T1 and T2. It checks the

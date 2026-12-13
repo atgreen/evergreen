@@ -166,6 +166,9 @@ pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
     if let Some(bits) = unsafe { crate::data::double_bits(a) } {
         return unsafe { crate::data::double_bits(b) } == Some(bits);
     }
+    if let Some(parts) = unsafe { crate::data::complex_key(a) } {
+        return unsafe { crate::data::complex_key(b) } == Some(parts);
+    }
     unsafe { rational_parts(a).is_some_and(|x| Some(x) == rational_parts(b)) }
 }
 

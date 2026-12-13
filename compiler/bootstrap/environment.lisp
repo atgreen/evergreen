@@ -285,6 +285,8 @@
                                     ((eq type (named "BASE-CHAR")) (test '(integer 0 255) code))
                                     (t `(if ,(test '(integer 0 255) code) nil t))))
                            nil))))
+                 ((eq type (named "COMPLEX"))
+                  (if host `(complexp ,value) (list *tag-test* value :complex)))
                  ((eq type (named "DOUBLE-FLOAT"))
                   (if host `(typep ,value 'double-float) (list *tag-test* value :double-float)))
                  ((eq type (named "SINGLE-FLOAT"))

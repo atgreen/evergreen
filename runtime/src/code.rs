@@ -10,7 +10,7 @@ pub mod recovery;
 mod specials;
 use crate::{
     abi::*,
-    data::{Numbers, PackedString, rational_parts},
+    data::{Numbers, PackedString, Real, complex_key, rational_parts},
     heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Phase, Verified},
     verify::header,
@@ -178,6 +178,30 @@ unsafe extern "C" fn instance(
             return 0;
         }
         objects.double(((hi as u64) << 31) | ((lo as u64) >> 1))
+    } else if layout == COMPLEX_LAYOUT {
+        let &[a, b] = slots else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let (Some(x), Some(y)) = (unsafe { Real::decode(a) }, unsafe { Real::decode(b) }) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let double = matches!(x, Real::Double(_)) || matches!(y, Real::Double(_));
+        if double {
+            let mut widen = |r: Real, v| match r {
+                Real::Double(_) => Some(v),
+                _ => objects.double(r.widened(true)),
+            };
+            widen(x, a)
+                .zip(widen(y, b))
+                .and_then(|(re, im)| objects.complex(re, im))
+        } else if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
+            let word = |r: Real| ((r.widened(false) as usize) << 32) | SINGLE_TAG as usize;
+            objects.complex(word(x), word(y))
+        } else {
+            objects.complex(a, b)
+        }
     } else if layout == SYMBOL_LAYOUT {
         let &[name, home] = slots else {
             return allocation_result(exec, None, false);
@@ -226,6 +250,8 @@ unsafe extern "C" fn key_operation(
                 pair.hash(&mut hash);
             } else if let Some(bits) = unsafe { crate::data::double_bits(key) } {
                 bits.hash(&mut hash);
+            } else if let Some(parts) = unsafe { complex_key(key) } {
+                parts.hash(&mut hash);
             } else {
                 let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
                 heap.advance(exec.cons_next);

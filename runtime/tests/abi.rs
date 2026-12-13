@@ -53,8 +53,15 @@ fn bootstrap_header_layouts() {
 
 #[test]
 fn contract() {
-    let current = [1, 2, 5, 1, 20];
-    for obsolete in [[1, 1, 5, 1, 20], [1, 2, 5, 1, 19], [1, 1, 5, 1, 19]] {
+    let current = [1, 3, 5, 1, 21];
+    for obsolete in [
+        [1, 2, 5, 1, 21],
+        [1, 3, 5, 1, 20],
+        [1, 2, 5, 1, 20],
+        [1, 1, 5, 1, 20],
+        [1, 2, 5, 1, 19],
+        [1, 1, 5, 1, 19],
+    ] {
         assert_eq!(
             LinuxX64.check_versions(LINUX_X64, obsolete),
             Err(Error::Version)

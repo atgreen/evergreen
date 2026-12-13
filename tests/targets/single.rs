@@ -130,3 +130,36 @@ pub fn doubles(w: &mut Window, bodies: &[usize]) {
         }
     }
 }
+
+pub fn complexes(w: &mut Window, bodies: &[usize]) {
+    let third = w.numbers.rational(1, 3).unwrap();
+    // Just above a binary32 midpoint. Rounding through binary64 would
+    // lose the low bit and choose 1.0 instead of its successor.
+    let above = w
+        .numbers
+        .rational((1 << 60) + (1 << 36) + 1, 1 << 60)
+        .unwrap();
+    for &id in bodies {
+        for (x, y, re, im) in [
+            (6, 10, 6, 10),
+            (third, 6, third, 6),
+            (third, single(-0.0), single(1.0 / 3.0), single(-0.0)),
+            (
+                above,
+                single(1.0),
+                single(f32::from_bits(0x3f800001)),
+                single(1.0),
+            ),
+            (
+                single(f32::from_bits(0x7fc01234)),
+                6,
+                single(f32::from_bits(0x7fc01234)),
+                single(3.0),
+            ),
+        ] {
+            let actual = unsafe { w.invoke_values(id, &[x, y], Some(&mut [])) }.unwrap();
+            assert_eq!(actual, [re, im, y]);
+        }
+        assert_eq!(unsafe { w.invoke(id, &[6, single(1.0) | 0x100]) }, Err(2));
+    }
+}

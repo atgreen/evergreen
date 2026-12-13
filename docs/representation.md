@@ -109,7 +109,7 @@ publishes a new backing through the descriptor's slot barrier. AREF
 stores into general vectors mark the backing object's card, including
 when a descriptor and its backing belong to different generations.
 
-The bootstrap heap accepts ordinary instance layout IDs from 10 through
+The bootstrap heap accepts ordinary instance layout IDs from 12 through
 #xffffffff. Each heap records the logical width on first allocation and
 rejects conflicting widths for its lifetime. The low 32 bits of the header
 hold the ID. The high 32 count the header and tagged slots in words,
@@ -165,5 +165,14 @@ looks like a pointer. EQL compares the bits of two boxes and EQL tables
 hash those same bits. Positive and negative zero remain distinct.
 The conversions perform no floating-point arithmetic, so even signaling
 NaN payloads survive a round trip. Binary64 arithmetic remains ahead.
+
+The native COMPLEX constructor collapses a rational pair with zero
+imaginary part to the real part. Otherwise the pair holds two rationals
+or two floats of a common precision. Conversion from the bootstrap
+rational range uses integer division with one ties-to-even rounding.
+Matching precision preserves all stored bits. EQL compares the two
+components by value and hashes use the same parts after relocation.
+This covers construction and decomposition. Complex arithmetic and
+reader syntax are separate.
 
 For bootstrap, fold only through target-defined correctly rounded software operations with identical exception behavior. If no such implementation exists, leave the operation for runtime. Never call host libm to fold transcendental functions. Both tiers call the same target math routine. Encode bits directly, including signed zero. Run `sbcl --script tests/float.lisp` as a reference, then compare raw bits and conditions across both native tiers and forced transitions between multiply and add. Include subnormals, infinities, NaNs, conversions and changed rounding modes. Inspect instructions to reject accidental contraction.

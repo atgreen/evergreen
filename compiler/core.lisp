@@ -69,8 +69,8 @@
 
       ;; Explicit template and canonical-home probes, outside preview T2.
       (define '(:require-cons) '(:src) :checked :none :support :canonical)
-      (define '(:words-double) '(:dst :src :src) :runtime :one :support :general)
-      (define '(:double-low :double-high) '(:dst :src) :checked :one :support :general)
+      (define '(:words-double :make-complex) '(:dst :src :src) :runtime :one :support :general)
+      (define '(:double-low :double-high :complex-real :complex-imag) '(:dst :src) :checked :one :support :general)
       (define '(:single-add :single-mul) '(:dst :src :src) :checked :one :support :canonical)
       (define '(:fixnum-add) '(:dst :src :src :imm) :checked :one
               :control :miss :support :canonical)

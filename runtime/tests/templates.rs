@@ -181,6 +181,9 @@ fn native_pipeline() {
     check_loop_codegen(&files);
     check_unroll(&files);
     let mut floats = Window::reserve(1).unwrap();
+    let complexes = ["COMPLEX-T1", "COMPLEX-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::complexes(&mut floats, &complexes);
     let doubles = ["F64-CAST-T1", "F64-CAST-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::doubles(&mut floats, &doubles);

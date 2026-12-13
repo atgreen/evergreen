@@ -172,6 +172,8 @@ fn main() {
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
     let mut loops = Window::reserve(1).unwrap();
+    let complexes = [387, 388].map(|id| install(&mut loops, id));
+    single::complexes(&mut loops, &complexes);
     let doubles = [385, 386].map(|id| install(&mut loops, id));
     single::doubles(&mut loops, &doubles);
     let casts = [383, 384].map(|id| install(&mut loops, id));

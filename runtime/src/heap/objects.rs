@@ -2,8 +2,9 @@
 //! describes physical storage only. Lisp owns slot names and inheritance.
 use crate::{
     abi::{
-        ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, FIRST_INSTANCE_LAYOUT, HEAP_TAG,
-        INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, SYMBOL_LAYOUT, TAG_MASK,
+        ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT,
+        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT,
+        SYMBOL_LAYOUT, TAG_MASK,
     },
     data::PackedString,
     verify::header,
@@ -43,7 +44,7 @@ impl Object {
             Self::Slots(words) => {
                 words.as_ptr().expose_provenance()
                     + match words[0].0[0] as u32 {
-                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT => HEAP_TAG,
+                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT | COMPLEX_LAYOUT => HEAP_TAG,
                         CALLABLE_LAYOUT => CALLABLE_TAG,
                         _ => INSTANCE_TAG,
                     } as usize
@@ -129,6 +130,14 @@ impl Objects {
             header as usize,
             bits as usize,
         ]))))
+    }
+
+    pub(crate) fn complex(&mut self, real: usize, imag: usize) -> Option<usize> {
+        let h = header(COMPLEX_LAYOUT, 3).ok()? as usize;
+        self.insert(Object::Slots(Box::new([
+            Block([h, real]),
+            Block([imag, 0]),
+        ])))
     }
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
@@ -306,7 +315,7 @@ impl Objects {
 
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
-        if obj.header()? as u32 == SYMBOL_LAYOUT {
+        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT) {
             return None;
         }
         let word = index.checked_add(obj.bounds().start)?;
@@ -342,7 +351,7 @@ impl Objects {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
             (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
             (SYMBOL_LAYOUT, Field::SymbolPlist) => 3,
-            (SYMBOL_LAYOUT, _) => return None,
+            (SYMBOL_LAYOUT | COMPLEX_LAYOUT, _) => return None,
             (_, Field::Element(index)) => index,
             _ => return None,
         };
@@ -543,6 +552,32 @@ mod tests {
             };
             assert_eq!([words[0].0[1], words[1].0[1], words[2].0[0]], [raw; 3]);
             assert_eq!(heap.fields(words[1].0[0]), Some((6, 8)));
+        }
+    }
+
+    #[test]
+    fn complex_parts_move_with_an_immutable_box() {
+        let mut heap = ConsSpace::new(4);
+        let a = heap.objects.double(0x8000000000000000).unwrap();
+        let b = heap.objects.double(0x7ff0000000000011).unwrap();
+        let mut roots = [heap.objects.complex(a, b).unwrap()];
+        let expected = unsafe { crate::data::complex_key(roots[0]) }.unwrap();
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        for pass in 0..3 {
+            let prior = roots[0];
+            heap.collect(&mut roots, pass == 2).unwrap();
+            if pass < 2 {
+                assert_ne!(roots[0], prior);
+            }
+            assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+            let fields: Vec<_> = heap.objects.get(roots[0]).unwrap().fields().collect();
+            assert_eq!(fields.len(), 2);
+            assert_ne!(fields[0], a);
+            assert_ne!(fields[1], b);
+            assert!(fields.iter().all(|&v| heap.objects.get(v).is_some()));
+            assert!(unsafe { crate::data::complex_key(roots[0]) } == Some(expected));
+            assert_eq!(heap.element(roots[0], 0), None);
+            assert!(!heap.store_element(roots[0], 1, 0));
         }
     }
 

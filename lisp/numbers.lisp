@@ -232,3 +232,25 @@
       (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
       (unless (and any (eq i limit)) (error 'parse-error)))
     (values (and any value) i)))
+
+#+egcl
+(progn
+  (defun %complexp (x) (typep x 'complex))
+
+  (defun %complex (real &optional (imag 0))
+    ;; Only an exact rational zero collapses the pair. Floating zeros
+    ;; keep both their format and their sign.
+    (if (and (eq imag 0) (typep real '(or fixnum ratio)))
+        real
+        (%make-complex real imag)))
+
+  (defun %realpart (x)
+    (if (typep x '(or fixnum ratio single-float double-float))
+        x
+        (%complex-real x)))
+
+  (defun %imagpart (x)
+    (cond ((typep x '(or fixnum ratio)) 0)
+          ((typep x 'single-float) (egcl-prim:bits-single 0))
+          ((typep x 'double-float) (egcl-prim:words-double 0 0))
+          (t (%complex-imag x)))))

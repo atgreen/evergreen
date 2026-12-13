@@ -66,3 +66,12 @@
                   (4 :double-high 4 2)
                   (5 :tag-test 5 2 1 :double-float)
                   (6 :return 3 4 5))))
+
+(defun complex-core ()
+  (make-core-function :arity 2 :homes 6
+    :operations '((1 :make-complex 2 0 1)
+                  (2 :poll)
+                  (3 :complex-real 3 2)
+                  (4 :complex-imag 4 2)
+                  (5 :tag-test 5 2 1 :complex)
+                  (6 :return 3 4 5))))

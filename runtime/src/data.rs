@@ -352,3 +352,90 @@ mod tests {
         }
     }
 }
+
+/// Numeric value keys must not retain addresses of movable components.
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+pub(crate) enum Real {
+    Rational(i128, i128),
+    Single(u32),
+    Double(u64),
+}
+
+impl Real {
+    /// # Safety
+    /// The argument is a live tagged Lisp value.
+    pub(crate) unsafe fn decode(v: usize) -> Option<Self> {
+        if v as u32 == SINGLE_TAG {
+            Some(Self::Single((v >> 32) as u32))
+        } else if let Some((n, d)) = unsafe { rational_parts(v) } {
+            Some(Self::Rational(n, d))
+        } else {
+            unsafe { double_bits(v) }.map(Self::Double)
+        }
+    }
+
+    /// Same-width values are never converted through FP registers.
+    pub(crate) fn widened(self, double: bool) -> u64 {
+        match self {
+            Self::Double(bits) => bits,
+            Self::Single(bits) if !double => bits as u64,
+            Self::Single(bits) => {
+                let f = f32::from_bits(bits);
+                if f.is_nan() {
+                    ((bits as u64 >> 31) << 63) | (0x7ff << 52) | ((bits as u64 & 0x7fffff) << 29)
+                } else {
+                    (f as f64).to_bits()
+                }
+            }
+            Self::Rational(n, d) => ratio_bits(n, d, double),
+        }
+    }
+}
+
+// The current exact components fit signed 64-bit numerator/denominator
+// pairs. Every nonzero magnitude is normal in either float format. Scale
+// the fraction to one significand and round only once, ties to even.
+fn ratio_bits(n: i128, d: i128, double: bool) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    let (fraction, bias, sign) = if double {
+        (52, 1023, 63)
+    } else {
+        (23, 127, 31)
+    };
+    let a = n.unsigned_abs();
+    let b = d as u128;
+    let mut exp = b.leading_zeros() as i32 - a.leading_zeros() as i32;
+    if (a << (-exp).max(0)) < (b << exp.max(0)) {
+        exp -= 1;
+    }
+    let shift = fraction - exp;
+    let dividend = a << shift.max(0);
+    let divisor = b << (-shift).max(0);
+    let q = dividend / divisor;
+    let twice = 2 * (dividend % divisor);
+    let round = twice > divisor || (twice == divisor && q & 1 != 0);
+    // The leading one supplies the last unit of exponent. A carry out
+    // of the significand consequently increments the exponent too.
+    let magnitude = (((exp + bias - 1) as u64) << fraction) + q as u64 + u64::from(round);
+    ((n < 0) as u64) << sign | magnitude
+}
+
+/// # Safety
+/// The argument and its fields are live tagged managed values.
+pub(crate) unsafe fn complex_key(value: usize) -> Option<[Real; 2]> {
+    if value & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let p = std::ptr::with_exposed_provenance::<usize>(value - HEAP_TAG as usize);
+    if unsafe { p.read() } != header(COMPLEX_LAYOUT, 3).ok()? as usize {
+        return None;
+    }
+    unsafe {
+        Some([
+            Real::decode(p.add(1).read())?,
+            Real::decode(p.add(2).read())?,
+        ])
+    }
+}

@@ -204,12 +204,13 @@
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
         (:simple-string (check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :double-float)
+        ((:symbol :simple-vector :ratio :double-float :complex)
          (when (eq kind :symbol) (if-nil hit))
          (check-rax-tag c +heap-tag+ miss)
          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+))
                    (ecase kind
                      (:symbol +symbol-layout+)
+                     (:complex +complex-layout+)
                      (:double-float +double-layout+)
                      (:ratio +ratio-layout+)
                      (:simple-vector +simple-vector-layout+))
@@ -1065,9 +1066,19 @@
              (destructuring-bind (dst code) operands
                (emit-character c code)
                (store-home dst 0)))
-            (:words-double
-             (destructuring-bind (dst low high) operands
-               (emit-buffer-call c +exec-instance+ +double-layout+ (list low high) homes transfer)
+            ((:words-double :make-complex)
+             (destructuring-bind (dst a b) operands
+               (emit-buffer-call c +exec-instance+
+                                 (if (eq op :words-double) +double-layout+ +complex-layout+)
+                                 (list a b) homes transfer)
+               (store-home dst 0)))
+            ((:complex-real :complex-imag)
+             (destructuring-bind (dst value) operands
+               (load-home 0 value)
+               (check-rax-tag c +heap-tag+ bad-list)
+               (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +complex-layout+)
+               (branch #x85 bad-list)
+               (emit #x48 #x8b #x40 (- (if (eq op :complex-real) 8 16) +heap-tag+))
                (store-home dst 0)))
             ((:double-low :double-high)
              (destructuring-bind (dst value) operands

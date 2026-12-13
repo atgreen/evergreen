@@ -72,16 +72,28 @@ cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
     echo '(defpackage #:egcl.xc (:use #:cl))'
     sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
 } >"$out/codecs.lisp"
+cat "$out/codecs.lisp" tests/selfhost/complex.lisp >"$out/complex.lisp"
 for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64; do
+for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do
         target/release/egcl --tier "$tier" --script "$out/$module.lisp" >"$out/actual"
         diff -u "$out/reference" "$out/actual"
+        if [[ $module == complex ]]; then
+            target/release/egcl --tier "$tier" --entry ratio-parts --script "$out/complex.lisp" 3/2 >"$out/ratio"
+            diff -u <(printf 'T\nT\n3\nT\n') "$out/ratio"
+            for expr in '(complex :bad)' '(complex 1 :bad)' '(realpart nil)' '(imagpart "bad")'; do
+                if target/release/egcl --tier "$tier" --eval "$expr" 2>"$out/error"; then
+                    echo "Accepted $expr in $tier" >&2
+                    exit 1
+                fi
+                grep -q 'type error' "$out/error" || { cat "$out/error" >&2; exit 1; }
+            done
+        fi
         if [[ $module == binary64 ]]; then
             for entry in bad-low bad-high bad-double; do
                 if target/release/egcl --tier "$tier" --entry "$entry" --script "$out/$module.lisp" 2>"$out/error"; then
