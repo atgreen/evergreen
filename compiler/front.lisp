@@ -11,6 +11,44 @@
   (let ((pool (session-symbol-pool s)))
     (or (position symbol pool) (vector-push-extend symbol pool))))
 
+(defun string-index (s value)
+  (let ((pool (session-string-pool s)))
+    (or (position value pool :test #'equal) (vector-push-extend value pool))))
+
+(defun cons-root (s value)
+  (let ((indices (session-cons-indices s)))
+    (or (gethash value indices)
+        (setf (gethash value indices) (vector-push-extend value (session-cons-roots s))))))
+
+(defun encode-cons-graph (s)
+  "All directly loaded cells come first. Interior cells need no root
+slots. Assign each ID before following either edge, including backedges."
+  (let* ((roots (session-cons-roots s))
+         (queue (make-array (length roots) :initial-contents roots
+                            :fill-pointer t :adjustable t))
+         (ids (make-hash-table :test #'eq))
+         (words (make-array 16 :element-type '(unsigned-byte 64)
+                               :adjustable t :fill-pointer 0)))
+    (loop for root across roots for i from 0 do (setf (gethash root ids) i))
+    (labels ((reference (kind index)
+               (check-type index (unsigned-byte 32))
+               (logior kind (ash index 4)))
+             (edge (item)
+               (typecase item
+                 (null egcl.abi::+edge-nil+)
+                 (cons (reference egcl.abi::+edge-cons+
+                                  (or (gethash item ids)
+                                      (setf (gethash item ids) (vector-push-extend item queue)))))
+                 (symbol (reference egcl.abi::+edge-symbol+ (symbol-index s item)))
+                 (string (reference egcl.abi::+edge-string+ (string-index s item)))
+                 (character (reference egcl.abi::+character-tag+ (char-code item)))
+                 ((signed-byte 63) (ldb (byte 64 0) (ash item 1)))
+                 (t (error "Unsupported quoted list element ~S" item)))))
+      (loop for i from 0 while (< i (length queue)) for cell = (aref queue i)
+            do (vector-push-extend (edge (car cell)) words)
+               (vector-push-extend (edge (cdr cell)) words)))
+    words))
+
 (defun lower-seed (s definition slots)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
@@ -52,10 +90,8 @@
            (constant (value)
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
-                   ((stringp value)
-                    (let ((pool (session-string-pool s)))
-                      (new :string (or (position value pool :test #'equal)
-                                       (vector-push-extend value pool)))))
+                   ((stringp value) (new :string (string-index s value)))
+                   ((consp value) (new :literal (cons-root s value)))
                    ((symbolp value) (new :symbol (symbol-index s value)))
                    ((typep value '(signed-byte 63)) (new :constant value))
                    (t (error "Unsupported seed literal ~S" value))))
@@ -225,6 +261,16 @@
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
+               ((eq (call-name s x) 'eq)
+                (destructuring-bind (left right)
+                    (inputs (if (eq (car x) 'eq) (cdr x) (cddr x)) vars)
+                  (let ((yes (gensym)) (done (gensym)) (result (constant nil)))
+                    (emit :branch-eq left right yes)
+                    (emit :jump done)
+                    (emit :label yes)
+                    (emit :copy result (constant t))
+                    (emit :label done)
+                    result)))
                ((eq (car x) *structure-test*)
                 (expanded-expr (cons '%structure-p (cdr x)) vars))
                ((member (car x) '(%allocate-structure %structure-p %copy-structure

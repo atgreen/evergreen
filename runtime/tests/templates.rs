@@ -69,6 +69,7 @@ fn native_pipeline() {
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
+    check_literal_roots(&files);
     let mut w = Window::reserve(2).unwrap();
     let read = w.install(verify(&files["PARENT-X"]).unwrap()).unwrap();
     let make = w.install(verify(&files["MAKE-CHILD"]).unwrap()).unwrap();
@@ -1402,5 +1403,46 @@ fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
         }
         assert_eq!(unsafe { w.invoke(target, &[obj, 0]) }.unwrap()[1], 0);
         assert_eq!(w.conses.slot(obj, 0), Some(0));
+    }
+}
+
+fn check_literal_roots(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::abi::{CHARACTER_TAG, EDGE_CONS, EDGE_NIL, EDGE_STRING, EDGE_SYMBOL};
+    let pair = u64::from(EDGE_CONS);
+    let nil = u64::from(EDGE_NIL);
+    let link = |n, cells: &[[u64; 2]]| {
+        Window::link_with_graph(vec![verify(&files["LITERAL"]).unwrap()], 0, &[], n, cells)
+    };
+    assert!(matches!(link(0, &[]), Err(LoadError::Bounds)));
+    assert!(matches!(link(2, &[[nil, nil]]), Err(LoadError::Bounds)));
+    for bad in [
+        pair + 16,
+        EDGE_STRING.into(),
+        EDGE_SYMBOL.into(),
+        0xd8000 + u64::from(CHARACTER_TAG),
+        u64::MAX,
+    ] {
+        assert!(matches!(
+            link(1, &[[nil, bad]]),
+            Err(LoadError::Bounds | LoadError::Format)
+        ));
+    }
+    // Only the outer cell owns a root slot. The shared interior cell has
+    // a backedge. Drop all native frame roots between invocations.
+    let mut w = link(1, &[[pair + 16, pair + 16], [42, pair]]).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["LITERAL-T2"]).unwrap(), 0, &[])
+        .unwrap();
+    let mut previous = unsafe { w.invoke(hot, &[]) }.unwrap()[1];
+    for (target, moving) in [(hot, true), (0, true), (hot, false)] {
+        let [n, before, after, _] =
+            unsafe { w.invoke_with_gc(target, &[], Some(&mut [])) }.unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(before, after);
+        assert_eq!(after != previous, moving);
+        let (a, b) = w.conses.fields(after).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(w.conses.fields(a), Some((42, after)));
+        previous = after;
     }
 }

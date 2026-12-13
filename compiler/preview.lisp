@@ -87,6 +87,8 @@
           (setf (session-layouts next) (session-layouts s)
                 (session-layout-order next) (session-layout-order s)
                 (session-symbol-pool next) (session-symbol-pool s)
+                (session-cons-roots next) (session-cons-roots s)
+                (session-cons-indices next) (session-cons-indices s)
                 (session-string-pool next) (session-string-pool s)
                 (session-format-plans next) (session-format-plans s)
                 s next)))
@@ -125,14 +127,15 @@
                        :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
                        :bind-special :read-special :write-special :unbind-special
                        :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
-                       :symbol :string :character :char :char-code :cons :car :cdr))
+                       :symbol :string :literal :character :char :char-code :cons :car :cdr))
       (error "cannot lower ~S. Use --tier T1." (second op))))
   (if (equal tier "T2-stack") (optimize-body core id 1)
       (specialize core id 1 observations)))
 
 (defun preview-output (session entry cores observations tier out)
   (let* ((world (session-world session))
-        (strings (session-string-pool session))
+        (edges (encode-cons-graph session))
+         (strings (session-string-pool session))
         (features (symbol-index session (standard-name session "*FEATURES*")))
         (keywords (loop for k in (world-features world) collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
@@ -161,6 +164,11 @@
       (map nil #'word keywords)
       (word (length strings))
       (map nil #'string-field strings)
+      (word (length (session-cons-roots session)))
+      (word (/ (length edges) 2))
+      (loop for edge across edges do
+        (word (ldb (byte 32 0) edge))
+        (word (ash edge -32)))
       (word (length (session-format-plans session)))
       (loop for plan across (session-format-plans session) do
         (word (length plan))

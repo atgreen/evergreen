@@ -187,3 +187,9 @@
       (dolist (key '("PARENT-X" "MAKE-CHILD"))
         (save-body (pathname (second sb-ext:*posix-argv*)) key
                    (cdr (assoc (target-symbol (session-world s) nil key) bodies)))))))
+
+(let* ((ops '((1 :literal 0 0) (2 :poll) (3 :literal 1 0) (4 :return 0 1)))
+       (core (test-core 0 2 ops)))
+  (egcl.abi::save-test "LITERAL" 1 1 0 2 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "LITERAL-T2"
+             (specialize core 1 1 nil)))

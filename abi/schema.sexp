@@ -6,6 +6,8 @@
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
  (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
  (layout-mask #xffffffff) (size-shift 32)
+ ;; Serialized literal edges use pool indices, never machine addresses.
+ (edge-cons 1) (edge-symbol 3) (edge-string 5) (edge-nil 7)
  (car-offset 0) (cdr-offset 8) (entry-offset 8)
  (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)
  (exec-nil 32) (exec-cons-next 40) (exec-cons-end 48)

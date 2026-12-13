@@ -126,8 +126,11 @@ For ranged entries the last input home holds the tagged argument count.
 The compiler treats omitted inputs as tagged zero until their defaults
 run and binds each supplied-p flag before compiling the next initializer.
 Fixup triples identify
-a disp32 field, kind (0 local, 1 linkage, 2 symbol, 3 poll continuation)
-and target offset or slot ID. The high bit of a map PC selects a poll.
+a disp32 field, kind and target offset or slot ID. Kinds 0–3 select a
+local reference, linkage slot, symbol or poll continuation. Kinds 4–6
+select a resume point, guarded linkage slot or expected callee. Kinds
+7–8 select before and after-call checkpoints. Kinds 9–10 load string
+and moving cons roots. The high bit of a map PC selects a poll.
 Other map PCs identify suspended calls. Resume triples contain core ID,
 phase (0 before or 1 after call) and text offset. Raw text follows.
 The fixed home layout applies at every listed PC. A single-value call

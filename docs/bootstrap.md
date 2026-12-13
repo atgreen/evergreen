@@ -97,6 +97,32 @@ checks the manifest order IF, PROGN and verifies both native expansions
 including sharing of the original body tail. This covers the seed subset,
 not a self-hosted compiler or a full package implementation.
 
+### Native quoted lists
+
+The [Lisp front end](../compiler/front.lisp) assigns a root index by EQ
+to each directly loaded cons. Provider files share that pool. After the
+last input form, the encoder starts with all those roots and appends
+previously unseen children in CAR then CDR order. Assigning indices
+before traversing children preserves cycles and sharing. The encoder
+interns leaves in the same symbol and string pools as scalar literals
+before emitting the pool directories.
+
+The private preview stream carries two little-endian u32 counts after
+the strings, first the root count and then the total cell count. Each
+cell contributes two little-endian u64 edges. Even words are tagged
+fixnums. For odd words the low nibble identifies a cell index (1),
+symbol index (3), string index (5), NIL (7) or character (9). The
+remaining bits encode the index or Unicode scalar and must be zero
+for NIL. These edge codes are serialized references, never addresses.
+
+The loader reserves the whole graph before installing edges and rejects
+bad references before publication. EGC1 relocation 10 loads a writable
+root slot after the symbol and string tables. The collector rewrites
+that prefix at mapped polls. Interior conses are traced through their
+parents. The native fixture checks two moves and a later stationary
+collection with an alias and a cycle. The signed fixnum endpoints,
+Unicode leaves and EQ behavior run in [both tiers](../tests/preview/literals.lisp).
+
 ### Target environment checks
 
 [Lexical overlays](../compiler/bootstrap/environment.lisp) carry local
@@ -209,12 +235,13 @@ The copier uses the actual layout and copies every tagged slot shallowly.
 The normal argument binder handles positional and keyword constructors.
 
 After a release build, run `tests/bootstrap/native-structures.sh`. It
-extracts 13 declarations directly from the compiler, builds one unit
+extracts 14 declarations directly from the compiler, builds one unit
 and compares its results under T1 and T2 with SBCL. The test exercises
 the records used for SSA, register allocation, inline definitions, the
 reader and core functions. It does not run the compiler itself on EGCL.
-The planner also reads BODY-CODE, WORLD, SESSION and ENVIRONMENT. Their
-array, hash-table and quoted-list defaults still need native support.
+ENVIRONMENT runs with the compiler's quoted optimization policy. The
+planner also reads BODY-CODE, WORLD and SESSION. Their array and hash-table
+defaults still need native support.
 
 List and vector representations (eg2-25i) are a separate branch. Their
 objects obey sequence layout and indexing rules, including name markers

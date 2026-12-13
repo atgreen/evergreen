@@ -110,7 +110,11 @@ fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<Str
     }
     if let Some((a, mut d)) = w.conses.fields(v) {
         let mut out = format!("({}", display(w, symbols, a, depth + 1)?);
+        let mut seen = std::collections::HashSet::from([v]);
         while d != w.conses.nil() {
+            if !seen.insert(d) {
+                return Err("circular list exceeds preview printer support".into());
+            }
             if let Some((head, tail)) = w.conses.fields(d) {
                 out.push(' ');
                 out.push_str(&display(w, symbols, head, depth + 1)?);
@@ -163,6 +167,18 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     let strings = (0..input.word()?)
         .map(|_| input.string())
         .collect::<Result<Vec<_>, _>>()?;
+    let root_count = input.word()?;
+    let cell_count = input.word()?;
+    let cells = input
+        .take(cell_count * 16)?
+        .chunks_exact(16)
+        .map(|pair| {
+            [
+                u64::from_le_bytes(pair[..8].try_into().unwrap()),
+                u64::from_le_bytes(pair[8..].try_into().unwrap()),
+            ]
+        })
+        .collect::<Vec<_>>();
     let mut plans = Vec::new();
     for _ in 0..input.word()? {
         let mut plan = Vec::new();
@@ -206,7 +222,8 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
     if !input.0.is_empty() {
         return Err("trailing compiler output".into());
     }
-    let mut w = Window::link_unit(baseline, symbols.len(), &strings).map_err(load_error)?;
+    let mut w = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &cells)
+        .map_err(load_error)?;
     w.install_formats(plans, &symbols);
     w.initialize_symbol_list(features, &keywords)
         .map_err(load_error)?;

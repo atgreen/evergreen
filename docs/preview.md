@@ -152,8 +152,13 @@ stack. The printer is diagnostic and does not escape symbol names.
 T2 supports arithmetic, loops, ordinary calls, CONS, LIST, CAR and CDR.
 Both compilers support binding, reading and assigning special variables.
 Explicit nonlocal control forms such as CATCH and THROW require T1.
-Both compilers support
-symbol and Unicode string literals and [variable result counts](../tests/preview/packets.lisp).
+Both compilers support symbol and Unicode string literals,
+[quoted cons graphs](bootstrap.md#native-quoted-lists) and EQ. Dotted
+pairs and shared or circular lists retain their identity across GC.
+Inspect cycles with CAR, CDR and EQ. The preview printer rejects
+circular lists.
+
+Both compilers support [variable result counts](../tests/preview/packets.lisp).
 A final call with no cleanup forwards all results directly through
 the caller's epilogue. The frame stays on the stack during the call.
 In T2 the compiler can use a single-result call when

@@ -21,6 +21,7 @@ pub(crate) enum Destination {
     Slot(u32),
     Symbol(u32),
     String(u32),
+    Literal(u32),
     Resume(u32),
     Expected(u32),
 }
@@ -258,6 +259,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((end + 3, Site::Return));
                 Destination::Slot(value)
             }
+            10 if literal_load(before, &text[end as usize..]) => Destination::Literal(value),
             2 | 9 if literal_load(before, &text[end as usize..]) => {
                 if kind == 2 {
                     Destination::Symbol(value)

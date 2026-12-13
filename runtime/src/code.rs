@@ -187,6 +187,7 @@ struct PollContext<'a> {
     registry: Vec<crate::walk::CodeRange<'a>>,
     force: bool,
     external: &'a mut [usize],
+    literal_roots: *mut [usize],
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
@@ -203,6 +204,10 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let mut roots = Vec::with_capacity(slots.len() + context.external.len());
             roots.extend_from_slice(slots);
             roots.extend_from_slice(context.external);
+            let literal_start = roots.len();
+            // Native code only reads this RW table while the visitor is inactive.
+            let literals = unsafe { &mut *context.literal_roots };
+            roots.extend_from_slice(literals);
             let packet_start = roots.len();
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
@@ -221,7 +226,8 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 slots.copy_from_slice(&roots[..slots.len()]);
                 context
                     .external
-                    .copy_from_slice(&roots[slots.len()..packet_start]);
+                    .copy_from_slice(&roots[slots.len()..literal_start]);
+                literals.copy_from_slice(&roots[literal_start..packet_start]);
                 let mut rewritten = roots[packet_start..].iter();
                 context.packet_moves = 0;
                 for (root, moved) in packets.roots().zip(&mut rewritten) {
@@ -290,6 +296,7 @@ pub struct Window {
     bodies: Vec<Body>,
     symbols: Box<[Symbol]>,
     strings: Vec<PackedString>,
+    literal_roots: *mut [usize],
     formats: format::Formats,
     globals: Box<[AtomicUsize]>,
     pub conses: ConsSpace,
@@ -304,13 +311,23 @@ impl Window {
     }
 
     pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
-        Self::with_literals(slots, symbols, &[])
+        Self::with_literals(slots, symbols, &[], 0, &[])
     }
 
-    fn with_literals(slots: usize, symbols: usize, strings: &[&str]) -> Result<Self, LoadError> {
+    fn with_literals(
+        slots: usize,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        cells: &[[u64; 2]],
+    ) -> Result<Self, LoadError> {
+        if root_count > cells.len() || (root_count == 0 && !cells.is_empty()) {
+            return Err(LoadError::Bounds);
+        }
         let size = slots
             .checked_add(symbols)
             .and_then(|n| n.checked_add(strings.len()))
+            .and_then(|n| n.checked_add(root_count))
             .ok_or(LoadError::Bounds)?
             .checked_mul(size_of::<AtomicUsize>())
             .and_then(|n| n.checked_next_multiple_of(PAGE))
@@ -330,7 +347,14 @@ impl Window {
             unsafe { munmap(p, WINDOW) };
             return Err(LoadError::Memory);
         };
-        let window = Self {
+        // Layout of the writable part is slots, symbols, strings, moving roots.
+        let first = slots + symbols + strings.len();
+        let literal_roots = std::ptr::slice_from_raw_parts_mut(
+            unsafe { base.as_ptr().cast::<usize>().add(first) },
+            root_count,
+        );
+        let mut window = Self {
+            literal_roots,
             base,
             next: size,
             slots,
@@ -346,7 +370,7 @@ impl Window {
                     index,
                 })
                 .collect(),
-            conses: ConsSpace::new(4096),
+            conses: ConsSpace::new(4096 + cells.len()),
             numbers: Numbers::default(),
             last_deopts: 0,
             packets: Packets::default(),
@@ -366,7 +390,45 @@ impl Window {
                     .write(value)
             };
         }
+        window.install_cells(cells)?;
         Ok(window)
+    }
+
+    fn install_cells(&mut self, cells: &[[u64; 2]]) -> Result<(), LoadError> {
+        // Allocate the complete graph in the unpublished nursery before
+        // resolving forward references. No poll can occur during linking.
+        let mut addresses = Vec::with_capacity(cells.len());
+        for _ in cells {
+            addresses.push(self.conses.cons(0, 0).ok_or(LoadError::Memory)?);
+        }
+        for (&address, pair) in addresses.iter().zip(cells) {
+            for (i, &edge) in pair.iter().enumerate() {
+                let index = (edge >> 4) as usize;
+                let value = if edge & 1 == 0 {
+                    edge as usize
+                } else {
+                    match (edge as u32) & TAG_MASK {
+                        EDGE_NIL if index == 0 => self.conses.nil(),
+                        EDGE_CONS => *addresses.get(index).ok_or(LoadError::Bounds)?,
+                        EDGE_SYMBOL => self.symbol(index).ok_or(LoadError::Bounds)?,
+                        EDGE_STRING => self.strings.get(index).ok_or(LoadError::Bounds)?.tagged(),
+                        CHARACTER_TAG
+                            if u32::try_from(index).ok().and_then(char::from_u32).is_some() =>
+                        {
+                            edge as usize
+                        }
+                        _ => return Err(LoadError::Format),
+                    }
+                };
+                if !self.conses.store(address, i == 1, value) {
+                    return Err(LoadError::Bounds);
+                }
+            }
+        }
+        // This prefix was bounds checked before reserving the RW table.
+        let roots = unsafe { &mut *self.literal_roots };
+        roots.copy_from_slice(&addresses[..roots.len()]);
+        Ok(())
     }
 
     pub fn symbol(&self, index: usize) -> Option<usize> {
@@ -452,10 +514,20 @@ impl Window {
         symbols: usize,
         strings: &[&str],
     ) -> Result<Self, LoadError> {
+        Self::link_with_graph(objects, symbols, strings, 0, &[])
+    }
+
+    pub fn link_with_graph(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        cells: &[[u64; 2]],
+    ) -> Result<Self, LoadError> {
         if objects.is_empty() {
             return Err(LoadError::Format);
         }
-        let mut w = Self::with_literals(objects.len(), symbols, strings)?;
+        let mut w = Self::with_literals(objects.len(), symbols, strings, root_count, cells)?;
         for (slot, obj) in objects.into_iter().enumerate() {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);
@@ -510,6 +582,13 @@ impl Window {
                         })
                         .ok_or(LoadError::Fixup)?;
                     start + n + i * 8
+                }
+                Destination::Literal(i) => {
+                    if i as usize >= self.literal_roots.len() {
+                        return Err(LoadError::Bounds);
+                    }
+                    (self.slots + self.symbols.len() + self.strings.len() + i as usize)
+                        * size_of::<usize>()
                 }
                 Destination::String(i) => {
                     self.strings.get(i as usize).ok_or(LoadError::Bounds)?;
@@ -679,6 +758,7 @@ impl Window {
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            literal_roots: self.literal_roots,
             route,
             moved: 0,
             packet_moves: 0,
