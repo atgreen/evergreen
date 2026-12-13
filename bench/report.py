@@ -110,7 +110,7 @@ if __name__ == "__main__":
     if sys.argv[1].startswith("--"):
         from pairs import STUDIES
         study = sys.argv[1][2:]
-        references = {"trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
+        references = {"moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
         policies(read(Path(sys.argv[2]), STUDIES[study]),
                  "EGCL" if study == "declared" else "SPEC", references.get(study))
     elif not summarize(read(Path(sys.argv[1]))):

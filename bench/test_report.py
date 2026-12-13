@@ -55,6 +55,13 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_moves(self):
+        self.make_rows(pairs.MOVES)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="HOMES")
+        self.assertEqual(output.getvalue().count("PGO4/HOMES"), 2)
+
     def test_trained(self):
         self.make_rows(pairs.TRAINED)
         output = io.StringIO()

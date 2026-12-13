@@ -776,6 +776,16 @@ fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_assigned(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["REMAT-T1"]).unwrap()).unwrap();
+    let exit = w
+        .install_specialized(verify(&files["REMAT-EXIT"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(
+        unsafe { w.invoke(exit, &[]) }.unwrap()[1],
+        (-2isize) as usize
+    );
+    assert_eq!(w.last_deopts, 1);
     for key in [
         "ASSIGN-T1",
         "ASSIGN-0",

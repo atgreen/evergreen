@@ -156,7 +156,7 @@ python3 bench/report.py --grouping build/grouping.csv
 
 ## Trained T2
 
-A separate instrumented T1 process runs each kernel once on 8,388,608
+At commit `4a60d25`, a separate instrumented T1 process runs each kernel once on 8,388,608
 elements, checks its sum and drains the [profile batches](ssa-trained-x64.profiles).
 Each fresh T2 compile reads its kernel's frozen observations. The training
 process is outside the timing interval. The timed inputs have the same
@@ -204,6 +204,34 @@ The measurements do not isolate the cost of each instruction sequence.
 ```sh
 python3 bench/pairs.py build/trained.csv --trained
 python3 bench/report.py --trained build/trained.csv
+```
+
+## Assigned copies and constants
+
+The [paired measurements](ssa-moves-x64.csv) use the same CPU, training
+method and [profile data](ssa-moves-x64.profiles) as the trained study.
+HOMES disables selection of copies and constants. PGO4 selects them,
+allowing the allocator to keep values in registers and to reconstruct
+constants on recovery. Both group four iterations. The 21 randomized
+blocks ran from an isolated copy of the sources on CPU 0, with tests on
+CPU 6 during part of the run. The measured compiler and driver files
+were compared byte for byte with the working tree.
+
+| Kernel | Median ns/element before → after | Instructions | Cycles | Paired PGO4/HOMES (95% bootstrap CI) |
+|---|---:|---:|---:|---:|
+| Arithmetic | 1.0798 → 0.7846 | 50.5 → 40.5 | 5.255 → 3.844 | 0.7221 [0.6278, 0.7273] |
+| Side exit | 1.3055 → 0.9945 | 55.5 → 49.5 | 6.360 → 4.833 | 0.7612 [0.6779, 0.8068] |
+
+On the first grouped arithmetic iteration the mask and increment no
+longer have separate stack stores. The counter stays in a register
+across the array load. The sum moves between registers instead of
+passing through a stack temporary. Text shrank from 1,572 to 1,377
+bytes. Array checks and 11.5 branches per element remain. These
+measurements cover x86-64 only.
+
+```sh
+python3 bench/pairs.py build/moves.csv --moves
+python3 bench/report.py --moves build/moves.csv
 ```
 
 ## Reproduce

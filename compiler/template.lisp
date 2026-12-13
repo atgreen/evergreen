@@ -750,7 +750,7 @@
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
-             (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref))))
+             (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
              (funcall encoder replacement c #'load-home #'store-home))
             (:label (destructuring-bind (name) operands (mark-label c name)))
             (:jump

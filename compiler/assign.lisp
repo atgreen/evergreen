@@ -76,6 +76,22 @@
                      (push pred work))))))
   parts)
 
+(defun recovery-literal (machine range)
+  ;; The constant has no ordinary use left after immediate selection.
+  ;; Require one segment with no edge or canonical template dependency.
+  (let* ((name (live-interval-name range)) (origin (ssa-name-origin name))
+         (segments (live-interval-segments range)) (part (first segments)))
+    (when (and (instruction-p origin) (eq :constant (instruction-op origin))
+               (gethash (instruction-id origin) (machine-function-sites machine))
+               (null (rest segments)) (not (live-segment-stay-home part))
+               (every (lambda (u) (eq (live-use-kind u) :recovery)) (live-segment-uses part))
+               (let* ((blocks (live-plan-blocks (machine-function-liveness machine)))
+                      (block (aref blocks (bb-index (live-segment-block part)))))
+                 (not (loop for p in (live-block-barriers block)
+                            thereis (and (< (live-segment-start part) (+ p 2))
+                                         (< (1- p) (live-segment-end part)))))))
+      (list :immediate (ash (instruction-immediate origin) 1) (instruction-id origin)))))
+
 (defun assign-fragments (machine bank)
   ;; Try a single register across every profitable piece of a name
   ;; first. Split at existing cuts when no one register covers them.
@@ -104,6 +120,10 @@
           (dolist (part parts)
             (when (zerop (fragment-weight part))
               (setf (fragment-location part) (canonical-location name))))
+          (let ((literal (recovery-literal machine range)))
+            (when literal
+              (assert (and (null active) (= (length parts) 1)))
+              (setf (fragment-location (first parts)) literal)))
           (when active
             (push (cons (/ (loop for f in active sum (fragment-weight f))
                            (loop for f in active sum (- (fragment-end f) (fragment-start f))))
@@ -256,8 +276,10 @@
               (assert (and (eq name (fragment-name part)) (eq segment (fragment-segment part))
                            (= cursor (fragment-start part))
                            (< cursor (fragment-end part))))
-              (destructuring-bind (kind index) location
+              (destructuring-bind (kind index &optional site) location
+                (assert (or (eq kind :immediate) (null site)))
                 (ecase kind
+                  (:immediate (assert (equal location (recovery-literal machine range))))
                   (:reg (assert (member index bank)))
                   (:slot (assert (= index (ssa-name-variable name))))
                   (:spill (assert (and (typep index '(integer 0 *))
