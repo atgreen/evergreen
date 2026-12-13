@@ -414,8 +414,8 @@
     (s390-lgr c 2 13)
     (s390-call-helper c helper)
     (when (plusp reserve) (s390-aghi c +s390-sp+ reserve))
-    (if (= helper +exec-symbol-cell+)
-        ;; SYMBOL-VALUE may return the tagged fixnum zero.
+    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+))
+        ;; Symbol cells, file offsets and bytes can return tagged zero.
         (progn (s390-sil c #xe558 +exec-pending+ 13 0)  ; CGHSI
                (s390-branch c 7 transfer))
         (progn (s390-rre c #xb902 2 2)                   ; LTGR

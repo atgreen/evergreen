@@ -161,7 +161,7 @@
       (apply fn args)
       (let ((*active-compile-session* s) (table (session-compile-values s))
             (bound nil) (unbound nil) (values nil))
-        #+sbcl
+        #+(or sbcl egcl-host)
         (when (world-package-library (session-world s))
           (push (standard-name s "*PACKAGE*") bound)
           (push (world-current (session-world s)) values))

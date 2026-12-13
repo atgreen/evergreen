@@ -150,7 +150,7 @@
   (let ((pkg (world-package-library (session-world s))))
     (when pkg
       (let ((setter (intern "%SET-READTABLE-CASE" pkg)))
-        #+sbcl
+        #+(or sbcl egcl-host)
         (setf (gethash setter (session-helpers s))
               (lambda (table mode) (setf (readtable-case table) mode)))
         (setf (gethash (standard-name s "READTABLE-CASE") (session-place-expanders s))
