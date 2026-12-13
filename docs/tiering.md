@@ -126,6 +126,30 @@ that operation. Cold, mixed below threshold and mismatched revision sites
 keep the generic template. In the example, ADD gets a guard at site 1
 while MAIN's loop increment has a static proof at site 12.
 
+For a named call example run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-calls.lisp 20000
+```
+
+The result is 200010000. STEP-SUM selects SUM-PAIR and reports
+`:INLINE-PATH (2 3)` with `:INLINE-BYTES` counting the complete emitted
+x86-64 object, including metadata. This diagnostic discards the object.
+The native tests install bodies selected by the same planner from
+replayed batches on both architectures.
+
+The planner follows one monomorphic chain of straight-line fixed-arity
+bodies with a single terminal return. It accepts named primary and saved
+packet calls, checks arity, NOTINLINE, ancestry, depth, frame extent and
+a shared growth budget, and requires revision one for the current inline
+descriptors. Each selected call checks the current callable identity at
+the original lookup. A replacement resumes T1 before that lookup. No
+assumption about a global binding survives unguarded across a call or
+poll. After cloning, arithmetic samples come from the innermost original
+definition and operation ID. A cold addition in a hot child still uses
+generic arithmetic. Branching callers, bimorphic sites and newer revisions
+keep ordinary calls in this path.
+
 Native entry and backward jump sites count visits. Named calls observe
 the actual callable version loaded for dispatch. Conditional branches
 sample taken and fallthrough outcomes. ADD and SUB sample low tag pairs

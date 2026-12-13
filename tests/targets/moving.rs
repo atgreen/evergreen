@@ -262,6 +262,23 @@ fn inline_recovery() {
     let new_middle = install(&mut w, 37);
     let new_leaf = install(&mut w, 38);
     let half = w.numbers.rational(1, 2).unwrap();
+    let caller = install(&mut w, 131);
+    let (text, maps) = unit(132);
+    let selected = w.install_arm64_path(&text, &maps, &[caller, leaf]).unwrap();
+    assert!(w.metadata(selected).unwrap().returns.is_empty());
+    for (arg, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
+        let result = unsafe { w.invoke_values(selected, &[arg], None) }.unwrap();
+        assert_eq!(unsafe { rational_parts(result[0]) }, Some(expected));
+        assert_eq!(&result[1..], &[2]);
+        assert_eq!(w.last_deopts, exits);
+    }
+    w.bind(1, new_leaf).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(selected, &[4], None) }.unwrap(),
+        [84, 0]
+    );
+    assert_eq!(w.last_deopts, 1);
+    w.bind(1, leaf).unwrap();
     for id in 34..=36 {
         let (text, maps) = unit(id);
         let originals = [root, middle, leaf];

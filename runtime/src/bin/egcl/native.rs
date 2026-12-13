@@ -91,6 +91,8 @@ fn compile_and_run(
         }
         if profile {
             input.write_all(GRAPH_CHECK.as_bytes())?;
+            input.write_all(include_bytes!("../../../../compiler/assigned-x64.lisp"))?;
+            input.write_all(include_bytes!("../../../../compiler/inline.lisp"))?;
             input.write_all(include_bytes!("../../../../compiler/profiles.lisp"))?;
             input.write_all(
                 b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
