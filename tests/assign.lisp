@@ -532,3 +532,7 @@
          (table (assignment-singles (machine-function-assignment m))))
     (assert (null (single-placement-result (gethash 1 table))))
     (assert (equal '(nil nil) (single-placement-inputs (gethash 5 table))))))
+
+(load "../tests/pressure.lisp")
+(egcl.abi::save-test "SPILL-CHAIN-T1" 370 1 10 11 (core-function-operations (spill-chain-core)))
+(save-assigned "SPILL-CHAIN-T2" (spill-chain-machine :x64))

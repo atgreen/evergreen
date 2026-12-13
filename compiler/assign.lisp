@@ -85,9 +85,6 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun verify-single-registers (machine plan)
   (let ((limit (single-register-count (machine-function-target machine)))
         (table (assignment-singles plan)) (count 0) (mask 0))
-    (unless (machine-function-single-runs machine)
-      (assert (null table))
-      (return-from verify-single-registers))
     (dolist (r (assignment-single-bank plan))
       (assert (and (integerp r) (<= 2 r) (< r limit) (not (logbitp r mask))))
       (setf mask (logior mask (ash 1 r))))
@@ -249,11 +246,43 @@ lets the overflow edge invert an in-place operation modulo word size."
               (setf (cdr a) (nconc (rest b) (rest a))))))))
     owner))
 
+(defun color-spills (allocation blocks spills)
+  ;; Process spills in start order. Only the latest end at each slot
+  ;; can interfere. Prefer incoming slots before placing fresh spills
+  ;; at the same position to avoid extra edge moves.
+  (let ((ends (make-array 4 :adjustable t :fill-pointer 0)))
+    (labels ((incoming-slot (piece)
+               (let* ((b (live-segment-block (fragment-segment piece)))
+                      (start (fragment-start piece))
+                      (name (fragment-name piece)))
+                 (when (= start (live-block-start (aref blocks (bb-index b))))
+                   (loop for edge in (bb-incoming b)
+                         for exit = (live-block-exit (aref blocks (bb-index (arc-from edge))))
+                         when (and (< exit start) (member name (arc-arguments edge))) do
+                           (let ((src (assigned-location allocation name exit)))
+                             (when (and (eq :spill (first src)) (<= (aref ends (second src)) start))
+                               (return (second src))))))))
+             (place (piece i)
+               (setf (aref ends i) (fragment-end piece)
+                     (fragment-location piece) (list :spill i))))
+      (loop with pending = (stable-sort spills #'< :key #'fragment-start)
+            while pending for start = (fragment-start (first pending))
+            do (let (fresh)
+                 (loop while (and pending (= start (fragment-start (first pending))))
+                       for piece = (pop pending) for slot = (incoming-slot piece)
+                       do (if slot (place piece slot) (push piece fresh)))
+                 (dolist (piece (nreverse fresh))
+                   (place piece (or (position-if (lambda (end) (<= end start)) ends)
+                                    (vector-push-extend 0 ends)))))))
+    (setf (assignment-spill-count allocation) (length ends))))
+
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
   ;; phis. Split at existing cuts when no one register covers them.
   (let* ((live (machine-function-liveness machine))
-         (occupied (make-hash-table :test #'equal))
+         (blocks (live-plan-blocks live))
+         (width (1+ (live-block-exit (aref blocks (1- (length blocks))))))
+         (occupied (make-array 32 :initial-element nil))
          (registers (loop for r in bank collect (list :reg r)))
          (table (make-hash-table))
          (allocation (make-assignment :bank bank :fragments table
@@ -261,13 +290,23 @@ lets the overflow edge invert an in-place operation modulo word size."
          groups spills)
     (assert (and (subsetp bank (register-bank (machine-function-target machine)))
                  (= (length bank) (length (remove-duplicates bank)))))
+    ;; Priority order is unrelated to program order. Index each used
+    ;; register by live position, including holes between family members.
     (labels ((available (location pieces)
-               (not (loop for other in (gethash location occupied)
-                          thereis (some (lambda (piece) (fragments-conflict-p piece other))
-                                        pieces))))
+               (let ((bits (aref occupied (second location))))
+                 (or (null bits)
+                     (loop for piece in pieces
+                           never (position 1 (the simple-bit-vector bits)
+                                           :start (fragment-start piece)
+                                           :end (fragment-end piece))))))
              (place (location piece)
-               (setf (fragment-location piece) location)
-               (push piece (gethash location occupied)))
+               (let* ((r (second location))
+                      (bits (or (aref occupied r)
+                                (setf (aref occupied r)
+                                      (make-array width :element-type 'bit :initial-element 0)))))
+                 (fill (the simple-bit-vector bits) 1
+                       :start (fragment-start piece) :end (fragment-end piece))
+                 (setf (fragment-location piece) location)))
              (choose (pieces)
                (find-if (lambda (loc) (available loc pieces)) registers)))
       (dolist (family (allocation-families machine))
@@ -308,35 +347,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                       (if loc (place loc piece) (push piece spills)))))))
       ;; Color the spill pool independently of the canonical root slots.
       ;; Spill slots are traced in place across slow polls.
-      ;; Keep a carried name in its incoming slot before new spills
-      ;; compete for that slot at the same block entry. Half-open ranges
-      ;; still determine availability, including at joins and backedges.
-      (let ((blocks (live-plan-blocks live)))
-        (labels ((incoming-slot (piece)
-                   (let* ((b (live-segment-block (fragment-segment piece)))
-                          (start (fragment-start piece))
-                          (name (fragment-name piece)))
-                     (when (= start (live-block-start (aref blocks (bb-index b))))
-                       (loop for edge in (bb-incoming b)
-                             for exit = (live-block-exit (aref blocks (bb-index (arc-from edge))))
-                             when (and (< exit start) (member name (arc-arguments edge))) do
-                               (let ((src (assigned-location allocation name exit)))
-                                 (when (and (eq :spill (first src)) (available src (list piece)))
-                                   (return src)))))))
-                 (first-free (piece)
-                   (loop for i from 0 for slot = (list :spill i)
-                         when (available slot (list piece)) return slot)))
-          (loop with pending = (stable-sort spills #'< :key #'fragment-start)
-                while pending for start = (fragment-start (first pending))
-                do (let (fresh)
-                     (loop while (and pending (= start (fragment-start (first pending))))
-                           for piece = (pop pending) for slot = (incoming-slot piece)
-                           do (if slot (place slot piece) (push piece fresh)))
-                     (dolist (piece (nreverse fresh))
-                       (let ((slot (first-free piece)))
-                         (place slot piece)
-                         (setf (assignment-spill-count allocation)
-                               (max (assignment-spill-count allocation) (1+ (second slot)))))))))))
+      (when spills
+        (color-spills allocation blocks spills)))
     allocation))
 
 (defun result-registers (target)
@@ -502,7 +514,9 @@ lets the overflow edge invert an in-place operation modulo word size."
   ;; block's entry independently and prove each successor's contract
   ;; with the predecessor's actual arguments, including critical edges.
   (check-physical-ranges machine allocation)
-  (verify-single-registers machine allocation)
+  (if (machine-function-single-runs machine)
+      (verify-single-registers machine allocation)
+      (assert (null (assignment-singles allocation))))
   (let* ((cfg (machine-function-cfg machine))
          (live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))

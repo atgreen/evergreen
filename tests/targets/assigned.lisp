@@ -4,6 +4,7 @@
 (load "../profile-array.lisp")
 (load "../rotation.lisp")
 (load "../single.lisp")
+(load "../pressure.lisp")
 (load "../osr.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
@@ -128,6 +129,8 @@
     (save-unit 365 (arm64-assembly (build-assigned-machine (single-exit-core) 365 1
                                                          :target :arm64 :guard-fixnums t)
                                   :installable t))
+    (save-unit 370 (arm64-t1-assembly (spill-chain-core) 370 1))
+    (save-unit 371 (arm64-assembly (spill-chain-machine :arm64) :installable t))
     (save-unit 366 (arm64-t1-assembly (single-pressure-core) 366 1))
     (dotimes (n 3)
       (save-unit (+ 367 n) (arm64-assembly (single-pressure-machine :arm64 n) :installable t)))
