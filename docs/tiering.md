@@ -600,6 +600,35 @@ participate. Assign remaining pieces the first nonoverlapping slot.
 This avoids rotating live values through the stack when a new result
 takes the slot of a dying operand.
 
+### Loop tests and standalone polls
+
+Assigned comparisons consume the current operand locations. Equality
+compares tagged words directly. Signed exits still reject non-fixnums.
+The grouped tail test computes the unsigned tagged distance in scratch
+after the signed bounds check. All three preserve live registers. This
+matters at the loop header where the tests immediately follow a poll.
+
+Explicit polls in optimized or guarded jobs keep the current allocation
+on the disabled edge. The verifier checks the before-state against every
+live tagged interval and discards stale locations in its symbolic state.
+On the helper edge, save each register in its unique canonical slot.
+Tagged spills remain in the traced frame suffix. Recovery-only fixnum
+constants require no root. The helper target is already in RAX or X9,
+so saves must go directly from a managed register to the frame.
+The mapped return checks for a transfer before any reload.
+
+On AArch64 the loader derives the save count from the instruction stream,
+checks distinct permitted registers and aligned home offsets, and requires
+matching reloads and a CBZ spanning the complete slow path. Reload before
+the common continuation checks revocation. On x86-64 the disabled branch
+skips the entire helper continuation. The revocation check, when present,
+must begin at the exact mapped resume position. It reads saved register
+values from collector-updated slots on an exit. Reload registers only on
+the valid continuation. T1 and allocation helpers retain their original
+canonical frame contracts.
+
+### Copies and recovery
+
 Optimized jobs select Core copies and fixnum constants directly.
 Neither consumes the full template clobber window. A constant used
 only by recovery in one segment can use an `(:immediate bits site)`
@@ -793,9 +822,9 @@ bypass both publication and the check. Forwarding has no continuation.
 Phase 2 labels the instruction after the poll status check. EGC1
 relocation 21 resumes there. The loader requires a mapped return PC
 eight bytes before that landing and verifies the test and transfer
-branch. Explicit polls and the CONS slow path use the same canonical
-tagged homes as before the operation, with any moved references
-rewritten by the collector. The fast allocation path does not poll.
+branch. Explicit polls publish register roots as described above.
+The CONS slow path retains every live name in its canonical tagged
+home, with any moved references rewritten by the collector. The fast allocation path does not poll.
 On a slow allocation T1 resumes by reloading the allocation cursor,
 limit and operands. Repeating the poll could collect a second time.
 The native probes check the number of nursery survivors and new pairs

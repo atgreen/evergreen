@@ -166,6 +166,12 @@
       (let* ((machine (job (entry-core))) (blocks (machine-function-blocks machine))
              (copies (if group 4 1)))
         (assert (equal '((1 . 4) (2)) (machine-function-entry-checks machine)))
+        ;; The moving-collection probe must actually carry the vector
+        ;; in a register through the disabled edge of the loop poll.
+        (let* ((schedule (schedule-assignment machine))
+               (saves (gethash 6 (move-schedule-poll-saves schedule))))
+          (assert (assoc '(:slot 7) saves :test #'equal))
+          (assert (gethash 7 (move-schedule-comparisons schedule))))
         (assert (= copies (loop for block across blocks
                                 sum (count :vector-read block :key #'machine-op-opcode))))
         (assert (= copies (loop for block across blocks sum

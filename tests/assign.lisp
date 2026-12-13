@@ -64,16 +64,25 @@
   (let* ((core (test-core 2 5 '((1 :constant 2 63) (2 :logand 0 0 2)
                                 (3 :logand 1 1 2) (8 :nil 2) (4 :add 3 0 1)
                                 (5 :poll) (6 :sub 4 0 1) (7 :return 3 4))))
-         (m (build-live-machine core 1 1 :target target))
+         (m (let ((*split-polls* nil)) (build-live-machine core 1 1 :target target)))
          (bank (register-bank target))
          (one (assign-machine m :bank (subseq bank 0 1)))
          (full (assign-machine m))
          (empty (assign-machine m :bank nil)))
+    (let* ((hot (build-assigned-machine core 1 1 :target target))
+           (schedule (schedule-assignment hot))
+           (saves (gethash 5 (move-schedule-poll-saves schedule)))
+           (plan (machine-function-assignment hot))
+           (recipe (gethash '(1 1 5 :before) (assignment-recipes plan))))
+      (assert (= 2 (length saves)))
+      (loop for src in (allocated-inputs hot plan 6) for home from 0
+            do (assert (member (list (list :slot home) src) saves :test #'equal)))
+      (pop (frame-recipe-sources recipe))
+      (allocation-must-fail hot plan))
     (let* ((bad (assign-machine m))
            (point (gethash (live-site m 5) (live-plan-positions (machine-function-liveness m))))
            (name (first (machine-op-inputs (live-site m 6)))))
-      ;; A live pointer in a caller-saved register at a poll is unsafe
-      ;; even when that register has no interference from other ranges.
+      ;; The unsplit control has no slow-edge register saves.
       (setf (fragment-location (fragment-at bad name point)) (list :reg (first bank)))
       (allocation-must-fail m bad))
     (assert (= 1 (assignment-spill-count one)))
@@ -141,7 +150,7 @@
        (core (test-core 3 5 ops)))
   (egcl.abi::save-test "ASSIGN-T1" 11 1 3 5 ops)
   (loop for bank in '(nil (14) (12 14) (2 3)) for i from 0
-        for machine = (build-assigned-machine core 11 1 :bank bank)
+        for machine = (let ((*allocated-tests* nil)) (build-assigned-machine core 11 1 :bank bank))
         for plan = (machine-function-assignment machine) do
           (assert (= (max 0 (- 2 (length bank))) (assignment-spill-count plan)))
           (assert (move-schedule-stubs (schedule-assignment machine)))
