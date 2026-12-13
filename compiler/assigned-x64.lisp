@@ -58,20 +58,53 @@
                  (egcl.abi::little c (* -8 (1+ (x64-assigned-slot rhs homes))) 4)))))
     (encode-assigned-move c homes load store dst result)))
 
-(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)))
+(defun emit-frame-exit (c homes minimum id phase)
+  ;; No calls or polls between restoring homes and entering T1. A
+  ;; ranged frame keeps the raw argument count below the tagged area.
+  (when minimum (egcl.abi::octets c #x48 #x8b #x04 #x24))
+  (egcl.abi::octets c #x48 #x8d #xa5)
+  (egcl.abi::little c (- (egcl.abi::entry-frame-size homes minimum)) 4)
+  (when minimum (egcl.abi::octets c #x48 #x89 #x04 #x24))
+  ;; Preserve the exact tagged extent even when alignment hides a word.
+  (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
+                      #x4d #x8d #x5f egcl.abi::+exec-deopts+ #xb8)
+  (egcl.abi::little c homes 4)
+  (egcl.abi::octets c #xe9)
+  (egcl.abi::reference c (ecase phase
+                            (:before egcl.abi::+exit-before+)
+                            (:after-call egcl.abi::+exit-after-call+)) id))
+
+(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit)
   (assert (eq :x64 (machine-function-target machine)))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine))
+         (recipe (when force-exit
+                   (or (gethash force-exit (assignment-recipes plan))
+                       (error "Unknown assigned exit ~S" force-exit))))
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (append (butlast form) (list target)) form))))
+    (when (and recipe (eq (fourth force-exit) :before)
+               (not (gethash (third force-exit) (machine-function-sites machine))))
+      (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store) (encode-assigned-operation machine op c load store))
            (shuffle (phase id c load store)
              (flet ((moves (pairs)
                       (loop for (dst src) in pairs
                             do (encode-assigned-move c homes load store dst src))))
+               (when (and recipe (eql id (third force-exit))
+                          (eq phase (if (eq (fourth force-exit) :before) :before :after)))
+                 ;; Before snapshots follow input splits. After snapshots
+                 ;; precede normal edge moves and follow result publication.
+                 (when (eq phase :before)
+                   (moves (gethash id (move-schedule-before schedule))))
+                 (moves (parallel-moves
+                         (loop for (home loc) in (frame-recipe-sources recipe)
+                               collect (list (list :slot home) loc))))
+                 (emit-frame-exit c homes (core-function-minimum core) id (fourth force-exit))
+                 (return-from shuffle t))
                (ecase phase
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))

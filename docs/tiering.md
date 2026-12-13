@@ -359,8 +359,9 @@ physical source for each live tagged T1 home. Read all sources before
 overwriting any destination. The effect token orders commits and has
 no physical word. Packet payloads stay on the traced packet stack.
 The verifier stages each recipe against simulated registers and slots
-and checks both SSA identity and current location. These are compiler
-records only. They have no installed PC ranges or native exit stubs yet.
+and checks both SSA identity and current location. The recipe stays
+in the compiler. For an enabled exit it becomes a sequence of physical
+copies followed by a phase-specific relocation.
 The `--tier ssa` mode emits the fixed-home reference path.
 
 [Assigned x86-64 emission](../compiler/assigned-x64.lisp) runs under
@@ -379,11 +380,34 @@ Fallthrough copies follow the normal continuation, including any
 after-call resume point. A taken branch with moves targets a separate
 stub which copies its arguments before jumping to the destination.
 Synthetic preheaders concatenate the incoming and outgoing sequences.
-This mode has no speculative exits and does not restore an allocated
-frame from a baseline resume key. The allocated CLI path currently requires Linux x86-64.
+The allocated CLI path currently requires Linux x86-64.
 A freestanding AArch64 test executes a noncollecting subset of the same
 assignment and edge schedules under QEMU. It uses static assembly and
 ELF linkage, without runtime installation, stack maps or tier changes.
+
+### Assigned x86-64 frame exits
+
+The native pipeline tests force an exit by definition, revision, site
+and phase. Before selected arithmetic, execute incoming splits first.
+After a call, wait until the primary store or packet capture succeeds,
+then exit before successor moves. A transfer bypasses the exit. Restore
+live T1 homes with a parallel copy while the whole T2 frame is present.
+Copy a ranged entry's raw argument count across the stack adjustment.
+No safepoint, allocation or user call occurs in this interval. FP and
+the caller's return address remain unchanged.
+
+EGC1 relocation 18 selects the before key and 19 the after-call key.
+The verifier checks the source PC against the operation and phase,
+the adjustment sequence and its aligned displacement. The installer
+checks the exact tagged extent against the T1 body, even when padding
+would hide a mismatch. After-call publication must agree on primary
+versus packet. Legacy relocation 4 still requires equal frames.
+
+This path supports a synchronous top-frame exit with tagged values.
+Both bodies remain resident in the same window. It uses the preview
+counter marker in R11. It does not publish the general transition
+descriptor or support asynchronous inspection during the copy,
+suspended callers, unboxed materialization or inline frame expansion.
 
 ### Preview register allocator
 

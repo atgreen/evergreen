@@ -22,7 +22,7 @@ pub(crate) enum Destination {
     Symbol(u32),
     String(u32),
     Literal(u32),
-    Resume(u32),
+    Resume(u32, Phase, Option<u32>),
     Expected(u32),
     Profile { kind: u32, operation: u32 },
 }
@@ -38,6 +38,7 @@ pub struct Resume {
     pub operation: u32,
     pub phase: Phase,
     pub pc: u32,
+    pub(crate) packet: bool,
 }
 
 #[derive(Debug)]
@@ -104,6 +105,45 @@ fn literal_load(before: &[u8], after: &[u8]) -> bool {
     } else {
         X64_ROOT_MASK & (1 << reg) != 0
     }
+}
+
+// Check the complete no-poll stack adjustment ending at a resume fixup.
+// The immediate home count distinguishes equally padded frame sizes.
+fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError> {
+    let n = if ranged { 29 } else { 21 };
+    let start = before.len().checked_sub(n).ok_or(LoadError::Resume)?;
+    let code = &before[start..];
+    let suffix = [
+        0x49,
+        0xff,
+        0x47,
+        EXEC_DEOPTS as u8,
+        0x4d,
+        0x8d,
+        0x5f,
+        EXEC_DEOPTS as u8,
+        0xb8,
+    ];
+    if code[n - 14..n - 5] != suffix || code[n - 1] != 0xe9 {
+        return Err(LoadError::Resume);
+    }
+    let count = u32::from_le_bytes(code[n - 5..n - 1].try_into().unwrap());
+    let adj = if ranged {
+        if code[..4] != [0x48, 0x8b, 0x04, 0x24] || code[11..15] != [0x48, 0x89, 0x04, 0x24] {
+            return Err(LoadError::Resume);
+        }
+        &code[4..11]
+    } else {
+        &code[..7]
+    };
+    if count > homes || adj[..3] != [0x48, 0x8d, 0xa5] {
+        return Err(LoadError::Resume);
+    }
+    let size = ((count + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    if adj[3..] != size.wrapping_neg().to_le_bytes() {
+        return Err(LoadError::Resume);
+    }
+    Ok(count * WORD)
 }
 
 /// Only accepts the fixed-home x86-64 template subset. Treat all homes as
@@ -358,7 +398,15 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 Destination::Local(value)
             }
             4 if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
-                Destination::Resume(value)
+                Destination::Resume(value, Phase::Before, None)
+            }
+            EXIT_BEFORE | EXIT_AFTER_CALL => {
+                let phase = if kind == EXIT_BEFORE {
+                    Phase::Before
+                } else {
+                    Phase::AfterCall
+                };
+                Destination::Resume(value, phase, Some(exit_extent(before, ranged, homes)?))
             }
             5 if before.ends_with(&[0x4c, 0x8b, 0x1d])
                 && text[end as usize..].starts_with(&[0x4c, 0x3b, 0x1d]) =>
@@ -451,11 +499,26 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             operation,
             phase,
             pc,
+            packet: phase == Phase::AfterCall && packet_returns.contains(&pc),
         });
         prev = Some((operation, pc));
     }
     if required_patch.is_some() {
         return Err(LoadError::Fixup);
+    }
+    for (pos, dest) in &patches {
+        if let Destination::Resume(op, phase, Some(_)) = dest {
+            let i = resumes.partition_point(|r| r.pc <= *pos);
+            let span = if ranged { 29 } else { 21 };
+            if i == 0
+                || resumes[i - 1].operation != *op
+                || resumes[i - 1].phase != *phase
+                || resumes[i - 1].pc > pos - span
+                || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
+            {
+                return Err(LoadError::Resume);
+            }
+        }
     }
     for (pos, kind, operation) in profile_sites {
         let index = resumes.partition_point(|r| r.pc <= pos);
