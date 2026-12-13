@@ -145,10 +145,32 @@ a shared growth budget, and requires revision one for the current inline
 descriptors. Each selected call checks the current callable identity at
 the original lookup. A replacement resumes T1 before that lookup. No
 assumption about a global binding survives unguarded across a call or
-poll. After cloning, arithmetic samples come from the innermost original
+poll. After cloning, operand samples come from the innermost original
 definition and operation ID. A cold addition in a hot child still uses
 generic arithmetic. Branching callers, bimorphic sites and newer revisions
 keep ordinary calls in this path.
+
+For layout feedback run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-array.lisp 20000
+```
+
+The result is 5100000. The x86-64 sampler uses optional relocation 24
+for AREF. A non-heap argument records token one. A heap argument records
+one plus its unsigned 32-bit layout, leaving zero available for an empty
+bin. No address is recorded. A monomorphic site meeting the arithmetic
+sample thresholds selects `:GUARD-AREF` for a simple vector, packed
+octet vector or one of the three packed string widths. Other sites retain
+the generic read. Writes keep the existing store and barrier protocol.
+
+Both native backends check the heap tag before dereferencing, require
+the exact layout and compare the tagged fixnum index against the current
+tagged length as unsigned. A mismatch resumes before AREF with the original
+operands, including when the destination aliases the owner. Each read
+checks again after any poll or call. The payload address exists only
+during the load. AArch64 tests replay layout samples and exercise the
+generic recovery path under QEMU. Native sampling is currently x86-64 only.
 
 Native entry and backward jump sites count visits. Named calls observe
 the actual callable version loaded for dispatch. Conditional branches

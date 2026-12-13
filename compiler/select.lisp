@@ -19,6 +19,13 @@
                              (typep bits '(unsigned-byte 12)))))
         bits))))
 
+(defun guarded-operation-p (op)
+  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref)))
+
+(defun array-layouts ()
+  (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+
+        egcl.abi::+latin1-string-layout+ egcl.abi::+bmp-string-layout+ egcl.abi::+string-layout+))
+
 (defun select-operation (inst target analysis &optional guard-fixnums)
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
@@ -41,6 +48,10 @@
                           :outputs outputs :immediate imm
                           :tie (when (eq target :x64) 0)
                           :clobbers (when (eq target :x64) '(:flags)))))
+      ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
+       (assert (instruction-before inst))
+       (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
+                        :immediate (instruction-layout-hint inst) :clobbers '(:flags)))
       ((and (member op '(:add :sub))
             (ecase guard-fixnums
               ((nil) nil)

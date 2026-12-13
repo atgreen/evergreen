@@ -24,7 +24,7 @@
   (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
 
 (defun inline-operation-p (op)
-  (member op '(:constant :nil :copy :add :sub :logand :poll
+  (member op '(:constant :nil :copy :add :sub :logand :aref :poll
                :read-special :write-special :call :save-call
                :save-values :bind-values :return)))
 

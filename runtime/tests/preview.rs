@@ -1221,6 +1221,13 @@ fn native_profile_feedback() {
     assert!(hot.contains(":INLINE-PATH (2 3) :INLINE-BYTES "), "{hot}");
     let cold = run(&["--profile", "--script", chain, "3"], Ok("6\n"));
     assert!(!cold.contains(":INLINE-PATH ("), "{cold}");
+    let array = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-array.lisp"
+    );
+    let hot = run(&["--profile", "--script", array, "20000"], Ok("5100000\n"));
+    assert!(hot.contains(":REASON :MONOMORPHIC :LAYOUT 8"), "{hot}");
+    assert!(hot.contains(":GUARD-AREF"), "{hot}");
     run(
         &["--profile", "--tier", "T2", "--script", SUM, "3"],
         Err("requires T1"),
