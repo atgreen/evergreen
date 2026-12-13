@@ -1221,6 +1221,29 @@ fn mixed_literal_graphs() {
 }
 
 #[test]
+fn initial_contents_errors() {
+    for tier in ["T1", "allocated"] {
+        for expr in [
+            "(make-array 2 :initial-contents '(1))",
+            "(make-array 1 :initial-contents #(1 2))",
+            "(make-array 1 :element-type '(unsigned-byte 8) :initial-contents '(256))",
+            "(make-array 1 :element-type 'character :initial-contents '(1))",
+        ] {
+            run(&["--tier", tier, "--eval", expr], Err("type error"));
+        }
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(make-array 0 :initial-element nil :initial-contents nil)",
+            ],
+            Err("Conflicting MAKE-ARRAY initializers"),
+        );
+    }
+}
+
+#[test]
 fn managed_simple_vectors() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/vectors.lisp");
     for tier in ["T1", "T2"] {

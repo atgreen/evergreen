@@ -64,3 +64,14 @@
          (value (aref v index)))
     (setf (%vector-fill v) index)
     value))
+
+(defun %initialize (storage contents)
+  ;; Fill the entire capacity before exposing a shorter active length.
+  (let ((size (array-total-size storage)))
+    (%require (eq size (length contents)))
+    (if (listp contents)
+        (dotimes (i size)
+          (setf (aref storage i) (car contents) contents (cdr contents)))
+        (dotimes (i size)
+          (setf (aref storage i) (aref contents i))))
+    storage))
