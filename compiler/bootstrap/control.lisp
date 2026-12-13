@@ -251,7 +251,41 @@
            ,end)
           (progn ,@results))))))
 
+;;; Adapted from Evergreen lib/boot.lisp, Copyright (C) 2026 Anthony Green.
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(defun expand-unreadable (s form)
+  (destructuring-bind (op (object stream &rest options) &body body) form
+    (declare (ignore op))
+    (let ((obj (gensym)) (out (gensym)) (show-type (gensym)) (show-id (gensym))
+          (fmt (standard-name s "FORMAT"))
+          (hash (intern "%KEY-HASH" (world-hash-package (session-world s)))))
+      (let ((bindings nil) (seen nil))
+        (loop for tail on options by #'cddr
+              for (key value) = tail do
+          (unless (cdr tail) (error "Missing PRINT-UNREADABLE-OBJECT option value"))
+          (let ((var (ecase key (:type show-type) (:identity show-id))))
+            (push (list (if (member var seen) (gensym) var) value) bindings)
+            (push var seen)))
+        (dolist (var (list show-type show-id))
+          (unless (member var seen) (push (list var nil) bindings)))
+        `(let ((,obj ,object) (,out ,stream) ,@(nreverse bindings))
+           (if ,(standard-name s "*PRINT-READABLY*")
+               (,(standard-name s "ERROR") ',(standard-name s "PRINT-NOT-READABLE") :object ,obj))
+           (,fmt ,out "#<")
+           (if ,show-type
+               (,fmt ,out ,(if body "~A " "~A") (,(standard-name s "TYPE-OF") ,obj)))
+           ,@body
+           ;; An identity hash remains stable when a young object moves.
+           (if ,show-id
+               (progn
+                 (if ,(if body t show-type) (,fmt ,out " "))
+                 (,fmt ,out "~X" (,hash ,obj))))
+           (,fmt ,out ">")
+           nil)))))
+
 (defun install-conditionals (s)
+  (setf (gethash (standard-name s "PRINT-UNREADABLE-OBJECT") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-unreadable s form)))
   (dolist (op '("DO" "DO*"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do s form))))

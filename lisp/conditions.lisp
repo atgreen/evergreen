@@ -70,6 +70,7 @@
   object)
 
 (defun %stream-error-stream (c) (%slot-value c :stream))
+(defun %print-not-readable-object (c) (%slot-value c :object))
 (defun %cell-error-name (c) (%slot-value c :name))
 (defun %package-error-package (c) (%slot-value c :package))
 (defun %type-error-datum (c) (%slot-value c :datum))

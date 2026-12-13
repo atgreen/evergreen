@@ -185,6 +185,33 @@ cat >undefined.lisp <<'LISP'
   (handler-case (missing 1 2)
     (undefined-function (c) (cell-error-name c))))
 LISP
+cat >printer-method.lisp <<'LISP'
+(define-condition printable (condition) ())
+(defmethod print-object ((object printable) stream)
+  (print-unreadable-object (object stream) (format stream "method")))
+(defun main () (with-output-to-string (s) (print-object (make-condition 'printable) s)))
+LISP
+file printer-method.lisp >actual
+diff -u <(echo '"#<method>"') actual
+cat >printer.lisp <<'LISP'
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun print-probe ()
+    (let ((obj (list 1)))
+      (list *print-readably* *print-escape*
+            (with-output-to-string (s)
+              (print-unreadable-object (obj s :type t) (format s "ok")))
+            (let ((*print-readably* t))
+              (handler-case (with-output-to-string (s) (print-unreadable-object (obj s)))
+                (print-not-readable (c) (eq obj (print-not-readable-object c)))))
+            (equal (with-output-to-string (s) (print-unreadable-object (obj s :identity t)))
+                   (with-output-to-string (s) (print-unreadable-object (obj s :identity t))))
+            (with-output-to-string (s) (print-unreadable-object (obj s)))))))
+(defmacro host-probe () (list 'quote (print-probe)))
+(defun main () (values (host-probe) (print-probe)))
+LISP
+file printer.lisp >actual
+expected='(NIL T "#<CONS ok>" T T "#<>")'
+printf '%s\n' "$expected" "$expected" | diff -u - actual
 cat >iteration.lisp <<'LISP'
 (defun main ()
   (let ((control "~{~{~D~^,~}~^/~}~A"))

@@ -29,7 +29,7 @@
                  (terpri *error-output*))))))
       (process-source session input))))
 
-(defparameter *preview-features* '(:egcl :common-lisp :linux :x86-64))
+(defparameter *preview-features* '(:egcl :common-lisp :unix :linux :x86-64))
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
@@ -258,6 +258,8 @@
                 for binding = (library-binding s symbol)
                 when binding do (allocate-slot binding)))
         (when (or (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+                  (position (standard-name s "*PRINT-ESCAPE*") (session-symbol-pool s))
+                  (position (standard-name s "*PRINT-READABLY*") (session-symbol-pool s))
                   (position (standard-name s "*READ-EVAL*") (session-symbol-pool s))
                   (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
           (allocate-slot (intern "%FIND-PACKAGE" packages)))

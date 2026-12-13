@@ -398,6 +398,13 @@ place with the absolute position on normal return. READ-LINE reports
 a missing newline as its second value. END-OF-FILE carries the stream.
 Standard I/O and Gray dispatch are separate work.
 
+The Linux compiler and preview advertise both :UNIX and :LINUX.
+Printer controls *PRINT-READABLY* and *PRINT-ESCAPE* start at NIL
+and T. PRINT-UNREADABLE-OBJECT uses an identity hash for :IDENTITY,
+and signals PRINT-NOT-READABLE before output in readable mode.
+Methods on PRINT-OBJECT share a private dispatch function in the MOP
+package. The general printer and default methods are still incomplete.
+
 The callable FORMAT adapter accepts arbitrary rest arguments. With
 index zero its private renderer request contains exactly three words,
 a tagged fixnum zero, the control string and the rest list. The helper

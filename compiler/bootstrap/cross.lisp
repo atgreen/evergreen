@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defun cross-unit (path)
-  (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
+  (let* ((w (make-world :features '(:egcl :common-lisp :unix :linux :x86-64)))
          (s (new-session w)))
     (install-conditionals s)
     (remhash (standard-name s "FORMAT") (session-compiler-macros s))

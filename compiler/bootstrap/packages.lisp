@@ -120,13 +120,14 @@
 #+sbcl
 (defun install-package-helpers (s)
   (let ((w (session-world s)))
-    ;; This special belongs to the target CL package. Bind it through
-    ;; the compile session so a helper cannot change the host reader.
-    (let ((flag (standard-name s "*READ-EVAL*")))
-      (assert (eq (symbol-package flag) (lookup-package w "CL")))
-      (proclaim `(special ,flag))
-      (pushnew flag (session-special-names s))
-      (setf (gethash flag (session-compile-values s)) *read-eval*))
+    ;; Isolate the target reader and printer from host dynamic bindings.
+    (dolist (setting (list (list "*READ-EVAL*" *read-eval*)
+                           '("*PRINT-ESCAPE*" t) '("*PRINT-READABLY*" nil)))
+      (let ((flag (standard-name s (first setting))))
+        (assert (eq (symbol-package flag) (lookup-package w "CL")))
+        (proclaim `(special ,flag))
+        (pushnew flag (session-special-names s))
+        (setf (gethash flag (session-compile-values s)) (second setting))))
     (flet ((helper (name fn) (setf (gethash (standard-name s name) (session-helpers s)) fn)))
       (flet ((cell (name)
                (check-type name symbol)
@@ -403,6 +404,8 @@
            (declare (special ,registry))
            (let ((,(standard-name s "*PACKAGE*") (,(standard-name s "FIND-PACKAGE") ,current))
                  (,(standard-name s "*GENSYM-COUNTER*") 0)
+                 (,(standard-name s "*PRINT-READABLY*") nil)
+                 (,(standard-name s "*PRINT-ESCAPE*") t)
                  (,(standard-name s "*READ-EVAL*") t))
              ,@(loop for init in initializers collect (list init))
              (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)

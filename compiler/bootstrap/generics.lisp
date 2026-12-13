@@ -105,6 +105,8 @@
     (let ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
           (name (generic-plan-name plan)))
       (install-definition s
-        `(,(standard-name s "DEFUN") ,name ,args
+        `(,(standard-name s "DEFUN")
+          ,(if (eq name (standard-name s "PRINT-OBJECT")) (mop-symbol s "%PRINT-OBJECT") name)
+          ,args
            (,(mop-symbol s "%DISPATCH") ',name ',(generic-plan-methods plan)
              ',(generic-plan-order plan) ,(when args `(list ,@args)))) nil t))))

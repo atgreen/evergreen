@@ -21,6 +21,8 @@
 (defun globally-special-p (s name)
   (or (eq name (standard-name s "*FEATURES*"))
       (eq name (standard-name s "*GENSYM-COUNTER*"))
+      (eq name (standard-name s "*PRINT-READABLY*"))
+      (eq name (standard-name s "*PRINT-ESCAPE*"))
       (eq name (standard-name s "*READ-EVAL*"))
       (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))

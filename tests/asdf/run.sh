@@ -4,13 +4,29 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == os ]]; then
+            sed '/^;;;; Environment variables:/,$d' "$root/lisp/asdf.lisp" >"$work/os.lisp"
+            cat >>"$work/os.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun os-probe ()
+    (list (uiop/os:detect-os)
+          (uiop/os:featurep '(:and :egcl :linux :unix :os-unix (:not :os-windows)))
+          (uiop/os:os-unix-p) (uiop/os:os-windows-p))))
+(defmacro host-os () (list 'quote (os-probe)))
+(defun main () (values (host-os) (os-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/os.lisp" >"$work/result"
+            printf '(:OS-UNIX T T NIL)\n(:OS-UNIX T T NIL)\n' | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == version ]]; then
             sed '/^  (defun version= /,/^$/!b; /^$/q' "$root/lisp/asdf.lisp" >"$work/version.lisp"
@@ -230,7 +246,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

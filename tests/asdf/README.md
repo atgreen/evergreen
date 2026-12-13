@@ -19,6 +19,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh strings` | Exercise STRCAT and bounded SPLIT-STRING with narrow and wide characters at compile and load time. |
 | `tests/asdf/run.sh timestamps` | Check fixnum ordering and sentinel values with UIOP's timestamp reducers in both phases. |
 | `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Symbol lookup via FDEFINITION and evaluated designators remain open. |
+| `tests/asdf/run.sh os` | Check UIOP operating system detection and nested feature tests during compilation and execution on Linux. |
 | `tests/asdf/run.sh version` | Parse UIOP’s version, reject malformed input, increment and compare versions. VERSION= runs only at load time. |
 | `tests/asdf/run.sh conditions` | Match warnings by type, package and format string and muffle them during expansion and execution. |
 | `tests/asdf/run.sh classes` | Check COERCE-CLASS with keywords, class objects, superclass constraints and missing names. |
@@ -28,7 +29,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=allocated` for the general T2 compiler. This is an open milestone and failures propagate. |
 
 Build the native image with `compiler/bootstrap/build-cold.sh` before the
-method, lookup, definition, reexport, frob, lists, characters, strings, timestamps, hooks, classes, conditions, version and native probes. Set `EGCL_IMAGE` to select another image.
+method, lookup, definition, reexport, frob, lists, characters, strings, timestamps, hooks, classes, conditions, version, os and native probes. Set `EGCL_IMAGE` to select another image.
 
 The native, sbcl and egcl commands each create a private tree and cache. The cold
 process checks the version and advertised feature, exercises UIOP lookup,
