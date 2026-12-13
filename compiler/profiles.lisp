@@ -416,13 +416,17 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                 (progn
                   (check-t2-support core)
                   (multiple-value-bind (machine weights analysis)
-                      (build-profiled-machine core def 1 snapshot)
+                      (build-profiled-machine core def 1 snapshot :group t)
                     (let* ((cfg (machine-function-cfg machine))
+                           (groups (count :short-group (core-function-operations (cfg-core cfg))
+                                          :key #'second))
                            (job (profiled-inline-job cfg snapshot #'resolve)))
                       (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
                             :weights weights :guards (selected-guards machine)
                             :arithmetic (arithmetic-decisions cfg analysis)
                             :entry-checks (machine-function-entry-checks machine)
+                            :grouped-loops groups
+                            :grouped-bytes (when (plusp groups) (length (emit-assigned-x64 machine)))
                             :inline-path (when job (mapcar #'first (inline-job-path job)))
                             :inline-bytes (when job (length (emit-inline-job job)))
                             :calls (plan-profiled-calls cfg snapshot #'resolve)))))

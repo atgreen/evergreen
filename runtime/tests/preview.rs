@@ -1234,7 +1234,18 @@ fn native_profile_feedback() {
     );
     let hot = run(&["--profile", "--script", entry, "20000"], Ok("50000\n"));
     assert!(hot.contains(":ENTRY-CHECKS ((0 . 4) (1) (2))"), "{hot}");
+    // 20,000 iterations give enough samples for entry guards but
+    // fewer than the 1,024 sampled branches needed for grouping.
+    assert!(hot.contains(":GROUPED-LOOPS 0 :GROUPED-BYTES NIL"), "{hot}");
+    let grouped = run(&["--profile", "--script", entry, "65536"], Ok("163840\n"));
+    let size = grouped
+        .split_once(":GROUPED-LOOPS 1 :GROUPED-BYTES ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|n| n.parse::<usize>().ok());
+    assert!(size.is_some_and(|n| n > 0), "{grouped}");
     let cold = run(&["--profile", "--script", entry, "3"], Ok("6\n"));
+    assert!(!cold.contains(":GROUPED-LOOPS 1"), "{cold}");
+    assert!(!log.contains(":GROUPED-LOOPS 1"), "{log}");
     assert!(!cold.contains(":ENTRY-CHECKS ("), "{cold}");
     run(
         &["--profile", "--tier", "T2", "--script", SUM, "3"],

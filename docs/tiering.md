@@ -454,7 +454,12 @@ an experimental per-job budget of 50 Core operations on x86-64 or 38
 on AArch64. These limits admit at most 16 or 12 operations respectively
 for one body. Copies share operand and layout evidence with their
 source. Branch counts stay attached to the original site. These are
-experimental selection limits pending measurements of trained jobs.
+experimental selection limits. The x86-64 `--profile` report runs this
+policy on the retained unit and emits an assigned candidate when grouping
+succeeds. `:grouped-loops` counts the distance tests in the transformed
+Core and `:grouped-bytes` counts the complete relocatable object, including
+metadata. The invocation has already returned from T1. Reporting compiles
+the candidate without publishing it or rerunning the program.
 
 ### SSA verification and range analysis
 
