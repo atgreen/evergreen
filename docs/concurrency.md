@@ -68,22 +68,22 @@ leaf and swap tail buffers in constant time. The collector traces only
 the exact count in each suspended packet. Ordinary scratch is invisible
 to GC. The host can request all results through `Window::invoke_values`.
 
-[Strings and instances](../runtime/src/heap/objects.rs) share individual
-aligned allocations indexed by tagged address. Both move on first survival,
+[Strings, simple vectors and instances](../runtime/src/heap/objects.rs) share individual
+aligned allocations indexed by tagged address. They move on first survival,
 promote on second survival and transfer identity hashes on each move. A
 major collection sweeps unreachable old objects. Strings have no outgoing
-edges. Instances join conses on the evacuation work list after publishing
+edges. Vectors and instances join conses on the evacuation work list after publishing
 their forwarding addresses, so cycles and shared descendants survive.
 From-space remains allocated until forwarding is complete.
 
-An instance card covers 512 bytes counted from its header. The remembered
+A vector or instance card covers 512 bytes counted from its header. The remembered
 set holds pairs of old object address and card index. A minor collection
-rescans only these cards on existing old instances. Both promotion and
+rescans only these cards on existing old vectors and instances. Both promotion and
 rescan remember cards with surviving young references. Cons cards also
 cover references to either kind of variable-sized object.
 
-For units allocating strings or instances without conses, `Window::invoke_with_strings`
-arms the next mapped poll after 64 KiB of fresh string or instance allocation. A further
+For units allocating variable-sized objects without conses, `Window::invoke_with_strings`
+arms the next mapped poll after 64 KiB of fresh variable-sized allocation. A further
 64 KiB of promotions since the last major requests a full trace. These
 are bootstrap thresholds, and an allocation can exceed them. The
 register tier currently resumes the baseline at a requested poll.

@@ -1,7 +1,9 @@
 //! Variable-sized objects share forwarding and promotion. A layout number
 //! describes physical storage only. Lisp owns slot names and inheritance.
 use crate::{
-    abi::{FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, SIZE_SHIFT, TAG_MASK},
+    abi::{
+        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, TAG_MASK,
+    },
     data::PackedString,
     verify::header,
 };
@@ -24,7 +26,14 @@ impl Object {
     fn tagged(&self) -> usize {
         match self {
             Self::String(s) => s.tagged(),
-            Self::Slots(words) => words.as_ptr().expose_provenance() + INSTANCE_TAG as usize,
+            Self::Slots(words) => {
+                words.as_ptr().expose_provenance()
+                    + if self.vector_p() {
+                        HEAP_TAG
+                    } else {
+                        INSTANCE_TAG
+                    } as usize
+            }
         }
     }
 
@@ -42,6 +51,15 @@ impl Object {
         }
     }
 
+    fn vector_p(&self) -> bool {
+        self.header()
+            .is_some_and(|h| h as u32 == SIMPLE_VECTOR_LAYOUT)
+    }
+
+    fn first_field(&self) -> usize {
+        1 + usize::from(self.vector_p())
+    }
+
     // No header or alignment padding is ever part of the root set.
     pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
         let words: &[Block] = match self {
@@ -52,11 +70,11 @@ impl Object {
             .iter()
             .flat_map(|block| block.0)
             .take(self.header().unwrap_or(0) >> SIZE_SHIFT)
-            .skip(1)
+            .skip(self.first_field())
     }
 
     fn field(&mut self, index: usize) -> Option<&mut usize> {
-        let word = index.checked_add(1)?;
+        let word = index.checked_add(self.first_field())?;
         if word >= self.header()? >> SIZE_SHIFT {
             return None;
         }
@@ -90,6 +108,23 @@ impl Objects {
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.insert(Object::String(PackedString::new(text)?))
+    }
+
+    pub(crate) fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
+        let len = values.len();
+        let count = u32::try_from(len).ok()?.checked_add(2)?;
+        let mut words = Vec::new();
+        let blocks = (count as usize).div_ceil(2);
+        words.try_reserve_exact(blocks).ok()?;
+        words.push(Block([
+            header(SIMPLE_VECTOR_LAYOUT, count).ok()? as usize,
+            len << 1,
+        ]));
+        let mut values = values;
+        while let Some(first) = values.next() {
+            words.push(Block([first, values.next().unwrap_or(0)]));
+        }
+        self.insert(Object::Slots(words.into_boxed_slice()))
     }
 
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
@@ -161,7 +196,7 @@ impl Objects {
 
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
-        let word = index.checked_add(1)?;
+        let word = index.checked_add(obj.first_field())?;
         if word >= obj.header()? >> SIZE_SHIFT {
             return None;
         }
@@ -184,10 +219,11 @@ impl Objects {
             .get_mut(&value)
             .or_else(|| self.fresh.get_mut(&value))
             .or_else(|| self.survivors.get_mut(&value))?;
+        let first = obj.first_field();
         let field = obj.field(index)?;
         if old && young {
             self.dirty.try_reserve(1).ok()?;
-            self.dirty.insert((value, (index + 1) / WORDS_PER_CARD));
+            self.dirty.insert((value, (index + first) / WORDS_PER_CARD));
         }
         *field = new;
         Some(())
@@ -231,7 +267,7 @@ impl Copies {
         if matches!(copy, Object::String(_)) {
             space.string_moves += 1;
         } else {
-            work.push(super::Destination::Instance(target));
+            work.push(super::Destination::Slots(target));
         }
         if space.survivors.contains_key(&value) {
             space.promoted += copy.bytes();
@@ -263,7 +299,7 @@ impl Copies {
 }
 
 impl super::Evacuation {
-    pub(super) fn scan_instance(
+    pub(super) fn scan_slots(
         &mut self,
         heap: &mut super::ConsSpace,
         value: usize,
@@ -279,10 +315,11 @@ impl super::Evacuation {
         }
         .unwrap();
         let size = obj.header().unwrap() >> SIZE_SHIFT;
-        let start = card.map_or(1, |c| (c * WORDS_PER_CARD).max(1));
+        let first = obj.first_field();
+        let start = card.map_or(first, |c| (c * WORDS_PER_CARD).max(first));
         let end = card.map_or(size, |c| size.min((c + 1) * WORDS_PER_CARD));
         for word in start..end {
-            let slot = obj.field(word - 1).unwrap();
+            let slot = obj.field(word - first).unwrap();
             *slot = self.copy(heap, *slot);
             if old && self.survived(heap, *slot) {
                 heap.objects.dirty.insert((value, word / WORDS_PER_CARD));

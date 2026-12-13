@@ -1,7 +1,7 @@
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
 mod objects;
-use crate::abi::{ALIGNMENT, LIST_TAG};
+use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
 use std::{
     collections::{HashMap, HashSet},
     sync::atomic::{AtomicU8, Ordering},
@@ -29,11 +29,12 @@ pub struct Collection {
     pub scanned_cards: usize,
     pub string_moves: usize,
     pub instance_moves: usize,
+    pub vector_moves: usize,
 }
 
 impl Collection {
     pub fn moved(&self) -> usize {
-        self.copied + self.promoted + self.string_moves + self.instance_moves
+        self.copied + self.promoted + self.string_moves + self.instance_moves + self.vector_moves
     }
 }
 
@@ -134,14 +135,36 @@ impl ConsSpace {
     }
 
     pub fn instance_layout(&self, value: usize) -> Option<u32> {
-        self.objects.layout(value)
+        self.objects
+            .layout(value)
+            .filter(|_| value & TAG_MASK as usize == INSTANCE_TAG as usize)
     }
 
     pub fn slot(&self, value: usize, index: usize) -> Option<usize> {
+        self.instance_layout(value)?;
         self.objects.read(value, index)
     }
 
     pub fn store_slot(&mut self, value: usize, index: usize, new: usize) -> bool {
+        value & TAG_MASK as usize == INSTANCE_TAG as usize && self.store_field(value, index, new)
+    }
+
+    pub fn vector(&mut self, len: usize, initial: usize) -> Option<usize> {
+        self.objects.vector(std::iter::repeat_n(initial, len))
+    }
+
+    pub fn element(&self, value: usize, index: usize) -> Option<usize> {
+        if value & TAG_MASK as usize != HEAP_TAG as usize {
+            return None;
+        }
+        self.objects.read(value, index)
+    }
+
+    pub fn store_element(&mut self, value: usize, index: usize, new: usize) -> bool {
+        value & TAG_MASK as usize == HEAP_TAG as usize && self.store_field(value, index, new)
+    }
+
+    fn store_field(&mut self, value: usize, index: usize, new: usize) -> bool {
         let young = self.young_reference(new);
         self.objects.write(value, index, new, young).is_some()
     }
@@ -254,6 +277,7 @@ impl ConsSpace {
                 scanned_cards: 0,
                 string_moves: 0,
                 instance_moves: 0,
+                vector_moves: 0,
             },
         };
         for slot in roots {
@@ -272,15 +296,19 @@ impl ConsSpace {
         }
         for (value, card) in std::mem::take(&mut self.objects.dirty) {
             evacuation.stats.scanned_cards += 1;
-            evacuation.scan_instance(self, value, Some(card));
+            evacuation.scan_slots(self, value, Some(card));
         }
         while let Some(dest) = evacuation.work.pop() {
             match dest {
                 Destination::Young(i) => self.spare[i] = evacuation.scan(self, self.spare[i]),
                 Destination::Old(i) => evacuation.scan_old(self, i),
-                Destination::Instance(value) => {
-                    evacuation.stats.instance_moves += 1;
-                    evacuation.scan_instance(self, value, None);
+                Destination::Slots(value) => {
+                    if value & TAG_MASK as usize == HEAP_TAG as usize {
+                        evacuation.stats.vector_moves += 1;
+                    } else {
+                        evacuation.stats.instance_moves += 1;
+                    }
+                    evacuation.scan_slots(self, value, None);
                 }
             }
         }
@@ -322,7 +350,7 @@ impl ConsSpace {
 enum Destination {
     Young(usize),
     Old(usize),
-    Instance(usize),
+    Slots(usize),
 }
 struct Evacuation {
     objects: objects::Copies,

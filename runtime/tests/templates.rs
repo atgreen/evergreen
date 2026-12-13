@@ -383,7 +383,7 @@ fn check_allocation_poll(bytes: &[u8], optimized: Option<&[u8]>) {
 }
 
 fn check_kernels(files: &HashMap<String, Vec<u8>>) {
-    use egcl_runtime::data::{SimpleVector, rational_parts};
+    use egcl_runtime::data::rational_parts;
     for tier in ["BASE", "SSA", "SPLIT", "SPEC"] {
         let mut w = Window::reserve(1).unwrap();
         let body = |name: &str, suffix: &str| verify(&files[&format!("{name}-{suffix}")]).unwrap();
@@ -406,17 +406,17 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
         let arith = install(&mut w, "BENCH-ARITHMETIC");
         let counted = install(&mut w, "COUNTED");
         let ordered = install(&mut w, "ORDERED");
-        let mut v = SimpleVector::new(8192);
+        let v = w.conses.vector(8192, 0).unwrap();
         for i in 0..8192 {
-            v.set(i, (i % 4) * 2);
+            assert!(w.conses.store_element(v, i, (i % 4) * 2));
         }
         // Trusted source with bounded calls, tagged arguments, and an array
         // whose backing allocation lives throughout all native invocations.
         unsafe {
             assert_eq!(w.invoke(ordered, &[20]).unwrap()[1], 26);
             assert_eq!(w.invoke(counted, &[200]).unwrap()[1], 9900);
-            assert_eq!(w.invoke(named, &[0, v.tagged()]).unwrap()[1], 0);
-            assert_eq!(w.invoke(named, &[32768, v.tagged()]).unwrap()[1], 49152);
+            assert_eq!(w.invoke(named, &[0, v]).unwrap()[1], 0);
+            assert_eq!(w.invoke(named, &[32768, v]).unwrap()[1], 49152);
             assert_eq!(w.last_deopts, 0);
             if tier == "SPEC" {
                 assert!(w.metadata(named).unwrap().returns.is_empty());
@@ -424,34 +424,34 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             if tier == "SPLIT" {
                 assert_eq!(w.metadata(named).unwrap().returns.len(), 1);
             }
-            assert_eq!(w.invoke(arith, &[32768, v.tagged(), 8]).unwrap()[1], 49160);
+            assert_eq!(w.invoke(arith, &[32768, v, 8]).unwrap()[1], 49160);
             assert_eq!(w.invoke(named, &[2, 0]), Err(2));
-            let empty = SimpleVector::new(0);
-            assert_eq!(w.invoke(named, &[2, empty.tagged()]), Err(2));
+            let empty = w.conses.vector(0, 0).unwrap();
+            assert_eq!(w.invoke(named, &[2, empty]), Err(2));
             // A speculative length check may fail even for a legal access.
             // Resume at entry, before any effect, including on a zero-trip loop.
-            let mut tiny = SimpleVector::new(1);
-            tiny.set(0, 12);
-            assert_eq!(w.invoke(named, &[2, tiny.tagged()]).unwrap()[1], 12);
+            let tiny = w.conses.vector(1, 0).unwrap();
+            assert!(w.conses.store_element(tiny, 0, 12));
+            assert_eq!(w.invoke(named, &[2, tiny]).unwrap()[1], 12);
             if matches!(tier, "SPEC" | "SPLIT") {
                 assert_eq!(w.last_deopts, 1);
             }
             assert_eq!(w.invoke(named, &[0, 0]).unwrap()[1], 0);
-            assert_eq!(w.invoke(named, &[4, tiny.tagged()]), Err(2));
+            assert_eq!(w.invoke(named, &[4, tiny]), Err(2));
             let half = w.numbers.rational(1, 2).unwrap();
-            let result = w.invoke(arith, &[4, v.tagged(), half]).unwrap()[1];
+            let result = w.invoke(arith, &[4, v, half]).unwrap()[1];
             assert_eq!(rational_parts(result), Some((3, 2)));
             // The counter increment is proven safe. The running sum is not.
-            assert_eq!(
-                w.invoke(arith, &[4, v.tagged(), isize::MAX as usize - 1]),
-                Err(4)
-            );
+            assert_eq!(w.invoke(arith, &[4, v, isize::MAX as usize - 1]), Err(4));
             if tier == "SPEC" {
                 assert_eq!(w.last_deopts, 1);
             }
-            v.set(777, w.numbers.rational(3, 2).unwrap());
+            assert!(
+                w.conses
+                    .store_element(v, 777, w.numbers.rational(3, 2).unwrap())
+            );
             for id in [named, arith] {
-                let args = [16384, v.tagged(), 0];
+                let args = [16384, v, 0];
                 let val = w
                     .invoke(id, &args[..if id == named { 2 } else { 3 }])
                     .unwrap()[1];
@@ -461,7 +461,7 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
                 }
             }
             w.bind(0, replacement).unwrap();
-            let val = w.invoke(named, &[16384, v.tagged()]).unwrap()[1];
+            let val = w.invoke(named, &[16384, v]).unwrap()[1];
             assert_eq!(rational_parts(val), Some((-24577, 2)));
             if tier == "SPEC" {
                 assert_eq!(w.last_deopts, 1);
@@ -993,27 +993,26 @@ fn check_values(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_declared(files: &HashMap<String, Vec<u8>>) {
-    use egcl_runtime::data::SimpleVector;
     let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["BOUNDED"]).unwrap()).unwrap();
     let id = w
         .install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), base, &[])
         .unwrap();
-    let mut v = SimpleVector::new(5);
+    let v = w.conses.vector(5, 0).unwrap();
     for i in 0..5 {
-        v.set(i, 2 * i + 10);
+        assert!(w.conses.store_element(v, i, 2 * i + 10));
     }
-    // The pinned vector lives through each call. Pass values outside the
+    // These calls run without collection. Pass values outside the
     // declared domain to test both cold edges against the checked baseline.
     unsafe {
         for x in -3isize..=3 {
-            let args = [(2 * x) as usize, v.tagged()];
+            let args = [(2 * x) as usize, v];
             let expected = w.invoke_values(base, &args, None);
             assert_eq!(w.invoke_values(id, &args, None), expected);
             assert_eq!(w.last_deopts, usize::from(x.abs() > 2));
         }
-        let short = SimpleVector::new(3);
-        assert_eq!(w.invoke(id, &[0, short.tagged()]).unwrap()[1], 0);
+        let short = w.conses.vector(3, 0).unwrap();
+        assert_eq!(w.invoke(id, &[0, short]).unwrap()[1], 0);
         assert_eq!(w.last_deopts, 1);
     }
 }
@@ -1153,14 +1152,14 @@ fn check_loop_codegen(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_unroll(files: &HashMap<String, Vec<u8>>) {
-    use egcl_runtime::data::{SimpleVector, rational_parts};
+    use egcl_runtime::data::rational_parts;
     let mut w = Window::reserve(1).unwrap();
     let base = w
         .install(verify(&files["BENCH-ARITHMETIC-BASE"]).unwrap())
         .unwrap();
-    let mut v = SimpleVector::new(8192);
+    let mut v = w.conses.vector(8192, 0).unwrap();
     for i in 0..32 {
-        v.set(i, 2);
+        assert!(w.conses.store_element(v, i, 2));
     }
     let half = w.numbers.rational(1, 2).unwrap();
     for copies in [1, 2, 4, 8] {
@@ -1168,29 +1167,26 @@ fn check_unroll(files: &HashMap<String, Vec<u8>>) {
         let id = w
             .install_specialized(verify(&files[&name]).unwrap(), base, &[])
             .unwrap();
-        // All tests keep the vector pinned and use the same baseline for
+        // All tests use the same baseline for
         // recovery. Exercise every exit and every duplicated guard.
         unsafe {
             for n in 0..=2 * copies + 1 {
-                assert_eq!(
-                    w.invoke(id, &[2 * n, v.tagged(), 10]).unwrap()[1],
-                    2 * n + 10
-                );
+                assert_eq!(w.invoke(id, &[2 * n, v, 10]).unwrap()[1], 2 * n + 10);
                 assert_eq!(w.last_deopts, 0);
             }
             for lane in 0..copies {
                 let index = copies + lane;
-                v.set(index, half);
-                let result = w.invoke(id, &[34, v.tagged(), 0]).unwrap()[1];
+                assert!(w.conses.store_element(v, index, half));
+                let result = w.invoke(id, &[34, v, 0]).unwrap()[1];
                 assert_eq!(rational_parts(result), Some((33, 2)));
                 assert_eq!(w.last_deopts, 1);
-                v.set(index, 2);
+                assert!(w.conses.store_element(v, index, 2));
                 let seed = isize::MAX as usize - 1 - 2 * index;
-                assert_eq!(w.invoke(id, &[34, v.tagged(), seed]), Err(4));
+                assert_eq!(w.invoke(id, &[34, v, seed]), Err(4));
                 assert_eq!(w.last_deopts, 1);
             }
             let answer = w
-                .invoke_with_gc(id, &[34, v.tagged(), 0], Some(&mut []))
+                .invoke_with_gc(id, &[34, v, 0], Some(std::slice::from_mut(&mut v)))
                 .unwrap();
             assert_eq!(answer[1], 34);
             assert_eq!(w.last_deopts, 1);
