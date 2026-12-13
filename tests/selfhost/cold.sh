@@ -34,6 +34,10 @@ sbcl --noinform --no-sysinit --no-userinit --non-interactive \
 "$bin" --script tests/selfhost/generic-keys.lisp | diff -u "$out/keys.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/generic-keys.lisp |
     diff -u "$out/keys.expected" -
+printf '%s\n' '(42 43 2 1 1 1)' '(NIL NIL 2 0 1 1)' >"$out/scans.expected"
+"$bin" --script tests/selfhost/scan-helpers.lisp | diff -u "$out/scans.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/scan-helpers.lisp |
+    diff -u "$out/scans.expected" -
 cat >"$out/process.expected" <<'RESULT'
 (4 "compile" "warning")
 (7 "hé" "err")

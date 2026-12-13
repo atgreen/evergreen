@@ -116,6 +116,22 @@
         (remhash key (world-documentation w))))
   value)
 
+(defun helper-designator (s fn)
+  (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn))
+
+(defun install-scan-helpers (s register)
+  ;; Dynamic predicates bypass TRANSFORM-SCAN. Resolve their names in
+  ;; the current compilation session before entering the sequence library.
+  (flet ((predicate-scan (fn)
+           (lambda (predicate sequence &rest options)
+             (apply fn (helper-designator s predicate) sequence options))))
+    (funcall register "COUNT" #'count)
+    (funcall register "FIND" #'find)
+    (funcall register "POSITION" #'position)
+    (funcall register "COUNT-IF" (predicate-scan #'count-if))
+    (funcall register "FIND-IF" (predicate-scan #'find-if))
+    (funcall register "POSITION-IF" (predicate-scan #'position-if))))
+
 ;;; Stage zero builds host closures around target package state.
 #+sbcl
 (defun install-package-helpers (s)
@@ -207,6 +223,8 @@
       (helper "MAKE-LIST" #'make-list)
       (helper "PAIRLIS" #'pairlis)
       (helper "BUTLAST" #'butlast)
+      (helper "IDENTITY" #'identity)
+      (install-scan-helpers s #'helper)
       (helper "MEMBER-IF" #'member-if)
       (helper "REDUCE" #'reduce)
       (helper "SUBSTITUTE" #'substitute)

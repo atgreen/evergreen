@@ -322,6 +322,7 @@
         ;; Quoted designators can be nested inside literal lists. Resolve
         ;; their libraries before deciding which private sources to load.
         (when (or (invokes-p)
+                  (some (lambda (n) (and (symbolp n) (eq (symbol-package n) sequences))) names)
                   (gethash (library-binding s (standard-name s "FDEFINITION")) slots)
                   (gethash (library-binding s (standard-name s "SYMBOL-FUNCTION")) slots))
           (setf literal-edges (encode-literal-graph s)
@@ -329,8 +330,8 @@
           (loop for symbol across (session-symbol-pool s)
                 for binding = (library-binding s symbol)
                 do (if binding (allocate-slot binding) (primitive-slot symbol))))
-        ;; OPEN in the input library uses physical pathnames.
-        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop)))) names)
+        ;; Sequence errors also reach package-backed stream endpoints.
+        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop sequences)))) names)
                   (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
                   (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
                   (position (target-symbol w "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))

@@ -7,10 +7,6 @@
   (vector 1 symbol value))
 
 #+egcl
-(defun helper-designator (s fn)
-  (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn))
-
-#+egcl
 (defun helper-callable (s name)
   ;; Only source definitions have late binding. Library operations and
   ;; primitives must still go through the compiler's ordinary resolution.
@@ -320,11 +316,10 @@
       (helper "CHAR-DOWNCASE" #'char-downcase)
       (helper "IDENTITY" #'identity)
       (helper "CONSTANTLY" #'constantly)
-      (helper "FIND" #'find)
+      (install-scan-helpers s #'helper)
       (helper "STRING-UPCASE" #'string-upcase)
       (helper "SUBSEQ" #'subseq)
       (helper "REPLACE" #'replace)
-      (helper "POSITION-IF" #'position-if)
       (helper "SUBTYPEP" #'subtypep)
       (helper "REDUCE"
               (lambda (fn sequence &rest options)
@@ -544,7 +539,10 @@
                     (emit-generic-entries s)
                     ;; Discover function designators inside quoted lists
                     ;; before package initialization adds the CL exports.
-                    (when (or (gethash (library-binding s (standard-name s "FDEFINITION")) slots)
+                    ;; Sequence fallbacks may invoke a quoted predicate even
+                    ;; when no source body contains an explicit FUNCALL.
+                    (when (or (needed (world-sequence-package world))
+                              (gethash (library-binding s (standard-name s "FDEFINITION")) slots)
                               (gethash (library-binding s (standard-name s "SYMBOL-FUNCTION")) slots)
                               (some (lambda (body)
                                       (and body
@@ -574,9 +572,11 @@
                                        (declare (ignore ,args))
                                        (,(standard-name s "ERROR")
                                          ',(standard-name s "UNDEFINED-FUNCTION") :name ',name)))))))
-                    ;; OPEN in the input library uses physical pathnames.
+                    ;; Sequence errors reach condition reporting and stream
+                    ;; endpoints after the package library's turn has passed.
                     (when (or (needed (world-reader-package world))
                               (needed (world-mop-package world))
+                              (needed (world-sequence-package world))
                               (needed (world-input-package world))
                               (needed (world-stream-package world))
                               (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
