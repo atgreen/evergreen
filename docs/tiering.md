@@ -211,9 +211,10 @@ For the entry guard diagnostic run
 target/release/egcl --profile --script tests/preview/profile-entry.lisp 20000
 ```
 
-The result is 50000. ACCUMULATE reports `:ENTRY-CHECKS ((0 . 4) (2))`.
-Argument zero must be a simple vector of length at least four. Argument
-two must be a fixnum. The decision log describes a proposed compilation.
+The result is 50000. ACCUMULATE reports `:ENTRY-CHECKS ((0 . 4) (1) (2))`.
+Argument zero must be a simple vector of length at least four. The
+trip limit and seed must be fixnums for this version. The decision
+log describes a proposed compilation.
 The [native fixtures](../tests/targets/rotation.rs) actually run scalar
 and grouped profiled code with these kinds of assumptions.
 
@@ -240,6 +241,16 @@ a proved fixnum result or the successful result of guarded arithmetic.
 Otherwise retain the operand test. Overflow still exits at the exact
 arithmetic operation. A mutable vector element always needs its own
 type check. Profile frequency alone cannot justify removing a test.
+
+A signed loop exit with at least 256 sampled fallthroughs can reuse
+the same proof for each comparison operand. This threshold is a cost
+heuristic. An index initialized to zero and advanced by a proved unit
+addition needs no additional check. A bound from an argument requires
+an entry check. If any backedge supplies an unchecked value such as a
+mutable array element, keep the affected operand check at the comparison.
+The move schedule carries a two-bit mask into both native emitters.
+The signed comparison and exit remain in the loop. Cold comparisons,
+T1 templates and OSR jobs still test both operands.
 
 Native entry and backward jump sites count visits. Named calls observe
 the actual callable version loaded for dispatch. Conditional branches

@@ -123,6 +123,8 @@ pub fn entry_guards(w: &mut Window, bodies: [usize; 3]) {
             assert_eq!(w.last_deopts, usize::from(tier != 0));
             assert!(w.conses.store_element(owner, i, 2));
         }
+        assert_eq!(unsafe { w.invoke(body, &[half, owner, 0, 0]) }, Err(4));
+        assert_eq!(w.last_deopts, usize::from(tier != 0));
         let max = isize::MAX as usize - 1;
         assert_eq!(unsafe { w.invoke(body, &[8, owner, max, 10]) }, Err(4));
         assert_eq!(w.last_deopts, usize::from(tier != 0));
@@ -152,5 +154,22 @@ pub fn extremes(w: &mut Window, bodies: [usize; 2]) {
             check(lo, hi, lo + 2 * n, lo + 2 * n);
         }
         check(hi, lo, 0, hi);
+    }
+}
+
+pub fn changing_bound(w: &mut Window, bodies: [usize; 2]) {
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (tier, body) in bodies.into_iter().enumerate() {
+        let owner = w.conses.vector(1, 2).unwrap();
+        assert_eq!(unsafe { w.invoke(body, &[0, 6, owner]) }.unwrap()[1], 2);
+        assert!(w.conses.store_element(owner, 0, half));
+        // A zero-trip invocation never observes the bad element.
+        assert_eq!(unsafe { w.invoke(body, &[0, 0, owner]) }.unwrap()[1], 0);
+        assert_eq!(w.last_deopts, 0);
+        // The first comparison succeeds. The next must reject the new bound.
+        assert_eq!(unsafe { w.invoke(body, &[0, 6, owner]) }, Err(4));
+        assert_eq!(w.last_deopts, 0);
+        assert_eq!(unsafe { w.invoke(body, &[half, 6, owner]) }, Err(4));
+        assert_eq!(w.last_deopts, tier);
     }
 }

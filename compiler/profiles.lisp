@@ -236,13 +236,30 @@ All incoming values of a phi must qualify, including every backedge."
               (t (return-from fixnum-dependencies nil))))
     (values t checks)))
 
+(defvar *hoist-loop-tests* t "Apply entry fixnum proofs to hot signed loop exits.")
+
+(defun hot-loop-tests (machine)
+  ;; Select by observed trips. Proofs must still cover all predecessors.
+  (let ((tests (make-hash-table)))
+    (when *hoist-loop-tests*
+      (dolist (region (machine-function-regions machine))
+        (dolist (exit (natural-loop-exits region))
+          (let* ((block (arc-from exit))
+                 (test (car (last (bb-instructions block))))
+                 (body (find :next (bb-outgoing block) :key #'arc-kind)))
+            (when (and (eq :exit (arc-kind exit)) test
+                       (member (instruction-op test) '(:exit-ge :exit-lt))
+                       body (>= (or (arc-samples body) 0) 256))
+              (setf (gethash test tests) t))))))
+    tests))
+
 (defun hoist-loop-guards (machine analysis)
   ;; Only ordinary fixed-arity entry dominates all operations here.
   ;; Copies of an entry vector retain its immutable layout and length.
   ;; Always read elements through the current (possibly relocated) owner.
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (arity (core-function-arity core))
-         (loops (make-hash-table)) vectors fixnums arithmetic)
+         (loops (make-hash-table)) (tests (hot-loop-tests machine)) vectors fixnums candidates)
     (when (or (core-function-minimum core) (core-function-rest-p core)
               (not (machine-function-regions machine)))
       (return-from hoist-loop-guards machine))
@@ -264,8 +281,12 @@ All incoming values of a phi must qualify, including every backedge."
                    (if prior (setf (cdr prior) (max size (cdr prior)))
                        (push (cons home size) vectors)))
                  (setf (machine-op-opcode op) :vector-read))))
-            ((:guard-add :guard-sub) (push op arithmetic))))))
-    (dolist (op arithmetic)
+            (:template
+             (when (and (gethash (machine-op-source op) tests)
+                        (equal (machine-op-clobbers op) '(:flags)))
+               (push op candidates)))
+            ((:guard-add :guard-sub) (push op candidates))))))
+    (dolist (op candidates)
       (loop for input in (machine-op-inputs op) for bit from 0 do
         (multiple-value-bind (proved requirements) (fixnum-dependencies machine input)
           (when (and proved (every (lambda (i) (and (< i arity) (not (assoc i vectors))))

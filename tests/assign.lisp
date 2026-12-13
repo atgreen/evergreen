@@ -428,3 +428,6 @@
 
 (egcl.abi::save-test "EXTREME-T1" 232 1 3 4 (core-function-operations (extreme-core)))
 (save-assigned "EXTREME-T2" (extreme-machine :x64))
+
+(egcl.abi::save-test "BOUND-T1" 234 1 3 4 (core-function-operations (changing-bound-core)))
+(save-assigned "BOUND-T2" (changing-bound-machine :x64))

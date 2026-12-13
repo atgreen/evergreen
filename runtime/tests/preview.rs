@@ -1233,7 +1233,7 @@ fn native_profile_feedback() {
         "/../tests/preview/profile-entry.lisp"
     );
     let hot = run(&["--profile", "--script", entry, "20000"], Ok("50000\n"));
-    assert!(hot.contains(":ENTRY-CHECKS ((0 . 4) (2))"), "{hot}");
+    assert!(hot.contains(":ENTRY-CHECKS ((0 . 4) (1) (2))"), "{hot}");
     let cold = run(&["--profile", "--script", entry, "3"], Ok("6\n"));
     assert!(!cold.contains(":ENTRY-CHECKS ("), "{cold}");
     run(

@@ -1,5 +1,7 @@
 ;;; Loaded after the cross-compiler and generated ABI definitions.
 (in-package #:egcl.xc)
+;; Training loads the T1 compiler alone. T2 defines these dynamic switches.
+(declaim (special *group-distance-proof* *hoist-loop-tests*))
 
 (defun benchmark-cores ()
   (let* ((s (new-session))
@@ -68,6 +70,11 @@
                                   sum (count :vector-read block :key #'machine-op-opcode)))))
         (assert (= copies (count :guard-aref guards :key #'second))))
     (assert (<= copies (count :guard-add guards :key #'second)))
+    (when *hoist-loop-tests*
+      (assert (assoc 0 (machine-function-entry-checks machine)))
+      (let* ((id (first (find :exit-ge (core-function-operations core) :key #'second)))
+             (test (gethash id (move-schedule-comparisons (schedule-assignment machine)))))
+        (assert (= 3 (assigned-comparison-fixnum-mask test)))))
     (when (and group *group-distance-proof*)
       (assert (= copies (count :guard-add guards :key #'second)))
       (assert (= copies (loop for block across (machine-function-blocks machine)
@@ -77,7 +84,11 @@
 (defun compile-pair (path workload tier)
   ;; The host compiler is already loaded. Include target reading, lowering,
   ;; the required baseline bodies and any second-tier emission in this clock.
-  (flet ((now () (multiple-value-bind (s n) (sb-unix:clock-gettime sb-unix:clock-monotonic)
+  (flet ((enabled (first-tier)
+           ;; Each successive study enables one more general optimizer pass.
+           (let ((order '("DIRECT4" "TEST4" "POLL4" "RANGE4" "PHI4" "BOUNDS4")))
+             (member tier (member first-tier order :test #'equal) :test #'equal)))
+         (now () (multiple-value-bind (s n) (sb-unix:clock-gettime sb-unix:clock-monotonic)
                    (+ (* s 1000000000) n)))
          (baseline (core id)
            (egcl.abi::emit-baseline id 1 (core-function-arity core)
@@ -99,13 +110,15 @@
            (base (let ((egcl.abi::*profile-t1* (equal tier "TRAIN")))
                    (baseline core id)))
            (object (cond ((member tier '("BASE" "TRAIN") :test #'equal) base)
-                         ((member tier '("PGO" "PGO4" "HOMES" "ENTRY" "ENTRY4" "DIRECT4" "TEST4" "POLL4" "RANGE4" "PHI4") :test #'equal)
+                         ((or (enabled "DIRECT4")
+                              (member tier '("PGO" "PGO4" "HOMES" "ENTRY" "ENTRY4") :test #'equal))
                           (let ((*select-data-moves* (not (equal tier "HOMES")))
-                                (*direct-operands* (member tier '("DIRECT4" "TEST4" "POLL4" "RANGE4" "PHI4") :test #'equal))
-                                (*allocated-tests* (member tier '("TEST4" "POLL4" "RANGE4" "PHI4") :test #'equal))
-                                (*split-polls* (member tier '("POLL4" "RANGE4" "PHI4") :test #'equal))
-                                (*group-distance-proof* (member tier '("RANGE4" "PHI4") :test #'equal))
-                                (*coalesce-phis* (equal tier "PHI4")))
+                                (*direct-operands* (enabled "DIRECT4"))
+                                (*allocated-tests* (enabled "TEST4"))
+                                (*split-polls* (enabled "POLL4"))
+                                (*group-distance-proof* (enabled "RANGE4"))
+                                (*coalesce-phis* (enabled "PHI4"))
+                                (*hoist-loop-tests* (enabled "BOUNDS4")))
                             (trained-body path workload core id
                                           (not (member tier '("PGO" "ENTRY") :test #'equal))
                                           (or *direct-operands* (eql 0 (search "ENTRY" tier))))))

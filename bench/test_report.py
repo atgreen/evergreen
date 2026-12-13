@@ -55,6 +55,27 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_bounds(self):
+        self.make_rows(pairs.BOUNDS)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="PHI4")
+        self.assertEqual(output.getvalue().count("BOUNDS4/PHI4 "), 2)
+        for control in ("SPEED", "TYPED"):
+            self.assertEqual(output.getvalue().count("BOUNDS4/" + control + " "), 1)
+
+    def test_paired_cycles(self):
+        self.make_rows(pairs.BOUNDS)
+        for row in self.rows:
+            row["cycles"] = report.BATCH * 2
+            if row["tier"] == "BOUNDS4":
+                row["ops"] *= 2
+                row["sum"] *= 2
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="PHI4")
+        self.assertEqual(output.getvalue().count("Cycles per element  BOUNDS4/PHI4 0.5000"), 2)
+
     def test_phis(self):
         self.make_rows(pairs.PHIS)
         for row in self.rows:
