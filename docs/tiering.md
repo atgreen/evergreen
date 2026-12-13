@@ -670,10 +670,16 @@ or exit are marked to stay in their homes.
 
 The general allocator assigns unboxed binary32 copies to XMM2–15 on
 x86-64 and S2–31 on AArch64. Each scalar reserves its entire vector
-register. Registers 0 and 1 in each vector bank hold checked inputs.
+register. Registers 0 and 1 in each vector bank are temporary inputs.
 Across a straight-line sequence of single ADD and MUL operations, track
-the next use of each SSA result. Reuse dying operands, then evict the
-value whose next use is farthest away, including the new result among
+the next use of each SSA input and result. A two-bit mask requests a
+tag check and extraction for each missing operand. Load directly into
+a persistent register when the value has another use and space permits.
+Repeated operands share one check even with only temporary registers.
+Keep both operands available until the instruction reads them. The
+verifier checks both reads after applying all loads, clearing temporary
+registers at each instruction. Reuse dying operands, then evict the
+value whose next use is farthest away, including the new value among
 the candidates. On x86-64 commute these operations when the destination
 reuses the second input. Keep separate arithmetic instructions.
 

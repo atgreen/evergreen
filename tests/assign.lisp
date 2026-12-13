@@ -522,15 +522,17 @@
            (hi (first bank)))
       (flet ((choice (id) (gethash id (assignment-singles plan))))
         (assert (equal (single-placement-inputs (choice 3))
-                       (list (car (last bank)) (car (last bank)))))
+                       (make-list 2 :initial-element (or (car (last bank)) 0))))
         ;; With one register the nearer second result evicts the first.
         (assert (equal (single-placement-inputs (choice 4))
-                       (list (when (= n 2) hi) (car (last bank)))))
-        (assert (equal (single-placement-inputs (choice 7)) '(nil nil)))
+                       (list (if (= n 2) hi 0) (or (car (last bank)) 1))))
+        (assert (= 3 (single-placement-loads (choice 7))))
         (when (eq target :x64) (save-assigned (format nil "F32-PRESSURE-~D" n) m))
         ;; An old physical copy is invalid after a poll or eviction.
         (when hi
-          (setf (first (single-placement-inputs (choice (if (= n 1) 4 7)))) hi)
+          (let ((bad (choice (if (= n 1) 4 7))))
+            (setf (first (single-placement-inputs bad)) hi
+                  (single-placement-loads bad) (logand 2 (single-placement-loads bad))))
           (allocation-must-fail m plan)))))
   (let ((m (single-pressure-machine target 1)))
     (dolist (bad (list '(1) '(3 3) (list (single-register-count target))))
@@ -546,9 +548,30 @@
          (m (build-assigned-machine core 367 1))
          (table (assignment-singles (machine-function-assignment m))))
     (assert (null (single-placement-result (gethash 1 table))))
-    (assert (equal '(nil nil) (single-placement-inputs (gethash 5 table))))))
+    (assert (= 1 (single-placement-loads (gethash 5 table))))))
 
 (egcl.abi::save-test "SPILL-CHAIN-T1" 370 1 10 11 (core-function-operations (spill-chain-core)))
 (save-assigned "SPILL-CHAIN-T2" (spill-chain-machine :x64))
 (egcl.abi::save-test "PREFIX-T1" 372 1 3 5 (core-function-operations (prefix-core)))
 (save-assigned "PREFIX-T2" (prefix-machine :x64))
+
+(dolist (target '(:x64 :arm64))
+  (let* ((m (single-reuse-machine target 4))
+         (plan (machine-function-assignment m))
+         (table (assignment-singles plan))
+         (first (gethash 1 table))
+         (second (gethash 2 table)))
+    (assert (equal (single-placement-inputs second) (reverse (single-placement-inputs first))))
+    (assert (every (lambda (r) (member r (assignment-single-bank plan)))
+                   (single-placement-inputs first)))
+    (assert (equal '(3 0 0 0 3)
+                   (loop for id in '(1 2 3 4 6) collect (single-placement-loads (gethash id table)))))
+    (setf (single-placement-loads first) 1)
+    (allocation-must-fail m plan)
+    (setf (single-placement-loads first) 3
+          (second (single-placement-inputs first)) (first (single-placement-inputs first)))
+    (allocation-must-fail m plan)))
+
+(egcl.abi::save-test "F32-REUSE-T1" 374 1 2 6 (core-function-operations (single-reuse-core)))
+(dotimes (n 5)
+  (save-assigned (format nil "F32-REUSE-~D" n) (single-reuse-machine :x64 n)))

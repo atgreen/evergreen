@@ -53,6 +53,8 @@ fn main() {
     single::check(&mut loops, &floats, exit);
     let pressure = [366, 367, 368, 369].map(|id| install(&mut loops, id));
     single::pressure(&mut loops, &pressure);
+    let reuse = [374, 375, 376, 377, 378, 379].map(|id| install(&mut loops, id));
+    single::reuse(&mut loops, &reuse);
     let prefix = [372, 373].map(|id| install(&mut loops, id));
     pressure::prefix(&mut loops, prefix);
     let chain = [370, 371].map(|id| install(&mut loops, id));
