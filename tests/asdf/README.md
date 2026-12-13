@@ -52,8 +52,13 @@ The [APPENDF probe](appendf.lisp) uses that same prefix and extracts the
 original DEFINE-MODIFY-MACRO form from the later list utilities. It uses
 the real WITH-UPGRADABILITY macro, skipping the intervening debug utility.
 Compile-time and native calls check argument order, result identity, a
-DEFSETF accessor and a symbol macro. The full provider next reaches
-CHECK-TYPE in LENGTH=N-P at line 1342 before linking.
+DEFSETF accessor and a symbol macro.
+
+The [list utility probe](list-utils.lisp) adds the original list
+manipulation and property-list sections to the upgrade prefix. It checks
+proper and dotted lists, negative count rejection, ENSURE-LIST and
+both removal functions using LOOP ON with CDDR. The full provider next
+requires SUBTYPEP when evaluating the character hierarchy at read time.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

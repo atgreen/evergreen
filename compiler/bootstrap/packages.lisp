@@ -150,6 +150,7 @@
       (helper "SEARCH" #'search)
       (helper "LENGTH" #'length)
       (helper "CONSP" #'consp)
+      (helper "LISTP" #'listp)
       (helper "MAKE-STRING-OUTPUT-STREAM" #'make-string-output-stream)
       (helper "GET-OUTPUT-STREAM-STRING" #'get-output-stream-string)
       (helper "WRITE-STRING" #'write-string)

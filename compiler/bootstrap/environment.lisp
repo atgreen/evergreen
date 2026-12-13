@@ -211,6 +211,26 @@
                                 (let ((half (ash 1 (1- n))))
                                   (list (- half) (1- half))))))))))))
 
+(defun integer-range-form (s spec value host)
+  ;; Unbounded INTEGER types can admit bignums. Keep these calls out
+  ;; of the fixnum-only rewrite and preserve open endpoint semantics.
+  (let ((numbers (world-number-package (session-world s))))
+    (when (and (or numbers host)
+               (or (eq spec 'integer)
+                   (and (consp spec) (eq (first spec) 'integer)
+                        (typep (rest spec) '(or null (cons t null) (cons t (cons t null)))))))
+      (destructuring-bind (&optional (low '*) (high '*)) (and (consp spec) (cdr spec))
+        (flet ((endpoint (x)
+                 (cond ((eq x '*) nil)
+                       ((typep x '(signed-byte 63)) x)
+                       ((typep x '(cons (signed-byte 63) null)) (car x))
+                       (t (return-from integer-range-form nil)))))
+          (let ((a (endpoint low)) (b (endpoint high)))
+            (if host
+                `(typep ,value ',spec)
+                `(,(intern "%INTEGER-RANGE" numbers) ,value
+                  ,a ,(consp low) ,b ,(consp high)))))))))
+
 (defvar *tag-test* (make-symbol "TAG-TEST"))
 
 ;; Match target symbols by identity, including the imported syntax names.
@@ -291,6 +311,7 @@
                   (if host
                       `(typep ,value '(integer ,@bounds))
                       (list* *fixnum-test* value bounds)))
+                 ((integer-range-form s type value host))
                  (kind
                   (if host
                       (let ((predicate (second (find kind *tag-predicates* :key #'third))))
@@ -578,6 +599,11 @@
   (let* ((s (environment-session env)) (name (call-name s form))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (cond ((/= (length args) 1) form)
+          ((member name *composed-accessors*)
+           (let ((text (symbol-name name)) (value (car args)))
+             (loop for i downfrom (- (length text) 2) to 1
+                   do (setf value (list (if (char= (char text i) #\A) 'car 'cdr) value)))
+             value))
           ((eq name 'rest) (list 'cdr (car args)))
           (t (list 'car (accessor-cell name (car args)))))))
 
@@ -587,7 +613,7 @@
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
 (defun install-environment-helpers (s)
-  (dolist (name (cons 'rest *ordinal-accessors*))
+  (dolist (name (cons 'rest (append *ordinal-accessors* *composed-accessors*)))
     (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
   (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)

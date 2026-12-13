@@ -70,3 +70,10 @@
 (defun %<= (x &rest xs) (%ordered :<= x xs))
 (defun %>= (x &rest xs) (%ordered :>= x xs))
 (defun %= (x &rest xs) (%ordered := x xs))
+
+;;; The preview's only integer representation is the tagged fixnum.
+;;; All unbounded interval tests enter here, including bare INTEGER.
+(defun %integer-range (value low low-open high high-open)
+  (and (typep value 'fixnum)
+       (or (null low) (if low-open (%less low value) (not (%less value low))))
+       (or (null high) (if high-open (%less value high) (not (%less high value))))))

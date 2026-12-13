@@ -54,6 +54,12 @@
             (t (error "Unavailable target symbol ~A:~A"
                       (gethash pkg (world-names world)) name))))))
 
+(defparameter *composed-accessors*
+  '(caar cadr cdar cddr
+    caaar caadr cadar caddr cdaar cdadr cddar cdddr
+    caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
+    cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
+
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :evaluator evaluator))
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
@@ -62,14 +68,14 @@
     (dolist (key (append '(:internal :external :inherited) features))
       (when (keywordp key) (setf (gethash (symbol-name key) (world-keywords w)) key)))
     ;; Only syntax and operations with compatible expansion-time semantics.
-    (dolist (s '(nil t quote function lambda let let* if progn prog1 declare ignore special type the simple-vector
+    (dolist (s (append *composed-accessors* '(nil t quote function lambda let let* if progn prog1 declare ignore special type the simple-vector
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
                  list list* append nconc cons car cdr atom eq eql equal
                  + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
                  notinline inline locally ftype optimize declaration
                  speed safety debug space compilation-speed ignorable dynamic-extent
                  assoc nth-value first second third fourth fifth sixth seventh eighth ninth tenth
-                 rest nth nthcdr or and not cond case otherwise))
+                 rest nth nthcdr or and not cond case otherwise)))
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))

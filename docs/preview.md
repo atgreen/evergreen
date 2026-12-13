@@ -314,7 +314,9 @@ DOLIST with a result form, counted DOTIMES and LOOP, single-form LOOP WHILE DO,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 The shared front end expands direct FIRST through TENTH and REST calls
-to CAR and CDR. The sequence library provides function objects and an
+to CAR and CDR. All 28 composed CAR/CDR accessors of depth two through
+four support direct calls, function designators and SETF. The sequence
+library provides function objects and an
 iterative NTHCDR for runtime indices. SETF handles these ordinal places,
 NTH, CAR, CDR and REST and evaluates successive pairs in order.
 [Generalized places](../tests/preview/places.lisp) support short and
@@ -330,6 +332,11 @@ for FIXNUM, bounded integer intervals that fit a fixnum, and the types
 tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, FUNCTIONP, CHARACTERP, STRINGP,
 SIMPLE-STRING-P and SIMPLE-VECTOR-P. These predicates and NOT also
 work directly or via FUNCALL with a literal function name.
+[Bare INTEGER and unbounded intervals](../tests/preview/intervals.lisp)
+use a numeric library call. This keeps unbounded tests distinct from
+the fixnum-only optimizer. The preview supports fixnum endpoints,
+including exclusive bounds, and currently represents only fixnum
+integers at run time.
 Syntax and declarations are restricted. Numeric overflow beyond the
 bootstrap range signals an error. Deep recursion can exhaust the native
 stack. The printer is diagnostic and does not escape symbol names.

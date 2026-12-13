@@ -2220,6 +2220,71 @@ fn asdf_appendf() {
 }
 
 #[test]
+fn composed_accessors() {
+    // Build the argument from the inside out. A single wrong CAR/CDR
+    // step takes the empty branch instead of reaching the leaf.
+    let mut forms = vec![];
+    for depth in 2..=4 {
+        for bits in 0..(1 << depth) {
+            let mut path = String::new();
+            let mut tree = "41".to_string();
+            for index in 0..depth {
+                if bits & (1 << index) == 0 {
+                    path.push('a');
+                    tree = format!("(cons {tree} nil)");
+                } else {
+                    path.push('d');
+                    tree = format!("(cons nil {tree})");
+                }
+            }
+            forms.push(format!(
+                "(let ((x {tree})) (setf (c{path}r x) (+ (c{path}r x) 1)) (funcall 'c{path}r x))"
+            ));
+        }
+    }
+    let expression = format!("(values {})", forms.join(" "));
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--eval", &expression],
+            Ok(&"42\n".repeat(28)),
+        );
+    }
+}
+
+#[test]
+fn asdf_list_utilities() {
+    let source = include_str!("../../lisp/asdf.lisp");
+    let start = source.find(";;; List manipulation\n").unwrap();
+    let end = start + source[start..].find(";;; Sequences\n").unwrap();
+    let lists = &source[start..end];
+    let probe = include_str!("../../tests/asdf/list-utils.lisp");
+    asdf_prefix_probe(
+        "lists",
+        ";;; Magic debugging help",
+        &format!("{lists}\n{probe}"),
+        &"(T T NIL NIL NIL :NEGATIVE (:ITEM) (:B 2) (:B 2))\n".repeat(2),
+    );
+}
+
+#[test]
+fn unbounded_integer_intervals() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/intervals.lisp"
+    );
+    let expected = concat!(
+        "((T NIL T NIL T NIL NIL) (T T NIL NIL T NIL NIL) ",
+        "(T T NIL T T NIL NIL) (NIL NIL NIL NIL NIL NIL NIL))\n",
+    );
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(&expected.repeat(2)),
+        );
+    }
+}
+
+#[test]
 fn asdf_substring_search() {
     for tier in ["T1", "allocated"] {
         run(

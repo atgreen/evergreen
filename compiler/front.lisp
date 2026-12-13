@@ -79,7 +79,8 @@ slots. Assign each ID before following either edge, including backedges."
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
-                      ((or (member name *ordinal-accessors*) (member name '(rest nth nthcdr))
+                      ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
+                           (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
                            (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
@@ -646,6 +647,9 @@ slots. Assign each ID before following either edge, including backedges."
                                    (new :array-size src))))))))
                ((eq (car x) (standard-name s "SETF"))
                 (destructuring-bind (place rhs) (cdr x)
+                  (when (and (consp place) (member (car place) *composed-accessors*))
+                    (unless (= (length place) 2) (error "Invalid accessor place ~S" place))
+                    (setf place (transform-accessor place env)))
                   (when (and packages (consp place))
                     (cond ((eq (car place) (standard-name s "DOCUMENTATION"))
                            (destructuring-bind (object kind) (cdr place)
