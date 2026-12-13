@@ -24,3 +24,15 @@
   (with-open-file (out (concatenate 'string prefix ".bin") :direction :output
                        :element-type '(unsigned-byte 8))
     (emit-comparison :x64 out)))
+
+;; Save standalone text for disassembly without object metadata.
+(when (equal (fifth sb-ext:*posix-argv*) "reuse")
+  (dotimes (n 5)
+    (let* ((prefix (format nil "~A-~D" (fourth sb-ext:*posix-argv*) n))
+           (object (emit-assigned-x64 (single-reuse-machine :x64 n)))
+           (size (loop for i below 4 sum (ash (aref object (+ 44 i)) (* 8 i)))))
+      (with-open-file (out (concatenate 'string prefix ".text") :direction :output
+                           :element-type '(unsigned-byte 8))
+        (write-sequence object out :start (- (length object) size)))
+      (with-open-file (out (concatenate 'string prefix ".s") :direction :output)
+        (write-string (arm64-assembly (single-reuse-machine :arm64 n) :installable t) out)))))

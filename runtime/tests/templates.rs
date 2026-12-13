@@ -188,6 +188,16 @@ fn native_pipeline() {
         "F32-PRESSURE-2",
     ]
     .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    let reuse = [
+        "F32-REUSE-T1",
+        "F32-REUSE-0",
+        "F32-REUSE-1",
+        "F32-REUSE-2",
+        "F32-REUSE-3",
+        "F32-REUSE-4",
+    ]
+    .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::reuse(&mut floats, &reuse);
     single::pressure(&mut floats, &pressure);
     check_source(
         &files["BIAS-FORM"],

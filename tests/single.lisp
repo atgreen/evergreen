@@ -33,3 +33,20 @@
                                       :single-bank bank)))
     (setf (machine-function-assignment machine) plan)
     machine))
+
+(defun single-reuse-core ()
+  ;; The first pair is needed again while the product is still live.
+  (make-core-function :arity 2 :homes 6
+    :operations '((1 :single-mul 2 0 1)
+                  (2 :single-add 3 1 0)
+                  (3 :single-mul 4 0 0)
+                  (4 :single-add 5 2 3)
+                  (5 :poll)
+                  (6 :single-add 3 0 1)
+                  (7 :return 5 4 3))))
+
+(defun single-reuse-machine (target n)
+  (let* ((machine (build-live-machine (single-reuse-core) 374 1 :target target))
+         (bank (subseq (reverse (single-register-bank target)) 0 n)))
+    (setf (machine-function-assignment machine) (assign-machine machine :single-bank bank))
+    machine))
