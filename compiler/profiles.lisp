@@ -488,4 +488,4 @@ and recovery uses for precisely the arithmetic guards we actually emit."
     (let ((batch (read *standard-input* nil nil)))
       (when batch
         (format *error-output* "~S~%" (cons :egcl-decisions (profile-decisions cores batch))))))
-  (sb-ext:exit :code 0))
+  (host-exit 0))

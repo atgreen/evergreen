@@ -50,10 +50,11 @@
                  (make-private-package world))))
     ;; Resolve conflicts before importing any inherited names. SHADOW
     ;; must create local symbols even for the names T and NIL.
-    (shadow shadows pkg)
-    (shadowing-import shadowing-imports pkg)
-    (use-package packages pkg)
-    (import imports pkg)
+    ;; Legacy EGCL hosts reject an empty designator list.
+    (when shadows (shadow shadows pkg))
+    (when shadowing-imports (shadowing-import shadowing-imports pkg))
+    (when packages (use-package packages pkg))
+    (when imports (import imports pkg))
     (dolist (s interns) (intern s pkg))
     (dolist (s exports) (export (intern s pkg) pkg))
     (setf (gethash pkg (world-names world)) name)
@@ -209,3 +210,116 @@
     (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
     (select-package w "CL-USER")
     w))
+
+;;; Bootstrap host boundary. SBCL is the primary host. Any other ANSI
+;;; host, such as an older EGCL on a target without an SBCL port, must
+;;; produce the same artifacts, so these definitions use only portable
+;;; arithmetic outside the SBCL branches.
+
+(defun ieee-bits (x precision exponent-bits)
+  "Encode a finite float as an IEEE 754 interchange bit pattern."
+  (let* ((bias (1- (ash 1 (1- exponent-bits))))
+         (sign (if (minusp (float-sign x)) (ash 1 (+ precision exponent-bits -1)) 0)))
+    (if (zerop x)
+        sign
+        (multiple-value-bind (m e) (integer-decode-float x)
+          ;; Subnormal inputs may decode with fewer significant digits.
+          (loop while (< m (ash 1 (1- precision))) do (setf m (ash m 1) e (1- e)))
+          (let ((biased (+ e (1- precision) bias)))
+            (when (>= biased (1- (ash 1 exponent-bits)))
+              (error "Non-finite float ~S" x))
+            (logior sign
+                    (if (plusp biased)
+                        (logior (ash biased (1- precision)) (- m (ash 1 (1- precision))))
+                        (ash m (1- biased)))))))))
+
+(defun ieee-float (bits precision exponent-bits type)
+  "Decode a finite IEEE 754 interchange bit pattern as a float of TYPE."
+  (let* ((bias (1- (ash 1 (1- exponent-bits))))
+         (fraction (ldb (byte (1- precision) 0) bits))
+         (biased (ldb (byte exponent-bits (1- precision)) bits))
+         (magnitude
+           (cond ((= biased (1- (ash 1 exponent-bits)))
+                  (error "Non-finite float bits #x~X" bits))
+                 ((zerop biased)
+                  (scale-float (coerce fraction type) (- 1 bias (1- precision))))
+                 (t (scale-float (coerce (+ fraction (ash 1 (1- precision))) type)
+                                 (- biased bias (1- precision)))))))
+    (if (logbitp (+ precision exponent-bits -1) bits) (- magnitude) magnitude)))
+
+(defun host-single-float-bits (x)
+  #+sbcl (ldb (byte 32 0) (sb-kernel:single-float-bits x))
+  #-sbcl (ieee-bits x 24 8))
+
+(defun host-double-float-bits (x)
+  #+sbcl (ldb (byte 64 0) (sb-kernel:double-float-bits x))
+  #-sbcl (ieee-bits x 53 11))
+
+(defun host-make-single-float (bits)
+  #+sbcl (sb-kernel:make-single-float (if (logbitp 31 bits) (- bits (ash 1 32)) bits))
+  #-sbcl (ieee-float (ldb (byte 32 0) bits) 24 8 'single-float))
+
+(defun host-make-double-float (bits)
+  #+sbcl (sb-kernel:make-double-float (let ((hi (ldb (byte 32 32) bits)))
+                                        (if (logbitp 31 hi) (- hi (ash 1 32)) hi))
+                                      (ldb (byte 32 0) bits))
+  #-sbcl (ieee-float (ldb (byte 64 0) bits) 53 11 'double-float))
+
+;;; EGCL binds its script arguments in the top-level environment only,
+;;; so capture them while loading.
+#+(and egcl (not sbcl))
+(defvar *host-arguments* cl-user::*command-line-args*)
+
+(defun host-argv ()
+  "The host program name followed by the user arguments."
+  #+sbcl sb-ext:*posix-argv*
+  #+(and egcl (not sbcl)) (cons "egcl" *host-arguments*)
+  #-(or sbcl egcl) (error "Unsupported bootstrap host"))
+
+(defun host-utf-8-octets (string)
+  (let ((out (make-array (length string) :element-type '(unsigned-byte 8)
+                                         :adjustable t :fill-pointer 0)))
+    (loop for ch across string
+          for c = (char-code ch)
+          do (flet ((put (n) (vector-push-extend n out)))
+               (cond ((< c #x80) (put c))
+                     ((< c #x800) (put (logior #xc0 (ash c -6)))
+                      (put (logior #x80 (ldb (byte 6 0) c))))
+                     ((< c #x10000) (put (logior #xe0 (ash c -12)))
+                      (put (logior #x80 (ldb (byte 6 6) c)))
+                      (put (logior #x80 (ldb (byte 6 0) c))))
+                     (t (put (logior #xf0 (ash c -18)))
+                        (put (logior #x80 (ldb (byte 6 12) c)))
+                        (put (logior #x80 (ldb (byte 6 6) c)))
+                        (put (logior #x80 (ldb (byte 6 0) c)))))))
+    (coerce out '(simple-array (unsigned-byte 8) (*)))))
+
+(defun host-home-directory ()
+  "The user's home directory as a namestring without a trailing slash."
+  #+sbcl (sb-ext:posix-getenv "HOME")
+  #-sbcl (string-right-trim "/" (namestring (user-homedir-pathname))))
+
+(defun host-run-program (program args out err)
+  "Run PROGRAM, searching PATH, and return its exit code or -1."
+  #+sbcl (let ((process (sb-ext:run-program program args :search t
+                                            :input nil :output out :error err)))
+           (if (eq (sb-ext:process-status process) :exited)
+               (sb-ext:process-exit-code process)
+               -1))
+  #-sbcl (progn out err (error "Cannot run ~A on this bootstrap host" program)))
+
+(defun host-binary-output ()
+  "An octet stream on file descriptor 1."
+  #+sbcl (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))
+  #-sbcl (open "/dev/stdout" :direction :output :element-type '(unsigned-byte 8)
+                             :if-exists :append))
+
+(defun host-toplevel (function)
+  "Run FUNCTION as the program. HOST-EXIT with code 0 unwinds to here."
+  (catch 'host-exit (funcall function)))
+
+(defun host-exit (code)
+  #+sbcl (sb-ext:exit :code code)
+  ;; Hosts without an exit primitive report failure through an
+  ;; unhandled error, which they turn into a nonzero process status.
+  #-sbcl (if (zerop code) (throw 'host-exit nil) (error "egcl: exit ~D" code)))

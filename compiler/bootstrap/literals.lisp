@@ -22,13 +22,25 @@
   (defun binary64-value (low high)
     (sb-kernel:make-double-float (signed-word high) low)))
 
-#+egcl
+#+(and egcl #.(cl:if (cl:find-package "EGCL-PRIM") '(:and) '(:or)))
 (progn
   (defun binary32-bits (number) (egcl-prim:single-bits number))
   (defun binary32-value (bits) (egcl-prim:bits-single bits))
   (defun binary64-bits (number)
     (values (egcl-prim:double-low number) (egcl-prim:double-high number)))
   (defun binary64-value (low high) (egcl-prim:words-double low high)))
+
+;;; Older EGCL hosts, such as 0.0.10 on s390x, have no EGCL-PRIM. Encode
+;;; finite values arithmetically through the host boundary in world.lisp.
+#+(and egcl (not sbcl) #.(cl:if (cl:find-package "EGCL-PRIM") '(:or) '(:and)))
+(progn
+  (defun binary32-bits (number) (host-single-float-bits number))
+  (defun binary32-value (bits) (host-make-single-float bits))
+  (defun binary64-bits (number)
+    (let ((bits (host-double-float-bits number)))
+      (values (ldb (byte 32 0) bits) (ldb (byte 32 32) bits))))
+  (defun binary64-value (low high)
+    (host-make-double-float (logior (ash (ldb (byte 32 0) high) 32) (ldb (byte 32 0) low)))))
 
 (defun symbol-home (w symbol)
   (when (symbol-package symbol)

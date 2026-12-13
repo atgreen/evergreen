@@ -4,9 +4,12 @@ use egcl_runtime::{
     object::{LoadError, verify},
 };
 use std::{
-    env,
+    env, fs,
     io::{Read, Write},
-    process::{Command, Stdio},
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
+    process::{self, Child, ChildStdin, Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 macro_rules! compiler {
@@ -82,6 +85,7 @@ Use -- after script or cold-file operands to supply application arguments.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
 Default entry MAIN, default tier T1. Both cold modes run Lisp without SBCL.
+The cross-compiler needs SBCL, or the bootstrap Lisp named by EGCL_HOST_LISP.
 Use trusted sources and images only.";
 
 // None means normal completion. An explicit zero must also stop a REPL.
@@ -95,6 +99,179 @@ fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Op
         return Some((code >> 1) as u8);
     }
     None
+}
+
+fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
+    let mut program = Vec::new();
+    program.extend_from_slice(COMPILER.as_bytes());
+    if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
+        program.extend_from_slice(GRAPH_CHECK.as_bytes());
+    }
+    if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
+        program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+        program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
+    }
+    if tier == "T2-osr" {
+        program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
+    }
+    if profile {
+        program.extend_from_slice(GRAPH_CHECK.as_bytes());
+        program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+        program.extend_from_slice(include_bytes!("../../../../compiler/inline.lisp"));
+        program.extend_from_slice(include_bytes!("../../../../compiler/profiles.lisp"));
+        program.extend_from_slice(
+            b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
+        );
+    }
+    for (name, source) in [
+        (
+            "condition",
+            include_str!("../../../../lisp/conditions.lisp"),
+        ),
+        ("number", include_str!("../../../../lisp/numbers.lisp")),
+        (
+            "package",
+            concat!(
+                include_str!("../../../../lisp/packages.lisp"),
+                "\n",
+                include_str!("../../../../lisp/pathnames.lisp")
+            ),
+        ),
+        (
+            "mop",
+            concat!(
+                include_str!("../../../../lisp/classes.lisp"),
+                "\n",
+                include_str!("../../../../lisp/characters.lisp"),
+                "\n",
+                include_str!("../../../../lisp/mop.lisp")
+            ),
+        ),
+        ("reader", include_str!("../../../../lisp/reader.lisp")),
+        (
+            "syntax",
+            include_str!("../../../../compiler/bootstrap/reader.lisp"),
+        ),
+        ("input", include_str!("../../../../lisp/input.lisp")),
+        (
+            "stream",
+            concat!(
+                include_str!("../../../../lisp/streams.lisp"),
+                include_str!("../../../../lisp/format.lisp")
+            ),
+        ),
+        (
+            "sequence",
+            concat!(
+                include_str!("../../../../lisp/case-table.lisp"),
+                include_str!("../../../../lisp/case.lisp"),
+                include_str!("../../../../lisp/sequences.lisp")
+            ),
+        ),
+        ("vector", include_str!("../../../../lisp/vectors.lisp")),
+        ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
+    ] {
+        let source = source.replace('\\', "\\\\").replace('"', "\\\"");
+        if save {
+            writeln!(
+                program,
+                "(defun egcl.xc::cold-{name}-source () \"{source}\")"
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                program,
+                "(defparameter egcl.xc::*{name}-source* \"{source}\")"
+            )
+            .unwrap();
+        }
+    }
+    if save {
+        program.extend_from_slice(include_bytes!(
+            "../../../../compiler/bootstrap/helpers.lisp"
+        ));
+        program.extend_from_slice(include_bytes!("../../../../compiler/bootstrap/cold.lisp"));
+        program.extend_from_slice(include_bytes!("../../../../compiler/bootstrap/cross.lisp"));
+    } else {
+        // The preview has no separate image. Never bake SBCL's
+        // own version into target macro expansions.
+        if let Some(key) = Window::build_fingerprint(0) {
+            writeln!(
+                program,
+                r#"(setf egcl.xc::*target-runtime* '("{}" "{key}"))"#,
+                env!("CARGO_PKG_VERSION")
+            )
+            .unwrap();
+        }
+        // Preserve the invoking CLI's argv during host macro expansion.
+        program.extend_from_slice(b"(defparameter egcl.xc::*target-argv* '(");
+        for arg in env::args() {
+            let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(program, "\"{escaped}\"").unwrap();
+        }
+        program.extend_from_slice(b"))\n");
+        program.extend_from_slice(PREVIEW.as_bytes());
+    }
+    program
+}
+
+/// A program file removed once the cross-compiler has finished.
+struct TempProgram(PathBuf);
+
+impl Drop for TempProgram {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+type Spawned = (Child, ChildStdin, Option<TempProgram>, std::io::Result<()>);
+
+/// SBCL reads its program from stdin one form at a time. Another host
+/// named by EGCL_HOST_LISP, such as an older EGCL where SBCL has no
+/// port, may buffer its script. It receives the program as a private
+/// file and keeps stdin for the profile batch. Both see the same
+/// program and arguments.
+fn spawn_compiler(
+    args: [&str; 4],
+    providers: &[String],
+    program: &[u8],
+) -> Result<Spawned, String> {
+    let Some(host) = env::var_os("EGCL_HOST_LISP") else {
+        let mut child = Command::new("sbcl")
+            .args(["--script", "/dev/stdin"])
+            .args(args)
+            .args(providers)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot launch SBCL cross-compiler: {e}"))?;
+        let mut input = child.stdin.take().unwrap();
+        let written = input.write_all(program);
+        return Ok((child, input, None, written));
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = env::temp_dir().join(format!("egcl-xc-{}-{nanos}.lisp", process::id()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("cannot create cross-compiler program: {e}"))?;
+    let file = TempProgram(path);
+    fs::write(&file.0, program).map_err(|e| format!("cannot write cross-compiler program: {e}"))?;
+    let mut child = Command::new(&host)
+        .arg(&file.0)
+        .arg("--")
+        .args(args)
+        .args(providers)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot launch cross-compiler host {}: {e}", host.display()))?;
+    let input = child.stdin.take().unwrap();
+    Ok((child, input, Some(file), Ok(())))
 }
 
 fn compile_and_run(
@@ -117,120 +294,8 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    let mut child = Command::new("sbcl")
-        .args(["--script", "/dev/stdin"])
-        .args(args)
-        .args(providers)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot launch SBCL cross-compiler: {e}"))?;
-    let mut input = child.stdin.take().unwrap();
-    let written = (|| {
-        input.write_all(COMPILER.as_bytes())?;
-        if matches!(args[3], "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
-            input.write_all(GRAPH_CHECK.as_bytes())?;
-        }
-        if matches!(args[3], "T2" | "T2-assigned" | "T2-osr") {
-            input.write_all(include_bytes!("../../../../compiler/assigned-x64.lisp"))?;
-            input.write_all(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n")?;
-        }
-        if args[3] == "T2-osr" {
-            input.write_all(include_bytes!("../../../../compiler/osr.lisp"))?;
-        }
-        if profile {
-            input.write_all(GRAPH_CHECK.as_bytes())?;
-            input.write_all(include_bytes!("../../../../compiler/assigned-x64.lisp"))?;
-            input.write_all(include_bytes!("../../../../compiler/inline.lisp"))?;
-            input.write_all(include_bytes!("../../../../compiler/profiles.lisp"))?;
-            input.write_all(
-                b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
-            )?;
-        }
-        for (name, source) in [
-            (
-                "condition",
-                include_str!("../../../../lisp/conditions.lisp"),
-            ),
-            ("number", include_str!("../../../../lisp/numbers.lisp")),
-            (
-                "package",
-                concat!(
-                    include_str!("../../../../lisp/packages.lisp"),
-                    "\n",
-                    include_str!("../../../../lisp/pathnames.lisp")
-                ),
-            ),
-            (
-                "mop",
-                concat!(
-                    include_str!("../../../../lisp/classes.lisp"),
-                    "\n",
-                    include_str!("../../../../lisp/characters.lisp"),
-                    "\n",
-                    include_str!("../../../../lisp/mop.lisp")
-                ),
-            ),
-            ("reader", include_str!("../../../../lisp/reader.lisp")),
-            (
-                "syntax",
-                include_str!("../../../../compiler/bootstrap/reader.lisp"),
-            ),
-            ("input", include_str!("../../../../lisp/input.lisp")),
-            (
-                "stream",
-                concat!(
-                    include_str!("../../../../lisp/streams.lisp"),
-                    include_str!("../../../../lisp/format.lisp")
-                ),
-            ),
-            (
-                "sequence",
-                concat!(
-                    include_str!("../../../../lisp/case-table.lisp"),
-                    include_str!("../../../../lisp/case.lisp"),
-                    include_str!("../../../../lisp/sequences.lisp")
-                ),
-            ),
-            ("vector", include_str!("../../../../lisp/vectors.lisp")),
-            ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
-        ] {
-            let source = source.replace('\\', "\\\\").replace('"', "\\\"");
-            if save.is_some() {
-                writeln!(input, "(defun egcl.xc::cold-{name}-source () \"{source}\")")?;
-            } else {
-                writeln!(
-                    input,
-                    "(defparameter egcl.xc::*{name}-source* \"{source}\")"
-                )?;
-            }
-        }
-        if save.is_some() {
-            input.write_all(include_bytes!(
-                "../../../../compiler/bootstrap/helpers.lisp"
-            ))?;
-            input.write_all(include_bytes!("../../../../compiler/bootstrap/cold.lisp"))?;
-            input.write_all(include_bytes!("../../../../compiler/bootstrap/cross.lisp"))
-        } else {
-            // The preview has no separate image. Never bake SBCL's
-            // own version into target macro expansions.
-            if let Some(key) = Window::build_fingerprint(0) {
-                writeln!(
-                    input,
-                    r#"(setf egcl.xc::*target-runtime* '("{}" "{key}"))"#,
-                    env!("CARGO_PKG_VERSION")
-                )?;
-            }
-            // Preserve the invoking CLI's argv during host macro expansion.
-            input.write_all(b"(defparameter egcl.xc::*target-argv* '(")?;
-            for arg in env::args() {
-                let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
-                writeln!(input, "\"{escaped}\"")?;
-            }
-            input.write_all(b"))\n")?;
-            input.write_all(PREVIEW.as_bytes())
-        }
-    })();
+    let program = compiler_program(args[3], profile, save.is_some());
+    let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
     // In profile mode the compiler closes its output after the unit and
     // waits for a single batch on stdin. Closing input on every error path
     // also releases the child when verification or entry fails.

@@ -43,11 +43,8 @@
                 (out (make-string-output-stream)) (err (make-string-output-stream)))
             (unless (and (consp args) (list-length args) (every #'stringp args))
               (error "Expected a command string or nonempty list of strings"))
-            (let ((process (sb-ext:run-program (car args) (cdr args) :search t
-                                               :input nil :output out :error err)))
-              (values (if (eq (sb-ext:process-status process) :exited)
-                          (sb-ext:process-exit-code process) -1)
-                      (get-output-stream-string out) (get-output-stream-string err))))))
+            (values (host-run-program (car args) (cdr args) out err)
+                    (get-output-stream-string out) (get-output-stream-string err)))))
   (setf (gethash (target-symbol (session-world s) "EGCL" "%EXIT" t) (session-helpers s))
         (lambda (&optional (code 0))
           (throw 'target-exit (if (typep code '(signed-byte 63)) (ldb (byte 8 0) code) 0))))
@@ -136,7 +133,7 @@
                    (setf (getf options :element-type) '(unsigned-byte 8))))
             (apply #'open (merge-pathnames (%namestring path) (%namestring base)) options))))
   (setf (gethash (standard-name s "USER-HOMEDIR-PATHNAME") (session-helpers s))
-        (lambda (&optional host) (%home-path (sb-ext:posix-getenv "HOME") host))
+        (lambda (&optional host) (%home-path (host-home-directory) host))
         (gethash (standard-name s "TRANSLATE-LOGICAL-PATHNAME") (session-helpers s))
         #'%translate-logical-pathname
         (gethash (standard-name s "ENSURE-DIRECTORIES-EXIST") (session-helpers s))
@@ -473,7 +470,7 @@
                (word (length bytes))
                (write-sequence bytes out))
              (string-field (name)
-               (blob (sb-ext:string-to-octets name :external-format :utf-8)))
+               (blob (host-utf-8-octets name)))
              (identity-fields (name)
                (let ((base (if (consp name) (second name) name)))
                  ;; Reserve an absent length for NIL. "" is a valid package name.
@@ -533,9 +530,9 @@
 (defun preview ()
   (let ((*standard-output* *error-output*) (*print-circle* t)
         (*print-length* 10) (*print-level* 5)
-        (out (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))))
+        (out (host-binary-output)))
     (handler-case
-        (destructuring-bind (program mode input entry tier &rest providers) sb-ext:*posix-argv*
+        (destructuring-bind (program mode input entry tier &rest providers) (host-argv)
           (declare (ignore program))
           (flet ((compile-input (stream)
                    (multiple-value-bind (s index cores observations edges user-cores)
@@ -552,13 +549,13 @@
                   (compile-input in)))))
       (error (e)
         (format *error-output* "egcl: ~A~%" e)
-        (sb-ext:exit :code 1)))))
+        (host-exit 1)))))
 
-;; A target compile-time exit must leave the SBCL host via its driver.
+;; A target compile-time exit must leave the host via its driver.
 ;; This short reply is distinct from the native unit stream.
-(let ((status (catch 'target-exit (preview) nil)))
+(let ((status (catch 'target-exit (host-toplevel #'preview) nil)))
   (when status
-    (let ((out (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))))
+    (let ((out (host-binary-output)))
       (write-sequence #(69 88 73 84) out) ; EXIT
       (write-byte status out)
       (finish-output out))))
