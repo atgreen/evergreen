@@ -95,12 +95,88 @@ struct Unit {
     definition: u32,
     revision: u32,
     arity: u32,
+    minimum: Option<u32>,
     homes: u32,
+}
+
+fn frame_size(total: u32, ranged: bool) -> u32 {
+    (8 * (total + u32::from(ranged))).next_multiple_of(16)
+}
+
+fn ranged_resize(size: u32) -> [u32; 3] {
+    [0xf94003e9, 0xd10003bf | (size << 10), 0xf90003e9]
 }
 
 // Derive the required maps independently from the emitted call sequences.
 // Offsets in .egcl are relative to the whole unit, PCs in Metadata to one body.
 impl Unit {
+    fn check_entry(&self, code: &[u32], total: u32) -> Option<()> {
+        let store = |slot: u32, reg: u32| 0xf80003a0 | ((512 - 8 * (slot + 1)) << 12) | reg;
+        let cmp = |count: u32| 0xf10000df | count << 10;
+        let mut init = code.get(3..)?;
+        let mut skips = Vec::new();
+        let positional = if let Some(min) = self.minimum {
+            let max = self.arity - 1;
+            let [low, lo, high, hi, tail @ ..] = init else {
+                return None;
+            };
+            // Both forward branches must reach the same arity failure.
+            let failure = 4 + ((lo >> 5) & 0x7ffff) as usize;
+            if *low != cmp(min)
+                || lo & 0xff00001f != 0x54000003
+                || *high != cmp(max)
+                || hi & 0xff00001f != 0x54000008
+                || failure != 6 + ((hi >> 5) & 0x7ffff) as usize
+                || !code.get(failure..)?.starts_with(&[
+                    helper_load(EXEC_ARITY_ERROR),
+                    0xf9000389 | ((EXEC_PENDING / 8) << 10),
+                ])
+            {
+                return None;
+            }
+            init = tail.strip_prefix(&[0xf90003e6, 0x8b0600c9, store(max, 9)])?;
+            for i in min..total {
+                if i != max {
+                    init = init.strip_prefix(&[store(i, 31)])?;
+                }
+            }
+            max
+        } else {
+            init = init.strip_prefix(&[cmp(self.arity)])?;
+            if init.first()? & 0xff00001f != 0x54000001 {
+                return None;
+            }
+            init = &init[1..];
+            self.arity
+        };
+        for i in 0..positional {
+            if self.minimum.is_some_and(|min| i >= min) {
+                init = init.strip_prefix(&[cmp(i)])?;
+                skips.push(init);
+                init = init.get(1..)?;
+            }
+            let src = if i < 6 {
+                i
+            } else {
+                init = init.strip_prefix(&[0xf94003a9 | ((i - 4) << 10)])?;
+                9
+            };
+            init = init.strip_prefix(&[store(i, src)])?;
+        }
+        for branch in skips {
+            let delta = (branch.len() - init.len()) as u32;
+            if branch[0] != 0x54000000 | delta << 5 {
+                return None;
+            }
+        }
+        if self.minimum.is_none() {
+            for i in positional..total {
+                init = init.strip_prefix(&[store(i, 31)])?;
+            }
+        }
+        Some(())
+    }
+
     fn metadata(
         &self,
         code: &[u32],
@@ -111,42 +187,29 @@ impl Unit {
         if total < self.homes || total > 32 {
             return Err(LoadError::Bounds);
         }
-        let size = (8 * total).next_multiple_of(16);
-        if !code.starts_with(&[
-            0xa9bf7bfd,
-            0x910003fd,
-            0xd10003ff | size << 10,
-            0xf10000df | self.arity << 10,
-        ]) || !code.ends_with(&[0x910003bf, 0xa8c17bfd, 0xd65f03c0])
+        let ranged = self.minimum.is_some();
+        let size = frame_size(total, ranged);
+        if !code.starts_with(&[0xa9bf7bfd, 0x910003fd, 0xd10003ff | size << 10])
+            || !code.ends_with(&[0x910003bf, 0xa8c17bfd, 0xd65f03c0])
         {
             return Err(LoadError::Format);
         }
-        // Padding can hide an extra root word. Match the initialization
-        // sequence for each tagged home, including caller overflow inputs.
-        if code[4] & 0xff00001f != 0x54000001 {
-            return Err(LoadError::Format);
-        }
-        let mut init = code[5..].iter().copied();
-        for i in 0..total {
-            let src = if i >= self.arity {
-                31
-            } else if i < 6 {
-                i
-            } else {
-                if init.next() != Some(0xf94003a9 | ((i - 4) << 10)) {
-                    return Err(LoadError::Format);
-                }
-                9
-            };
-            let disp = 512 - (i + 1) * 8;
-            if init.next() != Some(0xf80003a0 | (disp << 12) | src) {
-                return Err(LoadError::Format);
-            }
-        }
+        self.check_entry(code, total).ok_or(LoadError::Format)?;
+        let scalar_end = if ranged { size } else { total * 8 };
         let mut sites = Vec::new();
         let mut required = Vec::new();
         for (i, &insn) in code.iter().enumerate() {
             let pc = i as u32 * 4;
+            // A direct branch into the paired T1 body must relocate the
+            // untraced count before entering the recovery continuation.
+            if ranged && insn >> 26 == 5 {
+                let delta = ((insn << 6) as i32 >> 6) as i64;
+                if i as i64 + delta >= code.len() as i64
+                    && !code[..i].ends_with(&ranged_resize(frame_size(self.homes, true)))
+                {
+                    return Err(LoadError::Resume);
+                }
+            }
             if insn == 0x90000010 {
                 if i == 0 || !code[i + 1..].starts_with(&[0x91000210, 0xd61f0200]) {
                     return Err(LoadError::Resume);
@@ -246,11 +309,15 @@ impl Unit {
         }
         let frame = Frame {
             tagged_end: total * 8,
-            scalar_end: total * 8,
-            control_end: total * 8,
+            scalar_end,
+            control_end: scalar_end,
             outgoing_bytes: 0,
             size,
-            incoming_words: self.arity.saturating_sub(6),
+            incoming_words: if ranged {
+                0
+            } else {
+                self.arity.saturating_sub(6)
+            },
         };
         let live: Vec<_> = (1..=total)
             .map(|n| (Location::Stack(-8 * n as i32), MAP_TAGGED))
@@ -282,7 +349,7 @@ impl Unit {
             osr_entries: vec![],
             definition: self.definition,
             revision: self.revision,
-            arity: self.arity..=self.arity,
+            arity: self.minimum.unwrap_or(self.arity)..=self.arity - u32::from(ranged),
             frame,
             polls: pcs(Site::Poll),
             returns: pcs(Site::Return),
@@ -506,7 +573,7 @@ impl Window {
             e,
             definition,
             revision,
-            arity,
+            signature,
             homes,
             ref records @ ..,
         ] = table.as_slice()
@@ -516,7 +583,12 @@ impl Window {
         Target::LinuxArm64
             .check_versions(target, [a, b, c, d, e])
             .map_err(LoadError::Abi)?;
+        // Fixed entries keep their old encoding. Ranged entries reserve
+        // the last argument home for the tagged actual count.
+        let arity = signature & 0xffff;
+        let minimum = (signature >> 16).checked_sub(1);
         if definition == 0
+            || minimum.is_some_and(|min| min + 1 >= arity || !originals.is_empty())
             || revision == 0
             || arity > homes
             || homes > 32
@@ -536,6 +608,7 @@ impl Window {
             definition,
             revision,
             arity,
+            minimum,
             homes,
         };
         let mut parts = vec![];
@@ -553,6 +626,7 @@ impl Window {
                 || m.definition != *identity
                 || m.revision != 1
                 || !identities.insert(*identity)
+                || m.arity.start() != m.arity.end()
                 || *m.arity.start() > 6
                 || layout >> 16 != *m.arity.start()
                 || (layout & 0xffff) * 8 != m.frame.tagged_end
@@ -748,14 +822,29 @@ impl Window {
 
 // The assembler resolves intra-unit branches. Decode the import path
 // before making the pair executable. No helper or poll may interrupt it.
-fn arm_import(code: &[u32], pc: u32, header: u32, homes: u32, total: u32) -> Option<(u32, usize)> {
+fn arm_import(
+    code: &[u32],
+    pc: u32,
+    header: u32,
+    homes: u32,
+    total: u32,
+    ranged: bool,
+) -> Option<(u32, usize)> {
     let mut at = pc as usize / 4;
     let depth = arm_depth(*code.get(at)?)?;
-    let size = (total * 8).next_multiple_of(16);
-    if *code.get(at + 1)? != 0xd10003bf | (size << 10) {
-        return None;
+    let size = frame_size(total, ranged);
+    at += 1;
+    if ranged {
+        if !code.get(at..)?.starts_with(&ranged_resize(size)) {
+            return None;
+        }
+        at += 3;
+    } else {
+        if *code.get(at)? != 0xd10003bf | (size << 10) {
+            return None;
+        }
+        at += 1;
     }
-    at += 2;
     let store = |slot: u32, reg: u32| 0xf80003a0 | ((512 - 8 * (slot + 1)) << 12) | reg;
     for i in homes..total {
         if *code.get(at)? != store(i, 31) {
@@ -822,8 +911,15 @@ fn arm_osr(
             }
             14 if base == 0 => {
                 let header = headers.remove(&operation).ok_or(LoadError::Resume)?;
-                let (depth, imports) =
-                    arm_import(code, pc, header, homes, total).ok_or(LoadError::Resume)?;
+                let (depth, imports) = arm_import(
+                    code,
+                    pc,
+                    header,
+                    homes,
+                    total,
+                    meta.arity.start() != meta.arity.end(),
+                )
+                .ok_or(LoadError::Resume)?;
                 meta.osr_entries.push(Entry {
                     operation,
                     pc,
