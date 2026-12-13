@@ -113,8 +113,18 @@ The host retains that unit until it receives the sample batch. It builds
 the pruned SSA graph directly from the retained Core, without reading
 the source again. Only compiler-produced numeric data passes back over
 the pipe. No Lisp object or machine address crosses it. This diagnostic
-mode makes one decision pass at the end of the invocation. Production
-T2 emission still uses the preview backend and its static observations.
+mode builds an assigned general T2 machine function after the invocation.
+It reports selected guards under `:GUARDS`. It leaves the installed code
+unchanged and executes the source only once.
+
+Branch samples weight live ranges before allocation. For ADD and SUB,
+constant folding and proven fixnum operations take precedence. Otherwise
+a site needs at least 256 samples with at least 95% fixnum pairs, including
+overflow bins in the denominator. The selected guard checks both operands
+and arithmetic overflow before committing a result. A miss resumes T1 at
+that operation. Cold, mixed below threshold and mismatched revision sites
+keep the generic template. In the example, ADD gets a guard at site 1
+while MAIN's loop increment has a static proof at site 12.
 
 Native entry and backward jump sites count visits. Named calls observe
 the actual callable version loaded for dispatch. Conditional branches

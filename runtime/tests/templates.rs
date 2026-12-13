@@ -561,15 +561,16 @@ fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["GUARD-T1"]).unwrap()).unwrap();
     let half = w.numbers.rational(1, 2).unwrap();
-    for key in ["GUARD-0", "GUARD-1", "GUARD-2"] {
+    for key in ["GUARD-0", "GUARD-1", "GUARD-2", "GUARD-PROFILE"] {
+        let guarded_sub = usize::from(key != "GUARD-PROFILE");
         let obj = verify(&files[key]).unwrap();
-        assert_eq!(obj.frame_exits(), 2);
+        assert_eq!(obj.frame_exits(), 1 + guarded_sub);
         let hot = w.install_specialized(obj, base, &[]).unwrap();
         for (a, b, c, expected, exits) in [
             (10, 6, 2, (7, 1), 0),
             (half, 6, 2, (5, 2), 1),
             (10, half, 2, (9, 2), 1),
-            (10, 6, half, (15, 2), 1),
+            (10, 6, half, (15, 2), guarded_sub),
         ] {
             w.conses = egcl_runtime::heap::ConsSpace::new(2);
             let old = w.conses.cons(22, 44).unwrap();
@@ -583,12 +584,12 @@ fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {
             assert_ne!(old, values[1]);
             assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
         }
-        for args in [
-            [isize::MAX as usize - 1, 2, 0, 0],
-            [isize::MIN as usize, 0, 2, 0],
+        for (args, exits) in [
+            ([isize::MAX as usize - 1, 2, 0, 0], 1),
+            ([isize::MIN as usize, 0, 2, 0], guarded_sub),
         ] {
             assert_eq!(unsafe { w.invoke(hot, &args) }, Err(4));
-            assert_eq!(w.last_deopts, 1);
+            assert_eq!(w.last_deopts, exits);
         }
     }
 }

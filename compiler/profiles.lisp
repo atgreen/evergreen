@@ -199,6 +199,22 @@ An unobserved edge remains possible even when its sample count is zero."
                   decisions)))))
     (sort decisions #'< :key #'first)))
 
+(defun build-profiled-machine (core definition revision snapshot &key (target :x64))
+  "Apply site feedback before selection so allocation sees weighted edges
+and recovery uses for precisely the arithmetic guards we actually emit."
+  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+    (let* ((weights (apply-profile-weights cfg snapshot))
+           (machine (select-machine-function cfg regions analysis target :profile)))
+      (values (attach-assignment (attach-liveness machine) (register-bank target))
+              weights analysis))))
+
+(defun selected-guards (machine)
+  (sort (loop for block across (machine-function-blocks machine) append
+          (loop for op in block
+                when (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                  collect (list (instruction-id (machine-op-source op)) (machine-op-opcode op))))
+        #'< :key #'first))
+
 (defun profile-decisions (cores batch)
   "The host retains this exact unit while native execution collects a batch."
   (labels ((resolve (def rev)
@@ -209,12 +225,13 @@ An unobserved edge remains possible even when its sample count is zero."
             (handler-case
                 (progn
                   (check-t2-support core)
-                  (multiple-value-bind (cfg loops analysis) (build-analyzed-ssa core def 1)
-                    (declare (ignore loops))
-                    (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
-                          :weights (apply-profile-weights cfg snapshot)
-                          :arithmetic (arithmetic-decisions cfg analysis)
-                          :calls (plan-profiled-calls cfg snapshot #'resolve))))
+                  (multiple-value-bind (machine weights analysis)
+                      (build-profiled-machine core def 1 snapshot)
+                    (let ((cfg (machine-function-cfg machine)))
+                      (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
+                            :weights weights :guards (selected-guards machine)
+                            :arithmetic (arithmetic-decisions cfg analysis)
+                            :calls (plan-profiled-calls cfg snapshot #'resolve)))))
               (t2-decline (c)
                 (list :definition def :revision 1 :declined (decline-operation c)
                       :site (decline-site c))))))))

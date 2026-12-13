@@ -193,6 +193,19 @@
 (let* ((ops '((1 :add 0 0 1) (2 :sub 0 0 2) (3 :poll) (4 :return 0 3)))
        (core (test-core 4 4 ops)))
   (egcl.abi::save-test "GUARD-T1" 14 1 4 4 ops)
+  ;; Exactly 95% fixnum at the first site. The second site is bimorphic.
+  (let* ((kind egcl.abi::+profile-tags+)
+         (batch `(:egcl-profile 1 (14 1 1 ,kind 10000 20 (1 380))
+                                  (14 1 2 ,kind 10000 0 (1 379) (8 21))))
+         (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t))))
+    (dolist (target '(:x64 :arm64))
+      (let ((machine (build-profiled-machine core 14 1 snapshot :target target)))
+        (assert (equal '((1 :guard-add)) (selected-guards machine)))
+        (when (eq target :x64) (save-assigned "GUARD-PROFILE" machine)))
+      (assert (null (selected-guards (build-profiled-machine core 14 2 snapshot :target target))))
+      (assert (null (selected-guards
+                     (build-profiled-machine core 14 1
+                       (merge-profile-epoch snapshot nil (constantly t)) :target target))))))
   (loop for bank in '(nil (12) (12 13 14)) for i from 0
         do (save-assigned (format nil "GUARD-~D" i)
                           (build-assigned-machine core 14 1 :bank bank :guard-fixnums t))))
