@@ -578,3 +578,20 @@ rose from 61 to 71 µs and T2 compilation from 251 to 436 µs. NAMED
 warmup rose from 87 to 94 µs and the inlined loop still retired 15
 instructions per element. These separate runs measure the full policy
 change, including the extra cost of compiling the grouped body.
+
+## Register allocation at the first promotion
+
+The [register preference pilot](early-ties-x64.csv) repeats the early
+branch experiment with the x86-64 inliner's register preferences also
+enabled for non-inlined AUTO bodies. Disassembly shows the grouped
+loop keeps the accumulator in RSI and the index in RDX. Six register
+moves disappear per four elements, taking ARITHMETIC from 11.75 to
+10.25 instructions per element. SPEC retired 10.
+
+Across two blocks, AUTO median cycles per element fell from 1.184
+to 1.008 (1.004–1.013), versus 1.003 (1.002–1.006) for SPEC. Both
+samples at each of the four offsets improved over the earlier run.
+Median wall time fell from 0.237 to 0.202 ns and median T2 compile
+time rose from 436 to 457 µs. NAMED still retired 15 instructions
+per element. The two runs were separate and the ranges are sample
+extrema. The 21-block paired gate with SBCL controls remains open.

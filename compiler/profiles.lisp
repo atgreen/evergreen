@@ -437,7 +437,9 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                (job (profiled-inline-job cfg snapshot resolve)))
           (if job
               (values (emit-inline-job job) :inline)
-              (let ((machine (build-profiled-machine core definition revision snapshot :group t)))
+              ;; Keep loop-carried values in place across x86 two-address updates.
+              (let* ((*prefer-ties* t)
+                     (machine (build-profiled-machine core definition revision snapshot :group t)))
                 (values (emit-assigned-x64 machine)
                         (if (cfg-origins (machine-function-cfg machine)) :grouped :assigned))))))
     (t2-decline (c) (values nil (decline-operation c)))))
