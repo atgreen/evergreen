@@ -93,7 +93,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
                            (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
-                           (member op '("ELT" "REVERSE" "MAPC" "EVERY" "SUBSEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
+                           (member op '("ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING-EQUAL" "CHAR-UPCASE" "STRING<" "COPY-LIST" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))

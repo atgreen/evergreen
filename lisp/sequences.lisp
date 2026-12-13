@@ -542,3 +542,20 @@
          (out (%allocate kind nil n)))
     (%replace out seq :start2 start :end2 end)
     (%finish kind out n)))
+
+(defun %splice-tail (first more)
+  ;; Like Evergreen LIST*, allocate only the prefix. The final argument
+  ;; may be an arbitrary object and is always shared with the caller.
+  (if more
+      (let ((prefix (list first)))
+        (loop while (cdr more) do
+          (progn (push (car more) prefix) (setf more (cdr more))))
+        (%nreconc prefix (car more)))
+      first))
+
+(defun %list* (first &rest more)
+  (%splice-tail first more))
+
+;;; Only first-class APPLY needs a body. Direct calls spread into packets.
+(defun %apply (fn first &rest more)
+  (apply fn (%splice-tail first more)))
