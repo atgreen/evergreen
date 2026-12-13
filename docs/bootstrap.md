@@ -798,11 +798,17 @@ The bootstrap compiler records direct superclasses in definition order
 and computes precedence using the same algorithm as condition classes.
 DEFCLASS installs the class in each requested evaluation phase. Instance
 slots live in a traced vector. Each effective slot combines inherited
-initarg names and uses the most specific available initform, evaluated
-afresh when construction supplies no value. Readers and writers use
-ordinary generic dispatch, including SETF function names.
+initarg names and uses the most specific available initform. For
+instance slots construction evaluates it afresh when no value is supplied.
+For class allocation the defining class owns a traced name/value cell
+and evaluates the initializer once. Subclasses reuse the cell unless a
+more specific slot definition selects new storage. A supplied initarg
+can update the shared cell. SLOT-MAKUNBOUND leaves it unbound across
+later construction without an initarg. Readers and writers use ordinary
+generic dispatch, including SETF function names. WITH-SLOTS and
+WITH-ACCESSORS expand to symbol macros over a single instance binding.
 
-The current subset requires known superclasses and instance allocation.
+The current subset requires known superclasses.
 It excludes class redefinition, default initargs and the standard
 initialization method protocol. Slot type declarations are unchecked.
 The [diamond test](../tests/selfhost/instances.lisp) checks expansion

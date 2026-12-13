@@ -28,7 +28,7 @@ printf '%s\n' '(T T 41 3 (10) NIL T NIL)' '(T T 41 3 (10) NIL T NIL)' 42 '(:LEFT
 "$bin" --script tests/selfhost/instances.lisp | diff -u "$out/instances.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/instances.lisp |
     diff -u "$out/instances.expected" -
-for probe in generic-keys format-case substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings; do
+for probe in generic-keys format-case substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings shared-slots; do
     source="tests/selfhost/$probe.lisp"
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
         --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/$probe.expected"

@@ -1,7 +1,7 @@
 ;;; Bootstrap class identities. The host supplies the translation from
 ;;; syntax names to target symbols. Native calls use identity translation.
 (defstruct (%meta (:constructor %new-meta (name)) (:copier nil))
-  name metaclass parents precedence direct-slots slots)
+  name metaclass parents precedence direct-slots slots shared (field-count 0))
 
 (defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
   class fields)
@@ -71,7 +71,8 @@
   (or (gethash name table) (when errorp (error "No class named ~S" name))))
 
 ;;; Direct slot rows contain the name, initarg aliases and an optional
-;;; zero-argument initializer. Merge once in class precedence order.
+;;; zero-argument initializer and a shared flag. The most specific
+;;; direct slot selects storage. Only its defining class owns the cell.
 (defun %install-class (table metaclass name bases order slots)
   (when (gethash name table) (error "Class already defined: ~S" name))
   (let ((class (%new-meta name)) (effective nil))
@@ -84,17 +85,31 @@
                         (%meta-direct-slots (%lookup-class table base t))))
         (let ((row (assoc (car slot) effective)))
           (unless row
-            (setf row (list (car slot) nil nil))
-            (push row effective))
+            (let ((cell (when (fourth slot)
+                          (if (eq base name)
+                              (vector (car slot) '%unbound)
+                              (fourth (assoc (car slot) (%meta-slots (%lookup-class table base t))))))))
+              (setf row (list (car slot) nil nil cell))
+              (if cell
+                  (setf (%meta-shared class) (cons row (%meta-shared class)))
+                  (setf (%meta-field-count class) (+ 2 (%meta-field-count class))))
+              (push row effective)))
           (setf (car (cdr row)) (append (second row) (second slot)))
           (unless (third row) (setf (car (cddr row)) (third slot))))))
+    ;; Merge inherited initforms before evaluating each new shared
+    ;; slot once. An inherited cell can already be explicitly unbound.
+    (dolist (slot slots)
+      (when (fourth slot)
+        (let ((row (assoc (car slot) effective)))
+          (when (third row)
+            (setf (svref (fourth row) 1) (funcall (third row)))))))
     (setf (%meta-slots class) (nreverse effective)
           (gethash name table) class)))
 
 (defun %instantiate (class args)
   (unless (%meta-precedence class) (error "Not a user class"))
   (let* ((slots (%meta-slots class))
-         (fields (make-array (* 2 (length slots))))
+         (fields (make-array (%meta-field-count class)))
          (i 0) (unknown nil) (allow nil))
     (loop for tail on args by #'cddr do
       (unless (cdr tail) (error "Missing initarg value"))
@@ -108,15 +123,20 @@
       (let ((init (third slot))
             (supplied (loop for tail on args by #'cddr
                             when (member (car tail) (second slot)) return (cdr tail))))
-        (setf (svref fields i) (car slot)
-              (svref fields (1+ i)) (cond (supplied (car supplied))
-                                           (init (funcall init))
-                                           (t '%unbound)))
-        (incf i 2)))
+        (if (fourth slot)
+            (when supplied (setf (svref (fourth slot) 1) (car supplied)))
+            (progn
+              (setf (svref fields i) (car slot)
+                    (svref fields (1+ i)) (cond (supplied (car supplied))
+                                               (init (funcall init))
+                                               (t '%unbound)))
+              (incf i 2)))))
     (%new-instance class fields)))
 
-(defun %slot-fields (object)
-  (if (%instance-p object) (%instance-fields object)
+(defun %slot-fields (object name)
+  (if (%instance-p object)
+      (let ((shared (%meta-shared (%instance-class object))))
+        (or (and shared (fourth (assoc name shared))) (%instance-fields object)))
       #+egcl (%condition-fields object)
       #-egcl (error "Expected a target instance")))
 
@@ -125,22 +145,22 @@
         when (eq (svref fields i) name) return (1+ i)))
 
 (defun %slot-exists-p (object name)
-  (not (null (%slot-offset (%slot-fields object) name))))
+  (not (null (%slot-offset (%slot-fields object name) name))))
 
 (defun %required-offset (fields name)
   (or (%slot-offset fields name) (error "Missing slot ~S" name)))
 
 (defun %slot-boundp (object name)
-  (let ((fields (%slot-fields object)))
+  (let ((fields (%slot-fields object name)))
     (not (eq (svref fields (%required-offset fields name)) '%unbound))))
 
 (defun %slot-value (object name)
-  (let* ((fields (%slot-fields object))
+  (let* ((fields (%slot-fields object name))
          (value (svref fields (%required-offset fields name))))
     (if (eq value '%unbound) (error "Unbound slot ~S" name) value)))
 
 (defun %write-slot (object name value)
-  (let ((fields (%slot-fields object)))
+  (let ((fields (%slot-fields object name)))
     (setf (svref fields (%required-offset fields name)) value)))
 
 (defun %slot-makunbound (object name)
