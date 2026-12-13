@@ -393,10 +393,8 @@
       (word (length strings))
       (map nil #'string-field strings)
       (word (length (session-literal-roots session)))
-      (word (length edges))
-      (loop for edge across edges do
-        (word (ldb (byte 32 0) edge))
-        (word (ash edge -32)))
+      (word (ash (length edges) -1))
+      (loop for half across edges do (word half))
       (word (length (session-format-plans session)))
       (loop for plan across (session-format-plans session) do
         (word (length plan))

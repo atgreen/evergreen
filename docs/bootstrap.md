@@ -477,6 +477,13 @@ installed. MAKE-WORLD supplies LITERAL-GRAPH for that check. The probe
 uses instrumented callbacks to test ordering and rejection. Compiling
 the full graph encoder in the target remains separate.
 
+The [literal pool probe](../tests/selfhost/words.lisp) runs the front
+end's ENCODE-LITERAL-GRAPH on a cycle with a shared cons and both fixnum
+limits. Each serialized 64-bit word travels as low and high unsigned
+32-bit fixnums. The output stream still counts 64-bit words. This
+encoder handles the native preview's literal pool. The bootstrap
+metadata encoder LITERAL-GRAPH has a wider set of input types.
+
 The cross-compiler still runs on SBCL. A stage-zero feature conditional
 in bootstrap/literals.lisp isolates the SB-KERNEL float codecs. The
 target uses native bit casts. Binary32 fits in a fixnum. Binary64 uses

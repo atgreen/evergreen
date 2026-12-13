@@ -28,15 +28,20 @@ slots. Assign each ID before following any edge, including backedges."
          (queue (make-array (length roots) :initial-contents roots
                             :fill-pointer t :adjustable t))
          (ids (make-hash-table :test #'eq))
-         (words (make-array 16 :element-type '(unsigned-byte 64)
-                               :adjustable t :fill-pointer 0)))
+         (words (make-array 32 :adjustable t :fill-pointer 0)))
     (loop for root across roots for i from 0 do (setf (gethash root ids) i))
-    (labels ((reference (kind index)
+    ;; Keep each serialized word as two unsigned 32-bit fixnums. Tagging
+    ;; a signed 63-bit value before splitting could overflow the target.
+    (labels ((put (low high)
+               (vector-push-extend low words)
+               (vector-push-extend high words))
+             (reference (kind index)
                (check-type index (unsigned-byte 32))
-               (logior kind (ash index 4)))
+               (put (logior kind (ash (ldb (byte 28 0) index) 4))
+                    (ldb (byte 4 28) index)))
              (edge (item)
                (typecase item
-                 (null egcl.abi::+edge-nil+)
+                 (null (put egcl.abi::+edge-nil+ 0))
                  ((or cons simple-vector)
                   (reference egcl.abi::+edge-node+
                              (or (gethash item ids)
@@ -44,18 +49,19 @@ slots. Assign each ID before following any edge, including backedges."
                  (symbol (reference egcl.abi::+edge-symbol+ (symbol-index s item)))
                  (string (reference egcl.abi::+edge-string+ (string-index s item)))
                  (character (reference egcl.abi::+character-tag+ (char-code item)))
-                 ((signed-byte 63) (ldb (byte 64 0) (ash item 1)))
+                 ((signed-byte 63)
+                  (put (ash (ldb (byte 31 0) item) 1) (ldb (byte 32 31) item)))
                  (t (error "Unsupported literal graph element ~S" item)))))
       ;; Zero introduces a pair. A vector stores length + 1 so a
       ;; two-element vector cannot be mistaken for a pair.
       (loop for i from 0 while (< i (length queue)) for node = (aref queue i) do
         (etypecase node
-          (cons (vector-push-extend 0 words)
-                (vector-push-extend (edge (car node)) words)
-                (vector-push-extend (edge (cdr node)) words))
+          (cons (put 0 0)
+                (edge (car node))
+                (edge (cdr node)))
           (simple-vector
-           (vector-push-extend (1+ (length node)) words)
-           (loop for item across node do (vector-push-extend (edge item) words))))))
+           (put (1+ (length node)) 0)
+           (loop for item across node do (edge item))))))
     words))
 
 (defun standard-function-name-p (s name)
