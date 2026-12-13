@@ -180,6 +180,7 @@
       (helper "NAMESTRING" #'namestring)
       (helper "DIRECTORY-NAMESTRING" #'directory-namestring)
       (helper "FILE-NAMESTRING" #'file-namestring)
+      (helper "PROVIDE" #'provide)
       (helper "MAKE-INSTANCE" #'make-instance)
       (helper "SLOT-EXISTS-P" #'slot-exists-p)
       (helper "SLOT-MAKUNBOUND" #'slot-makunbound)

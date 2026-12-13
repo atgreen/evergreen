@@ -287,6 +287,12 @@
           (writer "TERPRI" #'terpri)
           (writer "WRITE-CHAR" #'write-char)
           (writer "WRITE-STRING" #'write-string)))
+      ;; Keep module declarations in the target dynamic binding.
+      (helper "PROVIDE"
+              (lambda (module)
+                (let ((modules (standard-name s "*MODULES*")))
+                  (pushnew (string module) (symbol-value modules) :test #'string=))
+                t))
       (helper "GETF" #'getf)
       (helper "IDENTITY" #'identity)
       (install-predicate-helpers #'helper)

@@ -79,7 +79,7 @@
   '(("*COMPILE-FILE-PATHNAME*" nil) ("*COMPILE-FILE-TRUENAME*" nil)
     ("*LOAD-PATHNAME*" nil) ("*LOAD-TRUENAME*" nil)
     ("*COMPILE-PRINT*" nil) ("*COMPILE-VERBOSE*" nil)
-    ("*LOAD-PRINT*" nil) ("*LOAD-VERBOSE*" nil)))
+    ("*LOAD-PRINT*" nil) ("*LOAD-VERBOSE*" nil) ("*MODULES*" nil)))
 
 ;; Defaults from Evergreen lib/boot.lisp WITH-STANDARD-IO-SYNTAX.
 ;; READTABLE, PACKAGE and dispatch tables need per-image objects.
@@ -148,7 +148,7 @@
                     "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT" "LAMBDA-LIST-KEYWORDS"
                     "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*" "*STANDARD-INPUT*" "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*" "*TERMINAL-IO*"
                     "*DEBUG-IO*" "*QUERY-IO*" "*TRACE-OUTPUT*" "**" "***"
-                    "LISP-IMPLEMENTATION-TYPE" "LISP-IMPLEMENTATION-VERSION"
+                    "LISP-IMPLEMENTATION-TYPE" "LISP-IMPLEMENTATION-VERSION" "PROVIDE"
                     "CLASS" "CLASS-NAME" "FIND-CLASS" "CLASS-OF" "STANDARD-CLASS" "BUILT-IN-CLASS"
                     "STANDARD-OBJECT" "SEQUENCE" "ARRAY" "FLOAT" "RATIONAL"
                     "DEFGENERIC" "DEFMETHOD" "CALL-NEXT-METHOD" "NEXT-METHOD-P"

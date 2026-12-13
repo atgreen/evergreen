@@ -5,6 +5,12 @@
 (defun %%build-fingerprint () (%build-id))
 (defun %lisp-implementation-version () (%runtime-version))
 
+(defun %provide (module)
+  (let ((name (string module)))
+    (unless (member name *modules* :test #'string=)
+      (push name *modules*)))
+  t)
+
 (defun %getenv (name) (%env-read name))
 
 (defun %setenv (name value &optional (overwrite t))
