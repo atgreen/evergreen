@@ -544,7 +544,7 @@
                      (preview-output s index cores observations edges user-cores tier out)
                      (finish-output out)
                      (when *profile-receiver*
-                       (close out)
+                       (host-close-binary-output out)
                        (funcall *profile-receiver* cores)))))
             (if (member mode '("--script" "--list-script") :test #'equal)
                 (with-open-file (in input :external-format :utf-8) (compile-input in))

@@ -314,6 +314,13 @@
   #-sbcl (open "/dev/stdout" :direction :output :element-type '(unsigned-byte 8)
                              :if-exists :append))
 
+(defun host-close-binary-output (stream)
+  "Close STREAM so the reader of file descriptor 1 sees end of file."
+  (close stream)
+  ;; EGCL opened a second descriptor by name, so close the original too.
+  #+(and egcl (not sbcl))
+  (egcl-ffi:foreign-call (egcl-ffi:foreign-symbol-pointer "close" nil) :int '(:int) '(1)))
+
 (defun host-toplevel (function)
   "Run FUNCTION as the program. HOST-EXIT with code 0 unwinds to here."
   (catch 'host-exit (funcall function)))
