@@ -162,6 +162,19 @@ pub fn character_text(value: usize, escape: bool) -> Option<String> {
     Some(format!("#\\{name}"))
 }
 
+/// Bit position of string lane I within its native word. Lane I starts at
+/// payload byte I * BITS / 8 on either byte order, where compiled code
+/// loads it with a native BITS-wide access.
+const fn lane_shift<const BITS: usize>(i: usize) -> usize {
+    let per_word = 64 / BITS;
+    let lane = i % per_word;
+    BITS * if cfg!(target_endian = "big") {
+        per_word - 1 - lane
+    } else {
+        lane
+    }
+}
+
 /// Literal and generated strings contain a tagged length and packed Unicode
 /// scalar values. No scanned references occur in the payload.
 #[derive(Clone)]
@@ -194,7 +207,7 @@ impl PackedString {
         storage[0] = Words([header(layout, logical).ok()? as usize, len << 1]);
         for (i, ch) in s.chars().enumerate() {
             let word = i / per_word;
-            storage[1 + word / 2].0[word % 2] |= (ch as usize) << (BITS * (i % per_word));
+            storage[1 + word / 2].0[word % 2] |= (ch as usize) << lane_shift::<BITS>(i);
         }
         Some(Self(storage))
     }
@@ -217,7 +230,7 @@ impl PackedString {
         (0..self.0[0].0[1] >> 1)
             .map(|i| {
                 let word = i / per_word;
-                let bits = self.0[1 + word / 2].0[word % 2] >> (BITS * (i % per_word));
+                let bits = self.0[1 + word / 2].0[word % 2] >> lane_shift::<BITS>(i);
                 char::from_u32((bits & ((1 << BITS) - 1)) as u32).unwrap()
             })
             .collect()
@@ -260,6 +273,30 @@ mod tests {
                 assert_eq!(size_of_val(&*s.0), bytes);
                 assert_eq!(s.0[0].0[1], n << 1);
                 assert_eq!(s.text(), text);
+            }
+        }
+    }
+
+    /// Compiled code loads character I with a native WIDTH-byte load at
+    /// payload offset I * WIDTH, so the packing must follow memory order.
+    #[test]
+    fn string_lanes_follow_memory_order() {
+        for (text, width) in [
+            ("abcdefghi\u{e9}", 1),
+            ("a\u{3bb}cdef", 2),
+            ("a\u{1f600}c", 4),
+        ] {
+            let s = PackedString::literal(text).unwrap();
+            let payload = unsafe {
+                std::slice::from_raw_parts(s.0.as_ptr().cast::<u8>().add(16), s.bytes() - 16)
+            };
+            for (i, ch) in text.chars().enumerate() {
+                let lane = &payload[i * width..(i + 1) * width];
+                match width {
+                    1 => assert_eq!(lane, [ch as u8]),
+                    2 => assert_eq!(lane, (ch as u16).to_ne_bytes()),
+                    _ => assert_eq!(lane, (ch as u32).to_ne_bytes()),
+                }
             }
         }
     }
