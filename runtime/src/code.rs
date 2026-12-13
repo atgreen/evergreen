@@ -776,13 +776,7 @@ impl Window {
                         operation,
                         kind,
                     };
-                    if let Some(&offset) = self.profiles.get(&site) {
-                        offset
-                    } else {
-                        let offset = data_start + new_sites.len() * size_of::<profile::Counts>();
-                        new_sites.push((site, offset));
-                        offset
-                    }
+                    self.profile_offset(site, data_start, &mut new_sites)?
                 }
                 Destination::Local(off) => start + off as usize,
                 Destination::Inline(t) => {
@@ -904,16 +898,7 @@ impl Window {
             self.inline_data.resize(staging, 0);
         }
         self.protect(page, n + guard_bytes + data_size, RW)?;
-        for &(site, offset) in &new_sites {
-            // Page-aligned fresh RW suffix with one complete record per site.
-            unsafe {
-                self.base
-                    .as_ptr()
-                    .add(offset)
-                    .cast::<profile::Counts>()
-                    .write(site.initial())
-            };
-        }
+        unsafe { self.initialize_profiles(&new_sites) };
         if !guards.is_empty() {
             // The extra page holds pinned expected identities, never executable.
             unsafe {
