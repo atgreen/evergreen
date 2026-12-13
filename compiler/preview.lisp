@@ -41,9 +41,22 @@
           (throw 'target-exit (if (typep code '(signed-byte 63)) (ldb (byte 8 0) code) 0))))
   (setf (world-pathname-reader (session-world s)) #'%pathname)
   (let ((table (%make-class-table (lambda (x) (standard-name s (symbol-name x))))))
-    (setf (gethash (standard-name s "CLASS-OF") (session-helpers s))
+    (setf (gethash (mop-symbol s "%DEFINE-CLASS") (session-helpers s))
+          (lambda (name bases order slots)
+            (%install-class table (standard-name s "STANDARD-CLASS") name bases order slots))
+          (gethash (standard-name s "MAKE-INSTANCE") (session-helpers s))
+          (lambda (class &rest args)
+            (%instantiate (if (%meta-p class) class (%lookup-class table class t)) args))
+          (gethash (standard-name s "SLOT-VALUE") (session-helpers s)) #'%slot-value
+          (gethash (standard-name s "SLOT-BOUNDP") (session-helpers s)) #'%slot-boundp
+          (gethash (standard-name s "SLOT-EXISTS-P") (session-helpers s)) #'%slot-exists-p
+          (gethash (standard-name s "SLOT-MAKUNBOUND") (session-helpers s)) #'%slot-makunbound
+          (gethash (list (standard-name s "SETF") (standard-name s "SLOT-VALUE")) (session-helpers s))
+          (lambda (value object name) (%write-slot object name value))
+          (gethash (standard-name s "CLASS-OF") (session-helpers s))
           (lambda (object)
-            (if (%meta-p object) (%meta-metaclass object)
+            (if (%instance-p object) (%instance-class object)
+              (if (%meta-p object) (%meta-metaclass object)
                 (let ((type (typecase object
                               (null 'null) (symbol 'symbol) (cons 'cons)
                               (integer 'integer) (ratio 'ratio) (complex 'complex)
@@ -53,7 +66,7 @@
                               (function 'function) (hash-table 'hash-table)
                               (package 'package) (%path 'pathname)
                               (otherwise (error "No bootstrap class for object")))))
-                  (%lookup-class table (standard-name s (symbol-name type)) t))))
+                  (%lookup-class table (standard-name s (symbol-name type)) t)))))
           (gethash (standard-name s "CLASS-NAME") (session-helpers s)) #'%class-name
           (gethash (standard-name s "FIND-CLASS") (session-helpers s))
           (lambda (name &optional (errorp t) env)
@@ -142,7 +155,10 @@
     (import (intern "%STREAM-ENDPOINT" packages) streams)
     (import (intern "%CLOSE-OUTPUT" streams) packages)
     (import (intern "%WRITE-CDR" packages) sequences)
-    (import (list (intern "%READ-CELL" packages) (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)) mop)
+    (import (list (intern "%READ-CELL" packages) (intern "%CONDITION-P" conditions)
+                  (intern "%BASIC-TYPEP" conditions) (intern "%CONDITION-FIELDS" conditions)
+                  (intern "%UNBOUND" conditions)
+                  (intern "%CONDITION-CLASSES" conditions)) mop)
     (remhash "EGCL-MOP" (world-packages w))
     (remhash "EGCL-STREAMS" (world-packages w))
     (install-condition-macros s)
@@ -302,7 +318,7 @@
                 for binding = (library-binding s symbol)
                 do (if binding (allocate-slot binding) (primitive-slot symbol))))
         ;; OPEN in the input library uses physical pathnames.
-        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers)))) names)
+        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop)))) names)
                   (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
                   (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
                   (position (target-symbol w "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))

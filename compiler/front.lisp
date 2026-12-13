@@ -128,7 +128,8 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SUBTYPEP" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
+                      ((member op '("PRINT-OBJECT" "SUBTYPEP" "MAKE-INSTANCE" "TYPEP"
+                                    "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "READ-BYTE" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
@@ -136,11 +137,11 @@ slots. Assign each ID before following any edge, including backedges."
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-SEQUENCE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
-                      ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                      ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME"
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
                                     "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
                                     "CONTINUE" "ABORT" "MUFFLE-WARNING"
-                                    "TYPEP" "MAKE-CONDITION" "WARN" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
+                                    "MAKE-CONDITION" "WARN" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
@@ -841,7 +842,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (when (and (consp place) (eq (car place) (standard-name s "SLOT-VALUE")))
                     (destructuring-bind (object name) (cdr place)
                       (return-from expanded-expr
-                        (named-call (list (condition-symbol s "%SET-SLOT") object name rhs) vars nil))))
+                        (named-call (list (mop-symbol s "%WRITE-SLOT") object name rhs) vars nil))))
                   (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
                     (destructuring-bind (key table &optional default) (cdr place)
                       (return-from expanded-expr

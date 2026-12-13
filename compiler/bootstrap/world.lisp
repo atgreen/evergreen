@@ -17,7 +17,7 @@
   pathname-reader
   (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
-  mop-package generics (method-count 0))
+  mop-package class-plans generics (method-count 0))
 
 (defun read-physical-path (world text)
   (let* ((reader (world-pathname-reader world))
@@ -152,7 +152,7 @@
                     "CLASS" "CLASS-NAME" "FIND-CLASS" "CLASS-OF" "STANDARD-CLASS" "BUILT-IN-CLASS"
                     "STANDARD-OBJECT" "SEQUENCE" "ARRAY" "FLOAT" "RATIONAL"
                     "DEFGENERIC" "DEFMETHOD" "CALL-NEXT-METHOD" "NEXT-METHOD-P"
-                    "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                    "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                     "CHECK-TYPE" "HASH-TABLE" "CONTROL-ERROR" "RESTART" "RESTART-NAME"
                     "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART" "INVOKE-RESTART-INTERACTIVELY"
                     "RESTART-CASE" "RESTART-BIND" "WITH-CONDITION-RESTARTS" "WITH-SIMPLE-RESTART"

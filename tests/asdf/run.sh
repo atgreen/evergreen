@@ -4,13 +4,31 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|quit|syntax)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|process|quit|syntax)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == process ]]; then
+            cd "$work"
+            sed '/^  (defun process-info-pid /,$d' "$root/lisp/asdf.lisp" >process.lisp
+            cat >>process.lisp <<'LISP'
+)
+(in-package :cl-user)
+(defun main ()
+  (let ((p (make-instance 'uiop/launch-program:process-info)))
+    (setf (slot-value p 'uiop/launch-program::input-stream) 42)
+    (values (typep p 'uiop/launch-program:process-info)
+            (uiop/launch-program:process-info-input p)
+            (uiop/launch-program:process-info-output p)
+            (uiop/launch-program:process-info-error-output p))))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" process.lisp >result
+            printf 'T\n42\nNIL\nNIL\n' | diff -u - result
+            exit 0
         fi
         if [[ $1 == quit ]]; then
             sed '/^  (defun die (code format /,$d' "$root/lisp/asdf.lisp" >"$work/quit.lisp"
@@ -549,7 +567,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|quit|syntax|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|process|quit|syntax|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

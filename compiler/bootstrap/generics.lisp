@@ -9,7 +9,7 @@
 
 (defun ensure-generic-plan (s name args)
   (when (intersection args lambda-list-keywords)
-    (error "Unsupported generic lambda list ~S" args))
+    (error "Unsupported generic lambda list for ~S" name))
   (let* ((w (session-world s))
          (plan (find name (world-generics w) :key #'generic-plan-name :test #'equal)))
     (unless plan
@@ -28,7 +28,9 @@
            (list 'eql (cond ((consp form) (second form))
                             ((symbolp form) (gethash form (session-constants s) form))
                             (t form)))))
-        ((or (eq spec t) (assoc spec (world-condition-plans (session-world s)))
+        ((or (eq spec t) (eq spec (standard-name s "STANDARD-OBJECT"))
+             (assoc spec (world-class-plans (session-world s)))
+             (assoc spec (world-condition-plans (session-world s)))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
                                      "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
@@ -110,3 +112,55 @@
           ,args
            (,(mop-symbol s "%DISPATCH") ',name ',(generic-plan-methods plan)
              ',(generic-plan-order plan) ,(when args `(list ,@args)))) nil t))))
+
+(defun register-class (s form now loadp env)
+  (destructuring-bind (op name parents slots &rest options) form
+    (declare (ignore op))
+    (let* ((w (session-world s))
+           (root (standard-name s "STANDARD-OBJECT"))
+           (bases (or parents (list root)))
+           (seen nil) (rows nil) (methods nil))
+      (unless (and name (symbolp name) (not (assoc name (world-class-plans w)))
+                   (= (length bases) (length (remove-duplicates bases))))
+        (error "Invalid or duplicate class ~S" name))
+      (dolist (option options)
+        (unless (eq (car option) :documentation)
+          (error "Unsupported class option ~S" option)))
+      (dolist (slot slots)
+        (let* ((field (if (consp slot) (car slot) slot))
+               (attrs (and (consp slot) (cdr slot)))
+               (keys nil) (init nil))
+          (unless (and (symbolp field) (not (member field seen)) (evenp (length attrs)))
+            (error "Invalid slot ~S" slot))
+          (push field seen)
+          (loop for (key value) on attrs by #'cddr do
+            (case key
+              (:initarg (push value keys))
+              (:initform
+               (when init (error "Duplicate initform for ~S" field))
+               (setf init `(function (lambda () ,value))))
+              ((:accessor :reader :writer)
+               (let ((object (gensym)) (arg (gensym))
+                     (read (standard-name s "SLOT-VALUE")) (store (standard-name s "SETF")))
+                 (unless (eq key :writer)
+                   (push (list value `(((,object ,name)) (,read ,object ',field))) methods))
+                 (unless (eq key :reader)
+                   (push (list (if (eq key :writer) value (list store value))
+                               `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))) methods))))
+              (:allocation (unless (eq value :instance) (error "Unsupported slot allocation ~S" value)))
+              ((:documentation :type))
+              (otherwise (error "Unsupported slot option ~S" key))))
+          (push `(list ',field ',(nreverse keys) ,init) rows)))
+      (let* ((order (class-precedence name bases
+                      (lambda (base)
+                        (cond ((eq base root) (list t))
+                              ((eq base t) nil)
+                              (t (cdr (or (assoc base (world-class-plans w))
+                                          (error "Unknown superclass ~S" base))))))))
+             (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',order
+                        (list ,@(nreverse rows)))))
+        (push (cons name bases) (world-class-plans w))
+        (process-top-level s install now loadp env)
+        (when loadp
+          (dolist (method (nreverse methods))
+            (register-method s (first method) (second method))))))))

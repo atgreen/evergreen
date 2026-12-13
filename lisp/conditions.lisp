@@ -20,7 +20,7 @@
 
 ;;; A computed type is resolved at the point of the call. Unknown
 ;;; type specifiers must not silently fail a handler's match.
-(defun %typep (object type &optional environment)
+(defun %basic-typep (object type &optional environment)
   (%require (null environment))
   (cond ((eq type t) t)
         ((null type) nil)

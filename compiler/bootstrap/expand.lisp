@@ -482,6 +482,8 @@
          (declare (ignore operator))
          (setf (gethash name (session-declarations s)) (compile-helper s args body))
          (when loadp (record-action s form))))
+      ((and (world-mop-package w) (eq op (standard-name s "DEFCLASS")))
+       (register-class s form mode loadp env))
       ((and (world-mop-package w) (eq op (standard-name s "DEFGENERIC")))
        (when loadp (register-generic s form)))
       ((and (world-mop-package w) (eq op (standard-name s "DEFMETHOD")))

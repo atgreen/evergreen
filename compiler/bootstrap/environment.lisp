@@ -295,7 +295,9 @@
                                     ((eq type (named "BASE-CHAR")) (test '(integer 0 255) code))
                                     (t `(if ,(test '(integer 0 255) code) nil t))))
                            nil))))
-                 ((member type (list (named "CLASS") (named "STANDARD-CLASS") (named "BUILT-IN-CLASS")))
+                 ((or (member type (list (named "CLASS") (named "STANDARD-CLASS")
+                                         (named "BUILT-IN-CLASS") (named "STANDARD-OBJECT")))
+                      (assoc type (world-class-plans (session-world s))))
                   (list (if host '%class-instance-p (mop-symbol s "%CLASS-INSTANCE-P"))
                         value (list 'quote type)))
                  ;; The physical library has no logical hosts yet.

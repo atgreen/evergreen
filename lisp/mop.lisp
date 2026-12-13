@@ -1,13 +1,31 @@
 (declaim (special *class-table*))
 
+(defun %classes-table ()
+  (or (%read-cell '*class-table* nil)
+      (setf *class-table* (%make-class-table (lambda (x) x)))))
+
 (defun %find-class (name &optional (errorp t) environment)
   (%require (and (symbolp name) (null environment)))
-  (let ((table (or (%read-cell '*class-table* nil)
-                   (setf *class-table* (%make-class-table (lambda (x) x))))))
-    (%lookup-class table name errorp)))
+  (%lookup-class (%classes-table) name errorp))
+
+(defun %define-class (name bases order slots)
+  (%install-class (%classes-table) 'standard-class name bases order slots))
+
+(defun %make-instance (class &rest args)
+  (%instantiate (if (%meta-p class) class (find-class class)) args))
+
+(defun %typep (object type &optional environment)
+  (cond ((eq type t) t)
+        ((%meta-p type) (%subclass-p (class-of object) type))
+        ((and (symbolp type) (find-class type nil)
+              (or (%instance-p object) (%meta-p object)
+                  (%meta-precedence (find-class type))))
+         (%class-instance-p object type))
+        (t (%basic-typep object type environment))))
 
 (defun %class-of (object)
-  (cond ((%meta-p object) (%meta-metaclass object))
+  (cond ((%instance-p object) (%instance-class object))
+        ((%meta-p object) (%meta-metaclass object))
         ((bit-vector-p object) (find-class 'bit-vector))
         ((or (simple-vector-p object) (typep object '(vector (unsigned-byte 8))))
          (find-class 'vector))
@@ -26,6 +44,8 @@
   (car items))
 
 (defun %classes (object)
+  (when (%instance-p object)
+    (return-from %classes (%meta-precedence (%instance-class object))))
   (if (%condition-p object) (%condition-classes object)
       (if (null object) '(null symbol list)
           (if (symbolp object) '(symbol)

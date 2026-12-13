@@ -760,12 +760,27 @@ Run `tests/selfhost/cold.sh` to build once and exercise new inputs from
 an empty directory without a host Lisp on PATH. Use `--trace` before
 `--cold` to see the size of the generated body.
 
+## Standard classes
+
+The bootstrap compiler records direct superclasses in definition order
+and computes precedence using the same algorithm as condition classes.
+DEFCLASS installs the class in each requested evaluation phase. Instance
+slots live in a traced vector. Each effective slot combines inherited
+initarg names and uses the most specific available initform, evaluated
+afresh when construction supplies no value. Readers and writers use
+ordinary generic dispatch, including SETF function names.
+
+The current subset requires known superclasses and instance allocation.
+It excludes class redefinition, default initargs and the standard
+initialization method protocol. Slot type declarations are unchecked.
+The [diamond test](../tests/selfhost/instances.lisp) checks expansion
+and execution in the hosted and native compilers.
+
 ## Structure bootstrap
 
 The compiler uses ordinary structures for environments, core functions,
 SSA nodes, frame states and register plans. The supplied ASDF 3.3.7 has
-no direct DEFSTRUCT forms. Its first unimplemented definition is a
-condition. The shared prerequisite is traced instance storage. Conditions
+no direct DEFSTRUCT forms. Conditions
 and standard classes have their own creation, inheritance and dispatch
 protocols.
 
