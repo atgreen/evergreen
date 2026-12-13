@@ -136,6 +136,56 @@
   (s390-ri c #xa71 8 +fixnum-mask+)                      ; TMLL
   (s390-branch c 7 failure))
 
+(defun emit-ranged-entry-s390x (c minimum maximum homes registers store failure rest-p transfer)
+  ;; Keep the raw count at the frame bottom for the walker. The tagged
+  ;; copy is an ordinary input and may die before the first poll.
+  (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
+  (flet ((compare-count (count mask label)
+           (s390-ril c #xc2e 0 count)                   ; CLGFI R0
+           (s390-branch c mask label)))
+    (compare-count minimum 4 failure)                    ; below MINIMUM
+    (compare-count (if rest-p (1- +count-limit+) maximum) 2 failure) ; above
+    (s390-stg c 0 0 +s390-sp+)
+    ;; R2-R7 still hold arguments, so stage the count and zeros in R8.
+    (s390-lgr c 8 0)
+    (s390-rre c #xb908 8 0)                              ; AGR: tagged count
+    (funcall store maximum 8)
+    (s390-lghi c 8 0)
+    (loop for i from minimum below homes unless (= i maximum) do (funcall store i 8))
+    (let ((done (gensym)))
+      (dotimes (i maximum)
+        ;; An omitted register may hold arbitrary bits. No unprovided
+        ;; argument, including a stack word, may be read as a Lisp value.
+        (when (>= i minimum) (compare-count i 8 done))
+        (cond ((< i 6) (funcall store i (elt registers i)))
+              (t
+               (when (= i 6)
+                 (s390-rxy c #xe371 8 +incoming+ +s390-fp+) ; LAY R8,16(R11)
+                 (when (or rest-p (> maximum +stack-argument-limit+))
+                   (let ((ready (gensym)))
+                     (compare-count +stack-argument-limit+ 12 ready) ; not above
+                     (s390-lg c 8 0 8)
+                     (s390-aghi c 8 (- (* 2 +word+) +heap-tag+))
+                     (mark-label c ready))))
+               (s390-lg c 2 (* +word+ (- i 6)) 8)
+               (funcall store i 2))))
+      (mark-label c done))
+    (when rest-p
+      ;; Spill the register prefix below the frame in source order.
+      ;; save_rest(exec, prefix, incoming, count, maximum) reads only
+      ;; supplied positions and cannot poll.
+      (s390-aghi c +s390-sp+ -48)
+      (octets c #xeb #x27 #xf0 0 0 #x24)                ; STMG R2,R7,0(R15)
+      (s390-lgr c 3 +s390-sp+)
+      (s390-rxy c #xe371 4 +incoming+ +s390-fp+)          ; LAY R4,16(R11)
+      (s390-lgr c 5 0)
+      (s390-load-constant c 6 maximum)
+      (s390-lgr c 2 13)
+      (s390-call-helper c +exec-save-rest+)
+      (s390-aghi c +s390-sp+ 48)
+      (s390-rre c #xb902 2 2)                            ; LTGR
+      (s390-branch c 7 transfer))))
+
 (defun emit-baseline-s390x (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle)
   "Return an installable s390x object for the supported T1 subset."
@@ -144,8 +194,8 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (or minimum rest-p selected shuffle *profile-t1*)
-    (error "The s390x T1 emitter does not support optional arguments, profiles or T2 yet"))
+  (when (or selected shuffle *profile-t1*)
+    (error "The s390x T1 emitter does not support profiles or T2 yet"))
   (when (> arity +stack-argument-limit+)
     (error "The s390x T1 emitter does not support packed arguments yet"))
   (let ((c (make-body-code))
@@ -210,17 +260,21 @@
       (s390-stg c +s390-link+ 8 +s390-sp+)
       (s390-lgr c +s390-fp+ +s390-sp+)
       (s390-ril c #xc28 +s390-sp+ (- frame))            ; AGFI
-      (if (< arity #x8000)
-          (s390-ri c #xa7f 0 arity)                     ; CGHI R0
-          (s390-ril c #xc2c 0 arity))                   ; CGFI R0
-      (s390-branch c 7 bad-arity)
-      (dotimes (i (min 6 arity)) (store-home i (aref args i)))
-      (loop for i from 6 below arity do
-        (s390-lg c 2 (+ +incoming+ (* +word+ (- i 6))) +s390-fp+)
-        (store-home i 2))
-      (when (< arity homes)
-        (s390-lghi c 2 0)
-        (loop for i from arity below homes do (store-home i 2)))
+      (if minimum
+          (emit-ranged-entry-s390x c minimum (1- arity) homes args #'store-home
+                                   bad-arity rest-p transfer)
+          (progn
+            (if (< arity #x8000)
+                (s390-ri c #xa7f 0 arity)               ; CGHI R0
+                (s390-ril c #xc2c 0 arity))             ; CGFI R0
+            (s390-branch c 7 bad-arity)
+            (dotimes (i (min 6 arity)) (store-home i (aref args i)))
+            (loop for i from 6 below arity do
+              (s390-lg c 2 (+ +incoming+ (* +word+ (- i 6))) +s390-fp+)
+              (store-home i 2))
+            (when (< arity homes)
+              (s390-lghi c 2 0)
+              (loop for i from arity below homes do (store-home i 2)))))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
             for prior-maps = (body-code-calls c) do

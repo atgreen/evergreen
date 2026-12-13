@@ -120,12 +120,11 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let size = r.word()?;
     let layout = r.word()?;
     let homes = layout & 0xffff;
-    // Optional and rest entries arrive with their templates.
-    if layout & 0x8000_0000 != 0 {
-        return Err(LoadError::Format);
-    }
-    let incoming_words = (layout >> 16) & 0x7fff;
-    let storage = homes * WORD;
+    let ranged = layout & 0x8000_0000 != 0;
+    let width = (layout >> 16) & 0x7fff;
+    let incoming_words = if ranged { 0 } else { width };
+    let rest_start = if ranged { width.checked_sub(1) } else { None };
+    let storage = (homes + u32::from(ranged)) * WORD;
     let len = r.word()?;
     let fixes = r.word()?;
     let calls = r.word()?;
@@ -155,16 +154,44 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     {
         return Err(LoadError::Format);
     }
-    let arity = match text.get(26..) {
-        Some([0xa7, 0x0f, a, b, 0xc0, 0x74, ..]) => {
-            u32::try_from(i16::from_be_bytes([*a, *b])).map_err(|_| LoadError::Format)?
+    let arity = if ranged {
+        // CLGFI R0,MIN and BRCL low; CLGFI R0,MAX and BRCL high; then
+        // STG R0,0(R15) spills the raw count at the frame bottom.
+        let code = text.get(26..56).ok_or(LoadError::Format)?;
+        if code[..2] != [0xc2, 0x0e]
+            || code[6..8] != [0xc0, 0x44]
+            || code[12..14] != [0xc2, 0x0e]
+            || code[18..20] != [0xc0, 0x24]
+            || code[24..30] != [0xe3, 0x00, 0xf0, 0x00, 0x00, 0x24]
+        {
+            return Err(LoadError::Format);
         }
-        Some([0xc2, 0x0c, a, b, c, d, 0xc0, 0x74, ..]) => u32::from_be_bytes([*a, *b, *c, *d]),
-        _ => return Err(LoadError::Format),
+        let min = u32::from_be_bytes(code[2..6].try_into().unwrap());
+        let max = u32::from_be_bytes(code[14..18].try_into().unwrap());
+        if let Some(start) = rest_start {
+            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
+                return Err(LoadError::Format);
+            }
+        } else if min >= max || max >= homes {
+            return Err(LoadError::Format);
+        }
+        min..=max
+    } else {
+        let arity = match text.get(26..) {
+            Some([0xa7, 0x0f, a, b, 0xc0, 0x74, ..]) => {
+                u32::try_from(i16::from_be_bytes([*a, *b])).map_err(|_| LoadError::Format)?
+            }
+            Some([0xc2, 0x0c, a, b, c, d, 0xc0, 0x74, ..]) => u32::from_be_bytes([*a, *b, *c, *d]),
+            _ => return Err(LoadError::Format),
+        };
+        if arity > homes
+            || arity > STACK_ARGUMENT_LIMIT
+            || arity.saturating_sub(6) != incoming_words
+        {
+            return Err(LoadError::Format);
+        }
+        arity..=arity
     };
-    if arity > homes || arity > STACK_ARGUMENT_LIMIT || arity.saturating_sub(6) != incoming_words {
-        return Err(LoadError::Format);
-    }
     // A call that passed stack words restores SP with LAY from FP before
     // testing the status. Require exactly the fixed frame displacement.
     let lay = {
@@ -230,8 +257,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     let frame = Frame {
         tagged_end: homes * WORD,
-        scalar_end: storage,
-        control_end: storage,
+        scalar_end: if ranged { size } else { storage },
+        control_end: if ranged { size } else { storage },
         size,
         outgoing_bytes: 0,
         incoming_words,
@@ -345,8 +372,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             checkpoints: Vec::new(),
             definition,
             revision,
-            arity: arity..=arity,
-            rest_start: None,
+            arity,
+            rest_start,
             frame,
             returns,
             polls,
@@ -602,6 +629,40 @@ mod tests {
         let mut bad = text.clone();
         bad[store + 15] = 0x51;
         assert!(verify(&called_object(&bad, &fixups, &states, ret)).is_err());
+    }
+
+    /// An optional entry accepting one or two arguments with three homes.
+    /// The raw count word keeps the 32-byte frame.
+    fn ranged(text: &[u8]) -> Vec<u8> {
+        let mut out = object(text, &[[34, 0, 56], [46, 0, 56]], &[[1, 0, 56]]);
+        out[40..44].copy_from_slice(&(3u32 | 0x8000_0000).to_le_bytes());
+        out
+    }
+
+    fn ranged_body() -> Vec<u8> {
+        let mut t = LINK.to_vec();
+        t.extend_from_slice(&[0xc2, 0xf8, 0xff, 0xff, 0xff, 0xe0]); // AGFI R15,-32
+        t.extend_from_slice(&[0xc2, 0x0e, 0, 0, 0, 1, 0xc0, 0x44, 0, 0, 0, 0]); // min 1
+        t.extend_from_slice(&[0xc2, 0x0e, 0, 0, 0, 2, 0xc0, 0x24, 0, 0, 0, 0]); // max 2
+        t.extend_from_slice(&[0xe3, 0x00, 0xf0, 0x00, 0x00, 0x24]); // STG R0,0(R15)
+        t.extend_from_slice(&[0xa7, 0x09, 0, 1, 0x07, 0xfe]);
+        t
+    }
+
+    #[test]
+    fn ranged_entries_spill_the_raw_count() {
+        let text = ranged_body();
+        let ok = ranged(&text);
+        let v = verify(&ok).unwrap();
+        assert_eq!(v.metadata.arity, 1..=2);
+        assert_eq!(v.metadata.frame.scalar_end, 32);
+        // Swapped bound conditions, no count spill, and a maximum that
+        // reaches the homes.
+        for (at, byte) in [(33, 0x24), (50, 0xe4), (43, 3)] {
+            let mut bad = text.clone();
+            bad[at] = byte;
+            assert!(verify(&ranged(&bad)).is_err());
+        }
     }
 
     #[test]
