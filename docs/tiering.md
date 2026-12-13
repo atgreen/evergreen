@@ -369,6 +369,19 @@ operand register and a distinct second operand, the cold overflow path
 undoes the operation modulo 2^64 before reconstructing baseline homes.
 Aliased inputs and other checked cases retain scratch until success.
 
+### General T2 loop alignment
+
+The machine layout pass keys padding requests by the stable label IDs
+of innermost natural loops. The x86-64 stack path assumes a page-aligned
+entry by default. An alternate placement must supply the entry offset
+when planning layout. Consume at most one byte when the header would
+start at byte 63 modulo 64. Emit padding before binding the label and
+recording the resume PC. Passing a NIL layout disables padding per job.
+The register preview accepts the same plan as a measurement control.
+Its default remains unchanged during migration. The
+[placement experiments](../bench/calls/README.md#loop-header-alignment)
+compare both callers with both tiers of callee.
+
 ### Counted loop layout
 
 The x86-64 selector rotates a single straight-line loop ending at its

@@ -77,7 +77,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
                    (place i))))
     (nreverse order)))
 
-(defun x64-body (g plan)
+(defun x64-body (g plan &optional layout)
   (assert (eq (register-plan-target plan) :x64))
   (let* ((c (egcl.abi::make-body-code))
          (core (graph-core g))
@@ -278,7 +278,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
                 (loop repeat (mod (- (egcl.abi::pc c)) *loop-alignment*) do (emit #x90))
                 (label body))
               (unless (member mode '(:repeat :shuffle))
-                (when (eq op :label) (label imm)) (resume id 0)))
+                (when (eq op :label)
+                  (when layout (egcl.abi::pad-block c layout id))
+                  (label imm))
+                (resume id 0)))
           (ecase op
             ((:label :constant))
             ((:symbol :string :literal)
@@ -486,8 +489,8 @@ other than the checked numeric operation. Observations carry slot, ID and core."
                                 (equal (cdr ret) (list :return (third arith))))
                        (list (list (ssa-node-id n) id (second arith))))))))
 
-(defun specialize (core definition revision observations &key (bank (register-bank :x64)))
+(defun specialize (core definition revision observations &key (bank (register-bank :x64)) layout)
   (let* ((g (build-ssa core definition revision))
          (sites (select-inline-sites g observations))
          (plan (allocate-registers g :x64 :bank bank :inline-sites sites)))
-    (values (x64-body g (verify-register-plan g plan)) plan)))
+    (values (x64-body g (verify-register-plan g plan) layout) plan)))
