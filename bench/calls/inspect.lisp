@@ -16,6 +16,8 @@
       (save "base" (egcl.abi::emit-baseline id 1 arity homes ops))
       ;; No observations, so no inlining or dependency guards.
       (save "O" (specialize core id 1 nil))
+      (when (string= name "pressure")
+        (save "H" (specialize core id 1 nil :bank (subseq (register-bank :x64) 0 2))))
       (let ((*register-arguments* nil))
         (save "B" (specialize core id 1 nil))))))
 

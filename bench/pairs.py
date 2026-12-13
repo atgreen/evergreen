@@ -53,13 +53,13 @@ def measure(directory, kernel, tier, counters, loops=False):
     return row
 
 
-def timed_process(directory, cmd, counters, sbcl=False, compile_ns=None):
+def timed_process(directory, cmd, counters, sbcl=False, compile_ns=None, events=EVENTS):
     stats = directory / "stats"
     ctl, writer = os.pipe()
     reader, ack = os.pipe()
     if counters:
         cmd = ["perf", "stat", "-x,", "-D", "-1", "--control", f"fd:{ctl},{ack}",
-               "-o", stats, "-e", ",".join(e + ":u" for e in EVENTS), "--", *cmd]
+               "-o", stats, "-e", ",".join(e + ":u" for e in events), "--", *cmd]
     with sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, text=True, pass_fds=(ctl, ack)) as p:
         os.close(ctl)
         os.close(ack)
@@ -91,11 +91,11 @@ def timed_process(directory, cmd, counters, sbcl=False, compile_ns=None):
         for fields in csv.reader(stats.read_text().splitlines()):
             if len(fields) < 5 or not fields[0].isdigit():
                 continue
-            for event in EVENTS:
+            for event in events:
                 if fields[2].split(":")[0] == event or f"/{event}/" in fields[2]:
                     values[event] = int(fields[0])
     assert int(row[2]) >= 200_000_000
-    return [*row, compile_ns, *(values.get(e, "NA") for e in EVENTS)]
+    return [*row, compile_ns, *(values.get(e, "NA") for e in events)]
 
 
 def run(args):

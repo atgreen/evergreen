@@ -171,3 +171,85 @@ were disabled. Every EGCL case checked the result, zero warm allocation,
 zero deoptimizations and 257 entries per edge in an instrumented run.
 The text and metadata columns count selected bodies only. T2 installation
 time includes reading and installing each required T1 recovery body.
+
+## What made T2 calling T1 slow?
+
+On the Core Ultra 7 255H, the one-result caller is sensitive to loop
+placement. With four additional live values the preview allocator also
+spills unchanged inputs around every call. Both effects survive when
+the T1 callee is installed as a specialized body.
+
+These are median user cycles per complete iteration, including the
+comparison and increment. T means T1 and O means T2, caller first.
+
+| Experiment | TT | TO | OT | OO |
+|---|---:|---:|---:|---:|
+| Original page allocation | 4.58 | 3.78 | 5.25 | 4.07 |
+| Same relative pages, both offsets 0 | 4.58 | 3.76 | 5.29 | 4.07 |
+| Same relative pages, both offsets 16 | 4.61 | 3.78 | 4.67 | 3.83 |
+| Four additional live values, offsets 0 | 5.12 | 4.04 | 6.51 | 5.34 |
+
+**Matched bodies.** The placement harness reserves a recovery page
+before each active body even for T1. I installs the T1 object through
+the specialized installation path, with the same relative entry PC and
+relocated bytes. OI/OT was 0.9984 [0.9832, 1.0153] in the front-end
+sweep and 0.9914 [0.9797, 1.0300] under pressure. There is no sign of
+a 15–29% tier transition charge in these controls. The ordinary call
+does not branch on the installed tier.
+
+**One result.** Switching from the T2 leaf to T1 adds seven retired
+instructions and one branch with either caller. The T1 leaf materializes
+the constant, checks both operands and round-trips through stack homes.
+T2 tests the input and adds an immediate. In the placement run, TT−TO
+cost 0.815 [0.795, 0.830] cycles. The extra interaction (OT−OO)−(TT−TO)
+was 0.401 [0.295, 0.518] cycles. This separates the common leaf cost
+from the caller-dependent part without assuming isolated function times.
+
+The [T2 backedge](compare-x64.asm) targets +0x3f. Shifting only the
+caller one byte takes OT from 5.20 to 4.81 cycles, a paired ratio of
+0.923 [0.895, 0.938]. IDQ_BUBBLES.CORE drops from 4.53 to 0.94 per
+iteration. Moving 64 bytes restores 5.26 cycles and 4.33 bubbles.
+OT still retires 39 instructions. Branch and L1 instruction misses
+are below 0.001 per iteration in the placement run. This implicates
+instruction delivery and alignment. Moving the whole body also moves
+the return PC, so it cannot identify a single offending instruction.
+R replaces the result reload with a register move plus padding at
+fixed PCs. RT/OT was 1.036 [1.023, 1.065]. That edit does not fix it.
+
+**Live values.** T2 stores RSI, RDI, R8 and R9 at +0x81 through +0x96
+and reloads them at +0xca through +0xdf on every iteration. The loop
+does not use those inputs until it exits. OT retires 47 instructions
+versus 40 for TT. Moving only the caller does little here. H gives
+the same T2 allocator two registers so the four inputs stay in homes.
+At offset zero this removes eight instructions and takes OT from 6.51
+to 4.73 cycles, HT/OT 0.736 [0.714, 0.749]. HO/OO is 0.717
+[0.714, 0.737]. HT/OT ranges from 0.729 to 0.819 across seven
+offsets. Changing banks also changes code layout. The result supports
+keeping unused call-live ranges in memory through the loop. It does
+not justify shrinking the production register bank.
+
+**Scope and reproduction.** Linux x86-64, CPU 0, Cargo release,
+same warmup, instrumented checks and clocks as above. Each CSV has
+nine randomized blocks with seed 771. Intervals are paired median
+95% bootstrap estimates using 10,000 resamples. CPU frequency varied
+substantially here. Use hardware cycles for attribution only. These
+runs do not replace the dedicated CPU-time budget or measure adaptive
+tiering. No default placement or allocator policy changed.
+
+Run from the root with perf access on a compatible Intel core. The
+front-end events are model specific. Use fresh output paths. The
+CSV kernel column holds caller and leaf offsets in bytes or stock.
+The specialized metadata controls hold relative addresses fixed across
+processes, allowing ASLR. Installation time includes padding bodies.
+
+```sh
+mkdir -p build
+python3 bench/calls/placement.py build/layout.csv 9
+python3 bench/calls/placement.py build/delivery.csv 9 --frontend
+python3 bench/calls/placement.py build/live.csv 9 --frontend --pressure
+python3 bench/calls/placement.py build/homes.csv 9 --bank
+python3 bench/calls/attribution.py bench/calls/placement-x64.csv
+python3 bench/calls/attribution.py bench/calls/frontend-x64.csv
+python3 bench/calls/attribution.py bench/calls/pressure-x64.csv --pressure
+python3 bench/calls/attribution.py bench/calls/bank-x64.csv --bank
+```

@@ -514,7 +514,7 @@ impl Window {
     }
 
     pub fn install(&mut self, obj: Verified<'_>) -> Result<usize, LoadError> {
-        self.install_body(obj, None, &[], false)
+        self.install_body(obj, None, &[], false, 0)
     }
 
     pub fn install_specialized(
@@ -523,6 +523,27 @@ impl Window {
         baseline: usize,
         observed: &[usize],
     ) -> Result<usize, LoadError> {
+        self.install_at_offset(obj, Some(baseline), observed, 0)
+    }
+
+    /// Control entry placement for paired code layout experiments. Padding
+    /// precedes the entry and is never executed or part of the PC maps.
+    pub fn install_at_offset(
+        &mut self,
+        obj: Verified<'_>,
+        baseline: Option<usize>,
+        observed: &[usize],
+        offset: usize,
+    ) -> Result<usize, LoadError> {
+        if offset >= PAGE {
+            return Err(LoadError::Bounds);
+        }
+        let Some(baseline) = baseline else {
+            if !observed.is_empty() {
+                return Err(LoadError::Fixup);
+            }
+            return self.install_body(obj, None, &[], false, offset);
+        };
         let old = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
         let a = &old.metadata;
         let b = &obj.metadata;
@@ -536,7 +557,7 @@ impl Window {
         {
             return Err(LoadError::Resume);
         }
-        self.install_body(obj, Some(baseline), observed, false)
+        self.install_body(obj, Some(baseline), observed, false, offset)
     }
 
     /// Link a whole compilation unit in a private window. Every slot has
@@ -565,7 +586,7 @@ impl Window {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);
             }
-            let id = w.install_body(obj, None, &[], true)?;
+            let id = w.install_body(obj, None, &[], true, 0)?;
             w.bind(slot as u32, id)?;
         }
         Ok(w)
@@ -577,15 +598,17 @@ impl Window {
         baseline: Option<usize>,
         observed: &[usize],
         linking: bool,
+        offset: usize,
     ) -> Result<usize, LoadError> {
-        let start = self.next;
-        let n = obj.text.len().next_multiple_of(PAGE);
+        let page = self.next;
+        let start = page + offset;
+        let n = (offset + obj.text.len()).next_multiple_of(PAGE);
         let guard_bytes = observed
             .len()
             .checked_mul(8)
             .and_then(|n| n.checked_next_multiple_of(PAGE))
             .ok_or(LoadError::Bounds)?;
-        if n > WINDOW - start || guard_bytes > WINDOW - start - n {
+        if n > WINDOW - page || guard_bytes > WINDOW - page - n {
             return Err(LoadError::Memory);
         }
         let guards = observed
@@ -614,7 +637,7 @@ impl Window {
                             m.definition == def && m.revision == 1
                         })
                         .ok_or(LoadError::Fixup)?;
-                    start + n + i * 8
+                    page + n + i * 8
                 }
                 Destination::Literal(i) => {
                     if i as usize >= self.literal_roots.len() {
@@ -644,13 +667,13 @@ impl Window {
                 .map_err(|_| LoadError::Fixup)?;
             text[p..p + 4].copy_from_slice(&delta.to_le_bytes());
         }
-        self.protect(start, n + guard_bytes, RW)?;
+        self.protect(page, n + guard_bytes, RW)?;
         if !guards.is_empty() {
             // The extra page holds pinned expected identities, never executable.
             unsafe {
                 self.base
                     .as_ptr()
-                    .add(start + n)
+                    .add(page + n)
                     .cast::<usize>()
                     .copy_from_nonoverlapping(guards.as_ptr(), guards.len());
             }
@@ -661,8 +684,8 @@ impl Window {
             dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             dest
         };
-        if let Err(e) = self.protect(start, n, RX) {
-            self.protect(start, n + guard_bytes, NONE)?;
+        if let Err(e) = self.protect(page, n, RX) {
+            self.protect(page, n + guard_bytes, NONE)?;
             return Err(e);
         }
         let callable = Box::new(Callable {
