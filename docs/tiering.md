@@ -415,7 +415,18 @@ The compiler compares packet depth at each exit with the corresponding
 canonical snapshot. Recovery preserves the execution's packet stack.
 The installed probes include 130 results, a guard failure with a live
 packet, nested packets and a moving object rooted only in a saved tail.
-Inline recovery and dynamic transfers remain open under eg2-n1l.
+The direct T1 emitter also accepts Core bodies with dynamic landing
+blocks. It walks source operations without SSA reachability pruning,
+so exceptional successors remain available. X29 identifies the owner
+of each control record across a same-frame exit. A transfer discards
+outgoing stack arguments before calling the shared unwinder. Only
+frames with local obligations dispatch to landing numbers. Other
+frames propagate X8 and the pending token. The tests force a lexical
+return through a recovered caller that shadows a special binding.
+The T1 owner then runs cleanup and delivers the saved values. Separate
+source tests exercise a cleanup that replaces the original throw,
+normal cleanup, RETURN-FROM and GO. T2 still declines local landing
+blocks. Inline reconstruction remains open under eg2-n1l.
 
 ### Assigned x86-64 frame exits
 

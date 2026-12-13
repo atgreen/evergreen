@@ -9,6 +9,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn main() {
+    transfers();
     packets();
     let mut w = Window::reserve(1).unwrap();
     let (text, maps) = unit(1);
@@ -179,4 +180,67 @@ fn packets() {
     assert_ne!(values[1], old);
     assert_eq!(values, [18, values[1], values[1], values[1]]);
     println!("AArch64 saved packets, forwarding, tail relocation and nested values passed");
+}
+
+fn transfers() {
+    let mut w = Window::with_symbols(3, 1).unwrap();
+    let old = install(&mut w, 1);
+    let new = install(&mut w, 3);
+    let escape = install(&mut w, 14);
+    w.bind(0, old).unwrap();
+    w.bind(1, escape).unwrap();
+    let middle = install(&mut w, 15);
+    w.bind(2, middle).unwrap();
+    let (text, maps) = unit(13);
+    let owner_move = text
+        .chunks_exact(4)
+        .position(|insn| insn == 0xaa1d03e1u32.to_le_bytes())
+        .unwrap()
+        * 4;
+    for offset in [owner_move, owner_move + 4] {
+        let mut bad = text.clone();
+        bad[offset] ^= 1;
+        assert!(w.install_arm64(&bad, &maps).is_err());
+    }
+    let owner = w.install_arm64(&text, &maps).unwrap();
+    let cell = w.conses.cons(10, 10).unwrap();
+    let (res, changed) =
+        unsafe { w.invoke_rebinding(owner, &[cell], &mut [], old, 0, new) }.unwrap();
+    assert!(changed);
+    assert_eq!(w.last_deopts, 1);
+    let values = res.unwrap();
+    assert_ne!(cell, values[0]);
+    assert_eq!(w.conses.fields(values[0]), Some((10, 10)));
+    assert_eq!(values[1..], [10, 20]);
+    let values = unsafe { w.invoke_values(owner, &[values[0]], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(values[1..], [34, 20]);
+    let thrower = install(&mut w, 17);
+    w.bind(1, thrower).unwrap();
+    let catcher = install(&mut w, 16);
+    let tag = w.conses.cons(4, 6).unwrap();
+    let values = unsafe { w.invoke_values(catcher, &[tag], Some(&mut [])) }.unwrap();
+    assert_eq!(values.len(), 2);
+    assert_eq!(values[0], values[1]);
+    assert_ne!(tag, values[0]);
+    assert_eq!(w.conses.fields(values[0]), Some((4, 6)));
+    let tags = install(&mut w, 18);
+    assert_eq!(
+        unsafe { w.invoke_values(tags, &[], Some(&mut [])) }.unwrap(),
+        [46]
+    );
+    for (id, expected) in [
+        (19, vec![44, 66]),
+        (20, vec![8, 10]),
+        (21, vec![8, 20]),
+        (22, vec![8]),
+    ] {
+        let from_source = install(&mut w, id);
+        assert_eq!(
+            unsafe { w.invoke_values(from_source, &[8], Some(&mut [])) }.unwrap(),
+            expected,
+            "source unit {id}"
+        );
+    }
+    println!("AArch64 lexical exits, special restoration, cleanup, throw and GO passed");
 }

@@ -2,17 +2,39 @@
 ;;; independent text and a side section of frame and relocation records.
 (in-package #:egcl.xc)
 
+(defun arm64-template-transfer (op args homes)
+  ;; T1 consumes each argument directly from its canonical home.
+  (multiple-value-bind (reads dst)
+      (egcl.abi::decode-operands (egcl.abi::core-contract op) args homes)
+    (let ((regs (fixed-prefix :arm64 op)))
+      (when regs
+        (make-fixed-transfer
+         :count (length reads) :count-register (count-register :arm64)
+         :prefix (loop for r in regs for src in reads collect (list (list :reg r) (list :slot src)))
+         :tail (loop for src in (nthcdr (length regs) reads) collect (list :slot src))
+         :result (when (eq op :call) (list (list :slot dst) '(:reg 0))))))))
+
 (defun arm64-assembly (machine &key baseline return-barriers installable
-                                    (exits (make-hash-table :test #'equal)))
-  (assert (eq :arm64 (machine-function-target machine)))
-  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
-         (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine))
-         (sites (machine-function-sites machine))
-         (positions (live-plan-positions (machine-function-liveness machine)))
+                                    (exits (make-hash-table :test #'equal))
+                                    template definition revision)
+  (if machine
+      (assert (and (not template) (eq :arm64 (machine-function-target machine))))
+      (assert (and template installable (not baseline) (not return-barriers))))
+  (let* ((cfg (and machine (machine-function-cfg machine)))
+         (core (or template (cfg-core cfg)))
+         (plan (when machine (verify-assignment machine (machine-function-assignment machine))))
+         (schedule (if machine (schedule-assignment machine) (make-move-schedule)))
+         (sites (if machine (machine-function-sites machine) (make-hash-table)))
+         (positions (when machine (live-plan-positions (machine-function-liveness machine))))
          (arity (core-function-arity core)) (homes (core-function-homes core))
-         (total (+ homes (assignment-spill-count plan)))
-         (def (cfg-definition cfg))
+         (total (+ homes (if plan (assignment-spill-count plan) 0)))
+         (def (if cfg (cfg-definition cfg) definition))
+         (rev (if cfg (cfg-revision cfg) revision))
+         (landings nil)
+         (unwind-p (loop for (nil op) in (core-function-operations core)
+                         thereis (member op '(:bind-special :push-catch :push-block
+                                              :push-tags :push-cleanup))))
+         (transfer (gensym))
          (labels (make-hash-table))
          (storage-error-label (gensym)) (arity-error (gensym)) (number-error (gensym)) (leave (gensym))
          (reachable (make-hash-table)) (needs-baseline nil))
@@ -20,13 +42,13 @@
       (assert (and (= total homes) (zerop (hash-table-count sites))))
       (maphash (lambda (key depth)
                  (let* ((source (if (eq (fourth key) :after-poll)
-                                    (list def (cfg-revision cfg) (third key) :before) key))
+                                    (list def rev (third key) :before) key))
                         (recipe (gethash source (assignment-recipes plan))))
                    (assert (= depth (frame-recipe-depth recipe)))))
                exits))
     (assert (and (not (core-function-minimum core)) (not (core-function-rest-p core))
                  (<= 0 arity homes total 32)))
-    (loop for block across (machine-function-blocks machine) do
+    (loop for block across (if machine (machine-function-blocks machine) #()) do
       (dolist (op block)
         (setf (gethash (instruction-id (machine-op-source op)) reachable) t)))
     (with-output-to-string (out)
@@ -55,7 +77,7 @@
              (loop for shift from 16 to 48 by 16 for bits = (ldb (byte 16 shift) value)
                    unless (zerop bits) do (line "movk x~D,#~D,lsl #~D" r bits shift)))
            (landing (key)
-             (format nil ".Lresume_~D_~D_~D_~A" def (cfg-revision cfg) (third key)
+             (format nil ".Lresume_~D_~D_~D_~A" def rev (third key)
                      (ecase (fourth key) (:before "before") (:after-call "after") (:after-poll "poll"))))
            (recover (key recipe)
              ;; Recovery preserves the execution's packet stack. Compare
@@ -83,17 +105,17 @@
                     (line "adrp x9,egcl_slot_~D" slot)
                     (line "ldr x7,[x9,:lo12:egcl_slot_~D]" slot))
                    (t
-                    (line "adrp x9,egcl_revoked_~D_~D" def (cfg-revision cfg))
-                    (line "ldr x9,[x9,:lo12:egcl_revoked_~D_~D]" def (cfg-revision cfg)))))
+                    (line "adrp x9,egcl_revoked_~D_~D" def rev)
+                    (line "ldr x9,[x9,:lo12:egcl_revoked_~D_~D]" def rev))))
            (continuation (id &optional poll)
-             (let ((key (list def (cfg-revision cfg) id (if poll :after-poll :after-call))))
+             (let ((key (list def rev id (if poll :after-poll :after-call))))
                (cond (baseline (line "~A:" (landing key)))
                      (return-barriers
                       (setf needs-baseline t)
                       (let ((done (label (gensym))))
                         (link-load nil)
                         (line "cbz x9,~A" done)
-                        (let* ((state (if poll (list def (cfg-revision cfg) id :before) key))
+                        (let* ((state (if poll (list def rev id :before) key))
                                (recipe (gethash state (assignment-recipes plan))))
                           (when poll
                             (loop for (home loc) in (frame-recipe-sources recipe)
@@ -112,7 +134,7 @@
                (line "~A:" pc)
                (record 4 0)
                (line "mov x8,x0")
-               (line "cbnz x8,~A" (label leave))
+               (line "cbnz x8,~A" (label transfer))
                (line "~A:" done)
                (continuation id t)))
            (guarded (op)
@@ -138,7 +160,7 @@
                (recover key recipe)
                (line "~A:" done)))
            (generic-arithmetic (id kind args)
-             (when baseline (line "~A:" (landing (list def (cfg-revision cfg) id :before))))
+             (when baseline (line "~A:" (landing (list def rev id :before))))
              (destructuring-bind (dst a b) args
                (load-into 1 (list :slot a))
                (load-into 2 (list :slot b))
@@ -147,8 +169,7 @@
                (line "ldr x9,[x28,#~D]" egcl.abi::+exec-arithmetic+)
                (line "blr x9")
                (line "ldr x9,[x28,#~D]" egcl.abi::+exec-pending+)
-               (line "mov x8,#~D" egcl.abi::+status-transfer+)
-               (line "cbnz x9,~A" (label leave))
+               (line "cbnz x9,~A" (label transfer))
                (move (list :slot dst) '(:reg 0))))
            (arithmetic (op)
              (let* ((at (gethash op positions))
@@ -174,6 +195,20 @@
              (line "mov x0,x28")
              (line "ldr x9,[x28,#~D]" offset)
              (line "blr x9"))
+           (control (action &key home (index 0) (value 0))
+             (check-type index (unsigned-byte 32))
+             (if home (load-into 4 (list :slot home)) (literal 4 value))
+             (literal 3 index)
+             (line "mov x1,x29")
+             (line "mov x2,#~D" action)
+             (helper egcl.abi::+exec-control+))
+           (check-pending ()
+             (line "ldr x9,[x28,#~D]" egcl.abi::+exec-pending+)
+             (line "cbnz x9,~A" (label transfer)))
+           (add-landings (targets)
+             (assert targets)
+             (prog1 (1+ (length landings))
+               (dolist (target targets) (push target landings))))
            (prepare (tail)
              (literal 1 tail)
              (helper egcl.abi::+exec-prepare+)
@@ -238,7 +273,7 @@
                (line "ldur x9,[x7,#~D]" (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+))
                (line "blr x9")
                (record (if (eq kind :save-call) 5 3) 0)
-               (line "cbnz x8,~A" (label leave))
+               (line "cbnz x8,~A" (label transfer))
                (when tail (line "add sp,sp,#~D" size))
                (ecase kind
                  (:call (apply #'move (fixed-transfer-result fixed)))
@@ -248,9 +283,9 @@
              (line "~A:" (label name))
              (line "ldr x9,[x28,#~D]" offset)
              (line "str x9,[x28,#~D]" egcl.abi::+exec-pending+)
-             (line "mov x8,#~D" egcl.abi::+status-transfer+)
-             (line "b ~A" (label leave))))
+             (line "b ~A" (label transfer))))
         (check-type def (unsigned-byte 32))
+        (check-type rev (unsigned-byte 32))
         (line ".text")
         (line ".p2align 2")
         (when installable
@@ -261,7 +296,7 @@
                   (list egcl.abi::+object-magic+ egcl.abi::+linux-arm64+
                         egcl.abi::+abi-version+ egcl.abi::+tag-version+
                         egcl.abi::+call-version+ egcl.abi::+map-version+
-                        egcl.abi::+primitive-version+ def (cfg-revision cfg) arity homes))
+                        egcl.abi::+primitive-version+ def rev arity homes))
             (line ".popsection"))
           (record 0 total))
         (unless baseline (line ".global egcl_body_~D" def))
@@ -279,9 +314,10 @@
         (moves (move-schedule-entry schedule))
         (loop for (id kind . args) in (core-function-operations core)
               for selected = (gethash id sites)
-              for fixed = (gethash id (assignment-fixed plan))
+              for fixed = (if plan (gethash id (assignment-fixed plan))
+                              (arm64-template-transfer kind args homes))
               for target = (gethash id (move-schedule-targets schedule))
-              when (gethash id reachable) do
+              when (or template (gethash id reachable)) do
                 (moves (gethash id (move-schedule-before schedule)))
                 (ecase (if selected :selected kind)
                   (:selected (if (member (machine-op-opcode selected) '(:guard-add :guard-sub))
@@ -289,6 +325,14 @@
                   ((:add :sub) (generic-arithmetic id kind args))
                   (:label (line "~A:" (label (first args))))
                   (:jump (line "b ~A" (label (or target (first args)))))
+                  (:nil
+                   (line "ldr x0,[x28,#~D]" egcl.abi::+exec-nil+)
+                   (move (list :slot (first args)) '(:reg 0)))
+                  (:branch-nil
+                   (load-into 0 (list :slot (first args)))
+                   (line "ldr x9,[x28,#~D]" egcl.abi::+exec-nil+)
+                   (line "cmp x0,x9")
+                   (line "b.eq ~A" (label (or target (second args)))))
                   (:branch-eq
                    (load-into 0 (list :slot (first args)))
                    (load-into 9 (list :slot (second args)))
@@ -305,6 +349,37 @@
                    (line "tbnz x9,#0,~A" (label number-error))
                    (line "and x0,x0,x9")
                    (move (list :slot (first args)) '(:reg 0)))
+                  ((:bind-special :write-special :read-special)
+                   (destructuring-bind (home index) args
+                     (control (ecase kind
+                                (:bind-special egcl.abi::+ctrl-bind+)
+                                (:write-special egcl.abi::+ctrl-write+)
+                                (:read-special egcl.abi::+ctrl-read+))
+                              :index index :home (unless (eq kind :read-special) home))
+                     (check-pending)
+                     (when (eq kind :read-special) (move (list :slot home) '(:reg 0)))))
+                  (:unbind-special (control egcl.abi::+ctrl-unbind+))
+                  ((:push-block :push-tags)
+                   (control egcl.abi::+ctrl-target+ :index (add-landings (rest args))
+                            :value (if (eq kind :push-tags) (length (rest args)) 0))
+                   (check-pending)
+                   (move (list :slot (first args)) '(:reg 0)))
+                  ((:push-catch :push-cleanup)
+                   (if (eq kind :push-catch)
+                       (control egcl.abi::+ctrl-catch+ :home (first args)
+                                :index (add-landings (rest args)))
+                       (control egcl.abi::+ctrl-protect+ :index (add-landings args)))
+                   (check-pending))
+                  ((:pop-catch :pop-target) (control egcl.abi::+ctrl-pop+))
+                  (:begin-cleanup (control egcl.abi::+ctrl-begin+))
+                  (:end-cleanup (control egcl.abi::+ctrl-end+) (check-pending))
+                  ((:return-from :throw :go)
+                   (control (ecase kind
+                              (:return-from egcl.abi::+ctrl-return+)
+                              (:throw egcl.abi::+ctrl-throw+)
+                              (:go egcl.abi::+ctrl-go+))
+                            :home (first args) :index (or (second args) 0))
+                   (line "b ~A" (label transfer)))
                   (:poll (poll id))
                   ((:call :save-call :forward-call)
                    (named-call fixed (second args) kind)
@@ -313,7 +388,7 @@
                    (when (eq kind :save-values) (prepare 0))
                    (publish-values fixed)
                    (if (eq kind :return) (finish) (capture)))
-                  (:bind-values (bind-values args))
+                  ((:bind-values :take-primary) (bind-values args))
                   (:return-saved
                    (helper egcl.abi::+exec-restore+)
                    (line "ldp x1,x2,[x0,#16]")
@@ -326,6 +401,16 @@
         (when (gethash storage-error-label labels)
           (failure storage-error-label egcl.abi::+exec-storage-error+))
         (failure number-error egcl.abi::+exec-number-error+)
+        (line "~A:" (label transfer))
+        (when unwind-p
+          ;; Discard caller-owned overflow arguments before a local landing.
+          (line "sub sp,x29,#~D" (* 16 (ceiling total 2)))
+          (control egcl.abi::+ctrl-unwind+)
+          (loop for target in (reverse landings) for index from 1 do
+            (literal 9 index)
+            (line "cmp x0,x9")
+            (line "b.eq ~A" (label target))))
+        (line "mov x8,#~D" egcl.abi::+status-transfer+)
         (line "~A:" (label leave))
         (line "mov sp,x29")
         (line "ldp x29,x30,[sp],#16")
@@ -333,7 +418,11 @@
         (when needs-baseline
           ;; Link only to the canonical version of this exact Core revision.
           (write-string
-           (arm64-assembly (build-assigned-machine core def (cfg-revision cfg)
+           (arm64-assembly (build-assigned-machine core def rev
                                                    :target :arm64 :optimize nil :bank nil)
                            :baseline t :installable installable :exits exits)
            out))))))
+
+(defun arm64-t1-assembly (core definition revision)
+  "Emit directly from trusted Core, including exceptional landing blocks."
+  (arm64-assembly nil :template core :definition definition :revision revision :installable t))

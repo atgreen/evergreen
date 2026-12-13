@@ -146,6 +146,17 @@ impl Unit {
                 .ends_with(&[0xf9402b89, 0xb40000e9, 0xaa1c03e0, 0xaa1d03e1, 0x10000042])
             {
                 (Site::Poll, 4)
+            } else if before.ends_with(&[0xaa1c03e0, helper_load(EXEC_CONTROL)]) {
+                // Control records use the native frame pointer as owner.
+                let [.., 0xaa1d03e1, action, _, _] = before else {
+                    return Err(LoadError::Format);
+                };
+                if action & !0x1fffe0 != 0xd2800002
+                    || !(CTRL_CATCH..=CTRL_WRITE).contains(&((action >> 5) & 0xffff))
+                {
+                    return Err(LoadError::Format);
+                }
+                continue;
             } else if code[..=i].ends_with(&CAPTURE) {
                 continue;
             } else if [EXEC_PREPARE, EXEC_RESTORE]
