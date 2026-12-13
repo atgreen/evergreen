@@ -123,6 +123,8 @@
       (assert (equal (list *tag-test* (third form) :symbol) (expand-for-core form env)))
       (assert (eq form (expand-for-core form (environment s :notinline (list typep-name))))))
     (dolist (text '("(typep x ':symbol)" "(typep x ':cons)" "(typep x type)" "(typep x 'widget)" "(typep x 'integer)"
+                    "(typep x '(:or symbol string))" "(typep x '(or symbol widget))"
+                    "(typep x '(simple-vector -1))" "(typep x '(satisfies (lambda (x) x)))"
                     "(typep x '(integer 0 *))" "(typep x '(unsigned-byte 63))"
                     "(typep x '(signed-byte 64))" "(typep x 'fixnum env)"))
       (let ((form (parse text)))

@@ -38,6 +38,8 @@
       (helper "STRING" #'string)
       (helper "INTERN" (lambda (name &optional (pkg (world-current w)))
                          (target-intern w name pkg)))
+      (helper "VECTOR" #'vector)
+      (helper "SVREF" #'svref)
       (helper "MEMBER" #'member)
       (helper "COPY-SYMBOL" (lambda (symbol &optional properties)
                               (when properties (error "Cannot copy host symbol bindings"))

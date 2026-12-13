@@ -37,20 +37,10 @@
                (t `(if ,test nil (progn ,@body)))))))))
 
 (defun expand-host-etypecase (s form)
-  ;; Restrict the cross-host test to categories with compatible carriers.
-  ;; Target symbols inside EQL specifiers are data, never type names.
   (let ((key (gensym)))
-    (labels ((test (type)
-               (cond ((eq type t) t)
-                     ((eq type (standard-name s "SYMBOL")) `(symbolp ,key))
-                     ((eq type (standard-name s "STRING")) `(stringp ,key))
-                     ((eq type (standard-name s "NULL")) `(null ,key))
-                     ((eq type (standard-name s "PACKAGE")) `(,(standard-name s "PACKAGEP") ,key))
-                     ((and (consp type) (eq (car type) 'or))
-                      `(or ,@(mapcar #'test (cdr type))))
-                     ((and (consp type) (eq (car type) 'eql) (= 2 (length type)))
-                      `(eql ,key ',(second type)))
-                     (t `(error "Unsupported cross-host type ~S" ',type)))))
+    (flet ((test (type)
+             (or (type-test-form s type key :host t)
+                 `(error "Unsupported cross-host type ~S" ',type))))
       `(let ((,key ,(second form)))
          (cond ,@(loop for (type . body) in (cddr form)
                        collect `(,(test type) (progn ,@body)))

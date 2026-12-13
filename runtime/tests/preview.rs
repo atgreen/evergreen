@@ -260,6 +260,24 @@ fn cross_file_inline_scope() {
 }
 
 #[test]
+fn compound_type_tests() {
+    const FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/compound-types.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", FILE],
+            Ok(concat!(
+                "(T NIL T NIL T NIL T NIL T NIL T NIL)\n",
+                "(T NIL T NIL T NIL T NIL T NIL T NIL)\n",
+                "T\nNIL\n2\n(T)\n",
+            )),
+        );
+    }
+}
+
+#[test]
 fn typep_intervals() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/typep.lisp");
     for tier in ["T1", "ssa", "allocated", "T2"] {
@@ -1861,19 +1879,38 @@ fn string_output_streams() {
 
 #[test]
 fn asdf_package_lookup() {
-    // Link the complete EVAL-WHEN ending with HOME-PACKAGE-P.
+    // Link the complete EVAL-WHEN ending with UNREIFY-SYMBOL.
     let source =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
     let (prefix, _) = source
         .split_once(
-            "(eval-when (:load-toplevel :compile-toplevel :execute)\n  (defun symbol-package-name ",
+            "(eval-when (:load-toplevel :compile-toplevel :execute)\n  (defvar *all-package-happiness* ",
         )
         .unwrap();
     let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let provider = dir.join("provider.lisp");
+    // Reading the probe interns its local variable names in CL-USER.
+    // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
+    let reify = dir.join("reify.lisp");
+    let checks = include_str!("../../tests/asdf/reify.lisp");
+    std::fs::write(&reify, format!("{prefix}\n{checks}")).unwrap();
     for tier in ["T1", "allocated"] {
+        // The first list comes from a macro executing the host helpers.
+        // The second exercises the same supplied UIOP definitions natively.
+        let reference = "(\"COMMON-LISP\" T T T \"REIFICATION-RESULTS\" T T T \"NEW\" NIL NIL)\n";
+        run(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "round-trip",
+                "--script",
+                reify.to_str().unwrap(),
+            ],
+            Ok(&reference.repeat(2)),
+        );
         run(
             &[
                 "--tier",
@@ -1925,6 +1962,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(reify).unwrap();
     std::fs::remove_file(provider).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }

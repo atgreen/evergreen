@@ -202,6 +202,21 @@ exercise shadowing, NOTINLINE and declines. A decline leaves the original
 form intact. The preview still diagnoses an unknown callee when a call
 needs generic TYPEP, including dynamic types and class names.
 
+The [compound predicate generator](../compiler/bootstrap/environment.lisp)
+handles AND, OR, NOT, MEMBER, EQL, KEYWORD, SATISFIES and SIMPLE-VECTOR
+with a constant length or wildcard. Nested unsupported types decline the
+whole compiler macro. Bind the input once even for empty unions and
+intersections. Evaluate branches in order and discard secondary predicate
+values. EQL and MEMBER operands remain quoted data. In particular,
+UIOP's `(eql (find-package :cl))` compares with a list object, so an
+actual package falls through to the PACKAGE clause.
+
+The cross-host TYPEP and ETYPECASE expanders share these tests. Resolve
+user SATISFIES predicates in the session helper table on the host and
+through the global symbol designator in native code. Only the supported
+target categories have a host mapping. The [compound test](../tests/preview/compound-types.lisp)
+runs the same predicate calls at macro expansion and at run time.
+
 Direct predicates and constant TYPEP share a tag test in the core.
 The compiler checks target symbol identity so a type named :SYMBOL
 cannot select the CL:SYMBOL test. Both emitters use the same [tag and

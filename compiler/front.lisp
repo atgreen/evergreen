@@ -1149,9 +1149,8 @@ slots. Assign each ID before following either edge, including backedges."
                    (body (list '&rest y) `(let ((,x 0)) ,fold))
                    (body (list x '&rest y) `(if ,y ,fold (- 0 ,x))))))
             ((or (member name '(car cdr not))
-                 (member (symbol-name name)
-                         '("ODDP" "EVENP" "NULL" "CONSP" "LISTP" "CHARACTERP" "STRINGP")
-                         :test #'equal))
+                 (tag-kind s name #'second)
+                 (member (symbol-name name) '("ODDP" "EVENP") :test #'equal))
              (body (list x) (list name x)))
             ((member name '(cons eq)) (body (list x y) (list name x y)))))))
 

@@ -20,13 +20,19 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops at REIFY-PACKAGE (line 232) on an EQL type
-specifier. The `asdf_package_lookup` regression links the complete
-source prefix through HOME-PACKAGE-P in T1 and T2. It exercises the
+The full provider stops at the first DEFVAR (line 259). The
+`asdf_package_lookup` regression links the complete source prefix
+through UNREIFY-SYMBOL in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
 INTERN* and SYMBOL-CALL. The mutation probe uses MAKE-SYMBOL*, IMPORT*,
 EXPORT*, SHADOWING-IMPORT*, SHADOW* and UNINTERN* and compares the
 resulting ownership, visibility and shadowing with SBCL.
+
+A separate copy of the prefix includes the [reification probe](reify.lisp)
+in the same compilation unit. A macro calls the UIOP helpers during
+cross-compilation. Native code repeats the calls and both result lists
+must match the SBCL reference. The probe checks context-relative package
+names, keyword and standard symbol identity, and fresh uninterned copies.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.
