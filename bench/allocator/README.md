@@ -55,3 +55,35 @@ result for the emitted code. Disassembly of the x86-64 pressure fixture
 with zero, one and two registers in each bank showed 12, 8 and 6 input
 tag comparisons respectively. The high-register case uses XMM14 and
 XMM15. The two inputs after the poll must be checked again.
+
+## Indexed register ownership
+
+The first version searched the register bank for each input. The next
+version records the owner of each physical register and the current
+register of each SSA name. The verifier uses a mask for bank membership.
+The [paired comparison](indexed-x64.csv) uses the same setup with
+`c68ef98` as the base. To repeat it, substitute that revision in the
+archive command above.
+
+| Core | Target | Base µs | Indexed µs | Ratio | 95% interval |
+|---|---|---:|---:|---:|---:|
+| Single | x86-64 | 72.690 | 70.928 | 0.9710 | 0.9639–0.9794 |
+| Single | AArch64 | 76.581 | 70.784 | 0.9294 | 0.9123–0.9382 |
+| Integer | x86-64 | 66.752 | 67.036 | 1.0047 | 0.9923–1.0102 |
+| Integer | AArch64 | 66.921 | 67.093 | 1.0039 | 0.9954–1.0090 |
+
+A [fresh comparison against 55cacab](recheck-x64.csv) checks the total
+change directly. The single-float intervals now include parity. The
+integer control was slightly slower in this comparison. Neither previous
+experiment isolated a clear change in the integer control. Retain these
+measurements and investigate before claiming unchanged integer costs.
+
+| Core | Target | Base µs | Indexed µs | Ratio | 95% interval |
+|---|---|---:|---:|---:|---:|
+| Single | x86-64 | 71.154 | 70.638 | 0.9923 | 0.9796–1.0010 |
+| Single | AArch64 | 71.120 | 70.802 | 0.9970 | 0.9830–1.0098 |
+| Integer | x86-64 | 66.040 | 66.998 | 1.0153 | 1.0042–1.0223 |
+| Integer | AArch64 | 67.011 | 67.534 | 1.0053 | 1.0001–1.0177 |
+
+All nine x86-64 single-float fixture objects and the AArch64 assembly
+for the five assigned variants matched the first allocator byte for byte.
