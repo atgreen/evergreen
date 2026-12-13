@@ -523,7 +523,8 @@
                  (handler-case
                      (blob (if (aref machines (1- id))
                                (funcall *graph-emitter* (aref machines (1- id)))
-                               (specialize core id 1 (gethash core observations))))
+                               (funcall (or egcl.abi::*specializer* #'specialize)
+                                        core id 1 (gethash core observations))))
                    (error (e)
                      (error "Cannot compile ~A with ~A: ~A"
                             (core-function-name core) tier e))))))))

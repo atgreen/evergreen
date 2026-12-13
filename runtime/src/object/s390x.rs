@@ -20,10 +20,33 @@ fn relative_branch(text: &[u8], pos: usize) -> bool {
     matches!(text.get(pos.wrapping_sub(2)..pos), Some([0xc0, m]) if m & 0x0f == 4 && m >> 4 != 0)
 }
 
-/// LGRL R2 from a pinned root, then STG R2 to a home below FP.
+/// LGRL from a pinned root. Templates materialize a home through R2.
+/// Register-selected code targets an allocatable tagged register.
 fn root_load(text: &[u8], pos: usize) -> bool {
-    text.get(pos.wrapping_sub(2)..pos) == Some(&[0xc4, 0x28])
-        && matches!(text.get(pos + 4..pos + 10), Some([0xe3, 0x20, b, _, _, 0x24]) if b >> 4 == 0xb)
+    let Some(&[0xc4, b]) = text.get(pos.wrapping_sub(2)..pos) else {
+        return false;
+    };
+    let reg = b >> 4;
+    if b & 0x0f != 8 {
+        return false;
+    }
+    if reg == 2 {
+        matches!(text.get(pos + 4..pos + 10), Some([0xe3, 0x20, b, _, _, 0x24]) if b >> 4 == 0xb)
+    } else {
+        S390X_ROOT_MASK & (1 << reg) != 0
+    }
+}
+
+/// AGSI EXEC_DEOPTS(R13),1; LA R8,EXEC_DEOPTS(R13); BRCL 15 to the
+/// pinned baseline. The fixup is the BRCL immediate.
+fn deopt_exit(text: &[u8], pos: usize) -> bool {
+    let d = EXEC_DEOPTS;
+    let (hi, lo) = (0xd0 | (d >> 8 & 0xf) as u8, d as u8);
+    pos >= 12
+        && text[pos - 12..pos]
+            == [
+                0xeb, 0x01, hi, lo, 0x00, 0x7a, 0x41, 0x80, hi, lo, 0xc0, 0xf4,
+            ]
 }
 
 /// After LARL R4,return: AGHI R15,-160; BASR R14,R1. The mapped return
@@ -214,6 +237,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     };
     let mut patches = Vec::new();
     let mut sites = Vec::new();
+    let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -224,6 +248,12 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         end = pos + 4;
         if text[pos as usize..end as usize] != [0; 4] {
+            return Err(LoadError::Fixup);
+        }
+        // An inline guard is a slot load immediately followed by the
+        // comparison with the pinned expected callable.
+        let expected = required_patch.take();
+        if expected.is_some_and(|pair| pair != (pos, kind)) {
             return Err(LoadError::Fixup);
         }
         let destination = match kind {
@@ -251,6 +281,24 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
+            // Specialized exits restore canonical homes, count the
+            // deoptimization and resume the pinned T1 body.
+            4 if deopt_exit(text, pos as usize) => Destination::Resume(value, Phase::Before, None),
+            5 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x88])
+                && text[end as usize..].starts_with(&[0xc6, 0x88]) =>
+            {
+                required_patch = Some((end + 2, 6));
+                Destination::Slot(value)
+            }
+            6 if expected.is_some()
+                && text.get(pos as usize - 2..pos as usize) == Some(&[0xc6, 0x88])
+                && text[end as usize..].starts_with(&[0xc0, 0x74]) =>
+            {
+                let Some((_, Destination::Slot(slot))) = patches.last() else {
+                    return Err(LoadError::Fixup);
+                };
+                Destination::Expected(value, *slot)
+            }
             _ => return Err(LoadError::Fixup),
         };
         patches.push((pos, destination));
@@ -263,6 +311,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         outgoing_bytes: 0,
         incoming_words,
     };
+    if required_patch.is_some() {
+        return Err(LoadError::Fixup);
+    }
     // Every home is tagged at every safepoint.
     let live: Vec<_> = (1..=homes)
         .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
@@ -455,11 +506,22 @@ mod tests {
         let ok = object(&text, &[[32, 0, 36], [load, 2, 7]], &[[1, 0, 36]]);
         let v = verify(&ok).unwrap();
         assert!(matches!(v.patches[1], (p, Destination::Symbol(7)) if p == load));
-        for (at, byte) in [(load as usize - 1, 0x38), (load as usize + 5, 0x34)] {
+        for (at, byte) in [(load as usize - 1, 0x88), (load as usize + 5, 0x34)] {
             let mut bad = text.clone();
-            bad[at] = byte; // LGRL R3, or LG instead of STG
+            bad[at] = byte; // LGRL into the scratch, or LG instead of STG
             assert!(verify(&object(&bad, &[[32, 0, 36], [load, 2, 7]], &[[1, 0, 36]])).is_err());
         }
+        // Register-selected code may load into an allocatable root.
+        let mut selected = text.clone();
+        selected[load as usize - 1] = 0x38;
+        assert!(
+            verify(&object(
+                &selected,
+                &[[32, 0, 36], [load, 2, 7]],
+                &[[1, 0, 36]]
+            ))
+            .is_ok()
+        );
         assert!(verify(&object(&text, &[[32, 0, 36], [load, 0, 36]], &[[1, 0, 36]])).is_err());
     }
 
@@ -663,6 +725,58 @@ mod tests {
             bad[at] = byte;
             assert!(verify(&ranged(&bad)).is_err());
         }
+    }
+
+    /// Prologue and arity check, then an inline guard and a deopt exit.
+    fn specialized() -> (Vec<u8>, Records) {
+        let mut t = body();
+        t.truncate(36);
+        let slot = t.len() as u32 + 2;
+        t.extend_from_slice(&[0xc4, 0x88, 0, 0, 0, 0]); // LGRL R8,slot
+        t.extend_from_slice(&[0xc6, 0x88, 0, 0, 0, 0]); // CGRL R8,expected
+        t.extend_from_slice(&[0xc0, 0x74, 0, 0, 0, 0]); // BRCL 7,exit
+        t.extend_from_slice(&[0xa7, 0x09, 0, 0, 0x07, 0xfe]);
+        let exit = t.len() as u32;
+        let d = EXEC_DEOPTS;
+        let (hi, lo) = (0xd0 | (d >> 8 & 0xf) as u8, d as u8);
+        t.extend_from_slice(&[
+            0xeb, 0x01, hi, lo, 0x00, 0x7a, 0x41, 0x80, hi, lo, 0xc0, 0xf4,
+        ]);
+        t.extend_from_slice(&[0, 0, 0, 0]);
+        let fixups = vec![
+            [32, 0, exit],
+            [slot, 5, 3],
+            [slot + 6, 6, 9],
+            [slot + 12, 0, exit],
+            [exit + 12, 4, 1],
+        ];
+        (t, fixups)
+    }
+
+    #[test]
+    fn specialized_exits_and_guards_resume_t1() {
+        let (text, fixups) = specialized();
+        let states = [[1, 0, 36]];
+        let ok = object(&text, &fixups, &states);
+        let v = verify(&ok).unwrap();
+        assert!(matches!(v.patches[2].1, Destination::Expected(9, 3)));
+        assert!(matches!(
+            v.patches[4].1,
+            Destination::Resume(1, Phase::Before, None)
+        ));
+        assert_eq!(v.guard_definitions().collect::<Vec<_>>(), [9]);
+        // A deopt that does not count, a guard compared in another
+        // register, and a guard whose comparison has no fixup.
+        let exit = fixups[4][0] as usize - 12;
+        for (at, byte) in [(exit + 3, 0x60), (fixups[2][0] as usize - 1, 0x98)] {
+            let mut bad = text.clone();
+            bad[at] = byte;
+            assert!(verify(&object(&bad, &fixups, &states)).is_err());
+        }
+        let unpaired: Records = fixups.iter().copied().filter(|f| f[1] != 6).collect();
+        assert!(verify(&object(&text, &unpaired, &states)).is_err());
+        let lone: Records = fixups.iter().copied().filter(|f| f[1] != 5).collect();
+        assert!(verify(&object(&text, &lone, &states)).is_err());
     }
 
     #[test]

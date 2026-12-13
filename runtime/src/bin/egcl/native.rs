@@ -105,8 +105,10 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     let mut program = Vec::new();
     program.extend_from_slice(COMPILER.as_bytes());
     if cfg!(target_arch = "s390x") {
-        // Replaces the x86-64 T1 templates and object target.
+        // Replaces the x86-64 T1 templates, object target and specializer.
         program.extend_from_slice(include_bytes!("../../../../compiler/template-s390x.lisp"));
+        program.push(b'\n');
+        program.extend_from_slice(include_bytes!("../../../../compiler/s390x.lisp"));
         program.push(b'\n');
     }
     if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
@@ -303,8 +305,8 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "s390x") && (!matches!(args[3], "T1" | "T2-stack") || profile) {
-        return Err("only tiers T1 and ssa without profiling are available on s390x".into());
+    if cfg!(target_arch = "s390x") && (!matches!(args[3], "T1" | "T2-stack" | "T2") || profile) {
+        return Err("only tiers T1, ssa and T2 without profiling are available on s390x".into());
     }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;

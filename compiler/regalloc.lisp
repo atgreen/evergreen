@@ -11,7 +11,10 @@
   (let ((mask (ecase target
                 (:x64 egcl.abi::+x64-root-mask+)
                 (:arm64 egcl.abi::+arm64-root-mask+)
-                (:s390x egcl.abi::+s390x-root-mask+))))
+                ;; R2 is both the first argument and the primary result,
+                ;; so it plays the role RAX plays on x86-64.
+                (:s390x (logandc2 egcl.abi::+s390x-root-mask+
+                                  (ash 1 egcl.abi::+s390x-results-0+))))))
     (loop for i from 1 below 32 when (logbitp i mask) collect i)))
 
 (defun parallel-moves (pairs)
