@@ -20,7 +20,7 @@
       (define '(:copy) '(:dst :src) :pure :one)
       (define '(:fixnum-test) '(:dst :src :src :parameter :parameter) :pure :one)
       (define '(:tag-test) '(:dst :src :src :parameter) :pure :one)
-      (define '(:car :cdr :array-size :char-code :bits-single :single-bits) '(:dst :src) :checked :one)
+      (define '(:car :cdr :array-size :char-code :code-char :bits-single :single-bits) '(:dst :src) :checked :one)
       (define '(:cons-ref :char :aref :svref :add :sub :logand)
               '(:dst :src :src) :checked :one)
       (define '(:cons) '(:dst :src :src) :allocate :one :safepoint :poll)

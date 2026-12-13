@@ -72,7 +72,7 @@ slots. Assign each ID before following any edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
+           (pkg (cond ((member op '("TYPE-OF" "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
                                     "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL" "GENSYM"
                                     "SYMBOL-NAME" "KEYWORDP"
@@ -99,7 +99,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
                            (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
-                           (member op '("ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
+                           (member op '("ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "MAP-INTO" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING-EQUAL" "CHAR-UPCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
@@ -166,7 +166,7 @@ slots. Assign each ID before following any edge, including backedges."
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
-                                     '("BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
+                                     '("VECTORP" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                        "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
            (array-operators (mapcar (lambda (name) (standard-name s name))
                                     '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF")))
@@ -784,6 +784,9 @@ slots. Assign each ID before following any edge, including backedges."
                           (unless (eq op :rational-divide) (emit :poll))
                           (apply #'new op words)))
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
+               ((eq (car x) (standard-name s "CODE-CHAR"))
+                (destructuring-bind (arg) (cdr x)
+                  (new :code-char (expr arg vars))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
                   (new :char-code (expr arg vars))))
@@ -1272,7 +1275,7 @@ slots. Assign each ID before following any edge, including backedges."
                    (body (list x '&rest y) `(if ,y ,fold (- 0 ,x))))))
             ((or (member name '(car cdr not))
                  (tag-kind s name #'second)
-                 (member (symbol-name name) '("ODDP" "EVENP") :test #'equal))
+                 (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR") :test #'equal))
              (body (list x) (list name x)))
             ((member name '(cons eq)) (body (list x y) (list name x y)))))))
 

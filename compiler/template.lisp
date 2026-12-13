@@ -1132,6 +1132,20 @@
                (load-home 0 value)
                (emit-single-cast c op bad-list)
                (store-home dst 0)))
+            (:code-char
+             (destructuring-bind (dst value) operands
+               (let ((scalar (gensym)) (done (gensym)))
+                 (load-home 0 value)
+                 (emit-fixnum-guard c 0 #x10ffff bad-list)
+                 ;; All surrogate code points share the same high bits.
+                 (emit #x41 #x89 #xc3 #x41 #xc1 #xeb 12 #x41 #x83 #xfb 27)
+                 (branch #x85 scalar)
+                 (emit #x49 #x8b #x47 +exec-nil+)
+                 (branch nil done)
+                 (mark-label c scalar)
+                 (emit #xc1 #xe0 3 #x0c +character-tag+)
+                 (mark-label c done)
+                 (store-home dst 0))))
             (:char-code
              (destructuring-bind (dst value) operands
                (load-home 0 value)

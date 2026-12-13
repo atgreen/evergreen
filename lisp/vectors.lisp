@@ -31,6 +31,10 @@
              (if adjustable t nil))
       (if adjustable (%make storage nil t) storage)))
 
+(defun %vectorp (v)
+  (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
+      (simple-bit-vector-p v) (typep v '(vector (unsigned-byte 8)))))
+
 (defun %adjustable-array-p (v)
   (if (%vector-p v) (%vector-adjustable v) (progn (array-total-size v) nil)))
 

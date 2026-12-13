@@ -491,8 +491,16 @@ two unsigned 32-bit fixnums, low word first, so the literal graph can
 preserve every payload without bignum arithmetic. Metadata still writes
 eight little-endian bytes. The [binary64 probe](../tests/selfhost/binary64.lisp)
 checks the same adapters against SBCL in both tiers. The [complex probe](../tests/selfhost/complex.lisp)
-checks construction, component access and value hashing. The combined
-LITERAL-GRAPH probe now reaches SIMPLE-BIT-VECTOR.
+checks construction, component access and value hashing.
+
+The [metadata round trip](../tests/selfhost/literals.lisp) runs both
+LITERAL-GRAPH and MATERIALIZE-LITERAL in T1 and allocated T2 with a
+minimal world. It checks shared nodes, cycles, an uninterned symbol,
+Unicode, a packed bit vector, a ratio and a complex number. MAP-INTO
+fills the already allocated vector nodes. This tests the metadata
+codec separately from the native loader's narrower literal pool.
+The bootstrap TYPE-OF reports known scalar and sequence types and
+falls back to T for unclassified instances.
 
 The [expander probe](../tests/selfhost/expander.lisp) builds a session
 and runs EXPANDER-LAMBDA and CALL-NAME in T1 and T2. It checks the

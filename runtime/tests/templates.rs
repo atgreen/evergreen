@@ -181,6 +181,9 @@ fn native_pipeline() {
     check_loop_codegen(&files);
     check_unroll(&files);
     let mut floats = Window::reserve(1).unwrap();
+    let chars = ["CHARACTER-T1", "CHARACTER-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::characters(&mut floats, &chars);
     let ratios = ["RATIONAL-T1", "RATIONAL-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::rationals(&mut floats, &ratios);

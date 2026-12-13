@@ -335,6 +335,7 @@
                               (host-predicate name value)
                               `(,(named "FUNCALL") ',name ,value))
                          t nil)))
+                 ((eq type (named "VECTOR")) (list (if host 'vectorp (named "VECTORP")) value))
                  ((eq type (named "BIT")) (test '(integer 0 1) value))
                  ((and (consp type) (eq (car type) (named "VECTOR"))
                        (or (eq (second type) (named "BIT")) (equal (second type) '(unsigned-byte 1))))

@@ -131,6 +131,30 @@ pub fn doubles(w: &mut Window, bodies: &[usize]) {
     }
 }
 
+pub fn characters(w: &mut Window, bodies: &[usize]) {
+    let ch = |n: usize| (n << 4) | egcl_runtime::abi::CHARACTER_TAG as usize;
+    for &id in bodies {
+        for n in [0, 255, 0xd7ff, 0xe000, 0x10000, 0x10ffff] {
+            let actual = unsafe { w.invoke_values(id, &[2 * n, ch(n)], Some(&mut [])) }.unwrap();
+            assert_eq!(actual, [ch(n), 2 * n]);
+        }
+        for n in [0xd800, 0xdfff] {
+            assert_eq!(
+                unsafe { w.invoke(id, &[2 * n, ch(0)]) }.unwrap()[1],
+                w.conses.nil()
+            );
+        }
+        for args in [
+            [0x220000, ch(0)],
+            [usize::MAX - 1, ch(0)],
+            [ch(1), ch(2)],
+            [0, 0],
+        ] {
+            assert_eq!(unsafe { w.invoke(id, &args) }, Err(2));
+        }
+    }
+}
+
 pub fn rationals(w: &mut Window, bodies: &[usize]) {
     let two_thirds = w.numbers.rational(2, 3).unwrap();
     let negative = w.numbers.rational(-4, 9).unwrap();
