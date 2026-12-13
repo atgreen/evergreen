@@ -1,7 +1,7 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 1) (call-version 5) (map-version 1)
  (primitive-version 10) (primitive-invalid 0)
- (linux-x64 1) (linux-arm64 2) (windows-x64 3)
+ (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
  (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
@@ -48,4 +48,12 @@
   (args x0 x1 x2 x3 x4 x5) (results x0 x1 x2)
   (count x6) (callable x7) (execution x28) (transition x9)
   (frame x29) (stack sp) (status x8)
-  (temps x10 x11 x12 x13 x14 x15 x19 x20 x21 x22 x23 x24 x25 x26 x27)))
+  (temps x10 x11 x12 x13 x14 x15 x19 x20 x21 x22 x23 x24 x25 x26 x27))
+ ;; zSeries ELF ABI: r15 is the stack, r14 the link register and r0 is
+ ;; never an address base. Frames keep the saved FP/return PC pair.
+ (s390x
+  (registers r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15)
+  (args r2 r3 r4 r5 r6 r7) (results r2 r3 r4)
+  (count r0) (callable r1) (execution r13) (transition r8)
+  (frame r11) (stack r15) (status r9)
+  (temps r10 r12)))
