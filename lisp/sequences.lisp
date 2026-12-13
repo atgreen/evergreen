@@ -694,6 +694,10 @@
       (setf xs (cdr xs))))
   nil)
 
+;;; Evergreen lib/boot.lisp
+(defun %constantly (value)
+  (lambda (&rest args) (declare (ignore args)) value))
+
 (defun %reduce (fn seq &key key from-end (start 0) end (initial-value nil supplied))
   (let* ((n (%span seq start end)) (cells (listp seq))
          (cursor (if cells (nthcdr start seq)))

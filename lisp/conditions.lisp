@@ -82,6 +82,8 @@
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
 (defun %report (condition)
+  (when (%match condition 'undefined-function)
+    (return-from %report (format nil "Undefined function ~S" (%cell-error-name condition))))
   (let ((report (%condition-report condition)))
     (if report
         (if (stringp report) report

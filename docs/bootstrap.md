@@ -534,6 +534,12 @@ mutual recursion. Calling an empty cell signals an error. Computed
 symbol calls consult the active helper table. Ordinary file bodies
 continue to use native linkage slots.
 
+Cold file calls to missing public functions signal UNDEFINED-FUNCTION
+with the referenced name at invocation. This permits independent code
+to run when an optional facility is unavailable. The single-file driver
+does not yet relink those calls across files. Missing MAIN and private
+library dependencies remain link errors.
+
 The cold linker reserves the package entry before wrapping it with
 number and condition bindings. It snapshots the registry after reading
 all selected libraries so their keyword parameters and the reader's

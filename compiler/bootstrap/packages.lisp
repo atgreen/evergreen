@@ -184,6 +184,7 @@
       (helper "LDIFF" #'ldiff)
       (helper "LAST" #'last)
       (helper "ZEROP" #'zerop)
+      (helper "CONSTANTLY" #'constantly)
       (helper "SEARCH" #'search)
       (helper "LENGTH" #'length)
       (helper "CONSP" #'consp)

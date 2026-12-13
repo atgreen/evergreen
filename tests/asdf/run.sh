@@ -4,13 +4,30 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob)
+  native|method|lookup|definition|reexport|frob|lists)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == lists ]]; then
+            sed '/^;;; Sequences/,$d' "$root/lisp/asdf.lisp" >"$work/lists.lisp"
+            sed 's/^(defun main ()/(defun lists ()/' "$root/tests/asdf/list-utils.lisp" >>"$work/lists.lisp"
+            cat >>"$work/lists.lisp" <<'LISP'
+(in-package :cl-user)
+(defun flow ()
+  (values (uiop/utility:nest (let ((x 41))) (1+ x))
+          (uiop/utility:if-let (v 43) v 0)
+          (uiop/utility:while-collecting (collect-it)
+            (collect-it 1) (collect-it 2))))
+(defun main () (multiple-value-call #'values (lists) (flow)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/lists.lisp" >"$work/result"
+            expected='(T T NIL NIL NIL :NEGATIVE (:ITEM) (:B 2) (:B 2))'
+            printf '%s\n%s\n42\n43\n(1 2)\n' "$expected" "$expected" | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == frob ]]; then
             sed '/^;;;; General Purpose Utilities for ASDF/,$d' "$root/lisp/asdf.lisp" >"$work/frob.lisp"
@@ -81,7 +98,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

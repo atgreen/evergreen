@@ -147,6 +147,15 @@ bad_file() {
     grep -Fq "$2" error || { cat error >&2; exit 1; }
 }
 bad_file '(defun f () 2)' 'Missing MAIN definition'
+bad_file '(defun f () (main))' 'Missing MAIN definition'
+cat >undefined.lisp <<'LISP'
+(defun unused () (later))
+(defun main ()
+  (handler-case (missing 1 2)
+    (undefined-function (c) (cell-error-name c))))
+LISP
+file undefined.lisp >actual
+diff -u <(echo MISSING) actual
 bad_file '(defun main () (missing))' 'Undefined function MISSING'
 bad_file '(defun main () 1) (defun main () 2)' 'Duplicate definition MAIN'
 env -i PATH=/nonexistent "$bin" --trace --cold roots fixture >actual 2>trace
