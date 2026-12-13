@@ -2190,6 +2190,13 @@ fn check_osr(files: &HashMap<String, Vec<u8>>) {
         .install_specialized(verify(&files["OSR-REC-HOT"]).unwrap(), rec, &[])
         .unwrap();
     osr::recursive(&mut w, rec, target);
+    let base = w
+        .install(verify(&files["OSR-LOCAL-BASE"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-LOCAL-HOT"]).unwrap(), base, &[])
+        .unwrap();
+    osr::local(&mut w, base, hot);
 
     let base = w
         .install(verify(&files["OSR-COUNTED-BASE"]).unwrap())

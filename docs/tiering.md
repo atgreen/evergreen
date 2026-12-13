@@ -64,12 +64,11 @@ selected activation, including reuse of the same native stack address.
 A T1 caller may own catches, saved results and cleanup records. An
 active transfer or one suspended in a cleanup defers entry. A later
 call can still enter T2 after the transfer finishes. The diagnostic
-retains the last refusal across retries. Local catch and cleanup
-landings inside the optimized body still require exceptional CFG edges.
+retains the last refusal across retries. The same optimized frame can own
+the catch and cleanup surrounding an OSR loop.
 
 Admission also checks revocation and the stack extent already touched
-by the callback. After the callback
-returns, the stub extends the frame below the same FP, initializes the
+by the callback. After the callback returns, the stub extends the frame below the same FP, initializes the
 spill suffix and copies the relocated values without polling. The
 existing guard exit shrinks the frame on recovery. No suspended Rust
 callback or extra native caller accumulates across retries. Background
@@ -188,6 +187,30 @@ multi-bank allocation and the broader call matrix (eg2-dik.9). Keep
 the canonical-home oracle isolated from production selection. Automatic
 promotion (eg2-dik.5) remains downstream of removal.
 
+### Local transfer edges
+
+The general graph propagates a stack of dynamic owners through reachable
+blocks. Joins must agree on the owners and which cleanup is running.
+A synthetic dispatch splits a potentially transferring operation from
+its successful definitions. The unwind edges carry the old values of
+homes, including a call destination that the callee never filled. Tags
+are dynamic, so each enclosing catch is a candidate up to the first
+armed cleanup. A running cleanup cannot reenter itself. A second throw
+can supersede the first before the original transfer resumes.
+
+A delivery block introduces a fresh effect and packet token above the
+owner's saved prefix. Normal completion and THROW each provide one
+packet, which can hold zero or more values. Before arming a cleanup,
+the runtime reserves space for an empty packet so an error or GO can
+enter at the same depth without allocating during unwind. Resuming
+that transfer removes the placeholder.
+
+The allocator conservatively keeps the dispatch, protected operation,
+delivery and landing blocks in canonical homes. These edges require no
+register shuffle after the unwinder clobbers registers. Narrowing the
+constraint requires preserving every exceptional live value at each
+transfer, including values dead on the successful path.
+
 ### Graph and inference
 
 The [CFG builder](../compiler/cfg.lisp) and [pruned SSA
@@ -199,7 +222,8 @@ Every other parameter must be identical on every incoming edge. Tagged
 homes, the ordered effect and the live packet stack get distinct names.
 Checked arithmetic commits its output and effect on the success edge.
 The miss retains the old definitions. Terminal transfer edges leave the
-activation. Local handler landings still decline before construction.
+activation. Local catch and cleanup transfers also have successors
+within the current function.
 
 The verifier checks the renamed graph against block liveness, packet
 depths, definition order, dominator intervals and recovery keys. Before
@@ -463,8 +487,8 @@ frames propagate X8 and the pending token. The tests force a lexical
 return through a recovered caller that shadows a special binding.
 The T1 owner then runs cleanup and delivers the saved values. Separate
 source tests exercise a cleanup that replaces the original throw,
-normal cleanup, RETURN-FROM and GO. T2 still declines local landing
-blocks.
+normal cleanup, RETURN-FROM and GO. T2 accepts dynamic catches and
+cleanup landings. Lexical targets still require T1.
 
 ### Forced inline recovery on AArch64
 

@@ -97,6 +97,11 @@ impl<'a> Chain<'a> {
                     return r.landing;
                 }
                 Kind::Protect => {
+                    // All cleanup paths have one packet above the saved
+                    // prefix, even an error or GO that delivers no values.
+                    if *pending != DELIVER {
+                        packets.push_empty();
+                    }
                     // Reuse the disarmed record for the suspended transfer.
                     // A throw escaping the cleanup discards it on the next pass.
                     r.kind = Kind::Running {
@@ -186,7 +191,9 @@ pub(super) unsafe extern "C" fn control(
             chain.bindings.restore(undo);
         }
         CTRL_CATCH | CTRL_PROTECT => {
-            if chain.records.try_reserve(1).is_err() {
+            if chain.records.try_reserve(1).is_err()
+                || (op == CTRL_PROTECT && packets.reserve_packet().is_err())
+            {
                 exec.pending = exec.storage_error;
                 return 1;
             }
@@ -261,6 +268,9 @@ pub(super) unsafe extern "C" fn control(
             let Kind::Running { token, target } = r.kind else {
                 unreachable!()
             };
+            if token != 0 && token != DELIVER {
+                packets.unwind_to(r.depth, false);
+            }
             chain.target = target;
             exec.pending = token;
             return token;

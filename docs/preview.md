@@ -216,7 +216,20 @@ stack. The printer is diagnostic and does not escape symbol names.
 
 T2 supports arithmetic, loops, ordinary calls, CONS, LIST, CAR and CDR.
 Both compilers support binding, reading and assigning special variables.
-Explicit nonlocal control forms such as CATCH and THROW require T1.
+T1 and the general T2 modes (`ssa`, `allocated` and `osr`) support
+CATCH, THROW and UNWIND-PROTECT. The older `--tier T2` preview
+declines them. BLOCK, RETURN-FROM, TAGBODY and GO still require T1.
+
+For example, run a protected loop with a cleanup that supersedes a throw.
+
+```sh
+target/release/egcl --tier osr --trace --script tests/preview/protected.lisp 1/2 42 1 1
+```
+
+The first two values are 71 and 42 from the replacement throw. The
+remaining values are the sum 3 and the cleanup count 1. The trace
+records four deoptimizations and five entries into the loop.
+
 Both compilers support symbol and Unicode string literals,
 [quoted cons graphs](bootstrap.md#native-quoted-lists) and EQ. Dotted
 pairs and shared or circular lists retain their identity across GC.
