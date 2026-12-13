@@ -689,10 +689,11 @@
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
              (poll (disabled id)
-               ;; All live tagged values already have writable FP-relative homes.
+               ;; Assigned T2 publishes register roots only on the slow edge.
                (let ((return (gensym)))
                  (emit #x49 #x8b #x47 +exec-poll+ #x48 #x85 #xc0)
                  (branch #x84 disabled)
+                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
                  (emit #x4c #x89 #xff #x48 #x89 #xee ; exec and FP
                        #x48 #x8d #x15)               ; exact return PC
                  (reference c 3 return)
@@ -824,9 +825,10 @@
                (store-home dst 0)))
             (:branch-eq
              (destructuring-bind (a b target) operands
-               (load-home 0 a)
-               (load-home 2 b)
-               (emit #x48 #x39 #xd0)
+               (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+                 (load-home 0 a)
+                 (load-home 2 b)
+                 (emit #x48 #x39 #xd0))
                (decision #x84 target id)))
             (:branch-nil
              (destructuring-bind (src target) operands
@@ -897,17 +899,19 @@
              ;; The dominating signed test proved both tags and I < N.
              ;; Tagged N-I can span the entire unsigned word.
              (destructuring-bind (i n scalar) operands
-               (load-home 0 n)
-               (load-home 2 i)
-               (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8)
+               (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
+                 (load-home 0 n)
+                 (load-home 2 i)
+                 (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8))
                (branch #x82 scalar)))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
-               (load-home 0 a)
-               (load-home 2 b)
-               (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
-               (branch #x85 bad-number)
-               (emit #x48 #x39 #xd0)
+               (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+                 (load-home 0 a)
+                 (load-home 2 b)
+                 (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+                 (branch #x85 bad-number)
+                 (emit #x48 #x39 #xd0))
                (decision (if (eq op :exit-ge) #x8d #x8c) done id)))
             (:logand
              (destructuring-bind (dst a b) operands
