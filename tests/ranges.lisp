@@ -28,6 +28,21 @@
   (declare (ignore loops))
   (assert (not (gethash (range-site cfg 5) (range-analysis-safe analysis)))))
 
+;; The full group tightens both ends. The short path still needs
+;; overflow checks for a stride greater than one.
+(multiple-value-bind (cfg loops analysis)
+    (build-analyzed-ssa
+     (test-core 2 4 '((1 :constant 2 4) (2 :exit-ge 0 1 done)
+                      (3 :short-group 0 1 short) (4 :add 3 0 2)
+                      (5 :sub 3 1 2) (6 :jump done)
+                      (7 :label short) (8 :add 3 0 2)
+                      (9 :label done) (10 :return 0))) 11 1)
+  (declare (ignore loops))
+  (flet ((safe (id) (gethash (range-site cfg id) (range-analysis-safe analysis))))
+    (assert (safe 4))
+    (assert (safe 5))
+    (assert (not (safe 8)))))
+
 ;; An impossible arm cannot contaminate the phi at a later join.
 (multiple-value-bind (cfg loops analysis)
     (build-analyzed-ssa

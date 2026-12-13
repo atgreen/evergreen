@@ -129,6 +129,13 @@ fn native_pipeline() {
         });
     rotation::entry_guards(&mut loops, [base, scalar, group]);
     rotation::entry_guards(&mut loops, [base, high, spill]);
+    let base = loops
+        .install(verify(&files["EXTREME-T1"]).unwrap())
+        .unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["EXTREME-T2"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::extremes(&mut loops, [base, hot]);
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);

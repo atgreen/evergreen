@@ -48,6 +48,8 @@ fn main() {
     rotation::grouped(&mut loops, bodies, false);
     let profiled = install(&mut loops, 225);
     rotation::grouped(&mut loops, [bodies[0], profiled], true);
+    let extremes = [232, 233].map(|id| install(&mut loops, id));
+    rotation::extremes(&mut loops, extremes);
     let entries = [227,228,229].map(|id| install(&mut loops,id));
     rotation::entry_guards(&mut loops,entries);
     let [high, spill] = [230, 231].map(|id| install(&mut loops, id));

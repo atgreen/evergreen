@@ -193,3 +193,44 @@
             (assert (null (assoc 1 (machine-function-entry-checks other))))
             (assert (find :guard-aref (selected-guards other) :key #'second))))
         machine))))
+
+(defun extreme-core ()
+  (make-core-function
+   :arity 3 :homes 4
+   :operations '((1 :constant 3 1) (2 :label head) (3 :poll)
+                 (4 :exit-ge 0 1 done) (5 :branch-eq 0 2 done)
+                 (6 :add 0 0 3) (7 :jump head)
+                 (8 :label done) (9 :return 0))))
+
+(defun extreme-machine (target)
+  (let* ((machine (build-assigned-machine (extreme-core) 232 1 :target target
+                                           :guard-fixnums t :group t))
+         (blocks (machine-function-blocks machine)))
+    (assert (= 4 (loop for block across blocks sum
+                   (loop for op in block count
+                     (and (eq :add (machine-op-opcode op))
+                          (eql 2 (machine-op-immediate op)))))))
+    machine))
+
+;; An unsigned difference can wrap if the signed comparison was
+;; reversed or tested another name. Only one induction step is safe
+;; from the signed comparison alone.
+(dolist (args '((1 0) (0 2) (2 1)))
+  (let* ((core (make-core-function
+                :arity 3 :homes 4
+                :operations `((1 :constant 3 4) (2 :exit-ge 0 1 done)
+                              (3 :short-group ,@args done) (4 :add 0 0 3)
+                              (5 :label done) (6 :return 0))))
+         (machine (build-selected-ssa core 232 1 :guard-fixnums t)))
+    (assert (equal '((4 :guard-add)) (selected-guards machine)))))
+
+;; Even identical inputs do not justify the proof when another edge
+;; bypasses the signed comparison and reaches the unsigned test.
+(let* ((core (make-core-function
+              :arity 3 :homes 4
+              :operations '((1 :constant 3 4) (2 :branch-eq 0 2 distance)
+                            (3 :exit-ge 0 1 done) (4 :label distance)
+                            (5 :short-group 0 1 done) (6 :add 0 0 3)
+                            (7 :label done) (8 :return 0))))
+       (machine (build-selected-ssa core 232 1 :guard-fixnums t)))
+  (assert (equal '((6 :guard-add)) (selected-guards machine))))
