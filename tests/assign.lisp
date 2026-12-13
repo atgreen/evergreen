@@ -127,10 +127,10 @@
     (assert (zerop (assignment-spill-count plan)))))
 (format t "Global register assignments, split moves and spill reuse passed.~%")
 
-(defun save-assigned (file machine)
+(defun save-assigned (file machine &optional force-exit)
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
-    (write-sequence (emit-assigned-x64 machine) out)))
+    (write-sequence (emit-assigned-x64 machine :force-exit force-exit) out)))
 
 ;; A critical edge into the arithmetic block must run its own reloads.
 ;; The third argument survives collection only through the native frame.
@@ -145,7 +145,17 @@
         for plan = (machine-function-assignment machine) do
           (assert (= (max 0 (- 2 (length bank))) (assignment-spill-count plan)))
           (assert (move-schedule-stubs (schedule-assignment machine)))
-          (save-assigned (format nil "ASSIGN-~D" i) machine)))
+          (save-assigned (format nil "ASSIGN-~D" i) machine)
+          (save-assigned (format nil "EXIT-~D" i) machine '(11 1 7 :before))))
+
+;; Replaying the call would increment the already committed primary again.
+(loop for name in '("PRIMARY" "PACKET")
+      for ops in '(((1 :call 0 0 0) (2 :poll) (3 :return 0))
+                   ((1 :save-call nil 0 0) (2 :poll) (3 :return-saved)))
+      for core = (test-core 1 1 ops)
+      do (egcl.abi::save-test (format nil "~A-T1" name) 12 1 1 1 ops)
+         (save-assigned (format nil "~A-EXIT" name)
+                        (build-assigned-machine core 12 1) '(12 1 1 :after-call)))
 
 ;; Select a chain through the same definition and use a high register.
 ;; The second subtraction needs the old right operand until it commits.
@@ -164,3 +174,16 @@
       (leaf (test-core 1 2 '((1 :poll) (2 :constant 1 1) (3 :add 0 0 1) (4 :return 0)))))
   (save-assigned "ASSIGN-PRESSURE" (build-assigned-machine caller 1 1 :bank '(12 14)))
   (save-assigned "ASSIGN-POLL" (build-assigned-machine leaf 2 1)))
+
+;; The new sum lives only in a register or spill when the second add
+;; exits. T1 reloads it from home four. Keep the optional count across
+;; the frame shrink for both the walker and the final return.
+(let* ((ops '((1 :constant 4 63) (2 :logand 0 0 4) (3 :logand 1 1 4)
+              (4 :add 4 0 1) (5 :add 0 4 1) (6 :poll) (7 :return 0 3 2)))
+       (core (make-core-function :arity 4 :minimum 2 :homes 5 :operations ops)))
+  (with-open-file (out (merge-pathnames "RANGE-T1" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (egcl.abi::emit-baseline 13 1 4 5 ops 2) out))
+  (loop for bank in '(nil (12 14)) for i from 0 do
+    (save-assigned (format nil "RANGE-EXIT-~D" i)
+                   (build-assigned-machine core 13 1 :bank bank) '(13 1 5 :before))))
