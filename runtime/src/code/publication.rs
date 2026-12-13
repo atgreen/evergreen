@@ -95,6 +95,16 @@ impl Window {
         job: &Compilation,
         obj: Verified<'_>,
     ) -> Result<usize, LoadError> {
+        self.install_compilation_at_offset(job, obj, 0)
+    }
+
+    /// Preserve stale-job and dependency checks in placement experiments.
+    pub fn install_compilation_at_offset(
+        &mut self,
+        job: &Compilation,
+        obj: Verified<'_>,
+        offset: usize,
+    ) -> Result<usize, LoadError> {
         self.validate_compilation(job)?;
         let mut observed = Vec::new();
         for (_, patch) in &obj.patches {
@@ -102,7 +112,7 @@ impl Window {
                 observed.push(job.bindings.get(slot).ok_or(LoadError::Stale)?.0);
             }
         }
-        self.install_specialized(obj, job.owner, &observed)
+        self.install_at_offset(obj, Some(job.owner), &observed, offset)
     }
 
     /// Commit a sealed, registered body. Exclusive window access serializes

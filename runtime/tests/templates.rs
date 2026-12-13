@@ -395,6 +395,34 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
         branching::check(&mut w, hot, replacement, id == 342);
     }
     let mut w = Window::with_symbols(3, 1).unwrap();
+    // Inline recovery must reenter the exact instrumented parents.
+    // The trampoline skips the sampler when resuming the pending CALL.
+    let leaf = w.install(body("SAMPLED-33")).unwrap();
+    w.bind(1, leaf).unwrap();
+    let mid = w.install(body("SAMPLED-32")).unwrap();
+    w.bind(0, mid).unwrap();
+    let root = w.install(body("SAMPLED-31")).unwrap();
+    w.bind(2, root).unwrap();
+    let job = w
+        .begin_compilation(2, root, &[(0, mid), (1, leaf)])
+        .unwrap();
+    let hot = w.install_compilation(&job, body("PATH-HOT-0")).unwrap();
+    w.promote(job, hot).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    let values = unsafe { w.invoke_values(root, &[half, 6], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(
+        unsafe { egcl_runtime::data::rational_parts(values[0]) },
+        Some((3, 2))
+    );
+    assert_eq!(&values[1..], &[6, 2, 6]);
+    assert!(
+        w.drain_profiles()
+            .iter()
+            .all(|(site, row)| site.kind != egcl_runtime::abi::PROFILE_CALL || row.heat == 0)
+    );
+
+    let mut w = Window::with_symbols(3, 1).unwrap();
     let leaf = w.install(body("PATH-33")).unwrap();
     w.bind(1, leaf).unwrap();
     let middle = w.install(body("PATH-32")).unwrap();
@@ -2265,7 +2293,7 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
 
 fn check_profile(files: &HashMap<String, Vec<u8>>) {
     use egcl_runtime::abi::*;
-    let mut w = Window::reserve(1).unwrap();
+    let mut w = Window::reserve(2).unwrap();
     let mut leaves = Vec::new();
     for rev in 1..=6 {
         let obj = verify(&files[&format!("PROFILE-LEAF-{rev}")]).unwrap();
@@ -2320,6 +2348,22 @@ fn check_profile(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(target.keys[0], (902_u64 << 32) | 6);
     assert_eq!(target.other, 0);
     assert_eq!(batch[0].1.heat, 6);
+
+    w.drain_profiles();
+    w.bind(1, first).unwrap();
+    for _ in 0..1023 {
+        unsafe { w.invoke(first, &[0, 0]) }.unwrap();
+    }
+    assert!(w.hot_compilation(1, first, &[]).unwrap().is_none());
+    unsafe { w.invoke(first, &[0, 0]) }.unwrap();
+    w.bind(1, second).unwrap();
+    assert!(matches!(
+        w.hot_compilation(1, first, &[]),
+        Err(LoadError::Stale)
+    ));
+    let (_, trigger, heat, _) = w.hot_compilation(1, second, &[]).unwrap().unwrap();
+    assert_eq!((trigger.kind, heat), (PROFILE_ENTRY, 1024));
+    assert!(w.hot_compilation(1, second, &[]).unwrap().is_none());
 
     // A sample must have a real Core site and the dispatch must retain
     // its exact slot/load, profile relocation and slow-call sequence.

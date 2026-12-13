@@ -100,3 +100,9 @@
              (path (profiled-inline-path cfg snapshot #'resolve)))
         (assert (equal '(1 2 3) (mapcar #'first path)))
         (assert (equal '(1 1 nil) (mapcar #'third path)))))))
+
+(let ((core (test-core 1 1 '((1 :checkpoint 1) (2 :return 0)))))
+  (multiple-value-bind (body reason)
+      (compile-hot-entry core 1 1 '(:egcl-profile 1)
+                         (lambda (def rev) (and (= 1 def rev) core)))
+    (assert (and (null body) (eq reason :checkpoint)))))
