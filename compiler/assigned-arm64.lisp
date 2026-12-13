@@ -647,9 +647,7 @@
   (arm64-inline-job (prepare-inline-job path :arm64 bank)))
 
 (defun arm64-osr-assembly (core definition revision &key (bank (register-bank :arm64)))
-  (let* ((machine (build-assigned-machine core definition revision :target :arm64
-                                          :optimize nil :guard-fixnums t :bank bank))
+  (let* ((machine (build-osr-machine core definition revision :arm64 bank))
          (edges (loop for region in (machine-function-regions machine)
                       collect (osr-entry-edge machine region))))
-    (unless edges (error "OSR requires a natural loop in the selected entry"))
     (arm64-assembly machine :osr-edges edges :installable t :return-barriers t)))

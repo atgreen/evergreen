@@ -43,8 +43,13 @@ The x86-64 preview pairs a fixed-arity T1 body with a separately installed
 assigned T2 body. The Arm harness installs the two bodies together
 using [target-specific records](targets.md). Each natural loop gets an alternate edge from tagged
 T1 homes to the header parameter assignments. The compiler checks
-backedge variable identities and the header recovery recipe. It disables
-normal-entry range propagation and guards arithmetic on the new path.
+backedge variable identities and the header recovery recipe. Seed every
+importable header as reachable with unknown parameter ranges. These
+synthetic inputs participate in both widening and narrowing, including
+when the ordinary entry cannot reach the header. A checked comparison
+and a new literal in the loop can prove a safe increment. A literal
+imported from a bypassed preheader cannot justify folding an addition.
+Keep checked arithmetic wherever the combined proof is insufficient.
 
 On x86-64, EGC1 resume kinds 3 and 4 identify a T1 header checkpoint and a T2
 import stub by Core operation. Installation pairs the original body,
@@ -688,8 +693,9 @@ equal constants with separate SSA definitions. Reject this location
 for any real operand, edge, home constraint or overlapping template
 barrier. Verify the literal against its defining instruction and emit
 it only on an exit where T1 needs the value. Forced recovery tests
-cover an addition with both inputs folded away. Unoptimized and OSR
-entry jobs keep their canonical template behavior.
+cover an addition with both inputs folded away. OSR jobs use the same
+selection rules after accounting for every alternate entry. Unoptimized
+jobs keep their canonical template behavior.
 
 Each split and CFG edge has a parallel move schedule. Replay assignments
 symbolically from each block entry, dropping stale copies at clobbers.

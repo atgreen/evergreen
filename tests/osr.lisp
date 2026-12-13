@@ -46,3 +46,38 @@
   (let ((session (new-session)))
     (with-open-file (in (merge-pathnames source *osr-test-path*))
       (lower-seed session (read-target (session-world session) in) nil))))
+
+;; A proven-dead ordinary edge must not suppress an alternate entry.
+;; The imported value can also reach the ordinary exit through the join.
+(let ((core (make-core-function :arity 0 :homes 3 :operations
+             '((1 :constant 0 2) (2 :constant 1 1) (3 :exit-ge 0 1 done)
+               (4 :label head) (5 :exit-ge 0 1 done)
+               (6 :constant 2 1) (7 :add 0 0 2) (8 :jump head)
+               (9 :label done) (10 :add 2 0 1) (11 :return 2)))))
+  (multiple-value-bind (cfg loops) (build-loop-ssa core 90 1)
+    (let* ((normal (analyze-ranges cfg))
+           (alternate (analyze-ranges cfg :unknown-entries (mapcar #'natural-loop-header loops)))
+           (header (first (bb-instructions (natural-loop-header (first loops)))))
+           (exit (loop for b in (cfg-blocks cfg)
+                       thereis (find 10 (bb-instructions b) :key #'instruction-id))))
+      (assert (not (nth-value 1 (gethash header (range-analysis-inputs normal)))))
+      (assert (nth-value 1 (gethash header (range-analysis-inputs alternate))))
+      (assert (= 3 (gethash exit (range-analysis-constants normal))))
+      (assert (not (gethash exit (range-analysis-safe alternate)))))))
+
+;; The original entry fixes the bias at two. A header import can supply
+;; any tagged word. Only the signed test and the literal inside the loop
+;; can justify the unchecked increment in the OSR version.
+(let ((core (make-core-function :arity 1 :homes 5 :operations
+             '((1 :constant 1 0) (2 :constant 2 2)
+               (3 :label head) (4 :poll) (5 :exit-ge 1 0 done)
+               (6 :constant 3 1) (7 :add 4 2 3) (8 :add 1 1 3)
+               (9 :jump head) (10 :label done) (11 :return 1 2)))))
+  (dolist (target '(:x64 :arm64))
+    (let ((normal (build-assigned-machine core 91 1 :target target :guard-fixnums t))
+          (alternate (build-osr-machine core 91 1 target (register-bank target))))
+      (flet ((opcode (machine id)
+               (machine-op-opcode (gethash id (machine-function-sites machine)))))
+        (assert (eq :literal (opcode normal 7)))
+        (assert (eq :guard-add (opcode alternate 7)))
+        (assert (eq :add (opcode alternate 8)))))))
