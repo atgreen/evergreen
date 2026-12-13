@@ -44,8 +44,9 @@ and mixed-call gates still apply.
   AUTO versus SBCL win criterion and include speed-3 and typed SBCL
   controls. Missing or inconclusive results keep the gate closed.
 
-The [heat-triggered pilot](../bench/arithmetic/README.md#automatic-entry-pilot)
-fails parity. It covers one placement sweep without the SBCL controls.
+The [first complete run](../bench/arithmetic/README.md#first-complete-automatic-promotion-comparison)
+passes the default SBCL threshold for both kernels at every offset.
+Only NAMED at offset 16 passes both preview thresholds. Keep SPEC runnable.
 Automatic promotion in the shipping runtime retains its additional
 worker, migration, invalidation, loaded-code and OSR requirements.
 

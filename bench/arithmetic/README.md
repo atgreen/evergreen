@@ -634,3 +634,45 @@ no sustained crossover. Timings exclude starting the host Lisp and
 loading the compiler. Each process makes one untimed full invocation
 before counting steady T2 calls. Recovery counts cover the separate
 ratio and, for NAMED, redefinition probes plus AUTO's short vector.
+
+## First complete automatic promotion comparison
+
+At `96cf06f`, 21 blocks on Linux x86-64
+(Core Ultra 7 255H, CPU 0, SBCL 2.6.10, Rust 1.94.1 release)
+produced [462 samples](parity-x64.csv) and a [code and profile
+archive](parity-x64.txt). The host was shared. All 168 AUTO processes
+promoted after two T1 calls. ARITHMETIC grouped four iterations and
+NAMED inlined the mutable global. No timed call deoptimized across
+9,367 AUTO calls for ARITHMETIC and 5,142 for NAMED. Every process
+passed its separate mutation and recovery probes.
+
+Median paired wall and CPU ratios with 95% intervals follow. The
+last three columns use wall time. Lower favors AUTO.
+
+| Kernel | Offset | AUTO/SPEC wall | AUTO/SPEC CPU | AUTO/SBCL | AUTO/SPEED | AUTO/TYPED |
+|---|---:|---:|---:|---:|---:|---:|
+| ARITHMETIC | 0 | 1.0109 [1.0066, 1.0216] | 1.0106 [1.0065, 1.0208] | 0.0810 [0.0807, 0.0815] | 0.0814 [0.0811, 0.0820] | 0.9699 [0.9633, 0.9723] |
+| ARITHMETIC | 16 | 1.0048 [0.9987, 1.0069] | 1.0048 [0.9996, 1.0060] | 0.0808 [0.0801, 0.0813] | 0.0812 [0.0807, 0.0816] | 0.9693 [0.9610, 0.9724] |
+| ARITHMETIC | 32 | 1.0071 [1.0018, 1.0121] | 1.0099 [1.0042, 1.0179] | 0.0811 [0.0806, 0.0817] | 0.0814 [0.0809, 0.0819] | 0.9709 [0.9649, 0.9728] |
+| ARITHMETIC | 48 | 1.0070 [0.9986, 1.0103] | 1.0064 [0.9997, 1.0104] | 0.0808 [0.0806, 0.0811] | 0.0812 [0.0807, 0.0814] | 0.9662 [0.9636, 0.9700] |
+| NAMED | 0 | 1.0122 [1.0064, 1.0428] | 1.0124 [1.0060, 1.0416] | 0.1243 [0.1239, 0.1257] | 0.1262 [0.1256, 0.1278] | 0.4278 [0.4255, 0.4357] |
+| NAMED | 16 | 0.9765 [0.9425, 0.9888] | 0.9857 [0.9747, 0.9890] | 0.1222 [0.1214, 0.1234] | 0.1238 [0.1232, 0.1248] | 0.4203 [0.4172, 0.4229] |
+| NAMED | 32 | 0.9954 [0.9809, 1.0063] | 0.9968 [0.9861, 1.0233] | 0.1226 [0.1222, 0.1242] | 0.1246 [0.1244, 0.1254] | 0.4228 [0.4216, 0.4257] |
+| NAMED | 48 | 1.0001 [0.9865, 1.0078] | 0.9911 [0.9832, 1.0022] | 0.1229 [0.1217, 0.1247] | 0.1245 [0.1230, 0.1254] | 0.4214 [0.4196, 0.4313] |
+
+Only NAMED at offset 16 satisfied both SPEC bounds. Keep preview T2.
+NAMED retired 15 instructions per element in both versions, with
+placement-dependent results. ARITHMETIC retired 10.25 versus 10.
+AUTO takes an unconditional jump to the poll after each four-element
+group. SPEC falls through to that poll and uses the distance test
+to branch back to the full body. AUTO also branches over recovery
+code after each successful checked addition.
+
+Across the 84 AUTO processes per kernel, median T1 training took 69 µs
+for ARITHMETIC and 98 µs for NAMED. Median promotion took 4.42 and
+4.39 ms, including 451 and 362 µs compiling T2. Median elapsed cost
+through the first full invocation was 6.55 and 8.00 ms versus 3.20
+and 8.47 ms for typed SBCL. Against default SBCL the median pair had
+already broken even by that first batch at every offset. The typed
+NAMED control explicitly forbids inlining. These restricted kernels
+do not establish general Lisp performance.
