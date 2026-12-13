@@ -73,6 +73,13 @@ either loop of a nested DOTIMES, forces guard misses across 128 repeated
 entries and checks that collection relocates saved values. On x86-64
 hosts this runs under QEMU. Physical Arm validation is still required.
 
+Kind 16 names a pinned symbol root by pool index. Patch the page
+displacement in ADRP X9 and the scaled word offset in LDR X0,[X9].
+Only kinds 10–12 use unscaled byte offsets for ADD. The T1 and T2
+bodies share one symbol pool so keyword identity survives OSR during
+argument scanning. The Lisp front end owns duplicate precedence,
+supplied-p variables and the rules for unknown keys.
+
 The runtime checks the frame prologue and initialization, derives expected
 records from instruction sequences, verifies maps, patches ADRP/LDR pairs,
 cleans data and invalidates instruction caches, then seals and publishes

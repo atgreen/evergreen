@@ -258,6 +258,7 @@ impl Unit {
             }
             if insn == 0x90000009 {
                 let kind = match code.get(i + 1) {
+                    Some(0xf9400120) => 16, // LDR X0,[X9] from pinned symbol roots
                     Some(0xf9400127) if code[i + 2..].starts_with(&[0xf84050e9, 0xd63f0120]) => 1,
                     Some(0xf9400127)
                         if code[i + 2..].starts_with(&[0x90000009, 0xf9400129, 0xeb0900ff]) =>
@@ -757,6 +758,7 @@ impl Window {
                         start + size + 8 * index
                     }
                     10..=12 => targets[&r[0]],
+                    16 => self.symbol_offset(r[2])?,
                     2 => {
                         revocable = true;
                         start + size
@@ -769,7 +771,11 @@ impl Window {
                 let delta = ((offset >> 12) as i64 - ((start + pc) >> 12) as i64) as u32;
                 code[pc / 4] |= ((delta & 3) << 29) | (((delta >> 2) & 0x7ffff) << 5);
                 let low = offset as u32 & 4095;
-                code[pc / 4 + 1] |= (if r[1] >= 10 { low } else { low >> 3 }) << 10;
+                code[pc / 4 + 1] |= (if matches!(r[1], 10..=12) {
+                    low
+                } else {
+                    low >> 3
+                }) << 10;
             }
             rest = next;
         }
@@ -947,7 +953,7 @@ fn arm_osr(
     use crate::osr::Entry;
     let mut headers = std::collections::BTreeMap::new();
     let mut seen = BTreeSet::new();
-    for r in records.chunks_exact(3).filter(|r| r[1] >= 13) {
+    for r in records.chunks_exact(3).filter(|r| matches!(r[1], 13..=15)) {
         let operation = r[2];
         let pc = r[0]
             .checked_sub(base)

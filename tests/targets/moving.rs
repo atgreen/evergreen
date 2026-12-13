@@ -59,6 +59,7 @@ fn main() {
     println!("AArch64 hoisted vector and fixnum guards passed");
     println!("AArch64 SSA rotation, grouping, side exits and recovery passed");
     osr();
+    keywords();
     inline_recovery();
     transfers();
     packets();
@@ -638,4 +639,85 @@ fn osr() {
     activation::recursive(&mut w, base, hot);
     println!("AArch64 recursive activation selection and protected OSR passed");
     println!("AArch64 loop imports, moving packets and 128 OSR/deopt round trips passed");
+}
+
+fn keywords() {
+    // Straddle a page boundary so both the ADRP and scaled LDR matter.
+    let mut w = Window::with_symbols(511, 5).unwrap();
+    let [truth, x, second, allow, other] = [0, 1, 2, 3, 4].map(|i| w.symbol(i).unwrap());
+    let nil = w.conses.nil();
+    let (text, maps) = unit(306);
+    let record = (44..maps.len())
+        .step_by(12)
+        .find(|&i| maps[i + 4] == 16)
+        .unwrap();
+    let pc = u32::from_le_bytes(maps[record..record + 4].try_into().unwrap()) as usize;
+    for at in [pc, pc + 4] {
+        let mut bad = text.clone();
+        bad[at] ^= 1;
+        assert!(w.install_arm64(&bad, &maps).is_err());
+    }
+    for (field, value) in [(4, 1u32), (8, 5)] {
+        let mut bad = maps.clone();
+        bad[record + field..record + field + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(w.install_arm64(&text, &bad).is_err());
+    }
+    let [probe, strict, permissive, empty, named_allow] =
+        [306, 307, 308, 309, 310].map(|id| install(&mut w, id));
+    let base = w.arm64_osr_baseline(probe).unwrap();
+    let site = w.metadata(base).unwrap().osr_sources[0].operation;
+    let check_rest = |w: &Window, out: &[usize], args: &[usize]| {
+        assert_eq!(out.len(), 6);
+        let mut tail = out[5];
+        for expected in &args[2..] {
+            let (car, cdr) = w.conses.fields(tail).unwrap();
+            assert_eq!(car, *expected);
+            tail = cdr;
+        }
+        assert_eq!(tail, nil);
+    };
+    let args = [2, 4, second, 18, x, 14, x, 16];
+    // Switch in the middle of the reverse scan, while the packet and
+    // partial rest list are live and a later duplicate has been seen.
+    for visit in [1, 2, 3, 4] {
+        let (out, stats) = unsafe { w.invoke_osr(base, &args, probe, site, visit) }.unwrap();
+        assert_eq!((stats.entries, stats.refused), (1, None));
+        let out = out.unwrap();
+        assert_eq!(out[..5], [14, truth, 18, truth, 32]);
+        check_rest(&w, &out, &args);
+    }
+    // Enter while scanning a packed vector, then miss the fixnum guard
+    // in the AUX sum. The rebuilt rest list must retain source order.
+    let half = w.numbers.rational(1, 2).unwrap();
+    let mut packed = vec![2, 4, x, half, second, 6];
+    while packed.len() < 258 {
+        packed.extend([x, 8]);
+    }
+    let (out, stats) = unsafe { w.invoke_osr(base, &packed, probe, site, 64) }.unwrap();
+    assert_eq!((stats.entries, stats.refused, w.last_deopts), (1, None, 1));
+    let out = out.unwrap();
+    assert_eq!(out[..4], [half, truth, 6, truth]);
+    assert_eq!(unsafe { rational_parts(out[4]) }, Some((7, 2)));
+    check_rest(&w, &out, &packed);
+
+    let mut check = |hot, args: &[usize], expected: Result<&[usize], usize>| {
+        for body in [w.arm64_osr_baseline(hot).unwrap(), hot] {
+            let result = unsafe { w.invoke_values(body, args, Some(&mut [])) };
+            assert_eq!(result.as_deref().map_err(|e| *e), expected);
+        }
+    };
+    check(probe, &[6], Ok(&[8, nil, 12, nil, 20, nil]));
+    check(strict, &[x, nil, x, 4], Ok(&[nil]));
+    check(
+        strict,
+        &[other, 6, allow, truth, allow, nil, x, 12],
+        Ok(&[12]),
+    );
+    check(strict, &[x, 4, other, nil], Err(1));
+    check(permissive, &[other, 2, x, 10], Ok(&[10]));
+    check(permissive, &[x], Err(1));
+    check(empty, &[allow, nil], Ok(&[84]));
+    check(empty, &[other, 2, allow, nil, allow, truth], Err(1));
+    check(named_allow, &[allow, 16, other, nil], Ok(&[16]));
+    println!("AArch64 keyword binding, symbol relocation and mid-scan OSR passed");
 }

@@ -180,3 +180,16 @@
     (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                          :direction :output :if-exists :supersede)
       (write-string (arm64-t1-assembly (protected-loop-caller suspended) id 1) out))))
+
+;; Keep one symbol pool across functions, just as the runtime window does.
+(when (fourth sb-ext:*posix-argv*)
+  (let ((session (new-session)))
+    (dolist (symbol '(t :x :second :allow-other-keys :other))
+      (symbol-index session symbol))
+    (with-open-file (in "../preview/keywords.lisp")
+      (loop for id from 306 to 310
+            for form = (read-target (session-world session) in)
+            for core = (lower-seed session form nil)
+            do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                                    :direction :output :if-exists :supersede)
+                 (write-string (arm64-osr-assembly core id 1) out))))))

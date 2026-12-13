@@ -563,6 +563,11 @@ impl Window {
         Ok(())
     }
 
+    fn symbol_offset(&self, index: u32) -> Result<usize, LoadError> {
+        self.symbols.get(index as usize).ok_or(LoadError::Bounds)?;
+        Ok((self.slots + index as usize) * size_of::<usize>())
+    }
+
     pub fn symbol(&self, index: usize) -> Option<usize> {
         self.symbols
             .get(index)
@@ -869,10 +874,7 @@ impl Window {
                     self.strings.get(i as usize).ok_or(LoadError::Bounds)?;
                     (self.slots + self.symbols.len() + i as usize) * size_of::<usize>()
                 }
-                Destination::Symbol(i) => {
-                    self.symbol(i as usize).ok_or(LoadError::Bounds)?;
-                    (self.slots + i as usize) * size_of::<usize>()
-                }
+                Destination::Symbol(i) => self.symbol_offset(i)?,
                 Destination::Slot(i) => {
                     let slot = self.slot(i)?;
                     if revocable {
