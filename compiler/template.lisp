@@ -766,6 +766,7 @@
           (resume id 0)
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
           (ecase (if replacement :selected op)
+            (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected

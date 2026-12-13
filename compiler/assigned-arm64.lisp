@@ -797,6 +797,7 @@
                               (:go egcl.abi::+ctrl-go+))
                             :home (first args) :index (or (second args) 0))
                    (line "b ~A" (label transfer)))
+                  (:inline-keep)
                   (:inline-guard (guard-callee id))
                   (:poll (poll id))
                   ((:call :save-call :forward-call)
