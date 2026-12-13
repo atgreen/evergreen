@@ -195,6 +195,20 @@ baseline home is a recovery destination, never the identity of an SSA
 definition. Verify dominance, phi arity, effect continuity and snapshot
 availability after each graph rewrite.
 
+[Fixnum analysis](../compiler/ranges.lisp) carries inclusive intervals on
+SSA edge arguments. Missing edges are unreachable. Unknown arguments
+start at top. Successful EXIT-GE comparisons constrain both operands
+independently on each successor. Transfer edges retain their original
+facts. Widen expanding bounds on non-forward edges, including irreducible
+cycles, then perform two narrowing sweeps. Check the resulting bounds
+against every propagated edge before using arithmetic proofs. An unknown
+generic sum may return a non-fixnum. Sampled tags provide no proof.
+
+The profile report lists proven arithmetic sites under `:ARITHMETIC`
+with either a constant result or a safe fixnum operation. The native
+test projection consumes constant folds with an off switch. Preview
+code generation still uses its own arithmetic analysis.
+
 Propagate facts over executable edges to a fixed point. Start unreachable
 edges at bottom and unknown arguments at top. Track unions of tag classes,
 integer intervals, float widths, known constants, array rank, element

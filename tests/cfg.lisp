@@ -99,7 +99,7 @@
 
 ;; Test-only native projection. Give each tagged name a separate home.
 ;; Edge copies consume the actual phi arguments, including critical edges.
-(defun project-test-graph (cfg)
+(defun project-test-graph (cfg &optional analysis)
   (let* ((core (cfg-core cfg)) (next (core-function-homes core))
          (homes (make-hash-table)) (labels (make-hash-table))
          (ops nil) (id 0))
@@ -143,8 +143,11 @@
                 (ecase control
                   (:label)
                   ((:next :return)
-                   (apply #'emit op (egcl.abi::encode-operands
-                                     contract inputs dst nil (instruction-immediate inst)))
+                   (let ((fold (and analysis (gethash inst (range-analysis-constants analysis)))))
+                     (if fold
+                         (emit :constant dst fold)
+                         (apply #'emit op (egcl.abi::encode-operands
+                                           contract inputs dst nil (instruction-immediate inst)))))
                    (setf terminal (eq control :return)))
                   (:jump (follow (edge b :jump)) (setf terminal t))
                   ((:eq :exit)
@@ -159,7 +162,7 @@
 
 (defun save-comparison (name operations &optional (canonical operations))
   (let* ((core (test-core 2 4 operations))
-         (cfg (build-loop-ssa core 11 1))
+         (cfg (build-analyzed-ssa core 11 1))
          (reference (test-core 2 4 canonical)))
     (egcl.abi::save-test (concatenate 'string name "-T1") 11 1 2 4 operations)
     (egcl.abi::save-test (concatenate 'string name "-ORACLE") 11 1 2 4
@@ -245,7 +248,7 @@
         (push (list (incf id) :return 0 1 2 3) forms)
         (let ((core (test-core 4 4 (nreverse forms))))
           (check-dominance (test-ssa core))
-          (multiple-value-bind (cfg regions) (build-loop-ssa core 11 1)
+          (multiple-value-bind (cfg regions) (build-analyzed-ssa core 11 1)
             (check-dominance cfg)
             (check-loop-sets cfg regions)))))))
 
@@ -255,7 +258,7 @@
               (4 :copy 3 0) (5 :label head) (6 :exit-ge 3 1 done)
               (7 :add 3 3 2) (8 :jump head) (9 :label done) (10 :return 3)))
        (core (test-core 2 4 ops)))
-  (multiple-value-bind (cfg regions) (build-loop-ssa core 11 1)
+  (multiple-value-bind (cfg regions) (build-analyzed-ssa core 11 1)
     (let* ((region (first regions)) (pre (natural-loop-preheader region)))
       (assert (= 1 (length regions)))
       (assert (eq (natural-loop-header region) (at-site cfg 5)))
