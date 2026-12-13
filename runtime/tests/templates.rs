@@ -8,6 +8,8 @@ use std::{collections::HashMap, fs, process::Command};
 
 #[path = "../../tests/targets/array.rs"]
 mod array;
+#[path = "../../tests/targets/branching.rs"]
+mod branching;
 #[path = "../../tests/targets/publication.rs"]
 mod publication;
 #[path = "../../tests/targets/rotation.rs"]
@@ -337,6 +339,17 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
 
 fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
     let body = |name: &str| verify(&files[name]).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    for id in [341, 342] {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let child = w.install(body("BRANCH-340")).unwrap();
+        w.bind(0, child).unwrap();
+        let caller = w.install(body(&format!("BRANCH-{id}"))).unwrap();
+        let replacement = w.install(body("BRANCH-NEW")).unwrap();
+        let hot = w
+            .install_specialized(body(&format!("BRANCH-HOT-{id}")), caller, &[child])
+            .unwrap();
+        branching::check(&mut w, hot, replacement, id == 342);
+    }
     let mut w = Window::with_symbols(3, 1).unwrap();
     let leaf = w.install(body("PATH-33")).unwrap();
     w.bind(1, leaf).unwrap();

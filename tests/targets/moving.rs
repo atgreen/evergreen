@@ -9,6 +9,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 mod array;
+mod branching;
 mod publication;
 mod rotation;
 
@@ -324,6 +325,16 @@ fn transfers() {
 
 fn inline_recovery() {
     let mut w = Window::with_symbols(3, 1).unwrap();
+    for id in [341, 342] {
+        let mut window = Window::with_symbols(1, 1).unwrap();
+        let child = install(&mut window, 340);
+        window.bind(0, child).unwrap();
+        let parent = install(&mut window, id);
+        let replacement = install(&mut window, 343);
+        let (text, maps) = unit(id + 10);
+        let hot = window.install_arm64_path(&text, &maps, &[parent, child]).unwrap();
+        branching::check(&mut window, hot, replacement, id == 342);
+    }
     let leaf = install(&mut w, 33);
     w.bind(1, leaf).unwrap();
     let middle = install(&mut w, 32);
@@ -836,6 +847,18 @@ fn train() {
         invoke(&mut w, 2000);
     }
     println!("{}", w.drain_profile_batch());
+
+    for id in [341, 342] {
+        let mut window = Window::with_symbols(1, 1).unwrap();
+        let child = install(&mut window, 340);
+        window.bind(0, child).unwrap();
+        let parent = install(&mut window, id);
+        for _ in 0..12000 {
+            let out = unsafe { window.invoke_values(parent, &[6, 4, 8], None) }.unwrap();
+            assert_eq!(out, [10, if id == 342 { 8 } else { 10 }, 8, 8]);
+        }
+        println!("{}", window.drain_profile_batch());
+    }
 
     // Refill all bins in a fresh epoch and check their numeric identities.
     for body in revisions {

@@ -33,6 +33,10 @@
              (wrong (copy-core-function leaf)))
         (setf (core-function-notinline opaque) '(3)
               (core-function-arity wrong) 2)
+        (when (eq target :arm64)
+          (let ((large (copy-core-function leaf)))
+            (setf (core-function-homes large) 28)
+            (assert (null (job hot caller large)))))
         (assert (null (job hot opaque)))
         (assert (null (job hot caller wrong)))
         (assert (null (job (list (list token 255)))))
@@ -44,3 +48,22 @@
           (let ((frames (gethash (caar guards) (inline-job-sites selected))))
             (assert (equal '(3 5) (mapcar #'inline-frame-site frames)))))
         (values caller selected)))))
+
+(defun branching-path (packet)
+  ;; Caller and child deliberately reuse DONE. The early caller return
+  ;; bypasses the selected call entirely. The early child returns no values.
+  (let ((parent (make-core-function :arity 3 :homes 5
+                  :operations `((1 :branch-nil 0 done) (7 :write-special 0 0)
+                                ,@(if packet '((2 :save-call nil 0 0 1 2) (3 :bind-values 3 4))
+                                      '((2 :call 3 0 0 1 2) (3 :copy 4 3)))
+                                (8 :read-special 1 0) (4 :return 3 4 2 1)
+                                (9 :add 1 1 1) ; dead after RETURN
+                                (5 :label done) (6 :return 0))))
+        (child (make-core-function :arity 3 :homes 6
+                 :operations '((1 :constant 3 0) (2 :constant 4 1)
+                               (3 :branch-eq 0 3 done)
+                               (4 :label head) (5 :poll)
+                               (7 :add 3 3 4) (8 :exit-ge 0 3 head)
+                               (9 :write-special 3 0) (10 :add 5 1 0) (11 :return 5 2)
+                               (12 :label done) (13 :return)))))
+    (list (list (if packet 342 341) parent 2) (list 340 child nil))))
