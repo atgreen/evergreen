@@ -37,7 +37,7 @@
   ;; Saving a delta avoids copying a vector of all homes for every block.
   (let* ((entry (cfg-entry cfg))
          (current (make-array (+ 2 (core-function-homes (cfg-core cfg))) :initial-element nil))
-         (work (list entry)) (clock 0) changes)
+         (work (list entry)) changes)
     (labels ((lookup (v) (or (aref current v) (error "No reaching definition for ~D" v)))
              (bindings (mask) (mapcar #'lookup (mask-variables mask)))
              (define (v b origin)
@@ -53,13 +53,10 @@
                   collect (define v entry :entry)))
       (loop while work for action = (pop work) do
         (if (consp action)
-            (progn
-              (setf (bb-end (car action)) (incf clock))
-              (loop until (eq changes (cdr action)) for old = (pop changes)
-                    do (setf (aref current (car old)) (cdr old))))
+            (loop until (eq changes (cdr action)) for old = (pop changes)
+                  do (setf (aref current (car old)) (cdr old)))
             (let ((b action))
               (push (cons b changes) work)
-              (setf (bb-start b) (incf clock))
               (dolist (v (mask-variables (bb-phis b))) (define v b :phi))
               (setf (bb-parameters b) (bindings (bb-live-in b)))
               (dolist (inst (bb-instructions b))

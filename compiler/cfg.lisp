@@ -133,6 +133,15 @@
           (loop for runner = (arc-from edge) then (bb-idom runner)
                 until (eq runner (bb-idom b)) do
                   (pushnew b (bb-frontier runner))))))
+    ;; Number the tree before SSA so CFG normalization can test dominance.
+    (let ((work (list entry)) (clock 0))
+      (loop while work for item = (pop work) do
+        (if (consp item)
+            (setf (bb-end (car item)) (incf clock))
+            (progn
+              (setf (bb-start item) (incf clock))
+              (push (list item) work)
+              (dolist (child (bb-children item)) (push child work))))))
     cfg))
 
 (defun miss-test-p (inst)

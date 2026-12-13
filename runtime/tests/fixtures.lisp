@@ -78,6 +78,7 @@
 (load "../compiler/optimize.lisp")
 (load "../compiler/cfg.lisp")
 (load "../compiler/pruned.lisp")
+(load "../compiler/loops.lisp")
 (load "../compiler/profiles.lisp")
 (load "../compiler/regalloc.lisp")
 (load "../compiler/facts.lisp")

@@ -127,7 +127,8 @@
                        (setf (gethash :scratch homes) (prog1 next (incf next)))))))
       (follow (edge (cfg-entry cfg) :entry))
       ;; Place returns last to satisfy the template object's final-form rule.
-      (let ((blocks (remove-if-not #'bb-instructions (cfg-blocks cfg))))
+      (let ((blocks (remove-if-not (lambda (b) (or (bb-instructions b) (bb-outgoing b)))
+                                   (rest (cfg-blocks cfg)))))
         (dolist (b (stable-sort blocks (lambda (a b) (and (not a) b))
                                 :key (lambda (b) (find :return (bb-instructions b)
                                                          :key #'instruction-op))))
@@ -158,7 +159,7 @@
 
 (defun save-comparison (name operations &optional (canonical operations))
   (let* ((core (test-core 2 4 operations))
-         (cfg (test-ssa core))
+         (cfg (build-loop-ssa core 11 1))
          (reference (test-core 2 4 canonical)))
     (egcl.abi::save-test (concatenate 'string name "-T1") 11 1 2 4 operations)
     (egcl.abi::save-test (concatenate 'string name "-ORACLE") 11 1 2 4
@@ -213,6 +214,21 @@
                              (7 :label done) (8 :return 0)))))
 (format t "Pruned SSA, dominance and recovery checks passed.~%")
 
+;; Independent membership test. Can a dominated block get back to
+;; the header in at least one step without leaving its dominance subtree?
+(defun check-loop-sets (cfg regions)
+  (dolist (h (cfg-blocks cfg))
+    (let* ((region (find h regions :key #'natural-loop-header))
+           (body (and region (natural-loop-blocks region))))
+      (dolist (b (cfg-blocks cfg))
+        (when (dominates-block-p h b)
+          (let ((work (list b)) (seen (make-hash-table)))
+            (loop while work for source = (pop work) do
+              (loop for edge in (bb-outgoing source) for target = (arc-to edge)
+                    when (and (dominates-block-p h target) (not (gethash target seen)))
+                      do (setf (gethash target seen) t) (push target work)))
+            (assert (eq (gethash h seen) (not (null (member b body)))))))))))
+
 ;; Compare the dominator tree to deletion reachability on a reproducible
 ;; mix of forward jumps, backedges, self-loops and unreachable tails.
 (let ((seed 771))
@@ -227,4 +243,49 @@
           (push (list (incf id) :branch-eq (pick 4) (pick 4) (pick count)) forms)
           (when (zerop (pick 3)) (push (list (incf id) :jump (pick count)) forms)))
         (push (list (incf id) :return 0 1 2 3) forms)
-        (check-dominance (test-ssa (test-core 4 4 (nreverse forms))))))))
+        (let ((core (test-core 4 4 (nreverse forms))))
+          (check-dominance (test-ssa core))
+          (multiple-value-bind (cfg regions) (build-loop-ssa core 11 1)
+            (check-dominance cfg)
+            (check-loop-sets cfg regions)))))))
+
+;; The equal edge goes directly from a conditional to the loop. The
+;; unequal path brings a different definition of the same induction home.
+(let* ((ops '((1 :constant 2 1) (2 :copy 3 1) (3 :branch-eq 0 1 head)
+              (4 :copy 3 0) (5 :label head) (6 :exit-ge 3 1 done)
+              (7 :add 3 3 2) (8 :jump head) (9 :label done) (10 :return 3)))
+       (core (test-core 2 4 ops)))
+  (multiple-value-bind (cfg regions) (build-loop-ssa core 11 1)
+    (let* ((region (first regions)) (pre (natural-loop-preheader region)))
+      (assert (= 1 (length regions)))
+      (assert (eq (natural-loop-header region) (at-site cfg 5)))
+      (assert (= 2 (length (bb-incoming pre))))
+      (assert (= #b1000 (bb-phis pre)))
+      (assert (logbitp 3 (bb-phis (at-site cfg 5))))
+      (assert (find :exit (natural-loop-exits region) :key #'arc-kind))
+      (assert (find :transfer (natural-loop-exits region) :key #'arc-kind))
+      (check-dominance cfg)))
+  (save-comparison "PREHEADER" ops))
+
+(multiple-value-bind (cfg regions)
+    (build-loop-ssa
+     (test-core 2 2 '((1 :label outer) (2 :branch-nil 0 done)
+                      (3 :label inner) (4 :branch-nil 1 inner)
+                      (5 :poll) (6 :branch-nil 1 outer) (7 :jump outer)
+                      (8 :label done) (9 :return 0))) 11 1)
+  (destructuring-bind (outer inner) regions
+    (assert (eq outer (natural-loop-parent inner)))
+    (assert (eq (cfg-entry cfg) (natural-loop-preheader outer)))
+    (assert (= 2 (length (natural-loop-backedges outer))))
+    (assert (equal (list (at-site cfg 3)) (natural-loop-blocks inner)))
+    (assert (member (natural-loop-preheader inner) (natural-loop-blocks outer)))
+    (assert (equal '(11 1 5 :before)
+                   (resume-state-key (instruction-before
+                                      (first (bb-instructions (at-site cfg 5)))))))
+    (check-dominance cfg)))
+
+;; A cycle with side entrances is not a natural loop.
+(assert (null (nth-value 1 (build-loop-ssa
+                            (test-core 1 1 '((1 :branch-nil 0 b)
+                                             (2 :label a) (3 :jump b)
+                                             (4 :label b) (5 :jump a))) 11 1))))
