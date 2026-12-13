@@ -28,12 +28,14 @@ printf '%s\n' '(T T 41 3 (10) NIL T NIL)' '(T T 41 3 (10) NIL T NIL)' 42 '(:LEFT
 "$bin" --script tests/selfhost/instances.lisp | diff -u "$out/instances.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/instances.lisp |
     diff -u "$out/instances.expected" -
-sbcl --noinform --no-sysinit --no-userinit --non-interactive \
-    --load tests/selfhost/generic-keys.lisp \
-    --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/keys.expected"
-"$bin" --script tests/selfhost/generic-keys.lisp | diff -u "$out/keys.expected" -
-env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/generic-keys.lisp |
-    diff -u "$out/keys.expected" -
+for probe in generic-keys format-case; do
+    source="tests/selfhost/$probe.lisp"
+    sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
+        --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/$probe.expected"
+    "$bin" --script "$source" | diff -u "$out/$probe.expected" -
+    env -i PATH=/nonexistent "$bin" --cold-file "$out/image" "$source" |
+        diff -u "$out/$probe.expected" -
+done
 printf '%s\n' '(42 43 2 1 1 1)' '(NIL NIL 2 0 1 1)' >"$out/scans.expected"
 "$bin" --script tests/selfhost/scan-helpers.lisp | diff -u "$out/scans.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/scan-helpers.lisp |

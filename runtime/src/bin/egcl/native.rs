@@ -773,6 +773,12 @@ fn execute(
         }
     }
     let values = result.map_err(|code| {
+        if code == 8
+            && trace
+            && let Some(control) = w.failed_format_control()
+        {
+            eprintln!("failed-format-control={control:?}");
+        }
         match code {
             1 => "wrong argument count",
             2 => "type error",

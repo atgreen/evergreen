@@ -459,7 +459,12 @@ Both direct arguments and APPLY use the same renderer. List iteration
 (~{...~}) saves the outer cursor, and exhaustion (~^) exits the
 innermost body. A repeated cursor rejects circular or non-consuming
 iterations. The preview compiles matching braces into plan offsets.
-Parameterized directives and escape modifiers remain open.
+Dynamic controls also support ~@{...~} over the remaining arguments
+and ~( ... ~) for lowercase conversion. The direct and APPLY paths
+share the same iteration and nesting checks. The constant planner
+currently declines those two constructs. Parameterized directives and
+escape modifiers remain open. With --trace an unsupported dynamic
+control is printed on failure.
 
 [The loop fixture](../tests/preview/format.lisp) exercises nested plans,
 Unicode text, arguments with side effects and runtime controls. The

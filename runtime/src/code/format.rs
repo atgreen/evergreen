@@ -51,6 +51,9 @@ pub enum FormatOp {
     Optional,
     End,
     Iterate(usize),
+    IterateRemaining(usize),
+    Lowercase,
+    EndLowercase,
     Repeat,
     Escape,
 }
@@ -60,6 +63,7 @@ pub(super) struct Formats {
     plans: Vec<Vec<FormatOp>>,
     symbols: HashMap<usize, (String, usize)>,
     parses: usize,
+    failed_control: Option<String>,
 }
 
 impl Window {
@@ -90,6 +94,10 @@ impl Window {
             .map(|(name, _)| name.as_str())
     }
 
+    pub fn failed_format_control(&self) -> Option<&str> {
+        self.formats.failed_control.as_deref()
+    }
+
     pub fn format_parses(&self) -> usize {
         self.formats.parses
     }
@@ -118,7 +126,13 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             'S' => FormatOp::Readable,
             'D' => FormatOp::Decimal,
             'X' => FormatOp::Hex,
-            '@' if chars.next()? == '[' => FormatOp::Optional,
+            '@' => match chars.next()? {
+                '[' => FormatOp::Optional,
+                '{' => FormatOp::IterateRemaining(0),
+                _ => return None,
+            },
+            '(' => FormatOp::Lowercase,
+            ')' => FormatOp::EndLowercase,
             ']' => FormatOp::End,
             '{' => FormatOp::Iterate(0),
             '}' => FormatOp::Repeat,
@@ -129,11 +143,18 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             ops.push(FormatOp::Text(std::mem::take(&mut text)));
         }
         match op {
-            FormatOp::Optional | FormatOp::Iterate(_) => nest.push(ops.len()),
-            FormatOp::End | FormatOp::Repeat => {
+            FormatOp::Optional
+            | FormatOp::Iterate(_)
+            | FormatOp::IterateRemaining(_)
+            | FormatOp::Lowercase => nest.push(ops.len()),
+            FormatOp::End | FormatOp::Repeat | FormatOp::EndLowercase => {
                 let start = nest.pop()?;
                 match (&ops[start], &op) {
-                    (FormatOp::Optional, FormatOp::End) => {}
+                    (FormatOp::Optional, FormatOp::End)
+                    | (FormatOp::Lowercase, FormatOp::EndLowercase) => {}
+                    (FormatOp::IterateRemaining(_), FormatOp::Repeat) => {
+                        ops[start] = FormatOp::IterateRemaining(ops.len() - start - 1);
+                    }
                     (FormatOp::Iterate(_), FormatOp::Repeat) => {
                         ops[start] = FormatOp::Iterate(ops.len() - start - 1);
                     }
@@ -154,9 +175,12 @@ struct Iteration {
     start: usize,
     end: usize,
     depth: usize,
-    outer: usize,
+    // Only plain ~{ switches to a nested list. ~@{ keeps the current
+    // argument source, which can be a slice or an APPLY list.
+    outer: Option<usize>,
+    case_depth: usize,
     // Brent cycle detection bounds space even for long argument lists.
-    checkpoint: (usize, Option<usize>),
+    checkpoint: (usize, Option<usize>, usize),
     period: usize,
     remaining: usize,
 }
@@ -223,6 +247,13 @@ pub(super) unsafe extern "C" fn render(
         let mut depth = 0usize;
         let mut skipping = None;
         let mut loops = Vec::<Iteration>::new();
+        let mut lists = 0usize;
+        let mut cases = Vec::new();
+        let finish_case = |out: &mut String, start: usize| {
+            let lower = out[start..].to_lowercase();
+            out.truncate(start);
+            out.push_str(&lower);
+        };
         let mut pc = 0;
         while let Some(op) = plan.get(pc) {
             pc += 1;
@@ -239,11 +270,27 @@ pub(super) unsafe extern "C" fn render(
             if skipping.is_some() {
                 continue;
             }
+            let list_source = packed || lists != 0;
+            let exhausted = pending.is_none()
+                && if list_source {
+                    rest == exec.nil
+                } else {
+                    args.len() == 0
+                };
+            if matches!(op, FormatOp::Lowercase) {
+                cases.push(out.len());
+                continue;
+            }
+            if matches!(op, FormatOp::EndLowercase) {
+                finish_case(&mut out, cases.pop()?);
+                continue;
+            }
             if matches!(op, FormatOp::Escape) {
-                if pending.is_none()
-                    && rest == exec.nil
-                    && (packed || !loops.is_empty() || args.len() == 0)
-                {
+                if exhausted {
+                    let keep = loops.last().map_or(0, |frame| frame.case_depth);
+                    while cases.len() > keep {
+                        finish_case(&mut out, cases.pop()?);
+                    }
                     let Some(frame) = loops.last() else {
                         return Some(out);
                     };
@@ -257,10 +304,13 @@ pub(super) unsafe extern "C" fn render(
                 if pc != frame.end + 1 || depth != frame.depth {
                     return None;
                 }
-                if rest == exec.nil && pending.is_none() {
-                    rest = loops.pop()?.outer;
+                if exhausted {
+                    if let Some(outer) = loops.pop()?.outer {
+                        lists -= 1;
+                        rest = outer;
+                    }
                 } else {
-                    let cursor = (rest, pending);
+                    let cursor = (rest, pending, args.len());
                     if cursor == frame.checkpoint {
                         return None;
                     }
@@ -278,44 +328,58 @@ pub(super) unsafe extern "C" fn render(
                 out.push_str(text);
                 continue;
             }
-            let value = if let Some(value) = pending.take() {
-                value
-            } else if packed || !loops.is_empty() {
-                if rest == exec.nil {
+            let mut next_value = || -> Option<usize> {
+                Some(if let Some(value) = pending.take() {
+                    value
+                } else if list_source {
+                    if rest == exec.nil {
+                        return None;
+                    }
+                    let (first, next) = heap.fields(rest)?;
+                    rest = next;
+                    first
+                } else {
+                    args.next()?
+                })
+            };
+            if let FormatOp::Iterate(count) | FormatOp::IterateRemaining(count) = op {
+                let end = pc.checked_add(*count)?;
+                if !matches!(plan.get(end)?, FormatOp::Repeat) {
                     return None;
                 }
-                let (first, next) = heap.fields(rest)?;
-                rest = next;
-                first
-            } else {
-                args.next()?
-            };
+                let outer = if matches!(op, FormatOp::Iterate(_)) {
+                    let value = next_value()?;
+                    if value == exec.nil {
+                        pc = end + 1;
+                        continue;
+                    }
+                    lists += 1;
+                    Some(std::mem::replace(&mut rest, value))
+                } else if exhausted {
+                    pc = end + 1;
+                    continue;
+                } else {
+                    None
+                };
+                loops.push(Iteration {
+                    start: pc,
+                    end,
+                    depth,
+                    outer,
+                    case_depth: cases.len(),
+                    checkpoint: (rest, pending, args.len()),
+                    period: 1,
+                    remaining: 1,
+                });
+                continue;
+            }
+
+            let value = next_value()?;
             if matches!(op, FormatOp::Optional) {
                 if value == exec.nil {
                     skipping = Some(depth);
                 } else {
                     pending = Some(value);
-                }
-                continue;
-            }
-            if let FormatOp::Iterate(count) = op {
-                let end = pc.checked_add(*count)?;
-                if !matches!(plan.get(end)?, FormatOp::Repeat) {
-                    return None;
-                }
-                if value == exec.nil {
-                    pc = end + 1;
-                } else {
-                    loops.push(Iteration {
-                        start: pc,
-                        end,
-                        depth,
-                        outer: rest,
-                        checkpoint: (value, None),
-                        period: 1,
-                        remaining: 1,
-                    });
-                    rest = value;
                 }
                 continue;
             }
@@ -367,6 +431,11 @@ pub(super) unsafe extern "C" fn render(
         }
         exec.pending = exec.storage_error;
     } else {
+        state.failed_control = if index == 0 {
+            argv.get(1).and_then(|&word| string(word))
+        } else {
+            None
+        };
         exec.pending = 8;
     }
     0

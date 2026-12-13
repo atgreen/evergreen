@@ -1,0 +1,8 @@
+(defun main ()
+  (values (format nil "~(~a~@{~@[-~a~]~}~)" :egcl "1.0" nil :linux :x86-64)
+          (format nil "A~(B~(C~)D~)E")
+          (format nil "a~@{!~a~}b")
+          (format nil "~@{~{~a~^,~}~^;~}" '(a b) '(c d))
+          (format nil "~{~@{~a~^,~}~}!" '(1 2 3))
+          (apply #'format nil "~(~@{~a~^/~}~)" '(a b c))
+          (format nil "~(~a~^:~a~)" 'hello)))
