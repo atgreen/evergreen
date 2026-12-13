@@ -15,8 +15,8 @@
 (dolist (target '(:x64 :arm64))
   (assert (register-bank target))
   (dolist (core (benchmark-cores))
-    (build-live-machine core 10 1 :target target)
-    (build-live-machine core 10 1 :target target :optimize nil))
+    (assign-machine (build-live-machine core 10 1 :target target))
+    (assign-machine (build-live-machine core 10 1 :target target :optimize nil)))
 
   ;; Both alternatives return. The later block's input must have a hole
   ;; across the earlier alternative, whichever one is visited first.
@@ -86,6 +86,18 @@
                     (and (>= (ssa-name-variable name) 2)
                          (not (null (member (live-segment-block part)
                                             (natural-loop-blocks region)))))))))
+    (let ((assigned (assign-machine machine :bank (subseq (register-bank target) 0 2))))
+      ;; None of the four call-live values ever needs a register or a
+      ;; shuffle in this loop, even with just two allocatable registers.
+      (loop for home from 2 to 5 for name = (find home (cfg-initial cfg)
+                                                :key #'ssa-name-variable) do
+        (assert (every (lambda (f) (equal (fragment-location f) (list :slot home)))
+                       (gethash name (assignment-fragments assigned)))))
+      (dolist (b (natural-loop-blocks region))
+        (dolist (edge (bb-outgoing b))
+          (loop for (dst src) in (gethash edge (assignment-edges assigned)) do
+            (dolist (loc (list dst src))
+              (assert (not (and (eq :slot (first loc)) (<= 2 (second loc) 5)))))))))
     (setf (live-block-barriers call-block) nil)
     (must-reject-liveness machine)))
 
