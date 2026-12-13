@@ -63,6 +63,16 @@ patch ADRP/ADD pairs targeting pinned T1 code through X16. The loader
 checks the original slot, consumer, argument count, child FP stride
 and final stack adjustment before publishing the unit.
 
+Direct T2 exits and their paired T1 labels carry matching records.
+Kind 21 means entry after argument setup (operation zero). Kinds 22,
+23 and 24 name a Core operation before execution, after a call and
+after a poll respectively. The loader decodes each outgoing B and
+checks its unit-relative destination against the unique T1 label for
+that operation and phase. Multiple optimized copies can share a label.
+Immediately before B, restore SP from X29 using the canonical T1 frame
+size. Ranged entries also move the raw count from old SP to new SP
+through X9. Regenerate earlier paired units that lack these records.
+
 Paired OSR units use kinds 13, 14 and 15 for the assigned loop header,
 its import stub and the canonical checkpoint return PC. Each payload
 names the same Core operation. The initial kind 15 checkpoint uses
