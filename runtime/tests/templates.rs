@@ -2393,68 +2393,11 @@ fn check_osr(files: &HashMap<String, Vec<u8>>) {
             assert!(verify(&bad).is_err(), "bad ranged import at {offset}");
         }
     }
-    let sites: Vec<_> = meta
-        .osr_entries
-        .iter()
-        .map(|e| (e.operation, e.depth))
-        .collect();
-    assert_eq!(sites.len(), 2);
     w.bind(0, base).unwrap();
     let caller = w
         .install(verify(&files["OSR-REST-CALLER"]).unwrap())
         .unwrap();
-    for (site, depth) in sites {
-        // The caller retains another packet containing the first rest
-        // argument. Both aliases must follow collection across the switch.
-        let cell = w.conses.cons(26, 32).unwrap();
-        let route = egcl_runtime::code::recovery::LoopSite {
-            baseline: base,
-            target: hot,
-            operation: site,
-            callers: 1,
-            first_visit: 3,
-        };
-        let (answer, stats) = unsafe { w.invoke_loop(caller, &[4, cell], route) }.unwrap();
-        let values = answer.unwrap();
-        assert_eq!(values[0], 40);
-        assert_eq!(values[1], values[2]);
-        assert_eq!(w.conses.fields(values[1]), Some((26, 32)));
-        assert_eq!((stats.entries, stats.refused), (1, None));
-        for ratio in [false, true] {
-            let cell = w.conses.cons(18, 24).unwrap();
-            let step = if ratio {
-                w.numbers.rational(1, 2).unwrap()
-            } else {
-                4
-            };
-            let mut args = vec![20, step, cell, 4, 6, 8, 10, 12];
-            if ratio {
-                // Exercise ownership transfer of the packed overflow vector.
-                args.resize(257, 14);
-            }
-            let (result, stats) = unsafe { w.invoke_osr(base, &args, hot, site, 3) }.unwrap();
-            let values = result.unwrap();
-            assert_eq!(
-                unsafe { rational_parts(values[0]) },
-                Some((if ratio { 5 } else { 20 }, 1))
-            );
-            assert_eq!(w.conses.fields(values[1]), Some((18, 24)));
-            assert_eq!(stats.refused, None);
-            // With a ratio each remaining addition exits to T1, then
-            // the final exhaustion test enters T2 once more.
-            assert_eq!(stats.entries, if ratio && depth == 0 { 9 } else { 1 });
-            assert_eq!(
-                w.last_deopts,
-                if !ratio {
-                    0
-                } else if depth == 0 {
-                    8
-                } else {
-                    1
-                }
-            );
-        }
-    }
+    osr::rest(&mut w, base, hot, caller);
 
     let base = w
         .install(verify(&files["OSR-COUNTED-BASE"]).unwrap())

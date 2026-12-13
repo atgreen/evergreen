@@ -29,6 +29,18 @@ for `aarch64-unknown-linux-musl` and requires that additional Rust target.
 Clang resolves local branches. LLVM objcopy extracts text and a separate
 `.egcl` section per unit. Its little-endian words give magic, target,
 five ABI versions, definition, revision, arity and canonical home count.
+
+For fixed entries the arity word is the argument count. For optional
+and rest entries bits 0–15 count positional homes plus one tagged
+count home, bits 16–30 hold the minimum plus one, and bit 31 indicates
+rest capture. X6 supplies the actual count. Save it untagged at SP and
+initialize every tagged home before any poll. Above 256 arguments,
+read overflow positions from the packed vector. The noncollecting
+rest helper takes a temporary copy of X0–X5, the overflow address,
+the count and the number of positional parameters. The loader checks
+the entire sequence, including restoration of SP after that call.
+
+Inline recovery still requires fixed arity.
 Inline units follow the header with one kind 7 triple per pinned T1
 body, outermost first. The first word packs the arity in the high 16
 bits and canonical home count in the low 16 bits. The last word gives

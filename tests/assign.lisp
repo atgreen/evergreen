@@ -379,20 +379,15 @@
       (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "OSR-HOT-~D" i) hot))))
 
 (egcl.abi::save-test "OSR-REST-CALLER" 52 1 2 6
-  '((1 :save-values 1) (2 :constant 2 10)
-    (3 :save-call nil 0 2 0 1 2 2 2 2 2)
-    (4 :bind-values 3 4) (5 :bind-values 5) (6 :return 3 4 5)))
+  (rest-caller-operations))
 
 ;; Import both the implicit rest-list builder and the user loop. Exhaust
 ;; the register bank to move the raw count past a fresh spill suffix.
-(let ((session (new-session)))
-  (with-open-file (in "../tests/preview/osr-ranged.lisp")
-    (read-target (session-world session) in)
-    (let ((core (lower-seed session (read-target (session-world session) in) nil)))
-      (multiple-value-bind (base hot edges) (compile-osr-pair core 51 1 :bank nil)
-        (assert (equal '(0 1) (sort (mapcar #'osr-edge-depth edges) #'<)))
-        (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REST-BASE" base)
-        (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REST-HOT" hot)))))
+(multiple-value-bind (base hot edges)
+    (compile-osr-pair (local-loop-core "preview/osr-ranged.lisp" 1) 51 1 :bank nil)
+  (assert (equal '(0 1) (sort (mapcar #'osr-edge-depth edges) #'<)))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REST-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REST-HOT" hot))
 
 (let ((core (nested-loop-core)))
   (multiple-value-bind (base hot edges) (compile-osr-pair core 42 1)
