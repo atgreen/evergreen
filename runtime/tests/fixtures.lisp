@@ -78,6 +78,7 @@
 (load "../compiler/optimize.lisp")
 (load "../compiler/cfg.lisp")
 (load "../compiler/pruned.lisp")
+(load "../compiler/profiles.lisp")
 (load "../compiler/regalloc.lisp")
 (load "../compiler/facts.lisp")
 (load "../compiler/x64.lisp")
@@ -85,6 +86,7 @@
 (load "../tests/core.lisp")
 (load "../tests/ssa.lisp")
 (load "../tests/cfg.lisp")
+(load "../tests/profiles.lisp")
 (load "../bench/compile.lisp")
 (compile-kernels (pathname (second sb-ext:*posix-argv*)))
 (load "../tests/regalloc.lisp")
@@ -207,3 +209,13 @@
   (egcl.abi::save-test "OCTET-STORE" 306 1 3 4 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OCTET-STORE-T2"
              (specialize core 306 1 nil)))
+
+(in-package #:egcl.abi)
+(loop for revision from 1 to 6 do
+  (save-test (format nil "PROFILE-LEAF-~D" revision) 902 revision 1 2
+             `((1 :constant 1 ,revision) (2 :add 0 0 1) (3 :return 0))))
+(let ((*profile-t1* t))
+  (save-test "PROFILE" 901 7 2 4
+             '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)
+               (4 :call 0 0 0) (5 :add 3 3 2) (6 :jump head)
+               (7 :label done) (8 :return 0 3))))

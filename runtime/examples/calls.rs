@@ -130,6 +130,25 @@ fn main() {
     );
     sync();
 
+    if matches!(chain.as_str(), "WW" | "SS") {
+        use egcl_runtime::abi::*;
+        let batch = w.drain_profiles();
+        let visits = ((runs + 1) * N) as u32;
+        assert_eq!(batch.len(), if chain == "WW" { 3 } else { 5 });
+        for (site, row) in batch {
+            match (site.definition, site.kind) {
+                (1, PROFILE_ENTRY) => assert_eq!(row.heat, (runs + 1) as u32),
+                (3, PROFILE_ENTRY) | (1, PROFILE_BACKEDGE) => assert_eq!(row.heat, visits),
+                (1, PROFILE_CALL) => {
+                    assert_eq!(row.heat, visits);
+                    assert_eq!(row.keys[0], (3u64 << 32) | 1);
+                    assert!(row.hits[0] > 0);
+                }
+                (1, PROFILE_BRANCH) => assert_eq!(row.heat, visits + (runs + 1) as u32),
+                _ => panic!("unknown site {site:?}"),
+            }
+        }
+    }
     // Validate every edge independently with a counting entry in one
     // destination at a time. No code or counters from this run are timed.
     for counted in 1..probes.len() {

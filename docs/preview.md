@@ -40,7 +40,12 @@ optional trace output go to stderr. Errors have nonzero exit status.
 * `--trace` shows the selected tier, entry, definition count, emitted
   guards for inlined calls, entry text size and deoptimization count.
   Candidates come from same-file definitions and explicit inline
-  exports. The preview has no runtime training or automatic promotion.
+  exports. Automatic promotion is disabled.
+* `--profile` instruments T1. It prints a sample batch and the compiler's
+  [optimization decisions](tiering.md#native-profile-collection) on stderr.
+  The preview runs the program once. The decisions describe candidates
+  for the new optimizer. They do not change the selected machine code.
+  Combining this option with a forced T2 run is an error.
 
 Tier names accept either case. Older scripts can still use `template`
 for T1 and `optimized` for T2. The diagnostic option `--tier ssa` runs

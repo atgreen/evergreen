@@ -22,6 +22,9 @@ REGISTER_CHAINS["one"].append("SBCL")
 REGISTER_CHAINS["forward"] = ["TTT", "TOT", "OTO", "OOO", "BBB"]
 
 
+PROFILE_CHAINS = {"one": ["TT", "WW", "SS"]}
+
+
 def instrument(path, offset):
     # These probes never deopt. In the validation build only, count one
     # destination's entries in that execution-local word. Shift all PCs.
@@ -34,9 +37,9 @@ def instrument(path, offset):
     table = struct.iter_unpack("<I", obj[60:-text])
     for _ in range(fixes):
         pos, kind, value = (next(table)[0] for _ in range(3))
-        if kind not in (0, 1, 4):
+        if kind not in (0, 1, 4, 11, 12, 13, 14, 15, 16, 17):
             raise ValueError("Unexpected relocation")
-        words.extend([pos+delta, kind, value+delta if kind == 0 else value])
+        words.extend([pos+delta, kind, value+delta if kind in (0, 16) else value])
     for _ in range(maps):
         words.append(next(table)[0]+delta)
     for _ in range(states):
@@ -58,10 +61,10 @@ def run(args):
         if args.registers:
             sp.run(["sbcl", "--script", "../bench/calls/inspect.lisp",
                     d/"abi.lisp", str(d)+"/"], cwd="runtime", check=True)
-        matrix = REGISTER_CHAINS if args.registers else CHAINS
+        matrix = PROFILE_CHAINS if args.profiles else REGISTER_CHAINS if args.registers else CHAINS
         offset = next(int(s.split()[2]) for s in (d/"abi.h").read_text().splitlines()
                       if s.startswith("#define EGCL_EXEC_DEOPTS "))
-        for path in d.glob("[TPBO]-*"):
+        for path in d.glob("[TWS]-*" if args.profiles else "[TPBO]-*"):
             instrument(path, offset)
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(COLUMNS)
@@ -87,6 +90,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--cpu", type=int, default=0)
     parser.add_argument("--blocks", type=int, default=21)
-    parser.add_argument("--registers", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--registers", action="store_true")
+    mode.add_argument("--profiles", action="store_true")
     parser.add_argument("--no-perf", action="store_true")
     run(parser.parse_args())

@@ -4,10 +4,12 @@
 (in-package #:egcl.abi)
 
 (defun save (name id arity homes operations)
-  (with-open-file (out (merge-pathnames name (pathname (third sb-ext:*posix-argv*)))
-                       :direction :output :if-exists :supersede
-                       :element-type '(unsigned-byte 8))
-    (write-sequence (emit-baseline id 1 arity homes operations) out)))
+  (loop for (*profile-t1* prefix) in '((nil "T") (:heat "W") (t "S"))
+        for file = (concatenate 'string prefix (subseq name 1))
+        do (with-open-file (out (merge-pathnames file (pathname (third sb-ext:*posix-argv*)))
+                            :direction :output :if-exists :supersede
+                            :element-type '(unsigned-byte 8))
+             (write-sequence (emit-baseline id 1 arity homes operations) out))))
 
 ;; X reaches LIMIT only by consuming every returned primary.
 (save "T-loop" 1 2 2

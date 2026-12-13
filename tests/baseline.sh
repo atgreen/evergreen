@@ -30,4 +30,5 @@ python3 bench/calls/test_matrix.py
 python3 bench/test_report.py
 echo "Current baseline paths passed. Checking recorded performance evidence."
 python3 bench/calls/summarize.py bench/calls/x64.csv
+python3 bench/calls/summarize.py --profiles bench/calls/profiles-x64.csv
 python3 bench/templates/summarize.py bench/templates/x64.csv
