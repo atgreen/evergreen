@@ -34,7 +34,7 @@
   (setf (gethash (standard-name s "RANDOM") (session-helpers s)) #'%random
         (gethash (standard-name s "PLUSP") (session-helpers s)) #'%plusp))
 
-(defun preview-unit (stream entry evalp providers)
+(defun preview-unit (stream entry evalp providers &optional inspect)
   (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
          (*generator* nil)
          (s (new-session w))
@@ -43,7 +43,7 @@
          (library (define-package w "EGCL-ARRAY" :use '("CL")))
          (streams (define-package w "EGCL-STREAMS" :use '("CL")))
          (packages (define-package w "EGCL-PACKAGES" :use '("CL")))
-         (descriptors nil) (current-package nil) (initializers nil)
+         (requested nil) (descriptors nil) (current-package nil) (initializers nil)
          (mop (define-package w "EGCL-MOP" :use '("CL")))
          (conditions (define-package w "EGCL-CONDITIONS" :use '("CL")))
          (sequences (define-package w "EGCL-SEQUENCE" :use '("CL")))
@@ -199,7 +199,7 @@
         (source stream (length providers) evalp)
         (let ((target (target-symbol w nil (string-upcase entry))))
           (unless (gethash target definitions) (error "Missing entry function ~A" entry))
-          (setf entry target))
+          (setf entry target requested target))
         ;; Quoted designators can be nested inside literal lists. Resolve
         ;; their libraries before deciding which private sources to load.
         (when (invokes-p)
@@ -223,7 +223,9 @@
                    (fresh-session)
                    (with-input-from-string (input text) (source input ordinal nil package))
                    (setf (world-current w) current))))
-      (let* ((index (gethash entry slots))
+      ;; A listing names the requested body, even when execution would
+      ;; enter through a private package or condition initializer.
+      (let* ((index (gethash (if inspect requested entry) slots))
              ;; Graph encoding interns symbols nested in quoted lists.
              ;; New library roots precede all interior cells in the stream.
              (edges (if (and literal-edges (= root-count (length (session-cons-roots s))))
@@ -397,13 +399,14 @@
           (declare (ignore program))
           (flet ((compile-input (stream)
                    (multiple-value-bind (s index cores observations edges)
-                       (preview-unit stream entry (equal mode "--eval") providers)
+                       (preview-unit stream entry (member mode '("--eval" "--list-eval") :test #'equal)
+                                     providers (member mode '("--list-eval" "--list-script") :test #'equal))
                      (preview-output s index cores observations edges tier out)
                      (finish-output out)
                      (when *profile-receiver*
                        (close out)
                        (funcall *profile-receiver* cores)))))
-            (if (equal mode "--script")
+            (if (member mode '("--script" "--list-script") :test #'equal)
                 (with-open-file (in input :external-format :utf-8) (compile-input in))
                 (with-input-from-string (in input)
                   (compile-input in)))))

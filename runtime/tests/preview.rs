@@ -34,6 +34,38 @@ fn checked_output(args: &[&str], expected: Result<&str, &str>) -> (String, Strin
 }
 
 #[test]
+fn installed_code_listing() {
+    for tier in ["T1", "allocated"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+            .args(["--tier", tier, "--disassemble", "--script", SUM])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.starts_with("; MAIN T"));
+        assert!(text.contains("x86-64") && text.contains("+0000:  push rbp"));
+        assert!(text.contains("-> +") && text.contains("poll") && text.contains("return"));
+        assert!(!text.contains("  db "));
+    }
+    // The private error boundary is a different entry. Listing must
+    // select MAIN and must never execute its failing code.
+    let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        .args(["--disassemble", "--eval", "(error \"do not execute\")"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.starts_with(b"; MAIN T1 "));
+}
+
+#[test]
 fn tiers_and_recovery() {
     for tier in ["T1", "ssa", "allocated", "T2"] {
         let log = run(

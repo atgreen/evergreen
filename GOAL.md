@@ -54,6 +54,12 @@ Preserve the following fundamental design decisions.
    convention. Ordinary calls between tiers must have essentially
    the same cost as calls within a tier.
 
+   Emit machine bytes, relocation records and maps directly in the
+   compiler for every supported ISA. Keep assembly listings optional.
+   Use external assemblers for independent tests and platform build
+   inputs only. Support in-process DISASSEMBLE for both tiers using
+   the installed bytes and their matching metadata.
+
    Do not introduce a bytecode execution tier or interpreter as a
    shortcut to implementing the native compiler.
 

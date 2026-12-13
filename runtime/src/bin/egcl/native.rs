@@ -64,6 +64,7 @@ Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [-
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
        egcl --version
 --profile collects a T1 sample batch on stderr.
+--disassemble prints installed code for the requested entry without invoking it.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
 Default entry MAIN, default tier T1. Requires SBCL. Use trusted sources only.";
@@ -140,7 +141,7 @@ fn compile_and_run(
                 .unwrap()
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|_| execute(&bytes, args[3], argv, trace, Some(&mut input))),
+                .and_then(|_| execute(&bytes, args[3], argv, trace, Some(&mut input), false)),
         )
     } else {
         None
@@ -155,7 +156,16 @@ fn compile_and_run(
         });
     }
     written.map_err(|e| e.to_string())?;
-    run.unwrap_or_else(|| execute(&output.stdout, args[3], argv, trace, None))
+    run.unwrap_or_else(|| {
+        execute(
+            &output.stdout,
+            args[3],
+            argv,
+            trace,
+            None,
+            args[0].starts_with("--list-"),
+        )
+    })
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -253,12 +263,75 @@ fn load_error(e: LoadError) -> String {
     format!("invalid native unit: {e:?}")
 }
 
+// Adapted from Evergreen c0926876 format_native_listing. Use verified
+// maps instead of recognizing deoptimization stubs from opcode patterns.
+fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), String> {
+    use iced_x86::{Decoder, DecoderOptions, Formatter, NasmFormatter, OpKind};
+    use std::collections::BTreeMap;
+    let bytes = w.text(id).ok_or("missing installed text")?;
+    let meta = w.metadata(id).ok_or("missing installed metadata")?;
+    let base = bytes.as_ptr() as u64;
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for &pc in &meta.polls {
+        notes.entry(pc).or_default().push("poll".into());
+    }
+    for &pc in &meta.returns {
+        notes.entry(pc).or_default().push("return".into());
+    }
+    for point in &meta.resumes {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("resume {:?} {}", point.phase, point.operation));
+    }
+    for point in &meta.osr_entries {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("OSR {}", point.operation));
+    }
+    let mut decoder = Decoder::with_ip(64, bytes, base, DecoderOptions::NONE);
+    let mut formatter = NasmFormatter::new();
+    let mut line = String::new();
+    let mut output = std::io::stdout().lock();
+    let mut write = || -> std::io::Result<()> {
+        writeln!(output, "; {name} {tier} x86-64 ({} bytes)", bytes.len())?;
+        while decoder.can_decode() {
+            let insn = decoder.decode();
+            let offset = (insn.ip() - base) as u32;
+            let mut tags = notes.remove(&offset).unwrap_or_default();
+            line.clear();
+            if insn.is_invalid() {
+                for byte in &bytes[offset as usize..decoder.position()] {
+                    writeln!(output, "  db 0x{byte:02x}")?;
+                }
+                continue;
+            }
+            formatter.format(&insn, &mut line);
+            if insn.op0_kind() == OpKind::NearBranch64
+                && let Some(target) = insn.near_branch_target().checked_sub(base)
+                && target < bytes.len() as u64
+            {
+                tags.push(format!("-> +{target:04x}"));
+            }
+            write!(output, "  +{offset:04x}:  {line}")?;
+            if !tags.is_empty() {
+                write!(output, "    ; {}", tags.join(", "))?;
+            }
+            writeln!(output)?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| e.to_string())
+}
+
 fn execute(
     bytes: &[u8],
     tier: &str,
     args: &[String],
     trace: bool,
     profile: Option<&mut dyn Write>,
+    listing: bool,
 ) -> Result<(), String> {
     let mut input = Reader(bytes);
     let count = input.word()?;
@@ -323,7 +396,7 @@ fn execute(
         allocation |= input.word()?;
         let body = verify(input.blob()?).map_err(load_error)?;
         let counts = body.argument_counts();
-        if slot == entry && !counts.contains(&(args.len() as u32)) {
+        if !listing && slot == entry && !counts.contains(&(args.len() as u32)) {
             let expected = if counts.start() == counts.end() {
                 counts.start().to_string()
             } else {
@@ -379,6 +452,9 @@ fn execute(
         bodies[slot] = id;
     }
     let selected = bodies[entry];
+    if listing {
+        return disassemble(&w, selected, &names[entry], tier);
+    }
     if trace {
         let tier = if tier == "T2-stack" {
             "T2 mode=stack"
@@ -481,6 +557,7 @@ pub(super) fn run() -> Result<(), String> {
     let mut entry = None;
     let mut trace = false;
     let mut profile = false;
+    let mut listing = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--help" | "-h" => {
@@ -495,6 +572,7 @@ pub(super) fn run() -> Result<(), String> {
                 return Ok(());
             }
             "--trace" => trace = true,
+            "--disassemble" => listing = true,
             "--profile" => profile = true,
             "--tier" => {
                 let name = args.next().ok_or("missing tier")?;
@@ -518,8 +596,16 @@ pub(super) fn run() -> Result<(), String> {
                 if profile && tier != "T1" {
                     return Err("--profile requires T1".into());
                 }
+                if listing && (profile || !argv.is_empty()) {
+                    return Err("--disassemble takes no runtime arguments or profile".into());
+                }
+                let mode = match (listing, flag.as_str()) {
+                    (true, "--script") => "--list-script",
+                    (true, "--eval") => "--list-eval",
+                    _ => &flag,
+                };
                 return compile_and_run(
-                    [&flag, &source, entry.as_deref().unwrap_or("MAIN"), tier],
+                    [mode, &source, entry.as_deref().unwrap_or("MAIN"), tier],
                     &providers,
                     &argv,
                     trace,

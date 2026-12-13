@@ -3,6 +3,7 @@
 On Linux x86-64 install Rust with Cargo, Clang and SBCL. From the repository root run
 
 ```sh
+cargo fetch --locked  # once for the x86-64 disassembler dependencies
 cargo build --release --offline --locked --bin egcl
 target/release/egcl --eval '(values (lisp-implementation-type) *features*)'
 target/release/egcl --script tests/preview/sum.lisp 100

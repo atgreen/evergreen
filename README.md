@@ -25,10 +25,15 @@ debugger metadata. Automatic tiering and additional platforms are later
 On Linux x86-64 with Rust, Clang and SBCL, try
 
 ```sh
+cargo fetch --locked  # once for the x86-64 disassembler dependencies
 cargo build --release --offline --locked --bin egcl
 target/release/egcl --eval '(+ 40 2)'
 target/release/egcl --tier T2 --trace --script tests/preview/sum.lisp 100
 ```
+
+Use `--disassemble` before `--script` or `--eval` to inspect the
+installed entry. See [native listings](docs/tooling.md#native-listings-in-the-preview)
+for x86-64 and AArch64 examples.
 
 See the [preview guide](docs/preview.md) for the supported subset,
 forced tiers, example programs and current limits. Use trusted source.
