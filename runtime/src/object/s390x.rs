@@ -34,6 +34,32 @@ const POLL_STATUS: [u8; 10] = [0xa7, 0xfb, 0x00, 0xa0, 0xb9, 0x02, 0x00, 0x22, 0
 /// From the mapped return to the AfterPoll landing.
 const POLL_LANDING: u32 = 14;
 
+/// After LGRL R1,slot: LG R8,5(R1); BASR R14,R8. The mapped return is
+/// the next instruction.
+const CALL: [u8; 8] = [
+    0xe3,
+    0x80,
+    0x10,
+    (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+    0x00,
+    0x04,
+    0x0d,
+    0xe8,
+];
+/// LTGR R9,R9 and BRCL 7 to the transfer exit.
+const CALL_STATUS: [u8; 6] = [0xb9, 0x02, 0x00, 0x99, 0xc0, 0x74];
+/// The normal epilogue, which a forwarding call reaches with the
+/// callee's results and count untouched.
+const RETURN: [u8; 26] = [
+    0xa7, 0x99, 0x00, 0x00, 0xb9, 0x04, 0x00, 0xfb, 0xe3, 0xe0, 0xf0, 0x08, 0x00, 0x04, 0xe3, 0xb0,
+    0xf0, 0x00, 0x00, 0x04, 0xa7, 0xfb, 0x00, 0x10, 0x07, 0xfe,
+];
+
+/// STG R2 to a home below FP.
+fn home_store(code: &[u8]) -> bool {
+    matches!(code, [0xe3, 0x20, b, _, _, 0x24] if b >> 4 == 0xb)
+}
+
 pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {
@@ -94,6 +120,26 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if arity > homes || arity > STACK_ARGUMENT_LIMIT || arity.saturating_sub(6) != incoming_words {
         return Err(LoadError::Format);
     }
+    // A call that passed stack words restores SP with LAY from FP before
+    // testing the status. Require exactly the fixed frame displacement.
+    let lay = {
+        let d = (-(size as i32)) as u32 & 0xf_ffff;
+        [
+            0xe3,
+            0xf0,
+            0xb0 | (d >> 8 & 0xf) as u8,
+            d as u8,
+            (d >> 12) as u8,
+            0x71,
+        ]
+    };
+    let result_start = |pc: usize| -> Option<usize> {
+        let tail = text.get(pc..)?;
+        let cleanup = if tail.starts_with(&lay) { lay.len() } else { 0 };
+        tail.get(cleanup..)?
+            .starts_with(&CALL_STATUS)
+            .then_some(pc + cleanup + CALL_STATUS.len() + 4)
+    };
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut end = 0;
@@ -115,6 +161,15 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             2 if root_load(text, pos as usize) => Destination::Symbol(value),
             9 if root_load(text, pos as usize) => Destination::String(value),
             10 if root_load(text, pos as usize) => Destination::Literal(value),
+            // A named call loads the callable from its slot into R1 and
+            // calls the entry it holds.
+            1 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x18])
+                && text[end as usize..].starts_with(&CALL)
+                && result_start(end as usize + CALL.len()).is_some() =>
+            {
+                sites.push((end + CALL.len() as u32, Site::Return));
+                Destination::Slot(value)
+            }
             // poll(exec, fp, pc) receives the exact mapped return address.
             3 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc0, 0x40])
                 && value == end + POLL_CALL.len() as u32
@@ -136,26 +191,35 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         outgoing_bytes: 0,
         incoming_words,
     };
-    // Every home is tagged at every safepoint. Return maps arrive with
-    // the first call template.
+    // Every home is tagged at every safepoint.
     let live: Vec<_> = (1..=homes)
         .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
         .collect();
+    let mut returns = Vec::new();
     let mut polls = Vec::new();
     let mut maps = Vec::new();
     for _ in 0..calls {
         let word = r.word()?;
         let pc = word & 0x7fff_ffff;
-        if word == pc {
-            return Err(LoadError::Format);
-        }
-        polls.push(pc);
+        let site = if word == pc {
+            returns.push(pc);
+            Site::Return
+        } else {
+            polls.push(pc);
+            Site::Poll
+        };
         maps.push(Map {
             pc,
-            site: Site::Poll,
+            site,
             live: &live,
         });
     }
+    // A forwarding call falls from its status test into the normal
+    // epilogue with the callee's results. It has no after-call point.
+    let mut pending = returns.iter().filter(|&&pc| {
+        result_start(pc as usize)
+            .is_none_or(|start| text.get(start..start + RETURN.len()) != Some(&RETURN))
+    });
     verify::maps(Target::LinuxS390x, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::new();
     let mut keys = HashSet::new();
@@ -166,6 +230,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let pc = r.word()?;
         let phase = match kind {
             0 => Phase::Before,
+            1 => Phase::AfterCall,
             2 => Phase::AfterPoll,
             _ => return Err(LoadError::Resume),
         };
@@ -193,16 +258,35 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 return Err(LoadError::Resume);
             }
         }
+        let mut direct_call = None;
+        if phase == Phase::AfterCall {
+            // After the status branch the primary result store completes
+            // before the landing. A direct site set R0 just before LGRL.
+            let call = *pending.next().ok_or(LoadError::Resume)?;
+            let start = result_start(call as usize).ok_or(LoadError::Resume)?;
+            let result = text.get(start..pc as usize).ok_or(LoadError::Resume)?;
+            if prev.is_none_or(|(op, p)| op != operation || p >= call) || !home_store(result) {
+                return Err(LoadError::Resume);
+            }
+            let load = call as usize - CALL.len() - 6;
+            if let Some([0xa7, 0x09, a, b]) = text.get(load.wrapping_sub(4)..load) {
+                let count = u16::from_be_bytes([*a, *b]);
+                direct_call = Some((call - CALL.len() as u32, u32::from(count)));
+            }
+        }
         resumes.push(Resume {
             operation,
             phase,
             pc,
             packet: false,
-            direct_call: None,
+            direct_call,
             #[cfg(target_arch = "aarch64")]
             slot: None,
         });
         prev = Some((operation, pc));
+    }
+    if pending.next().is_some() {
+        return Err(LoadError::Resume);
     }
     Ok(Verified {
         target: Target::LinuxS390x,
@@ -215,7 +299,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             arity: arity..=arity,
             rest_start: None,
             frame,
-            returns: Vec::new(),
+            returns,
             polls,
             resumes,
         },
@@ -227,6 +311,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixup or state records, three words each.
+    type Records = Vec<[u32; 3]>;
 
     /// The (+ 40 2) body from the s390x T1 emitter: definition 1, one
     /// fixed argument count of zero and three homes.
@@ -302,7 +389,7 @@ mod tests {
 
     /// Prologue, arity check, one poll and a return. Returns the text,
     /// fixups and states the T1 emitter would produce.
-    fn polled() -> (Vec<u8>, Vec<[u32; 3]>, Vec<[u32; 3]>) {
+    fn polled() -> (Vec<u8>, Records, Records) {
         let mut t = body();
         t.truncate(36); // prologue, CGHI and the arity BRCL field at 32
         let poll = t.len() as u32; // CGHSI 80(R13),0
@@ -350,6 +437,64 @@ mod tests {
         wrong_landing[1][2] -= 2;
         assert!(verify(&polled_object(&text, &fixups, &wrong_landing, ret)).is_err());
         assert!(verify(&polled_object(&text, &fixups, &states, ret + 2)).is_err());
+    }
+
+    /// Prologue, arity check, a direct two-argument call storing its
+    /// result to home 0, and a return. Text, fixups, states and the
+    /// mapped return.
+    fn called() -> (Vec<u8>, Records, Records, u32) {
+        let mut t = body();
+        t.truncate(36);
+        let before = t.len() as u32;
+        t.extend_from_slice(&[0xa7, 0x09, 0, 2]); // LGHI R0,2
+        let slot = t.len() as u32 + 2;
+        t.extend_from_slice(&[0xc4, 0x18, 0, 0, 0, 0]); // LGRL R1,slot
+        t.extend_from_slice(&CALL);
+        let ret = t.len() as u32;
+        t.extend_from_slice(&CALL_STATUS);
+        t.extend_from_slice(&[0, 0, 0, 0]);
+        t.extend_from_slice(&[0xe3, 0x20, 0xbf, 0xf8, 0xff, 0x24]); // STG R2,-8(R11)
+        let landing = t.len() as u32;
+        t.extend_from_slice(&[0xa7, 0x09, 0, 1, 0x07, 0xfe]);
+        let fixups = vec![
+            [32, 0, landing],
+            [slot, 1, 5],
+            [ret + CALL_STATUS.len() as u32, 0, landing],
+        ];
+        (t, fixups, vec![[1, 0, before], [1, 1, landing]], ret)
+    }
+
+    fn called_object(text: &[u8], fixups: &[[u32; 3]], states: &[[u32; 3]], ret: u32) -> Vec<u8> {
+        let mut out = polled_object(text, fixups, states, ret);
+        // A return map is the plain PC.
+        let at = 60 + 12 * fixups.len();
+        out[at..at + 4].copy_from_slice(&ret.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn calls_map_their_return_and_result() {
+        let (text, fixups, states, ret) = called();
+        let ok = called_object(&text, &fixups, &states, ret);
+        let v = verify(&ok).unwrap();
+        assert_eq!(v.metadata.returns, [ret]);
+        assert!(matches!(v.patches[1].1, Destination::Slot(5)));
+        let after = &v.metadata.resumes[1];
+        assert_eq!(after.phase, Phase::AfterCall);
+        assert_eq!(after.direct_call, Some((ret - CALL.len() as u32, 2)));
+        let slot = fixups[1][0] as usize;
+        // LGRL into R2, BASR through R9 and a non-home result store.
+        for (at, byte) in [
+            (slot - 1, 0x28),
+            (ret as usize - 1, 0xe9),
+            (ret as usize + 11, 0xc0),
+        ] {
+            let mut bad = text.clone();
+            bad[at] = byte;
+            assert!(verify(&called_object(&bad, &fixups, &states, ret)).is_err());
+        }
+        // Every non-forwarding return needs its after-call landing.
+        assert!(verify(&called_object(&text, &fixups, &states[..1], ret)).is_err());
     }
 
     #[test]

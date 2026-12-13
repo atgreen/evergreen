@@ -371,6 +371,36 @@
                (s390-branch c 7 transfer)
                (mark-label c done)
                (store-home dst 2))))
+          ((:call :forward-call)
+           (destructuring-bind (dst slot &rest inputs) operands
+             (check-type slot (unsigned-byte 32))
+             (assert (<= (length inputs) +stack-argument-limit+))
+             (let* ((tail (nthcdr 6 inputs))
+                    (reserve (* +word+ (+ (length tail) (if (oddp (length tail)) 1 0)))))
+               ;; Overflow words go below SP in source order, so the
+               ;; callee reads argument 6 at 16(FP). Padding sits above.
+               (when tail
+                 (s390-aghi c +s390-sp+ (- reserve))
+                 (loop for src in tail for k from 0
+                       do (load-home 2 src)
+                          (s390-stg c 2 (* +word+ k) +s390-sp+)))
+               (loop for src in inputs for reg across args do (load-home reg src))
+               (if (< (length inputs) #x8000)
+                   (s390-lghi c 0 (length inputs))
+                   (s390-load-constant c 0 (length inputs)))
+               (octets c #xc4 (logior (ash 1 4) 8))         ; LGRL R1,slot
+               (reference c 1 slot)
+               (s390-lg c 8 (- +entry-offset+ +callable-tag+) 1)
+               (s390-rr c #x0d +s390-link+ 8)               ; BASR R14,R8
+               (push (pc c) (body-code-calls c))
+               (when tail
+                 ;; LAY restores the fixed frame without touching CC.
+                 (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+))
+               (s390-rre c #xb902 9 9)                      ; LTGR R9,R9
+               (s390-branch c 7 transfer)
+               (ecase op
+                 (:forward-call (assert (null dst)) (s390-epilogue c +status-normal+))
+                 (:call (store-home dst +s390x-results-0+))))))
           (:return
            (assert (<= (length operands) 3))
            (if operands
@@ -385,8 +415,9 @@
           (unless (eq point (unless (eq maps prior-maps)
                               (assert (eq (rest maps) prior-maps))
                               (if (logbitp 31 (first maps)) :poll :call)))
-            (error "Wrong safepoint map for ~S at ~D" op id))))
-      (assert (member (second (car (last operations))) '(:return :numeric-failure)))
+            (error "Wrong safepoint map for ~S at ~D" op id))
+          (when (after-call-p contract point) (resume id 1))))
+      (assert (member (second (car (last operations))) '(:return :forward-call :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)
