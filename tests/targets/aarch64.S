@@ -7,7 +7,44 @@ _start:
     mov x8,#93
     svc #0
 
+// Set non-default controls only around the assembly entry adapter.
+// Check their restoration on normal returns and pending transfers.
+.global probe_enter
+probe_enter:
+    stp x29,x30,[sp,#-32]!
+    mov x29,sp
+    mrs x9,fpcr
+    mrs x10,fpsr
+    stp x9,x10,[sp,#16]
+    mov x9,#0x1c00000
+    mov x10,#2
+    msr fpcr,x9
+    msr fpsr,x10
+    bl egcl_enter
+    mrs x9,fpcr
+    mrs x10,fpsr
+    mov x11,#0x1c00000
+    cmp x9,x11
+    b.ne .Lbad_env
+    cmp x10,#2
+    b.ne .Lbad_env
+    ldp x9,x10,[sp,#16]
+    msr fpcr,x9
+    msr fpsr,x10
+    ldp x29,x30,[sp],#32
+    ret
+.Lbad_env:
+    mov x0,#6
+    mov x8,#93
+    svc #0
+
 caller:
+    mrs x9,fpcr
+    mrs x10,fpsr
+    cbnz x9,.Lbad_env
+    cbnz x10,.Lbad_env
+    mov x9,#1
+    msr fpsr,x9
     stp x29,x30,[sp,#-16]!
     mov x29,sp
     sub sp,sp,#32

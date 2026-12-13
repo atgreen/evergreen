@@ -759,6 +759,24 @@
                    (literal 0 (ash (second args) 1))
                    (move (list :slot (first args)) '(:reg 0)))
                   (:copy (move (list :slot (first args)) (list :slot (second args))))
+                  ((:single-add :single-mul)
+                   (destructuring-bind (dst lhs rhs) args
+                     (loop for home in (list lhs rhs) for r from 0 do
+                       (load-into 9 (list :slot home))
+                       (line "cmp w9,#~D" egcl.abi::+single-tag+)
+                       (line "b.ne ~A" (label number-error))
+                       (line "lsr x9,x9,#32")
+                       (line "fmov s~D,w9" r))
+                     (line "~A s0,s0,s1" (if (eq kind :single-add) "fadd" "fmul"))
+                     ;; Canonicalize computed NaNs only. Never change a
+                     ;; transported payload or the sign of a zero.
+                     (line "fcmp s0,s0")
+                     (line "fmov w0,s0")
+                     (line "mov w9,#0x7fc00000")
+                     (line "csel w0,w9,w0,vs")
+                     (line "mov x9,#~D" egcl.abi::+single-tag+)
+                     (line "orr x0,x9,x0,lsl #32")
+                     (move (list :slot dst) '(:reg 0))))
                   (:logand
                    (load-into 0 (list :slot (second args)))
                    (load-into 9 (list :slot (third args)))

@@ -139,4 +139,14 @@ ABI map version 1 prohibits live managed interior pointers across polls, calls, 
 
 Both tiers use binary32 or binary64 at the declared operation width, round-to-nearest ties-to-even by default, gradual underflow and matching exception masks. Set and restore controls at foreign boundaries and fiber switches. Preserve signed zero and stored NaN payloads through moves, boxing, image I/O and reconstruction. Canonicalize newly computed quiet NaNs identically for the same primitive when invalid is masked. Use the same condition path when traps are enabled. No implicit FMA, reassociation, reciprocal approximations or extra precision. In particular emit separate FMUL and FADD on Arm. Treat a change of floating environment as an effect.
 
+The Linux managed entry saves MXCSR on x86-64 and FPCR and FPSR on
+AArch64. It sets the default environment and restores the host state on
+both normal return and transfer. The checked binary32 Core templates
+validate the full low word before extracting the upper payload. ADD and
+MUL produce 0x7fc00000 for a computed NaN. General T2 currently uses
+these same templates with tagged homes. The shared
+[native test](../tests/targets/single.rs) compares the product, sum and
+original argument bit for bit, including a T2 guard miss between the
+two operations.
+
 For bootstrap, fold only through target-defined correctly rounded software operations with identical exception behavior. If no such implementation exists, leave the operation for runtime. Never call host libm to fold transcendental functions. Both tiers call the same target math routine. Encode bits directly, including signed zero. Run `sbcl --script tests/float.lisp` as a reference, then compare raw bits and conditions across both native tiers and forced transitions between multiply and add. Include subnormals, infinities, NaNs, conversions and changed rounding modes. Inspect instructions to reject accidental contraction.
