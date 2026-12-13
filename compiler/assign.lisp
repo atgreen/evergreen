@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct fragment name segment start end location (weight 0))
-(defstruct assignment bank fragments splits edges (spill-count 0))
+(defstruct assignment bank fragments splits edges (fixed (make-hash-table)) (spill-count 0))
 
 (defun canonical-location (name)
   (list :slot (ssa-name-variable name)))
@@ -123,6 +123,45 @@
                 (return))))
     allocation))
 
+(defun result-registers (target)
+  (ecase target
+    (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
+    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))))
+
+(defun count-register (target)
+  (ecase target (:x64 egcl.abi::+x64-count+) (:arm64 egcl.abi::+arm64-count+)))
+
+(defstruct fixed-transfer prefix tail count-register count result)
+
+(defun fixed-prefix (target op)
+  (case op
+    ((:call :save-call :forward-call) (argument-registers target))
+    ((:return :save-values) (result-registers target))))
+
+(defun assign-fixed-transfers (machine allocation)
+  ;; Materialize the tail before loading the fixed prefix. Register
+  ;; arguments may repeat a source. Only normal primary calls commit.
+  (let ((target (machine-function-target machine))
+        (positions (live-plan-positions (machine-function-liveness machine))))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (let* ((inst (machine-op-source op)) (kind (instruction-op inst))
+               (regs (fixed-prefix target kind)) (point (gethash op positions)))
+          (when regs
+            (let ((sources (loop for name in (machine-op-inputs op)
+                                 collect (assigned-location allocation name point))))
+              (setf (gethash (instruction-id inst) (assignment-fixed allocation))
+                    (make-fixed-transfer
+                     :prefix (parallel-moves
+                              (loop for r in regs for src in sources collect (list (list :reg r) src)))
+                     :tail (nthcdr (length regs) sources)
+                     :count-register (count-register target) :count (length sources)
+                     :result (when (eq kind :call)
+                               (list (assigned-location allocation (first (machine-op-outputs op))
+                                                        (+ point 2))
+                                     (list :reg (first (result-registers target)))))))))))))
+  allocation)
+
 (defun assign-moves (machine allocation)
   (let* ((live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
@@ -145,7 +184,7 @@
                                 collect (list (assigned-location allocation param start)
                                               (assigned-location allocation arg exit)))))
             (setf (gethash edge (assignment-edges allocation)) (parallel-moves pairs))))))
-    allocation))
+    (assign-fixed-transfers machine allocation)))
 
 (defun check-physical-ranges (machine allocation)
   ;; Require a complete, non-overlapping partition of each live segment.
@@ -190,6 +229,28 @@
   (loop for (dst src) in moves do
     (setf (gethash dst state) (or (gethash src state) (error "Uninitialized move source ~S" src)))))
 
+(defun verify-fixed-transfer (target inst state allocation)
+  (let* ((kind (instruction-op inst))
+         (regs (fixed-prefix target kind))
+         (plan (gethash (instruction-id inst) (assignment-fixed allocation))))
+    (when regs
+      (let* ((args (tagged-operands (instruction-inputs inst)))
+             (prefix (make-hash-table :test #'equal)))
+        (assert (= (length args) (fixed-transfer-count plan)))
+        (assert (= (count-register target) (fixed-transfer-count-register plan)))
+        (assert (equal (fixed-transfer-tail plan)
+                       (mapcar #'canonical-location (nthcdr (length regs) args))))
+        (dolist (name args)
+          (let ((home (canonical-location name)))
+            (setf (gethash home prefix) (gethash home state))))
+        (replay-shuffle prefix (fixed-transfer-prefix plan))
+        (loop for r in regs for name in args do
+          (assert (eq (gethash (list :reg r) prefix) name)))
+        (assert (equal (fixed-transfer-result plan)
+                       (when (eq kind :call)
+                         (list (canonical-location (first (instruction-results inst)))
+                               (list :reg (first (result-registers target)))))))))))
+
 (defun verify-assignment (machine allocation)
   ;; Symbolically execute moves and definition writes. Establish each
   ;; block's entry independently and prove each successor's contract
@@ -221,6 +282,7 @@
               (shuffle at)
               (require-names (machine-op-inputs op) at)
               (require-names (recovery-names (instruction-before inst)) at)
+              (verify-fixed-transfer (machine-function-target machine) inst state allocation)
               (when (member :all (machine-op-clobbers op))
                 ;; Keep only current roots. Neither stale stack copies nor
                 ;; register copies can be used after a moving collection.
@@ -258,3 +320,52 @@
   (let ((machine (build-live-machine core definition revision :target target :optimize optimize)))
     (setf (machine-function-assignment machine) (assign-machine machine :bank bank))
     machine))
+
+(defstruct move-schedule entry (before (make-hash-table)) (after (make-hash-table))
+  (targets (make-hash-table)) stubs)
+
+(defun schedule-assignment (machine)
+  (let* ((allocation (machine-function-assignment machine))
+         (live (machine-function-liveness machine))
+         (schedule (make-move-schedule))
+         (splits (assignment-splits allocation)))
+    (labels ((edge-moves (edge)
+               ;; Preheaders with no Core operation join incoming names
+               ;; before the final shuffle into the loop header.
+               (loop for e = edge then (first (bb-outgoing to))
+                     for to = (arc-to e)
+                     append (gethash e (assignment-edges allocation))
+                     while (and (null (bb-instructions to)) (bb-outgoing to))
+                     do (assert (null (rest (bb-outgoing to))))))
+             (after (id moves)
+               (when moves
+                 (setf (gethash id (move-schedule-after schedule))
+                       (append (gethash id (move-schedule-after schedule)) moves)))))
+      (dolist (b (cfg-blocks (machine-function-cfg machine)))
+        (let* ((index (bb-index b))
+               (ops (aref (machine-function-blocks machine) index))
+               (last (when ops (machine-op-source (car (last ops)))))
+               (id (when last (instruction-id last))))
+          (dolist (op ops)
+            (let* ((inst (machine-op-source op))
+                   (moves (gethash (gethash op (live-plan-positions live)) splits)))
+              (when moves
+                (assert (not (member (instruction-op inst) '(:commit :label))))
+                (setf (gethash (instruction-id inst) (move-schedule-before schedule)) moves))))
+          ;; Splits after a full clobber end in homes already. All
+          ;; nontrivial exit moves belong to an individual CFG edge.
+          (assert (not (gethash (live-block-exit (aref (live-plan-blocks live) index)) splits)))
+          (when (or ops (eq b (cfg-entry (machine-function-cfg machine))))
+            (dolist (edge (bb-outgoing b))
+              (let ((moves (edge-moves edge)))
+                (ecase (arc-kind edge)
+                  (:entry (setf (move-schedule-entry schedule) moves))
+                  (:transfer (assert (null moves)))
+                  ((:next :success :after-call) (after id moves))
+                  ((:eq :nil :exit :jump :miss)
+                   (when moves
+                     (let ((stub (gensym)))
+                       (setf (gethash id (move-schedule-targets schedule)) stub)
+                       (push (list stub moves (instruction-immediate last))
+                             (move-schedule-stubs schedule))))))))))))
+    schedule))

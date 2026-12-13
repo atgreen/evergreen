@@ -34,6 +34,16 @@ for target in "${targets[@]}"; do
     echo "$target register and stack probe passed"
 done
 if [[ ${1:-} == --linux-x64-only ]]; then exit 0; fi
+sbcl --script assigned.lisp "$out/abi.lisp" "$out/bodies.s"
+clang --target=aarch64-linux-gnu -c "$out/bodies.s" -o "$out/bodies.o"
+clang --target=aarch64-linux-gnu -I"$out" -c assigned-aarch64.S -o "$out/assigned.o"
+"$linker" -flavor gnu -static -e _start "$out/assigned.o" "$out/bodies.o" -o "$out/assigned"
+if [[ $(uname -m) == aarch64 ]]; then
+    "$out/assigned"
+else
+    qemu-aarch64 "$out/assigned"
+fi
+echo "AArch64 assigned arithmetic and managed call probes passed"
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"
 grep -q "SET_FPREG.*RBP" "$out/unwind"
