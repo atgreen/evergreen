@@ -218,15 +218,18 @@
             (setf remaining (remove next remaining)))))
       (nreverse result))))
 
-(defun condition-accessor (s field name writer now loadp)
-  (let ((object (gensym)) (value (gensym)))
-    (install-definition s
-      `(,(standard-name s "DEFUN") ,name ,(if writer (list value object) (list object))
-         ,(if writer
-              `(,(condition-symbol s "%SET-SLOT") ,object ',field ,value)
-              `(,(condition-symbol s "%SLOT-VALUE") ,object ',field))) now loadp)))
+(defun condition-accessor (s class field name writer now loadp)
+  ;; Readers and writers can share a generic with ordinary classes.
+  (let* ((object (gensym)) (value (gensym))
+         (specialized (list object class))
+         (method (list (if writer (list value specialized) (list specialized))
+                       (if writer
+                           `(,(condition-symbol s "%SET-SLOT") ,object ',field ,value)
+                           `(,(condition-symbol s "%SLOT-VALUE") ,object ',field)))))
+    (when now (register-method s name method t))
+    (when loadp (register-method s name method nil))))
 
-(defun condition-slot (s slot now loadp)
+(defun condition-slot (s class slot now loadp)
   (destructuring-bind (field &rest attrs) (if (symbolp slot) (list slot) slot)
     (unless (and (symbolp field) (evenp (length attrs)))
       (error "Malformed condition slot ~S" slot))
@@ -234,9 +237,9 @@
       (case key
         ((:reader :writer :accessor)
          (when (or now loadp)
-           (condition-accessor s field value (eq key :writer) now loadp)
+           (condition-accessor s class field value (eq key :writer) now loadp)
            (when (eq key :accessor)
-             (condition-accessor s field (list (standard-name s "SETF") value) t now loadp))))
+             (condition-accessor s class field (list (standard-name s "SETF") value) t now loadp))))
         (:allocation
          (unless (eq value :instance) (error "Unsupported condition slot allocation ~S" value)))
         ((:initarg :initform :documentation :type))
@@ -295,12 +298,14 @@
                             (error "Unknown condition parent ~S" base))))))
              (plan (make-condition-plan
                     :parents bases :precedence order :defaults (copy-list defaults)
-                    :report (second (assoc :report options))
-                    :slots (loop for slot in slots collect (condition-slot s slot now loadp)))))
+                    :report (second (assoc :report options)))))
         (if loadp
             (push (cons name plan) (world-condition-plans w))
             (push (cons name plan) (session-compile-conditions s)))
         (when (or loadp now)
+          ;; Resolve accessor specializers after publishing the class.
+          (setf (condition-plan-slots plan)
+                (loop for slot in slots collect (condition-slot s name slot now loadp)))
           ;; Keep compile-only default/report names disjoint from file ordinals.
           (compile-condition-forms s plan (if loadp (length plans) (- -1 (length plans)))
                                    now loadp))

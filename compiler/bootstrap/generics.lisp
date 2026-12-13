@@ -93,6 +93,7 @@
         ((or (eq spec t) (eq spec (standard-name s "STANDARD-OBJECT"))
              (assoc spec (world-class-plans (session-world s)))
              (assoc spec (world-condition-plans (session-world s)))
+             (assoc spec (session-compile-conditions s))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
                                      "STREAM" "PATHNAME" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
