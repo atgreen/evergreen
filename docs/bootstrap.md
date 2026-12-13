@@ -24,6 +24,13 @@ earlier DEFMACRO expanders locally, giving lexical macros precedence.
 Capture the expander visible at definition time. Later redefinitions
 affect newly compiled helpers.
 
+Host DEFUN helpers bind the implicit function block inside parameter
+initialization and declarations. The host translates local SETF function
+names and FUNCTION designators to SBCL syntax while retaining quoted
+target symbols. Native ECASE evaluates its key once, ignores empty key
+lists and signals TYPE-ERROR with the rejected datum and expected MEMBER
+type. A singleton list containing NIL still tests for NIL.
+
 The shared list LOOP expander supports one FOR or AS variable, IN or ON,
 and DO or DOING with compound forms. Evaluate the source once outside the
 variable binding, advance a private cursor, and keep a single binding
@@ -101,6 +108,12 @@ symbol. The bootstrap host enumerates only target keywords. The shared
 expansion provides a NIL block, a tagged body and a result form with the
 iteration variable bound to NIL. Removing the current symbol leaves the
 remaining traversal intact.
+
+DEFPACKAGE resolves :SHADOWING-IMPORT-FROM before installing use lists.
+Then :IMPORT-FROM and :INTERN precede :EXPORT. Only registered target
+keywords may be imported from KEYWORD. The ASDF regression checks that
+a reconstructed DEFPACKAGE preserves symbol ownership across a fresh
+compiler invocation.
 
 RENAME-PACKAGE checks the new canonical name and all requested nicknames
 before withdrawing old registrations. Other packages retain the same

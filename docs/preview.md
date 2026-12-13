@@ -249,6 +249,13 @@ NIL. REMOVE-DUPLICATES keeps the last occurrence by default and the
 first with :from-end T. Symbol tests EQ, EQL and EQUAL use a hash table.
 Other predicates search a list of retained keys.
 
+[Sequence sorting](../tests/preview/sorting.lisp) uses a bottom-up merge
+with two temporary vectors and an optional key function. SORT returns
+a fresh list for list inputs and writes back the active elements of
+vectors. STRING< returns the first mismatch index in the left string.
+COPY-LIST preserves dotted terminators and APPEND shares its last
+argument, including the tail of a spliced backquote.
+
 The [numeric bootstrap library](../lisp/numbers.lisp) supplies fixnum
 PLUSP and RANDOM with a positive fixnum limit. The host compiler and
 target entry each start their own deterministic subtractive generator.
@@ -385,8 +392,16 @@ A function without free references returns that body's callable.
 For captured bindings, both the defining function and escaped siblings
 access a shared cons cell. A separate list holds the cells and control
 tokens needed by each function, including references from deeper lambdas.
-Special bindings resolve dynamically at invocation. FLET and LABELS
-remain outside this subset.
+Special bindings resolve dynamically at invocation.
+
+[Local functions](../tests/preview/local-functions.lisp) use the same
+private bodies and captured cells. FLET initializes its functions in
+the outer environment. LABELS installs all bindings before filling
+their cells so recursive references can escape together. Direct calls
+and FUNCTION references resolve lexical names, including SETF writers.
+A quoted symbol still designates the global function. Local names hide
+global compiler macros. The implicit block uses the source function name
+and acquires a control token only when referenced by RETURN-FROM.
 
 ```sh
 target/release/egcl --tier allocated --entry callbacks --script tests/preview/closures.lisp

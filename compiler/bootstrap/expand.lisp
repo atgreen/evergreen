@@ -22,7 +22,7 @@
   (actions (make-array 16 :adjustable t :fill-pointer 0)))
 
 (defstruct (environment (:constructor environment (session &key shadowed notinline)))
-  session shadowed notinline inlining macros variables extent
+  session shadowed notinline inlining macros variables extent local-functions
   function-facts user-declarations declaration-names
   (policy '((speed 1) (safety 1) (debug 1) (space 1) (compilation-speed 1))))
 
@@ -82,6 +82,25 @@
               (if (boundp name) (setf (gethash name table) (symbol-value name))
                   (remhash name table))))))))
 
+(defun host-local-functions (s operator definitions body)
+  ;; SBCL recognizes CL:SETF only in compound function names. Keep the
+  ;; target accessor itself as the binding key and quoted forms opaque.
+  (let ((writer (standard-name s "SETF")))
+    (labels ((name (x)
+               (if (and (consp x) (eq (car x) writer)) (cons 'setf (cdr x)) x))
+             (walk (x)
+               (cond ((or (atom x) (eq (car x) 'quote)) x)
+                     ((and (eq (car x) 'function) (consp (cdr x))
+                           (consp (second x)) (eq (caadr x) writer))
+                      (list 'function (name (second x))))
+                     (t (mapcar #'walk x)))))
+      (if (some (lambda (def) (consp (car def))) definitions)
+          (list* operator
+                 (loop for (fname . rest) in definitions
+                       collect (cons (name fname) (mapcar #'walk rest)))
+                 (mapcar #'walk body))
+          (list* operator definitions body)))))
+
 (defun compile-helper (s args body &optional env)
   ;; Only expose definitions with a compile-time effect. Do not install
   ;; target function or value bindings in the global host environment.
@@ -129,10 +148,14 @@
                 (check-type symbol symbol)
                 (setf (getf (gethash symbol ,table) key) value)) bindings))
       (let ((aliases
-              (loop for op in '(when unless block return return-from multiple-value-bind push setf tagbody go)
+              (loop for op in '(when unless block return return-from ecase multiple-value-bind push setf tagbody go)
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
+        (dolist (op '(flet labels))
+          (push `(,(standard-name s (symbol-name op)) (definitions &body forms)
+                   (host-local-functions ',s ',op definitions forms))
+                aliases))
         (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
           (push `(,(standard-name s op) (&whole form &rest args)
                    (declare (ignore args))
@@ -207,6 +230,14 @@
     (when (session-on-action s)
       (funcall (session-on-action s) form (1+ index)))))
 
+(defun host-function-body (name body)
+  ;; Keep declarations in lambda scope and parameter initializers
+  ;; outside the implicit function block.
+  (when (and (stringp (car body)) (cdr body)) (pop body))
+  (let ((decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                     collect (pop body))))
+    (append decls (list (list* 'block (if (consp name) (second name) name) body)))))
+
 (defun install-definition (s form now loadp)
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
@@ -230,7 +261,7 @@
        (when loadp (setf (gethash name (session-functions s)) t))
        (when now
          (setf (gethash name (session-helpers s))
-               (compile-helper s (first tail) (rest tail)))))
+               (compile-helper s (first tail) (host-function-body name (rest tail))))))
       (t
        (let* ((compiler-p (eq op (standard-name s "DEFINE-COMPILER-MACRO")))
               (table (cond (compiler-p (session-compiler-macros s))
@@ -330,12 +361,23 @@
       ((eq op (standard-name s "DEFPACKAGE"))
        (let ((options (cddr form)))
          (dolist (option options)
-           (unless (member (car option) '(:use :export :nicknames :shadow))
+           (unless (member (car option) '(:use :export :nicknames :shadow :import-from :shadowing-import-from :intern))
              (error "Unsupported package option ~S" option)))
          (flet ((names (key)
                   (loop for (option . symbols) in options when (eq key option)
-                        append (mapcar #'string symbols))))
+                        append (mapcar #'string symbols)))
+                (imports (key)
+                  (loop for (option . args) in options when (eq key option) append
+                    (let ((source (lookup-package w (string (first args)))))
+                      (loop for item in (rest args) for name = (string item) collect
+                        (multiple-value-bind (symbol status) (find-symbol name source)
+                          (unless (and status (or (not (eq source (find-package :keyword)))
+                                                  (gethash name (world-keywords w))))
+                            (error "Missing target import ~A from ~A" name (first args)))
+                          symbol))))))
            (define-package w (string (second form)) :use (names :use)
+                           :shadowing-imports (imports :shadowing-import-from)
+                           :imports (imports :import-from) :interns (names :intern)
                            :shadows (names :shadow) :exports (names :export) :nicknames (names :nicknames))))
        (when loadp (record-action s form)))
       ((eq op (standard-name s "IN-PACKAGE"))

@@ -22,7 +22,7 @@
 (defun select-package (world name)
   (setf (world-current world) (lookup-package world name)))
 
-(defun define-package (world name &key nicknames use exports shadows)
+(defun define-package (world name &key nicknames use exports shadows shadowing-imports imports interns)
   (dolist (alias (cons name nicknames))
     (when (gethash alias (world-packages world))
       (error "Duplicate target package name ~A" alias)))
@@ -31,12 +31,14 @@
     ;; Resolve conflicts before importing any inherited names. SHADOW
     ;; must create local symbols even for the names T and NIL.
     (shadow shadows pkg)
+    (shadowing-import shadowing-imports pkg)
     (use-package packages pkg)
+    (import imports pkg)
+    (dolist (s interns) (intern s pkg))
+    (dolist (s exports) (export (intern s pkg) pkg))
     (setf (gethash pkg (world-names world)) name)
     (dolist (alias (cons name nicknames))
       (setf (gethash alias (world-packages world)) pkg))
-    (dolist (s exports)
-      (export (intern s pkg) pkg))
     pkg))
 
 (defun target-symbol (world package name &optional internal)
@@ -91,7 +93,7 @@
                     "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
                     "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
                     "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE"
-                    "ERROR" "HANDLER-CASE" "LOOP" "LOOP-FINISH" "DESTRUCTURING-BIND" "INCF"
+                    "ERROR" "ECASE" "FLET" "LABELS" "COPY-LIST" "SORT" "STRING<" "HANDLER-CASE" "LOOP" "LOOP-FINISH" "DESTRUCTURING-BIND" "INCF"
                     "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "PLUSP" "RANDOM" "RENAME-PACKAGE" "FUNCALL" "VECTOR"
                     "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P" "FILL-POINTER"
                     "MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH" "HASH-TABLE-P"

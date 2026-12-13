@@ -61,13 +61,45 @@
         (otherwise (record-declaration next spec))))
     next))
 
+(defvar *local-lambda* (make-symbol "LOCAL-LAMBDA"))
+(defvar *function-scope* (make-symbol "FUNCTION-SCOPE"))
+
+(defun local-function-form (s form)
+  ;; FLET initializes in the outer scope. LABELS first binds all homes
+  ;; so lifted lambdas can capture cells shared by mutual references.
+  (destructuring-bind (op definitions &rest body) form
+    (let ((recursive (eq op (standard-name s "LABELS")))
+          (names nil) (bindings nil) (stores nil))
+      (loop for (name args . forms) in definitions do
+        (let* ((base (if (consp name)
+                         (and (eq (car name) (standard-name s "SETF"))
+                              (= (length name) 2) (second name))
+                         name))
+               (home (gensym "LOCAL"))
+               (fn (list* *local-lambda* base args forms)))
+          (unless (and (symbolp base) base (not (keywordp base)) (not (eq base t))
+                       (not (assoc name names :test #'equal)))
+            (error "Invalid or duplicate local function name ~S" name))
+          (push (list name home) names)
+          (push (list home (unless recursive fn)) bindings)
+          (when recursive (push (list (standard-name s "SETF") home fn) stores))))
+      `(let ,(nreverse bindings)
+         (,*function-scope* ,names ,@(nreverse stores) (locally ,@body))))))
+
 (defun scope-operator-p (s op)
-  (or (eq op 'locally) (eq op (standard-name s "MACROLET"))
+  (or (eq op *function-scope*) (eq op 'locally) (eq op (standard-name s "MACROLET"))
       (eq op (standard-name s "SYMBOL-MACROLET"))))
 
 (defun scope-body (env form)
   (let ((s (environment-session env)) (next (copy-environment env))
         (body (cdr form)) (seen nil))
+    (when (eq (car form) *function-scope*)
+      (dolist (binding (pop body))
+        (push binding (environment-local-functions next))
+        (push (car binding) (environment-shadowed next))
+        (setf (environment-macros next)
+              (remove (car binding) (environment-macros next) :key #'car)))
+      (return-from scope-body (values next body)))
     (unless (eq (car form) 'locally)
       (dolist (binding (pop body))
         (let ((name (first binding)))
@@ -76,6 +108,8 @@
           (push name seen)
           (if (eq (car form) (standard-name s "MACROLET"))
               (destructuring-bind (name args &rest forms) binding
+                (setf (environment-local-functions next)
+                      (remove name (environment-local-functions next) :key #'car))
                 (push (cons name (build-expander s args forms nil))
                       (environment-macros next)))
               (destructuring-bind (name expansion) binding
@@ -107,12 +141,40 @@
              (values next (not (eq form next)) name)))
           (t (values form nil nil)))))
 
+(defun lower-local-call (s form env)
+  (let ((op (car form)) (functions (environment-local-functions env)))
+    (cond ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
+           (local-function-form s form))
+          ((null functions) form)
+          ((eq op 'function)
+           (or (second (assoc (second form) functions :test #'equal)) form))
+          ((and (eq op (standard-name s "SETF")) (consp (second form)))
+           (let* ((place (second form))
+                  (writer (second (assoc (list op (car place)) functions :test #'equal))))
+             (if writer
+                 ;; Evaluate place operands once before the new value.
+                 (destructuring-bind (set dst value) form
+                   (declare (ignore set dst))
+                   (let ((temps (loop for arg in (cdr place) collect (gensym "PLACE"))))
+                     `(let ,(mapcar #'list temps (cdr place))
+                        (,(standard-name s "FUNCALL") ,writer ,value ,@temps))))
+                 form)))
+          (t
+           (let ((slot (second (assoc (call-name s form) functions :test #'equal))))
+             (if slot
+                 (let ((call (standard-name s "FUNCALL")))
+                   (list* call slot (if (eq op call) (cddr form) (cdr form))))
+                 form))))))
+
 (defun expand-for-core (form env &key (compiler-macros t))
   (let ((s (environment-session env)) (origins nil))
     (checked-environment s env)
     (loop repeat 128 do
       (multiple-value-bind (next changed name) (expansion-step form env compiler-macros)
-        (unless changed (return (values form (nreverse origins))))
+        (unless changed
+          (when (and compiler-macros (consp form))
+            (setf form (lower-local-call s form env)))
+          (return (values form (nreverse origins))))
         (literal-graph (session-world s) next)
         (push name origins)
         (setf form next))

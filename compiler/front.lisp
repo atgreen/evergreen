@@ -77,7 +77,8 @@ slots. Assign each ID before following either edge, including backedges."
                        (world-condition-package w))
                       ((or (assoc op *sequence-scans* :test #'equal)
                            (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
-                                        "MAPCAR" "REMOVE" "REMOVE-DUPLICATES") :test #'equal))
+                                        "MAPCAR" "REMOVE" "REMOVE-DUPLICATES"
+                                        "SORT" "STRING<" "COPY-LIST" "APPEND") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
@@ -86,7 +87,7 @@ slots. Assign each ID before following either edge, including backedges."
       (when pkg (intern (concatenate 'string "%" op) pkg)))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested
-                                      outer-vars outer-blocks outer-tags)
+                                      outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
@@ -154,7 +155,7 @@ slots. Assign each ID before following either edge, including backedges."
                    dst)))
            (inherit (place)
              (if (integerp place) (lambda () (cell place)) place))
-           (lift-lambda (form vars)
+           (lift-lambda (form vars &optional block-name)
              (unless lift (error "This compilation unit cannot register nested functions"))
              (let* ((*source-environment* env)
                     (bindings (loop for (var . place) in vars collect (cons var (inherit place))))
@@ -164,7 +165,7 @@ slots. Assign each ID before following either edge, including backedges."
                               (lambda (private-name)
                                 (multiple-value-bind (core free)
                                     (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
-                                                slots :primitive-slot primitive-slot :lift lift :nested t
+                                                slots :primitive-slot primitive-slot :lift lift :nested t :local-name block-name
                                                 :outer-vars bindings :outer-blocks blocks :outer-tags tags)
                                   (setf sources free)
                                   core))))
@@ -373,7 +374,7 @@ slots. Assign each ID before following either edge, including backedges."
              ;; it. Parameter initializers are outside the block. Preserve
              ;; the ordinary tail path when the token is never requested.
              (let ((token nil) (before ops)
-                   (block-name (if (consp name) (second name) name)))
+                   (block-name (or local-name (if (consp name) (second name) name))))
                (push (cons block-name (lambda () (or token (setf token (prog1 next (incf next))))))
                      blocks)
                (in-context xs scope context)
@@ -513,6 +514,7 @@ slots. Assign each ID before following either edge, including backedges."
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
+               ((eq (car x) *local-lambda*) (lift-lambda (cdr x) vars (second x)))
                ((eq (car x) 'lambda) (lift-lambda x vars))
                ((and (eq (car x) 'function) (consp (second x)) (eq (car (second x)) 'lambda))
                 (unless (= 2 (length x)) (error "Invalid FUNCTION form"))
@@ -1076,7 +1078,7 @@ slots. Assign each ID before following either edge, including backedges."
                  (unless (= (length names) (length (remove-duplicates names)))
                    (error "Duplicate parameter in ~S" args))
                  (binding-body (list* 'let* bindings body) outer-vars
-                               (if cleanup :save :return) (nreverse sources) (not nested))
+                               (if cleanup :save :return) (nreverse sources) (or local-name (not nested)))
                  (when cleanup (emit :return-saved)))))
            (finish-forms (body vars)
              ;; Keep the result context through nested tail forms. Each IF

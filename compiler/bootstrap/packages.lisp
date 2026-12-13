@@ -113,6 +113,8 @@
       (helper "APPLY" (lambda (fn &rest args)
                         (apply #'apply (or (gethash fn (session-helpers s)) fn) args)))
       (helper "FORMAT" #'format)
+      (helper "COPY-LIST" #'copy-list)
+      (helper "STRING<" #'string<)
       (helper "STRING" #'string)
       (helper "INTERN" (lambda (name &optional (pkg (world-current w)))
                          (target-intern w name pkg)))
@@ -127,6 +129,8 @@
                  (loop for (key value) on args by #'cddr
                        append (list key (if (member key '(:test :test-not :key))
                                             (callback value) value)))))
+        (helper "SORT" (lambda (seq predicate &rest args)
+                         (apply #'sort seq (callback predicate) (options args))))
         (helper "MAPCAR" (lambda (fn first &rest more)
                            (apply #'mapcar (callback fn) first more)))
         (helper "REMOVE" (lambda (item seq &rest args)

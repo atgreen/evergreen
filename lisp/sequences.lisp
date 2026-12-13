@@ -238,3 +238,70 @@
                      (if (if negate (%member value seen :test-not test-not)
                              (%member value seen :test test))
                          t (progn (setf seen (cons value seen)) nil))))))))
+
+;;; Use Evergreen's iterative tail-copy algorithm. Preserve a dotted
+;;; terminator for COPY-LIST and share only APPEND's final argument.
+(defun %copy-list (xs)
+  (%require (listp xs))
+  (let* ((head (cons nil nil)) (tail head))
+    (loop while (consp xs) do
+      (progn
+        (setf tail (%write-cdr tail (list (car xs))))
+        (setf xs (cdr xs))))
+    (%write-cdr tail xs)
+    (cdr head)))
+
+(defun %append (&rest parts)
+  (let* ((head (cons nil nil)) (tail head))
+    (loop while (cdr parts) do
+      (progn
+        (loop for x in (car parts) do
+          (setf tail (%write-cdr tail (list x))))
+        (setf parts (cdr parts))))
+    (%write-cdr tail (car parts))
+    (cdr head)))
+
+(defun %string< (left right &key (start1 0) end1 (start2 0) end2)
+  (let* ((a (string left)) (b (string right))
+         (stop1 (or end1 (length a))) (stop2 (or end2 (length b))))
+    (%size (- (length a) (%size stop1)))
+    (%size (- (length b) (%size stop2)))
+    (%size (- stop1 (%size start1)))
+    (%size (- stop2 (%size start2)))
+    (loop while (not (eq start1 stop1)) do
+      (progn
+        (when (eq start2 stop2) (return-from %string< nil))
+        (let ((x (char-code (char a start1))) (y (char-code (char b start2))))
+          (unless (eq x y)
+            (return-from %string< (if (typep (- y x) '(integer 1 1114111)) start1))))
+        (setf start1 (+ start1 1))
+        (setf start2 (+ start2 1))))
+    (unless (eq start2 stop2) start1)))
+
+(defun %limit (i n)
+  (if (typep (- i n) '(integer 1 4294967293)) n i))
+
+;;; Merge adjacent runs into alternating scratch vectors. Read active
+;;; elements once and leave any slots beyond the fill pointer untouched.
+(defun %sort (seq predicate &key key)
+  (let* ((n (length seq)) (width 1) (src (%join :general nil (list seq)))
+         (dst (make-array n)))
+    (loop while (not (eq (%limit width n) n)) do
+      (let ((i 0))
+        (loop while (not (eq i n)) do
+          (let* ((left i) (mid (%limit (+ i width) n)) (right mid)
+                 (end (%limit (+ mid width) n)))
+            (loop while (not (eq i end)) do
+              (progn
+                (if (or (eq left mid)
+                        (and (not (eq right end))
+                             (let ((a (aref src right)) (b (aref src left)))
+                               (funcall predicate (if key (funcall key a) a)
+                                                  (if key (funcall key b) b)))))
+                    (progn (setf (aref dst i) (aref src right)) (setf right (+ right 1)))
+                    (progn (setf (aref dst i) (aref src left)) (setf left (+ left 1))))
+                (setf i (+ i 1))))))
+        (let ((tmp src)) (setf src dst) (setf dst tmp))
+        (setf width (+ width width))))
+    (if (listp seq) (%finish :list src n)
+        (dotimes (i n seq) (setf (aref seq i) (aref src i))))))

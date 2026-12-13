@@ -5,6 +5,10 @@ const SUM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sum.lis
 const CONTROL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/control.lisp");
 
 fn run(args: &[&str], expected: Result<&str, &str>) -> String {
+    checked_output(args, expected).1
+}
+
+fn checked_output(args: &[&str], expected: Result<&str, &str>) -> (String, String) {
     // The binary must find its compiler independently of the checkout cwd.
     let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
         .args(args)
@@ -26,7 +30,7 @@ fn run(args: &[&str], expected: Result<&str, &str>) -> String {
             assert!(err.contains(s), "{args:?}: {err}");
         }
     }
-    err
+    (out, err)
 }
 
 #[test]
@@ -1995,6 +1999,82 @@ fn bootstrap_random() {
     for tier in ["T1", "allocated"] {
         run(&["--tier", tier, "--script", script], Ok(&batch.repeat(2)));
     }
+}
+
+#[test]
+fn lexical_function_bindings() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/local-functions.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        let trace = run(
+            &["--tier", tier, "--trace", "--script", script],
+            Ok(concat!(
+                "(3 9 T)\n(3 9 T)\n\"keep7\"\n(5 :DONE)\n(7 :DONE)\n(12 13 13)\n6\n5\n",
+                "((2 1 2) (9 8 2))\n:HIT\n1\nNIL\n(:OTHER (MEMBER NIL :OK T))\n"
+            )),
+        );
+        assert!(trace.contains("string-moves=2 "), "{trace}");
+        assert!(trace.contains("deoptimizations=0 "), "{trace}");
+    }
+}
+
+#[test]
+fn sequence_sort_and_copy() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sorting.lisp");
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(concat!(
+                "1\n2\nNIL\n1\n((\"a\" 3) (\"b\" 2) (\"c\" 1))\n",
+                "(\"a\" \"b\" \"z\")\n\"z\"\nNIL\n(1 2 3)\nT\nNIL\n(A . :END)\n(1 2 . :END)\nNIL\nNIL\n"
+            )),
+        );
+    }
+}
+
+#[test]
+fn asdf_package_definition() {
+    let source = include_str!("../../lisp/asdf.lisp");
+    let (prefix, _) = source
+        .split_once(";;; ensure-package, define-package")
+        .unwrap();
+    let probe = include_str!("../../tests/asdf/definition.lisp");
+    let (dependencies, _) = probe.split_once("(defpackage :pd (").unwrap();
+    let reference = concat!(
+        r#"(DEFPACKAGE "PD" (:NICKNAMES "PROBE") (:USE "PD-SOURCE") (:SHADOW "PRIVATE") "#,
+        r#"(:SHADOWING-IMPORT-FROM "PD-ORIGIN" "SHARED") (:IMPORT-FROM "PD-ORIGIN" "BLUE" "RED") "#,
+        r#"(:EXPORT "A" "PRIVATE" "Z") (:INTERN "INTERNAL"))"#,
+    );
+    let dir = std::env::temp_dir().join(format!("egcl-asdf-definition-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("definition.lisp");
+    for tier in ["T1", "allocated"] {
+        let args = ["--tier", tier, "--script", script.to_str().unwrap()];
+        std::fs::write(&script, format!("{prefix}\n{probe}")).unwrap();
+        let (out, _) = checked_output(&args, Ok(&format!("{reference}\n{reference}\nNIL\n")));
+        // Read the native result in a new world with only its dependencies.
+        let native = out.lines().nth(1).unwrap();
+        std::fs::write(
+            &script,
+            format!(
+                r#"{dependencies}
+{native}
+(defun main ()
+  (values (eq (find-package :pd) (find-package :probe))
+          (eq (find-symbol "SHARED" :pd) 'pd-origin:shared)
+          (eq (find-symbol "BLUE" :pd) 'pd-origin:blue)
+          (nth-value 1 (find-symbol "SOURCE" :pd))
+          (nth-value 1 (find-symbol "PRIVATE" :pd))
+          (nth-value 1 (find-symbol "INTERNAL" :pd))
+          (length (package-shadowing-symbols :pd))))"#
+            ),
+        )
+        .unwrap();
+        run(&args, Ok("T\nT\nT\n:INHERITED\n:EXTERNAL\n:INTERNAL\n2\n"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

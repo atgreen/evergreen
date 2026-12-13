@@ -20,9 +20,9 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops compiling PACKAGE-DEFINITION-FORM (line 413).
-The host helper needs ECASE, LABELS and the implicit function block for
-RETURN-FROM.
+The full provider stops compiling ENSURE-SHADOWING-IMPORT (line 477).
+Its CHECK-TYPE calls require package, string and hash-table type checks.
+
 The `asdf_package_lookup` regression links the complete source prefix
 through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
@@ -62,6 +62,15 @@ before its canonical name. FRESH-PACKAGE-NAME skips BUSY and its alias
 BUSY-1. RENAME-PACKAGE-AWAY forwards keyword arguments through APPLY
 and preserves the home and identity of an interned symbol. All sixteen
 results must match a fresh SBCL FASL load.
+
+The [definition probe](definition.lisp) includes the complete source
+through PACKAGE-DEFINITION-FORM. It builds two packages that export
+different symbols with the same name. A third uses one and takes a
+shadowing import from the other. The macro and native calls must emit
+the same DEFPACKAGE as SBCL, including sorted ordinary imports, exports
+and internal names. The regression loads the printed native form in a
+fresh world with only its dependencies and checks symbol identity,
+visibility and shadowing. A missing package with :error NIL returns NIL.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

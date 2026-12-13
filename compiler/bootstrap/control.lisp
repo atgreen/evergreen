@@ -116,7 +116,26 @@
              (,(name 'setf) ,var nil)
              ,result))))))
 
+(defun expand-ecase (s form env)
+  (declare (ignore env))
+  (destructuring-bind (op keyform &rest clauses) form
+    (declare (ignore op))
+    ;; As in Evergreen lib/boot.lisp, NIL names no keys, (NIL) names one.
+    (let ((key (gensym "KEY")) (keys nil) (branches nil))
+      (loop for (head . body) in clauses
+            for choices = (if (listp head) head (list head)) do
+        (dolist (choice choices) (push choice keys))
+        (when choices
+          (push `((or ,@(loop for choice in choices collect `(eql ,key ',choice)))
+                  ,@(or body '(nil))) branches)))
+      `(let ((,key ,keyform))
+         (cond ,@(nreverse branches)
+               (t (,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+                   :datum ,key :expected-type '(,(standard-name s "MEMBER") ,@(nreverse keys)))))))))
+
 (defun install-conditionals (s)
+  (setf (gethash (standard-name s "ECASE") (session-macros s))
+        (lambda (form env) (expand-ecase s form env)))
   (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))

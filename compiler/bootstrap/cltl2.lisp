@@ -32,7 +32,7 @@
                 (and (symbolp name) (equal "COMMON-LISP" (symbol-home (session-world s) name))
                      (member (symbol-name name)
                              '("BLOCK" "RETURN-FROM" "GO" "TAGBODY" "UNWIND-PROTECT"
-                               "MACROLET" "SYMBOL-MACROLET" "EVAL-WHEN" "CATCH" "THROW"
+                               "FLET" "LABELS" "MACROLET" "SYMBOL-MACROLET" "EVAL-WHEN" "CATCH" "THROW"
                                "MULTIPLE-VALUE-PROG1") :test #'equal)))
             :special-form))
      (not (null (or macro local))) (copy-tree facts))))
