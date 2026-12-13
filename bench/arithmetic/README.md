@@ -94,6 +94,40 @@ retain their binding guard and are excluded from grouping. The EGCL
 compiler still receives a supplied callee observation. These narrow
 results say little about whole applications or other processors.
 
+## SSA rotation
+
+[Raw samples](ssa-rotation-x64.csv) from Linux x86-64 on a Core Ultra 7
+255H, pinned to CPU 0. Each of 21 randomized blocks used 14 fresh
+processes and at least 200 ms per timing. Separate tests ran on CPU 6
+during part of the experiment. This diagnostic uses untyped
+[kernels](../kernels.lisp) and wall time without hardware counters.
+
+BASE is T1. REG is the preview with no supplied inline observations,
+including four-way grouping on ARITHMETIC. TOP and BOTTOM are general
+T2 with arithmetic guards, generic AREF and no profile training. BOTTOM
+rotates the loop. NAMED calls a T1 leaf unless marked T2, where the
+same callable is promoted before timing. SIDE exits before adding a
+sentinel. Timed data never hits it and a separate check forces the exit.
+
+| Kernel | BASE | REG | TOP | BOTTOM | Paired BOTTOM/TOP (95% bootstrap CI) |
+|---|---:|---:|---:|---:|---:|
+| ARITHMETIC | 1.3504 | 0.2027 | 1.1471 | 1.1519 | 1.0044 [0.9926, 1.0176] |
+| SIDE | 1.3899 | 0.3380 | 1.2397 | 1.2166 | 1.0043 [0.9814, 1.0205] |
+| NAMED | 2.1154 | 1.3417 | 1.9736 | 1.9598 | 0.9950 [0.9856, 1.0059] |
+| NAMED (T2 leaf) | — | — | 1.9951 | 2.3029 | 1.0198 [0.9955, 1.0242] |
+
+Times are median ns per element. The last column takes the median of
+within-block ratios, which can differ substantially from the ratio of
+medians. Every interval includes one. Leave rotation opt-in. General
+T2 still polls and checks the bound every iteration. Its arithmetic
+loop also stores constants already selected as immediate operands.
+This study does not isolate the cost of those stores or grouping.
+
+```sh
+python3 bench/pairs.py build/rotation.csv --rotation --blocks 21 --no-perf
+python3 bench/report.py --rotation build/rotation.csv
+```
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also

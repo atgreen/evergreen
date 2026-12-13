@@ -345,7 +345,25 @@ preheader before placing phis. Recompute dominance after splitting.
 Reverse traversal stops at the header and includes every latch. Record
 nested regions and all outgoing edges, including exceptional transfers.
 A cycle with no dominating header receives no natural-loop transforms.
-The preview emitter still uses its original loop recognizer.
+
+Assigned T2 can request rotation with `:rotate t`. The pass follows
+copies from a header phi through a single latch, looking for addition
+or subtraction of a constant and a bound that dominates the preheader.
+A positive stride describes successful updates only. Arithmetic guards
+and overflow recovery remain necessary.
+
+For a contiguous label, poll and >= exit test with a jump immediately
+before the exit label, reuse the jump to enter the test and let the body
+fall through to it. A signed < branch now returns to a fresh body label.
+The first poll and comparison still execute on a zero-trip loop. Side
+exits bypass the latch as before. Rebuild SSA on a private Core copy
+with original operation IDs and reverse the branch edges when applying
+profile counts and range constraints. T1 keeps its original order.
+
+[Native tests](../tests/targets/rotation.rs) compare T1 and both T2
+layouts on x86-64 and AArch64 under moving GC. Rotation stays opt-in
+given the [mixed timing results](../bench/arithmetic/README.md#ssa-rotation).
+The preview emitter still handles its own rotation and grouping.
 
 Split blocks at transfers, resumable continuations and handler entries.
 Build a dominator tree and insert phis on iterated dominance frontiers
@@ -774,7 +792,7 @@ compare both callers with both tiers of callee.
 
 ### Counted loop layout
 
-The x86-64 selector rotates a single straight-line loop ending at its
+The preview x86-64 selector rotates a single straight-line loop ending at its
 own exit label. The initial shuffle runs once and a jump reaches the
 bottom poll and comparison before any iteration. A call-free body of
 at most 16 Core operations from the arithmetic, copy, constant and AREF

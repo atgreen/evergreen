@@ -8,6 +8,7 @@
 (in-package #:egcl.xc)
 (load "../profile-path.lisp")
 (load "../profile-array.lisp")
+(load "../rotation.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
   (let ((core (make-core-function :arity arity :homes homes :operations ops)))
@@ -118,6 +119,9 @@
            (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                 :direction :output :if-exists :supersede)
              (write-string text out))))
+    (save-unit 220 (arm64-t1-assembly (rotation-core) 220 1))
+    (save-unit 221 (arm64-assembly (rotation-machine :arm64 nil) :installable t))
+    (save-unit 222 (arm64-assembly (rotation-machine :arm64 t) :installable t))
     (test-array-jobs :arm64 (lambda (id core machine)
                               (declare (ignore core))
                               (save-unit id (arm64-assembly machine :installable t))))

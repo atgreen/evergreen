@@ -76,3 +76,98 @@
     (let ((regions (discover-loops cfg)))
       (assert (every #'natural-loop-preheader regions))
       (values cfg regions))))
+
+(defstruct induction counter bound stride update test latch)
+
+(defun copy-source (name)
+  ;; Stop at phis, including a loop-carried copy. A chain of pure
+  ;; instructions cannot cycle without going through a phi.
+  (loop for origin = (ssa-name-origin name)
+        while (and (instruction-p origin) (eq :copy (instruction-op origin)))
+        do (setf name (first (instruction-inputs origin))))
+  name)
+
+(defun literal-step (name)
+  (let ((origin (ssa-name-origin (copy-source name))))
+    (when (and (instruction-p origin) (eq :constant (instruction-op origin)))
+      (instruction-immediate origin))))
+
+(defun latch-stride (counter value)
+  (let ((step (ssa-name-origin (copy-source value))))
+    (when (and (instruction-p step) (member (instruction-op step) '(:add :sub)))
+      (let* ((args (instruction-inputs step))
+             (left (copy-source (first args))) (right (copy-source (second args)))
+             (amount (cond ((eq left counter) (literal-step right))
+                           ((and (eq right counter) (eq :add (instruction-op step)))
+                            (literal-step left)))))
+        (when (and amount (not (zerop amount)))
+          (values (if (eq :add (instruction-op step)) amount (- amount)) step))))))
+
+(defun counted-induction (region)
+  "Recognize a header phi compared against an invariant SSA name.
+A stride describes successful iterations only. It proves neither the
+operand tags nor the absence of overflow."
+  (let* ((header (natural-loop-header region))
+         (backs (natural-loop-backedges region))
+         (latch (first backs)))
+    (when (and latch (null (rest backs)))
+      (loop for edge in (natural-loop-exits region)
+            for test = (car (last (bb-instructions (arc-from edge))))
+            when (and (eq :exit (arc-kind edge)) (eq :exit-ge (instruction-op test))
+                      (dominates-block-p (arc-from edge) (arc-from latch))) do
+              (let* ((inputs (instruction-inputs test))
+                     (counter (copy-source (first inputs))) (bound (second inputs))
+                     (index (position counter (bb-parameters header))))
+                (when (and index (eq :phi (ssa-name-origin counter))
+                           (eq header (ssa-name-block counter))
+                           (dominates-block-p (ssa-name-block bound)
+                                              (natural-loop-preheader region)))
+                  (multiple-value-bind (stride update)
+                      (latch-stride counter (nth index (arc-arguments latch)))
+                    (when stride
+                      (return (make-induction :counter counter :bound bound :stride stride
+                                              :update update :test test :latch latch))))))))))
+
+(defun rotated-core (cfg regions)
+  "Plan from SSA, then materialize a private Core order for reanalysis.
+The old latch jump enters the test. The body falls through to the same
+header poll and a reversed conditional branches back into the body."
+  (let* ((core (cfg-core cfg)) (ops (core-function-operations core))
+         (tails (make-hash-table)) (changes (make-hash-table)) (fresh 0))
+    (unless regions (return-from rotated-core core))
+    (loop for tail on ops for id = (caar tail)
+          do (setf (gethash id tails) tail fresh (max fresh id)))
+    (dolist (region regions)
+      (let ((iv (counted-induction region)))
+        (when (and iv (plusp (induction-stride iv)) (< fresh #xffffffff))
+          (let* ((head (first (bb-instructions (natural-loop-header region))))
+                 (back (car (last (bb-instructions (arc-from (induction-latch iv))))))
+                 (prefix (gethash (instruction-id head) tails))
+                 (suffix (and back (gethash (instruction-id back) tails)))
+                 (poll (second prefix)) (test (third prefix)) (exit (second suffix)))
+            ;; Restrict the layout rewrite to a contiguous test prefix
+            ;; and an explicit latch immediately before the exit label.
+            (when (and (eq :label (instruction-op head)) (eq :poll (second poll))
+                       (eql (instruction-id (induction-test iv)) (first test))
+                       (eq :jump (arc-kind (induction-latch iv)))
+                       (eq :label (second exit)) (eql (third exit) (fifth test))
+                       (member (first suffix) (cdddr prefix) :test #'eq))
+              (let ((body (gensym "BODY")))
+                (setf (gethash (caar prefix) changes)
+                      (list (first suffix) (list (incf fresh) :label body))
+                      (gethash (first poll) changes) nil
+                      (gethash (first test) changes) nil
+                      (gethash (caar suffix) changes)
+                      (list (first prefix) poll
+                            (list (first test) :exit-lt (third test) (fourth test) body)))))))))
+    (if (zerop (hash-table-count changes)) core
+        (let ((copy (copy-core-function core)))
+          (setf (core-function-operations copy)
+                (loop for op in ops append (gethash (first op) changes (list op))))
+          copy))))
+
+(defun comparison-edge (op kind)
+  ;; Profiles and interval constraints describe the original >= test.
+  (if (eq op :exit-lt)
+      (case kind (:next :exit) (:exit :next) (otherwise kind))
+      kind))
