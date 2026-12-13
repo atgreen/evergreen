@@ -104,7 +104,7 @@ slots. Assign each ID before following any edge, including backedges."
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING-EQUAL" "CHAR-UPCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
                        (world-sequence-package w))
-                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
+                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "MAPHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
                                     "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
                        (world-hash-package w)))))

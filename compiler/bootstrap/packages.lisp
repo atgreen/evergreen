@@ -203,6 +203,8 @@
       (helper "STORE-VALUE" #'store-value)
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)
       (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
+      (helper "MAPHASH" (lambda (fn table)
+                          (maphash (or (gethash fn (session-helpers s)) fn) table)))
       (helper "REMHASH" #'remhash)
       (helper "HASH-TABLE-P" #'hash-table-p)
       (helper "BYTE" #'byte)

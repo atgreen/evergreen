@@ -115,6 +115,17 @@
             (setf (%table-count table) (- (%table-count table) 1))
             t)))))
 
+(defun %maphash (function table)
+  (let ((buckets (%table-buckets table)))
+    (dotimes (i (length buckets))
+      (let ((entry (aref buckets i)))
+        (loop while entry do
+          ;; Keep the successor live across callbacks that remove the
+          ;; current entry or trigger a moving collection.
+          (let ((next (%entry-next entry)))
+            (funcall function (%entry-key entry) (%entry-value entry))
+            (setf entry next)))))))
+
 (defun %table-values (table &optional keys)
   ;; Snapshot the keys or values without leaking bucket links to the caller.
   ;; A single exact-size vector also keeps hash-only units free of
