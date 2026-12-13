@@ -245,6 +245,7 @@ struct PollContext<'a> {
     route: Option<&'a mut recovery::Route>,
     moved: usize,
     packet_moves: usize,
+    callers: usize,
     registry: Vec<crate::walk::CodeRange<'a>>,
     force: bool,
     external: &'a mut [usize],
@@ -307,7 +308,8 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             }
         };
         // The trusted generated frame chain ends at the current host adapter.
-        unsafe { crate::walk::visit(fp, pc, exec.host_fp, &context.registry, &mut collect) }?;
+        context.callers =
+            unsafe { crate::walk::visit(fp, pc, exec.host_fp, &context.registry, &mut collect) }?;
         if failure == 0
             && let Some(route) = context.route.as_deref_mut()
             && let Some((at, slot, value)) = route.rebind
@@ -1056,6 +1058,7 @@ impl Window {
             route,
             moved: 0,
             packet_moves: 0,
+            callers: 0,
             external,
             force,
             registry: self
