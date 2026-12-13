@@ -16,11 +16,33 @@ fn main() {
     let inc = load("BENCH-INC-BASE");
     let base = load(&format!("{prefix}-BASE"));
     let variant = load(&format!("{prefix}-{tier}"));
+    let placement = match &params[4..] {
+        [] => None,
+        [caller, leaf] if named => Some((
+            caller.parse::<usize>().unwrap(),
+            leaf.parse::<usize>().unwrap(),
+        )),
+        _ => panic!("placement requires a named caller offset and a leaf offset"),
+    };
     let mut w = Window::reserve(1).unwrap();
     let start = Instant::now();
     let callee = w.install(verify(&inc).unwrap()).unwrap();
     w.bind(0, callee).unwrap();
-    if tier.ends_with("-T2") {
+    let first_entry = w.entry(callee).unwrap();
+    if let Some((_, offset)) = placement {
+        // Promote a T1 copy too, keeping the callable and page order fixed.
+        let job = w.begin_compilation(0, callee, &[]).unwrap();
+        let bytes = if tier.ends_with("-T2") {
+            load("BENCH-INC-HOT")
+        } else {
+            inc
+        };
+        let leaf = w
+            .install_at_offset(verify(&bytes).unwrap(), Some(callee), &[], offset)
+            .unwrap();
+        w.promote(job, leaf).unwrap();
+        assert_eq!(w.entry(callee).unwrap(), first_entry + 4096 + offset);
+    } else if tier.ends_with("-T2") {
         let job = w.begin_compilation(0, callee, &[]).unwrap();
         let hot = w
             .install_compilation(&job, verify(&load("BENCH-INC-HOT")).unwrap())
@@ -29,6 +51,14 @@ fn main() {
     }
     let original = w.install(verify(&base).unwrap()).unwrap();
     let id = match tier.as_str() {
+        "TOP" | "BOTTOM" | "TOP-T2" | "BOTTOM-T2" if placement.is_some() => {
+            let offset = placement.unwrap().0;
+            let body = w
+                .install_at_offset(verify(&variant).unwrap(), Some(original), &[callee], offset)
+                .unwrap();
+            assert_eq!(w.entry(body).unwrap(), first_entry + 3 * 4096 + offset);
+            body
+        }
         "BASE" | "TRAIN" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
         "DIRECT4" | "TEST4" | "POLL4" | "RANGE4" | "PHI4" | "BOUNDS4" | "TIES4" | "MATCH4"
