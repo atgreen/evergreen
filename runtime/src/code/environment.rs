@@ -34,6 +34,11 @@ impl Window {
         self.directory_writable = true;
     }
 
+    /// Permit removal of empty directories independently of CHDIR.
+    pub fn enable_directory_removal(&mut self) {
+        self.directory_removal = true;
+    }
+
     /// Allow Lisp code to mutate the process environment.
     ///
     /// # Safety
@@ -96,16 +101,22 @@ pub(super) unsafe extern "C" fn access(
         };
         return result.unwrap_or(exec.nil);
     }
-    if let (6, &[path]) = (mode, args) {
-        let Some(directory) = text(path).filter(|_| exec.directory_writable) else {
+    if let (6 | 11, &[path]) = (mode, args) {
+        let allowed = if mode == 6 {
+            exec.directory_writable
+        } else {
+            exec.directory_removal
+        };
+        let Some(directory) = text(path).filter(|_| allowed) else {
             exec.pending = exec.type_error;
             return 0;
         };
-        return if std::env::set_current_dir(directory).is_ok() {
-            path
+        let result = if mode == 6 {
+            std::env::set_current_dir(directory)
         } else {
-            exec.nil
+            std::fs::remove_dir(directory)
         };
+        return if result.is_ok() { path } else { exec.nil };
     }
     let Some(name) = args
         .first()

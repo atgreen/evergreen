@@ -20,6 +20,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh timestamps` | Check fixnum ordering and sentinel values with UIOP's timestamp reducers in both phases. |
 | `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Symbol lookup via FDEFINITION and evaluated designators remain open. |
 | `tests/asdf/run.sh unix` | Run UIOP’s directory splitting, file extension splitting and Unix namestring printing in both phases. |
+| `tests/asdf/run.sh rmdir` | Exercise UIOP DELETE-EMPTY-DIRECTORY during expansion and execution. Check Unicode, missing paths, nonempty directories, symbolic links and type errors in a private tree. |
 | `tests/asdf/run.sh filesystem` | Compile through ENSURE-PATHNAME. Check OS-COND, WILDEN, PARSE-UNIX-NAMESTRING and native namestring conversion during expansion and execution. |
 | `tests/asdf/run.sh paths` | Run UIOP MERGE-PATHNAMES* during expansion and execution. Check absolute and relative directories, HOME, hidden files, neutral defaults and dynamic binding restoration. |
 | `tests/asdf/run.sh shortcut` | Check scoped octet input, EOF, position, list bounds, cleanup after THROW and multiple values. Parse valid, truncated and invalid .lnk files through UIOP during expansion and execution. |
@@ -36,7 +37,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=allocated` for the general T2 compiler. This is an open milestone and failures propagate. |
 
 Build the native image with `compiler/bootstrap/build-cold.sh` before the
-method, lookup, definition, reexport, frob, lists, characters, strings, timestamps, hooks, classes, conditions, version, os, environment, identity, directory, shortcut, paths, unix, filesystem and native probes. Set `EGCL_IMAGE` to select another image.
+method, lookup, definition, reexport, frob, lists, characters, strings, timestamps, hooks, classes, conditions, version, os, environment, identity, directory, shortcut, paths, unix, filesystem, rmdir and native probes. Set `EGCL_IMAGE` to select another image.
 
 The native, sbcl and egcl commands each create a private tree and cache. The cold
 process checks the version and advertised feature, exercises UIOP lookup,

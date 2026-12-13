@@ -409,6 +409,21 @@ fn packets() {
 }
 
 fn process_environment() {
+    for id in [810, 811] {
+        let mut w = Window::reserve(1).unwrap();
+        let body = install(&mut w, id);
+        let dir = format!("{}/empty{id}", std::env::args().nth(1).unwrap());
+        std::fs::create_dir(&dir).unwrap();
+        let path = w.conses.string(&dir).unwrap();
+        let invoke = |w: &mut Window| unsafe { w.invoke_values(body, &[path], None) };
+        w.enable_directory_changes();
+        assert!(invoke(&mut w).is_err());
+        assert!(std::path::Path::new(&dir).is_dir());
+        w.enable_directory_removal();
+        assert_eq!(invoke(&mut w).unwrap(), [path]);
+        assert!(!std::path::Path::new(&dir).exists());
+        assert_eq!(invoke(&mut w).unwrap(), [w.conses.nil()]);
+    }
     for id in [808, 809] {
         let mut w = Window::reserve(1).unwrap();
         let body = install(&mut w, id);

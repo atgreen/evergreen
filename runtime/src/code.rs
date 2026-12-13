@@ -122,6 +122,7 @@ struct Execution {
     process_env: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     environment_writable: bool,
     directory_writable: bool,
+    directory_removal: bool,
     compiler_id: u64,
     inputs: *mut std::ffi::c_void,
 }
@@ -627,6 +628,7 @@ pub struct Window {
     inline_data: Vec<usize>,
     environment_writable: bool,
     directory_writable: bool,
+    directory_removal: bool,
     compiler_id: u64,
     inputs: files::Inputs,
 }
@@ -738,6 +740,7 @@ impl Window {
             inline_data: Vec::new(),
             environment_writable: false,
             directory_writable: false,
+            directory_removal: false,
             compiler_id: 0,
             inputs: Default::default(),
         };
@@ -1496,6 +1499,7 @@ impl Window {
             process_env: environment::access,
             environment_writable: self.environment_writable,
             directory_writable: self.directory_writable,
+            directory_removal: self.directory_removal,
             compiler_id: self.compiler_id,
             inputs: (&mut self.inputs as *mut files::Inputs).cast(),
             inline_entry: 0,

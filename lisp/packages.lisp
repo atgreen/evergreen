@@ -21,6 +21,13 @@
       t
       (error 'file-error :pathname (pathname namestring))))
 
+(defun %delete-directory (namestring)
+  (unless (stringp namestring)
+    (error 'type-error :datum namestring :expected-type 'string))
+  (if (%remove-directory namestring)
+      t
+      (error 'file-error :pathname (pathname namestring))))
+
 (defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
   canonical aliases uses entries shadows users)
 

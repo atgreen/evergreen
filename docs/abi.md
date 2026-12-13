@@ -377,10 +377,21 @@ The bootstrap only opens input files of element type (UNSIGNED-BYTE 8).
 General character file streams, finalization and scheduler integration
 remain separate work.
 
+## Empty directory removal
+
+Primitive version 30 adds mode 11 to the process helper. It accepts
+one string, calls the OS empty-directory operation and returns the
+string on success or NIL on failure. EGCL-EXT:DELETE-DIRECTORY returns
+T or signals FILE-ERROR with the requested pathname. It never enumerates
+children or removes a final symlink. Parent components follow normal OS
+path resolution. Embedders must explicitly enable directory removal
+per window. CHDIR permission alone does not grant it. The CLI enables
+removal for user code and compile-time helpers.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 29. Layout 12 identifies packed bit vectors.
+primitive version 30. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

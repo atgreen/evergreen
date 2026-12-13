@@ -74,7 +74,7 @@ slots. Assign each ID before following any edge, including backedges."
   (let ((w (session-world s)))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "%BUILD-FINGERPRINT") :test #'equal))
+               (member (symbol-name name) '("GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
@@ -181,8 +181,9 @@ slots. Assign each ID before following any edge, including backedges."
                                     collect (intern op packages))
                               (let ((input (world-input-package (session-world s))))
                                 (when input
-                                  (loop for name in '("%OPEN-INPUT" "%NEXT-OCTET" "%SEEK-INPUT" "%RELEASE-INPUT")
-                                        collect (intern name input)))))))
+                                  (append (loop for name in '("%OPEN-INPUT" "%NEXT-OCTET" "%SEEK-INPUT" "%RELEASE-INPUT")
+                                                collect (intern name input))
+                                          (list (intern "%REMOVE-DIRECTORY" packages))))))))
            (cell-ops (when packages
                        (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                            "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

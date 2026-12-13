@@ -4,13 +4,39 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == rmdir ]]; then
+            sed '/^;;;; Utilities related to streams/,$d' "$root/lisp/asdf.lisp" >"$work/rmdir.lisp"
+            cd "$work"
+            mkdir compile-λ run-λ occupied target
+            echo keep >occupied/file
+            ln -s target link
+            cat >>rmdir.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun try-directory (name)
+    (handler-case (uiop/filesystem:delete-empty-directory (pathname name))
+      (file-error (c) (namestring (file-error-pathname c)))))
+  (defun removal-probe (dir)
+    (list (try-directory dir) (try-directory dir)
+          (try-directory "occupied/") (try-directory "link/")
+          (handler-case (egcl-ext:delete-directory 42)
+            (type-error () :bad-type)))))
+(defmacro compile-removal () (list 'quote (removal-probe "compile-λ/")))
+(defun main () (values (compile-removal) (removal-probe "run-λ/")))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" rmdir.lisp >result
+            printf '(T "%s/" "occupied/" "link/" :BAD-TYPE)\n' compile-λ run-λ | diff -u - result
+            [[ ! -e compile-λ && ! -e run-λ && -L link && -d target ]]
+            grep -Fxq keep occupied/file
+            exit 0
         fi
         if [[ $1 == filesystem ]]; then
             sed '/^;;; Pathname defaults/,$d' "$root/lisp/asdf.lisp" >"$work/filesystem.lisp"
@@ -433,7 +459,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

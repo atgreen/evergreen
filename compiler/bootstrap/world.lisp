@@ -152,7 +152,7 @@
       (export (intern name cl) cl))
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "PINNED-SYMBOL-INDEX"))
-    (define-package w "EGCL-EXT" :exports '("GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR"))
+    (define-package w "EGCL-EXT" :exports '("GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
     (define-package w "EGCL-CLTL2"
                     :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"
                                "DECLARATION-INFORMATION" "AUGMENT-ENVIRONMENT"
