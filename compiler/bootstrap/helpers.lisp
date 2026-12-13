@@ -187,6 +187,8 @@
       (helper "DIRECTORY-NAMESTRING" #'directory-namestring)
       (helper "FILE-NAMESTRING" #'file-namestring)
       (helper "PROVIDE" #'provide)
+      (helper "CHANGE-CLASS" #'change-class)
+      (helper "REINITIALIZE-INSTANCE" #'reinitialize-instance)
       (helper "MAKE-INSTANCE" #'make-instance)
       (helper "SLOT-EXISTS-P" #'slot-exists-p)
       (helper "SLOT-MAKUNBOUND" #'slot-makunbound)

@@ -56,6 +56,10 @@
     (setf (gethash (mop-symbol s "%DEFINE-CLASS") (session-helpers s))
           (lambda (name bases order slots)
             (%install-class table (standard-name s "STANDARD-CLASS") name bases order slots))
+          (gethash (standard-name s "CHANGE-CLASS") (session-helpers s))
+          (lambda (object class &rest args)
+            (%change-instance-class object (if (%meta-p class) class (%lookup-class table class t)) args))
+          (gethash (standard-name s "REINITIALIZE-INSTANCE") (session-helpers s)) #'%reinitialize-instance
           (gethash (standard-name s "MAKE-INSTANCE") (session-helpers s))
           (lambda (class &rest args)
             (%instantiate (if (%meta-p class) class (%lookup-class table class t)) args))

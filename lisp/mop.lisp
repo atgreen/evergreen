@@ -14,6 +14,9 @@
 (defun %make-instance (class &rest args)
   (%instantiate (if (%meta-p class) class (find-class class)) args))
 
+(defun %change-class (object class &rest args)
+  (%change-instance-class object (if (%meta-p class) class (find-class class)) args))
+
 (defun %typep (object type &optional environment)
   (cond ((eq type t) t)
         ((%meta-p type) (%subclass-p (class-of object) type))

@@ -106,33 +106,6 @@
     (setf (%meta-slots class) (nreverse effective)
           (gethash name table) class)))
 
-(defun %instantiate (class args)
-  (unless (%meta-precedence class) (error "Not a user class"))
-  (let* ((slots (%meta-slots class))
-         (fields (make-array (%meta-field-count class)))
-         (i 0) (unknown nil) (allow nil))
-    (loop for tail on args by #'cddr do
-      (unless (cdr tail) (error "Missing initarg value"))
-      (when (and (eq (car tail) :allow-other-keys) (not allow)) (setf allow (cdr tail)))
-      (unless (or (eq (car tail) :allow-other-keys)
-                  (some (lambda (slot) (member (car tail) (second slot))) slots))
-        (setf unknown tail)))
-    (when (and unknown (not (car allow)))
-      (error "Unknown initarg ~S" (car unknown)))
-    (dolist (slot slots)
-      (let ((init (third slot))
-            (supplied (loop for tail on args by #'cddr
-                            when (member (car tail) (second slot)) return (cdr tail))))
-        (if (fourth slot)
-            (when supplied (setf (svref (fourth slot) 1) (car supplied)))
-            (progn
-              (setf (svref fields i) (car slot)
-                    (svref fields (1+ i)) (cond (supplied (car supplied))
-                                               (init (funcall init))
-                                               (t '%unbound)))
-              (incf i 2)))))
-    (%new-instance class fields)))
-
 (defun %slot-fields (object name)
   (if (%instance-p object)
       (let ((shared (%meta-shared (%instance-class object))))
@@ -165,4 +138,61 @@
 
 (defun %slot-makunbound (object name)
   (%write-slot object name '%unbound)
+  object)
+
+(defun %check-initargs (slots args)
+  (let ((unknown nil) (allow nil))
+    (loop for tail on args by #'cddr do
+      (unless (cdr tail) (error "Missing initarg value"))
+      (when (and (eq (car tail) :allow-other-keys) (not allow)) (setf allow (cdr tail)))
+      (unless (or (eq (car tail) :allow-other-keys)
+                  (some (lambda (slot) (member (car tail) (second slot))) slots))
+        (setf unknown tail)))
+    (when (and unknown (not (car allow)))
+      (error "Unknown initarg ~S" (car unknown)))))
+
+(defun %initialize-fields (class args previous)
+  (unless (%meta-precedence class) (error "Not a user class"))
+  (let ((slots (%meta-slots class))
+        (fields (make-array (%meta-field-count class)))
+        (i 0))
+    (%check-initargs slots args)
+    (dolist (slot slots)
+      (let* ((name (car slot))
+             (shared (fourth slot))
+             (init (third slot))
+             (supplied (loop for tail on args by #'cddr
+                             when (member (car tail) (second slot)) return (cdr tail))))
+        (if shared
+            (when supplied (setf (svref shared 1) (car supplied)))
+            (let* ((old (and previous (%slot-fields previous name)))
+                   (offset (and old (%slot-offset old name))))
+              ;; An existing slot can be explicitly unbound. Only new
+              ;; local slots evaluate an initform during class change.
+              (setf (svref fields i) name
+                    (svref fields (1+ i)) (cond (supplied (car supplied))
+                                               (offset (svref old offset))
+                                               (init (funcall init))
+                                               (t '%unbound)))
+              (incf i 2)))))
+    fields))
+
+(defun %instantiate (class args)
+  (%new-instance class (%initialize-fields class args nil)))
+
+(defun %change-instance-class (object class args)
+  (unless (%instance-p object) (error "Expected a standard instance"))
+  (let ((fields (%initialize-fields class args object)))
+    (setf (%instance-class object) class
+          (%instance-fields object) fields))
+  object)
+
+(defun %reinitialize-instance (object &rest args)
+  (unless (%instance-p object) (error "Expected a standard instance"))
+  (let ((slots (%meta-slots (%instance-class object))))
+    (%check-initargs slots args)
+    (dolist (slot slots)
+      (loop for tail on args by #'cddr
+            when (member (car tail) (second slot))
+            do (%write-slot object (car slot) (second tail)) (return))))
   object)

@@ -829,6 +829,14 @@ later construction without an initarg. Readers and writers use ordinary
 generic dispatch, including SETF function names. WITH-SLOTS and
 WITH-ACCESSORS expand to symbol macros over a single instance binding.
 
+CHANGE-CLASS preserves the instance identity and replaces the class
+and traced fields together after building the new slot vector. Local
+slots take the first matching explicit initarg, the former slot value
+(including unbound), or a new initializer in that order. Class slots
+keep the new class's shared storage. REINITIALIZE-INSTANCE changes
+only slots with supplied initargs. The [class change test](../tests/selfhost/change-class.lisp)
+checks aliasing, dispatch, unbound slots and shared storage against SBCL.
+
 The current subset requires known superclasses.
 It excludes class redefinition, default initargs and the standard
 initialization method protocol. Slot type declarations are unchecked.
