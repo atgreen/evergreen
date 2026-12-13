@@ -72,7 +72,8 @@
   (egcl.abi::octets c #xe9)
   (egcl.abi::reference c (ecase phase
                             (:before egcl.abi::+exit-before+)
-                            (:after-call egcl.abi::+exit-after-call+)) id))
+                            (:after-call egcl.abi::+exit-after-call+)
+                            (:after-poll egcl.abi::+exit-after-poll+)) id))
 
 (defun emit-recipe-exit (c core recipe id phase load store)
   (let ((homes (core-function-homes core)))
@@ -108,15 +109,15 @@
       (egcl.abi::mark-label c commit)
       (move (assigned-location plan (first (machine-op-outputs op)) (+ at 2)) '(:reg 0)))))
 
-(defun emit-return-barrier (c core recipe id load store)
-  ;; The callee may have invalidated this body while it was suspended.
-  ;; Both primary and packet publication have already completed here.
+(defun emit-return-barrier (c core recipe id phase load store)
+  ;; A successful poll or managed call may have invalidated this body.
+  ;; Test only after GC has rewritten homes or results have committed.
   (let ((valid (gensym)))
     (egcl.abi::octets c #x4c #x8b #x1d)
     (egcl.abi::reference c egcl.abi::+return-barrier+ id)
     (egcl.abi::octets c #x4d #x85 #xdb #x0f #x84)
     (egcl.abi::reference c 0 valid)
-    (emit-recipe-exit c core recipe id :after-call load store)
+    (emit-recipe-exit c core recipe id phase load store)
     (egcl.abi::mark-label c valid)))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
@@ -161,11 +162,21 @@
                       t)))
                  (:entry (moves (move-schedule-entry schedule)))
                  (:before (moves (gethash id (move-schedule-before schedule))))
+                 (:after-poll
+                  (when return-barriers
+                    ;; No Core definition commits inside a poll. In
+                    ;; particular CONS has not allocated its result yet.
+                    (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
+                           (before (gethash key (assignment-recipes plan))))
+                      (assert before)
+                      (loop for (home loc) in (frame-recipe-sources before)
+                            do (assert (equal loc (list :slot home))))
+                      (emit-return-barrier c core before id :after-poll load store))))
                  (:after
                   (when return-barriers
                     (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
                            (after (gethash key (assignment-recipes plan))))
-                      (when after (emit-return-barrier c core after id load store))))
+                      (when after (emit-return-barrier c core after id :after-call load store))))
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (loop for (label pairs target) in (move-schedule-stubs schedule) do

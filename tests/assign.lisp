@@ -212,3 +212,14 @@
       do (egcl.abi::save-test (format nil "REBIND-~A-T1" name) id 1 1 1 ops)
          (save-assigned (format nil "REBIND-~A" name)
                         (build-assigned-machine (test-core 1 1 ops) id 1) nil t))
+
+;; Equal arguments bypass the only named call. Redefinition must be
+;; noticed at the poll itself, even with no subsequent return barrier.
+(loop for name in '("POLL" "CONS")
+      for id from 18
+      for head in '((1 :poll) (1 :cons 2 0 1))
+      for ops = (cons head '((2 :branch-eq 0 1 done) (3 :call 0 0 0)
+                             (4 :label done) (5 :return 0 2)))
+      do (egcl.abi::save-test (format nil "ACTIVE-~A-T1" name) id 1 3 3 ops)
+         (save-assigned (format nil "ACTIVE-~A" name)
+                        (build-assigned-machine (test-core 3 3 ops) id 1) nil t))

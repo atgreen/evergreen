@@ -32,6 +32,7 @@ pub(crate) enum Destination {
 pub enum Phase {
     Before,
     AfterCall,
+    AfterPoll,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -408,11 +409,11 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 Destination::ReturnBarrier(value)
             }
-            EXIT_BEFORE | EXIT_AFTER_CALL => {
-                let phase = if kind == EXIT_BEFORE {
-                    Phase::Before
-                } else {
-                    Phase::AfterCall
+            EXIT_BEFORE | EXIT_AFTER_CALL | EXIT_AFTER_POLL => {
+                let phase = match kind {
+                    EXIT_BEFORE => Phase::Before,
+                    EXIT_AFTER_CALL => Phase::AfterCall,
+                    _ => Phase::AfterPoll,
                 };
                 Destination::Resume(value, phase, Some(exit_extent(before, ranged, homes)?))
             }
@@ -479,11 +480,30 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let phase = match r.word()? {
             0 => Phase::Before,
             1 => Phase::AfterCall,
+            2 => Phase::AfterPoll,
             _ => return Err(LoadError::Resume),
         };
         let pc = r.word()?;
         if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert((operation, phase)) {
             return Err(LoadError::Resume);
+        }
+        if phase == Phase::AfterPoll {
+            // TEST EAX,EAX and JNE transfer follow the mapped return.
+            // The landing is exactly after the status check.
+            let ret = pc.checked_sub(8).ok_or(LoadError::Resume)?;
+            if prev.is_none_or(|(op, start)| op != operation || start >= ret)
+                || polls.binary_search(&ret).is_err()
+                || !text[ret as usize..].starts_with(&[0x85, 0xc0, 0x0f, 0x85])
+                || !matches!(
+                    patches
+                        .binary_search_by_key(&(ret + 4), |(p, _)| *p)
+                        .ok()
+                        .map(|i| &patches[i].1),
+                    Some(Destination::Local(_))
+                )
+            {
+                return Err(LoadError::Resume);
+            }
         }
         if phase == Phase::AfterCall {
             let call = *pending.next().ok_or(LoadError::Resume)?;
@@ -522,7 +542,14 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             let Some(
                 [
                     (skip, Destination::Local(valid)),
-                    (jump, Destination::Resume(site, Phase::AfterCall, Some(_))),
+                    (
+                        jump,
+                        Destination::Resume(
+                            site,
+                            phase @ (Phase::AfterCall | Phase::AfterPoll),
+                            Some(_),
+                        ),
+                    ),
                 ],
             ) = patches.get(index + 1..index + 3)
             else {
@@ -531,7 +558,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             if *skip != pos + 9
                 || *valid != jump + 4
                 || site != op
-                || !barriers.insert((*op, pos - 3))
+                || !barriers.insert((*op, *phase, pos - 3))
             {
                 return Err(LoadError::Resume);
             }
@@ -550,8 +577,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
     }
     if !barriers.is_empty() {
-        for r in resumes.iter().filter(|r| r.phase == Phase::AfterCall) {
-            if !barriers.remove(&(r.operation, r.pc)) {
+        if resumes
+            .iter()
+            .filter(|r| r.phase == Phase::AfterPoll)
+            .count()
+            != polls.len()
+        {
+            return Err(LoadError::Resume);
+        }
+        for r in resumes.iter().filter(|r| r.phase != Phase::Before) {
+            if !barriers.remove(&(r.operation, r.phase, r.pc)) {
                 return Err(LoadError::Resume);
             }
         }
