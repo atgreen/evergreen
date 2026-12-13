@@ -46,8 +46,14 @@ The [upgrade probe](upgrade.lisp) continues through WITH-UPGRADABILITY.
 The original macro installs definitions for both phases. CASE in the
 helper checks target key identity, a single evaluation, empty clauses
 and defaults. Extending this prefix through LOAD-UIOP-DEBUG-UTILITY
-fails to link READ-FROM-STRING. The full provider stops earlier in the
-compilation process, at DEFINE-MODIFY-MACRO on line 1339, before linking.
+fails to link READ-FROM-STRING.
+
+The [APPENDF probe](appendf.lisp) uses that same prefix and extracts the
+original DEFINE-MODIFY-MACRO form from the later list utilities. It uses
+the real WITH-UPGRADABILITY macro, skipping the intervening debug utility.
+Compile-time and native calls check argument order, result identity, a
+DEFSETF accessor and a symbol macro. The full provider next reaches
+CHECK-TYPE in LENGTH=N-P at line 1342 before linking.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

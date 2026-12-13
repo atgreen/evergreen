@@ -320,6 +320,9 @@ NTH, CAR, CDR and REST and evaluates successive pairs in order.
 [Generalized places](../tests/preview/places.lisp) support short and
 long DEFSETF, DEFINE-SETF-EXPANDER, VALUES, PUSH, POP, INCF and DECF.
 Target macros can call GET-SETF-EXPANSION with their lexical environment.
+[DEFINE-MODIFY-MACRO](../tests/asdf/appendf.lisp) accepts required,
+optional and rest parameters. Compile-time and native calls share the
+same expansion, evaluating place arguments once before the update.
 See [restart support](conditions.md#restart-support-in-the-compiler-preview)
 for CHECK-TYPE correction and ASSERT retry.
 Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)

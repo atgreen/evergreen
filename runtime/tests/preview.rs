@@ -2202,6 +2202,24 @@ fn asdf_with_upgradability() {
 }
 
 #[test]
+fn asdf_appendf() {
+    // LOAD-UIOP-DEBUG-UTILITY still requires a native reader. Run the
+    // original APPENDF definition under the actual WITH-UPGRADABILITY.
+    let source = include_str!("../../lisp/asdf.lisp");
+    let start = source.find("  (define-modify-macro appendf ").unwrap();
+    let end = source.find("  (defun length=n-p ").unwrap();
+    let definition = &source[start..end];
+    let probe = include_str!("../../tests/asdf/appendf.lisp");
+    let result = "((:SECOND :FIRST :PLACE) (1 2 3 4) T 11 13 (13 :A :B :C) (13 :A :B :C))";
+    asdf_prefix_probe(
+        "appendf",
+        ";;; Magic debugging help",
+        &format!("(with-upgradability ()\n{definition})\n{probe}"),
+        &format!("{result}\n{result}\n(1 2)\n(1 2)\n"),
+    );
+}
+
+#[test]
 fn asdf_substring_search() {
     for tier in ["T1", "allocated"] {
         run(

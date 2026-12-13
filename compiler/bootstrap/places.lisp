@@ -155,3 +155,29 @@
               (make-defsetf-expander s args)
               (build-expander s (first args) (rest args) nil)))
     (when loadp (record-action s form))))
+
+(defun build-modify-expander (s definition)
+  ;; Adapt Evergreen's DEFINE-MODIFY-MACRO argument forwarding. Let
+  ;; the ordinary expander binder evaluate optional defaults and bind
+  ;; supplied-p flags, but forward only the positional arguments and rest.
+  (destructuring-bind (parameters function &optional (doc nil docp)) definition
+    (when docp (check-type doc string))
+    (check-type function symbol)
+    (let ((place (gensym "PLACE")) (vars nil) (rest nil) (optional nil))
+      (loop for (spec . more) on parameters do
+        (cond ((and (eq spec '&optional) (not optional)) (setf optional t))
+              ((eq spec '&rest)
+               (unless (and (= (length more) 1) (symbolp (car more)) (car more))
+                 (error "Invalid &REST in modifying macro ~S" parameters))
+               (setf rest (car more))
+               (return))
+              ((member spec lambda-list-keywords)
+               (error "Invalid modifying macro parameter ~S" spec))
+              ((symbolp spec) (push spec vars))
+              ((and optional (consp spec) (symbolp (car spec))) (push (car spec) vars))
+              (t (error "Invalid modifying macro parameter ~S" spec))))
+      (let ((bind (build-expander s (cons place parameters)
+                                  `((list* ,place ,@(nreverse vars) ,rest)) nil)))
+        (lambda (form env)
+          (let ((arguments (funcall bind form env)))
+            (expand-modification s (car arguments) env function (cdr arguments))))))))

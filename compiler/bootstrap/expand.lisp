@@ -300,12 +300,14 @@
                (compile-helper s (first tail) (host-function-body name (rest tail))))))
       (t
        (let* ((compiler-p (eq op (standard-name s "DEFINE-COMPILER-MACRO")))
+              (modify-p (eq op (standard-name s "DEFINE-MODIFY-MACRO")))
               (table (cond (compiler-p (session-compiler-macros s))
-                           ((eq op (standard-name s "DEFMACRO")) (session-macros s))
+                           ((or modify-p (eq op (standard-name s "DEFMACRO"))) (session-macros s))
                            ((eq op (standard-name s "DEFTYPE")) (session-types s))
                            (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
          (setf (gethash name table)
-               (build-expander s (first tail) (rest tail) compiler-p))
+               (if modify-p (build-modify-expander s tail)
+                   (build-expander s (first tail) (rest tail) compiler-p)))
          (when (eq table (session-macros s))
            (let ((old (assoc name (session-source-macros s))))
              (if old (setf (cdr old) (gethash name table))
@@ -429,7 +431,8 @@
        (select-package w (string (second form)))
        (when loadp (record-action s form)))
       ((member op (mapcar (lambda (name) (standard-name s name))
-                          '("DEFUN" "DEFMACRO" "DEFTYPE" "DEFCONSTANT" "DEFINE-COMPILER-MACRO")))
+                          '("DEFUN" "DEFMACRO" "DEFTYPE" "DEFCONSTANT" "DEFINE-COMPILER-MACRO"
+                            "DEFINE-MODIFY-MACRO")))
        (install-definition s form mode loadp))
       (t
        (when mode (funcall (compile-helper s nil (list form) env)))
