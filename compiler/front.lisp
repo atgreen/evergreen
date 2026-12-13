@@ -1009,7 +1009,14 @@ slots. Assign each ID before following any edge, including backedges."
              (let* ((slot (slot-for x))
                     (actuals (if (eq (car x) (standard-name s "FUNCALL"))
                                  (cddr x) (cdr x))))
-               (unless slot (error "Unknown seed callee ~S" (call-name s x)))
+               (unless slot
+                 ;; Keep failure reporting independent of the list printer.
+                 (flet ((head (item)
+                          (dotimes (i 3) (when (consp item) (setf item (car item))))
+                          (if (symbolp item) item :non-symbol)))
+                   (error "Unknown seed callee ~S in ~S (operator ~S, argument ~S)"
+                          (head (call-name s x)) (head (if (consp name) (second name) name))
+                          (head x) (head (second x)))))
                ;; Resolve the three standard function designators without
                ;; constructing a host function or modifying the source form.
                (when (eq (call-name s x) (standard-name s "MAKE-HASH-TABLE"))

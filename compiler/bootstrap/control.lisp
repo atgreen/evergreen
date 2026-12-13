@@ -327,7 +327,29 @@
                     (list nil)))
           (let () ,@body))))))
 
+;; Adapt Evergreen's WITH-SLOTS and WITH-ACCESSORS. Each name expands
+;; to a place, so stores use the same expansion as explicit slot access.
+(defun expand-instance-bindings (s form)
+  (destructuring-bind (op bindings instance &body body) form
+    (let ((object (gensym "INSTANCE"))
+          (slots (eq op (standard-name s "WITH-SLOTS"))))
+      `(let ((,object ,instance))
+         (,(standard-name s "SYMBOL-MACROLET")
+          ,(mapcar (lambda (binding)
+                     (destructuring-bind (var target)
+                         (if (and slots (symbolp binding)) (list binding binding) binding)
+                       (unless (and (symbolp var) (symbolp target))
+                         (error "Invalid instance binding in ~S" op))
+                       (list var (if slots
+                                     (list (standard-name s "SLOT-VALUE") object (list 'quote target))
+                                     (list target object)))))
+                   bindings)
+          ,@body)))))
+
 (defun install-conditionals (s)
+  (dolist (name '("WITH-ACCESSORS" "WITH-SLOTS"))
+    (setf (gethash (standard-name s name) (session-macros s))
+          (lambda (form env) (declare (ignore env)) (expand-instance-bindings s form))))
   (setf (gethash (standard-name s "WITH-COMPILATION-UNIT") (session-macros s))
         (lambda (form env) (declare (ignore env)) (compilation-unit-form s form)))
   (setf (gethash (standard-name s "WITH-STANDARD-IO-SYNTAX") (session-macros s))
