@@ -2155,16 +2155,36 @@ fn top_level_actions_and_read_time_values() {
     }
 }
 
+fn asdf_prefix_probe(name: &str, boundary: &str, probe: &str, expected: &str) {
+    let (prefix, _) = include_str!("../../lisp/asdf.lisp")
+        .split_once(boundary)
+        .unwrap();
+    let dir = std::env::temp_dir().join(format!("egcl-{name}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join(format!("{name}.lisp"));
+    std::fs::write(&script, format!("{prefix}\n{probe}")).unwrap();
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script.to_str().unwrap()],
+            Ok(expected),
+        );
+    }
+    std::fs::remove_file(script).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn asdf_with_upgradability() {
+    asdf_prefix_probe(
+        "upgrade",
+        ";;; Magic debugging help",
+        include_str!("../../tests/asdf/upgrade.lisp"),
+        "(:DEFINITION 1)\n(:DEFINITION 1)\n(:EMPTY 1)\n(:KEY 1)\n(NIL 1)\n(:READY 1)\nNIL\n1\n",
+    );
+}
+
 #[test]
 fn asdf_substring_search() {
-    let (prefix, _) = include_str!("../../lisp/asdf.lisp")
-        .split_once(";;;; General Purpose Utilities for ASDF")
-        .unwrap();
-    let probe = include_str!("../../tests/asdf/frob.lisp");
-    let dir = std::env::temp_dir().join(format!("egcl-frob-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let script = dir.join("frob.lisp");
-    std::fs::write(&script, format!("{prefix}\n{probe}")).unwrap();
     for tier in ["T1", "allocated"] {
         run(
             &[
@@ -2175,13 +2195,13 @@ fn asdf_substring_search() {
             ],
             Ok("\"result\"\n(T T T T NIL NIL NIL T T T)\n3\n1\n3\n1\n1\n1\n1\n1\n2\nNIL\nNIL\n"),
         );
-        run(
-            &["--tier", tier, "--script", script.to_str().unwrap()],
-            Ok(&"(\"a*a*\" \"\" T \"!abc!abc\")\n".repeat(2)),
-        );
     }
-    std::fs::remove_file(script).unwrap();
-    std::fs::remove_dir(dir).unwrap();
+    asdf_prefix_probe(
+        "frob",
+        ";;;; General Purpose Utilities for ASDF",
+        include_str!("../../tests/asdf/frob.lisp"),
+        &"(\"a*a*\" \"\" T \"!abc!abc\")\n".repeat(2),
+    );
 }
 
 #[test]

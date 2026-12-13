@@ -41,7 +41,13 @@ symbol identity and external status in each package.
 The [substring probe](frob.lisp) continues through COMPATFMT. A macro
 and a native call both run FROB-SUBSTRINGS with replacement, omission,
 no match and a callback that writes twice through the local emitter.
-The next failure is WITH-UPGRADABILITY on line 1240.
+
+The [upgrade probe](upgrade.lisp) continues through WITH-UPGRADABILITY.
+The original macro installs definitions for both phases. CASE in the
+helper checks target key identity, a single evaluation, empty clauses
+and defaults. Extending this prefix through LOAD-UIOP-DEBUG-UTILITY
+fails to link READ-FROM-STRING. The full provider stops earlier in the
+compilation process, at DEFINE-MODIFY-MACRO on line 1339, before linking.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

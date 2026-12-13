@@ -121,26 +121,31 @@
              (,(name 'setf) ,var nil)
              ,result))))))
 
-(defun expand-ecase (s form env)
+(defun expand-case (s form env)
   (declare (ignore env))
   (destructuring-bind (op keyform &rest clauses) form
-    (declare (ignore op))
-    ;; As in Evergreen lib/boot.lisp, NIL names no keys, (NIL) names one.
+    ;; Evergreen lib/boot.lisp: NIL names no keys, (NIL) names one.
+    ;; A matched clause with no body returns NIL. Only CASE has defaults.
     (let ((key (gensym "KEY")) (keys nil) (branches nil))
-      (loop for (head . body) in clauses
-            for choices = (if (listp head) head (list head)) do
-        (dolist (choice choices) (push choice keys))
-        (when choices
-          (push `((or ,@(loop for choice in choices collect `(eql ,key ',choice)))
-                  ,@(or body '(nil))) branches)))
-      `(let ((,key ,keyform))
-         (cond ,@(nreverse branches)
-               (t (,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
-                   :datum ,key :expected-type '(,(standard-name s "MEMBER") ,@(nreverse keys)))))))))
+      (loop for tail on clauses for (head . body) = (car tail) do
+        (cond ((and (eq op 'case) (member head '(t otherwise)))
+               (when (cdr tail) (error "CASE default must be last"))
+               (push `(t ,@(or body '(nil))) branches))
+              (head
+               (let ((choices (if (listp head) head (list head))))
+                 (dolist (choice choices) (push choice keys))
+                 (push `((or ,@(loop for choice in choices collect `(eql ,key ',choice)))
+                         ,@(or body '(nil))) branches)))))
+      (unless (eq op 'case)
+        (push `(t (,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
+                   :datum ,key :expected-type '(,(standard-name s "MEMBER") ,@(nreverse keys))))
+              branches))
+      `(let ((,key ,keyform)) (cond ,@(nreverse branches))))))
 
 (defun install-conditionals (s)
-  (setf (gethash (standard-name s "ECASE") (session-macros s))
-        (lambda (form env) (expand-ecase s form env)))
+  (dolist (name '("CASE" "ECASE"))
+    (setf (gethash (standard-name s name) (session-macros s))
+          (lambda (form env) (expand-case s form env))))
   (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))

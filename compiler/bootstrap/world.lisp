@@ -69,7 +69,7 @@
                  notinline inline locally ftype optimize declaration
                  speed safety debug space compilation-speed ignorable dynamic-extent
                  assoc nth-value first second third fourth fifth sixth seventh eighth ninth tenth
-                 rest nth nthcdr or and not cond))
+                 rest nth nthcdr or and not cond case otherwise))
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
