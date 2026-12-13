@@ -35,7 +35,7 @@
                    (emit (key 'root-mask)
                          (loop for r in available sum (ash 1 (position r regs))))))))
       (loop for (name . values) in schema
-            do (if (member name '(x64 arm64)) (target name values)
+            do (if (member name '(x64 arm64 s390x)) (target name values)
                    (progn (assert (= 1 (length values)))
                           (emit (symbol-name name) (first values)))))
       (nreverse output))))
