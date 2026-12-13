@@ -5,6 +5,12 @@
     (octets code #x48 #x83 #xc0 #x02)
     (little code #x1234abcd 4)
     (little code -2 8)
+    ;; Use host bignums as an independent oracle for the tagged bytes.
+    (dolist (pair '((-4611686018427387904 0) (4611686018427387903 0)
+                    (4611686018427387903 -4611686018427387904)
+                    (2147483648 1) (0 -1)))
+      #+sbcl (little code (* 2 (- (car pair) (second pair))) 8)
+      #+egcl (little-tagged-difference code (car pair) (second pair)))
     ;; Share one stub across both sites. The buffer must grow twice.
     (emit-profile code +profile-call+ 7)
     (emit-profile code +profile-call+ 8)

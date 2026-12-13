@@ -25,6 +25,14 @@
 (defun little (code value width)
   (let ((bytes (body-code-bytes code)))
     (dotimes (i width) (vector-push-extend (ldb (byte 8 (* 8 i)) value) bytes))))
+(defun little-tagged-difference (code value &optional (base 0))
+  ;; Emit 2*(value-base) modulo 2^64. A target fixnum can hold either
+  ;; half, but neither the unsigned span nor the tagged limit in general.
+  (let* ((lo (- (ldb (byte 31 0) value) (ldb (byte 31 0) base)))
+         (hi (- (- (ash value -31) (ash base -31)) (if (minusp lo) 1 0))))
+    (little code (+ lo lo) 4)
+    (little code hi 4)))
+
 (defun mark-label (code label)
   (assert (not (assoc label (body-code-labels code))))
   (push (cons label (pc code)) (body-code-labels code)))
@@ -528,11 +536,11 @@
   (assert (<= low high))
   (octets c #xa8 +fixnum-mask+ #x0f #x85)
   (reference c 0 miss)
-  (unless (and (= low (- (ash 1 62))) (= high (1- (ash 1 62))))
+  (unless (and (= low -4611686018427387904) (= high 4611686018427387903))
     (unless (zerop low)
-      (octets c #x49 #xbb) (little c (* low 2) 8)
+      (octets c #x49 #xbb) (little-tagged-difference c low)
       (octets c #x4c #x29 #xd8))
-    (octets c #x49 #xbb) (little c (* (- high low) 2) 8)
+    (octets c #x49 #xbb) (little-tagged-difference c high low)
     (octets c #x49 #x39 #xc3 #x0f #x82)
     (reference c 0 miss)))
 
@@ -1166,7 +1174,7 @@
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))
                (emit #x48 #xb8)
-               (little c (ash number 1) 8)
+               (little-tagged-difference c number)
                (store-home dst 0)))
             ((:single-add :single-mul)
              (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
