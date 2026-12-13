@@ -21,6 +21,8 @@ def measure(args):
                 command = ["sbcl", "--script", "bench/allocator/measure.lisp", args.abi, root]
                 if args.chain:
                     command.append("chain")
+                elif args.reuse:
+                    command.append("reuse")
                 lines = subprocess.check_output(command, text=True).splitlines()
                 assert len(lines) == 4
                 for line in lines:
@@ -53,7 +55,9 @@ if __name__ == "__main__":
     parser.add_argument("csv", type=Path)
     parser.add_argument("--base", help="compiler tree for the previous revision")
     parser.add_argument("--current", default=".", help="candidate compiler tree")
-    parser.add_argument("--chain", action="store_true", help="measure long and short integer graphs")
+    case = parser.add_mutually_exclusive_group()
+    case.add_argument("--reuse", action="store_true", help="measure repeated single-float inputs")
+    case.add_argument("--chain", action="store_true", help="measure long and short integer graphs")
     parser.add_argument("--abi", help="generated abi.lisp")
     options = parser.parse_args()
     if options.base:

@@ -148,3 +148,64 @@ sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" . "$dir/new"
 cmp "$dir/base.bin" "$dir/new.bin"
 cmp "$dir/base.s" "$dir/new.s"
 ```
+
+## Reusing checked single-float inputs
+
+The [reuse fixture](../../tests/single.lisp) multiplies two arguments,
+adds them in reverse order, squares the first argument and combines the
+first two results. After a poll it adds the two arguments again. The
+allocator can keep checked inputs in the vector bank until the poll.
+With no available persistent registers the square still needs only one
+extraction. These counts compare `47c6873` with input reuse. Each tag
+comparison count is the same on x86-64 and AArch64. Text sizes exclude
+the x86-64 object header and maps.
+
+| Persistent FP registers | Earlier checks | New checks | Earlier bytes | New bytes |
+|---:|---:|---:|---:|---:|
+| 0 | 10 | 9 | 567 | 547 |
+| 1 | 9 | 7 | 558 | 518 |
+| 2 | 8 | 5 | 546 | 483 |
+| 3 | 8 | 4 | 546 | 469 |
+| 4 | 8 | 4 | 546 | 469 |
+
+The [paired assignment run](reuse-x64.csv) uses the full FP bank and
+two tagged registers on CPU 0 of an Intel Core Ultra 7 255H running
+Linux and SBCL 2.6.10. All four 95% intervals include parity. This
+measures compiler CPU time. Execution speed remains unmeasured.
+
+| Core | Target | Base µs | New µs | Paired ratio | 95% interval |
+|---|---|---:|---:|---:|---:|
+| Reuse | x86-64 | 27.343 | 27.204 | 1.0012 | 0.9812–1.0284 |
+| Reuse | AArch64 | 27.486 | 27.179 | 1.0111 | 0.9800–1.0266 |
+| Integer | x86-64 | 27.311 | 26.864 | 1.0018 | 0.9764–1.0301 |
+| Integer | AArch64 | 26.635 | 26.823 | 0.9960 | 0.9797–1.0233 |
+
+An [earlier pressure run](reuse-control-x64.csv) overlapped other builds.
+It showed a slowdown on Arm single-float assignment (1.0821,
+1.0347–1.1846) and also on the x86-64 integer control (1.1125,
+1.0207–1.1723). The control skips FP assignment entirely. The spread
+limits attribution, and the reuse fixture measures a different graph.
+A [repeat of the pressure run](reuse-recheck-x64.csv) after all builds
+finished gave a smaller increase for Arm single-float assignment
+(21.853 to 22.187 µs, paired ratio 1.0123, interval 1.0070–1.0155).
+The x86-64 single-float interval included parity (1.0044,
+0.9977–1.0209), as did both integer controls.
+
+Run the commands below from the repository root. Omit `--reuse` for
+the original pressure fixture. The assembly checks count comparisons
+in these specific functions.
+
+```sh
+dir=$(mktemp -d)
+git archive 47c6873 compiler | tar -xf - -C "$dir"
+sbcl --script abi/generate.lisp "$dir"
+taskset -c 0 python3 bench/allocator/run.py "$dir/cost.csv" \
+    --reuse --base "$dir" --abi "$dir/abi.lisp"
+sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" "$dir" "$dir/base" reuse
+sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" . "$dir/new" reuse
+for f in "$dir"/{base,new}-*.text; do
+    wc -c "$f"
+    objdump -D -b binary -mi386:x86-64 "$f" | grep -c 'cmp.*%eax'
+    grep -c '^cmp w9,#' "${f%.text}.s"
+done
+```

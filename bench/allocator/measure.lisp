@@ -26,9 +26,10 @@
         (format t "~A,~A,~D,~D,~D,~D~%" name target count elapsed allocated spills)))))
 
 (dolist (target '(:x64 :arm64))
-  (if (equal "chain" (fourth sb-ext:*posix-argv*))
-      (measure-assignments (integer-chain 128) "chain" target 4)
-      (measure-assignments (single-pressure-core) "single" target))
+  (let ((case (fourth sb-ext:*posix-argv*)))
+    (cond ((equal "chain" case) (measure-assignments (integer-chain 128) "chain" target 4))
+          ((equal "reuse" case) (measure-assignments (single-reuse-core) "reuse" target))
+          (t (measure-assignments (single-pressure-core) "single" target))))
   (measure-assignments
    (make-core-function :arity 4 :homes 8
      :operations '((1 :add 4 0 1) (2 :sub 5 2 3) (3 :add 6 5 5)

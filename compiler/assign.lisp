@@ -34,10 +34,10 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun assigned-location (allocation name point)
   (fragment-location (fragment-at allocation name point)))
 
-;; S and XMM registers carry an unboxed copy of a computed single.
+;; S and XMM registers carry an unboxed copy of a checked single.
 ;; The tagged assignment remains valid at every recovery point, so
 ;; dropping a copy never requires another spill slot or a root map.
-(defstruct single-placement op inputs result)
+(defstruct single-placement op inputs loads result)
 
 (defun single-register-count (target)
   (ecase target (:x64 16) (:arm64 32)))
@@ -50,37 +50,52 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defstruct single-demand reg uses)
 
 (defun allocate-single-run (ops bank table)
-  ;; Index demand by SSA name and by physical register. Only a new
-  ;; result needs to search the bank for a free register or a victim.
+  ;; Index demand by SSA name and by physical register. A missing
+  ;; input or a result with another use can request a register.
   (let ((demands (make-hash-table)) (resident (make-array 32 :initial-element nil)))
     (loop for op in (reverse ops) for p downfrom (length ops) do
       (dolist (name (machine-op-inputs op))
         (let ((demand (or (gethash name demands)
                           (setf (gethash name demands) (make-single-demand)))))
           (push p (single-demand-uses demand)))))
-    (loop for op in ops for p from 1
-          for inputs = (loop for arg in (machine-op-inputs op)
-                             for demand = (gethash arg demands)
-                             for use = (pop (single-demand-uses demand))
-                             do (assert (= p use))
-                             collect (single-demand-reg demand))
-          for result = (gethash (first (machine-op-outputs op)) demands)
-          for next = (and result (first (single-demand-uses result)))
-          for dst = (when next
-                      (loop with farthest = next with victim
-                            for reg in bank
-                            for old = (aref resident reg)
-                            for needed = (and old (first (single-demand-uses old)))
-                            unless needed return reg
-                            when (> needed farthest)
-                              do (setf farthest needed victim reg)
-                            finally (return victim)))
-          do (when dst
-               (let ((old (aref resident dst)))
-                 (when old (setf (single-demand-reg old) nil))
-                 (setf (aref resident dst) result (single-demand-reg result) dst)))
-             (setf (gethash (instruction-id (machine-op-source op)) table)
-                   (make-single-placement :op op :inputs inputs :result dst)))))
+    (labels ((reserve (demand &optional locked)
+               ;; A later input cannot evict the first before the ALU
+               ;; reads it. An unread second input has next use P, so
+               ;; it cannot lose to any future use of the first.
+               (let* ((next (and demand (first (single-demand-uses demand))))
+                      (dst (when next
+                             (loop with farthest = next with victim
+                                   for r in bank
+                                   for old = (aref resident r)
+                                   for needed = (and old (first (single-demand-uses old)))
+                                   unless (eql r locked) do
+                                     (unless needed (return r))
+                                     (when (> needed farthest)
+                                       (setf farthest needed victim r))
+                                   finally (return victim)))))
+                 (when dst
+                   (let ((old (aref resident dst)))
+                     (when old (setf (single-demand-reg old) nil))
+                     (setf (aref resident dst) demand (single-demand-reg demand) dst)))))
+             (consume (demand p)
+               (assert (= p (pop (single-demand-uses demand))))))
+      (loop for op in ops for p from 1
+            for (left right) = (machine-op-inputs op)
+            for a = (gethash left demands) for b = (gethash right demands)
+            for same = (eq a b)
+            for loads = 0 do
+        (consume a p)
+        (when same (consume a p))
+        (let* ((x (or (single-demand-reg a)
+                      (progn (setf loads 1) (or (reserve a) 0))))
+               (y (if same x
+                      (progn
+                        (consume b p)
+                        (or (single-demand-reg b)
+                            (progn (incf loads 2) (or (reserve b x) 1))))))
+               (dst (reserve (gethash (first (machine-op-outputs op)) demands))))
+          (setf (gethash (instruction-id (machine-op-source op)) table)
+                (make-single-placement :op op :inputs (list x y) :loads loads :result dst)))))))
 
 (defun verify-single-registers (machine plan)
   (let ((limit (single-register-count (machine-function-target machine)))
@@ -97,9 +112,19 @@ lets the overflow edge invert an in-place operation modulo word size."
             (incf count)
             (assert (and (eq op (single-placement-op choice))
                          (= 2 (length (single-placement-inputs choice)))))
+            (setf (aref state 0) nil (aref state 1) nil)
+            (let ((loads (single-placement-loads choice)))
+              (assert (typep loads '(unsigned-byte 2)))
+              (loop for reg in (single-placement-inputs choice)
+                    for name in (machine-op-inputs op) for i from 0
+                    when (logbitp i loads) do
+                      (assert (or (= reg i) (logbitp reg mask)))
+                      (setf (aref state reg) name)))
+            ;; Both reads occur after both loads. Check for accidental
+            ;; aliasing even when each load was individually legal.
             (loop for reg in (single-placement-inputs choice)
                   for name in (machine-op-inputs op)
-                  when reg do (assert (eq name (aref state reg))))
+                  do (assert (eq name (aref state reg))))
             (when dst
               (assert (logbitp dst mask))
               (setf (aref state dst) (first (machine-op-outputs op))))))))

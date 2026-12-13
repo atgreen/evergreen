@@ -59,3 +59,23 @@ pub fn pressure(w: &mut Window, bodies: &[usize]) {
         }
     }
 }
+
+pub fn reuse(w: &mut Window, bodies: &[usize]) {
+    let nan = f32::from_bits(0x7fc00000);
+    for &body in bodies {
+        for (a, b, expected) in [
+            (3.0, 2.0, [11.0, 9.0, 5.0]),
+            (-0.0, -0.0, [0.0, 0.0, -0.0]),
+            (f32::from_bits(0xffc0abcd), 1.0, [nan; 3]),
+        ] {
+            let args = [single(a), single(b)];
+            let out = unsafe { w.invoke_values(body, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(out, expected.map(single));
+        }
+        for bad in [0, single(3.0) | 0x100] {
+            for args in [[bad, single(2.0)], [single(3.0), bad]] {
+                assert_eq!(unsafe { w.invoke(body, &args) }, Err(4));
+            }
+        }
+    }
+}

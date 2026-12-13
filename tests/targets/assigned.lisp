@@ -129,6 +129,9 @@
     (save-unit 365 (arm64-assembly (build-assigned-machine (single-exit-core) 365 1
                                                          :target :arm64 :guard-fixnums t)
                                   :installable t))
+    (save-unit 374 (arm64-t1-assembly (single-reuse-core) 374 1))
+    (dotimes (n 5)
+      (save-unit (+ 375 n) (arm64-assembly (single-reuse-machine :arm64 n) :installable t)))
     (save-unit 372 (arm64-t1-assembly (prefix-core) 372 1))
     (save-unit 373 (arm64-assembly (prefix-machine :arm64) :installable t))
     (save-unit 370 (arm64-t1-assembly (spill-chain-core) 370 1))

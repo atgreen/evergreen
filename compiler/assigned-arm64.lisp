@@ -769,12 +769,13 @@
                          (if choice (single-locations machine choice)
                              (values (loop for home in (rest args) collect (list :slot home))
                                      (list :slot (first args))))
-                       (loop for src in inputs for i from 0 unless (nth i regs) do
+                       (loop for src in inputs for i from 0
+                             when (or (null choice) (logbitp i (single-placement-loads choice))) do
                          (load-into 9 src)
                          (line "cmp w9,#~D" egcl.abi::+single-tag+)
                          (line "b.ne ~A" (label number-error))
                          (line "lsr x9,x9,#32")
-                         (line "fmov s~D,w9" i))
+                         (line "fmov s~D,w9" (or (nth i regs) i)))
                        (line "~A s~D,s~D,s~D" (if (eq kind :single-add) "fadd" "fmul")
                              r (or (first regs) 0) (or (second regs) 1))
                        (line "fcmp s~D,s~D" r r)
