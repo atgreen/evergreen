@@ -31,9 +31,9 @@ fn main() {
     let id = match tier.as_str() {
         "BASE" | "TRAIN" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
-        "DIRECT4" | "TEST4" | "POLL4" | "RANGE4" | "PHI4" | "BOUNDS4" | "ENTRY" | "ENTRY4"
-        | "PGO" | "PGO4" | "HOMES" | "SPEC" | "REG" | "EGCL" | "FOUR" | "TOP" | "BOTTOM"
-        | "TOP-T2" | "BOTTOM-T2" => w
+        "DIRECT4" | "TEST4" | "POLL4" | "RANGE4" | "PHI4" | "BOUNDS4" | "TIES4" | "MATCH4"
+        | "ENTRY" | "ENTRY4" | "PGO" | "PGO4" | "HOMES" | "SPEC" | "REG" | "EGCL" | "FOUR"
+        | "TOP" | "BOTTOM" | "TOP-T2" | "BOTTOM-T2" => w
             .install_specialized(verify(&variant).unwrap(), original, &[callee])
             .unwrap(),
         _ => panic!("unknown tier"),
@@ -126,6 +126,8 @@ fn main() {
             | "RANGE4"
             | "PHI4"
             | "BOUNDS4"
+            | "TIES4"
+            | "MATCH4"
             | "ENTRY"
             | "ENTRY4"
             | "PGO"

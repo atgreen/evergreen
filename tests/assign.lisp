@@ -8,6 +8,29 @@
          (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
 
+;; Copying each sum into the next accumulator must cost no moves.
+;; If the old accumulator is also returned, its interval interferes.
+(dolist (keep '(nil t))
+  (let* ((*prefer-ties* t)
+         (core (test-core 3 6 `((1 :add 3 1 0) (2 :copy 4 3)
+                                (3 :sub 5 4 2) (4 :copy 4 5) (5 :return 4 ,@(when keep '(1))))))
+         (machine (build-assigned-machine core 95 1 :guard-fixnums t))
+         (plan (machine-function-assignment machine))
+         (lhs (first (allocated-inputs machine plan 1)))
+         (sum (first (allocated-inputs machine plan 2)))
+         (copy (first (allocated-inputs machine plan 3)))
+         (sub (live-site machine 3))
+         (point (gethash sub (live-plan-positions (machine-function-liveness machine))))
+         (result (assigned-location plan (first (machine-op-outputs sub)) (+ point 2))))
+    (assert (and (eq :reg (first sum)) (equal sum copy) (equal copy result)))
+    (assert (eq keep (not (equal lhs sum))))
+    ;; Verify recovery recipes and all shuffles under register pressure.
+    (loop for n from 0 to 3 do
+      (let* ((bank (subseq (register-bank :x64) 0 n))
+             (before (let ((*prefer-ties* nil)) (assign-machine machine :bank bank)))
+             (after (assign-machine machine :bank bank)))
+        (assert (<= (assignment-spill-count after) (assignment-spill-count before)))))))
+
 (dolist (target '(:x64 :arm64))
   ;; Reconstruct the old operands before committing into home zero.
   ;; Poison cached copies so that a stale stack read cannot pass.
@@ -410,7 +433,8 @@
 
 (egcl.abi::save-test "ENTRY-BASE" 227 1 4 10 (core-function-operations (entry-core)))
 (save-assigned "ENTRY-SCALAR" (entry-machine :x64 nil))
-(save-assigned "ENTRY-GROUP" (entry-machine :x64 t))
+(let ((*prefer-ties* t))
+  (save-assigned "ENTRY-GROUP" (entry-machine :x64 t)))
 (save-assigned "ENTRY-HIGH" (attach-assignment (entry-machine :x64 t) '(13 14 12 10)))
 (save-assigned "ENTRY-SPILL" (attach-assignment (entry-machine :x64 t) nil))
 

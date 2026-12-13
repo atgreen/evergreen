@@ -627,7 +627,19 @@ Rank components by weighted uses per live position. Prefer one register
 for all active pieces, then try each piece separately if pressure
 requires splitting. Each SSA name still owns its recovery locations
 and each edge keeps its parallel copies. OSR imports the final header
-assignment. Color spills in a separate tagged pool.
+assignment.
+
+The optional `*prefer-ties*` policy considers register-demanding copies,
+two-address operands and guarded x86-64 arithmetic with distinct inputs.
+Connect the left input and result components only if every pair of active
+ranges across the two components is disjoint. When the highest-priority
+member comes up, try a register free for the entire chain. If none fits,
+fall back to the original component order. The policy never merges SSA
+names or recovery records. When an in-place guarded operation overflows,
+the cold path reverses it before restoring the pre-commit inputs. Keep the
+preference off by default pending [placement measurements](../bench/arithmetic/README.md).
+
+Color spills in a separate tagged pool.
 At each block entry, first give carried names their incoming slots
 when those slots are available. Only already colored predecessors
 participate. Assign remaining pieces the first nonoverlapping slot.

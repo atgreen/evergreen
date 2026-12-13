@@ -55,6 +55,25 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_matched(self):
+        self.make_rows(pairs.MATCHED)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="BOUNDS4")
+        self.assertEqual(output.getvalue().count("MATCH4/BOUNDS4 "), 2)
+        pairs.check_header("ARITHMETIC", "  2c5: e9 28 fe ff ff   jmp    0xf2")
+        for src, dst in [("2c5", "ef"), ("10", "f2")]:
+            with self.assertRaises(ValueError):
+                pairs.check_header("ARITHMETIC", f"  {src}: jmp 0x{dst}")
+
+    def test_ties(self):
+        self.make_rows(pairs.TIES)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="BOUNDS4")
+        self.assertEqual(output.getvalue().count("TIES4/BOUNDS4 "), 2)
+        self.assertEqual(output.getvalue().count("Compile + install"), 2)
+
     def test_bounds(self):
         self.make_rows(pairs.BOUNDS)
         output = io.StringIO()
