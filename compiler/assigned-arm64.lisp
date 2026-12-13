@@ -611,14 +611,22 @@
                    (line "ldur x0,[x0,#~D]" (- (if (eq kind :car) egcl.abi::+car-offset+
                                                    egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (move (list :slot (first args)) '(:reg 0)))
+                  (:symbol
+                   (assert installable)
+                   (record 16 (second args))
+                   (line ".inst 0x90000009") ; ADRP X9, symbol pool page
+                   (line "ldr x0,[x9]")
+                   (move (list :slot (first args)) '(:reg 0)))
                   (:nil
                    (line "ldr x0,[x28,#~D]" egcl.abi::+exec-nil+)
                    (move (list :slot (first args)) '(:reg 0)))
-                  (:branch-nil
+                  ((:branch-nil :check-end)
                    (load-into 0 (list :slot (first args)))
                    (line "ldr x9,[x28,#~D]" egcl.abi::+exec-nil+)
                    (line "cmp x0,x9")
-                   (line "b.eq ~A" (label (or target (second args)))))
+                   (if (eq kind :check-end)
+                       (line "b.ne ~A" (label arity-error))
+                       (line "b.eq ~A" (label (or target (second args))))))
                   ((:short-group :branch-eq :exit-ge :exit-lt)
                    (let* ((test (gethash id (move-schedule-comparisons schedule)))
                           (mask (if test (assigned-comparison-fixnum-mask test) 0))
