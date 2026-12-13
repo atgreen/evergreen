@@ -2197,6 +2197,13 @@ fn check_osr(files: &HashMap<String, Vec<u8>>) {
         .install_specialized(verify(&files["OSR-LOCAL-HOT"]).unwrap(), base, &[])
         .unwrap();
     osr::local(&mut w, base, hot);
+    let base = w
+        .install(verify(&files["OSR-LEXICAL-BASE"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-LEXICAL-HOT"]).unwrap(), base, &[])
+        .unwrap();
+    osr::lexical(&mut w, base, hot);
 
     let base = w
         .install(verify(&files["OSR-COUNTED-BASE"]).unwrap())

@@ -318,3 +318,7 @@
 (multiple-value-bind (base hot) (compile-osr-pair (local-loop-core) 49 1)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LOCAL-BASE" base)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LOCAL-HOT" hot))
+
+(multiple-value-bind (base hot) (compile-osr-pair (local-loop-core "preview/lexical.lisp") 50 1)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LEXICAL-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LEXICAL-HOT" hot))

@@ -24,7 +24,7 @@
                                     (bb-incoming header))))
             (assert entries)
             (unless (dedicated-preheader entries)
-              (let ((pre (make-basic-block :incoming entries)))
+              (let ((pre (make-basic-block :incoming entries :canonical (bb-canonical header))))
                 (dolist (e entries) (setf (arc-to e) pre))
                 (setf (bb-incoming header) backs changed t)
                 (connect-blocks pre header :next)))))))

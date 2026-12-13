@@ -42,7 +42,7 @@
       (10 :branch-eq 2 1 done) (11 :jump head) (12 :label done)
       (13 :return 0 2))))
 
-(defun local-loop-core ()
+(defun local-loop-core (&optional (source "preview/protected.lisp"))
   (let ((session (new-session)))
-    (with-open-file (in (merge-pathnames "preview/protected.lisp" *osr-test-path*))
+    (with-open-file (in (merge-pathnames source *osr-test-path*))
       (lower-seed session (read-target (session-world session) in) nil))))
