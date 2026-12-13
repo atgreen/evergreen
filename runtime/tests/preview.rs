@@ -2036,6 +2036,33 @@ fn lexical_function_bindings() {
 }
 
 #[test]
+fn reconcile_packages_and_sequences() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/");
+    let factory = concat!(
+        r#"((T T T T T :INTERNAL NIL T T T NIL ("Declared") "Created" "Callable" 42 NIL (NIL) T T NIL NIL) "#,
+        "(:NAME NIL :USE NIL NIL NIL NIL))\n",
+    );
+    let difference =
+        r#"(("OLD") ("A" "OLD" "B") ((2 :B)) "aaλa" T ((2 :B)) (3) ((3 :C)) ("OLD") NIL T)"#;
+    for tier in ["T1", "allocated"] {
+        let check = |name: &str, output: &str| {
+            run(
+                &["--tier", tier, "--script", &format!("{root}{name}.lisp")],
+                Ok(output),
+            )
+        };
+        check(
+            "difference",
+            &format!("{difference}\n{difference}\n(1 2)\n(2 3)\n"),
+        );
+        check("package-creation", &factory.repeat(2));
+        let stderr = check("warning", "(NIL T)\n(NIL T)\nNIL\n:REJECTED\n");
+        assert!(!stderr.contains("Hidden"));
+        assert_eq!(stderr.matches("WARNING: Count 42").count(), 1);
+    }
+}
+
+#[test]
 fn sequence_sort_and_copy() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sorting.lisp");
     for tier in ["T1", "allocated"] {
@@ -2122,6 +2149,10 @@ fn asdf_package_lookup() {
         .unwrap();
     let checks = include_str!("../../tests/asdf/imports.lisp");
     std::fs::write(&imports, format!("{through_exports})\n{checks}")).unwrap();
+    let ensure = dir.join("ensure.lisp");
+    let (through_ensure, _) = source.split_once("(eval-when (:load-toplevel :compile-toplevel :execute)\n  (defun parse-define-package-form ").unwrap();
+    let checks = include_str!("../../tests/asdf/ensure.lisp");
+    std::fs::write(&ensure, format!("{through_ensure}\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -2129,6 +2160,11 @@ fn asdf_package_lookup() {
     let checks = include_str!("../../tests/asdf/reify.lisp");
     std::fs::write(&reify, format!("{prefix}\n{checks}")).unwrap();
     for tier in ["T1", "allocated"] {
+        let reference = r#"((T "First" :INTERNAL :EXTERNAL :INHERITED) T NIL T "Second" T :INTERNAL T :EXTERNAL NIL NIL)"#;
+        run(
+            &["--tier", tier, "--script", ensure.to_str().unwrap()],
+            Ok(&format!("{reference}\n{reference}\n")),
+        );
         run(
             &["--tier", tier, "--script", imports.to_str().unwrap()],
             Ok(&"(T T T T T T T :INTERNAL NIL T :CONFLICT)\n".repeat(2)),
@@ -2227,6 +2263,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(ensure).unwrap();
     std::fs::remove_file(imports).unwrap();
     std::fs::remove_file(dummy).unwrap();
     std::fs::remove_file(fish).unwrap();

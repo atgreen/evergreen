@@ -71,6 +71,27 @@
     (setf (gethash pkg (world-names w)) (car names))
     pkg))
 
+(defun make-target-package (w name &key nicknames use)
+  ;; A failed USE-PACKAGE must not leave an anonymous user of a parent.
+  (let ((parents
+          (loop for designator in use
+                for pkg = (target-find-package w designator)
+                unless (and pkg (public-package-name w pkg) (not (eq pkg (find-package :keyword))))
+                  do (error 'package-error :package designator)
+                collect pkg))
+        (names (mapcar (lambda (key) (copy-seq (string key))) (cons name nicknames))))
+    (dolist (key names)
+      (when (target-find-package w key) (error 'package-error :package key)))
+    (let ((pkg (make-package (symbol-name (gensym "EGCL.XC.")) :use nil)) (done nil))
+      (unwind-protect
+           (progn
+             (use-package parents pkg)
+             (setf (gethash pkg (world-names w)) (car names))
+             (dolist (key names) (setf (gethash key (world-packages w)) pkg))
+             (setf done t)
+             pkg)
+        (unless done (delete-package pkg))))))
+
 (defun delete-target-package (w designator)
   (when (deleted-target-package-p w designator) (return-from delete-target-package nil))
   (let* ((pkg (required-target-package w designator))
@@ -84,6 +105,16 @@
     (dolist (key (cons name aliases)) (remhash key (world-packages w)))
     (setf (gethash pkg (world-names w)) nil)
     t))
+
+(defun target-documentation-key (object kind)
+  (cons object (if (and (eq kind t) (functionp object)) 'function kind)))
+
+(defun store-target-documentation (w object kind value)
+  (check-type value (or string null))
+  (let ((key (target-documentation-key object kind)))
+    (if value (setf (gethash key (world-documentation w)) value)
+        (remhash key (world-documentation w))))
+  value)
 
 (defun install-package-helpers (s)
   (let ((w (session-world s)))
@@ -121,6 +152,18 @@
       (helper "MAKE-HASH-TABLE" #'make-hash-table)
       (helper "GETHASH" #'gethash)
       (helper "NULL" #'null)
+      (helper "MUFFLE-WARNING" #'muffle-warning)
+      (helper "WARN"
+              (lambda (datum &rest args)
+                (if (symbolp datum)
+                    (let* ((plan (or (cdr (assoc datum (session-compile-conditions s)))
+                                     (cdr (assoc datum (world-condition-plans w)))))
+                           (classes (and plan (condition-plan-precedence plan))))
+                      (unless (and (member (standard-name s "WARNING") classes)
+                                   (member (standard-name s "SIMPLE-CONDITION") classes))
+                        (error "Unsupported bootstrap warning class ~S" datum))
+                      (apply #'warn 'simple-warning args))
+                    (apply #'warn datum args))))
       (helper "STORE-VALUE" #'store-value)
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)
       (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
@@ -137,8 +180,20 @@
                                             (callback value) value)))))
         (helper "SORT" (lambda (seq predicate &rest args)
                          (apply #'sort seq (callback predicate) (options args))))
+        (helper "MAP" (lambda (kind fn seq &rest more)
+                        (apply #'map (cond ((member kind '(nil list)) kind)
+                                           ((eq kind (standard-name s "STRING")) 'string)
+                                           ((eq kind (standard-name s "VECTOR")) 'vector)
+                                           (t (error "Unsupported bootstrap MAP result ~S" kind)))
+                               (callback fn) seq more)))
         (helper "MAPCAR" (lambda (fn first &rest more)
                            (apply #'mapcar (callback fn) first more)))
+        (helper "REMOVE-IF" (lambda (fn seq &rest args)
+                              (apply #'remove-if (callback fn) seq (options args))))
+        (helper "REMOVE-IF-NOT" (lambda (fn seq &rest args)
+                                  (apply #'remove-if-not (callback fn) seq (options args))))
+        (helper "SET-DIFFERENCE" (lambda (a b &rest args)
+                                   (apply #'set-difference a b (options args))))
         (helper "REMOVE" (lambda (item seq &rest args)
                            (apply #'remove item seq (options args))))
         (helper "REMOVE-DUPLICATES" (lambda (seq &rest args)
@@ -157,7 +212,7 @@
                           #'string< :key (lambda (pkg) (public-package-name w pkg)))))))
       (helper "PACKAGE-SHADOWING-SYMBOLS"
               (lambda (pkg) (package-shadowing-symbols (required-target-package w pkg))))
-      (dolist (op '(export import shadow shadowing-import unintern use-package unuse-package))
+      (dolist (op '(export unexport import shadow shadowing-import unintern use-package unuse-package))
         (let ((fn op))
           (helper (symbol-name fn)
                   (lambda (arg &optional (designator (world-current w)))
@@ -177,6 +232,10 @@
       (helper "LIST-ALL-PACKAGES"
               (lambda () (mapcar (lambda (name) (lookup-package w name)) (public-package-names w))))
       (helper "FIND-PACKAGE" (lambda (name) (target-find-package w name)))
+      (helper "DOCUMENTATION"
+              (lambda (object kind)
+                (values (gethash (target-documentation-key object kind) (world-documentation w)))))
+      (helper "MAKE-PACKAGE" (lambda (name &rest args) (apply #'make-target-package w name args)))
       (helper "RENAME-PACKAGE" (lambda (x name &optional aliases)
                                  (rename-target-package w x name aliases)))
       (helper "DELETE-PACKAGE" (lambda (x) (delete-target-package w x)))
@@ -209,7 +268,8 @@
                       (unless (eq status :inherited)
                         (push (list* key (equal name (symbol-home w symbol)) status symbol) entries)))))
               (list name (target-nicknames w pkg) (sort uses #'string<)
-                    (sort entries #'string< :key #'car) shadows)))))
+                    (sort entries #'string< :key #'car) shadows
+                    (gethash (cons pkg t) (world-documentation w)))))))
 
 (defun package-entry (s entry descriptors current initializers)
   (let* ((pkg (world-package-library (session-world s)))

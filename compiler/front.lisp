@@ -57,7 +57,7 @@ slots. Assign each ID before following either edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
+           (pkg (cond ((member op '("DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
                                     "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
                                     "SYMBOL-NAME" "KEYWORDP"
@@ -74,14 +74,15 @@ slots. Assign each ID before following either edge, including backedges."
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
                                     "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
                                     "CONTINUE" "ABORT" "MUFFLE-WARNING"
-                                    "MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
+                                    "MAKE-CONDITION" "WARN" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
                       ((or (member name *ordinal-accessors*) (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
                            (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
-                                        "MAPCAR" "REMOVE" "REMOVE-DUPLICATES"
+                                        "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
+                                        "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING<" "COPY-LIST" "APPEND") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
@@ -113,6 +114,8 @@ slots. Assign each ID before following either edge, including backedges."
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
            (streams (world-stream-package (session-world s)))
+           (diagnostic (when (world-condition-package (session-world s))
+                         (condition-symbol s "%WRITE-DIAGNOSTIC")))
            (render-list (when streams (intern "%RENDER-LIST" streams)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
@@ -556,6 +559,9 @@ slots. Assign each ID before following either edge, including backedges."
                     (when (eq kind :test) (setf homes (append homes (list (constant t)))))
                     (when (member kind '(:allocate :copy)) (emit :poll))
                     (apply #'new :structure (list kind layout index) homes))))
+               ((and diagnostic (eq (car x) diagnostic))
+                (destructuring-bind (text) (cdr x)
+                  (new :format 0 (constant 0) (expr text vars))))
                ((and render-list (eq (car x) render-list))
                 ;; Private dynamic renderer input: fixnum zero selects a
                 ;; freshly bound rest list in place of inline arguments.
@@ -645,7 +651,12 @@ slots. Assign each ID before following either edge, including backedges."
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
                   (when (and packages (consp place))
-                    (cond ((or (member (car place) *ordinal-accessors*)
+                    (cond ((eq (car place) (standard-name s "DOCUMENTATION"))
+                           (destructuring-bind (object kind) (cdr place)
+                             (return-from expanded-expr
+                               (named-call (list (intern "%STORE-DOCUMENTATION" packages)
+                                                 object kind rhs) vars nil))))
+                          ((or (member (car place) *ordinal-accessors*)
                                (member (car place) '(car cdr rest nth)))
                            (let* ((op (car place))
                                   (writer (if (member op '(cdr rest)) "%WRITE-CDR" "%WRITE-CAR"))
@@ -761,7 +772,7 @@ slots. Assign each ID before following either edge, including backedges."
              (let ((name (call-name s x)))
                ;; Direct FORMAT calls lower to a plan or a dynamic render.
                ;; Function objects and APPLY use the variadic Lisp adapter.
-               (when (or (eq name render-list)
+               (when (or (eq name render-list) (eq name diagnostic)
                          (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
                  (return-from slot-for nil))
                (setf name (or (library-binding s name) name))

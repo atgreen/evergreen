@@ -273,6 +273,25 @@ EQUAL. Structural hashing bounds cons traversal to six levels. Full
 comparison resolves collisions. EQUALP, user tests and configurable
 rehash policies remain outside this subset.
 
+[Package creation](../tests/preview/package-creation.lisp) checks name
+and use conflicts before publishing aliases or reverse user edges.
+On this host SBCL retains the package names after a use conflict.
+EGCL leaves them free in both phases. UNEXPORT changes local visibility
+without detaching a symbol. The bootstrap world and native registry own
+separate EQUAL documentation tables. Package descriptors carry package
+documentation. User-defined documentation methods remain future MOP work.
+
+[Sequence filtering](../tests/preview/difference.lisp) copies whole lists
+directly and uses the existing bounded filter for other sequences.
+SET-DIFFERENCE indexes the right list for default EQL and preserves
+left-to-right predicate arguments for custom tests.
+
+For oversized preview functions, both tiers share a Core pass before
+SSA construction that packs temporary homes used in disjoint regions.
+A home must be defined before its first read and stay in one region.
+Arguments, environment and values crossing control edges remain distinct.
+This keeps the 1024-home ABI bound and preserves operation IDs.
+
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
 DOLIST with a result form, counted DOTIMES and LOOP, single-form LOOP WHILE DO,

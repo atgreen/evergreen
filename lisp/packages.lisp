@@ -4,18 +4,19 @@
 (defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
   canonical aliases uses entries shadows users)
 
-(defstruct (%registry (:constructor %new-registry (names homes packages)) (:copier nil))
-  names homes packages)
+(defstruct (%registry (:constructor %new-registry (names homes packages docs)) (:copier nil))
+  names homes packages docs)
 
 (defun %load (descriptors)
   (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq)))
-    (let ((packages nil))
+    (let ((packages nil) (docs (make-hash-table :test 'equal)))
       (loop while descriptors do
         (let* ((row (car descriptors)) (name (car row)) (aliases (car (cdr row)))
                (uses (car (cdr (cdr row)))) (entries (car (cdr (cdr (cdr row)))))
                (symbols (make-hash-table :test 'equal :size (length entries)))
                (shadows (car (cdr (cdr (cdr (cdr row))))))
                (pkg (%new name aliases uses symbols shadows)))
+          (when (sixth row) (setf (gethash (cons pkg t) docs) (sixth row)))
           (push pkg packages)
           (setf (gethash name table) pkg)
           (loop while aliases do
@@ -36,7 +37,22 @@
               (push parent parents)
               (push pkg (%package-users parent))))
           (setf (%package-uses pkg) parents)))
-      (%new-registry table homes packages))))
+      (%new-registry table homes packages docs))))
+
+;;; Evergreen lib/boot.lisp uses one EQUAL table for all documentation
+;;; kinds. Scope it to this registry and release keys on removal.
+(defun %documentation-key (object kind)
+  (cons object (if (and (eq kind t) (functionp object)) 'function kind)))
+
+(defun %documentation (object kind)
+  (values (gethash (%documentation-key object kind) (%registry-docs *registry*))))
+
+(defun %store-documentation (object kind value)
+  (unless (or (null value) (stringp value))
+    (error 'type-error :datum value :expected-type '(or string null)))
+  (let ((key (%documentation-key object kind)) (docs (%registry-docs *registry*)))
+    (if value (setf (gethash key docs) value) (remhash key docs)))
+  value)
 
 (defun %list-all-packages ()
   ;; Descriptors arrive in canonical name order. Copy the reverse list
@@ -316,6 +332,17 @@
 
 (defun %import (symbols &optional (pkg *package*)) (%mutate :import symbols pkg))
 (defun %export (symbols &optional (pkg *package*)) (%mutate :export symbols pkg))
+(defun %unexport (symbols &optional (designator *package*))
+  (let ((pkg (%resolve designator)) (pending nil))
+    (dolist (symbol (if (listp symbols) symbols (list symbols)))
+      (let ((name (symbol-name symbol)))
+        (multiple-value-bind (visible status) (find-symbol name pkg)
+          (unless (and status (eq visible symbol)) (%conflict pkg))
+          (when (eq status :external) (push (gethash name (%package-entries pkg)) pending)))))
+    ;; A local entry stays present. Users consult its status on every lookup.
+    (dolist (entry pending) (%write-car entry :internal)))
+  t)
+
 (defun %shadow (names &optional (pkg *package*)) (%mutate :shadow names pkg))
 (defun %shadowing-import (symbols &optional (pkg *package*))
   (%mutate :shadowing-import symbols pkg))
@@ -356,8 +383,15 @@
         (setf i (+ i 1))))
     (not (eq i (length b)))))
 
+(defun %make-package (name &key nicknames use)
+  (let ((pkg (%new (string name) nil nil (make-hash-table :test 'equal) nil)))
+    (%register pkg name nicknames use t)))
+
 (defun %rename-package (designator new-name &optional nicknames)
-  (let* ((pkg (%resolve designator)) (names (%registry-names *registry*))
+  (%register (%resolve designator) new-name nicknames nil nil))
+
+(defun %register (pkg new-name nicknames use creating)
+  (let* ((names (%registry-names *registry*))
          (canonical (concatenate 'string (string new-name)))
          (aliases nil))
     (when (or (eq pkg (find-package "COMMON-LISP")) (eq pkg (find-package "KEYWORD")))
@@ -369,14 +403,18 @@
         (when (and owner (not (eq owner pkg))) (%conflict pkg))
         (unless (or (equal key canonical) (member key aliases :test #'equal))
           (push key aliases))))
+    ;; USE-PACKAGE validates all inherited names before installing any
+    ;; user edges. At this point every requested registry key is free.
+    (when creating (%use-package use pkg))
     (let* ((tail (%without pkg (%registry-packages *registry*))) (prefix nil))
       (loop while (and tail (%name-before canonical (%package-canonical (car tail)))) do
         (progn (push (car tail) prefix) (setf tail (cdr tail))))
       (push pkg tail)
       (loop for item in prefix do (push item tail))
       (setf (%registry-packages *registry*) tail))
-    (loop for alias in (%package-aliases pkg) do (remhash alias names))
-    (remhash (%package-canonical pkg) names)
+    (unless creating
+      (loop for alias in (%package-aliases pkg) do (remhash alias names))
+      (remhash (%package-canonical pkg) names))
     (setf (%package-canonical pkg) canonical)
     (setf (%package-aliases pkg) aliases)
     (setf (gethash canonical names) pkg)

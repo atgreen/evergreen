@@ -55,6 +55,12 @@ SECOND place twice. EGCL evaluates its list argument once, SBCL five
 times. Both store 42. ASSERT supports retry via CONTINUE without an
 interactive place list. Both passing paths skip restart construction.
 
+WARN associates MUFFLE-WARNING while signalling. On normal return the
+Lisp report goes to the preview's stderr sink. The cross-compiler can
+report a simple target warning through the host SIMPLE-WARNING protocol.
+It does not yet mirror arbitrary target subclasses. A dynamically
+rebindable *ERROR-OUTPUT* still needs general stream support.
+
 Standard runtime error integration, compound handler types, interactive
 ASSERT places, arbitrary SETF expanders for CHECK-TYPE, restart report
 printing and the interactive debugger remain under eg2-2ec.8.

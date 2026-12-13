@@ -158,6 +158,20 @@ pub(super) unsafe extern "C" fn render(
                 .map(PackedString::text)
         })
     };
+    // Private two-word form [fixnum zero, rendered text]. Lisp has
+    // already run warning handlers, restarts and user report functions.
+    if index == 0
+        && let [0, value] = argv
+    {
+        use std::io::Write;
+        if let Some(text) = string(*value)
+            && std::io::stderr().lock().write_all(text.as_bytes()).is_ok()
+        {
+            return exec.nil;
+        }
+        exec.pending = 8;
+        return 0;
+    }
     let mut args = argv.iter().copied();
     let result = (|| {
         if args.next()? != exec.nil && !packed {

@@ -92,6 +92,15 @@
               (if control
                   (apply #'format nil control (%simple-condition-format-arguments condition))))))))
 
+(defun %warn (datum &rest args)
+  (let ((c (%coerce-condition datum args 'simple-warning)))
+    (unless (%match c 'warning)
+      (error 'type-error :datum c :expected-type 'warning))
+    (restart-case (signal c)
+      (muffle-warning () :report "Skip this warning." (return-from %warn nil)))
+    (%write-diagnostic (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
+    nil))
+
 (defun %error (datum &rest args)
   (let ((condition (%coerce-condition datum args 'simple-error)))
     (%dispatch condition)

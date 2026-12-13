@@ -10,6 +10,7 @@
   (names (make-hash-table))
   (symbols (make-hash-table))
   (plists (make-hash-table :test #'eq))
+  (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
   evaluator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package
   package-library (keywords (make-hash-table :test #'equal))
@@ -78,7 +79,8 @@
                     "DECLAIM" "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
                     "LISTP" "CONSP" "NULL" "SYMBOL" "SYMBOLP" "CHARACTER" "CHARACTERP"
                     "FUNCTIONP" "STRING" "STRINGP" "SIMPLE-STRING" "SIMPLE-STRING-P" "SIMPLE-VECTOR-P"
-                    "MAPCAR" "REMOVE" "REMOVE-DUPLICATES"
+                    "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
+                    "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                     "MAP" "CONCATENATE" "COERCE" "IDENTITY"
                     "COUNT" "COUNT-IF" "FIND" "FIND-IF" "POSITION" "POSITION-IF"
                     "MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING" "WRITE-CHAR" "WRITE-STRING"
@@ -96,10 +98,10 @@
                     "DEFINE-CONDITION" "MAKE-CONDITION" "SIGNAL" "HANDLER-BIND" "IGNORE-ERRORS"
                     "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR"
                     "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
-                    "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
+                    "WARN" "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
                     "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE"
                     "ERROR" "ECASE" "FLET" "LABELS" "COPY-LIST" "SORT" "STRING<" "HANDLER-CASE" "LOOP" "LOOP-FINISH" "DESTRUCTURING-BIND" "INCF"
-                    "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "PLUSP" "RANDOM" "RENAME-PACKAGE" "FUNCALL" "VECTOR"
+                    "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "PLUSP" "RANDOM" "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "FUNCALL" "VECTOR"
                     "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P" "FILL-POINTER"
                     "MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH" "HASH-TABLE-P"
                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"

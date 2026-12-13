@@ -20,8 +20,13 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider reaches ENSURE-PACKAGE (line 726) in both tiers.
-The first missing writer is (SETF DOCUMENTATION) on a package.
+The [reconciliation probe](ensure.lisp) runs the complete source through
+ENSURE-PACKAGE. It creates and redefines a package in a compile-time macro
+and again in native code, comparing both with SBCL. It checks nickname
+replacement, documentation, removal of an inherited symbol, demotion of
+an old export and export of an imported symbol. The full provider next
+stops at PARSE-DEFINE-PACKAGE-FORM on line 857 because LOOP APPEND emits
+a host COPY-LIST symbol.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

@@ -255,6 +255,47 @@
                changed)))
     (loop while (some #'simplify cores))))
 
+(defun pack-local-homes (core)
+  ;; A temporary defined before any read and confined to one straight
+  ;; line region can share a home with temporaries in other regions.
+  ;; Keep all arguments, the environment, and cross-edge values distinct.
+  (let* ((n (core-function-homes core))
+         (owner (make-array n :initial-element nil))
+         (index (make-array n))
+         (ops (core-function-operations core))
+         (block 0) (base 0) (width 0))
+    (dotimes (i (min n (1+ (core-function-arity core)))) (setf (aref owner i) :fixed))
+    (dolist (type (core-function-types core)) (setf (aref owner (car type)) :fixed))
+    (flet ((visit (i write)
+             (let ((prior (aref owner i)))
+               (unless (eql prior block)
+                 (setf (aref owner i) (if (and write (null prior)) block :fixed))))))
+      (loop for (nil op . args) in ops for contract = (egcl.abi::core-contract op) do
+        (when (eq op :label) (incf block))
+        (multiple-value-bind (reads dst outputs) (egcl.abi::decode-operands contract args n)
+          (dolist (i reads) (visit i nil))
+          (when dst (visit dst t))
+          (dolist (i outputs) (visit i t)))
+        (unless (eq :next (egcl.abi::core-contract-control contract)) (incf block))))
+    (let ((counts (make-array (1+ block) :initial-element 0)))
+      (dotimes (i n)
+        (when (eq :fixed (aref owner i))
+          (setf (aref index i) base) (incf base)))
+      (dotimes (i n)
+        (let ((region (aref owner i)))
+          (when (integerp region)
+            (setf (aref index i) (+ base (aref counts region)))
+            (setf width (max width (incf (aref counts region))))))))
+    ;; Rebuild argument spines. The source may share tails between ops.
+    (loop for instruction in ops for (nil op . args) = instruction
+          for roles = (egcl.abi::core-contract-roles (egcl.abi::core-contract op)) do
+      (setf (cddr instruction)
+            (loop for arg in args for role = (car roles)
+                  unless (member role '(:inputs :outputs :parameters)) do (pop roles)
+                  collect (if (member role '(:dst :src :out :inputs :outputs))
+                              (aref index arg) arg))))
+    (setf (core-function-homes core) (+ base width))))
+
 (defun preview-output (session entry cores observations edges tier out)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))
@@ -268,6 +309,8 @@
     (link-structures session cores)
     (when all-hot (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
+    (loop for core across cores
+          when (> (core-function-homes core) egcl.abi::+home-limit+) do (pack-local-homes core))
     ;; Forced T2 is all-or-nothing. Decline before the first output byte.
     (when all-hot
       (unless machines (map nil #'check-t2-support cores))

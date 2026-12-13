@@ -222,6 +222,38 @@
              (let ((value (if key (funcall key x) x)))
                (if negate (not (funcall test-not item value)) (funcall test item value))))))
 
+;;; Adapted from Evergreen lib/boot.lisp. Whole-list removal needs no
+;;; snapshot. Append only to fresh cells so predicates see the original.
+(defun %remove-if (pred seq &key key (start 0) end count from-end)
+  (if (and (listp seq) (eq start 0) (not end) (not count) (not from-end))
+      (let* ((head (list nil)) (tail head))
+        (dolist (x seq (cdr head))
+          (unless (funcall pred (if key (funcall key x) x))
+            (setf tail (%write-cdr tail (list x))))))
+      (%filter seq start end from-end count
+               (lambda (x) (funcall pred (if key (funcall key x) x))))))
+
+(defun %remove-if-not (pred seq &key key (start 0) end count from-end)
+  (%remove-if (lambda (x) (not (funcall pred x))) seq
+              :key key :start start :end end :count count :from-end from-end))
+
+;;; Evergreen indexes the second list for default EQL. An arbitrary
+;;; test must receive the left key first, even when it is asymmetric.
+(defun %set-difference (a b &key key (test #'eql supplied) (test-not nil negate))
+  (%require (not (and supplied negate)))
+  (let* ((seen (if (and a b (not supplied) (not negate))
+                   (make-hash-table :test 'eql :size (length b))))
+         (head (list nil)) (tail head))
+    (when seen
+      (dolist (y b)
+        (setf (gethash (if key (funcall key y) y) seen) t)))
+    (dolist (x a (cdr head))
+      (let ((value (if key (funcall key x) x)))
+        (unless (cond (seen (gethash value seen))
+                      (negate (%member value b :key key :test-not test-not))
+                      (t (%member value b :key key :test test)))
+          (setf tail (%write-cdr tail (list x))))))))
+
 (defun %remove-duplicates (seq &key key (test 'eql supplied) (test-not nil negate)
                                    (start 0) end from-end)
   (%require (not (and supplied negate)))
