@@ -78,3 +78,27 @@
       (setf (gethash symbol (cdr *registry*)) pkg)
       (setf (gethash key (%package-entries pkg)) (cons status symbol))
       (values symbol nil))))
+
+(defun %self-valued-p (symbol)
+  (or (eq symbol nil) (eq symbol t) (keywordp symbol)))
+
+(defun %current-value (symbol)
+  (%require (symbolp symbol))
+  (if (%self-valued-p symbol) symbol (%read-cell symbol '%unbound)))
+
+(defun %boundp (symbol)
+  (if (eq (%current-value symbol) '%unbound) nil t))
+
+(defun %symbol-value (symbol)
+  (let ((value (%current-value symbol)))
+    (if (eq value '%unbound)
+        (error 'unbound-variable :name symbol)
+        value)))
+
+(defun %set (symbol value)
+  (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%write-cell symbol value))
+
+(defun %makunbound (symbol)
+  (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%clear-cell symbol))

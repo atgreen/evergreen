@@ -59,12 +59,13 @@ slots. Assign each ID before following either edge, including backedges."
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((member op '("FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
-                                    "SYMBOL-NAME" "KEYWORDP") :test #'equal)
+                                    "SYMBOL-NAME" "KEYWORDP"
+                                    "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
-                      ((member op '("PACKAGE-ERROR-PACKAGE" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                      ((member op '("CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                                     "MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
@@ -108,6 +109,9 @@ slots. Assign each ID before following either edge, including backedges."
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
+           (cell-ops (when packages
+                       (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL")
+                             collect (intern name packages))))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
@@ -591,6 +595,8 @@ slots. Assign each ID before following either edge, including backedges."
                ((eq (car x) 'progn) (forms (cdr x) vars))
                ((eq (car x) 'if) (conditional x vars))
                ((counted-p (car x)) (counted-form x vars nil))
+               ((member (car x) cell-ops)
+                (apply #'new :symbol-cell (position (car x) cell-ops) (inputs (cdr x) vars)))
                ((member (car x) key-ops)
                 (apply #'new :key-call (position (car x) key-ops) (inputs (cdr x) vars)))
                ((member (car x) require-ops)
@@ -617,6 +623,10 @@ slots. Assign each ID before following either edge, including backedges."
                 (destructuring-bind (place rhs) (cdr x)
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
+                  (when (and (consp place) (eq (car place) (standard-name s "SYMBOL-VALUE")))
+                    (destructuring-bind (symbol) (cdr place)
+                      (return-from expanded-expr
+                        (named-call (list (standard-name s "SET") symbol rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "SLOT-VALUE")))
                     (destructuring-bind (object name) (cdr place)
                       (return-from expanded-expr
@@ -713,7 +723,8 @@ slots. Assign each ID before following either edge, including backedges."
                          (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
                  (return-from slot-for nil))
                (setf name (or (library-binding s name) name))
-               (when (and name (not (eq name new-symbol)) (not (member name require-ops)) (not (member name key-ops))
+               (when (and name (not (eq name new-symbol)) (not (member name cell-ops))
+                          (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
                           (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test*))))

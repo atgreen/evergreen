@@ -50,6 +50,7 @@
   (%set-slot object name '%unbound)
   object)
 
+(defun %cell-error-name (c) (%slot-value c :name))
 (defun %package-error-package (c) (%slot-value c :package))
 (defun %type-error-datum (c) (%slot-value c :datum))
 (defun %type-error-expected-type (c) (%slot-value c :expected-type))

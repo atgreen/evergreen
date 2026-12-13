@@ -152,9 +152,10 @@ impl Objects {
 
     pub(crate) fn symbol(&mut self, linkage: usize, name: usize, home: usize) -> Option<usize> {
         let mut words = Vec::new();
-        words.try_reserve_exact(2).ok()?;
-        words.push(Block([header(SYMBOL_LAYOUT, 4).ok()? as usize, linkage]));
+        words.try_reserve_exact(3).ok()?;
+        words.push(Block([header(SYMBOL_LAYOUT, 5).ok()? as usize, linkage]));
         words.push(Block([name, home]));
+        words.push(Block([crate::abi::MARKER_TAG as usize, 0]));
         self.insert(Object::Slots(words.into_boxed_slice()))
     }
 
@@ -252,6 +253,13 @@ impl Objects {
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[1].0)
     }
 
+    pub(crate) fn symbol_value(&self, value: usize) -> Option<usize> {
+        let Object::Slots(words) = self.get(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[0])
+    }
+
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
         if obj.header()? as u32 == SYMBOL_LAYOUT {
@@ -270,7 +278,7 @@ impl Objects {
     pub(super) fn write(
         &mut self,
         value: usize,
-        index: usize,
+        index: Option<usize>,
         new: usize,
         young: bool,
     ) -> Option<()> {
@@ -281,11 +289,14 @@ impl Objects {
             .or_else(|| self.fresh.get_mut(&value))
             .or_else(|| self.survivors.get_mut(&value))?;
         if let Object::String(text) = obj {
-            return text.set(index, crate::data::character(new)?);
+            return text.set(index?, crate::data::character(new)?);
         }
-        if obj.header()? as u32 == SYMBOL_LAYOUT {
-            return None;
-        }
+        // Only a symbol-cell store can touch the traced global value.
+        let index = match (obj.header()? as u32, index) {
+            (SYMBOL_LAYOUT, None) => 2,
+            (SYMBOL_LAYOUT, Some(_)) | (_, None) => return None,
+            (_, Some(index)) => index,
+        };
         let first = obj.bounds().start;
         let field = obj.field(index)?;
         if old && young {
@@ -436,8 +447,20 @@ mod tests {
             assert_eq!(heap.string_value(words[1].0[0]).as_deref(), Some("name"));
             assert_eq!(heap.string_value(words[1].0[1]).as_deref(), Some("home"));
         }
+        let young = heap.cons(6, 8).unwrap();
+        assert!(heap.store_symbol_value(roots[0], young));
+        assert!(!heap.store_element(roots[0], 2, raw));
+        for cards in [1, 1, 0] {
+            let report = heap.collect(&mut roots, false).unwrap();
+            assert_eq!(report.scanned_cards, cards);
+            let value = heap.objects.symbol_value(roots[0]).unwrap();
+            assert_ne!(value, young);
+            assert_eq!(heap.fields(value), Some((6, 8)));
+        }
+        let pair = heap.objects.symbol_value(roots[0]).unwrap();
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.get(roots[0]).is_none());
+        assert!(heap.fields(pair).is_none());
     }
 
     #[test]

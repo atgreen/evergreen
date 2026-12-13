@@ -39,16 +39,42 @@ struct Record {
 pub(super) struct Chain<'a> {
     bindings: Table,
     globals: &'a mut [AtomicUsize],
+    symbols: &'a [super::Symbol],
     records: Vec<Record>,
     target: usize,
 }
 
 impl<'a> Chain<'a> {
-    pub fn new(globals: &'a mut [AtomicUsize]) -> Self {
+    pub fn new(globals: &'a mut [AtomicUsize], symbols: &'a [super::Symbol]) -> Self {
         Self {
             globals,
+            symbols,
             ..Self::default()
         }
+    }
+
+    fn index(&self, symbol: usize) -> Option<usize> {
+        let base = self.symbols.as_ptr().addr() + HEAP_TAG as usize;
+        let offset = symbol.checked_sub(base)?;
+        let stride = size_of::<super::Symbol>();
+        let index = offset / stride;
+        (offset.is_multiple_of(stride) && index < self.symbols.len()).then_some(index)
+    }
+
+    fn special(&mut self, index: usize, store: Option<usize>) -> Option<usize> {
+        let global = self.globals.get(index)?;
+        Some(match (self.bindings.lookup(index as u32), store) {
+            (Some(cell), Some(value)) => {
+                *cell = value;
+                value
+            }
+            (None, Some(value)) => {
+                global.store(value, Ordering::Release);
+                value
+            }
+            (Some(cell), None) => *cell,
+            (None, None) => global.load(Ordering::Acquire),
+        })
     }
 
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
@@ -132,6 +158,49 @@ pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
     unsafe { rational_parts(a).is_some_and(|x| Some(x) == rational_parts(b)) }
 }
 
+// No poll or Lisp call. A read substitutes the caller's private sentinel
+// for the runtime marker so Lisp can signal UNBOUND-VARIABLE after return.
+pub(super) unsafe extern "C" fn symbol_cell(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let marker = MARKER_TAG as usize;
+    let (symbol, store) = match (mode, args) {
+        (0, &[symbol, _]) => (symbol, None),
+        (1, &[symbol, value]) => (symbol, Some(value)),
+        (2, &[symbol]) => (symbol, Some(marker)),
+        _ => {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+    };
+    let result = if let Some(index) = chain.index(symbol) {
+        chain.special(index, store)
+    } else {
+        let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+        if let Some(value) = store {
+            heap.advance(exec.cons_next);
+            heap.store_symbol_value(symbol, value).then_some(value)
+        } else {
+            heap.objects.symbol_value(symbol)
+        }
+    };
+    match result {
+        None => {
+            exec.pending = exec.storage_error;
+            0
+        }
+        Some(_) if mode == 2 => symbol,
+        Some(value) if value == marker => args[1],
+        Some(value) => value,
+    }
+}
+
 pub(super) unsafe extern "C" fn control(
     exec: *mut Execution,
     owner: usize,
@@ -145,7 +214,7 @@ pub(super) unsafe extern "C" fn control(
     match op {
         CTRL_BIND | CTRL_WRITE | CTRL_READ => {
             // LANDING carries the session's stable symbol index here.
-            let Some(global) = chain.globals.get(landing) else {
+            if landing >= chain.globals.len() {
                 exec.pending = exec.type_error;
                 return 0;
             };
@@ -165,17 +234,10 @@ pub(super) unsafe extern "C" fn control(
                     landing: 0,
                     kind: Kind::Binding(undo),
                 });
-            } else if op == CTRL_WRITE {
-                match chain.bindings.lookup(index) {
-                    Some(cell) => *cell = key,
-                    None => global.store(key, Ordering::Release),
-                }
             } else {
                 let value = chain
-                    .bindings
-                    .lookup(index)
-                    .copied()
-                    .unwrap_or_else(|| global.load(Ordering::Acquire));
+                    .special(landing, (op == CTRL_WRITE).then_some(key))
+                    .unwrap();
                 if value == MARKER_TAG as usize {
                     exec.pending = UNBOUND_VARIABLE;
                 }

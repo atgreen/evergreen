@@ -256,24 +256,33 @@ The helper returns a success flag. Lisp retains the assigned value.
 
 ## Movable symbols
 
-Primitive version 16 accepts symbol layout 2 in the instance allocator.
+Primitive version 16 introduced symbol layout 2 in the instance allocator.
 Pass two tagged arguments, the private name string and the canonical
-home package name or NIL. A mapped poll precedes allocation. The four
-words are the header, raw linkage address, name and home. Preserve the
+home package name or NIL. A mapped poll precedes allocation. The first
+four words are the header, raw linkage address, name and home. Preserve the
 two-word pinned symbol prefix so computed calls use the same offsets.
-Initialize linkage to zero for an undefined function. Trace only words
-2 and 3. Exclude symbols from vector reads and writes despite the shared
+Initialize linkage to zero for an undefined function. Trace the name and home.
+Exclude symbols from vector reads and writes despite the shared
 heap tag. The identity hash follows forwarding through both collections.
 
 The entry's Lisp registry owns interned symbols and maps them back to
 package objects. MAKE-SYMBOL bypasses the registry so unreachable fresh
-symbols can die. The current binding table still indexes compiler-known
-symbols. Dynamic special bindings and installing a function definition
-on a fresh symbol remain open.
+symbols can die. Installing a function definition on a fresh symbol
+remains open.
+
+Primitive version 17 adds a fifth word to each movable symbol, a traced
+global value initialized to the unbound marker. Skip the padding word.
+Core `:symbol-cell dst mode symbol [operand]` calls the noncollecting
+helper at execution offset 312. Mode 0 reads with a Lisp fallback for
+an unbound cell, mode 1 stores and returns the supplied value, and mode
+2 clears the binding and returns its symbol. Both emitters check pending
+transfer status explicitly because a successful result can be zero.
+The target library handles self-valued symbols and translates unbound
+reads to UNBOUND-VARIABLE with the original CELL-ERROR-NAME.
 
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 16.
+Rebuild older native objects for call version 5 and primitive version 17.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

@@ -2015,6 +2015,10 @@ fn target_packages_and_conditionals() {
             ),
             ("absent", ":ABSENT\n"),
             (
+                "cells",
+                "NIL\nT\n0\n0\nNIL\nNIL\nT\nT\nNIL\n(42)\n:DYNAMIC\n:LITERAL\nT\nNIL\nT\nT\n10\n8\n14\n",
+            ),
+            (
                 "intern-probe",
                 concat!(
                     "(LOOKUP-PROVIDER::λλ NIL)\n(LOOKUP-PROVIDER::λλ :INTERNAL)\n",

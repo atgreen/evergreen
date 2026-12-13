@@ -109,10 +109,12 @@ struct Execution {
     inline_data: *mut usize,
     key: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     undefined_function: usize,
+    symbol_cell: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, symbol_cell) == EXEC_SYMBOL_CELL as usize);
     assert!(offset_of!(Execution, undefined_function) == EXEC_UNDEFINED_FUNCTION as usize);
     assert!(offset_of!(Symbol, linkage) == SYMBOL_LINK_OFFSET as usize);
     assert!(offset_of!(Execution, inline_entry) == EXEC_INLINE_ENTRY as usize);
@@ -1219,7 +1221,7 @@ impl Window {
             args
         };
         let mut prefix = [0; 4];
-        let mut chain = control::Chain::new(&mut self.globals);
+        let mut chain = control::Chain::new(&mut self.globals, &self.symbols);
         let requested = force || self.conses.objects.due();
         let mut exec = Execution {
             heap: std::ptr::from_mut(&mut self.conses).cast(),
@@ -1249,6 +1251,7 @@ impl Window {
             vector: allocate_vector,
             key: key_operation,
             undefined_function: 9,
+            symbol_cell: control::symbol_cell,
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,

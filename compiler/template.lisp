@@ -527,7 +527,10 @@
     (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
     (octets c #x41 #xff #x97) (little c helper 4)
     (octets c #x48 #x81 #xc4) (little c (* 16 (ceiling n 2)) 4)
-    (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
+    ;; SYMBOL-VALUE may return the tagged fixnum zero.
+    (if (= helper +exec-symbol-cell+)
+        (octets c #x49 #x83 #x7f +exec-pending+ 0 #x0f #x85)
+        (octets c #x48 #x85 #xc0 #x0f #x84))
     (reference c 0 transfer)))
 
 (defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical)
@@ -1101,9 +1104,10 @@
              (destructuring-bind (dst descriptor &rest inputs) operands
                (emit-structure c descriptor inputs homes bad-list transfer)
                (store-home dst 0)))
-            ((:format :key-call)
+            ((:format :key-call :symbol-cell)
              (destructuring-bind (dst plan &rest inputs) operands
-               (emit-buffer-call c (if (eq op :format) +exec-format+ +exec-key+)
+               (emit-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                                          (:symbol-cell +exec-symbol-cell+))
                                  plan inputs homes transfer)
                (store-home dst 0)))
             (:environment (assert (eql id (caar operations))))

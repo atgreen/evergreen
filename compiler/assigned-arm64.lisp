@@ -932,6 +932,18 @@
                        (line "csel x0,x1,x2,eq")
                        (move (list :slot dst) '(:reg 0)))))
                   (:environment (assert (eql id (caar (core-function-operations core)))))
+                  (:symbol-cell
+                   (destructuring-bind (dst mode symbol &optional value) args
+                     (load-into 9 (list :slot symbol))
+                     (when value (load-into 10 (list :slot value)))
+                     (line "stp x9,x10,[sp,#-16]!")
+                     (literal 1 mode)
+                     (line "mov x2,sp")
+                     (literal 3 (if value 2 1))
+                     (helper egcl.abi::+exec-symbol-cell+)
+                     (line "add sp,sp,#16")
+                     (check-pending)
+                     (move (list :slot dst) '(:reg 0))))
                   ((:closure :cell-store)
                    (let* ((allocate (eq kind :closure))
                           (inputs (if allocate (rest args) args))

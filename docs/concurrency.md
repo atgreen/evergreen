@@ -104,7 +104,15 @@ the symbol pool supplies indexes. Each window owns atomic global cells.
 Each invocation owns an initially empty [radix table](../runtime/src/code/specials.rs)
 and a control chain. The execution prefix points to the chain. Generated
 code currently calls noncollecting helpers for reads, writes and binding
-changes. Unbound reads propagate bootstrap error token 7.
+changes. Direct unbound reads propagate bootstrap error token 7.
+
+For SYMBOL-VALUE, BOUNDP, SET and MAKUNBOUND, check the tagged address
+against the pinned symbol pool bounds and stride. Recover the pool index
+and use the same active binding or atomic default as compiled references.
+For a movable symbol, the collector traces the global value in the symbol
+itself. Publish the cons frontier before the old-to-young store barrier.
+This path is single-mutator. PROGV still needs execution-local binding
+indices for symbols created at runtime.
 
 A page stores 32 children or 32 values, with a separate presence mask.
 Binding records retain the previous root, arena length and the first

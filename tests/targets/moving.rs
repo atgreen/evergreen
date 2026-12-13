@@ -381,6 +381,13 @@ fn packets() {
 }
 
 fn transfers() {
+    for id in [800, 801] {
+        let mut window = Window::with_symbols(1, 1).unwrap();
+        let body = install(&mut window, id);
+        let symbol = window.symbol(0).unwrap();
+        let values = unsafe { window.invoke_values(body, &[symbol], None) }.unwrap();
+        assert_eq!(values, [84, 0, 84, symbol]);
+    }
     let mut w = Window::with_symbols(3, 1).unwrap();
     let old = install(&mut w, 1);
     let new = install(&mut w, 3);
