@@ -20,6 +20,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh timestamps` | Check fixnum ordering and sentinel values with UIOP's timestamp reducers in both phases. |
 | `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Exercise named hooks via FDEFINITION. Evaluated designators remain open. |
 | `tests/asdf/run.sh unix` | Run UIOP’s directory splitting, file extension splitting and Unix namestring printing in both phases. |
+| `tests/asdf/run.sh processors` | Run UIOP stream processors with EQL and string specializers and select a line by keyword. |
 | `tests/asdf/run.sh process` | Instantiate UIOP PROCESS-INFO and check its stream accessors after a slot write. |
 | `tests/asdf/run.sh quit` | Run UIOP QUIT with default stream flushing and verify cleanup output and process status. |
 | `tests/asdf/run.sh syntax` | Exercise UIOP safe reading, terminal and synonym input, adjustable string output, null streams, flushing, buffered copying and linewise copying at macro expansion and execution. |

@@ -35,6 +35,7 @@
                  (package built-in-class t)
                  (hash-table built-in-class t)
                  (pathname built-in-class t)
+                 (stream built-in-class t)
                  (function built-in-class t))))
     ;; STANDARD-CLASS is its own metaclass. Allocate every identity
     ;; before resolving that cycle or any forward superclass reference.

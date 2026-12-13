@@ -52,11 +52,21 @@ primary value. A lexical continuation holds the remaining methods and
 the original argument list. Replacement arguments must preserve the
 ordered applicable methods. The continuation may escape in a closure.
 
-This path handles fixed required parameters, condition classes, a subset
-of built-in classes and constant EQL specializers. It computes the order
-on each invocation. Live method mutation, cache invalidation, class
-metaobjects and user method combinations still require the MOP above.
-See eg2-9ts.2 for method lambda lists and expansion-time availability.
+Only required arguments participate in dispatch. The generic signature
+records the optional count, rest or keyword policy and declared keyword
+names. Each method retains its own defaults and supplied-p parameters.
+Before running any method, dispatch checks keyword names against the
+generic and all applicable methods, including auxiliary methods. The
+ordinary method binder accepts the resulting union without appending
+a synthetic argument to the rest list. Replacement arguments pass the
+same check. See [CLHS 7.6.4](https://www.lispworks.com/documentation/HyperSpec/Body/07_fd.htm)
+and [7.6.5](https://www.lispworks.com/documentation/HyperSpec/Body/07_fe.htm).
+
+The bootstrap supports condition classes, user classes, a subset of
+built-in classes and constant EQL specializers. It computes the order
+on each invocation. Live method mutation, cache invalidation and user
+method combinations still require the MOP above. See eg2-9ts.2 for
+lexical next-method functions and expansion-time availability.
 
 ## 2. Weak pointers, tables and finalizers — eg2-bvg
 

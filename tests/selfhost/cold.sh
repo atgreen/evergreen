@@ -28,6 +28,12 @@ printf '%s\n' '(T T 41 3 (10) NIL T NIL)' '(T T 41 3 (10) NIL T NIL)' 42 '(:LEFT
 "$bin" --script tests/selfhost/instances.lisp | diff -u "$out/instances.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/instances.lisp |
     diff -u "$out/instances.expected" -
+sbcl --noinform --no-sysinit --no-userinit --non-interactive \
+    --load tests/selfhost/generic-keys.lisp \
+    --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/keys.expected"
+"$bin" --script tests/selfhost/generic-keys.lisp | diff -u "$out/keys.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/generic-keys.lisp |
+    diff -u "$out/keys.expected" -
 cp -f tests/selfhost/stdio.lisp "$out/stdio.lisp"
 cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"

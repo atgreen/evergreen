@@ -2,22 +2,68 @@
 
 ;; Each source session compiles its own method bodies. Only the linked
 ;; unit knows the complete set of methods and their final precedence.
-(defstruct generic-plan name arity order methods)
+(defstruct generic-plan name arity signature order methods)
 
 (defun mop-symbol (s name)
   (intern name (world-mop-package (session-world s))))
 
-(defun ensure-generic-plan (s name args)
-  (when (intersection args lambda-list-keywords)
-    (error "Unsupported generic lambda list for ~S" name))
+(defun required-parameters (parameters)
+  (loop for parameter in parameters
+        until (member parameter lambda-list-keywords)
+        collect parameter))
+
+;; Signature = (optional-count tail-kind keyword-names). Default forms,
+;; supplied-p variables and auxiliary bindings belong to individual methods.
+(defun generic-signature (tail)
+  (let ((optional 0) (kind nil) (keys nil))
+    (when (eq (car tail) '&optional)
+      (pop tail)
+      (loop while (and tail (not (member (car tail) lambda-list-keywords)))
+            do (pop tail) (incf optional)))
+    (when (eq (car tail) '&rest)
+      (pop tail)
+      (unless (and tail (symbolp (car tail)) (not (member (car tail) lambda-list-keywords)))
+        (error "Missing rest variable"))
+      (pop tail)
+      (setf kind :rest))
+    (when (eq (car tail) '&key)
+      (pop tail)
+      (setf kind :key)
+      (loop while (and tail (not (member (car tail) lambda-list-keywords))) do
+        (let* ((spec (pop tail)) (head (if (consp spec) (car spec) spec)))
+          (push (if (consp head) (car head) (intern (symbol-name head) :keyword)) keys)))
+      (when (eq (car tail) '&allow-other-keys)
+        (pop tail)
+        (setf kind :allow)))
+    (when (and tail (not (eq (car tail) '&aux))) (error "Invalid method parameters"))
+    (list optional kind (nreverse keys))))
+
+(defun check-method-signature (name generic method)
+  (unless (and (= (first generic) (first method))
+               (eq (null (second generic)) (null (second method)))
+               (or (member (second method) '(:rest :allow))
+                   (every (lambda (key) (member key (third method))) (third generic))))
+    (error "Incongruent method lambda list for ~S" name)))
+
+(defun ensure-generic-plan (s name args signature explicit)
   (let* ((w (session-world s))
          (plan (find name (world-generics w) :key #'generic-plan-name :test #'equal)))
     (unless plan
+      ;; An implicit generic inherits arity but no method-specific keys.
       (setf plan (make-generic-plan :name name :arity (length args)
+                                   :signature (list (first signature)
+                                                    (if (eq (second signature) :allow)
+                                                        :key (second signature)) nil)
                                    :order (loop for i below (length args) collect i)))
       (push plan (world-generics w)))
     (unless (= (generic-plan-arity plan) (length args))
       (error "Incongruent method lambda list for ~S" name))
+    (if explicit
+        (progn
+          (dolist (row (generic-plan-methods plan))
+            (check-method-signature name signature (fourth row)))
+          (setf (generic-plan-signature plan) signature))
+        (check-method-signature name (generic-plan-signature plan) signature))
     (setf (gethash name (session-functions s)) t)
     plan))
 
@@ -33,7 +79,7 @@
              (assoc spec (world-condition-plans (session-world s)))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
-                                     "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
+                                     "STREAM" "PATHNAME" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
 
@@ -56,9 +102,18 @@
 
 (defun register-method (s name tail)
   (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
-         (parameters (pop tail))
+         (lambda-list (pop tail))
+         (parameters (required-parameters lambda-list))
+         (extra (nthcdr (length parameters) lambda-list))
+         (signature (generic-signature extra))
+         ;; CLHS 7.6.4 checks keys once at dispatch. Preserve the actual
+         ;; argument list for &REST, including any :ALLOW-OTHER-KEYS pair.
+         (bindings (if (eq (second signature) :key)
+                       (let ((aux (member '&aux extra)))
+                         (append (ldiff extra aux) '(&allow-other-keys) aux))
+                       extra))
          (args (loop for p in parameters collect (if (consp p) (first p) p)))
-         (plan (ensure-generic-plan s name args))
+         (plan (ensure-generic-plan s name args signature nil))
          (specs (loop for p in parameters
                       collect (if (consp p)
                                   (destructuring-bind (var type) p
@@ -75,21 +130,23 @@
     (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                        collect (pop tail))))
       (install-definition s
-        `(,(standard-name s "DEFUN") ,body (,next ,@args)
+        `(,(standard-name s "DEFUN") ,body (,next ,@args ,@bindings)
           ,@decls
           (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail)) nil t))
     ;; Qualifiers and ordered specializers identify a method. Keep the
     ;; private body identity distinct even when replacing a prior method.
     (setf (generic-plan-methods plan)
-          (cons (list* qualifier body specs)
+          (cons (list qualifier body specs signature)
                 (remove-if (lambda (row) (and (eq qualifier (first row))
-                                              (equal specs (cddr row))))
+                                              (equal specs (third row))))
                            (generic-plan-methods plan))))))
 
 (defun register-generic (s form)
-  (destructuring-bind (op name args &rest options) form
+  (destructuring-bind (op name parameters &rest options) form
     (declare (ignore op))
-    (let* ((plan (ensure-generic-plan s name args))
+    (let* ((args (required-parameters parameters))
+           (signature (generic-signature (nthcdr (length args) parameters)))
+           (plan (ensure-generic-plan s name args signature t))
            (order (or (cdr (assoc :argument-precedence-order options)) args)))
       (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
                    (= (length order) (length args)) (null (set-exclusive-or args order)))
@@ -104,14 +161,19 @@
 
 (defun emit-generic-entries (s)
   (dolist (plan (reverse (world-generics (session-world s))))
-    (let ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
-          (name (generic-plan-name plan)))
+    (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
+           (signature (generic-plan-signature plan))
+           (name (generic-plan-name plan))
+           (rest (when (or (plusp (first signature)) (second signature)) (gensym))))
       (install-definition s
         `(,(standard-name s "DEFUN")
           ,(if (eq name (standard-name s "PRINT-OBJECT")) (mop-symbol s "%PRINT-OBJECT") name)
-          ,args
+          (,@args ,@(when rest (list '&rest rest)))
            (,(mop-symbol s "%DISPATCH") ',name ',(generic-plan-methods plan)
-             ',(generic-plan-order plan) ,(when args `(list ,@args)))) nil t))))
+             ',(cons signature (generic-plan-order plan))
+             ,(cond ((null args) rest)
+                    (rest `(list* ,@args ,rest))
+                    (t `(list ,@args))))) nil t))))
 
 (defun register-class (s form now loadp env)
   (destructuring-bind (op name parents slots &rest options) form

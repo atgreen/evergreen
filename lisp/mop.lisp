@@ -38,7 +38,7 @@
              (if names (find-class (car names)) (error "No bootstrap class for object"))))))
 
 ;;; Bootstrap standard method combination. Method rows are immutable
-;;; (qualifier function-name . specializers) in declaration argument order.
+;;; (qualifier function-name specializers signature) in declaration argument order.
 (defun %at (items index)
   (dotimes (i index) (setf items (cdr items)))
   (car items))
@@ -46,6 +46,8 @@
 (defun %classes (object)
   (when (%instance-p object)
     (return-from %classes (%meta-precedence (%instance-class object))))
+  (when (streamp object) (return-from %classes '(stream)))
+  (when (pathnamep object) (return-from %classes '(pathname)))
   (if (%condition-p object) (%condition-classes object)
       (if (null object) '(null symbol list)
           (if (symbolp object) '(symbol)
@@ -67,21 +69,20 @@
             nil))))
 
 (defun %applicable (method args)
-  (let ((specs (cdr (cdr method))))
+  (let ((specs (third method)))
     (loop while specs do
       (progn
         (if (not args) (error "Too few method arguments"))
         (if (not (%matches (car specs) (car args))) (return-from %applicable nil))
         (setf specs (cdr specs))
         (setf args (cdr args))))
-    (if args (error "Too many method arguments"))
     t))
 
 (defun %earlier (left right args order)
   ;; Both methods apply. Compare the first differing specializers in
   ;; argument precedence order, using the actual object's class order.
   (loop while order do
-    (let* ((i (car order)) (a (%at (cdr (cdr left)) i)) (b (%at (cdr (cdr right)) i)))
+    (let* ((i (car order)) (a (%at (third left) i)) (b (%at (third right) i)))
       (if (not (eq a b))
           (if (consp a)
               (if (not (consp b)) (return-from %earlier t))
@@ -102,13 +103,38 @@
           (cons (car sorted) (%insert method (cdr sorted) args order)))
       (list method)))
 
-(defun %applicable-methods (methods args order)
-  (let ((sorted nil))
+(defun %check-arguments (signature sorted tail)
+  (dotimes (i (first signature)) (setf tail (cdr tail)))
+  (when tail
+    (unless (second signature) (error "Too many method arguments"))
+    (let ((keywords (not (eq (second signature) :rest)))
+          (allow (eq (second signature) :allow))
+          (override nil) (unknown nil))
+      (dolist (method sorted)
+        (case (second (fourth method))
+          (:key (setf keywords t))
+          (:allow (setf keywords t allow t))))
+      (when keywords
+        (loop while tail do
+          (unless (cdr tail) (error "Missing method keyword value"))
+          (let ((key (car tail)))
+            (cond ((eq key :allow-other-keys)
+                   (unless override (setf override (cdr tail))))
+                  ((not (or allow (member key (third signature))
+                            (some (lambda (method) (member key (third (fourth method)))) sorted)))
+                   (setf unknown tail))))
+          (setf tail (cddr tail)))
+        (when (and unknown (not (car override)))
+          (error "Unknown method keyword ~S" (car unknown)))))))
+
+(defun %applicable-methods (methods args descriptor)
+  (let ((sorted nil) (order (cdr descriptor)))
     (loop while methods do
       (progn
         (if (%applicable (car methods) args)
             (setf sorted (%insert (car methods) sorted args order)))
         (setf methods (cdr methods))))
+    (when sorted (%check-arguments (car descriptor) sorted (nthcdr (length order) args)))
     sorted))
 
 (defun %select (methods qualifier)
@@ -131,8 +157,8 @@
 (defun %call-next (next &rest replacement)
   (if next (funcall next replacement) (error "No next method")))
 
-(defun %check-replacement (methods order sorted replacement)
-  (let ((new (%applicable-methods methods replacement order)))
+(defun %check-replacement (methods descriptor sorted replacement)
+  (let ((new (%applicable-methods methods replacement descriptor)))
     (loop while sorted do
       (progn
         (if (not (eq (car sorted) (car new))) (error "Changed applicable methods"))
@@ -141,24 +167,24 @@
     (if new (error "Changed applicable methods")))
   replacement)
 
-(defun %invoke-chain (name methods order sorted chain around args)
+(defun %invoke-chain (name methods descriptor sorted chain around args)
   (if chain
       (let ((next
               (if (if around t (cdr chain))
                   (lambda (replacement)
-                    (%invoke-chain name methods order sorted (cdr chain) around
+                    (%invoke-chain name methods descriptor sorted (cdr chain) around
                                    (if replacement
-                                       (%check-replacement methods order sorted replacement)
+                                       (%check-replacement methods descriptor sorted replacement)
                                        args))))))
         (apply (car chain) next args))
       (let ((primary (%select sorted :primary)))
         (if (not primary) (error "No primary method for ~A" name))
         (%run-auxiliary (%select sorted :before) args)
         (multiple-value-prog1
-            (%invoke-chain name methods order sorted primary nil args)
+            (%invoke-chain name methods descriptor sorted primary nil args)
           (%run-auxiliary (%select sorted :after) args)))))
 
-(defun %dispatch (name methods order args)
-  (let ((sorted (%applicable-methods methods args order)))
+(defun %dispatch (name methods descriptor args)
+  (let ((sorted (%applicable-methods methods args descriptor)))
     (if (not sorted) (error "No applicable method for ~A" name))
-    (%invoke-chain name methods order sorted (%select sorted :around) t args)))
+    (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))
