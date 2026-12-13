@@ -19,6 +19,7 @@
   locations recipes)
 
 (defvar *graph-check* nil)
+(defvar *profile-receiver* nil)
 
 (define-condition t2-decline (error)
   ((name :initarg :name :reader decline-name)

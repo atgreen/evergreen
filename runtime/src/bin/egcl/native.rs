@@ -5,7 +5,7 @@ use egcl_runtime::{
 };
 use std::{
     env,
-    io::Write,
+    io::{Read, Write},
     process::{Command, Stdio},
 };
 
@@ -41,12 +41,19 @@ const GRAPH_CHECK: &str = concat!(
 );
 const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--provider FILE]... [--tier T1|T2] [--trace] [--entry NAME] --script FILE [NUMBER ...]
-       egcl [--provider FILE]... [--tier T1|T2] [--trace] --eval FORM
+Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+       egcl [--profile] [--provider FILE]... [--tier T1|T2] [--trace] --eval FORM
        egcl --version
+--profile collects a T1 sample batch on stderr.
 Default entry MAIN, default tier T1. Requires SBCL. Use trusted sources only.";
 
-fn compile(args: [&str; 4], providers: &[String]) -> Result<Vec<u8>, String> {
+fn compile_and_run(
+    args: [&str; 4],
+    providers: &[String],
+    argv: &[String],
+    trace: bool,
+    profile: bool,
+) -> Result<(), String> {
     let mut child = Command::new("sbcl")
         .args(["--script", "/dev/stdin"])
         .args(args)
@@ -55,14 +62,39 @@ fn compile(args: [&str; 4], providers: &[String]) -> Result<Vec<u8>, String> {
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot launch SBCL cross-compiler: {e}"))?;
+    let mut input = child.stdin.take().unwrap();
     let written = (|| {
-        let mut input = child.stdin.take().unwrap();
         input.write_all(COMPILER.as_bytes())?;
         if args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1") {
             input.write_all(GRAPH_CHECK.as_bytes())?;
         }
+        if profile {
+            input.write_all(GRAPH_CHECK.as_bytes())?;
+            input.write_all(include_bytes!("../../../../compiler/profiles.lisp"))?;
+            input.write_all(
+                b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
+            )?;
+        }
         input.write_all(PREVIEW.as_bytes())
     })();
+    // In profile mode the compiler closes its output after the unit and
+    // waits for a single batch on stdin. Closing input on every error path
+    // also releases the child when verification or entry fails.
+    let run = if profile && written.is_ok() {
+        let mut bytes = Vec::new();
+        Some(
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|_| execute(&bytes, args[3], argv, trace, Some(&mut input))),
+        )
+    } else {
+        None
+    };
+    drop(input);
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
         return Err(if output.status.code() == Some(1) {
@@ -72,7 +104,7 @@ fn compile(args: [&str; 4], providers: &[String]) -> Result<Vec<u8>, String> {
         });
     }
     written.map_err(|e| e.to_string())?;
-    Ok(output.stdout)
+    run.unwrap_or_else(|| execute(&output.stdout, args[3], argv, trace, None))
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -164,7 +196,13 @@ fn load_error(e: LoadError) -> String {
     format!("invalid native unit: {e:?}")
 }
 
-fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(), String> {
+fn execute(
+    bytes: &[u8],
+    tier: &str,
+    args: &[String],
+    trace: bool,
+    profile: Option<&mut dyn Write>,
+) -> Result<(), String> {
     let mut input = Reader(bytes);
     let count = input.word()?;
     let entry = input.word()?;
@@ -306,6 +344,29 @@ fn execute(bytes: &[u8], tier: &str, args: &[String], trace: bool) -> Result<(),
             w.conses.string_bytes()
         );
     }
+    if let Some(sink) = profile {
+        let mut batch = String::from("(:egcl-profile 1");
+        for (site, counts) in w.drain_profiles() {
+            batch.push_str(&format!(
+                " ({} {} {} {} {} {}",
+                site.definition,
+                site.revision,
+                site.operation,
+                site.kind,
+                counts.heat,
+                counts.other
+            ));
+            for (key, hits) in counts.keys.into_iter().zip(counts.hits) {
+                if hits != 0 {
+                    batch.push_str(&format!(" ({key} {hits})"));
+                }
+            }
+            batch.push(')');
+        }
+        batch.push(')');
+        eprintln!("{batch}");
+        writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
+    }
     let values = result.map_err(|code| {
         match code {
             1 => "wrong argument count",
@@ -331,6 +392,7 @@ pub(super) fn run() -> Result<(), String> {
     let mut providers = Vec::new();
     let mut entry = None;
     let mut trace = false;
+    let mut profile = false;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--help" | "-h" => {
@@ -345,6 +407,7 @@ pub(super) fn run() -> Result<(), String> {
                 return Ok(());
             }
             "--trace" => trace = true,
+            "--profile" => profile = true,
             "--tier" => {
                 let name = args.next().ok_or("missing tier")?;
                 tier = match name.to_ascii_lowercase().as_str() {
@@ -362,11 +425,16 @@ pub(super) fn run() -> Result<(), String> {
                 if flag == "--eval" && (!argv.is_empty() || entry.is_some()) {
                     return Err("--eval takes one form and no entry name".into());
                 }
-                let bytes = compile(
+                if profile && tier != "T1" {
+                    return Err("--profile requires T1".into());
+                }
+                return compile_and_run(
                     [&flag, &source, entry.as_deref().unwrap_or("MAIN"), tier],
                     &providers,
-                )?;
-                return execute(&bytes, tier, &argv, trace);
+                    &argv,
+                    trace,
+                    profile,
+                );
             }
             _ => return Err(format!("unknown option {flag}\n{HELP}")),
         }

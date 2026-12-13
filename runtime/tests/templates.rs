@@ -82,6 +82,7 @@ fn native_pipeline() {
     check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
+    check_profile(&files);
     check_pruned_ssa(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
@@ -1520,5 +1521,81 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
                 assert_eq!(unsafe { w.invoke(read, &[bytes, i]) }.unwrap()[1], 14);
             }
         }
+    }
+}
+
+fn check_profile(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::abi::*;
+    let mut w = Window::reserve(1).unwrap();
+    let mut leaves = Vec::new();
+    for rev in 1..=6 {
+        let obj = verify(&files[&format!("PROFILE-LEAF-{rev}")]).unwrap();
+        leaves.push(w.install(obj).unwrap());
+    }
+    w.bind(0, leaves[0]).unwrap();
+    let bytes = &files["PROFILE"];
+    let first = w.install(verify(bytes).unwrap()).unwrap();
+    let second = w.install(verify(bytes).unwrap()).unwrap();
+    // The leaf adds its revision to a bounded tagged input. Rebinding
+    // changes the exact target while both callers share the same sites.
+    for (i, leaf) in leaves.iter().enumerate() {
+        w.bind(0, *leaf).unwrap();
+        let caller = if i % 2 == 0 { first } else { second };
+        let result = unsafe { w.invoke(caller, &[0, 2 * 720]) }.unwrap();
+        assert_eq!(result[..3], [2, 1440, 1440 / (i + 1)]);
+    }
+    let batch = w.drain_profiles();
+    assert_eq!(batch.len(), 5);
+    let count = 720 + 360 + 240 + 180 + 144 + 120;
+    for (site, row) in &batch {
+        assert_eq!((site.definition, site.revision), (901, 7));
+        match (site.operation, site.kind) {
+            (0, PROFILE_ENTRY) => assert_eq!(row.heat, 6),
+            (3, PROFILE_BRANCH) => {
+                assert_eq!(row.heat, count + 6);
+                assert_eq!(row.keys[0], 1); // fallthrough
+            }
+            (4, PROFILE_CALL) => {
+                assert_eq!(row.heat, count);
+                assert_eq!(row.keys, [1, 2, 3, 4].map(|rev| (902_u64 << 32) | rev));
+                assert!(row.hits.iter().all(|&hits| hits > 0));
+                assert!(row.other > 0);
+            }
+            (5, PROFILE_TAGS) => {
+                assert_eq!(row.heat, count);
+                assert_eq!(row.keys, [1, 0, 0, 0]); // two fixnums
+            }
+            (6, PROFILE_BACKEDGE) => assert_eq!(row.heat, count),
+            _ => panic!("unexpected profile site {site:?}"),
+        }
+    }
+    assert!(w.drain_profiles().iter().all(|(_, row)| row.heat == 0));
+    // The new epoch admits a previously overflowing target.
+    assert_eq!(unsafe { w.invoke(first, &[0, 120]) }.unwrap()[1], 120);
+    let next = w.drain_profiles();
+    let target = &next
+        .iter()
+        .find(|(site, _)| site.kind == PROFILE_CALL)
+        .unwrap()
+        .1;
+    assert_eq!(target.keys[0], (902_u64 << 32) | 6);
+    assert_eq!(target.other, 0);
+    assert_eq!(batch[0].1.heat, 6);
+
+    // A sample must have a real Core site and the dispatch must retain
+    // its exact slot/load, profile relocation and slow-call sequence.
+    for kind in [PROFILE_CALL, PROFILE_SLOT, PROFILE_SAMPLE] {
+        let mut broken = bytes.clone();
+        let fixes = u32::from_le_bytes(bytes[48..52].try_into().unwrap()) as usize;
+        let patch = broken[60..60 + 12 * fixes]
+            .chunks_exact_mut(12)
+            .find(|p| p[4..8] == kind.to_le_bytes())
+            .unwrap();
+        if kind == PROFILE_CALL {
+            patch[8..12].copy_from_slice(&999_u32.to_le_bytes());
+        } else {
+            patch[4..8].copy_from_slice(&0_u32.to_le_bytes());
+        }
+        assert!(verify(&broken).is_err());
     }
 }

@@ -4,11 +4,11 @@
 
 (defstruct instruction
   id op args contract reads writes immediate depth next-depth
-  uses defs live-before live-after inputs results before after)
+  uses defs live-before live-after inputs results before after tag-hint)
 (defstruct (basic-block (:conc-name bb-))
   instructions incoming outgoing index idom children frontier depth parameters start end
   (use 0) (kill 0) (live-in 0) (live-out 0) (phis 0))
-(defstruct (arc (:constructor arc (from to kind))) from to kind arguments)
+(defstruct (arc (:constructor arc (from to kind))) from to kind arguments samples)
 (defstruct cfg core entry blocks definition revision initial)
 
 (defun decode-instruction (form core)

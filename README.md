@@ -9,7 +9,9 @@ A [moving collector](docs/concurrency.md#native-collector-checkpoint)
 updates mapped stack roots at safepoints for conses, strings, simple
 vectors and ordinary instances. Both compilers run [ordinary DEFSTRUCT](docs/preview.md)
 with inheritance, constructors and checked accessors. SBCL hosts the
-cross-compiler.
+cross-compiler. The [general SSA builder](docs/tiering.md#graph-and-inference)
+can verify the preview workload. Opt-in [T1 profiling](docs/tiering.md#native-profile-collection)
+collects runtime feedback and reports proposed optimizations.
 The next milestone covers self-hosting, conditions, native FASLs and
 debugger metadata. Automatic tiering and additional platforms are later
 [release milestones](docs/compiler.md#milestones-and-exit-criteria).

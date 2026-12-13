@@ -253,3 +253,33 @@ python3 bench/calls/attribution.py bench/calls/frontend-x64.csv
 python3 bench/calls/attribution.py bench/calls/pressure-x64.csv --pressure
 python3 bench/calls/attribution.py bench/calls/bank-x64.csv --bank
 ```
+
+## Profiling cost
+
+[63 samples](profiles-x64.csv) on Linux x86-64, Core Ultra 7 255H,
+CPU 0, release, 21 randomized blocks as above. Both bodies are T1.
+The one-result caller tests the limit, invokes a checked increment
+and jumps back. Each sample validates the result, zero warm allocation
+and zero deoptimizations. The instrumented cases check actual heat
+including warmup against the known trips. Ratios are paired medians
+against TT with 95% bootstrap intervals.
+
+| Instrumentation | Cycles/iteration | Instructions | Cycle ratio |
+|---|---:|---:|---:|
+| TT off | 4.581 | 40.00 | 1.000 |
+| WW entries and backedges | 6.557 | 52.00 | 1.426 [1.414, 1.441] |
+| SS heat plus call and branch samples | 10.938 | 73.05 | 2.392 [2.386, 2.401] |
+
+This stresses a tiny leaf called on every iteration. Instrumentation
+also changes layout. The results include both effects and do not
+estimate overall application cost. Two shorter experimental sequences
+gave mixed results. Checking carry after ADD gave 6.42 and 12.92
+cycles for WW and SS. Direct RIP-relative load and store for heat
+gave 8.12 and 11.37. The retained implementation checks saturation
+before adding. Automatic activation remains gated on eg2-5u3.
+
+```sh
+mkdir -p build
+python3 bench/calls/run.py --profiles --cpu 0 build/heat.csv
+python3 bench/calls/summarize.py --profiles build/heat.csv
+```

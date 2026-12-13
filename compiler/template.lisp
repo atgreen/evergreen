@@ -5,7 +5,9 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8)
                          :adjustable t :fill-pointer 0)
          :type (vector (unsigned-byte 8)))
-  labels fixups calls resumes)
+  labels fixups calls resumes profile-stubs)
+
+(defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, T adds sampling.")
 
 (defun pc (code) (length (body-code-bytes code)))
 (defun octets (code &rest bytes)
@@ -20,6 +22,74 @@
 (defun reference (code kind target)
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
+
+(defun emit-profile (c kind site)
+  ;; R11 points into a non-executable page. Aligned load/add/store
+  ;; deliberately permits lost increments, never wrap a saturated counter.
+  (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+))))
+    (octets c #x4c #x8d #x1d)
+    (reference c kind site)
+    (octets c #x41 #x8b #x1b #x83 #xfb #xff #x74 (if sample 17 6)
+            #x83 #xc3 1 #x41 #x89 #x1b)
+    (when sample
+      (let ((stub (or (assoc kind (body-code-profile-stubs c))
+                      (first (push (cons kind (gensym)) (body-code-profile-stubs c))))))
+        (octets c #x41 #x3b #x5b 4 #x72 5 #xe8)
+        (reference c +profile-sample+ (cdr stub))))))
+
+(defun emit-profile-stubs (c)
+  ;; Private, non-collecting leaf entries. Preserve RAX, the argument
+  ;; registers and count. No pointer escapes into the profile page.
+  (when (body-code-profile-stubs c)
+    (let ((record (gensym)) (done (gensym)) (hits nil))
+      (flet ((jump (cc label)
+               (if cc (octets c #x0f cc) (octets c #xe9))
+               (reference c 0 label))
+             (bump (offset)
+               (octets c #x41 #x83 #x43 offset 1)))
+        (loop for (kind . label) in (body-code-profile-stubs c) do
+          (mark-label c label)
+          (cond
+            ((= kind +profile-call+)
+             (octets c #x4c #x8b #x60 (- +callable-version-offset+ +callable-tag+)))
+            ((= kind +profile-tags+)
+             ;; Normalize every even low nibble to fixnum tag zero.
+             (octets c #x41 #x89 #xc4 #x41 #x83 #xe4 +tag-mask+
+                     #x41 #xf6 #xc4 1 #x75 3 #x45 #x31 #xe4
+                     #x41 #x89 #xd5 #x41 #x83 #xe5 +tag-mask+
+                     #x41 #xf6 #xc5 1 #x75 3 #x45 #x31 #xed
+                     #x41 #xc1 #xe4 4 #x45 #x09 #xec #x41 #xff #xc4))
+            (t (assert (= kind +profile-branch+))))
+          (jump nil record))
+        (mark-label c record)
+        ;; Schedule the next sample 16..47 visits later. Vary the interval
+        ;; so periodic branches do not always hit the same phase.
+        (octets c #x45 #x69 #x6b +profile-seed+) (little c 1664525 4)
+        (octets c #x41 #x81 #xc5) (little c 1013904223 4)
+        (octets c #x45 #x89 #x6b +profile-seed+ #x41 #xc1 #xed 27
+                #x42 #x8d #x5c #x2b 16 #x41 #x89 #x5b 4
+                #x49 #x89 #xc6) ; save RAX in R14
+        (dotimes (i 4)
+          (let ((hit (gensym)) (next (gensym)) (key (+ +profile-keys+ (* i 8))))
+            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
+            (octets c #x49 #x8b #x43 key #x4c #x39 #xe0)
+            (jump #x84 hit)
+            (octets c #x48 #x85 #xc0)
+            (jump #x85 next)
+            ;; Only a first observation competes to claim a zero key.
+            (octets c #xf0 #x4d #x0f #xb1 #x63 key)
+            (jump #x84 hit)
+            (octets c #x4c #x39 #xe0)
+            (jump #x84 hit)
+            (mark-label c next)))
+        (bump +profile-other+)
+        (jump nil done)
+        (loop for (label . count) in hits do
+          (mark-label c label)
+          (bump count)
+          (jump nil done))
+        (mark-label c done)
+        (octets c #x4c #x89 #xf0 #xc3)))))
 
 (defun emit-character (c code)
   (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
@@ -188,9 +258,10 @@
       (funcall load-source 0 src)
       (octets c #x50))))
 
-(defun emit-named-dispatch (c slot transfer &optional frame)
+(defun emit-named-dispatch (c slot transfer &optional frame site)
   (octets c #x48 #x8b #x05)
-  (reference c 1 slot)
+  (reference c (if site +profile-slot+ 1) slot)
+  (when site (emit-profile c +profile-call+ site))
   (octets c #xff #x50 (- +entry-offset+ +callable-tag+))
   (push (pc c) (body-code-calls c))
   ;; Restore the fixed frame on both edges without destroying carry.
@@ -223,7 +294,7 @@
   (octets c #x48 #x85 #xc0 #x0f #x84)
   (reference c 0 transfer))
 
-(defun emit-combine-values (c groups slot transfer frame)
+(defun emit-combine-values (c groups slot transfer frame &optional site)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
   (octets c #xbe) (little c groups 4)
@@ -253,7 +324,7 @@
           for offset from +word+ by +word+
           do (octets c (if (< reg 8) #x48 #x4c) #x8b
                      (logior #x40 (ash (logand 7 reg) 3)) offset))
-    (emit-named-dispatch c slot transfer frame)
+    (emit-named-dispatch c slot transfer frame site)
     (emit-capture c)))
 
 (defun emit-saved-results (c)
@@ -540,7 +611,7 @@
                   fixups calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
-               (word32 (if (member kind '(0 3 7 8))
+               (word32 (if (or (= kind +profile-sample+) (member kind '(0 3 7 8)))
                            (or (cdr (assoc value (body-code-labels c)))
                                (error "Undefined label ~S" value))
                            value)))
@@ -576,6 +647,15 @@
              (branch (condition target)
                (if condition (emit #x0f condition) (emit #xe9))
                (reference c 0 target))
+             (decision (cc target id)
+               (if (eq t *profile-t1*)
+                   (progn
+                     ;; Encode false/true as nonzero histogram keys 1/2 in R12.
+                     (emit #x41 #x0f (+ cc 16) #xc4 #x45 #x0f #xb6 #xe4 #x41 #xff #xc4)
+                     (emit-profile c +profile-branch+ id)
+                     (emit #x41 #x83 #xfc 2)
+                     (branch #x84 target))
+                   (branch cc target)))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
              (poll (disabled)
@@ -620,6 +700,7 @@
               (when (< arity homes)
                 (emit #x31 #xc0)
                 (loop for i from arity below homes do (store-home i 0)))))
+        (when *profile-t1* (emit-profile c +profile-entry+ 0))
         (loop for (id op . operands) in operations
               for contract = (core-contract op)
               for prior-maps = (body-code-calls c) do
@@ -629,7 +710,11 @@
           (resume id 0)
           (ecase op
             (:label (destructuring-bind (name) operands (mark-label c name)))
-            (:jump (destructuring-bind (name) operands (branch nil name)))
+            (:jump
+             (destructuring-bind (name) operands
+               (when (and *profile-t1* (assoc name (body-code-labels c)))
+                 (emit-profile c +profile-backedge+ id))
+               (branch nil name)))
             ((:symbol :string :literal)
              (destructuring-bind (dst index) operands
                (emit #x48 #x8b #x05)
@@ -694,12 +779,12 @@
                (load-home 0 a)
                (load-home 2 b)
                (emit #x48 #x39 #xd0)
-               (branch #x84 target)))
+               (decision #x84 target id)))
             (:branch-nil
              (destructuring-bind (src target) operands
                (load-home 0 src)
                (emit #x49 #x3b #x47 +exec-nil+)
-               (branch #x84 target)))
+               (decision #x84 target id)))
             (:check-end
              (destructuring-bind (src) operands
                (load-home 0 src)
@@ -744,6 +829,7 @@
                (let ((slow (gensym)) (done (gensym)))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
+                 (when (eq t *profile-t1*) (emit-profile c +profile-tags+ id))
                  (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                  (branch #x85 slow)
                  (emit #x48 (if (eq op :add) #x01 #x29) #xd0)
@@ -766,7 +852,7 @@
                (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                (branch #x85 bad-number)
                (emit #x48 #x39 #xd0)
-               (branch #x8d done)))
+               (decision #x8d done id)))
             (:logand
              (destructuring-bind (dst a b) operands
                (load-home 0 a)
@@ -859,7 +945,8 @@
                (loop for src in inputs for reg across args do (load-home reg src))
                (emit #xb9)
                (little c (length inputs) 4)
-               (emit-named-dispatch c slot transfer (and (> (length inputs) 6) frame))
+               (emit-named-dispatch c slot transfer (and (> (length inputs) 6) frame)
+                                    (and (eq t *profile-t1*) id))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  (:save-call (capture))
@@ -909,7 +996,7 @@
                (store-home dst 0)))
             (:combine-values
              (destructuring-bind (groups slot) operands
-               (emit-combine-values c groups slot transfer frame)))
+               (emit-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
             (:nth-value
              (destructuring-bind (dst index) operands
                (emit-nth-value c (lambda () (load-home 1 index)) bad-list)
@@ -964,4 +1051,5 @@
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))
       (epilogue #xf9)
+      (emit-profile-stubs c)
       (finish-object c definition revision frame homes arity minimum rest-p))))

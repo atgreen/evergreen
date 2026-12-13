@@ -54,6 +54,52 @@ Use edge frequencies for block layout, cold splitting and register priorities. I
 
 Inline direct lexical bodies and guarded named calls. For closures guard code identity and pass the actual live environment. For generic calls guard applicable class layout and effective method version including method combination. Preserve CALL-NEXT-METHOD context or decline. For sequence functions specialize a known traversal with a profiled closure, retaining evaluation order, termination and element semantics. Materialize each inlined frame in debugger scopes and recovery metadata. Compare disabled, static-only and profile-guided builds under stable, bimorphic and phase-changing distributions. Require redefinition and type-shift tests to miss or deopt correctly.
 
+### Native profile collection
+
+On Linux x86-64, run a T1 training job with
+
+```sh
+target/release/egcl --profile --script tests/preview/sum.lisp 20000
+```
+
+The result is 199990000. Standard error receives two readable forms.
+The first begins with `(:egcl-profile 1 ...)`. Its rows contain definition,
+revision, Core operation, kind, heat, overflow count and up to four
+`(token count)` pairs. The second begins with `:egcl-decisions` and
+reports branch samples, tag hints, call candidates, sample age and
+remaining growth allowance. A cold or declined site has no inline target.
+The preview uses definition numbers local to one linked unit. Never
+apply a batch to a different unit just because those numbers match.
+
+The host retains that unit until it receives the sample batch. It builds
+the pruned SSA graph directly from the retained Core, without reading
+the source again. Only compiler-produced numeric data passes back over
+the pipe. No Lisp object or machine address crosses it. This diagnostic
+mode makes one decision pass at the end of the invocation. Production
+T2 emission still uses the preview backend and its static observations.
+
+Native entry and backward jump sites count visits. Named calls observe
+the actual callable version loaded for dispatch. Conditional branches
+sample taken and fallthrough outcomes. ADD and SUB sample low tag pairs
+with even nibbles normalized to fixnum. The first visit samples, then a
+deterministic per-site generator selects intervals of 16–47 visits.
+Individual samples can miss rare behavior. A zero edge count never
+proves that an edge is unreachable.
+
+The window drains its non-executable counters between invocations.
+The [Lisp policy](../compiler/profiles.lisp) halves the prior epoch once,
+merges batches, sorts by descending count then token and retains four
+keys. Overflow remains in the denominator. Each new snapshot owns its
+bins. The resolver rejects retired revisions. A call costs one shared
+slow path plus each candidate's Core length, guard and two recovery
+points. These are preliminary operation estimates. The future machine
+selector must also account for actual text and metadata sizes.
+
+The [cost experiment](../bench/calls/README.md#profiling-cost) keeps
+instrumentation opt-in. The preview has a single mutator. Per-activation
+trip distributions, closure and method tokens, worker contention and
+threshold-triggered enqueue are outside this measurement.
+
 ## From the preview to a general optimizer
 
 The following is the migration design. The [current implementation](#first-ssa-implementation)

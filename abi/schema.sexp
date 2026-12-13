@@ -8,7 +8,12 @@
  (layout-mask #xffffffff) (size-shift 32)
  ;; Serialized literal edges use pool indices, never machine addresses.
  (edge-cons 1) (edge-symbol 3) (edge-string 5) (edge-nil 7)
- (car-offset 0) (cdr-offset 8) (entry-offset 8)
+ (car-offset 0) (cdr-offset 8) (entry-offset 8) (callable-version-offset 24)
+ ;; Optional T1 profiling relocations. One cache line per instrumented site.
+ (profile-entry 11) (profile-backedge 12) (profile-call 13)
+ (profile-branch 14) (profile-tags 15) (profile-sample 16) (profile-slot 17)
+ (profile-stride 64) (profile-keys 8) (profile-counts 40)
+ (profile-other 56) (profile-seed 60)
  (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)
  (exec-nil 32) (exec-cons-next 40) (exec-cons-end 48)
  (exec-type-error 56) (exec-storage-error 64) (exec-number-error 72)

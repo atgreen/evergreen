@@ -1,0 +1,217 @@
+;;; Immutable-by-construction job snapshots. Batches contain integers only.
+;;; In particular a callable token is (definition << 32) | revision.
+(in-package #:egcl.xc)
+
+(defstruct profile-site heat other bins last-seen)
+(defstruct profile-snapshot (epoch 0) (sites (make-hash-table :test #'equal)))
+
+(defun profile-key-less-p (a b)
+  (loop for x in a for y in b unless (= x y) return (< x y)))
+
+(defun profile-rows (snapshot)
+  "Deterministic replay representation, including last observation epoch."
+  (let ((rows nil))
+    (maphash (lambda (key site)
+               (push (append key (list (profile-site-last-seen site) (profile-site-heat site)
+                                       (profile-site-other site))
+                             (copy-tree (profile-site-bins site)))
+                     rows))
+             (profile-snapshot-sites snapshot))
+    (sort rows #'profile-key-less-p :key (lambda (row) (subseq row 0 4)))))
+
+(defun check-profile-row (kind heat other bins)
+  (check-type heat (unsigned-byte 32))
+  (check-type other (unsigned-byte 32))
+  (assert (and (<= (length bins) 4)
+               (= (length bins) (length (remove-duplicates bins :key #'first)))
+               (<= (+ other (loop for bin in bins sum (second bin))) heat)))
+  (when (member kind (list egcl.abi::+profile-entry+ egcl.abi::+profile-backedge+))
+    (assert (and (zerop other) (null bins))))
+  (loop for (token count) in bins for bin in bins do
+    (assert (= (length bin) 2))
+    (check-type count (integer 1 #xffffffff))
+    (cond ((= kind egcl.abi::+profile-call+)
+           (check-type token (unsigned-byte 64))
+           (assert (and (plusp (ash token -32)) (plusp (ldb (byte 32 0) token)))))
+          ((= kind egcl.abi::+profile-branch+) (check-type token (integer 1 2)))
+          ((= kind egcl.abi::+profile-tags+) (check-type token (integer 1 256))))))
+
+(defun merge-profile-epoch (previous batches live-p)
+  "Merge drained batches once. LIVE-P accepts an owner definition and revision.
+The callback must describe the current unit. A stale target stays in the
+denominator until it ages out, so dropping it cannot manufacture dominance."
+  (let* ((epoch (1+ (profile-snapshot-epoch previous)))
+         (next (make-profile-snapshot :epoch epoch))
+         (table (profile-snapshot-sites next)))
+    (maphash
+     (lambda (key old)
+       (when (funcall live-p (first key) (second key))
+         (let ((heat (ash (profile-site-heat old) -1)))
+           (when (plusp heat)
+             (setf (gethash key table)
+                   (make-profile-site
+                    :last-seen (profile-site-last-seen old) :heat heat
+                    :other (ash (profile-site-other old) -1)
+                    :bins (loop for (token count) in (profile-site-bins old)
+                                when (> count 1) collect (list token (ash count -1)))))))))
+     (profile-snapshot-sites previous))
+    (dolist (batch batches)
+      (destructuring-bind (tag version &rest rows) batch
+        (assert (and (eq tag :egcl-profile) (eql version 1)))
+        (let ((seen (make-hash-table :test #'equal)))
+          (loop for (def rev op kind heat other . bins) in rows
+                for key = (list def rev op kind) do
+            (check-type def (integer 1 #xffffffff))
+            (check-type rev (integer 1 #xffffffff))
+            (check-type op (unsigned-byte 32))
+            (assert (<= egcl.abi::+profile-entry+ kind egcl.abi::+profile-tags+))
+            (when (= kind egcl.abi::+profile-entry+) (assert (zerop op)))
+            (check-profile-row kind heat other bins)
+            (assert (not (gethash key seen)))
+            (setf (gethash key seen) t)
+            (when (and (plusp heat) (funcall live-p def rev))
+              (let ((site (or (gethash key table)
+                              (setf (gethash key table) (make-profile-site :heat 0 :other 0)))))
+                (setf (profile-site-last-seen site) epoch)
+                (incf (profile-site-heat site) heat)
+                (incf (profile-site-other site) other)
+                (loop for (token count) in bins
+                      for bin = (assoc token (profile-site-bins site)) do
+                        (if bin (incf (second bin) count)
+                            (push (list token count) (profile-site-bins site))))))))))
+    ;; Truncate only after summing all batches. Equal counts favor smaller
+    ;; tokens so worker completion order cannot change a guard decision.
+    (maphash (lambda (key site)
+               (declare (ignore key))
+               (let ((bins (sort (profile-site-bins site)
+                                 (lambda (x y)
+                                   (if (= (second x) (second y))
+                                       (< (first x) (first y))
+                                       (> (second x) (second y)))))))
+                 (incf (profile-site-other site) (loop for bin in (nthcdr 4 bins) sum (second bin)))
+                 (setf (profile-site-bins site) (subseq bins 0 (min 4 (length bins))))))
+             table)
+    next))
+
+(defun site-for (snapshot cfg id kind)
+  (gethash (list (cfg-definition cfg) (cfg-revision cfg) id kind)
+           (profile-snapshot-sites snapshot)))
+
+(defun profile-samples (site)
+  (if site (+ (profile-site-other site) (loop for bin in (profile-site-bins site) sum (second bin))) 0))
+
+(defun candidate-tokens (site)
+  (let ((samples (profile-samples site)) (bins (and site (profile-site-bins site))))
+    (cond ((< samples 256) (values nil :cold))
+          ((and bins (>= (* 100 (second (first bins))) (* 95 samples)))
+           (values (list (first (first bins))) :monomorphic))
+          ((and (second bins)
+                (>= (* 100 (+ (second (first bins)) (second (second bins)))) (* 98 samples)))
+           (values (list (first (first bins)) (first (second bins))) :bimorphic))
+          (t (values nil :diffuse)))))
+
+(defun candidate-cost (tokens ancestry resolve)
+  ;; Charge slow path once, then identity guard and two recovery points per
+  ;; candidate. Resolve the exact version again before code publication.
+  (let ((cost 1))
+    (dolist (token tokens)
+      (let* ((def (ash token -32)) (rev (ldb (byte 32 0) token))
+             (core (funcall resolve def rev)))
+        (cond ((null core) (return-from candidate-cost (values nil :stale)))
+              ((member def ancestry) (return-from candidate-cost (values nil :recursive)))
+              ((> (length (core-function-operations core)) 64)
+               (return-from candidate-cost (values nil :oversize))))
+        (handler-case (check-t2-support core)
+          (t2-decline () (return-from candidate-cost (values nil :unsupported))))
+        (incf cost (+ 3 (length (core-function-operations core))))))
+    cost))
+
+(defun plan-profiled-calls (cfg snapshot resolve &key ancestors)
+  "Rank reachable calls by heat and record each decision in stable order.
+RESOLVE must return NIL when a weak token is dead or has changed revision."
+  (let* ((caller (cfg-core cfg))
+         (ancestry (cons (cfg-definition cfg) ancestors))
+         (budget (max 16 (floor (length (core-function-operations caller)) 4)))
+         (sites nil))
+    (dolist (b (cfg-blocks cfg))
+      (loop for inst in (bb-instructions b) for id = (instruction-id inst)
+            when (eq :call (egcl.abi::core-safepoint
+                            (instruction-contract inst) (instruction-args inst))) do
+              (push (cons id (site-for snapshot cfg id egcl.abi::+profile-call+)) sites)))
+    (flet ((heat (entry) (if (cdr entry) (profile-site-heat (cdr entry)) 0)))
+      (setf sites (sort sites (lambda (x y)
+                               (if (= (heat x) (heat y))
+                                   (< (car x) (car y)) (> (heat x) (heat y)))))))
+    (loop for (id . site) in sites collect
+      (multiple-value-bind (tokens reason) (candidate-tokens site)
+        (let ((cost 0))
+          (cond ((member id (core-function-notinline caller)) (setf reason :notinline))
+                ((> (length ancestry) 4) (setf reason :depth))
+                (tokens
+                 (multiple-value-bind (charge decline) (candidate-cost tokens ancestry resolve)
+                   (cond (decline (setf reason decline))
+                         ((> charge budget) (setf reason :budget))
+                         (t (setf cost charge) (decf budget charge))))))
+          (list :site id :reason reason :targets (when (plusp cost) tokens)
+                :samples (profile-samples site)
+                :age (and site (- (profile-snapshot-epoch snapshot) (profile-site-last-seen site)))
+                :charge cost :remaining budget))))))
+
+(defun apply-profile-weights (cfg snapshot)
+  "Record observed edge counts and arithmetic candidates on this job's SSA.
+An unobserved edge remains possible even when its sample count is zero."
+  (let ((log nil))
+    (dolist (block (cfg-blocks cfg))
+      (dolist (edge (bb-outgoing block)) (setf (arc-samples edge) nil))
+      (loop for inst in (bb-instructions block)
+            for id = (instruction-id inst) for op = (instruction-op inst)
+            do (setf (instruction-tag-hint inst) nil)
+               (cond
+                 ((member op '(:branch-nil :branch-eq :exit-ge))
+                  (let ((site (site-for snapshot cfg id egcl.abi::+profile-branch+)))
+                    (when site
+                      (let ((taken (or (second (assoc 2 (profile-site-bins site))) 0))
+                            (fall (or (second (assoc 1 (profile-site-bins site))) 0)))
+                        (dolist (edge (bb-outgoing block))
+                          (case (arc-kind edge)
+                            (:next (setf (arc-samples edge) fall))
+                            ((:exit :nil :eq) (setf (arc-samples edge) taken))))
+                        (push (list :site id :taken taken :fallthrough fall) log)))))
+                 ((member op '(:add :sub))
+                  (let ((site (site-for snapshot cfg id egcl.abi::+profile-tags+)))
+                    (multiple-value-bind (tokens reason) (candidate-tokens site)
+                      (when tokens
+                        (setf (instruction-tag-hint inst)
+                              (loop for token in tokens for pair = (1- token)
+                                    collect (list (ash pair -4) (logand pair 15)))))
+                      (push (list :site id :reason reason :tag-pairs
+                                  (instruction-tag-hint inst)) log)))))))
+    (sort log #'< :key #'second)))
+
+(defun profile-decisions (cores batch)
+  "The host retains this exact unit while native execution collects a batch."
+  (labels ((resolve (def rev)
+             (and (= rev 1) (<= 1 def (length cores)) (aref cores (1- def)))))
+    (let ((snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve)))
+      (loop for core across cores for def from 1
+            collect
+            (handler-case
+                (progn
+                  (check-t2-support core)
+                  (let ((cfg (build-pruned-ssa core def 1)))
+                    (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
+                          :weights (apply-profile-weights cfg snapshot)
+                          :calls (plan-profiled-calls cfg snapshot #'resolve))))
+              (t2-decline (c)
+                (list :definition def :revision 1 :declined (decline-operation c)
+                      :site (decline-site c))))))))
+
+(defun receive-profile (cores)
+  ;; The trusted bootstrap adapter sends numeric data only after receiving
+  ;; EOF on the object pipe. Never evaluate a second copy of the source.
+  (let ((*read-eval* nil) (*print-length* nil) (*print-level* nil)
+        (*print-pretty* nil) (*print-circle* nil))
+    (let ((batch (read *standard-input* nil nil)))
+      (when batch
+        (format *error-output* "~S~%" (cons :egcl-decisions (profile-decisions cores batch))))))
+  (sb-ext:exit :code 0))
