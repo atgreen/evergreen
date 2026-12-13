@@ -207,11 +207,16 @@
                   (integerp (second spec)))
              (let ((n (second spec)))
                (case (first spec)
+                 ;; The positive power of two just beyond HIGH is a
+                 ;; bignum. Use the target endpoints at full width.
                  (unsigned-byte (when (<= 0 n (integer-length high))
-                                  (list 0 (1- (ash 1 n)))))
+                                  (list 0 (if (= n (integer-length high))
+                                              high (1- (ash 1 n))))))
                  (signed-byte (when (<= 1 n (1+ (integer-length high)))
-                                (let ((half (ash 1 (1- n))))
-                                  (list (- half) (1- half))))))))))))
+                                (if (= n (1+ (integer-length high)))
+                                    (list low high)
+                                    (let ((half (ash 1 (1- n))))
+                                      (list (- half) (1- half)))))))))))))
 
 (defun integer-range-form (s spec value host)
   ;; Unbounded INTEGER types can admit bignums. Keep these calls out

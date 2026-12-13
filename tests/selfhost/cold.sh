@@ -83,6 +83,9 @@ check $'-4611686018427387904\n4611686018427387903' \
     '(lambda () (values -4611686018427387904 4611686018427387903))'
 check $'NIL\nT' "(lambda () (values (typep -4611686018427387904 '(integer -4611686018427387903 4611686018427387903))
                                (typep 4611686018427387903 '(integer -4611686018427387903 4611686018427387903))))"
+check $'T\nNIL\nT' "(lambda () (values (typep 4611686018427387903 '(unsigned-byte 62))
+                                 (typep -1 '(unsigned-byte 62))
+                                 (typep -4611686018427387904 '(signed-byte 63))))"
 check 17 '(lambda (u v) (- (+ u 7) v))' 15 5
 check $'8\n5' '(lambda (n) (let ((v (+ n 2))) (values v (- n 1))))' 6
 check 5/2 '(lambda (x) (+ x 1))' 3/2
