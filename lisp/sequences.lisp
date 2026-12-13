@@ -126,7 +126,7 @@
             (if dimension (eq dimension (array-total-size seq)) t))
         seq (%join kind dimension (list seq)))))
 
-(defun %map (spec fn first &rest more)
+(defun %map-sequences (spec fn first more every-p)
   (multiple-value-bind (kind dimension) (if spec (%result-type spec) (values nil nil))
     (let* ((n (length first)) (width (+ 1 (length more)))
            (cursors (make-array width)) (sources (cons first more)))
@@ -144,8 +144,15 @@
                 (setf args (cons (if (listp seq) (car seq) (aref seq i)) args))
                 (if (listp seq) (setf (aref cursors p) (cdr seq)))))
             (let ((value (apply fn args)))
+              (when (and every-p (not value)) (return-from %map-sequences nil))
               (if kind (setf (aref out i) value)))))
-        (%finish kind out n)))))
+        (if every-p t (%finish kind out n))))))
+
+(defun %map (spec fn first &rest more)
+  (%map-sequences spec fn first more nil))
+
+(defun %every (fn first &rest more)
+  (%map-sequences nil fn first more t))
 
 (defun %member (item list &key key (test #'eql supplied) (test-not nil negate))
   (%require (not (and supplied negate)))
@@ -516,3 +523,12 @@
         (if dst (setf (car dst) x dst (cdr dst)) (setf (aref dest (+ start1 i)) x))
         (when src (setf src (cdr src)))))
     dest))
+
+(defun %subseq (seq start &optional end)
+  (let* ((n (%span seq start end))
+         (kind (cond ((listp seq) :list) ((stringp seq) :string)
+                     ((typep seq '(vector (unsigned-byte 8))) :octets)
+                     (t :general)))
+         (out (%allocate kind nil n)))
+    (%replace out seq :start2 start :end2 end)
+    (%finish kind out n)))

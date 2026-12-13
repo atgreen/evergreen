@@ -43,6 +43,8 @@
             (checked-environment s env)
             (%subtypep (type-name a) (type-name b)))))
   (setf (gethash (standard-name s "RANDOM") (session-helpers s)) #'%random
+        (gethash (standard-name s "PARSE-INTEGER") (session-helpers s)) #'%parse-integer
+        (gethash (standard-name s "DIGIT-CHAR-P") (session-helpers s)) #'%digit-char-p
         (gethash (standard-name s "PLUSP") (session-helpers s)) #'%plusp))
 
 (defun preview-unit (stream entry evalp providers &optional inspect)

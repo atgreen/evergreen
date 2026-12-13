@@ -195,3 +195,40 @@
     (declare (ignore q))
     (let ((rem (if (%plusp x) (- 0 r) r)))
       (if (or (eq r 0) (eq (%less x 0) (%less y 0))) rem (+ rem y)))))
+
+(defun %digit-char-p (character &optional (radix 10))
+  (%require (typep radix '(integer 2 36)))
+  (let* ((code (char-code character))
+         (digit (cond ((typep code '(integer 48 57)) (- code 48))
+                      ((typep code '(integer 65 90)) (- code 55))
+                      ((typep code '(integer 97 122)) (- code 87)))))
+    (and digit (%less digit radix) digit)))
+
+(defun %integer-space (c)
+  (or (eq c #\Space) (eq c #\Tab) (eq c #\Newline) (eq c #\Return) (eq c #\Page)))
+
+;;; Adapted from Evergreen lib/boot.lisp, Copyright (C) 2026 Anthony Green.
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(defun %parse-integer (string &key (start 0) end (radix 10) junk-allowed)
+  (%require (and (stringp string) (typep radix '(integer 2 36))))
+  (let ((limit (or end (length string))) (i start) (negative nil) (any nil) (value 0))
+    (%require (and (typep start '(integer 0 4294967293))
+                   (typep limit '(integer 0 4294967293))
+                   (not (%less limit start)) (not (%less (length string) limit))))
+    (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
+    (when (%less i limit)
+      (let ((sign (char string i)))
+        (cond ((eq sign #\+) (incf i))
+              ((eq sign #\-) (setf negative t) (incf i)))))
+    (block digits
+      (loop while (%less i limit) do
+        (let ((digit (%digit-char-p (char string i) radix)))
+          (unless digit (return-from digits nil))
+          ;; Accumulate with the requested sign so MIN-FIXNUM fits.
+          (setf value (+ (%product value radix) (if negative (- 0 digit) digit))
+                any t)
+          (incf i))))
+    (unless junk-allowed
+      (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
+      (unless (and any (eq i limit)) (error 'parse-error)))
+    (values (and any value) i)))

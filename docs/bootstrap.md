@@ -457,7 +457,10 @@ Both macro helpers and native code use the same [case functions](../lisp/case.li
 The checked-in table contains reciprocal uppercase and lowercase pairs
 from Unicode 18.0.0. Rebuild it with `sbcl --script abi/case-table.lisp
 /path/to/UnicodeData.txt` from the repository root. No Unicode database
-is required at runtime. The next prefix through TOKEN needs PARSE-INTEGER.
+is required at runtime. The [integer probe](../tests/selfhost/integer.lisp) runs TOKEN
+with the actual world constructor, package lookup and symbol interning.
+It checks signed fixnums, escaped tokens, radix integers and qualified
+names. Integer overflow still needs bignum promotion.
 The full reader lowers in the combined
 source probe. Running READ-TARGET still depends on linking the world,
 literal graph and reader utilities.
