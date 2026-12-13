@@ -524,7 +524,7 @@ have no plan table of their own.
 On Linux x86-64, `compiler/bootstrap/build-cold.sh` generates ABI
 definitions and combines whole source modules for Core, templates,
 bootstrap and the front end. The image includes the file processor and
-structure linker. Their presence does not yet enable file compilation.
+structure linker and supports a subset of top-level file processing.
 Stage zero uses SBCL to cross-compile the unit to T1. The
 `--build-cold` mode saves the preview unit with a versioned EGCL-COLD
 prefix. This is a trusted executable snapshot tied to the matching
@@ -538,12 +538,21 @@ the native control and place macros through INSTALL-CONDITIONALS.
 The cold tests exercise WHEN, INCF, DO and ROTATEF. READ-TARGET
 requires one form at this entry. MAIN wraps the lambda as a definition,
 runs LOWER-SEED with the lexical expansion machinery and calls EMIT-SEED.
-It returns code, symbol and string pools, a literal root count and graph
-edges as five values. Rust copies these across the window boundary,
-verifies the body and links it in a fresh window before invocation.
-Only standalone bodies work here. The new window cannot call back into
-the compiler's library. Compiling multiple top-level definitions into one
-linked unit and rebuilding the compiler still require stage zero.
+File mode (`egcl --cold-file IMAGE SOURCE [NUMBER ...]`) reads UTF-8
+source and runs PROCESS-SOURCE. The session lowers DEFUN actions as
+they arrive so later macro definitions cannot change earlier bodies.
+The first reference reserves a slot, including forward references.
+After checking for duplicate or missing definitions, the compiler
+resolves structure layouts and emits each body with its slot-based ID.
+MAIN is looked up in the final source package.
+
+Both modes return six values in cold image version 2. They carry the
+body vector, symbol and string pools, literal root count, graph edges
+and entry index. Rust copies these across the window boundary, verifies
+every object and links the complete unit before invoking its entry.
+Rebuild version 1 images with the matching driver. The new window
+cannot yet call the compiler's library or run general load actions.
+File mode executes in memory and does not write a persistent FASL.
 
 Run `tests/selfhost/cold.sh` to build once and exercise new inputs from
 an empty directory without a host Lisp on PATH. Use `--trace` before

@@ -12,4 +12,4 @@
     (dotimes (i 50000) (cons i nil))
     (unless (eq (funcall helper) literal)
       (error "Stale installed literal"))
-    (values (coerce result 'simple-vector) #() #() 0 #())))
+    (values (vector (coerce result 'simple-vector)) #() #() 0 #() 0)))

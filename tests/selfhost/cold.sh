@@ -11,7 +11,30 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 "$bin" --build-cold "$out/roots.lisp" "$out/roots"
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
+cp -f tests/selfhost/cold-unit.lisp "$out/unit.lisp"
+cat "$out/abi.lisp" >"$out/constants.lisp"
+echo '(defun main () (values +object-magic+ +primitive-version+))' >>"$out/constants.lisp"
+sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/constants.lisp" \
+    --eval '(format t "~{~D~%~}" (multiple-value-list (egcl.abi::main)))' >"$out/constants.expected"
 cd "$out"
+file() {
+    env -i PATH=/nonexistent "$bin" --cold-file image "$@"
+}
+file unit.lisp 39 >actual
+diff -u <(printf '42\n40\n') actual
+file constants.lisp >actual
+diff -u constants.expected actual
+bad_file() {
+    echo "$1" >bad.lisp
+    if file bad.lisp >actual 2>error; then
+        echo "Accepted invalid source unit: $1" >&2
+        exit 1
+    fi
+    grep -Fq "$2" error || { cat error >&2; exit 1; }
+}
+bad_file '(defun f () 2)' 'Missing MAIN definition'
+bad_file '(defun main () (missing))' 'Undefined function MISSING'
+bad_file '(defun main () 1) (defun main () 2)' 'Duplicate definition MAIN'
 env -i PATH=/nonexistent "$bin" --trace --cold roots fixture >actual 2>trace
 diff -u <(echo 42) actual
 grep -Eq 'helpers=1 .*helper-root-moves=[1-9]' trace || { cat trace >&2; exit 1; }
@@ -62,9 +85,9 @@ check '(1 :OK 3)' "(lambda () '(1 :ok 3))"
 check '"λ"' '(lambda (n) (if (eq n 0) "λ" "bad"))' 0
 reject 'Destructuring mismatch' '(lambda () (macrolet ((m (x) x)) (m)))'
 reject 'Unknown seed callee MISSING' '(lambda (x) (missing x))' 2
-reject 'wrong lambda argument count' '(lambda (x) x)'
+reject 'wrong entry argument count' '(lambda (x) x)'
 reject 'Expected one lambda expression' '(lambda (x) x) 0' 2
 reject 'Unknown seed expression' '(lambda (x) y)' 17
 printf 'bad' >image
 reject 'invalid cold image' '(lambda () 1)'
-echo 'Cold T1 compiled, installed and invoked fresh lambdas without a host on PATH.'
+echo 'Cold T1 compiled, installed and invoked fresh lambdas and source units without a host on PATH.'

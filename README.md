@@ -50,12 +50,17 @@ PATH=/nonexistent target/release/egcl --cold build/compiler.cold '(lambda (x) (+
 # 42
 target/release/egcl --cold build/compiler.cold '(lambda (x) (loop repeat 3 do (incf x) finally (return x)))' 3
 # 6
+target/release/egcl --cold-file build/compiler.cold tests/selfhost/cold-unit.lisp 39
+# 42
+# 40
 ```
 
 Only load trusted images and source. Both execute native code.
 This first [cold compiler](docs/bootstrap.md#cold-lambda-compiler)
-accepts a single standalone lambda with numeric command-line arguments.
-It cannot yet rebuild itself or load arbitrary Lisp files.
+accepts a standalone lambda or a file defining MAIN, with numeric
+command-line arguments. File mode supports direct calls within the
+unit, compile-time helpers, macros, constants and structures. It cannot
+yet rebuild the compiler or load arbitrary Lisp libraries.
 
 ## ASDF compatibility
 

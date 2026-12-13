@@ -20,10 +20,10 @@ impl Window {
     pub unsafe fn invoke_compiler(
         &mut self,
         id: usize,
-        source: usize,
+        args: &[usize],
     ) -> Result<Vec<usize>, usize> {
         assert!(self.helpers.is_some());
-        let prefix = unsafe { self.enter(id, &[source], Some(&mut []), None, false) }?;
+        let prefix = unsafe { self.enter(id, args, Some(&mut []), None, false) }?;
         Ok(self.copy_values(prefix))
     }
 
