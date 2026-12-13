@@ -128,6 +128,56 @@ fn packet_capture(code: &[u8]) -> bool {
     ]
 }
 
+/// A frame exit from assigned T2 restores the T1 frame, counts the
+/// deoptimization and names the restored home count before branching
+/// to the pinned T1 resume: [LG R0,0(R15)] LAY R15,-SIZE(R11)
+/// [STG R0,0(R15)] AGSI; LA R8; LGFI R2,HOMES; BRCL 15. A ranged entry
+/// moves its raw count with the bracketed instructions. Returns the
+/// tagged extent in bytes.
+fn exit_extent(text: &[u8], pos: usize, ranged: bool, homes: u32) -> Result<u32, LoadError> {
+    let span = exit_span(ranged) as usize;
+    let start = pos.checked_sub(span).ok_or(LoadError::Resume)?;
+    let mut code = &text[start..pos];
+    if ranged {
+        if code[..6] != [0xe3, 0x00, 0xf0, 0x00, 0x00, 0x04]
+            || code[12..18] != [0xe3, 0x00, 0xf0, 0x00, 0x00, 0x24]
+        {
+            return Err(LoadError::Resume);
+        }
+        code = &code[6..];
+    }
+    let lay = &code[..6];
+    let rest = if ranged { &code[12..] } else { &code[6..] };
+    let d = EXEC_DEOPTS;
+    let (hi, lo) = (0xd0 | (d >> 8 & 0xf) as u8, d as u8);
+    if rest[..10] != [0xeb, 0x01, hi, lo, 0x00, 0x7a, 0x41, 0x80, hi, lo]
+        || rest[10..12] != [0xc0, 0x21]
+        || rest[16..18] != [0xc0, 0xf4]
+    {
+        return Err(LoadError::Resume);
+    }
+    let count = u32::from_be_bytes(rest[12..16].try_into().unwrap());
+    let size = ((count + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    let disp = (size as i32).wrapping_neg() as u32 & 0xf_ffff;
+    let expected = [
+        0xe3,
+        0xf0,
+        0xb0 | (disp >> 8 & 0xf) as u8,
+        disp as u8,
+        (disp >> 12) as u8,
+        0x71,
+    ];
+    if count > homes || lay != expected {
+        return Err(LoadError::Resume);
+    }
+    Ok(count * WORD)
+}
+
+/// Bytes from the start of a frame exit to its BRCL immediate.
+fn exit_span(ranged: bool) -> u32 {
+    if ranged { 36 } else { 24 }
+}
+
 pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {
@@ -284,6 +334,15 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             // Specialized exits restore canonical homes, count the
             // deoptimization and resume the pinned T1 body.
             4 if deopt_exit(text, pos as usize) => Destination::Resume(value, Phase::Before, None),
+            EXIT_BEFORE | EXIT_AFTER_CALL | EXIT_AFTER_POLL => {
+                let phase = match kind {
+                    EXIT_BEFORE => Phase::Before,
+                    EXIT_AFTER_CALL => Phase::AfterCall,
+                    _ => Phase::AfterPoll,
+                };
+                let extent = exit_extent(text, pos as usize, ranged, homes)?;
+                Destination::Resume(value, phase, Some(extent))
+            }
             5 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x88])
                 && text[end as usize..].starts_with(&[0xc6, 0x88]) =>
             {
@@ -414,6 +473,21 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     if pending.next().is_some() {
         return Err(LoadError::Resume);
+    }
+    // A frame exit belongs to the latest resume state before it, which
+    // must precede the complete exit sequence.
+    for (pos, dest) in &patches {
+        if let Destination::Resume(op, phase, Some(_)) = dest {
+            let i = resumes.partition_point(|r| r.pc <= *pos);
+            if i == 0
+                || resumes[i - 1].operation != *op
+                || resumes[i - 1].phase != *phase
+                || resumes[i - 1].pc > pos - exit_span(ranged)
+                || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
+            {
+                return Err(LoadError::Resume);
+            }
+        }
     }
     Ok(Verified {
         target: Target::LinuxS390x,
@@ -777,6 +851,43 @@ mod tests {
         assert!(verify(&object(&text, &unpaired, &states)).is_err());
         let lone: Records = fixups.iter().copied().filter(|f| f[1] != 5).collect();
         assert!(verify(&object(&text, &lone, &states)).is_err());
+    }
+
+    #[test]
+    fn frame_exits_restore_the_t1_frame() {
+        let mut t = body();
+        t.truncate(36);
+        t.extend_from_slice(&[0xe3, 0xf0, 0xbf, 0xe0, 0xff, 0x71]); // LAY R15,-32(R11)
+        let d = EXEC_DEOPTS;
+        let (hi, lo) = (0xd0 | (d >> 8 & 0xf) as u8, d as u8);
+        t.extend_from_slice(&[0xeb, 0x01, hi, lo, 0x00, 0x7a, 0x41, 0x80, hi, lo]);
+        t.extend_from_slice(&[0xc0, 0x21, 0, 0, 0, 3, 0xc0, 0xf4, 0, 0, 0, 0]); // LGFI R2,3
+        let field = t.len() as u32 - 4;
+        t.extend_from_slice(&[0x07, 0xfe]);
+        let fixups = [[32, 0, 36], [field, EXIT_BEFORE, 1]];
+        let ok = object(&t, &fixups, &[[1, 0, 36]]);
+        let v = verify(&ok).unwrap();
+        assert!(matches!(
+            v.patches[1].1,
+            Destination::Resume(1, Phase::Before, Some(24))
+        ));
+        assert_eq!(v.frame_exits(), 1);
+        // A frame of the wrong size, more homes than the body has, a state
+        // inside the exit and an exit for another operation.
+        for (at, byte) in [(39, 0xd0), (57, 4)] {
+            let mut bad = t.clone();
+            bad[at] = byte;
+            assert!(verify(&object(&bad, &fixups, &[[1, 0, 36]])).is_err());
+        }
+        assert!(verify(&object(&t, &fixups, &[[1, 0, 44]])).is_err());
+        assert!(
+            verify(&object(
+                &t,
+                &[[32, 0, 36], [field, EXIT_BEFORE, 2]],
+                &[[1, 0, 36]]
+            ))
+            .is_err()
+        );
     }
 
     #[test]

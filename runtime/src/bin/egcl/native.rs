@@ -119,8 +119,13 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         }
     }
     if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
-        program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
-        program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
+        if cfg!(target_arch = "s390x") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-s390x)\n");
+        } else {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
+        }
     }
     if tier == "T2-osr" {
         program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
@@ -305,8 +310,10 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "s390x") && (!matches!(args[3], "T1" | "T2-stack" | "T2") || profile) {
-        return Err("only tiers T1, ssa and T2 without profiling are available on s390x".into());
+    if cfg!(target_arch = "s390x")
+        && (!matches!(args[3], "T1" | "T2-stack" | "T2" | "T2-assigned") || profile)
+    {
+        return Err("tier osr and profiling are not available on s390x yet".into());
     }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;

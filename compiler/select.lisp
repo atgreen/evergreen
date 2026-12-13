@@ -77,8 +77,9 @@
          (make-machine-op :source inst :opcode op
                           :inputs (if imm (list (first inputs)) inputs)
                           :outputs outputs :immediate imm
-                          :tie (when (eq target :x64) 0)
-                          :clobbers (when (eq target :x64) '(:flags)))))
+                          ;; Both are two-operand machines with a condition register.
+                          :tie (when (member target '(:x64 :s390x)) 0)
+                          :clobbers (when (member target '(:x64 :s390x)) '(:flags)))))
       ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs

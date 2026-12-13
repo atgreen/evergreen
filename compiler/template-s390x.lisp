@@ -701,8 +701,8 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (or shuffle *profile-t1*)
-    (error "The s390x T1 emitter does not support profiles or assigned T2 yet"))
+  (when *profile-t1*
+    (error "The s390x T1 emitter does not support profiles yet"))
   (when (> arity +stack-argument-limit+)
     (error "The s390x T1 emitter does not support packed arguments yet"))
   (let ((c (make-body-code))
@@ -737,6 +737,10 @@
                (let ((return (gensym)))
                  (s390-sil c #xe558 +exec-poll+ 13 0)     ; CGHSI
                  (s390-branch c 8 disabled)
+                 ;; Assigned T2 publishes register roots only on this slow
+                 ;; edge. R1 is allocatable on s390x, so save before the
+                 ;; helper address overwrites it.
+                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
                  (s390-lg c 1 +exec-poll+ 13)
                  (s390-lgr c 2 13)
                  (s390-lgr c 3 +s390-fp+)
@@ -749,7 +753,10 @@
                  (s390-aghi c +s390-sp+ 160)
                  (s390-rre c #xb902 2 2)                  ; LTGR
                  (s390-branch c 7 transfer)
-                 (resume id 2))))
+                 ;; A slow allocation resumes before the bump. All tagged
+                 ;; inputs are still in their collector-updated homes.
+                 (resume id 2)
+                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
       ;; Prologue: link the frame, then reserve the homes.
       (s390-aghi c +s390-sp+ -16)
       (s390-stg c +s390-fp+ 0 +s390-sp+)
@@ -771,6 +778,7 @@
             (when (< arity homes)
               (s390-lghi c 2 0)
               (loop for i from arity below homes do (store-home i 2)))))
+      (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
             for replacement = (and selected (gethash id selected))
@@ -779,13 +787,21 @@
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
         (resume id 0)
+        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (if replacement :selected op)
+          (:inline-keep (assert shuffle))
+          (:inline-guard
+           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
            (assert (member op '(:add :sub :logand :aref :copy :constant)))
            (funcall encoder replacement c #'load-home #'store-home))
-          (:label (mark-label c (first operands)))
+          (:label
+           (destructuring-bind (name) operands
+             (mark-label c name)
+             (when (and shuffle (member name landings))
+               (funcall shuffle :landing id c #'load-home #'store-home))))
           (:jump (s390-branch c 15 (first operands)))
           (:constant
            (destructuring-bind (dst number) operands
@@ -826,9 +842,10 @@
              (store-home dst 2)))
           (:branch-eq
            (destructuring-bind (a b target) operands
-             (load-home 2 a)
-             (load-home 3 b)
-             (s390-rre c #xb920 2 3)                      ; CGR
+             (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+               (load-home 2 a)
+               (load-home 3 b)
+               (s390-rre c #xb920 2 3))                   ; CGR
              (s390-branch c 8 target)))
           (:branch-nil
            (destructuring-bind (src target) operands
@@ -876,17 +893,20 @@
            ;; The dominating signed test proved both tags and I < N.
            ;; Tagged N-I can span the entire unsigned word.
            (destructuring-bind (i n target) operands
-             (load-home 2 n)
-             (load-home 3 i)
-             (s390-rre c #xb909 2 3)                      ; SGR
-             (s390-ril c #xc2e 2 8)                       ; CLGFI
+             (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
+               (load-home 2 n)
+               (load-home 3 i)
+               (s390-rre c #xb909 2 3)                    ; SGR
+               (s390-ril c #xc2e 2 8))                    ; CLGFI
              (s390-branch c (if (eq op :short-group) 4 10) target)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (load-home 2 a)
-             (load-home 3 b)
-             (s390-fixnum-pair c bad-number)
-             (s390-rre c #xb920 2 3)                      ; CGR
+             (unless (and shuffle
+                          (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+               (load-home 2 a)
+               (load-home 3 b)
+               (s390-fixnum-pair c bad-number)
+               (s390-rre c #xb920 2 3))                   ; CGR
              (s390-branch c (if (eq op :exit-ge) 10 4) done)))
           (:logand
            (destructuring-bind (dst a b) operands
@@ -936,21 +956,25 @@
                (prepare 0))
              (check-type slot (unsigned-byte 32))
              (let ((tail (s390-overflow c inputs #'load-home)))
-               (loop for src in inputs for reg across args do (load-home reg src))
+               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+                 (loop for src in inputs for reg across args do (load-home reg src)))
                (s390-count c (length inputs))
                (s390-named-dispatch c slot transfer (and tail frame))
                (ecase op
                  (:forward-call (assert (null dst)) (s390-epilogue c +status-normal+))
                  (:save-call (s390-capture c))
-                 (:call (store-home dst +s390x-results-0+))))))
+                 (:call
+                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
+                    (store-home dst +s390x-results-0+)))))))
           ((:return :save-values)
            (assert (< (length operands) +count-limit+))
            (when (eq op :save-values) (prepare 0))
            (unless operands (s390-lg c 2 +exec-nil+ 13))
            (result-tail (cdddr operands))
-           (loop for src in operands
-                 for reg in (list +s390x-results-0+ +s390x-results-1+ +s390x-results-2+)
-                 do (load-home reg src))
+           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+             (loop for src in operands
+                   for reg in (list +s390x-results-0+ +s390x-results-1+ +s390x-results-2+)
+                   do (load-home reg src)))
            (s390-load-constant c 0 (length operands))
            (if (eq op :return)
                (s390-epilogue c +status-normal+)
@@ -1059,7 +1083,8 @@
                               (assert (eq (rest maps) prior-maps))
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1))))
+          (when (after-call-p contract point) (resume id 1)))
+        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
@@ -1080,6 +1105,7 @@
               do (s390-ril c #xc2c 2 i)                   ; CGFI R2,I
                  (s390-branch c 8 target)))
       (s390-epilogue c +status-transfer+)
+      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-s390x+

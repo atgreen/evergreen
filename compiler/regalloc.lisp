@@ -206,7 +206,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
             (t
              (setf inputs
                    (loop for h in sources for k from 0 for loc = (aref places h)
-                         collect (if (and (eq target :x64) (= k 1)
+                         collect (if (and (member target '(:x64 :s390x)) (= k 1)
                                           (member op '(:add :sub :logand))
                                           (eq (car loc) :imm)
                                           (typep (second loc) '(signed-byte 31)))
