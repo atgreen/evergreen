@@ -700,7 +700,19 @@
                    (line "~A:" (label (first args)))
                    (let ((edge (find id osr-edges :key #'osr-edge-site)))
                      (when edge
-                       (if baseline (checkpoint edge) (record 13 id)))))
+                       (if baseline (checkpoint edge) (record 13 id))))
+                   (when (member (first args) landings)
+                     (let ((key (list def rev id :before)))
+                       (cond (baseline (resume-label key))
+                             (return-barriers
+                              (setf needs-baseline t)
+                              (let ((valid (label (gensym)))
+                                    (recipe (gethash key (assignment-recipes plan))))
+                                (assert recipe)
+                                (link-load nil)
+                                (line "cbz x9,~A" valid)
+                                (recover key recipe)
+                                (line "~A:" valid)))))))
                   (:jump (line "b ~A" (label (or target (first args)))))
                   (:pop-value
                    (helper egcl.abi::+exec-pop-value+)

@@ -312,6 +312,12 @@
                       (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
                                  (list (fixed-transfer-result fixed))))
                       t)))
+                 (:landing
+                  (when return-barriers
+                    (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
+                           (recipe (gethash key (assignment-recipes plan))))
+                      (assert recipe)
+                      (emit-return-barrier c core recipe id :before load store))))
                  (:entry (unless checks (moves (move-schedule-entry schedule))))
                  (:before
                   (when (and checks (= id (caar ops)))

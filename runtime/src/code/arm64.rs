@@ -425,6 +425,28 @@ impl Unit {
                 {
                     return Err(LoadError::Format);
                 }
+                if revocable && ((action >> 5) & 0xffff) == CTRL_UNWIND {
+                    for (index, row) in code[i + 1..].chunks_exact(3).enumerate() {
+                        let [number, 0xeb09001f, branch] = row else {
+                            break;
+                        };
+                        if arm_depth(*number).is_none() || branch & 0xff00001f != 0x54000000 {
+                            break;
+                        }
+                        let at = (i + 3 + 3 * index) as i64;
+                        let dest = at + (((branch << 8) as i32 >> 13) as i64);
+                        if !usize::try_from(dest)
+                            .ok()
+                            .and_then(|pc| code.get(pc..))
+                            .is_some_and(|tail| {
+                                matches!(tail, [0x90000009, 0xf9400129, skip, ..]
+                                if skip & 0xff00001f == 0xb4000009)
+                            })
+                        {
+                            return Err(LoadError::Resume);
+                        }
+                    }
+                }
                 continue;
             } else if i < entry_end || code[..=i].ends_with(&CAPTURE) {
                 continue;

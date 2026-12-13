@@ -729,14 +729,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             let Some(
                 [
                     (skip, Destination::Local(valid)),
-                    (
-                        jump,
-                        Destination::Resume(
-                            site,
-                            phase @ (Phase::AfterCall | Phase::AfterPoll),
-                            Some(_),
-                        ),
-                    ),
+                    (jump, Destination::Resume(site, phase, Some(_))),
                 ],
             ) = patches.get(index + 1..index + 3)
             else {
@@ -772,8 +765,45 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         {
             return Err(LoadError::Resume);
         }
-        for r in resumes.iter().filter(|r| r.phase != Phase::Before) {
-            if !barriers.remove(&(r.operation, r.phase, r.pc)) {
+        // The dispatch table branches after the unwinder has already
+        // installed the target's dynamic state and packet.
+        let unwind = [
+            &[0x48, 0x89, 0xee, 0xba][..],
+            &CTRL_UNWIND.to_le_bytes(),
+            &[
+                0xb9, 0, 0, 0, 0, 0x45, 0x31, 0xc0, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97,
+            ],
+            &EXEC_CONTROL.to_le_bytes(),
+        ]
+        .concat();
+        for (at, _) in text
+            .windows(unwind.len())
+            .enumerate()
+            .filter(|(_, w)| *w == unwind)
+        {
+            let start = at + unwind.len();
+            for (i, row) in text[start..].chunks_exact(11).enumerate() {
+                if row[0] != 0x3d || row[5..7] != [0x0f, 0x84] {
+                    break;
+                }
+                let pos = (start + i * 11 + 7) as u32;
+                let index = patches.partition_point(|(at, _)| *at < pos);
+                let Some((at, Destination::Local(target))) = patches.get(index) else {
+                    return Err(LoadError::Resume);
+                };
+                if *at != pos
+                    || !resumes.iter().any(|r| {
+                        r.pc == *target
+                            && r.phase == Phase::Before
+                            && barriers.contains(&(r.operation, r.phase, r.pc))
+                    })
+                {
+                    return Err(LoadError::Resume);
+                }
+            }
+        }
+        for r in &resumes {
+            if !barriers.remove(&(r.operation, r.phase, r.pc)) && r.phase != Phase::Before {
                 return Err(LoadError::Resume);
             }
         }
