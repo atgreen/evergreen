@@ -368,6 +368,46 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
+(defun emit-vector-access (c op load-index failure)
+  ;; RAX holds the tagged owner. Validate the layout before reading length.
+  (check-rax-tag c +heap-tag+ failure)
+  (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +simple-vector-layout+)
+  (if (eq op :array-size)
+      (let ((ready (gensym)))
+        (octets c #x0f #x84) (reference c 0 ready)
+        (check-simple-string c failure)
+        (mark-label c ready)
+        (octets c #x48 #x8b #x40 (- 8 +heap-tag+)))
+      (progn
+        (octets c #x0f #x85) (reference c 0 failure)
+        (funcall load-index)
+        (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
+        (reference c 0 failure)
+        ;; Unsigned comparison also rejects a negative tagged index.
+        (octets c #x4c #x3b #x58 (- 8 +heap-tag+) #x0f #x83)
+        (reference c 0 failure)
+        (when (eq op :svref)
+          (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+))))))
+
+(defun emit-vector-call (c mode inputs homes failure transfer)
+  (flet ((load-input (reg h)
+           (assert (<= 0 h (1- homes)))
+           (octets c (if (= reg 0) #x48 #x4c) #x8b (if (= reg 0) #x85 #x9d))
+           (little c (* -8 (1+ h)) 4)))
+    (ecase mode
+      (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
+      (:fill
+       (assert (= 2 (length inputs)))
+       (load-input 0 (first inputs))
+       (emit-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (emit-buffer-call c +exec-vector+ 1 inputs homes transfer))
+      (:store
+       (destructuring-bind (owner index value) inputs
+         (load-input 0 owner)
+         (emit-vector-access c :store (lambda () (load-input 11 index)) failure)
+         (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer)
+         (load-input 0 value))))))
+
 (defun emit-structure (c descriptor inputs homes failure transfer)
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
@@ -760,6 +800,15 @@
                (branch #x85 slow)
                (emit #x48 #x01 #xd0)
                (branch #x80 slow)
+               (store-home dst 0)))
+            ((:array-size :svref)
+             (destructuring-bind (dst owner &optional index) operands
+               (load-home 0 owner)
+               (emit-vector-access c op (lambda () (load-home 11 index)) bad-list)
+               (store-home dst 0)))
+            (:vector-call
+             (destructuring-bind (dst mode &rest inputs) operands
+               (emit-vector-call c mode inputs homes bad-list transfer)
                (store-home dst 0)))
             (:structure
              (destructuring-bind (dst descriptor &rest inputs) operands
