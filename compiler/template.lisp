@@ -668,7 +668,7 @@
                    (branch cc target)))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
-             (poll (disabled)
+             (poll (disabled id)
                ;; All live tagged values already have writable FP-relative homes.
                (let ((return (gensym)))
                  (emit #x49 #x8b #x47 +exec-poll+ #x48 #x85 #xc0)
@@ -680,7 +680,11 @@
                  (mark-label c return)
                  (push (logior #x80000000 (pc c)) (body-code-calls c))
                  (emit #x85 #xc0)
-                 (branch #x85 transfer)))
+                 (branch #x85 transfer)
+                 ;; A slow allocation resumes before the bump. All tagged
+                 ;; inputs are still in their collector-updated homes.
+                 (resume id 2)
+                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home))))
              (helper (offset) (emit-helper c offset))
              (control (action &optional key landing (index 0) (literal 0))
                (emit-control-call c action (if landing (length (push landing landings)) index)
@@ -758,7 +762,7 @@
                  (mark-label c done))))
             (:poll
              (let ((resume (gensym)))
-               (poll resume)
+               (poll resume id)
                (mark-label c resume)))
             (:cons-ref
              ;; Only materialize a derived address inside the final load.
@@ -827,7 +831,7 @@
                      #x49 #x3b #x47 +exec-cons-end+)
                (let ((ready (gensym)))
                  (branch #x85 ready)
-                 (poll exhausted)
+                 (poll exhausted id)
                  ;; Reload the new semispace and all operands after collection.
                  (emit #x49 #x8b #x47 +exec-cons-next+
                        #x49 #x3b #x47 +exec-cons-end+)

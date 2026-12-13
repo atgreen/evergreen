@@ -86,6 +86,7 @@ fn native_pipeline() {
     check_pruned_ssa(&files);
     check_assigned(&files);
     check_suspended_callers(&files);
+    check_active_poll(&files);
     check_exit_records(&files);
     check_assigned_guards(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -134,7 +135,7 @@ fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8]) {
     for (index, value) in [
         (18, word(15)), // overlapping patch fields
         (first_return, word(first_return) + 1),
-        (first_resume + 1, 2),                          // unsupported phase
+        (first_resume + 1, 3),                          // unsupported phase
         (first_resume + 5, word(first_resume + 5) - 1), // before the store completes
         (first_resume + 6, word(first_resume)),         // duplicate resume key
     ] {
@@ -276,6 +277,66 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let obj = &files["ACTIVE-POLL"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let rows = 60 + 12 * word(48) + 4 * word(52);
+    let after = (rows..rows + 12 * word(56))
+        .step_by(12)
+        .find(|i| word(i + 4) == 2)
+        .unwrap();
+    let landing = obj.len() - word(44) + word(after + 8);
+    // Incorrect site, packet phase, shifted PC or damaged transfer check.
+    for (at, v) in [
+        (after, 9),
+        (after + 4, 1),
+        (after + 8, obj[after + 8] ^ 1),
+        (landing - 8, 0),
+    ] {
+        let mut bad = obj.clone();
+        bad[at] = v;
+        assert!(verify(&bad).is_err());
+    }
+    for name in ["POLL", "CONS"] {
+        let mut w = Window::reserve(1).unwrap();
+        let old = w.install(body("add1")).unwrap();
+        let new = w.install(body("add2")).unwrap();
+        w.bind(0, old).unwrap();
+        let t1 = w.install(body(&format!("ACTIVE-{name}-T1"))).unwrap();
+        let hot = w
+            .install_specialized(body(&format!("ACTIVE-{name}")), t1, &[])
+            .unwrap();
+        for id in [t1, hot] {
+            let meta = w.metadata(id).unwrap();
+            assert!(meta.resumes.iter().any(|r| r.operation == 1
+                && r.phase == Phase::AfterPoll
+                && r.pc == meta.polls[0] + 8));
+        }
+        w.conses = egcl_runtime::heap::ConsSpace::new(2);
+        let root = w.conses.cons(22, 44).unwrap();
+        w.conses.cons(0, 0).unwrap(); // Force the allocation slow path.
+        let (result, changed) =
+            unsafe { w.invoke_rebinding(hot, &[root, root, root], &mut [], hot, 0, new) }.unwrap();
+        assert!(changed);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(w.entry(hot), w.entry(t1));
+        let values = result.unwrap();
+        let moved = values[0];
+        assert_ne!(moved, root);
+        assert_eq!(w.conses.fields(moved), Some((22, 44)));
+        // A repeated poll would promote the survivor. The slow path
+        // must still allocate precisely one new pair with updated fields.
+        if name == "CONS" {
+            assert_eq!(w.conses.fields(values[1]), Some((moved, moved)));
+            assert_eq!(w.conses.nursery_bytes(), 32);
+        } else {
+            assert_eq!(values[1], moved);
+            assert_eq!(w.conses.nursery_bytes(), 16);
+        }
+    }
 }
 
 fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {

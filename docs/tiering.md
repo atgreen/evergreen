@@ -11,6 +11,7 @@ Assign stable operation, block, lexical binding and loop IDs in shared core befo
 | Before operation | Operands evaluated in order, including pending outer operands. The operation has not executed. |
 | After operation | Effects committed once. Result count and live values available. Continue at the successor. |
 | Loop header | Incoming edge selected and parallel assignments completed. Next iteration's test and body have not run. |
+| After poll | Collector updates committed and transfer status checked. On an allocation slow path the bump and object stores have yet to execute. |
 | After call | Normal return consumed into homes, including any needed result packet. A transfer instead follows the existing exceptional edge. |
 
 T1 emits a compact index from resume keys to canonical tagged homes and native labels. Include loop headers and every potential guard, call continuation and invalidation poll selected by core lowering. Use cold landing stubs to reload the template register cache. Normal execution does not construct packets for deoptimization. A later pass may introduce a guard only if it can prove equivalence to an indexed state. Otherwise keep generic code. Compress shared layouts and measure the baseline cost.
@@ -419,11 +420,22 @@ descriptor or support asynchronous inspection during the copy,
 unboxed materialization or inline frame expansion.
 
 The optional `:return-barriers` mode adds EGC1 relocation 20 at each
-normal after-call continuation. Its R11 load checks one aligned RW
+normal after-call and after-poll continuation. Its R11 load checks one aligned RW
 invalidation word per installed version. The loader checks complete
 coverage, operation, phase, placement immediately after publication
 and the branch over the corresponding exit. Exceptional returns
 bypass both publication and the check. Forwarding has no continuation.
+
+Phase 2 labels the instruction after the poll status check. EGC1
+relocation 21 resumes there. The loader requires a mapped return PC
+eight bytes before that landing and verifies the test and transfer
+branch. Explicit polls and the CONS slow path use the same canonical
+tagged homes as before the operation, with any moved references
+rewritten by the collector. The fast allocation path does not poll.
+On a slow allocation T1 resumes by reloading the allocation cursor,
+limit and operands. Repeating the poll could collect a second time.
+The native probes check the number of nursery survivors and new pairs
+in a branch that skips all subsequent named calls.
 
 The single-mutator window indexes these versions by their referenced
 linkage slots. A changed binding marks dependent versions, redirects
