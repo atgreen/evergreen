@@ -550,13 +550,24 @@ impl Window {
         let old = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
         let a = &old.metadata;
         let b = &obj.metadata;
+        // Legacy jumps retain SP. Only checked shrinking exits can
+        // discard additional spill homes when resuming a smaller T1.
+        let mut resized = false;
+        for (_, dest) in &obj.patches {
+            if let Destination::Resume(_, _, extent) = dest {
+                if extent.unwrap_or(b.frame.tagged_end) != a.frame.tagged_end {
+                    return Err(LoadError::Resume);
+                }
+                resized |= extent.is_some();
+            }
+        }
         if old.specialized
             || a.definition != b.definition
             || a.revision != b.revision
-            || a.frame.size != b.frame.size
+            || (!resized && a.frame.size != b.frame.size)
             || a.arity != b.arity
             || a.rest_start != b.rest_start
-            || a.frame.tagged_end != b.frame.tagged_end
+            || (!resized && a.frame.tagged_end != b.frame.tagged_end)
         {
             return Err(LoadError::Resume);
         }
@@ -639,14 +650,21 @@ impl Window {
                     }
                 }
                 Destination::Local(off) => start + off as usize,
-                Destination::Resume(op) => {
+                Destination::Resume(op, phase, _) => {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
                     let label = body
                         .metadata
                         .resumes
                         .iter()
-                        .find(|r| r.operation == op && r.phase == Phase::Before)
+                        .find(|r| r.operation == op && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
+                    if phase == Phase::AfterCall
+                        && !obj.metadata.resumes.iter().any(|r| {
+                            r.operation == op && r.phase == phase && r.packet == label.packet
+                        })
+                    {
+                        return Err(LoadError::Resume);
+                    }
                     body.start + label.pc as usize
                 }
                 Destination::Expected(def) => {

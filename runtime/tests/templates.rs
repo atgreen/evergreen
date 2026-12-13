@@ -85,6 +85,7 @@ fn native_pipeline() {
     check_profile(&files);
     check_pruned_ssa(&files);
     check_assigned(&files);
+    check_exit_records(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -275,10 +276,88 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
 }
 
+fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["EXIT-0"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let fix = (60..60 + 12 * word(48))
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE as usize)
+        .unwrap();
+    let jump = obj.len() - word(44) + word(fix);
+    // Wrong opcode, adjustment, phase, site and legacy relocation.
+    for (at, v) in [
+        (jump - 21, 0),
+        (jump - 18, 0),
+        (fix + 4, 19),
+        (fix + 8, 8),
+        (fix + 4, 4),
+    ] {
+        let mut bad = obj.clone();
+        bad[at] = v;
+        assert!(verify(&bad).is_err());
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["ASSIGN-T1"]).unwrap()).unwrap();
+    let mut wrong = obj.clone();
+    wrong[jump - 5] = 6; // Five and six homes both round to 48 bytes.
+    assert_eq!(
+        w.install_specialized(verify(&wrong).unwrap(), base, &[]),
+        Err(LoadError::Resume)
+    );
+    assert_eq!(w.install(verify(obj).unwrap()), Err(LoadError::Resume));
+    let leaf = w.install(verify(&files["add1"]).unwrap()).unwrap();
+    w.bind(0, leaf).unwrap();
+    let single = w.install(verify(&files["PRIMARY-T1"]).unwrap()).unwrap();
+    assert_eq!(
+        w.install_specialized(verify(&files["PACKET-EXIT"]).unwrap(), single, &[]),
+        Err(LoadError::Resume)
+    );
+
+    let t1 = w.install(verify(&files["RANGE-T1"]).unwrap()).unwrap();
+    for key in ["RANGE-EXIT-0", "RANGE-EXIT-1"] {
+        let id = w
+            .install_specialized(verify(&files[key]).unwrap(), t1, &[])
+            .unwrap();
+        for n in [2, 3] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(2, 4).unwrap();
+            let args = [14, 22, old];
+            let values = unsafe { w.invoke_values(id, &args[..n], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, 1);
+            assert_eq!(values[..2], [58, 2 * n]);
+            if n == 3 {
+                assert_ne!(old, values[2]);
+                assert_eq!(w.conses.fields(values[2]), Some((2, 4)));
+            }
+        }
+    }
+}
+
 fn check_assigned(files: &HashMap<String, Vec<u8>>) {
-    for key in ["ASSIGN-T1", "ASSIGN-0", "ASSIGN-1", "ASSIGN-2", "ASSIGN-3"] {
+    for key in [
+        "ASSIGN-T1",
+        "ASSIGN-0",
+        "ASSIGN-1",
+        "ASSIGN-2",
+        "ASSIGN-3",
+        "EXIT-0",
+        "EXIT-1",
+        "EXIT-2",
+        "EXIT-3",
+    ] {
         let mut w = Window::reserve(1).unwrap();
-        let id = w.install(verify(&files[key]).unwrap()).unwrap();
+        let exit = key.starts_with("EXIT-");
+        let obj = verify(&files[key]).unwrap();
+        let id = if exit {
+            let t1 = w.install(verify(&files["ASSIGN-T1"]).unwrap()).unwrap();
+            let id = w.install_specialized(obj, t1, &[]).unwrap();
+            if key == "EXIT-0" {
+                assert!(w.metadata(id).unwrap().frame.size > w.metadata(t1).unwrap().frame.size);
+            }
+            id
+        } else {
+            w.install(obj).unwrap()
+        };
         assert_eq!(w.metadata(id).unwrap().polls.len(), 1);
         for (x, y) in [(0isize, 0isize), (-1, 127), (7, 103), (127, 0), (8, 9)] {
             w.conses = egcl_runtime::heap::ConsSpace::new(2);
@@ -287,12 +366,36 @@ fn check_assigned(files: &HashMap<String, Vec<u8>>) {
             // One live cons, rooted only by generated code across a moving poll.
             let [count, sum, diff, moved] =
                 unsafe { w.invoke_with_gc(id, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, usize::from(exit));
             assert_eq!(count, 3);
             assert_eq!(sum, (2 * ((x & 127) + (y & 127))) as usize, "{key}");
             assert_eq!(diff, (2 * ((x & 127) - (y & 127))) as usize, "{key}");
             assert_ne!(moved, old, "{key}");
             assert_eq!(w.conses.fields(moved), Some((22, 44)));
         }
+    }
+    for (name, leaf) in [("PRIMARY", "add1"), ("PACKET", "LONG")] {
+        let mut w = Window::reserve(1).unwrap();
+        let f = w.install(verify(&files[leaf]).unwrap()).unwrap();
+        w.bind(0, f).unwrap();
+        let t1 = w
+            .install(verify(&files[&format!("{name}-T1")]).unwrap())
+            .unwrap();
+        let id = w
+            .install_specialized(verify(&files[&format!("{name}-EXIT")]).unwrap(), t1, &[])
+            .unwrap();
+        if name == "PRIMARY" {
+            assert_eq!(unsafe { w.invoke_values(id, &[12], None) }.unwrap(), [14]);
+        } else {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(id, &[old], Some(&mut [])) }.unwrap();
+            assert_eq!(values.len(), 130);
+            assert_ne!(values[0], old);
+            assert!(values.iter().all(|v| *v == values[0]));
+            assert_eq!(w.conses.fields(values[0]), Some((22, 44)));
+        }
+        assert_eq!(w.last_deopts, 1);
     }
     let mut w = Window::reserve(1).unwrap();
     let leaf = w.install(verify(&files["ASSIGN-POLL"]).unwrap()).unwrap();

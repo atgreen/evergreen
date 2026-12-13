@@ -12,6 +12,7 @@
  ;; Optional T1 profiling relocations. One cache line per instrumented site.
  (profile-entry 11) (profile-backedge 12) (profile-call 13)
  (profile-branch 14) (profile-tags 15) (profile-sample 16) (profile-slot 17)
+ (exit-before 18) (exit-after-call 19)
  (profile-stride 64) (profile-keys 8) (profile-counts 40)
  (profile-other 56) (profile-seed 60)
  (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)
