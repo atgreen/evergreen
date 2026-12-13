@@ -1,4 +1,4 @@
-//! Pinned bootstrap storage for simple vectors and immutable ratios.
+//! Pinned bootstrap storage for argument packets and immutable ratios.
 //! The handle owner must outlive every native use of its words.
 use crate::{abi::*, verify::header};
 
@@ -64,27 +64,6 @@ impl ArgumentVector {
     pub fn tagged(&self) -> usize {
         assert_eq!(self.initialized << 1, self.storage[0].0[1]);
         self.storage.as_ptr().expose_provenance() + HEAP_TAG as usize
-    }
-}
-
-/// A mutable, one-dimensional vector of tagged words.
-pub struct SimpleVector(Box<[Words]>);
-impl SimpleVector {
-    pub fn new(len: usize) -> Self {
-        let logical = u32::try_from(len).unwrap().checked_add(2).unwrap();
-        let mut storage = vec![Words::default(); 1 + len.div_ceil(2)].into_boxed_slice();
-        storage[0] = Words([
-            header(SIMPLE_VECTOR_LAYOUT, logical).unwrap() as usize,
-            len << 1,
-        ]);
-        Self(storage)
-    }
-    pub fn set(&mut self, i: usize, word: usize) {
-        assert!(i < self.0[0].0[1] >> 1);
-        self.0[1 + i / 2].0[i % 2] = word;
-    }
-    pub fn tagged(&self) -> usize {
-        self.0.as_ptr().expose_provenance() + HEAP_TAG as usize
     }
 }
 
