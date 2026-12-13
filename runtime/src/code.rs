@@ -217,6 +217,9 @@ unsafe extern "C" fn allocate_vector(
         (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
             objects.octets(size >> 1, (initial >> 1) as u8)
         }
+        (3, &[size, initial]) if size & 1 == 0 => {
+            crate::data::character(initial).and_then(|ch| objects.filled_string(size >> 1, ch))
+        }
         _ => None,
     };
     allocation_result(exec, result, objects.due())
@@ -253,7 +256,12 @@ unsafe extern "C" fn store_slot(
     if stored {
         return 1;
     }
-    exec.pending = exec.storage_error;
+    // A string store can only target managed, mutable character storage.
+    exec.pending = if len == 3 && index == 1 {
+        exec.type_error
+    } else {
+        exec.storage_error
+    };
     0
 }
 

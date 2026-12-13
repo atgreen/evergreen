@@ -113,6 +113,10 @@ impl Objects {
         self.insert(Object::String(PackedString::new(text)?))
     }
 
+    pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
+        self.insert(Object::String(PackedString::filled(len, ch)?))
+    }
+
     // A leaf has no tagged fields, even when its bytes look like pointers.
     pub(crate) fn octets(&mut self, len: usize, initial: u8) -> Option<usize> {
         let count = u32::try_from(len.div_ceil(8)).ok()?.checked_add(2)?;
@@ -238,6 +242,9 @@ impl Objects {
             .get_mut(&value)
             .or_else(|| self.fresh.get_mut(&value))
             .or_else(|| self.survivors.get_mut(&value))?;
+        if let Object::String(text) = obj {
+            return text.set(index, crate::data::character(new)?);
+        }
         let first = obj.first_field();
         let field = obj.field(index)?;
         if old && young {

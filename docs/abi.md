@@ -190,9 +190,15 @@ used by CATCH and returns tagged one or NIL. Zero signals a pending
 transfer. The Lisp library owns structural hashing and table storage.
 Recompute hashes when restoring an image or deserializing a table.
 
+Primitive version 12 adds vector allocation mode 3 for a tagged length
+and character. Three-argument slot stores use selector 1 for character
+writes and 0 for general vectors. The helper checks managed ownership
+before modifying character data. This also rejects a literal containing
+wide characters, which shares its physical layout with a mutable string.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 11.
+Rebuild older native objects for call version 5 and primitive version 12.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

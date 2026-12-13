@@ -140,12 +140,16 @@ pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
     Some((ratio.numerator as i128, ratio.denominator as i128))
 }
 
-/// Decode a tagged character for the bootstrap printer and FORMAT.
-pub fn character_text(value: usize, escape: bool) -> Option<String> {
+pub(crate) fn character(value: usize) -> Option<char> {
     if value & TAG_MASK as usize != CHARACTER_TAG as usize {
         return None;
     }
-    let ch = char::from_u32(u32::try_from(value >> 4).ok()?)?;
+    char::from_u32(u32::try_from(value >> 4).ok()?)
+}
+
+/// Decode a tagged character for the bootstrap printer and FORMAT.
+pub fn character_text(value: usize, escape: bool) -> Option<String> {
+    let ch = character(value)?;
     if !escape {
         return Some(ch.to_string());
     }
@@ -187,6 +191,31 @@ impl PackedString {
     /// General CHARACTER arrays reserve enough room for any replacement.
     pub fn new(s: &str) -> Option<Self> {
         Self::pack::<32>(s, STRING_LAYOUT)
+    }
+
+    pub fn filled(len: usize, ch: char) -> Option<Self> {
+        let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
+        let lane = ch as usize;
+        let pair = lane | (lane << 32);
+        let blocks = (logical as usize).div_ceil(2);
+        let mut storage = Vec::new();
+        storage.try_reserve_exact(blocks).ok()?;
+        storage.push(Words([
+            header(STRING_LAYOUT, logical).ok()? as usize,
+            len << 1,
+        ]));
+        storage.resize(blocks, Words([pair; 2]));
+        Some(Self(storage.into_boxed_slice()))
+    }
+
+    pub fn set(&mut self, index: usize, ch: char) -> Option<()> {
+        if self.0[0].0[0] as u32 != STRING_LAYOUT || index >= self.0[0].0[1] >> 1 {
+            return None;
+        }
+        let shift = lane_shift::<32>(index);
+        let word = &mut self.0[1 + index / 4].0[index / 2 % 2];
+        *word = (*word & !(0xffff_ffffusize << shift)) | ((ch as usize) << shift);
+        Some(())
     }
 
     /// Compiled constants cannot be mutated. Pick the smallest width

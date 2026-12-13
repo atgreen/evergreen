@@ -511,7 +511,7 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
-(defun emit-vector-access (c op load-index failure &key strings store-word load-byte logical)
+(defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
   (let ((words (gensym)) (done (gensym)))
@@ -531,9 +531,13 @@
         (otherwise
          (let ((octets (gensym)))
            (if-layout +octet-vector-layout+ octets)
-           (if strings
-               (progn (emit-string-ref c load-index failure) (jump done))
-               (jump failure))
+           (cond (strings (emit-string-ref c load-index failure) (jump done))
+                 (store-character
+                  (check-simple-string c failure)
+                  (index)
+                  (funcall store-character)
+                  (jump done))
+                 (t (jump failure)))
            (mark-label c octets)
            (index)
            (if load-byte
@@ -573,18 +577,28 @@
        (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
        (reference c 0 failure))
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets)
+      ((:fill :octets :string)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (emit-fixnum-guard c 0 (- #xffffffff 2) failure)
        (when (eq mode :octets)
          (load-input 0 (second inputs))
          (emit-fixnum-guard c 0 255 failure))
-       (emit-buffer-call c +exec-vector+ (if (eq mode :octets) 2 1) inputs homes transfer))
-      ((:store :svstore)
+       (when (eq mode :string)
+         (load-input 0 (second inputs))
+         (check-rax-tag c +character-tag+ failure))
+       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3))
+                         inputs homes transfer))
+      ((:store :svstore :char-store)
        (destructuring-bind (owner index value) inputs
          (load-input 0 owner)
+         (when (eq mode :char-store) (check-simple-string c failure))
          (emit-vector-access c mode (lambda () (load-input 11 index)) failure
+                             :store-character
+                             (lambda ()
+                               (load-input 0 value)
+                               (check-rax-tag c +character-tag+ failure)
+                               (emit-buffer-call c +exec-store-slot+ 1 inputs homes transfer))
                              :load-byte (lambda () (load-input 2 value))
                              :store-word (lambda ()
                                            (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer :owner-in-rax t)))

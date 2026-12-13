@@ -1195,6 +1195,35 @@ fn adjustable_vectors() {
 }
 
 #[test]
+fn mutable_strings() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/mutable-strings.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, expected| {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            )
+        };
+        let trace = call("main", Ok("#\\z\n\"abλ😀c\"\n\"xz\"\nT\n0\nT\n"));
+        assert!(trace.contains("string-moves=4 "), "{trace}");
+        for entry in [
+            "bad-element",
+            "bad-init",
+            "bad-target",
+            "bad-index",
+            "literal",
+        ] {
+            call(entry, Err("type error"));
+        }
+    }
+}
+
+#[test]
 fn sequence_scans() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/scans.lisp");
     for tier in ["T1", "T2"] {

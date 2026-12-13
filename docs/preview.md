@@ -178,10 +178,10 @@ target/release/egcl --tier T2 --entry spread --script tests/preview/stack-argume
 
 [Simple vectors](../tests/preview/vectors.lisp) can hold arbitrary tagged
 values. VECTOR evaluates its elements left to right. MAKE-ARRAY takes a
-single fixnum dimension, an optional literal element type T or
+single fixnum dimension, an optional literal element type T, CHARACTER or
 `'(unsigned-byte 8)` and an optional `:initial-element`. The preview
 initializes general elements to NIL and octets to zero by default.
-Both element types accept `:adjustable` and `:fill-pointer`. Displacement
+General and octet vectors accept `:adjustable` and `:fill-pointer`. Displacement
 and `:initial-contents` remain outside this path.
 
 [Adjustable vectors](../tests/preview/adjustable.lisp) keep their identity
@@ -384,8 +384,12 @@ This returns 128512. CHAR and SCHAR index Unicode scalars in all three
 [literal widths](representation.md#headers-layout-lifetime-and-identity-hashes)
 and in generated strings. Both use the same bounds-checked operation
 because all preview strings are simple. T2 can read packed bytes directly.
-An AREF specialized for simple vectors transfers to T1 on a layout miss. Destructive string
-updates and displaced arrays are still unsupported.
+An AREF specialized for simple vectors transfers to T1 on a layout miss.
+MAKE-STRING and MAKE-ARRAY with literal element type CHARACTER allocate
+[mutable strings](../tests/preview/mutable-strings.lisp) with full-width
+scalar storage. CHAR, SCHAR and AREF accept SETF on managed strings.
+A literal remains read-only even when its elements occupy 32 bits.
+Displaced and adjustable character arrays are still unsupported.
 
 The reader accepts a single literal character such as `#\a` or `#\😀`,
 plus Space, Newline, Tab, Return, Page, Backspace and Rubout after
