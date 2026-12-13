@@ -188,6 +188,17 @@ An unobserved edge remains possible even when its sample count is zero."
                                   (instruction-tag-hint inst)) log)))))))
     (sort log #'< :key #'second)))
 
+(defun arithmetic-decisions (cfg analysis)
+  ;; Stable site order, independent of map iteration and block layout.
+  (let (decisions)
+    (dolist (b (cfg-blocks cfg))
+      (dolist (inst (bb-instructions b))
+        (when (gethash inst (range-analysis-safe analysis))
+          (let ((value (gethash inst (range-analysis-constants analysis))))
+            (push (list (instruction-id inst) (if value :constant :fixnum) value)
+                  decisions)))))
+    (sort decisions #'< :key #'first)))
+
 (defun profile-decisions (cores batch)
   "The host retains this exact unit while native execution collects a batch."
   (labels ((resolve (def rev)
@@ -198,9 +209,11 @@ An unobserved edge remains possible even when its sample count is zero."
             (handler-case
                 (progn
                   (check-t2-support core)
-                  (let ((cfg (build-loop-ssa core def 1)))
+                  (multiple-value-bind (cfg loops analysis) (build-analyzed-ssa core def 1)
+                    (declare (ignore loops))
                     (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
                           :weights (apply-profile-weights cfg snapshot)
+                          :arithmetic (arithmetic-decisions cfg analysis)
                           :calls (plan-profiled-calls cfg snapshot #'resolve))))
               (t2-decline (c)
                 (list :definition def :revision 1 :declined (decline-operation c)
