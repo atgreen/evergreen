@@ -157,6 +157,7 @@
       (helper "PATHNAME-NAME" #'pathname-name)
       (helper "PATHNAME-TYPE" #'pathname-type)
       (helper "PATHNAME-VERSION" #'pathname-version)
+      (helper "WILD-PATHNAME-P" #'wild-pathname-p)
       (helper "PATHNAMEP" #'pathnamep)
       (helper "PATHNAME" #'pathname)
       (helper "NAMESTRING" #'namestring)

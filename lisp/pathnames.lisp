@@ -6,12 +6,48 @@
 
 (defun %pathnamep (object) (%path-p object))
 
+;; Only the namestring parser interprets wildcard syntax. A string
+;; supplied to MAKE-PATHNAME is always a literal component.
+(defstruct (%pattern (:constructor %new-pattern (text)) (:copier nil)) text)
+
+(defun %parse-pattern (part)
+  (let ((escaped nil) (literal nil))
+    (dotimes (i (length part))
+      (let ((ch (char part i)))
+        (cond (escaped (setf escaped nil))
+              ((eql ch #\\) (setf escaped t literal t))
+              ((member ch '(#\* #\? #\[))
+               (return-from %parse-pattern (%new-pattern part))))))
+    (if literal
+        (with-output-to-string (out)
+          (let ((i 0))
+            (loop while (< i (length part)) do
+              (when (and (eql (char part i) #\\) (< (1+ i) (length part))) (incf i))
+              (write-char (char part i) out)
+              (incf i))))
+        part)))
+
+(defun %wild-part-p (part)
+  (or (eq part :wild) (eq part :wild-inferiors) (%pattern-p part)))
+
+(defun %wild-pathname-p (designator &optional field)
+  (let ((p (%pathname designator)))
+    (unless (member field '(nil :host :device :directory :name :type :version))
+      (error 'type-error :datum field
+             :expected-type '(member nil :host :device :directory :name :type :version)))
+    (or (and (or (null field) (eq field :directory))
+             (dolist (part (%path-directory p))
+               (when (%wild-part-p part) (return-from %wild-pathname-p t))))
+        (and (or (null field) (eq field :name)) (%wild-part-p (%path-name p)))
+        (and (or (null field) (eq field :type)) (%wild-part-p (%path-type p)))
+        (and (or (null field) (eq field :version)) (eq (%path-version p) :wild)))))
+
 (defun %parse-part (text start end directoryp)
   (let ((part (subseq text start end)))
     (cond ((equal part "*") :wild)
           ((and directoryp (equal part "**")) :wild-inferiors)
           ((and directoryp (equal part "..")) :up)
-          (t part))))
+          (t (%parse-pattern part)))))
 
 (defun %pathname (designator)
   (cond ((%pathnamep designator) designator)
@@ -43,7 +79,9 @@
     (subseq (%path-text path) (%path-split path))))
 
 (defun %copy-part (part)
-  (if (stringp part) (copy-seq part) part))
+  (cond ((stringp part) (copy-seq part))
+        ((%pattern-p part) (%new-pattern (copy-seq (%pattern-text part))))
+        (t part)))
 
 (defun %pathname-host (path &key (case :local))
   (%require (member case '(:common :local)))
@@ -78,20 +116,25 @@
          (%require (and (consp directory) (member (car directory) '(:absolute :relative))))
          (let ((parts nil))
            (dolist (part (cdr directory))
-             (if (and (eq part :back) (or (stringp (car parts)) (eq (car parts) :wild)))
+             (if (and (eq part :back) (or (stringp (car parts)) (%pattern-p (car parts)) (eq (car parts) :wild)))
                  (pop parts)
                  (progn
-                   (%require (or (stringp part) (member part '(:up :back :wild :wild-inferiors))))
+                   (%require (or (stringp part) (%pattern-p part) (member part '(:up :back :wild :wild-inferiors))))
                    (push (%copy-part part) parts))))
            (cons (car directory) (nreverse parts))))))
 
 (defun %write-part (part stream)
-  (write-string (case part
-                  (:wild "*") (:wild-inferiors "**") ((:up :back) "..")
-                  (otherwise
-                   (%require (and (stringp part) (null (position #\/ part))))
-                   part))
-                stream))
+  (if (stringp part)
+      (progn
+        (%require (null (position #\/ part)))
+        (dotimes (i (length part))
+          (let ((ch (char part i)))
+            (when (member ch '(#\\ #\* #\? #\[)) (write-char #\\ stream))
+            (write-char ch stream))))
+      (write-string (case part
+                      (:wild "*") (:wild-inferiors "**") ((:up :back) "..")
+                      (otherwise (%require (%pattern-p part)) (%pattern-text part)))
+                    stream)))
 
 (defun %make-pathname (&key host device (directory nil dirp) (name nil namep)
                             (type nil typep) (version nil versionp) defaults (case :local))

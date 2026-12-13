@@ -571,6 +571,10 @@ the SBCL preview and in the target. Unix pathnames keep the original
 spelling and private copies of the directory, name, type and version.
 A leading dot alone does not introduce a type. Directory components
 retain :UP for ".." and represent whole-component wildcards explicitly.
+WILD-PATHNAME-P can inspect a single component or the entire pathname.
+Parsed components with unescaped *, ? or [ retain private pattern text.
+A literal string supplied to MAKE-PATHNAME stays literal when printed
+and parsed again because the writer quotes wildcard characters.
 MAKE-PATHNAME distinguishes omitted components from explicit NIL when
 copying defaults. Directory :BACK cancels a preceding normal component.
 The local host is :UNSPECIFIC and the device is NIL. Only local spelling

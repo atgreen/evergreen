@@ -4,13 +4,37 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == filesystem ]]; then
+            sed '/^;;; Pathname defaults/,$d' "$root/lisp/asdf.lisp" >"$work/filesystem.lisp"
+            cd "$work"
+            cat >>filesystem.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun os-probe ()
+    (let ((path (pathname "/foo/bar.lisp")))
+      (list (uiop/os:os-cond ((uiop/os:os-windows-p) :windows)
+                             ((uiop/os:os-unix-p) :unix))
+            (eq path (uiop/pathname:directorize-pathname-host-device path))
+            (namestring (uiop/pathname:wilden path))
+            (namestring (uiop/pathname:parse-unix-namestring "/src/./lib/../name.lisp"))
+            (namestring (uiop/pathname:parse-unix-namestring "dir/cache" :ensure-directory t))
+            (namestring (uiop/pathname:parse-unix-namestring :FOO :type "lisp"))
+            (uiop/filesystem:native-namestring (uiop/filesystem:parse-native-namestring "x/y.txt"))))))
+(defmacro compile-os () (list 'quote (os-probe)))
+(defun main () (values (compile-os) (os-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" filesystem.lisp >result
+            expected='(:UNIX T "/foo/**/*.*" "/src/name.lisp" "dir/cache/" "foo.lisp" "x/y.txt")'
+            printf '%s\n' "$expected" "$expected" | diff -u - result
+            exit 0
         fi
         if [[ $1 == unix ]]; then
             sed '/^;;; Absolute and relative pathnames/,$d' "$root/lisp/asdf.lisp" >"$work/unix.lisp"
@@ -409,7 +433,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

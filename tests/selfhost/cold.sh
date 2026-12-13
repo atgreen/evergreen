@@ -15,6 +15,7 @@ cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"
 diff -u <(echo '(42 43 40)') "$out/eval.host"
 cp -f tests/selfhost/classes.lisp "$out/classes.lisp"
+cp -f tests/selfhost/wildcards.lisp "$out/wildcards.lisp"
 cp -f tests/selfhost/pathnames.lisp "$out/pathnames.lisp"
 cp -f tests/selfhost/cold-unit.lisp "$out/unit.lisp"
 cp -f tests/selfhost/cold-load.lisp "$out/load.lisp"
@@ -157,6 +158,9 @@ diff -u <(printf 'T\n1\nNIL\nT\nNIL\nT\nT\nNIL\n') actual
 file classes.lisp >actual
 expected='(INTEGER T T T T T T NIL T NIL NIL)'
 diff -u <(printf '%s\n%s\nT\nT\n' "$expected" "$expected") actual
+file wildcards.lisp >actual
+wild='(T T T NIL NIL NIL T T NIL NIL NIL "a*" T T "lib/**/x?.txt")'
+diff -u <(printf '%s\n' "$wild" "$wild") actual
 file pathnames.lisp >actual
 expected='(T T NIL T "lib/λ.lisp" "lib/" "λ.lisp" "" "")'
 parts='("/λ/src/multi.dot.lisp" (:ABSOLUTE "λ" "src") 7 "/λ/src/multi.dot" (:RELATIVE :UP :WILD-INFERIORS) :WILD ".hidden" NIL "" "a.b" (:ABSOLUTE) NIL NIL NIL "a/../b")'
