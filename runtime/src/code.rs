@@ -78,10 +78,14 @@ struct Execution {
     pack: unsafe extern "C" fn(*mut Execution, usize) -> usize,
     save_rest:
         unsafe extern "C" fn(*mut Execution, *const usize, *const usize, usize, usize) -> usize,
+    instance: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    store_slot: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, instance) == EXEC_INSTANCE as usize);
+    assert!(offset_of!(Execution, store_slot) == EXEC_STORE_SLOT as usize);
     assert!(offset_of!(Execution, pack) == EXEC_PACK as usize);
     assert!(offset_of!(Execution, save_rest) == EXEC_SAVE_REST as usize);
     assert!(offset_of!(Execution, extend_values) == EXEC_EXTEND_VALUES as usize);
@@ -109,6 +113,45 @@ const _: () = {
     assert!(offset_of!(Execution, storage_error) == EXEC_STORAGE_ERROR as usize);
     assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
 };
+
+// Native callers supply a stack slice of tagged words. Allocation may
+// arm the next mapped poll, but neither helper can collect or enter Lisp.
+unsafe extern "C" fn instance(
+    exec: *mut Execution,
+    layout: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    if let Some(word) = objects.instance(layout, slots) {
+        if objects.due() && !exec.context.is_null() {
+            exec.poll = Some(poll);
+        }
+        word
+    } else {
+        exec.pending = exec.storage_error;
+        0
+    }
+}
+
+unsafe extern "C" fn store_slot(
+    exec: *mut Execution,
+    index: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    // Publish inline cons allocations before testing the new edge for youth.
+    heap.advance(exec.cons_next);
+    if len == 2 && heap.store_slot(unsafe { *ptr }, index as usize, unsafe { *ptr.add(1) }) {
+        return 1;
+    }
+    exec.pending = exec.storage_error;
+    0
+}
 
 // Noncollecting helper. The managed frame has spilled all live operands.
 // The bootstrap numerator and denominator widths bound products to i128.
@@ -692,6 +735,8 @@ impl Window {
             extend_values: packets::extend_values,
             pack: packets::pack,
             save_rest: packets::save_rest,
+            instance,
+            store_slot,
             pending: 0,
             arity_error: 1,
             nil,

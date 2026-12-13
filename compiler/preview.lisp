@@ -33,11 +33,14 @@
   (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
          (s (new-session w))
          (exports nil) (observations (make-hash-table))
-         (slots (make-hash-table)) (definitions (make-hash-table))
+         (slots (make-hash-table :test #'equal)) (definitions (make-hash-table :test #'equal))
          (names (make-array 16 :adjustable t :fill-pointer 0)))
     (labels ((slot (name)
-               (unless (symbolp name) (error "Expected a symbol function name"))
-               (unless (member (symbol-home w name) '(nil "COMMON-LISP" "KEYWORD")
+               (unless (or (symbolp name)
+                           (and (eq (car name) (standard-name s "SETF"))
+                                (= 2 (length name)) (symbolp (second name))))
+                 (error "Invalid function name ~S" name))
+               (unless (member (symbol-home w (if (consp name) (second name) name)) '(nil "COMMON-LISP" "KEYWORD")
                                :test #'equal)
                  (or (gethash name slots)
                      (setf (gethash name slots) (cons name (vector-push-extend name names))))))
@@ -77,7 +80,13 @@
         (with-open-file (input path :external-format :utf-8) (source input i nil))
         ;; Keep the unit's literal indices but discard compile-time bindings.
         (let ((next (new-session w)))
-          (setf (session-symbol-pool next) (session-symbol-pool s)
+          (maphash (lambda (name defined)
+                     (when (consp name)
+                       (setf (gethash name (session-functions next)) defined)))
+                   (session-functions s))
+          (setf (session-layouts next) (session-layouts s)
+                (session-layout-order next) (session-layout-order s)
+                (session-symbol-pool next) (session-symbol-pool s)
                 (session-string-pool next) (session-string-pool s)
                 (session-format-plans next) (session-format-plans s)
                 s next)))
@@ -87,7 +96,7 @@
         (unless (gethash name definitions) (error "Missing entry function ~A" entry))
         (values s (cdr index)
                 (map 'vector (lambda (n) (or (gethash n definitions)
-                                             (error "Undefined function ~A" (symbol-name n))))
+                                             (error "Undefined function ~A" (if (symbolp n) (symbol-name n) n))))
                      names) observations)))))
 
 (defun lower-closed-returns (cores)
@@ -112,7 +121,7 @@
 (defun preview-variant (core id tier observations)
   (dolist (op (core-function-operations core))
     (unless (member (second op)
-                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :branch-eq :check-end :fixnum-test :tag-test :format
+                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :branch-eq :check-end :fixnum-test :tag-test :format :structure
                        :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
                        :bind-special :read-special :write-special :unbind-special
                        :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
@@ -127,6 +136,7 @@
         (features (symbol-index session (standard-name session "*FEATURES*")))
         (keywords (loop for k in (world-features world) collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
+    (link-structures session cores)
     (unless (equal tier "T1") (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
     (labels ((word (n)
@@ -138,8 +148,10 @@
              (string-field (name)
                (blob (sb-ext:string-to-octets name :external-format :utf-8)))
              (identity-fields (name)
-               (string-field (symbol-home world name))
-               (string-field (symbol-name name))))
+               (let ((base (if (consp name) (second name) name)))
+                 (string-field (symbol-home world base))
+                 (string-field (if (consp name) (format nil "(SETF ~A)" (symbol-name base))
+                                   (symbol-name base))))))
       (word (length cores))
       (word entry)
       (word (length symbols))
@@ -164,7 +176,7 @@
                  (error "~A needs ~D arguments and ~D homes (limits 1024 and 1024)"
                         (core-function-name core) arity homes))
                (word (cond ((find :cons ops :key #'second) 1)
-                           ((find :format ops :key #'second) 2) (t 0)))
+                           ((or (find :format ops :key #'second) (find :structure ops :key #'second)) 2) (t 0)))
                (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core) (core-function-rest-p core)))
                (unless (equal tier "T1")
                  (handler-case

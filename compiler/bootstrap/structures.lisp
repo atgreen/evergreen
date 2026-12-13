@@ -177,15 +177,10 @@ ordinary source expressions."
         (setf name (getf plan :parent))))
     (nreverse path)))
 
-(defun structure-variants (layouts order name &optional index)
-  "Resolve a symbolic guard against a closed unit in definition order.
-For a slot operation retain the effective descriptor for each accepted
-layout. A child can narrow the type required by a parent's writer."
-  (unless (gethash name layouts) (error "Unknown structure ~S" name))
-  (loop for candidate in order
-        when (member name (structure-lineage layouts candidate))
-          collect (let ((plan (gethash candidate layouts)))
-                    (cons candidate
-                          (when index
-                            (or (nth index (getf plan :slots))
-                                (error "No slot ~D in ~S" index candidate)))))))
+(defun structure-descendants (layouts order)
+  "Include each layout itself. Preserve definition order without
+searching unrelated layouts for every accessor in the unit."
+  (let ((index (make-hash-table)))
+    (dolist (name (reverse order) index)
+      (dolist (ancestor (structure-lineage layouts name))
+        (push name (gethash ancestor index))))))

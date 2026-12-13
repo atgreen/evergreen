@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+out=$(mktemp -d)
+trap 'rm -rf -- "$out"' EXIT
+host=(sbcl --noinform --no-sysinit --no-userinit)
+"${host[@]}" --script tests/bootstrap/native-structures.lisp >"$out/records.lisp"
+"${host[@]}" --non-interactive --load "$out/records.lisp" \
+  --eval '(format t "~{~S~%~}" (multiple-value-list (main)))' >"$out/sbcl"
+for tier in T1 T2; do
+    target/release/egcl --tier "$tier" --trace --script "$out/records.lisp" \
+        >"$out/$tier" 2>"$out/$tier.trace" || { cat "$out/$tier.trace" >&2; exit 1; }
+    diff -u "$out/sbcl" "$out/$tier"
+    grep -q '^deoptimizations=0 ' "$out/$tier.trace"
+done
+echo "Native compiler structure declarations matched SBCL in both tiers."
+
+# Immutable compiler frame states must expose no writer.
+echo '(defun mutate (state) (setf (frame-state-key state) 0))' >>"$out/records.lisp"
+if target/release/egcl --script "$out/records.lisp" >"$out/stdout" 2>"$out/error"; then
+    echo "Compiled a write to read-only frame-state-key" >&2
+    exit 1
+fi
+grep -q 'No writer for .*FRAME-STATE-KEY' "$out/error"
+
+cat >"$out/widen.lisp" <<'LISP'
+(defstruct parent (x 0 :type (integer 0 5)))
+(defstruct (child (:include parent (x 1 :type fixnum))))
+(defun main () (parent-x (make-child :x 999)))
+LISP
+if target/release/egcl --script "$out/widen.lisp" >"$out/stdout" 2>"$out/error"; then
+    echo "Accepted a widened inherited slot" >&2
+    exit 1
+fi
+grep -q 'Widened inherited slot' "$out/error"

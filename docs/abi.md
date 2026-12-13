@@ -154,9 +154,22 @@ the prefix. The final list must be proper before the callee can run.
 VALUES returns the completed packet directly. LIST drains it in reverse.
 Other named calls use the same entry checks as direct calls.
 
+## Native instance helpers
+
+Primitive version 8 adds allocation at execution offset 256 and a
+barriered slot store at 264. Both use the Linux x86-64 C convention.
+RDI carries the execution record, ESI the layout ID or slot index,
+RDX a stack slice of tagged words and RCX the count. Allocation takes
+all slots in layout order and returns a tagged instance. A store takes
+the object and new value, publishes the cons allocation cursor and
+returns a nonzero success flag. Generated code returns the assigned
+value, including tagged zero. A zero helper result signals a pending
+transfer. Neither helper can collect or call Lisp. Allocation pressure
+arms the next mapped poll.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 7.
+Rebuild older native objects for call version 5 and primitive version 8.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

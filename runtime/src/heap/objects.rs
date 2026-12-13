@@ -92,7 +92,7 @@ impl Objects {
         self.insert(Object::String(PackedString::new(text)?))
     }
 
-    pub(super) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
+    pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
         let count = u32::try_from(slots.len()).ok()?.checked_add(1)?;
         if layout < FIRST_INSTANCE_LAYOUT || self.sizes.get(&layout).is_some_and(|&n| n != count) {
             return None;
