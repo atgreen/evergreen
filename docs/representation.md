@@ -159,4 +159,11 @@ The shared
 original argument bit for bit, including a T2 guard miss between the
 two operations.
 
+The binary64 implementation currently supports storage, type checks
+and exact bit conversion. A box moves as a leaf even when its payload
+looks like a pointer. EQL compares the bits of two boxes and EQL tables
+hash those same bits. Positive and negative zero remain distinct.
+The conversions perform no floating-point arithmetic, so even signaling
+NaN payloads survive a round trip. Binary64 arithmetic remains ahead.
+
 For bootstrap, fold only through target-defined correctly rounded software operations with identical exception behavior. If no such implementation exists, leave the operation for runtime. Never call host libm to fold transcendental functions. Both tiers call the same target math routine. Encode bits directly, including signed zero. Run `sbcl --script tests/float.lisp` as a reference, then compare raw bits and conditions across both native tiers and forced transitions between multiply and add. Include subnormals, infinities, NaNs, conversions and changed rounding modes. Inspect instructions to reject accidental contraction.

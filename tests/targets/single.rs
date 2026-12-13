@@ -111,3 +111,22 @@ pub fn casts(w: &mut Window, bodies: &[usize]) {
         }
     }
 }
+
+pub fn doubles(w: &mut Window, bodies: &[usize]) {
+    for &id in bodies {
+        for words in [
+            [0usize, 0],
+            [0, 0x80000000],
+            [1, 0],
+            [0x89abcdef, 0x7ff00001],
+            [0xdeadbeef, 0xfff80123],
+        ] {
+            let args = words.map(|word| word << 1);
+            let values = unsafe { w.invoke_values(id, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(values, [args[0], args[1], args[1]]);
+        }
+        for args in [[1 << 33, 0], [0, usize::MAX - 1], [single(1.0), 0]] {
+            assert_eq!(unsafe { w.invoke(id, &args) }, Err(2));
+        }
+    }
+}

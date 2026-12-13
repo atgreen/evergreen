@@ -57,3 +57,12 @@
          (bank (subseq (reverse (single-register-bank target)) 0 n)))
     (setf (machine-function-assignment machine) (assign-machine machine :single-bank bank))
     machine))
+
+(defun double-cast-core ()
+  (make-core-function :arity 2 :homes 6
+    :operations '((1 :words-double 2 0 1)
+                  (2 :poll)
+                  (3 :double-low 3 2)
+                  (4 :double-high 4 2)
+                  (5 :tag-test 5 2 1 :double-float)
+                  (6 :return 3 4 5))))

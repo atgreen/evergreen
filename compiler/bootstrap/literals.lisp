@@ -9,7 +9,9 @@
     (ldb (byte 32 0) (sb-kernel:single-float-bits number)))
 
   (defun binary64-bits (number)
-    (ldb (byte 64 0) (sb-kernel:double-float-bits number)))
+    ;; Transport low then high as two fixnums, including negative NaNs.
+    (let ((bits (sb-kernel:double-float-bits number)))
+      (values (ldb (byte 32 0) bits) (ldb (byte 32 32) bits))))
 
   (defun signed-word (bits)
     (if (logbitp 31 bits) (- bits (ash 1 32)) bits))
@@ -17,13 +19,16 @@
   (defun binary32-value (bits)
     (sb-kernel:make-single-float (signed-word bits)))
 
-  (defun binary64-value (bits)
-    (sb-kernel:make-double-float (signed-word (ash bits -32)) (ldb (byte 32 0) bits))))
+  (defun binary64-value (low high)
+    (sb-kernel:make-double-float (signed-word high) low)))
 
 #+egcl
 (progn
   (defun binary32-bits (number) (egcl-prim:single-bits number))
-  (defun binary32-value (bits) (egcl-prim:bits-single bits)))
+  (defun binary32-value (bits) (egcl-prim:bits-single bits))
+  (defun binary64-bits (number)
+    (values (egcl-prim:double-low number) (egcl-prim:double-high number)))
+  (defun binary64-value (low high) (egcl-prim:words-double low high)))
 
 (defun symbol-home (w symbol)
   (when (symbol-package symbol)
@@ -50,7 +55,9 @@ Edges are indices. Assign an index before traversing any children."
                  (ratio (list :ratio (numerator x) (denominator x)))
                  (character (list :character (char-code x)))
                  (single-float (list :binary32 (binary32-bits x)))
-                 (double-float (list :binary64 (binary64-bits x)))
+                 (double-float
+                  (multiple-value-bind (low high) (binary64-bits x)
+                    (list :binary64 low high)))
                  (complex (list :complex (visit (realpart x)) (visit (imagpart x))))
                  (simple-string (list :string (map 'vector #'char-code x)))
                  (simple-bit-vector (list :bits (copy-seq x)))
@@ -73,7 +80,7 @@ Edges are indices. Assign an index before traversing any children."
                 (:ratio (/ a b))
                 (:character (code-char a))
                 (:binary32 (binary32-value a))
-                (:binary64 (binary64-value a))
+                (:binary64 (binary64-value a b))
                 (:string (map 'string #'code-char a))
                 (:bits (copy-seq a))
                 (:complex nil)))))

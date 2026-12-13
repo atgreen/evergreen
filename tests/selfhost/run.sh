@@ -31,15 +31,26 @@ cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
     cat "$out/abi.lisp"
     echo '(defpackage #:egcl.xc (:use #:cl))'
     sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
-    cat tests/selfhost/binary32.lisp
-} >"$out/binary32.lisp"
+} >"$out/codecs.lisp"
+for width in 32 64; do
+    cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
+done
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream typecase binary32; do
+for module in core emitter destructure library output strings input-stream typecase binary32 binary64; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do
         target/release/egcl --tier "$tier" --script "$out/$module.lisp" >"$out/actual"
         diff -u "$out/reference" "$out/actual"
+        if [[ $module == binary64 ]]; then
+            for entry in bad-low bad-high bad-double; do
+                if target/release/egcl --tier "$tier" --entry "$entry" --script "$out/$module.lisp" 2>"$out/error"; then
+                    echo "Accepted $entry in $tier" >&2
+                    exit 1
+                fi
+                grep -q 'type error' "$out/error" || { cat "$out/error" >&2; exit 1; }
+            done
+        fi
         if [[ $module == typecase ]]; then
             # Command-line ratios use the runtime's canonical numeric arena.
             target/release/egcl --tier "$tier" --entry classify --script "$out/$module.lisp" 3/2 >"$out/ratio"

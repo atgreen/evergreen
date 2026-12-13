@@ -546,6 +546,9 @@
         (assert (= (weight 7) (if (zerop hot) 1 1001))))
       (when (eq target :x64) (save-assigned (format nil "WEIGHT-~D" hot) m)))))
 
+(let ((core (double-cast-core)))
+  (egcl.abi::save-test "F64-CAST-T1" 385 1 2 6 (core-function-operations core))
+  (save-assigned "F64-CAST-T2" (build-assigned-machine core 385 1)))
 (let ((core (single-cast-core)))
   (egcl.abi::save-test "F32-CAST-T1" 383 1 2 5 (core-function-operations core))
   (save-assigned "F32-CAST-T2" (build-assigned-machine core 383 1)))

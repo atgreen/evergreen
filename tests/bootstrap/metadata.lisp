@@ -7,6 +7,14 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
+;; EMG1 double records still contain eight little-endian payload bytes.
+(let* ((world (make-world))
+       (value (binary64-value #xdeadbeef #xfff80123))
+       (bytes (encode-metadata world value)))
+  (assert (equalp bytes #(69 77 71 49 1 0 0 0 9 239 190 173 222 35 1 248 255)))
+  (assert (equal (multiple-value-list (binary64-bits (decode-metadata world bytes)))
+                 '(#xdeadbeef #xfff80123))))
+
 (defun fixture-session ()
   (let ((w (make-world)))
     (define-package w "SCHEMA" :use '("CL"))

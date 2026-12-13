@@ -458,7 +458,12 @@ literal graph and reader utilities.
 
 The cross-compiler still runs on SBCL. A stage-zero feature conditional
 in bootstrap/literals.lisp isolates the SB-KERNEL float codecs. The
-target needs its own exact conversions for binary32 and binary64.
+target uses native bit casts. Binary32 fits in a fixnum. Binary64 uses
+two unsigned 32-bit fixnums, low word first, so the literal graph can
+preserve every payload without bignum arithmetic. Metadata still writes
+eight little-endian bytes. The [binary64 probe](../tests/selfhost/binary64.lisp)
+checks the same adapters against SBCL in both tiers. The next unsupported
+type in the combined LITERAL-GRAPH probe is COMPLEX.
 bootstrap/expand.lisp uses host COMPILE to install expanders. The
 preview driver uses SBCL command-line, encoding and stream interfaces.
 Those interfaces belong on the stage-zero side of the cold image.

@@ -144,6 +144,19 @@ pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
     Some((ratio.numerator as i128, ratio.denominator as i128))
 }
 
+/// # Safety
+/// Heap-tagged inputs must reference live managed or pinned objects.
+pub(crate) unsafe fn double_bits(value: usize) -> Option<u64> {
+    if value & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let p = std::ptr::with_exposed_provenance::<u64>(value - HEAP_TAG as usize);
+    if unsafe { p.read() } != header(DOUBLE_LAYOUT, 2).ok()? {
+        return None;
+    }
+    Some(unsafe { p.add(1).read() })
+}
+
 pub(crate) fn character(value: usize) -> Option<char> {
     if value & TAG_MASK as usize != CHARACTER_TAG as usize {
         return None;

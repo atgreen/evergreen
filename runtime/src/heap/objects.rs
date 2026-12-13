@@ -19,6 +19,7 @@ pub(super) struct Block([usize; 2]);
 
 #[derive(Clone)]
 pub(super) enum Object {
+    Double(Box<Block>),
     String(PackedString),
     Octets(Box<[Block]>),
     Slots(Box<[Block]>),
@@ -34,6 +35,9 @@ pub(super) enum Field {
 impl Object {
     fn tagged(&self) -> usize {
         match self {
+            Self::Double(block) => {
+                std::ptr::from_ref(&**block).expose_provenance() + HEAP_TAG as usize
+            }
             Self::String(s) => s.tagged(),
             Self::Octets(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::Slots(words) => {
@@ -49,6 +53,7 @@ impl Object {
 
     fn bytes(&self) -> usize {
         match self {
+            Self::Double(_) => size_of::<Block>(),
             Self::String(s) => s.bytes(),
             Self::Slots(words) | Self::Octets(words) => size_of_val(&**words),
         }
@@ -57,7 +62,7 @@ impl Object {
     fn header(&self) -> Option<usize> {
         match self {
             Self::Slots(words) => Some(words[0].0[0]),
-            Self::String(_) | Self::Octets(_) => None,
+            Self::Double(_) | Self::String(_) | Self::Octets(_) => None,
         }
     }
 
@@ -76,7 +81,7 @@ impl Object {
     pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
         let words: &[Block] = match self {
             Self::Slots(words) => words,
-            Self::String(_) | Self::Octets(_) => &[],
+            Self::Double(_) | Self::String(_) | Self::Octets(_) => &[],
         };
         words
             .iter()
@@ -116,6 +121,14 @@ impl Objects {
         self.allocated = self.allocated.checked_add(object.bytes())?;
         self.fresh.insert(value, object);
         Some(value)
+    }
+
+    pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
+        let header = header(crate::abi::DOUBLE_LAYOUT, 2).ok()?;
+        self.insert(Object::Double(Box::new(Block([
+            header as usize,
+            bits as usize,
+        ]))))
     }
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
@@ -380,6 +393,7 @@ impl Copies {
         let copy = source.clone();
         let target = copy.tagged();
         match copy {
+            Object::Double(_) => {}
             Object::String(_) => space.string_moves += 1,
             Object::Octets(_) => self.octet_moves += 1,
             Object::Slots(_) => work.push(super::Destination::Slots(target)),
@@ -530,6 +544,30 @@ mod tests {
             assert_eq!([words[0].0[1], words[1].0[1], words[2].0[0]], [raw; 3]);
             assert_eq!(heap.fields(words[1].0[0]), Some((6, 8)));
         }
+    }
+
+    #[test]
+    fn double_payload_is_not_a_root() {
+        let mut heap = ConsSpace::new(4);
+        let dead = heap.cons(10, 12).unwrap();
+        let mut roots = [heap.objects.double(dead as u64).unwrap()];
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        for pass in 0..3 {
+            let prior = roots[0];
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.copied + report.promoted, 0);
+            if pass < 2 {
+                assert_ne!(prior, roots[0]);
+            }
+            assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+            assert_eq!(
+                unsafe { crate::data::double_bits(roots[0]) },
+                Some(dead as u64)
+            );
+            assert!(!heap.store_element(roots[0], 0, 2));
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.identity_hash(roots[0]), None);
     }
 
     #[test]

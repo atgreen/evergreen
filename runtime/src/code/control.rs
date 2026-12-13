@@ -162,6 +162,10 @@ pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
     if a & TAG_MASK as usize != HEAP_TAG as usize || b & TAG_MASK as usize != HEAP_TAG as usize {
         return false;
     }
+    // Match immediate singles: keep signed zeros and NaN payloads distinct.
+    if let Some(bits) = unsafe { crate::data::double_bits(a) } {
+        return unsafe { crate::data::double_bits(b) } == Some(bits);
+    }
     unsafe { rational_parts(a).is_some_and(|x| Some(x) == rational_parts(b)) }
 }
 

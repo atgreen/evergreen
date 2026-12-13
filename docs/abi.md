@@ -294,9 +294,17 @@ store a cons car or cdr with the usual generational barrier. All three
 stores return the supplied value. Lisp handles indicator identity, order,
 and destructive replacement and removal.
 
+## Boxed binary64
+
+Rebuild older native objects for tag version 2, call version 5 and
+primitive version 20. Layout 10 now identifies a two-word heap object
+with one untraced binary64 payload. User instance layouts begin at 11.
+The constructor accepts two unsigned 32-bit fixnums, low word first.
+Both tiers preserve the inputs across the allocation poll. Extraction
+checks the heap tag and layout before reading either half.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 19.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

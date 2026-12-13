@@ -166,7 +166,19 @@ unsafe extern "C" fn instance(
     let exec = unsafe { &mut *exec };
     let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    let result = if layout == SYMBOL_LAYOUT {
+    let result = if layout == DOUBLE_LAYOUT {
+        // Both arguments are tagged unsigned 32-bit words. Concatenate
+        // them without converting through the machine floating point unit.
+        let &[lo, hi] = slots else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        if (lo | hi) & 1 != 0 || (lo | hi) >> 33 != 0 {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+        objects.double(((hi as u64) << 31) | ((lo as u64) >> 1))
+    } else if layout == SYMBOL_LAYOUT {
         let &[name, home] = slots else {
             return allocation_result(exec, None, false);
         };
@@ -212,6 +224,8 @@ unsafe extern "C" fn key_operation(
             let mut hash = DefaultHasher::new();
             if let Some(pair) = unsafe { rational_parts(key) } {
                 pair.hash(&mut hash);
+            } else if let Some(bits) = unsafe { crate::data::double_bits(key) } {
+                bits.hash(&mut hash);
             } else {
                 let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
                 heap.advance(exec.cons_next);
