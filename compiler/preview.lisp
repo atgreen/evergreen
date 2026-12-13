@@ -30,7 +30,8 @@
       (process-source session input))))
 
 (defparameter *preview-features*
-  (list :egcl :common-lisp :unix :linux egcl.abi::*target-feature*))
+  (list :egcl :common-lisp :unix :linux egcl.abi::*target-feature* :64-bit
+        egcl.abi::*target-byte-order*))
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)

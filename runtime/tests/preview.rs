@@ -1,4 +1,7 @@
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(all(
+    any(target_arch = "x86_64", target_arch = "s390x"),
+    target_os = "linux"
+))]
 use std::process::Command;
 
 const SUM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/sum.lisp");
@@ -38,6 +41,7 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
 fn installed_code_listing() {
     for tier in ["T1", "allocated"] {
         let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
@@ -163,9 +167,12 @@ fn target_identity_and_literals() {
     );
     run(
         &["--eval", "(values (lisp-implementation-type) *features*)"],
-        Ok(
-            "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :X86-64 :64-BIT :LITTLE-ENDIAN)\n",
-        ),
+        // *FEATURES* names the architecture and byte order egcl runs on.
+        Ok(if cfg!(target_arch = "s390x") {
+            "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :S390X :64-BIT :BIG-ENDIAN)\n"
+        } else {
+            "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :X86-64 :64-BIT :LITTLE-ENDIAN)\n"
+        }),
     );
     // Poll inside a temporary dynamic binding and print both the moved
     // list and the global default restored after the binding expires.

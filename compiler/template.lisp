@@ -17,6 +17,7 @@
 
 (defvar *object-target* +linux-x64+ "ABI target identifier written into each EGC1 header.")
 (defvar *target-feature* :x86-64 "Target architecture feature visible to compiled source.")
+(defvar *target-byte-order* :little-endian "Byte order feature visible to compiled source.")
 (defvar *machine-target* :x64 "Instruction set the optimizing tiers select for.")
 (defvar *osr-compiler* nil
   "When set, the OSR pair compiler for another target. It takes COMPILE-OSR-PAIR's arguments.")

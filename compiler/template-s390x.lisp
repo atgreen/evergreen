@@ -1443,5 +1443,6 @@
 
 (setf *object-target* +linux-s390x+
       *target-feature* :s390x
+      *target-byte-order* :big-endian
       *machine-target* :s390x
       *baseline-emitter* #'emit-baseline-s390x)
