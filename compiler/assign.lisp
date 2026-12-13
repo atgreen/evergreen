@@ -383,9 +383,10 @@
 (defun assign-machine (machine &key (bank (register-bank (machine-function-target machine))))
   (verify-assignment machine (assign-moves machine (assign-fragments machine bank))))
 
-(defun build-assigned-machine (core definition revision &key (target :x64) (optimize t)
+(defun build-assigned-machine (core definition revision &key (target :x64) (optimize t) guard-fixnums
                                                          (bank (register-bank target)))
-  (let ((machine (build-live-machine core definition revision :target target :optimize optimize)))
+  (let ((machine (build-live-machine core definition revision :target target :optimize optimize
+                                     :guard-fixnums guard-fixnums)))
     (setf (machine-function-assignment machine) (assign-machine machine :bank bank))
     machine))
 

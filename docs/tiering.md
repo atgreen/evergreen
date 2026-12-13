@@ -387,6 +387,15 @@ ELF linkage, without runtime installation, stack maps or tier changes.
 
 ### Assigned x86-64 frame exits
 
+For unproven addition and subtraction the allocated CLI selects
+guarded machine operations before live interval construction. RAX and
+R11 hold temporary input copies. Both tags must be fixnums and the
+tagged result must fit before writing the assigned destination. Even
+when it reuses a dying operand, a failed guard can still recover the
+original inputs. A successful guard has no call clobbers. This is a
+forced specialization policy for exercising recovery. The pressure
+benchmarks continue to use their explicit non-speculative graphs.
+
 The native pipeline tests force an exit by definition, revision, site
 and phase. Before selected arithmetic, execute incoming splits first.
 After a call, wait until the primary store or packet capture succeeds,

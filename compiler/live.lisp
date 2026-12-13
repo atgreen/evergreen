@@ -175,8 +175,9 @@
                 do (setf (live-segment-stay-home part) t)))))
   plan)
 
-(defun build-live-machine (core definition revision &key (target :x64) (optimize t))
-  (let ((machine (build-selected-ssa core definition revision :target target :optimize optimize)))
+(defun build-live-machine (core definition revision &key (target :x64) (optimize t) guard-fixnums)
+  (let ((machine (build-selected-ssa core definition revision :target target :optimize optimize
+                                     :guard-fixnums guard-fixnums)))
     (setf (machine-function-liveness machine)
           (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
     machine))

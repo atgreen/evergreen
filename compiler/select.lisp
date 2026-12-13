@@ -19,7 +19,7 @@
                              (typep bits '(unsigned-byte 12)))))
         bits))))
 
-(defun select-operation (inst target analysis)
+(defun select-operation (inst target analysis &optional guard-fixnums)
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
          (outputs (tagged-operands (instruction-results inst)))
@@ -41,6 +41,12 @@
                           :outputs outputs :immediate imm
                           :tie (when (eq target :x64) 0)
                           :clobbers (when (eq target :x64) '(:flags)))))
+      ((and guard-fixnums (member op '(:add :sub)))
+       ;; Retain both original inputs through the overflow test. The
+       ;; guarded path uses reserved temporaries until result commit.
+       (assert (and (eq target :x64) (instruction-before inst)))
+       (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
+                        :inputs inputs :outputs outputs :clobbers '(:flags)))
       (t
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.
@@ -49,23 +55,23 @@
                         :clobbers (unless (member op '(:label :jump))
                                     '(:all)))))))
 
-(defun select-machine-function (cfg regions analysis target)
+(defun select-machine-function (cfg regions analysis target &optional guard-fixnums)
   (check-type target (member :x64 :arm64))
   (let* ((sites (make-hash-table))
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
       (setf (aref blocks (bb-index block))
             (loop for inst in (bb-instructions block)
-                  for selected = (select-operation inst target analysis)
+                  for selected = (select-operation inst target analysis guard-fixnums)
                   unless (eq :template (machine-op-opcode selected))
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (make-machine-function :cfg cfg :regions regions :target target
                            :blocks blocks :sites sites)))
 
-(defun build-selected-ssa (core definition revision &key (target :x64) (optimize t))
+(defun build-selected-ssa (core definition revision &key (target :x64) (optimize t) guard-fixnums)
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
-    (select-machine-function cfg regions (and optimize analysis) target)))
+    (select-machine-function cfg regions (and optimize analysis) target guard-fixnums)))
 
 (defun encode-stack-operation (selected c load-home store-home)
   ;; The stack assignment uses RAX for the tied result and RDX for a

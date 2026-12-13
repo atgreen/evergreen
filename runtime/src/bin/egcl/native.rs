@@ -314,7 +314,9 @@ fn execute(
             observed.push(body);
             guarded += 1;
         }
-        let id = if tier == "T2" {
+        let exits = obj.frame_exits();
+        guarded += exits;
+        let id = if tier == "T2" || exits != 0 {
             w.install_specialized(obj, slot, &observed)
         } else {
             w.install(obj)
