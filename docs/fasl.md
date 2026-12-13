@@ -28,6 +28,36 @@ Provide a separate export index keyed by target package and exact symbol, includ
 
 Honor local NOTINLINE. Without a compatible body compile a normal call. Record every inlined dependency in the consumer, check on installation and choose guarded dispatch for replaceable definitions. Reject stale unguarded dependencies and request recompilation. Test two files in a clean process with producer source hidden, inline enabled and disabled, a changed provider and no duplicated macro or load effects.
 
+### Structure interfaces
+
+The [bootstrap metadata codec](../compiler/bootstrap/metadata.lisp) writes
+a structure section independently of native text. The outer FASL must
+supply integrity, ABI checks and package dependencies. The bootstrap
+test uses trusted sections in a fresh target world. The preview CLI
+still accepts source providers only.
+
+The section starts with ASCII `EMG1`, then a little-endian u32 node
+count and that many records. The root is node zero. Edges are u32
+indices, including forward edges. Record tags occupy one byte. Strings
+are counted Unicode scalar arrays. Counts and scalars are u32. Integers
+carry a sign byte, byte count and minimal little-endian magnitude.
+Floats retain their IEEE bits. Symbols carry their target package and
+exact name, with package length 0xffffffff for uninterned symbols.
+Repeated references to a private constructor variable use one index.
+
+The version-one root is `#(:structures 1 plans)`. Plans follow definition
+order and keep symbolic layout names. Import requires existing target
+packages. It can intern symbols in that compiler world. It checks the
+whole section before publishing layout or function declarations, including
+parent prefixes, read-only slots and generated function conflicts.
+Import runs no defaults, binds no helper functions and appends no load
+actions. Consumer linkage assigns physical layout IDs.
+
+`tests/bootstrap/run.sh` compiles a consumer from the producer session,
+removes the provider source and repeats in a new process from the binary
+section. The generated T1 objects must match byte for byte. The test also
+round-trips all compiler declarations and rejects corrupt sections.
+
 ## Transient compile-time code
 
 In self-hosted compilation, COMPILE-FILE uses short-lived native template arenas for MACROLET expanders, compile actions, reader evaluation and constant initializers. The SBCL-hosted driver uses host compilation for these operations. Durable global expanders and escaped functions require durable ownership. Distinguish lifetime by reachability, never by syntax alone.
