@@ -19,3 +19,15 @@
                                     :bank bank :guard-fixnums t)))
     (assert (>= (assignment-spill-count (machine-function-assignment m)) 6))
     m))
+
+(defun prefix-core ()
+  (make-core-function :arity 3 :homes 5
+    :operations '((1 :add 3 0 1) (2 :sub 4 0 2) (3 :return 3 4 3))))
+
+(defun prefix-machine (target)
+  ;; Allocate ordinary inputs first from outside the result bank so
+  ;; both fixed hints are available, but last in ordinary search order.
+  (let* ((regs (result-registers target))
+         (other (remove-if (lambda (r) (member r regs)) (register-bank target))))
+    (build-assigned-machine (prefix-core) 372 1 :target target :guard-fixnums t
+                            :bank (append other (rest regs)))))

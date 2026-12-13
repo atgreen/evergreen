@@ -53,6 +53,8 @@ fn main() {
     single::check(&mut loops, &floats, exit);
     let pressure = [366, 367, 368, 369].map(|id| install(&mut loops, id));
     single::pressure(&mut loops, &pressure);
+    let prefix = [372, 373].map(|id| install(&mut loops, id));
+    pressure::prefix(&mut loops, prefix);
     let chain = [370, 371].map(|id| install(&mut loops, id));
     pressure::check(&mut loops, chain);
     let weighted = [360, 361, 362].map(|id| install(&mut loops, id));

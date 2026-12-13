@@ -36,6 +36,10 @@
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis)))))
     (cond
+      ;; A terminal register-only return has no scratch growth helper
+      ;; and no continuation. The fixed shuffle consumes allocated inputs.
+      ((and (eq op :return) (<= (length inputs) 3))
+       (make-machine-op :source inst :opcode :template :inputs inputs))
       ((and analysis (member op '(:single-add :single-mul)))
        (make-machine-op :source inst :opcode :template :inputs inputs :outputs outputs
                         :clobbers '(:flags :single-scratch)))

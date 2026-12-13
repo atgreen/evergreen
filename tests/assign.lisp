@@ -1,4 +1,5 @@
 (in-package #:egcl.xc)
+(load "../tests/pressure.lisp")
 
 (defun allocation-must-fail (machine plan)
   (assert (handler-case (progn (verify-assignment machine plan) nil) (error () t))))
@@ -32,6 +33,19 @@
         (assert (<= (assignment-spill-count after) (assignment-spill-count before)))))))
 
 (dolist (target '(:x64 :arm64))
+  ;; Two computed results and a repeated primary fit the ABI prefix.
+  (let* ((regs (result-registers target))
+         (m (prefix-machine target))
+         (plan (machine-function-assignment m))
+         (fixed (gethash 3 (assignment-fixed plan))))
+    (assert (equal (allocated-inputs m plan 3)
+                   (loop for r in (list (third regs) (second regs) (third regs))
+                         collect (list :reg r))))
+    (assert (equal (fixed-transfer-prefix fixed)
+                   (list (list (list :reg (first regs)) (list :reg (third regs))))))
+    (setf (fixed-transfer-prefix fixed) nil)
+    (allocation-must-fail m plan))
+
   ;; Reconstruct the old operands before committing into home zero.
   ;; Poison cached copies so that a stale stack read cannot pass.
   (let* ((core (test-core 2 3 '((1 :constant 2 63) (2 :logand 0 0 2)
@@ -52,7 +66,7 @@
 
   ;; Two arms define a new version of home 2. The earlier definition
   ;; reaches neither input and must remain outside the phi component.
-  ;; A return consumes canonical homes, so a phi alone creates no demand.
+  ;; A return can read existing homes directly, so a phi alone creates no demand.
   (dolist (use '(nil t))
     (let* ((core (test-core 3 3 `((1 :branch-eq 0 2 right)
                                   (2 :copy 2 0) (3 :jump join)
@@ -124,7 +138,8 @@
            (saves (gethash 5 (move-schedule-poll-saves schedule)))
            (plan (machine-function-assignment hot))
            (recipe (gethash '(1 1 5 :before) (assignment-recipes plan))))
-      (assert (= 2 (length saves)))
+      (assert (= 3 (length saves)))
+      (assert (member (list (list :slot 3) (first (allocated-inputs hot plan 7))) saves :test #'equal))
       (loop for src in (allocated-inputs hot plan 6) for home from 0
             do (assert (member (list (list :slot home) src) saves :test #'equal)))
       (pop (frame-recipe-sources recipe))
@@ -533,6 +548,7 @@
     (assert (null (single-placement-result (gethash 1 table))))
     (assert (equal '(nil nil) (single-placement-inputs (gethash 5 table))))))
 
-(load "../tests/pressure.lisp")
 (egcl.abi::save-test "SPILL-CHAIN-T1" 370 1 10 11 (core-function-operations (spill-chain-core)))
 (save-assigned "SPILL-CHAIN-T2" (spill-chain-machine :x64))
+(egcl.abi::save-test "PREFIX-T1" 372 1 3 5 (core-function-operations (prefix-core)))
+(save-assigned "PREFIX-T2" (prefix-machine :x64))

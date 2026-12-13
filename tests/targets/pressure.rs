@@ -32,3 +32,21 @@ pub fn check(w: &mut Window, bodies: [usize; 2]) {
         }
     }
 }
+
+// A SUB tag miss must reconstruct the sum held in the third result register.
+pub fn prefix(w: &mut Window, bodies: [usize; 2]) {
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (tier, body) in bodies.into_iter().enumerate() {
+        for (rhs, difference) in [(6, (8, 1)), (half, (21, 2))] {
+            let out = unsafe { w.invoke_values(body, &[22, 6, rhs], None) }.unwrap();
+            assert_eq!(w.last_deopts, if rhs == half { tier } else { 0 });
+            assert_eq!(out.len(), 3);
+            assert_eq!((out[0], out[2]), (28, 28));
+            assert_eq!(unsafe { rational_parts(out[1]) }, Some(difference));
+        }
+    }
+    let args = [isize::MAX as usize - 1, 0, (-2isize) as usize];
+    let expected = unsafe { w.invoke_values(bodies[0], &args, None) };
+    assert_eq!(unsafe { w.invoke_values(bodies[1], &args, None) }, expected);
+    assert_eq!(w.last_deopts, 1);
+}
