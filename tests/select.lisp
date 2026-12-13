@@ -21,7 +21,7 @@
   (flet ((site (m id) (gethash id (machine-function-sites m))))
     (assert (null (site x64 2)))
     (assert (zerop (hash-table-count (machine-function-sites off))))
-    (assert (= 6 (hash-table-count (machine-function-sites x64))))
+    (assert (= 12 (hash-table-count (machine-function-sites x64))))
     (assert (equal '(130 nil 254 -6 nil 0)
                    (loop for id in '(4 5 7 9 12 14) collect (machine-op-immediate (site x64 id)))))
     (assert (equal '(130 nil nil nil nil 0)

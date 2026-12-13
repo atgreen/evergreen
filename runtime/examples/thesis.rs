@@ -31,8 +31,8 @@ fn main() {
     let id = match tier.as_str() {
         "BASE" | "TRAIN" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
-        "PGO" | "PGO4" | "SPEC" | "REG" | "EGCL" | "FOUR" | "TOP" | "BOTTOM" | "TOP-T2"
-        | "BOTTOM-T2" => w
+        "PGO" | "PGO4" | "HOMES" | "SPEC" | "REG" | "EGCL" | "FOUR" | "TOP" | "BOTTOM"
+        | "TOP-T2" | "BOTTOM-T2" => w
             .install_specialized(verify(&variant).unwrap(), original, &[callee])
             .unwrap(),
         _ => panic!("unknown tier"),
@@ -116,7 +116,7 @@ fn main() {
     if declared {
         assert_eq!(w.last_deopts, 0);
     }
-    if matches!(tier.as_str(), "SPEC" | "PGO" | "PGO4") {
+    if matches!(tier.as_str(), "SPEC" | "PGO" | "PGO4" | "HOMES") {
         assert_eq!(w.last_deopts, 1);
     }
     if named {
