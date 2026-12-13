@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world on-action load-initializer seed-definitions source-macros root compile-conditions
+  world helper-installer on-action load-initializer seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (place-expanders (make-hash-table))
@@ -149,6 +149,16 @@
                  (mapcar #'walk body))
           (list* operator definitions body)))))
 
+#+egcl
+(defun compile-helper (s args body &optional env)
+  ;; The target compiler owns the installation boundary. During cold
+  ;; start, ordinary functions can be lowered before it is installed.
+  (let ((install (session-helper-installer s)))
+    (unless install (error "No native helper installer in this session"))
+    (let ((fn (funcall install s (list* 'lambda args body) (or env (session-root s)))))
+      (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))
+
+#+sbcl
 (defun compile-helper (s args body &optional env)
   ;; Only expose definitions with a compile-time effect. Do not install
   ;; target function or value bindings in the global host environment.
@@ -367,7 +377,7 @@
                             '("COMMON-LISP" "KEYWORD") :test #'equal)))
     (error "Invalid special variable ~S" name))
   (unless (member name (session-special-names s))
-    (proclaim `(special ,name))
+    #+sbcl (proclaim `(special ,name))
     (push name (session-special-names s))
     (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
 

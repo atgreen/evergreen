@@ -37,7 +37,23 @@ for x86-64 and AArch64 examples.
 
 See the [preview guide](docs/preview.md) for the supported subset,
 forced tiers, example programs and current limits. Use trusted source.
-The cross-compiler still requires SBCL at run time.
+The preview modes `--eval` and `--script` require SBCL at run time.
+
+## Compile a lambda without SBCL
+
+On Linux x86-64, build the compiler image once with SBCL and Rust
+(with Cargo dependencies already cached). Then give EGCL a new lambda.
+
+```sh
+compiler/bootstrap/build-cold.sh
+PATH=/nonexistent target/release/egcl --cold build/compiler.cold '(lambda (x) (+ x 1))' 41
+# 42
+```
+
+Only load trusted images and source. Both execute native code.
+This first [cold compiler](docs/bootstrap.md#cold-lambda-compiler)
+accepts a single standalone lambda with numeric command-line arguments.
+It cannot yet rebuild itself or load arbitrary Lisp files.
 
 ## ASDF compatibility
 
@@ -84,6 +100,7 @@ timing evidence follow the [native call](bench/calls/README.md) and
 cargo test --offline
 tests/bootstrap/run.sh
 tests/selfhost/run.sh
+tests/selfhost/cold.sh
 # Optional second host, requires ../miser
 tests/bootstrap/miser.sh
 python3 bench/layout/check.py

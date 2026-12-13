@@ -66,12 +66,15 @@ const PREVIEW: &str = concat!(
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
 Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
+       egcl --build-cold SOURCE IMAGE
+       egcl [--trace] --cold IMAGE LAMBDA [NUMBER ...]
        egcl --version
 --profile collects a T1 sample batch on stderr.
 --disassemble prints installed code for the requested entry without invoking it.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
-Default entry MAIN, default tier T1. Requires SBCL. Use trusted sources only.";
+Default entry MAIN, default tier T1. Only --cold runs Lisp without SBCL.
+Use trusted sources and images only.";
 
 fn compile_and_run(
     args: [&str; 4],
@@ -79,6 +82,19 @@ fn compile_and_run(
     argv: &[String],
     trace: bool,
     profile: bool,
+) -> Result<(), String> {
+    cross_compile(args, providers, argv, trace, profile, None)
+}
+
+const COLD_MAGIC: &[u8] = b"EGCL-COLD\x01";
+
+fn cross_compile(
+    args: [&str; 4],
+    providers: &[String],
+    argv: &[String],
+    trace: bool,
+    profile: bool,
+    save: Option<&str>,
 ) -> Result<(), String> {
     let mut child = Command::new("sbcl")
         .args(["--script", "/dev/stdin"])
@@ -175,6 +191,13 @@ fn compile_and_run(
         });
     }
     written.map_err(|e| e.to_string())?;
+    if let Some(path) = save {
+        let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+        return file
+            .write_all(COLD_MAGIC)
+            .and_then(|_| file.write_all(&output.stdout))
+            .map_err(|e| e.to_string());
+    }
     run.unwrap_or_else(|| {
         execute(
             &output.stdout,
@@ -357,6 +380,8 @@ fn execute(
     profile: Option<&mut dyn Write>,
     listing: bool,
 ) -> Result<(), String> {
+    let cold = tier == "cold";
+    let tier = if cold { "T1" } else { tier };
     let mut input = Reader(bytes);
     let count = input.word()?;
     let entry = input.word()?;
@@ -415,16 +440,14 @@ fn execute(
         allocation |= input.word()?;
         let body = verify(input.blob()?).map_err(load_error)?;
         let counts = body.argument_counts();
-        if !listing && slot == entry && !counts.contains(&(args.len() as u32)) {
+        let argc = if cold { 1 } else { args.len() };
+        if !listing && slot == entry && !counts.contains(&(argc as u32)) {
             let expected = if counts.start() == counts.end() {
                 counts.start().to_string()
             } else {
                 format!("{} to {}", counts.start(), counts.end())
             };
-            return Err(format!(
-                "{name} expects {expected} arguments, got {}",
-                args.len()
-            ));
+            return Err(format!("{name} expects {expected} arguments, got {}", argc));
         }
         names.push(name);
         baseline.push(body);
@@ -490,12 +513,15 @@ fn execute(
             w.text(selected).unwrap().len()
         );
     }
-    let argv = args
-        .iter()
-        .map(|s| number(&mut w, s))
-        .collect::<Result<Vec<_>, _>>()?;
-    // The compiler produced the complete trusted native graph. Arguments
-    // are immediate fixnums or pinned ratios. No external roots survive.
+    let argv = if cold {
+        let source = args.first().ok_or("missing lambda expression")?;
+        vec![w.conses.string(source).ok_or("source allocation failed")?]
+    } else {
+        args.iter()
+            .map(|s| number(&mut w, s))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    // The trusted entry owns all live argument roots during invocation.
     let result = unsafe {
         if tier == "T2-osr" {
             let site = w
@@ -563,8 +589,77 @@ fn execute(
             .map_or(String::new(), |s| format!(": {s}"));
         return Err(format!("unhandled {class}{message}"));
     }
+    if cold {
+        return run_cold(&w, &values, &args[1..], trace);
+    }
     for v in values {
         println!("{}", display(&w, v, 0)?);
+    }
+    Ok(())
+}
+
+// Both stages execute trusted native code. The verifier checks the object
+// contract, not the safety of arbitrary instructions supplied by a file.
+fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> Result<(), String> {
+    let &[code, symbols, strings, roots, edges] = result else {
+        return Err("invalid cold compiler result".into());
+    };
+    // No further managed calls in the compiler window. Copy its returned
+    // vectors into the same linker input used by the cross-compiler.
+    let elements = |v| (0..).map_while(move |i| w.conses.element(v, i));
+    let word = |v: usize| {
+        if v & 1 != 0 || v >> 1 > u32::MAX as usize {
+            return Err("invalid cold compiler word");
+        }
+        Ok((v >> 1) as u32)
+    };
+    let bytes = elements(code)
+        .map(|v| u8::try_from(word(v)?).map_err(|_| "invalid emitted octet"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let names = elements(symbols)
+        .map(|v| display(w, v, 0))
+        .collect::<Result<Vec<_>, _>>()?;
+    let strings = elements(strings)
+        .map(|v| w.string_value(v).ok_or("invalid cold string"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut graph = Vec::new();
+    let mut halves = elements(edges);
+    while let Some(low) = halves.next() {
+        let high = halves.next().ok_or("truncated literal edge")?;
+        graph.push(u64::from(word(low)?) | u64::from(word(high)?) << 32);
+    }
+    let object = verify(&bytes).map_err(load_error)?;
+    if !object.argument_counts().contains(&(operands.len() as u32)) {
+        return Err("wrong lambda argument count".into());
+    }
+    // The first cold compiler can emit standalone functions only.
+    let strings = strings.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut target = Window::link_with_graph(
+        vec![object],
+        names.len(),
+        &strings,
+        word(roots)? as usize,
+        &graph,
+    )
+    .map_err(load_error)?;
+    let bare = names
+        .iter()
+        .map(|s| s.rsplit(':').next().unwrap())
+        .collect::<Vec<_>>();
+    target.install_formats(vec![], &names, &bare);
+    let arguments = operands
+        .iter()
+        .map(|s| number(&mut target, s))
+        .collect::<Result<Vec<_>, _>>()?;
+    if trace {
+        eprintln!("cold T1 installed {} bytes", bytes.len());
+    }
+    // SAFETY: The trusted T1 output uses the same verified ABI. The input
+    // values are immediate integers or pinned ratios in this window.
+    let values = unsafe { target.invoke_values(0, &arguments, Some(&mut [])) }
+        .map_err(|code| format!("lambda invocation failed ({code})"))?;
+    for value in values {
+        println!("{}", display(&target, value, 0)?);
     }
     Ok(())
 }
@@ -589,6 +684,29 @@ pub(super) fn run() -> Result<(), String> {
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(());
+            }
+            "--build-cold" | "--cold" => {
+                if profile || listing || tier != "T1" || entry.is_some() || !providers.is_empty() {
+                    return Err("cold mode supports only --trace".into());
+                }
+                let file = args.next().ok_or("missing cold source or image")?;
+                if flag == "--build-cold" {
+                    let path = args.next().ok_or("missing output image")?;
+                    if args.next().is_some() {
+                        return Err("unexpected build argument".into());
+                    }
+                    return cross_compile(
+                        ["--script", &file, "MAIN", "T1"],
+                        &[],
+                        &[],
+                        trace,
+                        false,
+                        Some(&path),
+                    );
+                }
+                let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+                let unit = bytes.strip_prefix(COLD_MAGIC).ok_or("invalid cold image")?;
+                return execute(unit, "cold", &args.collect::<Vec<_>>(), trace, None, false);
             }
             "--trace" => trace = true,
             "--disassemble" => listing = true,

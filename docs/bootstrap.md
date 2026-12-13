@@ -507,9 +507,35 @@ and runs EXPANDER-LAMBDA and CALL-NAME in T1 and T2. It checks the
 bindings of &WHOLE and &ENVIRONMENT, argument extraction for compiler
 macros, SETF function names and exclusion of anonymous lambdas.
 Building the lambda expression and installing its code are separate
-steps. COMPILE-HELPER still uses host COMPILE for installation. The
-preview driver uses SBCL command-line, encoding and stream interfaces.
-Those interfaces belong on the stage-zero side of the cold image.
+steps. On SBCL, COMPILE-HELPER uses host COMPILE. On EGCL it requires
+a session helper installer. A missing installer signals an error, so the
+first cold session cannot yet install new macro expanders.
+
+## Cold lambda compiler
+
+On Linux x86-64, `compiler/bootstrap/build-cold.sh` generates ABI
+definitions and selects complete top-level forms from the compiler
+sources. Its source boundaries exclude the file processor and structure
+linker. Stage zero uses SBCL to cross-compile the unit to T1. The
+`--build-cold` mode saves the preview unit with a versioned EGCL-COLD
+prefix. This is a trusted executable snapshot tied to the matching
+runtime, separate from the portable compiler IR and native FASL design.
+
+`egcl --cold IMAGE LAMBDA [NUMBER ...]` installs the unit and passes
+the source string to native Lisp MAIN. COLD-SESSION reuses the loaded
+package identities for CL, CL-USER, KEYWORD and EGCL-PRIM. READ-TARGET
+requires one form at this entry. MAIN wraps the lambda as a definition,
+runs LOWER-SEED with the lexical expansion machinery and calls EMIT-SEED.
+It returns code, symbol and string pools, a literal root count and graph
+edges as five values. Rust copies these across the window boundary,
+verifies the body and links it in a fresh window before invocation.
+Only standalone bodies work here. The new window cannot call back into
+the compiler's library. The next bootstrap step needs installation into
+a running session to compile helpers and eventually rebuild the compiler.
+
+Run `tests/selfhost/cold.sh` to build once and exercise new inputs from
+an empty directory without a host Lisp on PATH. Use `--trace` before
+`--cold` to see the size of the generated body.
 
 ## Structure bootstrap
 

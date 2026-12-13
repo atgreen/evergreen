@@ -102,7 +102,7 @@
   (let ((counter (standard-name s "*GENSYM-COUNTER*")))
     ;; Bind the target symbol under the session's PROGV. Host compiler
     ;; gensyms must neither consume nor reset this counter.
-    (proclaim `(special ,counter))
+    #+sbcl (proclaim `(special ,counter))
     (pushnew counter (session-special-names s))
     (setf (gethash counter (session-compile-values s)) 0
           (gethash (standard-name s "GENSYM") (session-helpers s))
