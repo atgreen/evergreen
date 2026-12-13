@@ -55,6 +55,14 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_rotation(self):
+        self.make_rows(pairs.ROTATION)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), "BOTTOM", "TOP")
+        self.assertIn("BOTTOM-T2/TOP-T2", output.getvalue())
+        self.assertIn("SIDE", output.getvalue())
+
     def test_loop_studies(self):
         for group in (pairs.LOOPS, pairs.ALIGNMENTS, pairs.UNROLL, pairs.GROUPS):
             self.make_rows(group)

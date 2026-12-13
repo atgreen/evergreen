@@ -17,7 +17,9 @@ LOOPS = {"ARITHMETIC": (*VARIANTS, "SBCL3")}
 ALIGNMENTS = {"ARITHMETIC": ("ALIGN1", "ALIGN4", "ALIGN8", "ALIGN16", "ALIGN32", "ALIGN64", "SBCL3")}
 UNROLL = {"ARITHMETIC": ("ORIGINAL", "U1", "U2", "U4", "U8", "EACH2", "EACH4", "EACH8", "SBCL3")}
 GROUPS = {"ARITHMETIC": ("ORIGINAL", "U8", "GROUP2", "GROUP4", "GROUP8", "SBCL3")}
-STUDIES = {"policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+ROTATION = {k: ("BASE", "REG", "TOP", "BOTTOM") for k in ("ARITHMETIC", "SIDE", "NAMED")}
+ROTATION["NAMED"] += ("TOP-T2", "BOTTOM-T2")
+STUDIES = {"rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
            "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
@@ -26,7 +28,7 @@ COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns"
 
 def measure(directory, kernel, tier, counters, loops=False):
     compile_ns = None
-    sbcl = tier in ("SBCL3", "STATIC") or (tier in POLICIES[kernel] and tier != "SPEC")
+    sbcl = tier in ("SBCL3", "STATIC") or (tier in POLICIES.get(kernel, ()) and tier != "SPEC")
     if sbcl:
         cmd = ["sbcl", "--script", "bench/sbcl-pair.lisp", kernel, tier]
     else:

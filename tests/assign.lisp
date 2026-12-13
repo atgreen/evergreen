@@ -347,3 +347,8 @@
         (egcl.abi::save-test (format nil "ARRAY-BASE-~D" id) id 1 2 2
                              (core-function-operations core))
         (save-assigned (format nil "ARRAY-HOT-~D" id) machine)))
+
+(load "../tests/rotation.lisp")
+(egcl.abi::save-test "ROTATE-T1" 220 1 5 7 (core-function-operations (rotation-core)))
+(save-assigned "ROTATE-OFF" (rotation-machine :x64 nil))
+(save-assigned "ROTATE-ON" (rotation-machine :x64 t))

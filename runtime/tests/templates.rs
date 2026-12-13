@@ -10,6 +10,8 @@ use std::{collections::HashMap, fs, process::Command};
 mod array;
 #[path = "../../tests/targets/publication.rs"]
 mod publication;
+#[path = "../../tests/targets/rotation.rs"]
+mod rotation;
 
 fn fixtures() -> HashMap<String, Vec<u8>> {
     struct FixtureDir(std::path::PathBuf);
@@ -99,6 +101,14 @@ fn native_pipeline() {
     check_osr(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
+    let mut loops = Window::reserve(1).unwrap();
+    let base = loops.install(verify(&files["ROTATE-T1"]).unwrap()).unwrap();
+    let [off, on] = ["ROTATE-OFF", "ROTATE-ON"].map(|key| {
+        loops
+            .install_specialized(verify(&files[key]).unwrap(), base, &[])
+            .unwrap()
+    });
+    rotation::check(&mut loops, [base, off, on]);
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);

@@ -20,11 +20,18 @@ fn main() {
     let start = Instant::now();
     let callee = w.install(verify(&inc).unwrap()).unwrap();
     w.bind(0, callee).unwrap();
+    if tier.ends_with("-T2") {
+        let job = w.begin_compilation(0, callee, &[]).unwrap();
+        let hot = w
+            .install_compilation(&job, verify(&load("BENCH-INC-HOT")).unwrap())
+            .unwrap();
+        w.promote(job, hot).unwrap();
+    }
     let original = w.install(verify(&base).unwrap()).unwrap();
     let id = match tier.as_str() {
         "BASE" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
-        "SPEC" | "REG" | "EGCL" => w
+        "SPEC" | "REG" | "EGCL" | "TOP" | "BOTTOM" | "TOP-T2" | "BOTTOM-T2" => w
             .install_specialized(verify(&variant).unwrap(), original, &[callee])
             .unwrap(),
         _ => panic!("unknown tier"),
@@ -36,6 +43,7 @@ fn main() {
     let mut seed = 42u32;
     let mut total = 0;
     let mut delta = 0;
+    let mut prefix_sum = 0;
     for i in 0..8192 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let x = (seed >> 24) as usize;
@@ -43,6 +51,7 @@ fn main() {
         total += x;
         if i == 777 {
             delta = x;
+            prefix_sum = total - x;
         }
     }
     let n = 8388608usize;
@@ -85,6 +94,11 @@ fn main() {
         variant.len() - text
     );
     sync();
+    if name == "SIDE" {
+        assert!(w.conses.store_element(v, 777, usize::MAX - 1));
+        assert_eq!(run(&mut w), prefix_sum << 1);
+        assert_eq!(w.last_deopts, 0);
+    }
     // Declared kernels must keep each element a fixnum.
     let declared = tier == "EGCL";
     let change = if declared { 2 } else { 1 };

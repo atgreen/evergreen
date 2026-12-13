@@ -10,10 +10,15 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 
 mod array;
 mod publication;
+mod rotation;
 
 fn main() {
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
+    let mut loops = Window::reserve(1).unwrap();
+    let bodies = [220, 221, 222].map(|id| install(&mut loops, id));
+    rotation::check(&mut loops, bodies);
+    println!("AArch64 SSA rotation, side exits and overflow recovery passed");
     osr();
     inline_recovery();
     transfers();

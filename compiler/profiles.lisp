@@ -172,13 +172,13 @@ An unobserved edge remains possible even when its sample count is zero."
             for id = (instruction-id inst) for op = (instruction-op inst)
             do (setf (instruction-tag-hint inst) nil (instruction-layout-hint inst) nil)
                (cond
-                 ((member op '(:branch-nil :branch-eq :exit-ge))
+                 ((member op '(:branch-nil :branch-eq :exit-ge :exit-lt))
                   (let ((site (site-for snapshot cfg id egcl.abi::+profile-branch+)))
                     (when site
                       (let ((taken (or (second (assoc 2 (profile-site-bins site))) 0))
                             (fall (or (second (assoc 1 (profile-site-bins site))) 0)))
                         (dolist (edge (bb-outgoing block))
-                          (case (arc-kind edge)
+                          (case (comparison-edge op (arc-kind edge))
                             (:next (setf (arc-samples edge) fall))
                             ((:exit :nil :eq) (setf (arc-samples edge) taken))))
                         (push (list :site id :taken taken :fallthrough fall) log)))))
@@ -211,10 +211,10 @@ An unobserved edge remains possible even when its sample count is zero."
                   decisions)))))
     (sort decisions #'< :key #'first)))
 
-(defun build-profiled-machine (core definition revision snapshot &key (target :x64))
+(defun build-profiled-machine (core definition revision snapshot &key (target :x64) rotate)
   "Apply site feedback before selection so allocation sees weighted edges
 and recovery uses for precisely the arithmetic guards we actually emit."
-  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate)
     (let* ((weights (apply-profile-weights cfg snapshot))
            (machine (select-machine-function cfg regions analysis target :profile)))
       (values (attach-assignment (attach-liveness machine) (register-bank target))

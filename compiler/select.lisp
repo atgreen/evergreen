@@ -84,8 +84,8 @@
     (make-machine-function :cfg cfg :regions regions :target target
                            :blocks blocks :sites sites)))
 
-(defun build-selected-ssa (core definition revision &key (target :x64) (optimize t) guard-fixnums)
-  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+(defun build-selected-ssa (core definition revision &key (target :x64) (optimize t) guard-fixnums rotate)
+  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate)
     (select-machine-function cfg regions (and optimize analysis) target guard-fixnums)))
 
 (defun encode-stack-operation (selected c load-home store-home)
