@@ -341,8 +341,12 @@ result commit. A selected arithmetic input creates register demand.
 Extend demand backward across incoming edges carrying the same SSA name
 until a definition or home constraint intervenes. Rank groups of pieces
 by weighted uses per live position. Prefer one register across the
-group, then try each piece separately. Color remaining spills by first
-available nonoverlapping slot in a separate tagged pool.
+group, then try each piece separately. Color spills in a separate tagged pool.
+At each block entry, first give carried names their incoming slots
+when those slots are available. Only already colored predecessors
+participate. Assign remaining pieces the first nonoverlapping slot.
+This avoids rotating live values through the stack when a new result
+takes the slot of a dying operand.
 
 Each split and CFG edge has a parallel move schedule. Replay assignments
 symbolically from each block entry, dropping stale copies at clobbers.

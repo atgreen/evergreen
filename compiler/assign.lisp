@@ -114,13 +114,35 @@
                   (if loc (place loc piece) (push piece spills)))))
       ;; Color the spill pool independently of the canonical root slots.
       ;; No spill survives across a shared template safepoint.
-      (dolist (piece (stable-sort spills #'< :key #'fragment-start))
-        (loop for i from 0 for slot = (list :spill i)
-              when (available slot (list piece)) do
-                (place slot piece)
-                (setf (assignment-spill-count allocation)
-                      (max (assignment-spill-count allocation) (1+ i)))
-                (return))))
+      ;; Keep a carried name in its incoming slot before new spills
+      ;; compete for that slot at the same block entry. Half-open ranges
+      ;; still determine availability, including at joins and backedges.
+      (let ((blocks (live-plan-blocks live)))
+        (labels ((incoming-slot (piece)
+                   (let* ((b (live-segment-block (fragment-segment piece)))
+                          (start (fragment-start piece))
+                          (name (fragment-name piece)))
+                     (when (= start (live-block-start (aref blocks (bb-index b))))
+                       (loop for edge in (bb-incoming b)
+                             for exit = (live-block-exit (aref blocks (bb-index (arc-from edge))))
+                             when (and (< exit start) (member name (arc-arguments edge))) do
+                               (let ((src (assigned-location allocation name exit)))
+                                 (when (and (eq :spill (first src)) (available src (list piece)))
+                                   (return src)))))))
+                 (first-free (piece)
+                   (loop for i from 0 for slot = (list :spill i)
+                         when (available slot (list piece)) return slot)))
+          (loop with pending = (stable-sort spills #'< :key #'fragment-start)
+                while pending for start = (fragment-start (first pending))
+                do (let (fresh)
+                     (loop while (and pending (= start (fragment-start (first pending))))
+                           for piece = (pop pending) for slot = (incoming-slot piece)
+                           do (if slot (place slot piece) (push piece fresh)))
+                     (dolist (piece (nreverse fresh))
+                       (let ((slot (first-free piece)))
+                         (place slot piece)
+                         (setf (assignment-spill-count allocation)
+                               (max (assignment-spill-count allocation) (1+ (second slot)))))))))))
     allocation))
 
 (defun result-registers (target)
