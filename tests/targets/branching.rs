@@ -28,7 +28,7 @@ pub fn check(w: &mut Window, hot: usize, replacement: usize, packet: bool) {
 
 // Each T2 variant has one register and saw only one outcome in training.
 // Force relocation on both arms, including the zero-sample alternative.
-pub fn pressure(w: &mut Window, bodies: [usize; 3]) {
+pub fn pressure<const N: usize>(w: &mut Window, bodies: [usize; N]) {
     for body in bodies {
         for equal in [true, false] {
             let cell = w.conses.cons(22, 44).unwrap();
