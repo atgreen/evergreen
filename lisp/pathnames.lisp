@@ -374,3 +374,26 @@
 (defun %truename (path) (%resolve-file path nil))
 (defun %probe-file (path) (%resolve-file path :probe))
 (defun %file-write-date (path) (%resolve-file path :date))
+
+#+egcl
+(defun %ensure-directories-exist (designator &key verbose)
+  (let* ((path (%pathname designator))
+         (defaults *default-pathname-defaults*)
+         (relative (not (eq (car (%path-directory path)) :absolute)))
+         (prefix (if (and relative defaults) (%directory-namestring defaults) ""))
+         (dir (%unix-filename (concatenate 'string prefix (%directory-namestring path))))
+         (created nil))
+    (when (or (%wild-pathname-p path)
+              (and relative defaults (%wild-pathname-p defaults :directory)))
+      (error 'file-error :pathname path))
+    ;; Walk only the directory portion. The kernel resolves symlinks
+    ;; and parent components in order, including newly created parents.
+    (dotimes (i (length dir))
+      (when (and (plusp i) (eql (char dir i) #\/)
+                 (not (eql (char dir (1- i)) #\/)))
+        (let* ((name (subseq dir 0 i)) (status (%create-directory name)))
+          (unless status (error 'file-error :pathname path))
+          (when (plusp status)
+            (setf created t)
+            (when verbose (format t "Created directory ~A~%" name))))))
+    (values designator created)))

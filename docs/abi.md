@@ -452,10 +452,16 @@ links and returns the signed Unix modification time in seconds as a
 fixnum, or NIL on failure. Lisp handles namestring quoting, defaults,
 universal time conversion and FILE-ERROR signaling.
 
+Primitive version 37 adds process mode 19. With directory creation
+enabled, create a single physical directory. Return fixnum 1 for a
+new directory, fixnum 0 for an existing directory and NIL for failure
+or denied access. Lisp walks the path in order and reports FILE-ERROR
+for invalid components. The CLI enables creation in its windows.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 36. Layout 12 identifies packed bit vectors.
+primitive version 37. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

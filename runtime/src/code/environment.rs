@@ -55,6 +55,11 @@ impl Window {
         self.directory_writable = true;
     }
 
+    /// Permit creation of directories independently of removal.
+    pub fn enable_directory_creation(&mut self) {
+        self.directory_creation = true;
+    }
+
     /// Permit removal of empty directories independently of CHDIR.
     pub fn enable_directory_removal(&mut self) {
         self.directory_removal = true;
@@ -135,6 +140,22 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (19, &[path]) = (mode, args) {
+        let Some(name) = text(path).filter(|_| exec.directory_creation) else {
+            return exec.nil;
+        };
+        // A racing creator may win. An existing non-directory is an error.
+        return match std::fs::create_dir(&name) {
+            Ok(()) => 1 << 1,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::path::Path::new(&name).is_dir() =>
+            {
+                0
+            }
+            Err(_) => exec.nil,
+        };
+    }
     if let (18, &[path]) = (mode, args) {
         use std::os::unix::fs::MetadataExt;
         let Some(metadata) = text(path).and_then(|name| std::fs::metadata(name).ok()) else {

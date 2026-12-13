@@ -171,6 +171,7 @@
       (helper "USER-HOMEDIR-PATHNAME" #'user-homedir-pathname)
       (helper "TRANSLATE-LOGICAL-PATHNAME" #'translate-logical-pathname)
       (helper "FILE-WRITE-DATE" #'file-write-date)
+      (helper "ENSURE-DIRECTORIES-EXIST" #'ensure-directories-exist)
       (helper "TRUENAME" #'truename)
       (helper "PROBE-FILE" #'probe-file)
       (helper "COMPILE-FILE-PATHNAME" #'compile-file-pathname)

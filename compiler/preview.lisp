@@ -126,6 +126,11 @@
         (lambda (&optional host) (%home-path (sb-ext:posix-getenv "HOME") host))
         (gethash (standard-name s "TRANSLATE-LOGICAL-PATHNAME") (session-helpers s))
         #'%translate-logical-pathname
+        (gethash (standard-name s "ENSURE-DIRECTORIES-EXIST") (session-helpers s))
+        (lambda (path &key verbose)
+          (let* ((base (symbol-value (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")))
+                 (file (merge-pathnames (%namestring path) (%directory-namestring base))))
+            (values path (nth-value 1 (ensure-directories-exist file :verbose verbose)))))
         (gethash (standard-name s "COMPILE-FILE-PATHNAME") (session-helpers s))
         (lambda (input &rest keys)
           (apply #'%compilation-path (symbol-value (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*"))
