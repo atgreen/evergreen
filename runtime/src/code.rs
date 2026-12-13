@@ -724,7 +724,7 @@ impl Window {
         let conses = if compiler {
             ConsSpace::compiler(cells)
         } else {
-            ConsSpace::new(cells)
+            ConsSpace::program(cells)
         };
         let mut window = Self {
             helpers: None,

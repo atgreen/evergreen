@@ -655,6 +655,7 @@ fn execute(
         return disassemble(w, selected, &names[entry], tier).map(|_| None);
     }
     if trace {
+        eprintln!("old-cons-capacity={}", w.conses.old_capacity_bytes());
         let tier = if tier == "T2-stack" {
             "T2 mode=stack"
         } else if tier == "T2-assigned" {

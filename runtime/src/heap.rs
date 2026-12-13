@@ -60,9 +60,10 @@ pub struct ConsSpace {
     next: usize,
     // Survivors occupy the first part of the nursery, before fresh cells.
     survivors: usize,
-    old: Box<[Pair]>,
-    // One logical old-space index covers the allocated span followed by
-    // the file-backed span. Swept cells in either can be reused.
+    old: Vec<Pair>,
+    // Mapped cells precede promoted cells in the logical index. Only the
+    // used prefix has cards and occupancy bits. Never grow old past its
+    // reserved capacity, since that would move live tagged addresses.
     mapped: storage::Storage<Pair>,
     occupied: Vec<bool>,
     free: Vec<usize>,
@@ -72,9 +73,13 @@ pub struct ConsSpace {
 }
 
 impl ConsSpace {
+    pub(crate) fn program(cells: usize) -> Self {
+        Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells))
+    }
+
     pub(crate) fn compiler(minimum: usize) -> Self {
         let cells = minimum.max((4 << 20) / STRIDE);
-        let mut heap = Self::with_old_capacity(cells, (1 << 20).max(2 * cells));
+        let mut heap = Self::program(cells);
         heap.objects.budget = Some(8 << 20);
         heap
     }
@@ -95,26 +100,40 @@ impl ConsSpace {
             next: 0,
             survivors: 0,
             mapped: Vec::new().into_boxed_slice().into(),
-            old: vec![Pair::default(); old_size].into_boxed_slice(),
-            occupied: vec![false; old_size],
-            free: (0..old_size).rev().collect(),
-            cards: (0..old_size.div_ceil(PER_CARD))
-                .map(|_| AtomicU8::new(0))
-                .collect(),
+            old: Vec::with_capacity(old_size),
+            occupied: Vec::new(),
+            free: Vec::new(),
+            cards: Vec::new(),
             hashes: HashMap::new(),
             serial: 0,
         }
     }
 
-    /// Reserve compiler working space before any old address escapes.
-    pub(crate) fn reserve_old(&mut self, cells: usize) {
-        if self.old.len() < cells && self.mapped.is_empty() && self.free.len() == self.old.len() {
-            self.old = vec![Pair::default(); cells].into_boxed_slice();
-            self.occupied.resize(cells, false);
-            self.cards
-                .resize_with(cells.div_ceil(PER_CARD), || AtomicU8::new(0));
-            self.free = (0..cells).rev().collect();
+    pub fn old_capacity_bytes(&self) -> usize {
+        self.old.capacity() * STRIDE
+    }
+
+    fn available(&self) -> usize {
+        self.free.len() + (self.old.capacity() - self.old.len())
+    }
+
+    fn promote(&mut self, pair: Pair) -> usize {
+        if let Some(i) = self.free.pop() {
+            *self.old_pair_mut(i) = pair;
+            self.occupied[i] = true;
+            return i;
         }
+        assert!(
+            self.old.len() < self.old.capacity(),
+            "preflight reserved old space"
+        );
+        let i = self.occupied.len();
+        self.old.push(pair);
+        self.occupied.push(true);
+        if i.is_multiple_of(PER_CARD) {
+            self.cards.push(AtomicU8::new(0));
+        }
+        i
     }
 
     pub fn nursery_bytes(&self) -> usize {
@@ -135,23 +154,23 @@ impl ConsSpace {
         index(&self.young[..self.next], v)
     }
     fn tenured(&self, v: usize) -> Option<usize> {
-        index(&self.old, v)
-            .or_else(|| index(&self.mapped, v).map(|i| self.old.len() + i))
+        index(&self.mapped, v)
+            .or_else(|| index(&self.old, v).map(|i| self.mapped.len() + i))
             .filter(|&i| self.occupied[i])
     }
 
     fn old_pair(&self, i: usize) -> &Pair {
-        if i < self.old.len() {
-            &self.old[i]
+        if i < self.mapped.len() {
+            &self.mapped[i]
         } else {
-            &self.mapped[i - self.old.len()]
+            &self.old[i - self.mapped.len()]
         }
     }
     fn old_pair_mut(&mut self, i: usize) -> &mut Pair {
-        if i < self.old.len() {
-            &mut self.old[i]
+        if i < self.mapped.len() {
+            &mut self.mapped[i]
         } else {
-            &mut self.mapped[i - self.old.len()]
+            &mut self.old[i - self.mapped.len()]
         }
     }
     pub fn fields(&self, v: usize) -> Option<(usize, usize)> {
@@ -335,9 +354,9 @@ impl ConsSpace {
         major: bool,
     ) -> Result<Collection, PromotionFailure> {
         // No forwarding or root mutation until every possible promotion fits.
-        if major || self.objects.major_due() || self.free.len() < self.survivors {
+        if major || self.objects.major_due() || self.available() < self.survivors {
             let needed = self.sweep(roots);
-            if needed > self.free.len() {
+            if needed > self.available() {
                 return Err(PromotionFailure);
             }
         }
@@ -443,9 +462,7 @@ impl Evacuation {
             return self.forward[i];
         }
         let target = if i < h.survivors {
-            let j = h.free.pop().expect("preflight reserved old space");
-            *h.old_pair_mut(j) = h.young[i];
-            h.occupied[j] = true;
+            let j = h.promote(h.young[i]);
             self.stats.promoted += 1;
             self.work.push(Destination::Old(j));
             word(h.old_pair(j))
@@ -475,6 +492,35 @@ impl Evacuation {
         *h.old_pair_mut(i) = pair;
         if self.survived(h, pair.0) || self.survived(h, pair.1) {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod reservation_tests {
+    use super::*;
+
+    #[test]
+    fn reserve_old_space_without_materializing_unused_cells() {
+        for mut heap in [ConsSpace::program(128), ConsSpace::compiler(128)] {
+            let capacity = heap.old_capacity_bytes();
+            assert!(capacity >= 1 << 30);
+            assert!(heap.old.is_empty() && heap.cards.is_empty() && heap.free.is_empty());
+            let mut roots = vec![heap.cons(42, heap.nil()).unwrap(); 1];
+            heap.collect(&mut roots, false).unwrap();
+            heap.collect(&mut roots, false).unwrap();
+            let original = roots[0];
+            for _ in 0..PER_CARD {
+                roots.push(heap.cons(original, heap.nil()).unwrap());
+            }
+            heap.collect(&mut roots, false).unwrap();
+            heap.collect(&mut roots, true).unwrap();
+            assert_eq!(roots[0], original);
+            assert_eq!(heap.fields(roots[PER_CARD]).unwrap().0, original);
+            assert_eq!(heap.cards.len(), 2);
+            heap.collect(&mut [], true).unwrap();
+            assert_eq!(heap.free.len(), PER_CARD + 1);
+            assert_eq!(heap.available() * STRIDE, capacity);
         }
     }
 }

@@ -197,7 +197,7 @@ impl ConsSpace {
             .ok_or("invalid core table")?
             .to_vec();
         let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
-        let mut heap = Self::with_old_capacity(self.young.len(), self.old.len());
+        let mut heap = Self::with_old_capacity(self.young.len(), self.old.capacity());
         heap.objects.budget = self.objects.budget;
         heap.serial = words[8] as u32;
         drop(words);
@@ -207,7 +207,7 @@ impl ConsSpace {
         heap.mapped = unsafe { mapping.range(offset, np)? };
         offset += np * STRIDE;
         ids.extend(heap.mapped.iter().map(word));
-        heap.occupied.resize(heap.old.len() + np, true);
+        heap.occupied.resize(np, true);
         heap.cards
             .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
         let mut objects = Vec::new();

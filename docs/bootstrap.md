@@ -750,14 +750,21 @@ covers every field of this native compiler image. Future FASL sections
 for retained Core, expansion origins and debug information will need
 their own checks.
 
-The CLI links compiler images with at least 4 MiB per cons semispace
-and 16 MiB for old cons cells. Large literal graphs can raise these
-minima. A compiler window also triggers collection after 8 MiB of
+EGCL reserves at least 1 GiB of virtual address space for old cons
+cells per executable window. The mapped core occupies a separate span.
+Promotion initializes new cells and extends the occupancy and card
+tables on demand. Sweeping visits the initialized prefix and mapped
+cells. Reclaimed cells are reused before extending the prefix. The
+`--trace` output reports the reserved old cons capacity in bytes.
+
+Compiler images use at least 4 MiB per cons semispace. Large literal
+graphs can raise this minimum. A compiler window also triggers collection after 8 MiB of
 variable-sized allocations or promotions. These thresholds survive
 core restoration. Ordinary program windows retain their smaller
 allocation budgets. Old cons capacity can still limit larger units.
 
-On Linux x86-64, three runs per configuration of `--trace --cold-file`
+Before the 1 GiB reservation and pressure-driven CLI changes,
+three Linux x86-64 runs per configuration of `--trace --cold-file`
 on `tests/selfhost/generic-keys.lisp` with the same compiler image
 gave median user CPU times of 15.67 s with the original 271 KiB
 semispace and 64 KiB object threshold, and 5.95 s with the larger
