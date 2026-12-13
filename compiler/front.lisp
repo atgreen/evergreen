@@ -1414,6 +1414,10 @@ slots. Assign each ID before following any edge, including backedges."
              ;; A rest entry already owns the arguments as a packet.
              (make-core-function :name name :arity 1 :minimum 0 :rest-p t :homes 1
                                  :operations '((1 :combine-values 1 nil) (2 :return-saved))))
+            ((eq name (standard-name s "FUNCALL"))
+             ;; A quoted FUNCALL, like any other designator, needs a
+             ;; callable entry. Forward the rest list through APPLY.
+             (body (list x '&rest y) (list (standard-name s "APPLY") x y)))
             ((eq name 'list) (body (list '&rest x) x))
             ((eq name (standard-name s "IDENTITY")) (body (list x) x))
             ((member name '(+ -))
