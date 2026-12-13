@@ -226,6 +226,11 @@ fn transfers() {
     assert_eq!(values[0], values[1]);
     assert_ne!(tag, values[0]);
     assert_eq!(w.conses.fields(values[0]), Some((4, 6)));
+    let sparse = install(&mut w, 51);
+    let cell = w.conses.cons(10, 18).unwrap();
+    let out = unsafe { w.invoke_values(sparse, &[cell], Some(&mut [])) }.unwrap();
+    assert_eq!(out, [out[0], out[0]]);
+    assert_eq!(w.conses.fields(out[0]), Some((10, 18)));
     let tags = install(&mut w, 18);
     assert_eq!(
         unsafe { w.invoke_values(tags, &[], Some(&mut [])) }.unwrap(),
@@ -453,6 +458,10 @@ fn osr() {
     let hot = install(&mut w, 49);
     let base = w.arm64_osr_baseline(hot).unwrap();
     activation::local(&mut w, base, hot);
+    let hot = install(&mut w, 50);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    activation::lexical(&mut w, base, hot);
+    println!("AArch64 protected GO and RETURN-FROM through OSR passed");
     println!("AArch64 local catch and cleanup through OSR passed");
     let (text, maps) = unit(47);
     assert!(w.install_arm64_recursive(&text, &maps, 0).is_err());

@@ -102,3 +102,27 @@ pub fn local(w: &mut Window, base: usize, hot: usize) {
         }
     }
 }
+
+pub fn lexical(w: &mut Window, base: usize, hot: usize) {
+    let sources = &w.metadata(base).unwrap().osr_sources;
+    assert_eq!(sources.len(), 1);
+    let site = sources[0].operation;
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (step, result, entries, misses) in [(2, (3, 1), 1, 0), (half, (3, 2), 3, 3)] {
+        let cell = w.conses.cons(34, 88).unwrap();
+        let (out, stats) =
+            unsafe { w.invoke_osr(base, &[step, cell, 2, 2], hot, site, 1) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, w.last_deopts), (entries, misses));
+        let out = out.unwrap();
+        let [sum, moved, cleanups] = out[..] else {
+            panic!("wrong value count")
+        };
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(sum) },
+            Some(result)
+        );
+        assert_eq!(w.conses.fields(moved), Some((34, 88)));
+        assert_eq!(cleanups, 6);
+    }
+}

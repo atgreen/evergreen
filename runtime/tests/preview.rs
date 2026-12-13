@@ -1336,3 +1336,55 @@ fn local_dynamic_landings() {
         );
     }
 }
+
+#[test]
+fn lexical_control() {
+    for tier in ["ssa", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(block outer (block outer (return-from outer 9)) (return-from outer (values 1 2 3 4)))",
+            ],
+            Ok("1\n2\n3\n4\n"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(let ((x 0)) (tagbody (tagbody (go done) unused (setf x 7)) (setf x 8) done) x)",
+            ],
+            Ok("0\n"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(block out (unwind-protect (return-from out 1) (return-from out (values))))",
+            ],
+            Ok(""),
+        );
+    }
+    let log = run(
+        &[
+            "--tier",
+            "osr",
+            "--trace",
+            "--script",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/lexical.lisp"),
+            "1/2",
+            "77",
+            "1",
+            "1",
+        ],
+        Ok("3/2\n77\n3\n"),
+    );
+    assert!(
+        log.contains("osr-visits=3 osr-entries=1 osr-refusal=None"),
+        "{log}"
+    );
+    assert!(log.contains("deoptimizations=1 "), "{log}");
+}

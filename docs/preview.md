@@ -217,8 +217,8 @@ stack. The printer is diagnostic and does not escape symbol names.
 T2 supports arithmetic, loops, ordinary calls, CONS, LIST, CAR and CDR.
 Both compilers support binding, reading and assigning special variables.
 T1 and the general T2 modes (`ssa`, `allocated` and `osr`) support
-CATCH, THROW and UNWIND-PROTECT. The older `--tier T2` preview
-declines them. BLOCK, RETURN-FROM, TAGBODY and GO still require T1.
+CATCH, THROW, UNWIND-PROTECT, BLOCK, RETURN-FROM, TAGBODY and GO.
+The older `--tier T2` preview declines these control forms.
 
 For example, run a protected loop with a cleanup that supersedes a throw.
 
@@ -229,6 +229,17 @@ target/release/egcl --tier osr --trace --script tests/preview/protected.lisp 1/2
 The first two values are 71 and 42 from the replacement throw. The
 remaining values are the sum 3 and the cleanup count 1. The trace
 records four deoptimizations and five entries into the loop.
+
+To try a backward GO through cleanup, run
+
+```sh
+target/release/egcl --tier osr --trace --script tests/preview/lexical.lisp 1/2 77 1 1
+```
+
+Two GO transfers revisit the same tag. RETURN-FROM then leaves the
+block with the sum 3/2 and the saved argument 77. The final result
+also includes the cleanup count 3. The third tag visit enters T2,
+where the ratio addition triggers one deoptimization.
 
 Both compilers support symbol and Unicode string literals,
 [quoted cons graphs](bootstrap.md#native-quoted-lists) and EQ. Dotted

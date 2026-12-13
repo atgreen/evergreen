@@ -323,3 +323,33 @@
                ((1 :branch-nil 0 skip) (2 :push-catch 0 done) (3 :label skip)
                 (4 :save-values 0) (5 :pop-catch) (6 :label done) (7 :return-saved))))
   (assert (handler-case (progn (test-ssa (test-core 1 1 ops)) nil) (error () t))))
+
+;; A GO to the outer tagbody must skip the inner owner, even though
+;; both targets use index zero. Delivery discards the extra packet.
+(let* ((cfg (test-ssa
+             (test-core 1 3 '((1 :save-values 0) (2 :push-tags 1 outer)
+                              (3 :push-tags 2 inner) (4 :save-values 0)
+                              (5 :go 1 0) (6 :label inner) (7 :pop-target)
+                              (8 :label outer) (9 :pop-target) (10 :return-saved)))))
+       (landing (at-site cfg 8)))
+  (assert (= 1 (bb-depth landing)))
+  (assert (= 1 (length (bb-incoming landing))))
+  (assert (eq :landing (arc-kind (first (bb-incoming landing)))))
+  (assert (not (find-if (lambda (b) (find 6 (bb-instructions b) :key #'instruction-id))
+                        (cfg-blocks cfg)))))
+
+;; Even if a forward GO is the only entry into a cycle, OSR must bind
+;; the source tag and never a synthesized delivery block.
+(multiple-value-bind (cfg regions)
+    (build-loop-ssa (test-core 2 3 '((1 :push-tags 2 head) (2 :go 2 0)
+                                   (3 :label head) (4 :branch-eq 0 1 done)
+                                   (5 :go 2 0) (6 :label done) (7 :pop-target)
+                                   (8 :return 0))) 12 1)
+  (assert (= 1 (length regions)))
+  (assert (eq (at-site cfg 3) (natural-loop-header (first regions)))))
+
+(dolist (ops '(((1 :push-tags 0) (2 :pop-target) (3 :return))
+               ((1 :push-block 0 done) (2 :pop-catch) (3 :label done) (4 :return))
+               ((1 :push-tags 0 missing) (2 :go 0 0))
+               ((1 :push-block 0 done) (2 :return-from 0) (3 :label done) (4 :return-saved))))
+  (assert (handler-case (progn (test-ssa (test-core 1 1 ops)) nil) (error () t))))
