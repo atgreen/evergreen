@@ -44,19 +44,22 @@ else
     qemu-aarch64 "$out/assigned"
 fi
 echo "AArch64 assigned arithmetic, managed call and recovery probes passed"
-for unit in "$out"/unit*.s; do
+assemble_unit() {
+    local unit=$1
     clang --target=aarch64-linux-gnu -c "$unit" -o "$unit.o"
     llvm-objcopy --dump-section .text="${unit%.s}.text" --dump-section .egcl="${unit%.s}.maps" "$unit.o"
-done
+}
+for unit in "$out"/unit*.s; do assemble_unit "$unit"; done
 target=aarch64-unknown-linux-musl
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
     --extern egcl_runtime="$out/target/$target/release/libegcl_runtime.rlib" moving.rs -o "$out/moving"
-if [[ $(uname -m) == aarch64 ]]; then
-    "$out/moving" "$out"
-else
-    qemu-aarch64 "$out/moving" "$out"
-fi
+runner=()
+if [[ $(uname -m) != aarch64 ]]; then runner=(qemu-aarch64); fi
+"${runner[@]}" "$out/moving" "$out" train > "$out/batches"
+sbcl --script feedback.lisp "$out/abi.lisp" "$out/unit132.s" < "$out/batches"
+assemble_unit "$out/unit132.s"
+"${runner[@]}" "$out/moving" "$out"
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"
 grep -q "SET_FPREG.*RBP" "$out/unwind"

@@ -1,12 +1,19 @@
 (in-package #:egcl.xc)
 
+(defun profile-caller ()
+  (make-core-function :arity 1 :homes 3
+    :operations '((1 :constant 2 0) (2 :write-special 2 0)
+                  (3 :call 1 1 0) (4 :read-special 2 0) (5 :return 1 2))))
+
+(defun profile-leaf ()
+  ;; Recovery must not repeat the special increment before the second add.
+  (make-core-function :arity 1 :homes 3
+    :operations '((1 :read-special 1 0) (2 :constant 2 1)
+                  (3 :add 1 1 2) (4 :write-special 1 0)
+                  (5 :add 0 0 1) (6 :poll) (7 :return 0))))
+
 (defun test-profiled-path (leaf target)
-  ;; The leaf increments a special before its guarded addition. Recovery
-  ;; must preserve that increment and never run it a second time.
-  (let* ((caller (make-core-function
-                  :arity 1 :homes 3
-                  :operations '((1 :constant 2 0) (2 :write-special 2 0)
-                                (3 :call 1 1 0) (4 :read-special 2 0) (5 :return 1 2))))
+  (let* ((caller (profile-caller))
          (token (1+ (ash 33 32)))
          (call egcl.abi::+profile-call+)
          (tags egcl.abi::+profile-tags+))

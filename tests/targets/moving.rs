@@ -38,6 +38,9 @@ fn reject_bad_poll_saves() {
 }
 
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("train") {
+        return train();
+    }
     reject_bad_poll_saves();
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
@@ -789,4 +792,80 @@ fn profiles() {
         .collect();
     assert_eq!(loops, [(11, 5, [0, 2, 0, 0])]);
     println!("AArch64 recursive T1 trip and branch sampling passed");
+}
+
+fn train() {
+    use egcl_runtime::abi::{PROFILE_CALL, PROFILE_TAGS};
+    let mut w = Window::with_symbols(2, 1).unwrap();
+    let leaf = install(&mut w, 33);
+    w.bind(1, leaf).unwrap();
+    for (id, kind) in [(131, 19), (33, 20)] {
+        let (text, maps) = unit(id);
+        let record = (44..maps.len())
+            .step_by(12)
+            .find(|&i| maps[i + 4] == kind)
+            .unwrap();
+        let pc = u32::from_le_bytes(maps[record..record + 4].try_into().unwrap()) as usize;
+        let mut bad = maps.clone();
+        bad[record + 8] ^= 64;
+        assert!(
+            w.install_arm64(&text, &bad).is_err(),
+            "wrong Core sample site"
+        );
+        for at in [pc + 8, pc + 36, pc + 40] {
+            let mut bad = text.clone();
+            bad[at] ^= 1;
+            assert!(
+                w.install_arm64(&bad, &maps).is_err(),
+                "damaged sampler {id} at {at}"
+            );
+        }
+    }
+    let caller = install(&mut w, 131);
+    let invoke = |w: &mut Window, n| {
+        for i in 0..n {
+            let out = unsafe { w.invoke_values(caller, &[i * 2], None) }.unwrap();
+            assert_eq!(out, [i * 2 + 2, 2]);
+        }
+    };
+    invoke(&mut w, 12000);
+    println!("{}", w.drain_profile_batch());
+    let revisions = [33, 322, 323, 324, 325, 326].map(|id| install(&mut w, id));
+    for body in revisions {
+        w.bind(1, body).unwrap();
+        invoke(&mut w, 2000);
+    }
+    println!("{}", w.drain_profile_batch());
+
+    // Refill all bins in a fresh epoch and check their numeric identities.
+    for body in revisions {
+        w.bind(1, body).unwrap();
+        invoke(&mut w, 100);
+    }
+    let batch = w.drain_profiles();
+    let (_, calls) = batch.iter().find(|(s, _)| s.kind == PROFILE_CALL).unwrap();
+    assert_eq!(calls.heat, 600);
+    assert_eq!(calls.keys, [1, 2, 3, 4].map(|r| (33u64 << 32) | r));
+    assert!(calls.other > 0);
+    let (_, tags) = batch
+        .iter()
+        .find(|(s, _)| s.kind == PROFILE_TAGS && s.operation == 5 && s.revision == 1)
+        .unwrap();
+    assert_eq!(tags.keys, [1, 0, 0, 0]);
+
+    // The first observation after a drain is always sampled.
+    w.bind(1, leaf).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    let out = unsafe { w.invoke_values(caller, &[half], None) }.unwrap();
+    assert_eq!(unsafe { rational_parts(out[0]) }, Some((3, 2)));
+    assert_eq!(out[1], 2);
+    let batch = w.drain_profiles();
+    let (_, tags) = batch
+        .iter()
+        .find(|(s, _)| s.kind == PROFILE_TAGS && s.operation == 5 && s.revision == 1)
+        .unwrap();
+    assert_eq!(
+        tags.keys,
+        [1 + (u64::from(egcl_runtime::abi::HEAP_TAG) << 4), 0, 0, 0]
+    );
 }

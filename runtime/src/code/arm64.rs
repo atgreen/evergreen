@@ -100,8 +100,10 @@ struct Unit {
     homes: u32,
 }
 
-// Decode the two fixed-bin samplers independently of their relocation
-// records. Both use a forward BL to a private noncollecting leaf.
+const SAMPLE_WORDS: usize = 10;
+
+// Decode sampling sites independently of the relocation records.
+// All use a forward BL to a private noncollecting leaf.
 fn sample_kind(code: &[u32]) -> Option<u32> {
     let [
         0x90000011,
@@ -125,6 +127,8 @@ fn sample_kind(code: &[u32]) -> Option<u32> {
     let stub = code.get(9 + (call & 0x1ffffff) as usize..)?;
     let seed = 0xb940022b | ((PROFILE_SEED / 4) << 10);
     match *source {
+        0x5280026c if stub.first() == Some(&0xf84150f0) => Some(19), // LDUR version from X7
+        0x5280028c if stub.first() == Some(&0x92400c30) => Some(20), // AND low tag of X1
         0x2a0f03ec if stub.first() == Some(&seed) => Some(17),
         0x2a1f03ec
             if stub.starts_with(&[
@@ -275,6 +279,7 @@ impl Unit {
         let scalar_end = if ranged { size } else { total * 8 };
         let mut sites = Vec::new();
         let mut required = Vec::new();
+        let mut managed_call = None;
         for (i, &insn) in code.iter().enumerate() {
             let pc = i as u32 * 4;
             // A direct branch into the paired T1 body must relocate the
@@ -289,6 +294,9 @@ impl Unit {
             }
             if insn == 0x90000011 {
                 let kind = sample_kind(&code[i..]).ok_or(LoadError::Fixup)?;
+                if kind == 19 && !code[..i].ends_with(&[0x90000009, 0xf9400127]) {
+                    return Err(LoadError::Fixup);
+                }
                 required.push((pc + base, kind));
             }
             if insn == 0x90000010 {
@@ -300,11 +308,23 @@ impl Unit {
             if insn == 0x90000009 {
                 let kind = match code.get(i + 1) {
                     Some(0xf9400120) => 16, // LDR X0,[X9] from pinned symbol roots
-                    Some(0xf9400127) if code[i + 2..].starts_with(&[0xf84050e9, 0xd63f0120]) => 1,
+
                     Some(0xf9400127)
                         if code[i + 2..].starts_with(&[0x90000009, 0xf9400129, 0xeb0900ff]) =>
                     {
                         8
+                    }
+                    Some(0xf9400127) => {
+                        // X7 holds the resolved callable throughout sampling.
+                        let mut entry = i + 2;
+                        if sample_kind(&code[entry..]) == Some(19) {
+                            entry += SAMPLE_WORDS;
+                        }
+                        if !code[entry..].starts_with(&[0xf84050e9, 0xd63f0120]) {
+                            return Err(LoadError::Fixup);
+                        }
+                        managed_call = Some(entry + 1);
+                        1
                     }
                     Some(0xf9400129)
                         if code[i + 2..].starts_with(&[0xeb0900ff])
@@ -328,7 +348,7 @@ impl Unit {
                 continue;
             }
             let before = &code[..i];
-            let (site, kind) = if before.ends_with(&[0x90000009, 0xf9400127, 0xf84050e9]) {
+            let (site, kind) = if managed_call == Some(i) {
                 // A transfer must escape before either result consumer runs.
                 let Some((&status, mut after)) = code[i + 1..].split_first() else {
                     return Err(LoadError::Format);
@@ -464,14 +484,47 @@ fn resume_points(code: &[u32], records: &[u32]) -> Result<Vec<crate::object::Res
         let ops = code.get(pc as usize / 4..).ok_or(LoadError::Resume)?;
         let mut packet = false;
         let mut direct_call = None;
-        let arithmetic = matches!(ops,
-            [a,b,0xaa1c03e0,0xd2800003|0xd2800023,0xf9403389,0xd63f0120,..]
-                if load(*a,1) && load(*b,2));
+        let following = &records[(i + 1) * 3..];
+        let arithmetic = if let [a, b, tail @ ..] = ops {
+            let tail = if sample_kind(tail) == Some(20) {
+                if !following.starts_with(&[pc + 8, 20, r[2]]) {
+                    return Err(LoadError::Resume);
+                }
+                &tail[SAMPLE_WORDS..]
+            } else {
+                tail
+            };
+            load(*a, 1)
+                && load(*b, 2)
+                && matches!(
+                    tail,
+                    [
+                        0xaa1c03e0,
+                        0xd2800003 | 0xd2800023,
+                        0xf9403389,
+                        0xd63f0120,
+                        ..
+                    ]
+                )
+        } else {
+            false
+        };
         if !arithmetic {
-            let [slot, 1, _, ret, kind @ (3 | 5), _, ..] = &records[(i + 1) * 3..] else {
+            let [slot, 1, _, tail @ ..] = following else {
                 return Err(LoadError::Resume);
             };
-            if slot.checked_add(16) != Some(*ret) || *slot <= pc {
+            let (tail, span) = match tail {
+                [sample, 19, id, rest @ ..]
+                    if *id == r[2] && slot.checked_add(8) == Some(*sample) =>
+                {
+                    (rest, 16 + SAMPLE_WORDS as u32 * 4)
+                }
+                _ => (tail, 16),
+            };
+            let [ret, kind @ (3 | 5), _, ..] = tail else {
+                return Err(LoadError::Resume);
+            };
+            if slot.checked_add(span) != Some(*ret) || *slot <= pc {
                 return Err(LoadError::Resume);
             }
             let count = code[*slot as usize / 4 - 1];
@@ -802,7 +855,7 @@ impl Window {
                     }
                     10..=12 => targets[&r[0]],
                     16 => self.symbol_offset(r[2])?,
-                    17 | 18 => {
+                    17..=20 => {
                         // Only standalone T1 units can use the RW suffix
                         // for profiles. Paired bodies use it for guards.
                         if base != 0
@@ -817,10 +870,12 @@ impl Window {
                             definition,
                             revision,
                             operation: r[2],
-                            kind: if r[1] == 17 {
-                                PROFILE_BRANCH
-                            } else {
-                                PROFILE_TRIPS
+                            kind: match r[1] {
+                                17 => PROFILE_BRANCH,
+                                18 => PROFILE_TRIPS,
+                                19 => PROFILE_CALL,
+                                20 => PROFILE_TAGS,
+                                _ => unreachable!(),
                             },
                         };
                         self.profile_offset(site, start + size, &mut new_sites)?
@@ -837,7 +892,7 @@ impl Window {
                 let delta = ((offset >> 12) as i64 - ((start + pc) >> 12) as i64) as u32;
                 code[pc / 4] |= ((delta & 3) << 29) | (((delta >> 2) & 0x7ffff) << 5);
                 let low = offset as u32 & 4095;
-                code[pc / 4 + 1] |= (if matches!(r[1], 10..=12 | 17 | 18) {
+                code[pc / 4 + 1] |= (if matches!(r[1], 10..=12 | 17..=20) {
                     low
                 } else {
                     low >> 3
