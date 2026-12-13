@@ -123,7 +123,8 @@
 
 (defun preview-output (session entry cores observations tier out)
   (let* ((world (session-world session))
-        (stack (when (equal tier "T2-stack") (make-array (length cores))))
+        (machines (when (member tier '("T2-stack" "T2-assigned") :test #'equal)
+                    (make-array (length cores))))
         (edges (encode-cons-graph session))
          (strings (session-string-pool session))
         (features (symbol-index session (standard-name session "*FEATURES*")))
@@ -138,7 +139,7 @@
       (when *graph-check*
         (loop for core across cores for id from 1
               for machine = (funcall *graph-check* core id 1)
-              when stack do (setf (aref stack (1- id)) machine))
+              when machines do (setf (aref machines (1- id)) machine))
         (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
@@ -186,8 +187,8 @@
                (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core) (core-function-rest-p core)))
                (unless (equal tier "T1")
                  (handler-case
-                     (blob (if stack
-                               (funcall *stack-emitter* (aref stack (1- id)))
+                     (blob (if machines
+                               (funcall *graph-emitter* (aref machines (1- id)))
                                (specialize core id 1 (gethash core observations))))
                    (error (e)
                      (error "Cannot compile ~A with ~A: ~A"

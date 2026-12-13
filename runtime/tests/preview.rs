@@ -31,12 +31,16 @@ fn run(args: &[&str], expected: Result<&str, &str>) -> String {
 
 #[test]
 fn tiers_and_recovery() {
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         let log = run(
             &["--tier", tier, "--trace", "--script", SUM, "100"],
             Ok("4950\n"),
         );
-        let name = if tier == "ssa" { "T2 mode=stack" } else { tier };
+        let name = match tier {
+            "ssa" => "T2 mode=stack",
+            "allocated" => "T2 mode=assigned",
+            _ => tier,
+        };
         assert!(log.contains(&format!("tier={name} entry=MAIN definitions=3")));
         assert!(log.contains("deoptimizations=0"));
         assert_eq!(
@@ -217,7 +221,7 @@ fn cross_file_inline_scope() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/consumer.lisp"
     );
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         let log = run(
             &[
                 "--tier",
@@ -258,7 +262,7 @@ fn cross_file_inline_scope() {
 #[test]
 fn typep_intervals() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/typep.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (entry, input, output) in [
             ("main", "-3", "101\n"),
             ("main", "4", "1\n"),
@@ -294,7 +298,7 @@ fn typep_intervals() {
 #[test]
 fn format_plans_and_dynamic_controls() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/format.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (entry, expected, parses) in [
             ("main", "\"λ~ n=19 \\\"ok\\\" DONE\"\n", 0),
             ("dynamic", "\"n=19\"\n", 20),
@@ -349,7 +353,7 @@ fn format_plans_and_dynamic_controls() {
 #[test]
 fn generated_strings_survive_native_polls() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/format.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         let trace = run(
             &["--tier", tier, "--trace", "--script", FILE, "20000"],
             Ok("\"λ~ n=19999 \\\"ok\\\" DONE\"\n"),
@@ -392,7 +396,7 @@ fn scalar_character_access() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/characters.lisp"
     );
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         let trace = run(
             &["--tier", tier, "--trace", "--script", FILE, "16"],
             Ok("\"255 955 128512 128512\"\n"),
@@ -435,7 +439,7 @@ fn scalar_character_access() {
 
 #[test]
 fn native_type_predicates() {
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (form, result) in [
             (
                 "(if (listp nil) (if (consp nil) nil (if (atom nil) (symbolp nil))))",
@@ -496,7 +500,7 @@ fn optimized_result_packets() {
 #[test]
 fn forward_variable_count() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (entry, input, output) in [
             ("main", "0", ""),
             ("main", "5", "6\n5\n:THIRD\n5\n6\n"),
@@ -515,7 +519,7 @@ fn forward_variable_count() {
 #[test]
 fn bind_result_packets() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (entry, input, output) in [
             ("bind-results", "0", "NIL\nNIL\nNIL\nNIL\nNIL\nNIL\n"),
             ("bind-results", "5", "NIL\n6\n5\n:THIRD\n5\n6\n"),
@@ -604,7 +608,7 @@ fn compiler_names() {
 #[test]
 fn concatenate_result_packets() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (entry, args, result) in [
             ("gather", &["5"][..], Ok("6\n5\n:THIRD\n5\n6\n5\n")),
             ("gather", &["0"][..], Err("wrong argument count")),
@@ -663,7 +667,7 @@ fn concatenate_result_packets() {
 
 #[test]
 fn select_saved_value_by_runtime_index() {
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (form, expected) in [
             (
                 "(values (nth-value 0 (values))
@@ -713,7 +717,7 @@ fn register_list_operations() {
 
 #[test]
 fn collect_result_lists() {
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (form, expected) in [
             (
                 "(values (multiple-value-list (values)) (multiple-value-call #'list))",
@@ -757,7 +761,7 @@ fn collect_result_lists() {
 
 #[test]
 fn return_values_from_lists() {
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (form, expected) in [
             ("(values-list nil)", Ok("")),
             ("(values-list (list nil))", Ok("NIL\n")),
@@ -785,7 +789,7 @@ fn return_values_from_lists() {
 #[test]
 fn spread_apply_arguments() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (entry, expected) in [
             ("apply-results", Ok("6\n5\n4\n3\nNIL\n1\n")),
             ("apply-empty", Ok(":EMPTY\n:SECOND\n")),
@@ -834,7 +838,7 @@ fn stack_arguments() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/stack-arguments.lisp"
     );
-    for tier in ["T1", "ssa", "T2"] {
+    for tier in ["T1", "ssa", "allocated", "T2"] {
         for (name, args, expected) in [
             (
                 "seven",
@@ -1228,4 +1232,25 @@ fn native_profile_feedback() {
             Ok(expected),
         );
     }
+}
+
+#[test]
+fn assigned_arithmetic() {
+    const FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/assigned.lisp"
+    );
+    let bytes = |tier| {
+        let trace = run(
+            &["--tier", tier, "--trace", "--script", FILE, "42"],
+            Ok("126\n"),
+        );
+        trace
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("entry-bytes="))
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    assert!(bytes("allocated") < bytes("ssa"));
 }

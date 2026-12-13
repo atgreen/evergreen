@@ -348,11 +348,25 @@ Each split and CFG edge has a parallel move schedule. Replay assignments
 symbolically from each block entry, dropping stale copies at clobbers.
 Check all operand and recovery reads, require complete disjoint coverage
 of every segment, and prove outgoing moves establish the successor's
-parameter locations. The checks run with graph verification and in
-`--tier ssa`. The latter still emits the fixed-home reference path.
-Physical assignment currently models storage between operations. Tied
-arithmetic operands, fixed ABI operands and native spill instructions
-still need legalization before executing these assignments.
+parameter locations. Both diagnostic modes verify this assignment. The `--tier ssa` mode
+emits the fixed-home reference path.
+
+[Assigned x86-64 emission](../compiler/assigned-x64.lisp) runs under
+`--tier allocated`. It uses the destination register for two-address
+arithmetic when the old right operand survives the initial move. Otherwise
+it computes in reserved RAX. R11 holds parallel-copy cycle temporaries,
+leaving RAX available for memory-to-memory moves. Spills extend the
+initialized tagged portion of the EGC1 frame and count toward the home
+limit. The existing walker traces that entire area. Shared templates
+handle ABI argument and result registers, calls, and polls.
+
+Fallthrough copies follow the normal continuation, including any
+after-call resume point. A taken branch with moves targets a separate
+stub which copies its arguments before jumping to the destination.
+Synthetic preheaders concatenate the incoming and outgoing sequences.
+This mode has no speculative exits and does not restore an allocated
+frame from a baseline resume key. AArch64 assignment is checked
+symbolically. Executing assigned code currently requires Linux x86-64.
 
 ### Preview register allocator
 
