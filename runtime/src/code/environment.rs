@@ -8,6 +8,26 @@ unsafe extern "C" {
 }
 
 impl Window {
+    /// Keep compiler identity per window so an embedder may run different images.
+    pub fn set_compiler_id(&mut self, id: u64) {
+        self.compiler_id = id;
+    }
+
+    /// Cache partition only. FASL readers must still validate the ABI.
+    pub fn build_fingerprint(compiler_id: u64) -> Option<String> {
+        use std::{
+            hash::{DefaultHasher, Hasher},
+            sync::OnceLock,
+        };
+        static BINARY: OnceLock<u64> = OnceLock::new();
+        if BINARY.get().is_none() {
+            let mut hash = DefaultHasher::new();
+            hash.write(&std::fs::read("/proc/self/exe").ok()?);
+            let _ = BINARY.set(hash.finish());
+        }
+        Some(format!("{:016x}{compiler_id:016x}", BINARY.get()?))
+    }
+
     /// Allow Lisp code to mutate the process environment.
     ///
     /// # Safety
@@ -30,6 +50,17 @@ pub(super) unsafe extern "C" fn access(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
+    if args.is_empty() {
+        let value = match mode {
+            3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
+            4 => heap.string(env!("CARGO_PKG_VERSION")),
+            _ => {
+                exec.pending = exec.type_error;
+                return 0;
+            }
+        };
+        return allocation_result(exec, value, heap.objects.due());
+    }
     let text = |v| {
         heap.string_value(v).or_else(|| {
             literals

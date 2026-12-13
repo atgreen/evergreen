@@ -42,6 +42,9 @@
         ((consp form) (and (eq (car form) 'quote) (= 2 (length form))))
         (t t)))
 
+#+sbcl
+(defvar *target-runtime* nil)
+
 (defun target-implementation-type () "Evergreen Common Lisp")
 
 (defun new-session (&optional (world (make-world)))
@@ -50,6 +53,14 @@
           ;; Positive 2^62 would overflow before subtracting one on target.
           for value in (list 4611686018427387903 -4611686018427387904 (ash 1 30))
           do (setf (gethash (standard-name s name) (session-constants s)) value))
+    #+sbcl
+    (when *target-runtime*
+      (destructuring-bind (version fingerprint) *target-runtime*
+        (setf (gethash (standard-name s "LISP-IMPLEMENTATION-VERSION") (session-helpers s))
+              (lambda () (copy-seq version))
+              (gethash (intern "%BUILD-FINGERPRINT" (lookup-package world "EGCL-EXT"))
+                       (session-helpers s))
+              (lambda () (copy-seq fingerprint)))))
     ;; These syntax symbols are shared by the host and the target world.
     ;; Do not import implementation-specific lambda list extensions.
     (setf (gethash (standard-name s "LAMBDA-LIST-KEYWORDS") (session-constants s))

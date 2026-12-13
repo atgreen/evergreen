@@ -159,7 +159,7 @@ fn target_identity_and_literals() {
     );
     run(
         &["--eval", "(values (lisp-implementation-type) *features*)"],
-        Ok("\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :LINUX :X86-64)\n"),
+        Ok("\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :X86-64)\n"),
     );
     // Poll inside a temporary dynamic binding and print both the moved
     // list and the global default restored after the binding expires.

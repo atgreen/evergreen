@@ -1024,13 +1024,13 @@
                        (move (list :slot dst) '(:reg 0)))))
                   (:environment (assert (eql id (caar (core-function-operations core)))))
                   ((:symbol-cell :install-code :process-env)
-                   (destructuring-bind (dst mode symbol &optional value) args
-                     (load-into 9 (list :slot symbol))
+                   (destructuring-bind (dst mode &optional symbol value) args
+                     (when symbol (load-into 9 (list :slot symbol)))
                      (when value (load-into 10 (list :slot value)))
                      (line "stp x9,x10,[sp,#-16]!")
                      (literal 1 mode)
                      (line "mov x2,sp")
-                     (literal 3 (if value 2 1))
+                     (literal 3 (- (length args) 2))
                      (helper (ecase kind
                                (:install-code egcl.abi::+exec-install-code+)
                                (:process-env egcl.abi::+exec-process-env+)

@@ -184,6 +184,15 @@ fn cross_compile(
             input.write_all(include_bytes!("../../../../compiler/bootstrap/cold.lisp"))?;
             input.write_all(include_bytes!("../../../../compiler/bootstrap/cross.lisp"))
         } else {
+            // The preview has no separate image. Never bake SBCL's
+            // own version into target macro expansions.
+            if let Some(key) = Window::build_fingerprint(0) {
+                writeln!(
+                    input,
+                    r#"(setf egcl.xc::*target-runtime* '("{}" "{key}"))"#,
+                    env!("CARGO_PKG_VERSION")
+                )?;
+            }
             input.write_all(PREVIEW.as_bytes())
         }
     })();
@@ -408,10 +417,19 @@ fn execute(
     listing: bool,
     image: Option<Interactive<'_>>,
 ) -> Result<(), String> {
+    // One compiler per CLI process. The nested file execution and REPL
+    // windows inherit the image identity, never a hash of the user's file.
+    static COMPILER_ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let repl = tier == "repl";
     let rebuild = tier == "rebuild-cold";
     let file = rebuild || tier == "cold-file";
     let cold = repl || file || tier == "cold";
+    if cold {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut hash = DefaultHasher::new();
+        hash.write(bytes);
+        let _ = COMPILER_ID.set(hash.finish());
+    }
     let tier = if cold { "T1" } else { tier };
     let mut input = Reader(bytes);
     let count = input.word()?;
@@ -521,6 +539,7 @@ fn execute(
     // SAFETY: The bootstrap CLI runs on one thread. Its stage-zero
     // compiler is a separate process, with a separate environment.
     unsafe { w.enable_environment_writes() };
+    w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
     w.install_formats(plans, &symbols, &bare_names);
     if first {
         if let Some(index) = handlers {

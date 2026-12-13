@@ -320,6 +320,19 @@ immediately while the cons span has room and the object allocator
 has no collection request. Forced evacuation remains available to
 the runtime tests.
 
+## Runtime identity
+
+Primitive version 27 adds zero-argument modes 3 and 4 to the process
+helper. Mode 4 returns the Cargo package version. Mode 3 returns two
+16-digit hexadecimal hashes, first of the running Linux executable
+via /proc/self/exe and then of the compiler image payload. The SBCL
+preview has no cold image and uses zero for its second half. A CLI
+process has one compiler identity shared by macro expansion, the REPL
+and compiled code. The executable hash is computed once on request.
+
+These hashes partition the ASDF cache. They do not authenticate or
+validate code. Native object loading still checks the ABI versions.
+
 ## Linux process environment
 
 Primitive version 26 adds a noncollecting process environment helper
@@ -337,7 +350,7 @@ disabled until libc and foreign readers can be excluded during writes.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 26. Layout 12 identifies packed bit vectors.
+primitive version 27. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

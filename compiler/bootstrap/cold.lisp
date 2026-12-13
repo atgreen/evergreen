@@ -140,6 +140,7 @@
       (flet ((extension (sym fn)
                (setf (gethash sym (session-helpers s)) fn
                      (gethash (library-binding s sym) (session-helpers s)) fn)))
+        (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))
@@ -161,6 +162,7 @@
       (helper "SET" #'set)
       (helper "BOUNDP" #'boundp)
       (helper "MAKUNBOUND" #'makunbound)
+      (helper "LISP-IMPLEMENTATION-VERSION" #'lisp-implementation-version)
       (helper "INTEGERP" #'integerp)
       (helper "DIGIT-CHAR-P" #'digit-char-p)
       (helper "FORMAT" #'format)

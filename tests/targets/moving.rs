@@ -409,6 +409,14 @@ fn packets() {
 }
 
 fn process_environment() {
+    for id in [804, 805] {
+        let mut w = Window::reserve(1).unwrap();
+        w.set_compiler_id(123);
+        let body = install(&mut w, id);
+        let values = unsafe { w.invoke_values(body, &[], None) }.unwrap();
+        assert_eq!(w.string_value(values[0]), Window::build_fingerprint(123));
+        assert!(!w.string_value(values[1]).unwrap().is_empty());
+    }
     for id in [802, 803] {
         let mut w = Window::reserve(1).unwrap();
         let body = install(&mut w, id);

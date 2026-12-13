@@ -2,6 +2,9 @@
 (declaim (special *registry*))
 
 ;;; EGCL-EXT environment entry points share the package library's links.
+(defun %%build-fingerprint () (%build-id))
+(defun %lisp-implementation-version () (%runtime-version))
+
 (defun %getenv (name) (%env-read name))
 
 (defun %setenv (name value &optional (overwrite t))
