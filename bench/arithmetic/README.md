@@ -501,3 +501,41 @@ Native tests cover all remainder positions, ratio and overflow misses in
 each copy, nested counted loops, aliasing, mutable operands, forced poll
 recovery and a two-register bank. The plan tests reject changing limits,
 nonunit steps and multiple writes to the counter.
+
+## Automatic entry pilot
+
+Run `python3 bench/adaptive.py build/auto.csv --blocks 1` on Linux
+x86-64. [Pilot CSV](adaptive-pilot-x64.csv) uses one randomized block
+on CPU 0, Intel Core Ultra 7 255H, SBCL 2.6.10 and a release build.
+Each offset pairs separate processes. One block has no useful confidence
+interval and cannot pass the [removal gate](../../docs/validation.md#preview-t2-retirement).
+
+| Kernel | Variant | Wall ns/element across offsets | Instructions/element |
+|---|---|---:|---:|
+| ARITHMETIC | SPEC | 0.199–0.203 | 10 |
+| ARITHMETIC | AUTO | 0.271–0.278 | 15 |
+| NAMED | SPEC | 0.364–0.367 | 15 |
+| NAMED | AUTO | 1.086–1.103 | 49 |
+
+AUTO starts with the original instrumented T1 bodies. The window owner
+checks heat between invocations, at 1,024 entries or 16,384 backedges
+per site. Both kernels triggered after two batches of 8,192 elements.
+The SBCL process retains the exact input Core and compiles only after
+receiving a frozen batch. The owner waits for the process, validates the
+ticket, installs the object at the requested offset and publishes it
+through the original callable. The benchmark fails on decline, stale
+publication, missing promotion or wrong results. Each process verifies
+ratio recovery after timing and NAMED also changes the callee.
+
+The CSV separates T1 compilation, initial installation, warmup and
+promotion from the first full invocation and the steady interval.
+Publication time includes IPC, T2 compilation, compiler shutdown and
+installation. T2 compile time is a subset. SPEC compiles both bodies
+up front. Host compiler startup is outside both measurements.
+
+ARITHMETIC selected ungrouped assigned code. The initial threshold
+does not guarantee the 1,024 branch samples needed for grouping.
+NAMED selected guarded inlining and still had a substantial instruction
+gap. Both regressions persist across this sweep. These results apply to
+an opt-in single-owner experiment. It lacks a background queue, concurrent
+mutation, automatic OSR, repeated recompilation and production backoff.
