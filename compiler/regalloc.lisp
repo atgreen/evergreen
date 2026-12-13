@@ -74,7 +74,7 @@
     (ssa-node-immediate node)))
 
 (defun clobbers-registers-p (op)
-  (member op '(:bind-special :read-special :write-special :unbind-special
+  (member op '(:bind-progv :end-progv :bind-special :read-special :write-special :unbind-special
                :call :format :structure :key-call :symbol-cell :vector-call :forward-call :save-call :bind-values :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
 
 (defun solve-liveness (g nodes)

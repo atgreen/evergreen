@@ -172,6 +172,9 @@ fn main() {
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
     let mut loops = Window::reserve(1).unwrap();
+    let mut bindings = Window::with_symbols(1, 1).unwrap();
+    let scopes = [393, 394].map(|id| install(&mut bindings, id));
+    single::progv(&mut bindings, &scopes);
     let chars = [391, 392].map(|id| install(&mut loops, id));
     single::characters(&mut loops, &chars);
     let ratios = [389, 390].map(|id| install(&mut loops, id));

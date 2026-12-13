@@ -121,6 +121,24 @@
 (defun %self-valued-p (symbol)
   (or (eq symbol nil) (eq symbol t) (keywordp symbol)))
 
+;;; Validate before installing any bindings. The leading count of supplied
+;;; values distinguishes missing entries from an explicit NIL.
+(defun %progv-bindings (symbols values)
+  (%require (and (listp symbols) (listp values)))
+  (let* ((n (length symbols))
+         (packet (make-array (+ 1 (+ n n))))
+         (i 1) (supplied 0))
+    (dolist (symbol symbols)
+      (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+      (setf (aref packet i) symbol)
+      (when values
+        (setf (aref packet (+ 1 i)) (car values)
+              supplied (+ supplied 1)
+              values (cdr values)))
+      (setf i (+ 2 i)))
+    (setf (aref packet 0) supplied)
+    packet))
+
 (defun %current-value (symbol)
   (%require (symbolp symbol))
   (if (%self-valued-p symbol) symbol (%read-cell symbol '%unbound)))

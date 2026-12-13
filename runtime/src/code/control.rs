@@ -23,6 +23,8 @@ fn next_token() -> Option<usize> {
 enum Kind {
     Catch(usize),
     Binding(Undo),
+    Progv,
+    Fresh([usize; 2]),
     Lexical { token: usize, tags: usize },
     Protect,
     Running { token: usize, target: usize },
@@ -86,10 +88,11 @@ impl<'a> Chain<'a> {
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
         self.records
             .iter_mut()
-            .filter_map(|record| match &mut record.kind {
-                Kind::Catch(tag) => Some(tag),
-                Kind::Binding(undo) => undo.previous.as_mut(),
-                _ => None,
+            .flat_map(|record| match &mut record.kind {
+                Kind::Catch(tag) => std::slice::from_mut(tag),
+                Kind::Binding(undo) => undo.previous.as_mut_slice(),
+                Kind::Fresh(pair) => pair.as_mut_slice(),
+                _ => &mut [],
             })
             .chain(self.bindings.roots())
             .chain(self.plists.iter_mut())
@@ -112,6 +115,7 @@ impl<'a> Chain<'a> {
             packets.unwind_to(r.depth, *pending == DELIVER);
             match r.kind {
                 Kind::Binding(undo) => self.bindings.restore(undo),
+                Kind::Progv | Kind::Fresh(_) => {}
                 Kind::Lexical { tags, .. }
                     if *pending >= GO_BASE && self.target == self.records.len() =>
                 {
@@ -251,6 +255,19 @@ pub(super) unsafe extern "C" fn symbol_cell(
     };
     let result = if let Some(index) = chain.index(symbol) {
         chain.special(index, store)
+    } else if let Some(cell) = chain
+        .records
+        .iter_mut()
+        .rev()
+        .find_map(|r| match &mut r.kind {
+            Kind::Fresh([name, cell]) if *name == symbol => Some(cell),
+            _ => None,
+        })
+    {
+        if let Some(value) = store {
+            *cell = value;
+        }
+        Some(*cell)
     } else {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
         if let Some(value) = store {
@@ -282,6 +299,68 @@ pub(super) unsafe extern "C" fn control(
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     match op {
+        CTRL_PROGV => {
+            // Lisp validated the names and constructed a private packet.
+            // On failure the normal transfer dispatcher unwinds any prefix.
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            let Some(supplied) = heap.element(key, 0) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let mut i = 0;
+            loop {
+                if chain.records.try_reserve(1).is_err() {
+                    exec.pending = exec.storage_error;
+                    return 0;
+                }
+                let kind = if i == 0 {
+                    Kind::Progv
+                } else {
+                    let Some(symbol) = heap.element(key, i) else {
+                        break;
+                    };
+                    let Some(value) = heap.element(key, i + 1) else {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    };
+                    // I is the odd slot number, SUPPLIED is already tagged.
+                    let value = if i < supplied {
+                        value
+                    } else {
+                        MARKER_TAG as usize
+                    };
+                    if let Some(index) = chain.index(symbol) {
+                        let Ok(undo) = chain.bindings.bind(index as u32, value) else {
+                            exec.pending = exec.storage_error;
+                            return 0;
+                        };
+                        Kind::Binding(undo)
+                    } else if heap.objects.symbol_value(symbol).is_some() {
+                        Kind::Fresh([symbol, value])
+                    } else {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    }
+                };
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing: 0,
+                    kind,
+                });
+                i = if i == 0 { 1 } else { i + 2 };
+            }
+        }
+        CTRL_END_PROGV => loop {
+            let record = chain.records.pop().unwrap();
+            assert_eq!(record.owner, owner);
+            match record.kind {
+                Kind::Progv => break,
+                Kind::Fresh(_) => {}
+                Kind::Binding(undo) => chain.bindings.restore(undo),
+                _ => unreachable!(),
+            }
+        },
         CTRL_BIND | CTRL_WRITE | CTRL_READ => {
             // LANDING carries the session's stable symbol index here.
             if landing >= chain.globals.len() {

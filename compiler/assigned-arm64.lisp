@@ -49,7 +49,7 @@
          (rev (if cfg (cfg-revision cfg) revision))
          (landings nil) (emitted-labels (make-hash-table))
          (unwind-p (loop for (nil op) in (core-function-operations core)
-                         thereis (member op '(:bind-special :push-catch :push-block
+                         thereis (member op '(:bind-progv :bind-special :push-catch :push-block
                                               :push-tags :push-cleanup))))
          (transfer (gensym)) (unbound-call (gensym)) (symbol-calls nil)
          (labels (make-hash-table))
@@ -967,6 +967,8 @@
                               :index index :home (unless (eq kind :read-special) home))
                      (check-pending)
                      (when (eq kind :read-special) (move (list :slot home) '(:reg 0)))))
+                  (:bind-progv (control egcl.abi::+ctrl-progv+ :home (first args)) (check-pending))
+                  (:end-progv (control egcl.abi::+ctrl-end-progv+))
                   (:unbind-special (control egcl.abi::+ctrl-unbind+))
                   ((:push-block :push-tags)
                    (control egcl.abi::+ctrl-target+ :index (add-landings (rest args))

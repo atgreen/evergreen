@@ -181,6 +181,10 @@ fn native_pipeline() {
     check_loop_codegen(&files);
     check_unroll(&files);
     let mut floats = Window::reserve(1).unwrap();
+    let mut bindings = Window::with_symbols(1, 1).unwrap();
+    let scopes =
+        ["PROGV-T1", "PROGV-T2"].map(|key| bindings.install(verify(&files[key]).unwrap()).unwrap());
+    single::progv(&mut bindings, &scopes);
     let chars = ["CHARACTER-T1", "CHARACTER-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::characters(&mut floats, &chars);

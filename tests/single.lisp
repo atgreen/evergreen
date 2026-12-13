@@ -67,6 +67,17 @@
                   (5 :tag-test 5 2 1 :double-float)
                   (6 :return 3 4 5))))
 
+(defun progv-core ()
+  (make-core-function :arity 2 :homes 4
+    :operations '((1 :bind-special 1 0)
+                  (2 :bind-progv 0)
+                  (3 :poll)
+                  (4 :read-special 2 0)
+                  (5 :end-progv)
+                  (6 :read-special 3 0)
+                  (7 :unbind-special)
+                  (8 :return 2 3))))
+
 (defun character-core ()
   (make-core-function :arity 2 :homes 4
     :operations '((1 :code-char 2 0)

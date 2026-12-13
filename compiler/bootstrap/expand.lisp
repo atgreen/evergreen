@@ -93,6 +93,28 @@
               (if (boundp name) (setf (gethash name table) (symbol-value name))
                   (remhash name table))))))))
 
+;; Session specials already have private host symbols. Give every other
+;; name a temporary proxy so even shared CL syntax never binds a host cell.
+(defvar *host-progv* nil)
+
+(defun host-binding-name (s symbol)
+  (if (member symbol (session-special-names s))
+      symbol
+      (loop for entry in *host-progv*
+            when (and (eq s (first entry)) (eq symbol (second entry)))
+              return (third entry))))
+
+(defun call-with-host-progv (s names values thunk)
+  (let ((*host-progv* *host-progv*) (keys nil))
+    (dolist (symbol names)
+      (check-type symbol symbol)
+      (when (or (null symbol) (eq symbol t) (keywordp symbol))
+        (error "Cannot bind constant ~S" symbol))
+      (let ((key (or (host-binding-name s symbol) (make-symbol (symbol-name symbol)))))
+        (push (list s symbol key) *host-progv*)
+        (push key keys)))
+    (progv (nreverse keys) values (funcall thunk))))
+
 (defun host-handlers (s op first rest)
   ;; Translate only built-in condition names. User-defined target classes
   ;; cannot be looked up in the host's class registry.
@@ -164,6 +186,9 @@
       (let ((table `(world-plists ',(session-world s))))
         (push `((setf ,(standard-name s "DOCUMENTATION")) (value object kind)
                 (store-target-documentation ',(session-world s) object kind value)) bindings)
+        (push `((setf ,(standard-name s "SYMBOL-VALUE")) (value name)
+                (funcall (gethash ',(standard-name s "SET") ',(session-helpers s)) name value))
+              bindings)
         (push `((setf ,(standard-name s "GETHASH")) (value key table &optional default)
                 (declare (ignore default))
                 (setf (gethash key table) value)) bindings)
@@ -180,6 +205,10 @@
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
+        (push `(,(standard-name s "PROGV") (names values &body forms)
+                 (list 'call-with-host-progv (list 'quote ',s) names values
+                       (list* 'lambda nil forms)))
+              aliases)
         (dolist (op '("SETF" "PUSH" "PUSHNEW" "POP" "INCF" "DECF"))
           (push `(,(standard-name s op) (&whole form &rest args)
                    (declare (ignore args))

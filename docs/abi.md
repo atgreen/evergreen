@@ -297,7 +297,7 @@ and destructive replacement and removal.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 23. Layout 12 identifies packed bit vectors.
+primitive version 24. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -313,6 +313,22 @@ the last alignment word. Neither the element nor the structure store
 protocol can modify this object. Construction uses the instance helper
 after a mapped poll. The helper can box a widened component and allocate
 the pair without an intervening collection.
+
+## Computed dynamic bindings
+
+PROGV evaluates its two lists before installing any binding. Lisp checks
+the names and prepares a private simple vector with the supplied value
+count followed by symbol/value pairs. Control action 15 pushes a scope
+marker followed by bindings in list order. A trailing name gets the
+unbound marker, distinct from a supplied NIL. Indexed symbols use the
+same radix table as lexical SPECIAL bindings. Fresh symbol records hold
+two traced words. Only computed access to an unindexed symbol searches
+these records, newest first.
+
+Control action 16 restores records through the marker while leaving
+the saved result packet intact. The transfer dispatcher unwinds the
+same records on failure, including partial installation and non-local
+exits. A nested cleanup runs before its enclosing bindings are removed.
 
 ## Bootstrap exact arithmetic
 

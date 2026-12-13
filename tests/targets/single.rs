@@ -131,6 +131,21 @@ pub fn doubles(w: &mut Window, bodies: &[usize]) {
     }
 }
 
+pub fn progv(w: &mut Window, bodies: &[usize]) {
+    let name = w.symbol(0).unwrap();
+    for &id in bodies {
+        let args = w.conses.vector(5, 0).unwrap();
+        for (i, value) in [4, name, 22, name, 44].into_iter().enumerate() {
+            assert!(w.conses.store_element(args, i, value));
+        }
+        let actual = unsafe { w.invoke_values(id, &[args, 66], Some(&mut [])) }.unwrap();
+        assert_eq!(actual, [44, 66]);
+        let missing = w.conses.vector(3, 0).unwrap();
+        assert!(w.conses.store_element(missing, 1, name));
+        assert_eq!(unsafe { w.invoke(id, &[missing, 66]) }, Err(7));
+    }
+}
+
 pub fn characters(w: &mut Window, bodies: &[usize]) {
     let ch = |n: usize| (n << 4) | egcl_runtime::abi::CHARACTER_TAG as usize;
     for &id in bodies {

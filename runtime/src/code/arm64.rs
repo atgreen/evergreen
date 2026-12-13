@@ -477,7 +477,7 @@ impl Unit {
                     return Err(LoadError::Format);
                 };
                 if action & !0x1fffe0 != 0xd2800002
-                    || !(CTRL_CATCH..=CTRL_WRITE).contains(&((action >> 5) & 0xffff))
+                    || !(CTRL_CATCH..=CTRL_END_PROGV).contains(&((action >> 5) & 0xffff))
                 {
                     return Err(LoadError::Format);
                 }

@@ -29,6 +29,8 @@
       (define '(:structure :key-call :symbol-cell :vector-call) '(:dst :imm :inputs) :runtime :one)
       (define '(:bind-special :write-special) '(:src :u32) :dynamic :none)
       (define '(:read-special) '(:dst :u32) :dynamic :one)
+      (define '(:bind-progv) '(:src) :dynamic :none :support :general)
+      (define '(:end-progv) nil :dynamic :none :support :general)
       (define '(:unbind-special) nil :dynamic :none)
 
       (define '(:label) '(:imm) :pure :none :control :label)

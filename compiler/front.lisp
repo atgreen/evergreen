@@ -945,7 +945,7 @@ slots. Assign each ID before following any edge, including backedges."
            (control-form-p (op)
              (some (lambda (name) (eq op (standard-name s name)))
                    '("BLOCK" "RETURN-FROM" "TAGBODY" "GO"
-                     "CATCH" "THROW" "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
+                     "PROGV" "CATCH" "THROW" "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
            (save-tagbody (xs vars)
              (let* ((names (remove-if #'consp xs))
                     (labels (loop repeat (length names) collect (gensym)))
@@ -1024,6 +1024,12 @@ slots. Assign each ID before following any edge, including backedges."
                     (let ((key (new :copy (expr tag vars))))
                       (save-expanded (expand-for-core result env) vars)
                       (emit :throw key))))
+                 ((eq op (standard-name s "PROGV"))
+                  (destructuring-bind (symbols values &rest body) (cdr x)
+                    (emit :bind-progv
+                          (named-call (list (intern "%PROGV-BINDINGS" packages) symbols values) vars nil))
+                    (save-forms body vars)
+                    (emit :end-progv)))
                  ((eq op (standard-name s "UNWIND-PROTECT"))
                   (destructuring-bind (protected &rest cleanup) (cdr x)
                     (let ((landing (gensym)))
