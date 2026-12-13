@@ -10,6 +10,8 @@
 
 (defun %subtypep (left right &optional environment)
   (%require (null environment))
+  (when (and (%meta-p left) (%meta-p right))
+    (return-from %subtypep (values (%subclass-p left right) t)))
   (let ((a (%character-type-mask left)) (b (%character-type-mask right)))
     (if (and a b)
         (values (eq (logand a b) a) t)

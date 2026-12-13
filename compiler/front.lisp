@@ -83,7 +83,9 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("SUBTYPEP" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
+                       (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "PEEK-CHAR" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
@@ -144,7 +146,7 @@ slots. Assign each ID before following any edge, including backedges."
            (render-list (when streams (intern "%RENDER-LIST" streams)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes sequences streams (world-input-package (session-world s)) (world-number-package (session-world s)) (world-condition-package (session-world s))
+                              (loop for pkg in (list library hashes sequences streams (world-mop-package (session-world s)) (world-input-package (session-world s)) (world-number-package (session-world s)) (world-condition-package (session-world s))
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))

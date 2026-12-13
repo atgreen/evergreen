@@ -1,3 +1,24 @@
+(declaim (special *class-table*))
+
+(defun %find-class (name &optional (errorp t) environment)
+  (%require (and (symbolp name) (null environment)))
+  (let ((table (or (%read-cell '*class-table* nil)
+                   (setf *class-table* (%make-class-table (lambda (x) x))))))
+    (%lookup-class table name errorp)))
+
+(defun %class-of (object)
+  (cond ((%meta-p object) (%meta-metaclass object))
+        ((bit-vector-p object) (find-class 'bit-vector))
+        ((or (simple-vector-p object) (typep object '(vector (unsigned-byte 8))))
+         (find-class 'vector))
+        ((hash-table-p object) (find-class 'hash-table))
+        ((typep object 'ratio) (find-class 'ratio))
+        ((typep object 'single-float) (find-class 'single-float))
+        ((typep object 'double-float) (find-class 'double-float))
+        ((typep object 'complex) (find-class 'complex))
+        (t (let ((names (%classes object)))
+             (if names (find-class (car names)) (error "No bootstrap class for object"))))))
+
 ;;; Bootstrap standard method combination. Method rows are immutable
 ;;; (qualifier function-name . specializers) in declaration argument order.
 (defun %at (items index)

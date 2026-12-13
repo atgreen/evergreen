@@ -33,8 +33,27 @@
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (let ((table (%make-class-table (lambda (x) (standard-name s (symbol-name x))))))
+    (setf (gethash (standard-name s "CLASS-OF") (session-helpers s))
+          (lambda (object)
+            (if (%meta-p object) (%meta-metaclass object)
+                (let ((type (typecase object
+                              (null 'null) (symbol 'symbol) (cons 'cons)
+                              (integer 'integer) (ratio 'ratio) (complex 'complex)
+                              (single-float 'single-float) (double-float 'double-float)
+                              (character 'character) (string 'string)
+                              (bit-vector 'bit-vector) (vector 'vector)
+                              (function 'function) (hash-table 'hash-table)
+                              (package 'package) (%path 'pathname)
+                              (otherwise (error "No bootstrap class for object")))))
+                  (%lookup-class table (standard-name s (symbol-name type)) t))))
+          (gethash (standard-name s "CLASS-NAME") (session-helpers s)) #'%class-name
+          (gethash (standard-name s "FIND-CLASS") (session-helpers s))
+          (lambda (name &optional (errorp t) env)
+            (checked-environment s env)
+            (%lookup-class table name errorp))))
   (flet ((type-name (x)
-           (if (or (null x) (eq x t)) x
+           (if (or (null x) (eq x t) (%meta-p x)) x
                (or (find-if (lambda (name) (eq x (standard-name s (symbol-name name))))
                             '(character standard-char base-char extended-char))
                    :unknown))))
@@ -89,7 +108,7 @@
     (install-conditionals s)
     (import (intern "%TABLE-VALUES" hashes) packages)
     (import (intern "%WRITE-CDR" packages) sequences)
-    (import (list (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)) mop)
+    (import (list (intern "%READ-CELL" packages) (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)) mop)
     (remhash "EGCL-MOP" (world-packages w))
     (remhash "EGCL-STREAMS" (world-packages w))
     (install-condition-macros s)

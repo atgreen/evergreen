@@ -110,8 +110,8 @@ The [ASDF milestone](tests/asdf/README.md) uses the supplied ASDF 3.3.7
 source and a two-file system. The target reader handles the initial
 UIOP/PACKAGE section. The native compiler runs DEFINE-PACKAGE
 and verifies re-exports, character and string utilities, timestamp
-ordering and hook registration through the first UIOP/UTILITY function
-designators. Loading the full file and running the two-file system
+ordering, hook registration and bootstrap class lookup through UIOP's
+COERCE-CLASS. Loading the full file and running the two-file system
 remain open.
 
 ## First decision

@@ -17,6 +17,15 @@ Run early unit fixtures without external libraries. Then use Evergreen's pinned 
 
 ## 1. Metaobject protocol — eg2-9ts
 
+**Bootstrap status.** The [class table](../lisp/classes.lisp) creates
+identities before filling metaclass and direct superclass links. It
+covers an initial set of built-in classes and the metaclasses needed
+by UIOP. FIND-CLASS, CLASS-NAME, metaclass tests and SUBTYPEP on
+two class objects use these identities. CLASS-OF covers class objects
+and a subset of primitive values. User classes, structure and condition
+registration, class redefinition and integration with generic dispatch
+are still open.
+
 **Build.** In lisp/mop.lisp bootstrap CLASS, STANDARD-CLASS, FUNCALLABLE-STANDARD-CLASS, slot definitions, generic functions and methods as identities before filling links. Implement CLASS-DIRECT-SUPERCLASSES, CLASS-PRECEDENCE-LIST, CLASS-SLOTS, CLASS-DIRECT-SLOTS, SLOT-DEFINITION-NAME, GENERIC-FUNCTION-METHODS and method specializer and qualifier accessors. Reject premature finalized-layout queries. Add FINALIZE-INHERITANCE, COMPUTE-CLASS-PRECEDENCE-LIST, COMPUTE-SLOTS and COMPUTE-EFFECTIVE-SLOT-DEFINITION. Run user methods outside publication locks.
 
 **Dispatch.** Implement SLOT-VALUE-USING-CLASS and its setter, SLOT-BOUNDP-USING-CLASS, SLOT-MAKUNBOUND-USING-CLASS, COMPUTE-APPLICABLE-METHODS, COMPUTE-EFFECTIVE-METHOD, COMPUTE-DISCRIMINATING-FUNCTION and SET-FUNCALLABLE-INSTANCE-FUNCTION. Preserve method combination, EQL specializers, argument precedence and CALL-NEXT-METHOD. Callable instances point to the ordinary Lisp entry with their own identity. Use an indexed slot fast path only for layouts whose access protocol is proven standard.

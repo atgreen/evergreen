@@ -4,13 +4,34 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == classes ]]; then
+            sed '/^;;; Hash-tables/,$d' "$root/lisp/asdf.lisp" >"$work/classes.lisp"
+            cat >>"$work/classes.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun class-probe ()
+    (let ((c (uiop/utility:coerce-class :integer :super 'number)))
+      (list (class-name c)
+            (eq c (uiop/utility:coerce-class c))
+            (eq c (find-class 'integer))
+            (typep c 'built-in-class)
+            (typep (find-class 'standard-class) 'standard-class)
+            (subtypep (find-class 'number) c)
+            (uiop/utility:coerce-class :missing :error nil)))))
+(defmacro host-classes () (list 'quote (class-probe)))
+(defun main () (values (host-classes) (class-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/classes.lisp" >"$work/result"
+            printf '(INTEGER T T T T NIL NIL)\n(INTEGER T T T T NIL NIL)\n' | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == hooks ]]; then
             sed '/^;;; CLOS/,$d' "$root/lisp/asdf.lisp" >"$work/hooks.lisp"
@@ -168,7 +189,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
