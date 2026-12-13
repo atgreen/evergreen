@@ -158,13 +158,22 @@ fn cross_compile(
             ("vector", include_str!("../../../../lisp/vectors.lisp")),
             ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
         ] {
-            writeln!(
-                input,
-                "(defparameter egcl.xc::*{name}-source* \"{}\")",
-                source.replace('\\', "\\\\").replace('"', "\\\"")
-            )?;
+            let source = source.replace('\\', "\\\\").replace('"', "\\\"");
+            if save.is_some() {
+                writeln!(input, "(defun egcl.xc::cold-{name}-source () \"{source}\")")?;
+            } else {
+                writeln!(
+                    input,
+                    "(defparameter egcl.xc::*{name}-source* \"{source}\")"
+                )?;
+            }
         }
-        input.write_all(PREVIEW.as_bytes())
+        if save.is_some() {
+            input.write_all(include_bytes!("../../../../compiler/bootstrap/cold.lisp"))?;
+            input.write_all(include_bytes!("../../../../compiler/bootstrap/cross.lisp"))
+        } else {
+            input.write_all(PREVIEW.as_bytes())
+        }
     })();
     // In profile mode the compiler closes its output after the unit and
     // waits for a single batch on stdin. Closing input on every error path

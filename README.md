@@ -8,8 +8,8 @@ and T2 compilers. The Rust runtime verifies and installs native bodies.
 A [moving collector](docs/concurrency.md#native-collector-checkpoint)
 updates mapped stack roots at safepoints for conses, strings, simple
 vectors and ordinary instances. Both compilers run [ordinary DEFSTRUCT](docs/preview.md)
-with inheritance, constructors and checked accessors. SBCL hosts the
-cross-compiler. The [general SSA builder](docs/tiering.md#graph-and-inference)
+with inheritance, constructors and checked accessors. On Linux x86-64 the cold T1 compiler
+rebuilds itself. SBCL hosts stage zero and the preview cross-compiler. The [general SSA builder](docs/tiering.md#graph-and-inference)
 can verify the preview workload. Opt-in [T1 profiling](docs/tiering.md#native-profile-collection)
 collects runtime feedback and reports proposed optimizations.
 The CLI uses explicit tier selection. T2 can decline unsupported Core.
@@ -73,10 +73,10 @@ PATH=/nonexistent target/release/egcl --cold build/self.cold '(lambda (x) (+ x 1
 # 42
 ```
 
-`tests/selfhost/rebuild.sh` checks that two successive EGCL builds
-produce identical images. The SBCL-built image still differs. This
-checkpoint covers x86-64 Linux and the T1 compiler. It does not yet
-cover T2, arbitrary Lisp libraries or a persistent REPL.
+`tests/selfhost/rebuild.sh` compares the SBCL-built image with two
+successive EGCL builds byte for byte and boots each to compile fresh
+source. This checkpoint covers x86-64 Linux and the T1 compiler.
+T2, arbitrary Lisp libraries and a persistent REPL remain outside it.
 
 ## ASDF compatibility
 

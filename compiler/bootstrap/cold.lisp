@@ -1,6 +1,7 @@
 ;;; First cold entry. Reuse the running image's syntax identities.
 (in-package #:egcl.xc)
 
+#+egcl
 (defun emit-cold-helper (unit core)
   ;; Special-variable instructions carry an immediate index into the
   ;; running compiler's globals. The helper's symbol pool is local.
@@ -12,6 +13,7 @@
         (setf (fourth op) index))))
   (emit-seed core 1 1))
 
+#+egcl
 (defun install-cold-helper (s form env)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
@@ -39,6 +41,7 @@
                (coerce (session-string-pool unit) 'simple-vector)
                (coerce (session-literal-roots unit) 'simple-vector))))))
 
+#+egcl
 (defun cold-session ()
   (let* ((world (%world)) (cl (find-package "CL"))
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
@@ -81,7 +84,7 @@
       (import (intern "%TABLE-VALUES" (world-hash-package w)) (world-package-library w))
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
       ;; Destructuring checks in native expanders signal in the compiler.
-      (setf (gethash (library-binding s 'error) (session-helpers s)) #'error)
+      (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
       (install-place-macros s)
       (install-condition-macros s)
       (seed-conditions s)
@@ -104,9 +107,9 @@
           (session-string-pool s) (session-string-pool source)
           (session-literal-roots s) (session-literal-roots source)
           (session-literal-indices s) (session-literal-indices source)
-          (session-helper-installer s) #'install-cold-helper
-          (gethash (library-binding s 'error) (session-helpers s)) #'error)
-    (remhash 'format (session-compiler-macros s))
+          (session-helper-installer s) (session-helper-installer source)
+          (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
+    (remhash (standard-name s "FORMAT") (session-compiler-macros s))
     (install-conditionals s)
     (install-condition-macros s)
     s))
@@ -117,9 +120,13 @@
   (let ((slots (make-hash-table :test #'equal))
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
-        (initializers nil) (entry nil)
+        (initializers nil) (entry nil) (serial 0)
         (world (session-world s)))
-    (labels ((slot (name)
+    (labels ((private-name (prefix)
+               ;; Keep compiler-owned identities independent of host GENSYM
+               ;; activity. MAKE-SYMBOL still allocates a fresh identity.
+               (make-symbol (format nil "~A~D" prefix (incf serial))))
+             (slot (name)
                (or (gethash name slots)
                    (let ((base (if (consp name) (second name) name)))
                      (unless (member (symbol-home (session-world s) base)
@@ -139,7 +146,7 @@
                        (eq pkg (symbol-package (if (consp name) (second name) name))))
                      names))
              (lift (compile-body)
-               (let* ((name (gensym "LAMBDA")) (index (cdr (slot name))))
+               (let* ((name (private-name "LAMBDA")) (index (cdr (slot name))))
                  (setf (aref bodies index) (funcall compile-body name))
                  index))
              (define (form)
@@ -149,27 +156,29 @@
                  index))
              (initializer (body id)
                (declare (ignore id))
-               (let ((name (gensym "INIT")))
+               (let ((name (private-name "INIT")))
                  (push (list name) initializers)
-                 (list 'defun name nil body)))
+                 (list (standard-name s "DEFUN") name nil body)))
              (accept (form id)
                ;; The file driver consumes each action immediately.
                (setf (aref (session-actions s) (1- id)) nil)
-               (cond ((eq (car form) 'defun) (define form))
+               (cond ((eq (car form) (standard-name s "DEFUN")) (define form))
                      ((special-definition-p s (car form))
                       (when (cddr form)
                         (let* ((name (second form))
-                               (store (list 'setf name (third form)))
-                               (marker (gensym "UNBOUND"))
+                               (store (list (standard-name s "SETF") name (third form)))
+                               (marker (private-name "UNBOUND"))
                                (read (intern "%READ-CELL" (world-package-library world))))
                           (define (initializer
-                                   (if (eq (car form) 'defvar)
+                                   (if (eq (car form) (standard-name s "DEFVAR"))
                                        `(if (eq (,read ',name ',marker) ',marker) ,store nil)
                                        store)
                                    id)))))
-                     ((not (member (car form) '(defmacro define-compiler-macro deftype
-                                                 defconstant declaim defpackage in-package
-                                                 defsetf define-setf-expander define-modify-macro)))
+                     ((not (member (car form)
+                                   (mapcar (lambda (x) (standard-name s (symbol-name x)))
+                                           '(defmacro define-compiler-macro deftype
+                                             defconstant declaim defpackage in-package
+                                             defsetf define-setf-expander define-modify-macro))))
                       (error "Unsupported cold load action ~S" (car form))))))
       (unwind-protect
            (progn (setf (session-on-action s) #'accept
@@ -189,10 +198,10 @@
                             do (if binding (slot binding) (primitive sym))))
                     (setf entry (find-symbol "MAIN" (world-current world)))
                     (unless (gethash entry slots) (error "Missing MAIN definition"))
-                    (when (or (position '*package* (session-symbol-pool s))
-                              (position '*read-eval* (session-symbol-pool s))
-                              (position '*gensym-counter* (session-symbol-pool s)))
-                      (slot (library-binding s 'find-package)))
+                    (when (or (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+                              (position (standard-name s "*READ-EVAL*") (session-symbol-pool s))
+                              (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
+                      (slot (library-binding s (standard-name s "FIND-PACKAGE"))))
                     (let ((current (world-current world)) (source s))
                       (unwind-protect
                            (dolist (library libraries)
@@ -210,19 +219,19 @@
                                (when (eq (car library) (world-number-package world))
                                  (let ((args (gensym)) (run (intern "%RUN" (car library))))
                                    (install-definition s
-                                     `(defun ,run (&rest ,args)
+                                     `(,(standard-name s "DEFUN") ,run (&rest ,args)
                                         (let ((,(intern "*GENERATOR*" (car library)) nil))
-                                          (apply (function ,entry) ,args))) nil t)
+                                          (,(standard-name s "APPLY") (function ,entry) ,args))) nil t)
                                    (setf entry run)))
                                (when (eq (car library) (world-condition-package world))
                                  (emit-condition-constructors s)
                                  (let ((args (gensym)) (run (condition-symbol s "%RUN")))
                                    (install-definition s
-                                     `(defun ,run (&rest ,args)
+                                     `(,(standard-name s "DEFUN") ,run (&rest ,args)
                                         (let ((,(condition-symbol s "*RESTARTS*") nil)
                                               (,(condition-symbol s "*ASSOCIATIONS*") nil))
-                                          (catch ',(condition-symbol s "%UNHANDLED")
-                                            (apply (function ,entry) ,args)))) nil t)
+                                          (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
+                                            (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
                                    (setf entry run)))))
                         (setf (world-current world) current s source)))))
         (setf (session-on-action s) nil (session-load-initializer s) nil))
@@ -230,9 +239,9 @@
              (args (gensym "ARGS"))
              (start (cond ((null pair) (error "Missing MAIN definition"))
                           ((null initializers) (cdr pair))
-                          (t (define `(defun ,(gensym "START") (&rest ,args)
+                          (t (define `(,(standard-name s "DEFUN") ,(private-name "START") (&rest ,args)
                                         ,@(nreverse initializers)
-                                        (apply (function ,entry) ,args))))))
+                                        (,(standard-name s "APPLY") (function ,entry) ,args))))))
              (objects (make-array (length names))))
         (dotimes (i (length names))
           (unless (aref bodies i)
@@ -246,12 +255,13 @@
                 (aref bodies i) nil))
         (values objects start names slots)))))
 
+#+egcl
 (defun cold-lambda (s stream)
   (let* ((world (session-world s)) (form (read-target world stream)))
     (unless (and (consp form) (eq (car form) 'lambda)
                  (eq stream (read-target world stream nil stream)))
       (error "Expected one lambda expression"))
-    (let* ((definition (list* 'defun 'main (cdr form)))
+    (let* ((definition (list* (standard-name s "DEFUN") 'main (cdr form)))
            (core (lower-seed s definition nil)))
       (values (vector (coerce (emit-seed core 1 1) 'simple-vector)) 0))))
 
@@ -260,7 +270,7 @@
   ;; The driver writes words and length-prefixed UTF-8 strings or blobs.
   (let* ((w (session-world s)) (fields (make-array 256 :adjustable t :fill-pointer 0))
          (edges (encode-literal-graph s))
-         (features (symbol-index s '*features*))
+         (features (symbol-index s (standard-name s "*FEATURES*")))
          (keywords (loop for k in (world-features w) collect (symbol-index s k)))
          (symbols (session-symbol-pool s)) (strings (session-string-pool s)))
     (labels ((field (value) (vector-push-extend value fields))
@@ -294,6 +304,7 @@
         (field (aref objects i)))
       (coerce fields 'simple-vector))))
 
+#+egcl
 (defun main (source &optional filep)
   (let ((session (cold-session)))
     (with-input-from-string (input source)

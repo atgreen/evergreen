@@ -12,6 +12,7 @@ offline() {
     env -i PATH=/nonexistent "$bin" "$@"
 }
 offline --rebuild-cold cross compiler.lisp first
+cmp cross first
 offline --cold first '(lambda (n) (+ n 1))' 41 >actual
 diff -u <(echo 42) actual
 offline --rebuild-cold first compiler.lisp second
@@ -20,4 +21,4 @@ offline --cold second '(lambda (n) (loop repeat 3 do (incf n) finally (return n)
 diff -u <(echo 42) actual
 offline --cold-file second links.lisp >actual
 diff -u <(printf '42\n3\n(2 1)\n97\n97\n') actual
-echo "Two identical EGCL self-builds booted and compiled fresh source."
+echo "SBCL and two EGCL builds produced identical images and compiled fresh source."

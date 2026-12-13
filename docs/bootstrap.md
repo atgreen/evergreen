@@ -526,7 +526,7 @@ definitions and combines whole source modules for Core, templates,
 bootstrap and the front end. The image includes the file processor and
 structure linker and supports a subset of top-level file processing.
 Stage zero uses SBCL to cross-compile the unit to T1. The
-`--build-cold` mode saves the preview unit with a versioned EGCL-COLD
+`--build-cold` mode saves the compiler unit with a versioned EGCL-COLD
 prefix. This is a trusted executable snapshot tied to the matching
 runtime, separate from the portable compiler IR and native FASL design.
 
@@ -581,10 +581,18 @@ increment object with the same sources run by SBCL. The separate
 `tests/selfhost/rebuild.sh` test keeps the complete combined source
 from stage zero and runs `--rebuild-cold IMAGE SOURCE NEW-IMAGE` twice.
 Each process boots the preceding image with an empty environment and
-an unusable PATH. The test checks byte equality of both self-builds and
-compiles fresh lambdas and a file. The cross-compiled image still uses
-a distinct stage-zero driver with different compiler policies. Its
-comparison remains open under eg2-5kys.
+an unusable PATH. The test compares the complete cross-built and
+self-built images byte for byte, then compares both self-builds and
+compiles fresh lambdas and a file. No bytes are excluded.
+
+The SBCL adapter in `compiler/bootstrap/cross.lisp` creates a separate
+target world. Both hosts use COLD-OBJECTS and COLD-UNIT-FIELDS.
+Compiler-private closures, initializers and unbound markers get names
+from a counter scoped to the current unit. Each remains a distinct
+uninterned symbol. User-provided names are preserved. The comparison
+covers every field of this native compiler image. Future FASL sections
+for retained Core, expansion origins and debug information will need
+their own checks.
 
 The compiler reserves space for at least 1048576 old cons cells when
 enabled on a fresh window. The nursery stays the same size. This fixed
