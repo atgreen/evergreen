@@ -150,7 +150,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                 (let ((loc (or common (choose (list piece)))))
                   (if loc (place loc piece) (push piece spills)))))
       ;; Color the spill pool independently of the canonical root slots.
-      ;; No spill survives across a shared template safepoint.
+      ;; Spill slots are traced in place across slow polls.
       ;; Keep a carried name in its incoming slot before new spills
       ;; compete for that slot at the same block entry. Half-open ranges
       ;; still determine availability, including at joins and backedges.
@@ -387,6 +387,18 @@ lets the overflow edge invert an in-place operation modulo word size."
               (require-names (machine-op-inputs op) at)
               (check-frame (instruction-before inst) at)
               (verify-fixed-transfer (machine-function-target machine) inst state allocation)
+              (when (member :slow-poll (machine-op-clobbers op))
+                ;; The slow edge publishes exactly the register subset
+                ;; of the snapshot. Exclude stale copies after relocation.
+                (assert (eq :poll (instruction-op inst)))
+                (let ((names (recovery-names (instruction-before inst))))
+                  (assert (= (length names)
+                             (length (remove-duplicates names :key #'ssa-name-variable))))
+                  (clrhash state)
+                  (loop for (name . seg) in (live-block-segments block)
+                        when (<= (live-segment-start seg) at (1- (live-segment-end seg)))
+                          do (assert (member name names))
+                             (put name at))))
               (when (member :all (machine-op-clobbers op))
                 ;; Keep only current roots. Neither stale stack copies nor
                 ;; register copies can be used after a moving collection.
@@ -431,7 +443,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                      bank))
 
 (defstruct move-schedule entry (before (make-hash-table)) (after (make-hash-table))
-  (targets (make-hash-table)) stubs)
+  (targets (make-hash-table)) (comparisons (make-hash-table))
+  (poll-saves (make-hash-table)) stubs)
 
 (defun schedule-assignment (machine)
   (let* ((allocation (machine-function-assignment machine))
@@ -458,6 +471,19 @@ lets the overflow edge invert an in-place operation modulo word size."
           (dolist (op ops)
             (let* ((inst (machine-op-source op))
                    (moves (gethash (gethash op (live-plan-positions live)) splits)))
+              (when (and (eq :template (machine-op-opcode op))
+                         (equal '(:flags) (machine-op-clobbers op)))
+                (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :branch-eq)))
+                (setf (gethash (instruction-id inst) (move-schedule-comparisons schedule))
+                      (loop for input in (machine-op-inputs op)
+                            collect (assigned-location allocation input
+                                                       (gethash op (live-plan-positions live))))))
+              (when (member :slow-poll (machine-op-clobbers op))
+                (let* ((key (resume-state-key (instruction-before inst)))
+                       (recipe (gethash key (assignment-recipes allocation))))
+                  (setf (gethash (instruction-id inst) (move-schedule-poll-saves schedule))
+                        (loop for (home src) in (frame-recipe-sources recipe)
+                              when (eq :reg (first src)) collect (list (list :slot home) src)))))
               (when moves
                 (assert (not (member (instruction-op inst) '(:commit :label))))
                 (setf (gethash (instruction-id inst) (move-schedule-before schedule)) moves))))

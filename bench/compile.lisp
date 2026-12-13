@@ -95,9 +95,11 @@
            (base (let ((egcl.abi::*profile-t1* (equal tier "TRAIN")))
                    (baseline core id)))
            (object (cond ((member tier '("BASE" "TRAIN") :test #'equal) base)
-                         ((member tier '("PGO" "PGO4" "HOMES" "ENTRY" "ENTRY4" "DIRECT4") :test #'equal)
+                         ((member tier '("PGO" "PGO4" "HOMES" "ENTRY" "ENTRY4" "DIRECT4" "TEST4" "POLL4") :test #'equal)
                           (let ((*select-data-moves* (not (equal tier "HOMES")))
-                                (*direct-operands* (equal tier "DIRECT4")))
+                                (*direct-operands* (member tier '("DIRECT4" "TEST4" "POLL4") :test #'equal))
+                                (*allocated-tests* (member tier '("TEST4" "POLL4") :test #'equal))
+                                (*split-polls* (equal tier "POLL4")))
                             (trained-body path workload core id
                                           (not (member tier '("PGO" "ENTRY") :test #'equal))
                                           (or *direct-operands* (eql 0 (search "ENTRY" tier))))))

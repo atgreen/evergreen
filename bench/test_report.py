@@ -55,6 +55,15 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_polls(self):
+        self.make_rows(pairs.POLLS)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="DIRECT4")
+        self.assertEqual(output.getvalue().count("POLL4/TEST4 "), 2)
+        for mode in ("TEST4", "POLL4"):
+            self.assertEqual(output.getvalue().count(mode + "/DIRECT4 "), 2)
+
     def test_direct(self):
         self.make_rows(pairs.DIRECT)
         output = io.StringIO()

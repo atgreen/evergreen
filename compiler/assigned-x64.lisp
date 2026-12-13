@@ -249,7 +249,7 @@
              (if (guarded-operation-p op)
                  (encode-guarded-operation machine op c load store inline-encoder exits)
                  (encode-assigned-operation machine op c load store)))
-           (shuffle (phase id c load store)
+           (shuffle (phase id c load store &optional bad-number)
              (flet ((moves (pairs)
                       (loop for (dst src) in pairs
                             do (encode-assigned-move c homes load store dst src))))
@@ -285,16 +285,44 @@
                         (emit-frame-exit c homes (core-function-minimum core) id :before)
                         (egcl.abi::mark-label c skip))))
                   (moves (gethash id (move-schedule-before schedule))))
+                 ((:distance :compare)
+                  (let ((inputs (gethash id (move-schedule-comparisons schedule))))
+                    (when inputs
+                      (destructuring-bind (left right) inputs
+                        (let ((a (or (x64-assigned-register left) 11))
+                              (b (or (and (eq phase :compare) (x64-assigned-register right)) 0)))
+                          (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                          (when bad-number
+                            (dolist (r (list a b))
+                              (x64-test-fixnum c r)
+                              (egcl.abi::octets c #x0f #x85)
+                              (egcl.abi::reference c 0 bad-number)))
+                          (if (eq phase :distance)
+                              (progn (x64-rr c #x29 b a)
+                                     (egcl.abi::octets c #x48 #x83 #xf8 8))
+                              (x64-rr c #x39 a b))))
+                      t)))
+                 (:save-poll
+                  ;; RAX already contains the helper address. Only direct
+                  ;; register-to-slot stores are legal here.
+                  (moves (gethash id (move-schedule-poll-saves schedule))))
                  (:after-poll
                   (when return-barriers
                     ;; No Core definition commits inside a poll. In
                     ;; particular CONS has not allocated its result yet.
                     (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
                            (before (gethash key (assignment-recipes plan))))
-                      (assert before)
-                      (loop for (home loc) in (frame-recipe-sources before)
-                            do (assert (equal loc (list :slot home))))
-                      (emit-return-barrier c core before id :after-poll load store))))
+                      ;; The verifier requires the barrier at the exact
+                      ;; resume PC. Recover saved registers from slots on
+                      ;; invalidation and reload only on the valid edge.
+                      (let ((saved (copy-frame-recipe before)))
+                        (setf (frame-recipe-sources saved)
+                              (loop for (home loc) in (frame-recipe-sources before)
+                                    collect (list home (if (eq :reg (first loc))
+                                                           (list :slot home) loc))))
+                        (emit-return-barrier c core saved id :after-poll load store))))
+                  (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
+                        do (encode-assigned-move c homes load store reg slot)))
                  (:after
                   (when return-barriers
                     (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))

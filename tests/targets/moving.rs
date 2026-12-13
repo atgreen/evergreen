@@ -12,7 +12,33 @@ mod array;
 mod publication;
 mod rotation;
 
+fn reject_bad_poll_saves() {
+    let (text, maps) = unit(229);
+    let words: Vec<_> = text.chunks_exact(4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    let poll = words.iter().position(|&op| op == 0xf9402b89).unwrap();
+    let saves = poll + 2;
+    let count = words[saves..].iter()
+        .take_while(|&&op| op & 0xffe00fe0 == 0xf80003a0).count();
+    assert!(count >= 2);
+    let loads = saves + count + 6;
+    assert_eq!(words[loads], words[saves] | 0x00400000);
+    let mut w = Window::reserve(1).unwrap();
+    for (at, value) in [
+        (poll + 1, words[poll + 1] ^ 32), // disabled edge lands inside reloads
+        (loads, words[loads] ^ 1),        // wrong register
+        (saves, words[saves] & !0x1ff000), // writes saved FP
+        (saves + 1, words[saves]),        // duplicate root
+    ] {
+        let mut bad = text.clone();
+        bad[4 * at..4 * at + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(w.install_arm64(&bad, &maps).is_err());
+    }
+    w.install_arm64(&text, &maps).unwrap();
+}
+
 fn main() {
+    reject_bad_poll_saves();
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
     let mut loops = Window::reserve(1).unwrap();

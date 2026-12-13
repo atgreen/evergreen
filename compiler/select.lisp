@@ -26,6 +26,8 @@
   (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+
         egcl.abi::+latin1-string-layout+ egcl.abi::+bmp-string-layout+ egcl.abi::+string-layout+))
 
+(defvar *allocated-tests* t "Consume allocated operands in loop tests.")
+(defvar *split-polls* t "Save allocated roots only when a standalone poll calls the runtime.")
 (defvar *select-data-moves* t "Enable allocated copies and constants in optimized jobs.")
 
 (defun select-operation (inst target analysis &optional guard-fixnums)
@@ -34,6 +36,13 @@
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis)))))
     (cond
+      ((and *allocated-tests* (or analysis guard-fixnums)
+            (member op '(:exit-ge :exit-lt :short-group :branch-eq)))
+       (assert (and (= 2 (length inputs)) (null outputs)))
+       (make-machine-op :source inst :opcode :template :inputs inputs :clobbers '(:flags)))
+      ((and *split-polls* (eq op :poll) (or analysis guard-fixnums))
+       (assert (and (instruction-before inst) (null inputs) (null outputs)))
+       (make-machine-op :source inst :opcode :template :clobbers '(:slow-poll :flags)))
       ((and analysis *select-data-moves* (eq op :copy))
        (make-machine-op :source inst :opcode :copy :inputs inputs :outputs outputs))
       ((and analysis *select-data-moves* (eq op :constant))
@@ -64,8 +73,7 @@
               ((nil) nil)
               ((t) t)
               (:profile (equal (instruction-tag-hint inst) '((0 0))))))
-       ;; Retain both original inputs through the overflow test. The
-       ;; guarded path uses reserved temporaries until result commit.
+       ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
                         :inputs inputs :outputs outputs :clobbers '(:flags)))

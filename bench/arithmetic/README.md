@@ -288,6 +288,38 @@ JNO skips a recovery SUB that restores the element for T1. The copy
 count comes from disassembly. Hardware counters measure total retired
 instructions. This experiment has no SBCL or native Arm timing rows.
 
+## Conditional poll saves on x86-64
+
+[126 samples](ssa-polls-x64.csv) in 21 randomized blocks on the same
+Linux x86-64 CPU 0, with fresh [T1 profiles](ssa-polls-x64.profiles).
+Other tests ran on CPUs 6–9 during part of the measurement. DIRECT4
+replays the previous implementation. TEST4 adds assigned operands for
+the loop bounds, short-group test and equality branches. POLL4 also
+keeps registers across disabled polls. All three run the same untyped
+four-way grouped loop. Compare within this experiment because clock
+speed and code placement can vary across runs.
+
+| Kernel | Variant | Median ns/element | Instructions | Cycles | Relative to DIRECT4 (paired 95% bootstrap interval) |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | DIRECT4 | 0.4016 | 17.25 | 1.897 | 1 |
+| | TEST4 | 0.4349 | 17.25 | 2.061 | 1.0807 [1.0659, 1.1041] |
+| | POLL4 | 0.3911 | 16.25 | 1.877 | 0.9736 [0.9620, 0.9796] |
+| Side exit | DIRECT4 | 0.6907 | 27.25 | 3.247 | 1 |
+| | TEST4 | 0.5036 | 19.75 | 2.413 | 0.7255 [0.7185, 0.7355] |
+| | POLL4 | 0.4699 | 18.25 | 2.279 | 0.6796 [0.6775, 0.6883] |
+
+Isolating the conditional saves gives POLL4/TEST4 ratios of 0.9053
+[0.8956, 0.9161] and 0.9404 [0.9250, 0.9425] respectively. Assigned
+tests alone slowed arithmetic by 8% with unchanged instruction count.
+The combined change increased arithmetic text from 952 to 1,056 bytes.
+The side-exit case benefits more because every copy tests equality.
+
+In the measured arithmetic body, JE at 0x107 skips four stores, the
+helper call and four reloads, landing at 0x15c. The header then uses
+RBX and RSI directly. The scalar join and latch still spill the index
+and accumulator. Three increments still materialize tagged one and
+check overflow. No native Arm or SBCL timings were taken in this run.
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
@@ -295,7 +327,7 @@ writes its installed code disassembly to the build directory.
 
 ```sh
 mkdir -p build
-for experiment in loops alignments unroll groups declared direct
+for experiment in loops alignments unroll groups declared direct polls
 do
   python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
   python3 bench/report.py --"$experiment" "build/$experiment.csv"
