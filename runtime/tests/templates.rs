@@ -82,6 +82,7 @@ fn native_pipeline() {
     check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
+    check_pruned_ssa(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -270,6 +271,34 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
+    for case in ["DIAMOND", "IRREDUCIBLE"] {
+        let mut window = Window::reserve(1).unwrap();
+        for suffix in ["-T1", "-ORACLE", ""] {
+            let body = window
+                .install(verify(&files[&format!("{case}{suffix}")]).unwrap())
+                .unwrap();
+            for x in -12isize..=12 {
+                for y in -12isize..=12 {
+                    let expected = if case == "DIAMOND" {
+                        if x == y { 8 } else { 7 }
+                    } else {
+                        x.max(y)
+                    };
+                    let args = [(x * 2) as usize, (y * 2) as usize];
+                    // Generated leaf code uses two bounded tagged fixnums and no polls.
+                    let result = unsafe { window.invoke(body, &args) }.unwrap();
+                    assert_eq!(
+                        (result[0], result[1]),
+                        (1, (expected * 2) as usize),
+                        "{case}{suffix} {x} {y}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 fn check_ssa(bytes: &[u8], add: &[u8]) {
