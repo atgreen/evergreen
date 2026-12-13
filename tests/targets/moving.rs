@@ -22,6 +22,9 @@ fn main() {
     rotation::grouped(&mut loops, bodies, false);
     let profiled = install(&mut loops, 225);
     rotation::grouped(&mut loops, [bodies[0], profiled], true);
+    let entries = [227,228,229].map(|id| install(&mut loops,id));
+    rotation::entry_guards(&mut loops,entries);
+    println!("AArch64 hoisted vector and fixnum guards passed");
     println!("AArch64 SSA rotation, grouping, side exits and recovery passed");
     osr();
     inline_recovery();

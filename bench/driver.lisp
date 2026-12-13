@@ -13,7 +13,7 @@
 (load "../compiler/regalloc.lisp")
 (load "../compiler/facts.lisp")
 (load "../compiler/x64.lisp")
-(when (member (fifth sb-ext:*posix-argv*) '("PGO" "PGO4" "HOMES" "FOUR" "TOP" "BOTTOM" "TOP-T2" "BOTTOM-T2") :test #'equal)
+(when (member (fifth sb-ext:*posix-argv*) '("PGO" "PGO4" "HOMES" "ENTRY" "ENTRY4" "FOUR" "TOP" "BOTTOM" "TOP-T2" "BOTTOM-T2") :test #'equal)
   (dolist (file '("cfg" "pruned" "loops" "ranges" "select" "live" "assign" "inline" "profiles" "assigned-x64"))
     (load (format nil "../compiler/~A.lisp" file))))
 (load "../bench/compile.lisp")

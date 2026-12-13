@@ -2,8 +2,8 @@
 ;;; every operation for effects, packet state and recovery positions.
 (in-package #:egcl.xc)
 
-(defstruct machine-op source opcode inputs outputs immediate tie clobbers)
-(defstruct machine-function cfg target regions blocks sites liveness assignment)
+(defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0))
+(defstruct machine-function cfg target regions blocks sites liveness assignment entry-checks)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))

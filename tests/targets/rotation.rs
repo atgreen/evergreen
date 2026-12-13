@@ -76,3 +76,55 @@ pub fn grouped(w: &mut Window, bodies: [usize; 2], profiled: bool) {
         }
     }
 }
+
+pub fn entry_guards(w: &mut Window, bodies: [usize; 3]) {
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (tier, body) in bodies.into_iter().enumerate() {
+        // Invalid owners are harmless on zero trips and before the
+        // early exit. A failed entry check must resume without signaling.
+        for (n, stop) in [(0, 10), (10, 0)] {
+            let got = unsafe { w.invoke(body, &[n, 0, 14, stop]) }.unwrap();
+            assert_eq!(got, [3, 14, 0, 0]);
+            assert_eq!(w.last_deopts, usize::from(tier != 0));
+        }
+        let text = w.conses.string("abcd").unwrap();
+        assert_eq!(
+            unsafe { w.invoke(body, &[8, text, 14, 0]) }.unwrap(),
+            [3, 14, 0, text]
+        );
+        assert_eq!(w.last_deopts, usize::from(tier != 0));
+        let short = w.conses.vector(2, 4).unwrap();
+        assert_eq!(
+            unsafe { w.invoke(body, &[16, short, 0, 4]) }.unwrap(),
+            [3, 8, 4, short]
+        );
+        assert_eq!(w.last_deopts, usize::from(tier != 0));
+        assert_eq!(unsafe { w.invoke(body, &[16, short, 0, 6]) }, Err(2));
+        assert_eq!(w.last_deopts, usize::from(tier != 0));
+
+        for (seed, sum) in [(2, (10, 1)), (half, (19, 2))] {
+            let mut root = [w.conses.vector(4, 2).unwrap()];
+            let got = unsafe { w.invoke_values(body, &[18, root[0], seed, 42], Some(&mut root)) }
+                .unwrap();
+            assert_eq!(unsafe { rational_parts(got[0]) }, Some(sum));
+            assert_eq!(&got[1..], &[18, root[0]]);
+            assert_eq!(w.last_deopts, usize::from(tier != 0 && seed == half));
+        }
+
+        // The entry guard establishes shape only. Mutate the same
+        // array between invocations and miss at each grouped addition.
+        let owner = w.conses.vector(4, 2).unwrap();
+        for i in 0..4 {
+            assert!(w.conses.store_element(owner, i, half));
+            let got = unsafe { w.invoke(body, &[14, owner, 0, 20]) }.unwrap();
+            let expected = if i == 3 { (13, 2) } else { (6, 1) };
+            assert_eq!(unsafe { rational_parts(got[1]) }, Some(expected));
+            assert_eq!(got[2], 14);
+            assert_eq!(w.last_deopts, usize::from(tier != 0));
+            assert!(w.conses.store_element(owner, i, 2));
+        }
+        let max = isize::MAX as usize - 1;
+        assert_eq!(unsafe { w.invoke(body, &[8, owner, max, 10]) }, Err(4));
+        assert_eq!(w.last_deopts, usize::from(tier != 0));
+    }
+}

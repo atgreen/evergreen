@@ -212,6 +212,71 @@ An unobserved edge remains possible even when its sample count is zero."
                   decisions)))))
     (sort decisions #'< :key #'first)))
 
+(defun fixnum-dependencies (machine root)
+  "Find entry checks sufficient for ROOT to be a fixnum on normal paths.
+All incoming values of a phi must qualify, including every backedge."
+  (let ((pending (list root)) (seen (make-hash-table)) checks)
+    (loop while pending for name = (pop pending)
+          for origin = (ssa-name-origin name)
+          unless (gethash name seen) do
+            (setf (gethash name seen) t)
+            (cond
+              ((eq origin :entry) (push (ssa-name-variable name) checks))
+              ((eq origin :phi)
+               (let* ((b (ssa-name-block name)) (i (position name (bb-parameters b))))
+                 (dolist (edge (bb-incoming b))
+                   (push (nth i (arc-arguments edge)) pending))))
+              ((and (instruction-p origin) (eq :copy (instruction-op origin)))
+               (push (first (instruction-inputs origin)) pending))
+              ((and (instruction-p origin)
+                    (let ((op (gethash (instruction-id origin) (machine-function-sites machine))))
+                      (and op (eq origin (machine-op-source op))
+                           (member (machine-op-opcode op)
+                                   '(:literal :logand :add :sub :guard-add :guard-sub))))))
+              (t (return-from fixnum-dependencies nil))))
+    (values t checks)))
+
+(defun hoist-loop-guards (machine analysis)
+  ;; Only ordinary fixed-arity entry dominates all operations here.
+  ;; Copies of an entry vector retain its immutable layout and length.
+  ;; Always read elements through the current (possibly relocated) owner.
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (arity (core-function-arity core))
+         (loops (make-hash-table)) vectors fixnums arithmetic)
+    (when (or (core-function-minimum core) (core-function-rest-p core)
+              (not (machine-function-regions machine)))
+      (return-from hoist-loop-guards machine))
+    (dolist (region (machine-function-regions machine))
+      (dolist (b (natural-loop-blocks region)) (setf (gethash b loops) t)))
+    (dolist (b (cfg-blocks cfg))
+      (when (gethash b loops)
+        (dolist (op (aref (machine-function-blocks machine) (bb-index b)))
+          (case (machine-op-opcode op)
+            (:guard-aref
+             (let* ((owner (copy-source (first (machine-op-inputs op))))
+                    (home (ssa-name-variable owner))
+                    (bounds (second (gethash (machine-op-source op)
+                                             (range-analysis-inputs analysis)))))
+               (when (and (= (machine-op-immediate op) egcl.abi::+simple-vector-layout+)
+                          (eq (ssa-name-origin owner) :entry) (< home arity)
+                          bounds (<= 0 (car bounds) (cdr bounds) #x3ffffffe))
+                 (let ((prior (assoc home vectors)) (size (1+ (cdr bounds))))
+                   (if prior (setf (cdr prior) (max size (cdr prior)))
+                       (push (cons home size) vectors)))
+                 (setf (machine-op-opcode op) :vector-read))))
+            ((:guard-add :guard-sub) (push op arithmetic))))))
+    (dolist (op arithmetic)
+      (loop for input in (machine-op-inputs op) for bit from 0 do
+        (multiple-value-bind (proved requirements) (fixnum-dependencies machine input)
+          (when (and proved (every (lambda (i) (and (< i arity) (not (assoc i vectors))))
+                                   requirements))
+            (dolist (i requirements) (pushnew i fixnums))
+            (setf (machine-op-fixnum-mask op)
+                  (logior (ash 1 bit) (machine-op-fixnum-mask op)))))))
+    (setf (machine-function-entry-checks machine)
+          (sort (append (mapcar #'list fixnums) vectors) #'< :key #'car))
+    machine))
+
 (defun grouping-policy (snapshot target)
   ;; Charge every extra Core operation, including the new test and label.
   ;; Keep these experimental budgets local to a single compilation.
@@ -237,13 +302,14 @@ An unobserved edge remains possible even when its sample count is zero."
           (decf budget cost)
           t)))))
 
-(defun build-profiled-machine (core definition revision snapshot &key (target :x64) rotate group)
+(defun build-profiled-machine (core definition revision snapshot &key (target :x64) rotate group (hoist t))
   "Apply site feedback before selection so allocation sees weighted edges
 and recovery uses for precisely the arithmetic guards we actually emit."
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate
                           :group (and group (grouping-policy snapshot target)))
     (let* ((weights (apply-profile-weights cfg snapshot))
            (machine (select-machine-function cfg regions analysis target :profile)))
+      (when (and hoist (not rotate)) (hoist-loop-guards machine analysis))
       (values (attach-assignment (attach-liveness machine) (register-bank target))
               weights analysis))))
 
@@ -316,7 +382,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
        path target (register-bank target)
        (lambda (core sites)
          (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
-                                 :target target))))))
+                                 :target target :hoist nil))))))
 
 (defun profile-decisions (cores batch)
   "The host retains this exact unit while native execution collects a batch."
@@ -335,6 +401,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                       (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
                             :weights weights :guards (selected-guards machine)
                             :arithmetic (arithmetic-decisions cfg analysis)
+                            :entry-checks (machine-function-entry-checks machine)
                             :inline-path (when job (mapcar #'first (inline-job-path job)))
                             :inline-bytes (when job (length (emit-inline-job job)))
                             :calls (plan-profiled-calls cfg snapshot #'resolve)))))
