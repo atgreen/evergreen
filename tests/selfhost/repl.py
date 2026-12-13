@@ -6,6 +6,7 @@ import pty
 import select
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 
@@ -87,6 +88,24 @@ assert len(errors) == 4 and all(
         ["oops", "Unmatched close", "Undefined function MISSING", "type error"], errors
     )
 ), errors
+
+# A restored compiler and its user heap start in the launching process's
+# directory. Rebinding and setting the special must survive later forms.
+with tempfile.TemporaryDirectory() as tmp:
+    start = f'"{Path(tmp).resolve()}/"'
+    probe = """(defmacro launch-directory () (namestring *default-pathname-defaults*))
+(launch-directory)
+(namestring *default-pathname-defaults*)
+(let ((*default-pathname-defaults* (pathname "local/"))) (namestring *default-pathname-defaults*))
+(namestring *default-pathname-defaults*)
+(namestring (setf *default-pathname-defaults* (pathname "chosen/")))
+(namestring *default-pathname-defaults*)
+"""
+    result = subprocess.run(cmd, env=env, cwd=tmp, input=probe, capture_output=True,
+                            text=True, check=True, timeout=90)
+    assert result.stdout.splitlines() == [
+        "LAUNCH-DIRECTORY", start, start, '"local/"', start, '"chosen/"', '"chosen/"'
+    ], (result.stdout, result.stderr)
 
 master, slave = pty.openpty()
 attrs = termios.tcgetattr(slave)

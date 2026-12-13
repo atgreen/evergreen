@@ -79,7 +79,10 @@ slots. Assign each ID before following any edge, including backedges."
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("LISP-IMPLEMENTATION-VERSION" "TYPE-OF" "PATHNAMEP" "PATHNAME" "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
+           (pkg (cond ((member op '("LISP-IMPLEMENTATION-VERSION" "TYPE-OF" "PATHNAMEP" "PATHNAME"
+                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME"
+                                    "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION"
+                                    "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
                                     "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
                                     "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL" "GENSYM"
@@ -1152,6 +1155,11 @@ slots. Assign each ID before following any edge, including backedges."
                            (if (consp head) head
                                (list (intern (symbol-name (check-var head)) :keyword) head))
                          (check-type key symbol)
+                         ;; An implicit &KEY or DEFSTRUCT keyword can be
+                         ;; absent from every source literal. Readers must
+                         ;; still recover the symbol used by the callee.
+                         (when (keywordp key)
+                           (setf (gethash (symbol-name key) (world-keywords (session-world s))) key))
                          (when (member key seen) (error "Repeated keyword parameter ~S" key))
                          (push key seen)
                          (list key (check-var var) init (when flag-p (check-var flag))

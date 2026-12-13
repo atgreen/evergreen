@@ -4,13 +4,40 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == paths ]]; then
+            sed '/^;;; Some pathname predicates/,$d' "$root/lisp/asdf.lisp" >"$work/paths.lisp"
+            cd "$work"
+            cat >>paths.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun merge-probe ()
+    (let ((base (pathname "/src/λ/code.lisp")))
+      (list (namestring *default-pathname-defaults*)
+            (namestring (user-homedir-pathname))
+            (namestring (uiop/pathname:merge-pathnames* "d/foo" base))
+            (namestring (uiop/pathname:merge-pathnames* "/other/bar.c" base))
+            (namestring (uiop/pathname:merge-pathnames* nil base))
+            (uiop/pathname:with-pathname-defaults (base)
+              (namestring (uiop/pathname:merge-pathnames* ".init")))
+            (uiop/pathname:with-pathname-defaults ()
+              (namestring (uiop/pathname:merge-pathnames* "file")))
+            (namestring *default-pathname-defaults*)))))
+(defmacro host-merge () (list 'quote (merge-probe)))
+(defun main () (values (host-merge) (merge-probe)))
+LISP
+            env -i PATH=/nonexistent HOME=/tmp/λ "$bin" --cold-file "$image" paths.lisp >result
+            here=$(pwd -P)/
+            expected="(\"$here\" \"/tmp/λ/\" \"/src/λ/d/foo.lisp\" \"/other/bar.c\" \"/src/λ/code.lisp\" \"/src/λ/.init.lisp\" \"file\" \"$here\")"
+            printf '%s\n' "$expected" "$expected" | diff -u - result
+            exit 0
         fi
         if [[ $1 == shortcut ]]; then
             sed '/^;;;; Portability layer around Common Lisp pathnames/,$d' "$root/lisp/asdf.lisp" >"$work/shortcut.lisp"
@@ -355,7 +382,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

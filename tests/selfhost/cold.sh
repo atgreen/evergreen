@@ -154,7 +154,8 @@ expected='(INTEGER T T T T T T NIL T NIL NIL)'
 diff -u <(printf '%s\n%s\nT\nT\n' "$expected" "$expected") actual
 file pathnames.lisp >actual
 expected='(T T NIL T "lib/λ.lisp" "lib/" "λ.lisp" "" "")'
-diff -u <(printf '%s\n%s\nPATHNAME\n' "$expected" "$expected") actual
+parts='("/λ/src/multi.dot.lisp" (:ABSOLUTE "λ" "src") 7 "/λ/src/multi.dot" (:RELATIVE :UP :WILD-INFERIORS) :WILD ".hidden" NIL "" "a.b" (:ABSOLUTE) NIL NIL NIL "a/../b")'
+diff -u <(printf '%s\n' "$expected" "$expected" PATHNAME "$parts" "$parts") actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual

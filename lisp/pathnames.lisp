@@ -1,17 +1,34 @@
-;;; Physical Unix namestrings. Keep storage private so neither mutation
-;;; of the input nor mutation of a returned namestring changes the path.
-(defstruct (%path (:constructor %new-path (text split)) (:copier nil))
-  text split)
+;;; Unix physical pathnames own both the original spelling and their
+;;; components. A constructed pathname can distinguish NIL from :NEWEST
+;;; even though that distinction has no Unix namestring syntax.
+(defstruct (%path (:constructor %new-path (text split directory name type version)) (:copier nil))
+  text split directory name type version)
 
 (defun %pathnamep (object) (%path-p object))
+
+(defun %parse-part (text start end directoryp)
+  (let ((part (subseq text start end)))
+    (cond ((equal part "*") :wild)
+          ((and directoryp (equal part "**")) :wild-inferiors)
+          ((and directoryp (equal part "..")) :up)
+          (t part))))
 
 (defun %pathname (designator)
   (cond ((%pathnamep designator) designator)
         ((stringp designator)
-         (let ((text (copy-seq designator)) (split 0))
-           (dotimes (i (length text))
-             (when (eql (char text i) #\/) (setf split (1+ i))))
-           (%new-path text split)))
+         (let* ((text (copy-seq designator)) (n (length text))
+                (split 0) (dot nil) (parts nil) (root nil))
+           (dotimes (i n)
+             (let ((ch (char text i)))
+               (cond ((eql ch #\/)
+                      (unless root (setf root (if (zerop i) :absolute :relative)))
+                      (when (< split i) (push (%parse-part text split i t) parts))
+                      (setf split (1+ i) dot nil))
+                     ((and (eql ch #\.) (< split i)) (setf dot i)))))
+           (%new-path text split (when root (cons root (nreverse parts)))
+                      (when (< split n) (%parse-part text split (or dot n) nil))
+                      (when dot (%parse-part text (1+ dot) n nil))
+                      (when (< split n) :newest))))
         (t (error 'type-error :datum designator :expected-type '(or string pathname)))))
 
 (defun %namestring (path)
@@ -24,6 +41,83 @@
 (defun %file-namestring (designator)
   (let ((path (%pathname designator)))
     (subseq (%path-text path) (%path-split path))))
+
+(defun %copy-part (part)
+  (if (stringp part) (copy-seq part) part))
+
+(defun %pathname-host (path &key (case :local))
+  (%require (member case '(:common :local)))
+  (%pathname path)
+  :unspecific)
+
+(defun %pathname-device (path &key (case :local))
+  (%require (member case '(:common :local)))
+  (%pathname path)
+  nil)
+
+(defun %pathname-directory (path &key (case :local))
+  (%require (eq case :local))
+  (mapcar #'%copy-part (%path-directory (%pathname path))))
+
+(defun %pathname-name (path &key (case :local))
+  (%require (eq case :local))
+  (%copy-part (%path-name (%pathname path))))
+
+(defun %pathname-type (path &key (case :local))
+  (%require (eq case :local))
+  (%copy-part (%path-type (%pathname path))))
+
+(defun %pathname-version (path)
+  (%path-version (%pathname path)))
+
+(defun %directory-parts (directory)
+  (cond ((null directory) nil)
+        ((stringp directory) (list :absolute (copy-seq directory)))
+        ((eq directory :wild) '(:absolute :wild-inferiors))
+        (t
+         (%require (and (consp directory) (member (car directory) '(:absolute :relative))))
+         (let ((parts nil))
+           (dolist (part (cdr directory))
+             (if (and (eq part :back) (or (stringp (car parts)) (eq (car parts) :wild)))
+                 (pop parts)
+                 (progn
+                   (%require (or (stringp part) (member part '(:up :back :wild :wild-inferiors))))
+                   (push (%copy-part part) parts))))
+           (cons (car directory) (nreverse parts))))))
+
+(defun %write-part (part stream)
+  (write-string (case part
+                  (:wild "*") (:wild-inferiors "**") ((:up :back) "..")
+                  (otherwise
+                   (%require (and (stringp part) (null (position #\/ part))))
+                   part))
+                stream))
+
+(defun %make-pathname (&key host device (directory nil dirp) (name nil namep)
+                            (type nil typep) (version nil versionp) defaults (case :local))
+  (%require (and (member host '(nil :unspecific)) (member device '(nil :unspecific))
+                 (eq case :local)))
+  (let* ((base (when defaults (%pathname defaults)))
+         (dir (%directory-parts (if (or dirp (null base)) directory (%path-directory base))))
+         (stem (%copy-part (if (or namep (null base)) name (%path-name base))))
+         (ext (%copy-part (if (or typep (null base)) type (%path-type base))))
+         (ver (if (or versionp (null base)) version (%path-version base)))
+         ;; As in Evergreen lib/boot.lisp, an absolute root contributes
+         ;; exactly one slash, followed by a slash after each component.
+         (prefix (with-output-to-string (out)
+                   (when (eq (car dir) :absolute) (write-char #\/ out))
+                   (dolist (part (cdr dir))
+                     (%write-part part out)
+                     (write-char #\/ out))))
+         (text (with-output-to-string (out)
+                 (write-string prefix out)
+                 (when stem (%write-part stem out))
+                 (when (and ext (not (eq ext :unspecific)))
+                   (write-char #\. out)
+                   (%write-part ext out)))))
+    (%require (or (null ver) (member ver '(:newest :wild :unspecific))
+                  (and (integerp ver) (plusp ver))))
+    (%new-path text (length prefix) dir stem ext ver)))
 
 (defun %parse-namestring (thing &optional host defaults &key (start 0) end junk-allowed)
   ;; Every character in a physical Unix namestring belongs to the path.
@@ -42,3 +136,13 @@
           (unless (and (integerp limit) (<= start limit) (<= limit (length thing)))
             (error 'type-error :datum limit :expected-type (list 'integer start (length thing))))
           (values (%pathname (subseq thing start limit)) limit)))))
+
+(defun %home-path (home host)
+  (when (and (member host '(nil :unspecific)) home (plusp (length home))
+             (eql (char home 0) #\/))
+    (%pathname (if (eql (char home (1- (length home))) #\/)
+                   home (concatenate 'string home "/")))))
+
+(defun %translate-logical-pathname (designator)
+  ;; Unix physical designators require no translation.
+  (%pathname designator))

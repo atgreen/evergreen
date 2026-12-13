@@ -4,8 +4,8 @@ use std::io::IsTerminal;
 pub(super) fn dump(compiler: &mut Window, entry: usize, path: &str) -> Result<(), String> {
     compiler.record_helpers();
     let nil = compiler.conses.nil();
-    let text = compiler.conses.string("nil").ok_or("allocation failed")?;
-    let result = unsafe { compiler.invoke_compiler(entry, &[text, 4, nil]) }
+    // A NIL source initializes the libraries without starting a user session.
+    let result = unsafe { compiler.invoke_compiler(entry, &[nil, 4, nil]) }
         .map_err(|e| format!("core compilation failed ({e})"))?;
     let [4, _, fields, _, _, _] = result.as_slice() else {
         return Err("invalid core reply".into());

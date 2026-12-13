@@ -23,6 +23,7 @@
       (eq name (standard-name s "*GENSYM-COUNTER*"))
       (eq name (standard-name s "*PRINT-READABLY*"))
       (eq name (standard-name s "*PRINT-ESCAPE*"))
+      (eq name (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*"))
       (eq name (standard-name s "*READ-EVAL*"))
       (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))
@@ -297,6 +298,9 @@
                  ((member type (list (named "CLASS") (named "STANDARD-CLASS") (named "BUILT-IN-CLASS")))
                   (list (if host '%class-instance-p (mop-symbol s "%CLASS-INSTANCE-P"))
                         value (list 'quote type)))
+                 ;; The physical library has no logical hosts yet.
+                 ((eq type (named "LOGICAL-PATHNAME"))
+                  (list 'progn value nil))
                  ((eq type (named "PATHNAME"))
                   (list (named "PATHNAMEP") value))
                  ((eq type (named "NUMBER"))

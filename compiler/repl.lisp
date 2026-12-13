@@ -13,7 +13,7 @@
          (specials (list registry (intern "*GENERATOR*" (world-number-package w))
                          (condition-symbol s "*HANDLERS*") (condition-symbol s "*RESTARTS*")
                          (condition-symbol s "*ASSOCIATIONS*") '* '** '***))
-         (roots 0) (first t) (published 0))
+         (roots 0) (first t) (starting t) (published 0))
     (setf (session-root s)
           (apply-declarations (session-root s)
                               `((special *standard-output* ,transcript ,reader-package ,@specials))))
@@ -53,7 +53,7 @@
                      (setf (aref objects i)
                            (coerce (emit-seed (aref cores i) (1+ slot) 1) 'simple-vector)))
                    (cold-unit-fields s objects (position entry batch) batch slots roots))))
-             (compile-form (form)
+             (compile-form (form start-session)
                (let* ((op (and (consp form) (car form)))
                       (switchp (eq op 'in-package))
                       (top (member op '(defun defmacro defparameter defvar defconstant
@@ -81,6 +81,9 @@
                         ,@(cond (first `((setf ,registry (,(intern "%LOAD" packages) ',rows))
                                          (setf *gensym-counter* 0) (setf *read-eval* t)))
                                 (updates `((,(intern "%EXTEND-REGISTRY" packages) ',updates))))
+                        ,@(when start-session
+                            `((setf *default-pathname-defaults*
+                                    (pathname (or (egcl-ext:getcwd) "")))))
                         ,@(when (or first switchp)
                             `((setf *package* (find-package ,(public-package-name w (world-current w))))))
                         (let ((*standard-output* (make-string-output-stream)))
@@ -105,17 +108,21 @@
                      (dotimes (i published) (setf (aref bodies i) nil))
                      fields))))
              (step-input (text package)
+               ;; This runs before the first read in a restored compiler.
+               (when (and starting text)
+                 (setf *default-pathname-defaults* (pathname (or (egcl-ext:getcwd) ""))))
                (when (and package (target-find-package w package)) (select-package w package))
                (let ((start (length names)) (pkg (world-current w)) (ok nil))
                  (unwind-protect
-                      (with-input-from-string (in text)
+                      (with-input-from-string (in (or text "nil"))
                         (let ((form (catch 'need-line
                                       (let ((*reading-line* t))
                                         (handler-case (list (read-target w in nil +end+))
                                           (end-of-file () nil))))))
                           (cond ((null form) (values 1 (prompt)))
                                 ((eq (car form) +end+) (values 0 (prompt)))
-                                (t (let ((fields (compile-form (car form))))
+                                (t (let ((fields (compile-form (car form) (and starting text))))
+                                     (when text (setf starting nil))
                                      (setf ok t)
                                      (values 2 (prompt) fields (symbol-index s transcript)
                                              (symbol-index s reader-package) (file-position in)))))))

@@ -558,12 +558,28 @@ symbol calls consult the active helper table. Ordinary file bodies
 continue to use native linkage slots.
 
 The [physical pathname library](../lisp/pathnames.lisp) runs in
-the SBCL preview and in the target. Unix string designators create
-a traced object with a private copy of the text and the index after
-the final slash. NAMESTRING, DIRECTORY-NAMESTRING and FILE-NAMESTRING
-return fresh strings. This first slice does not parse logical hosts,
-resolve symlinks or accept streams. Pathname literals cannot yet cross
-the cold image boundary.
+the SBCL preview and in the target. Unix pathnames keep the original
+spelling and private copies of the directory, name, type and version.
+A leading dot alone does not introduce a type. Directory components
+retain :UP for ".." and represent whole-component wildcards explicitly.
+MAKE-PATHNAME distinguishes omitted components from explicit NIL when
+copying defaults. Directory :BACK cancels a preceding normal component.
+The local host is :UNSPECIFIC and the device is NIL. Only local spelling
+is supported for names, types and directories. USER-HOMEDIR-PATHNAME
+uses an absolute HOME when available.
+
+The compiler and user image initialize *DEFAULT-PATHNAME-DEFAULTS*
+from the launch directory, falling back to an empty physical pathname
+when the process cannot provide a namestring. A NIL source in the
+interactive compiler protocol requests the initial library batch for
+dumping. The first actual input after restore initializes the compiler
+before reading and the user window before executing the form. Neither
+later forms nor CHDIR overwrite a Lisp binding. Generated &KEY names
+also enter the target keyword registry so macro calls using MAKE-PATHNAME
+share the keyword identities compiled into the image.
+
+Logical hosts, pattern matching, stream designators and pathname
+literal transport remain open. The current objects are all physical.
 
 Cold file calls to missing public functions signal UNDEFINED-FUNCTION
 with the referenced name at invocation. This permits independent code

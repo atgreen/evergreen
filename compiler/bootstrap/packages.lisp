@@ -403,6 +403,8 @@
          (let ((,registry (,(intern "%LOAD" pkg) ',descriptors)))
            (declare (special ,registry))
            (let ((,(standard-name s "*PACKAGE*") (,(standard-name s "FIND-PACKAGE") ,current))
+                 (,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
+                  (,(intern "%PATHNAME" pkg) (or (,(intern "%GETCWD" pkg)) "")))
                  (,(standard-name s "*GENSYM-COUNTER*") 0)
                  (,(standard-name s "*PRINT-READABLY*") nil)
                  (,(standard-name s "*PRINT-ESCAPE*") t)

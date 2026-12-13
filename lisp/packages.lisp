@@ -540,3 +540,6 @@
         ((hash-table-p x) 'hash-table)
         ((packagep x) 'package)
         (t t)))
+
+(defun %user-homedir-pathname (&optional host)
+  (%home-path (%getenv "HOME") host))

@@ -61,7 +61,23 @@
           (lambda (a b &optional env)
             (checked-environment s env)
             (%subtypep (type-name a) (type-name b)))))
-  (setf (gethash (standard-name s "PATHNAMEP") (session-helpers s)) #'%pathnamep
+  (let ((defaults (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")))
+    (proclaim `(special ,defaults))
+    (pushnew defaults (session-special-names s))
+    (setf (gethash defaults (session-compile-values s))
+          (%pathname (namestring (truename "./")))))
+  (setf (gethash (standard-name s "USER-HOMEDIR-PATHNAME") (session-helpers s))
+        (lambda (&optional host) (%home-path (sb-ext:posix-getenv "HOME") host))
+        (gethash (standard-name s "TRANSLATE-LOGICAL-PATHNAME") (session-helpers s))
+        #'%translate-logical-pathname
+        (gethash (standard-name s "MAKE-PATHNAME") (session-helpers s)) #'%make-pathname
+        (gethash (standard-name s "PATHNAME-HOST") (session-helpers s)) #'%pathname-host
+        (gethash (standard-name s "PATHNAME-DEVICE") (session-helpers s)) #'%pathname-device
+        (gethash (standard-name s "PATHNAME-DIRECTORY") (session-helpers s)) #'%pathname-directory
+        (gethash (standard-name s "PATHNAME-NAME") (session-helpers s)) #'%pathname-name
+        (gethash (standard-name s "PATHNAME-TYPE") (session-helpers s)) #'%pathname-type
+        (gethash (standard-name s "PATHNAME-VERSION") (session-helpers s)) #'%pathname-version
+        (gethash (standard-name s "PATHNAMEP") (session-helpers s)) #'%pathnamep
         (gethash (standard-name s "PARSE-NAMESTRING") (session-helpers s)) #'%parse-namestring
         (gethash (standard-name s "PATHNAME") (session-helpers s)) #'%pathname
         (gethash (standard-name s "NAMESTRING") (session-helpers s)) #'%namestring
@@ -264,6 +280,7 @@
                   (position (standard-name s "*PRINT-ESCAPE*") (session-symbol-pool s))
                   (position (standard-name s "*PRINT-READABLY*") (session-symbol-pool s))
                   (position (standard-name s "*READ-EVAL*") (session-symbol-pool s))
+                  (position (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*") (session-symbol-pool s))
                   (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
           (allocate-slot (intern "%FIND-PACKAGE" packages)))
         (when (some (lambda (n) (and (symbolp n) (eq (symbol-package n) packages))) names)
