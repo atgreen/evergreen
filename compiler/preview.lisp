@@ -279,9 +279,10 @@
     (loop while (some #'simplify cores))))
 
 (defun pack-local-homes (core)
-  ;; A temporary defined before any read and confined to one straight
-  ;; line region can share a home with temporaries in other regions.
-  ;; Keep all arguments, the environment, and cross-edge values distinct.
+  ;; Labels delimit single-entry regions. Branches can leave a region
+  ;; early, but cannot bypass a definition and resume within the region.
+  ;; Share only temporaries written before any read and confined to one
+  ;; region. Keep arguments, the environment and typed homes distinct.
   (let* ((n (core-function-homes core))
          (owner (make-array n :initial-element nil))
          (index (make-array n))
@@ -298,8 +299,7 @@
         (multiple-value-bind (reads dst outputs) (egcl.abi::decode-operands contract args n)
           (dolist (i reads) (visit i nil))
           (when dst (visit dst t))
-          (dolist (i outputs) (visit i t)))
-        (unless (eq :next (egcl.abi::core-contract-control contract)) (incf block))))
+          (dolist (i outputs) (visit i t)))))
     (let ((counts (make-array (1+ block) :initial-element 0)))
       (dotimes (i n)
         (when (eq :fixed (aref owner i))

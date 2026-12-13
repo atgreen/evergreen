@@ -418,8 +418,19 @@ the octet buffer, writes positive and negative fields, and emits two
 sites sharing a sampling stub. Compare every byte and fixup against the
 host, resolving uninterned labels to offsets. These bytes have pending
 relocations. The probe does not install or execute the resulting stub.
-The target currently supports fixnum products, BYTE and LDB. Full-width
-tagged immediates still need arithmetic beyond the fixnum range.
+
+Run `cargo test --release --test selfhost` for the complete emitter.
+The [installation test](../runtime/tests/selfhost.rs) combines the
+generated ABI, Core and all of compiler/template.lisp with an
+[increment function expressed in Core](../tests/selfhost/native.lisp).
+T1 and allocated T2 each run EMIT-BASELINE. The test compares every
+object byte with the same emitter running on SBCL, then verifies,
+installs and calls each EGCL-produced object in a fresh runtime window.
+The function must return exactly one value, 42, for the argument 41.
+
+The bootstrap compiler still runs on SBCL. The probe supplies Core
+directly and covers small fixnum immediates. Full-width tagged
+immediates still need arithmetic beyond the fixnum range.
 
 The [destructuring probe](../tests/selfhost/destructure.lisp) exercises
 the binding patterns used to unpack compiler operands. The target
