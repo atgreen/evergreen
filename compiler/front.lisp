@@ -62,6 +62,7 @@ slots. Assign each ID before following either edge, including backedges."
                                     "SYMBOL-NAME" "KEYWORDP"
                                     "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
                                     "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
+                                    "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
@@ -112,7 +113,8 @@ slots. Assign each ID before following either edge, including backedges."
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
            (cell-ops (when packages
-                       (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME")
+                       (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
+                                           "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
                              collect (intern name packages))))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
@@ -625,6 +627,16 @@ slots. Assign each ID before following either edge, including backedges."
                 (destructuring-bind (place rhs) (cdr x)
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
+                  (when (and packages (consp place))
+                    (cond ((eq (car place) (standard-name s "GET"))
+                           (destructuring-bind (symbol key &optional default) (cdr place)
+                             (return-from expanded-expr
+                               (named-call (list (intern "%PUTPROP" packages) symbol key default rhs)
+                                           vars nil))))
+                          ((eq (car place) (standard-name s "SYMBOL-PLIST"))
+                           (destructuring-bind (symbol) (cdr place)
+                             (return-from expanded-expr
+                               (named-call (list (intern "%SET-PLIST" packages) symbol rhs) vars nil))))))
                   (when (and (consp place) (eq (car place) (standard-name s "SYMBOL-VALUE")))
                     (destructuring-bind (symbol) (cdr place)
                       (return-from expanded-expr

@@ -114,6 +114,43 @@
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
   (%clear-cell symbol))
 
+(defun %symbol-plist (symbol)
+  (%require (symbolp symbol))
+  (%read-plist symbol))
+
+(defun %set-plist (symbol plist)
+  (%require (and (symbolp symbol) (listp plist)))
+  (%write-plist symbol plist))
+
+(defun %property-cell (plist key)
+  (loop while plist do
+    (progn
+      (when (eq (car plist) key) (return-from %property-cell (cdr plist)))
+      (setf plist (cdr (cdr plist)))))
+  nil)
+
+(defun %get (symbol key &optional default)
+  (let ((cell (%property-cell (symbol-plist symbol) key)))
+    (if cell (car cell) default)))
+
+(defun %putprop (symbol key default value)
+  (declare (ignore default))
+  (let* ((plist (symbol-plist symbol)) (cell (%property-cell plist key)))
+    (if cell (%write-car cell value)
+        (%write-plist symbol (cons key (cons value plist))))
+    value))
+
+(defun %remprop (symbol key)
+  (let ((tail (symbol-plist symbol)) (previous nil))
+    (loop while tail do
+      (let ((next (cdr (cdr tail))))
+        (when (eq (car tail) key)
+          (if previous (%write-cdr previous next) (%write-plist symbol next))
+          (return-from %remprop t))
+        (setf previous (cdr tail))
+        (setf tail next)))
+    nil))
+
 (defun %copy-symbol (symbol &optional copy-properties)
   (%require (not copy-properties))
   (make-symbol (symbol-name symbol)))

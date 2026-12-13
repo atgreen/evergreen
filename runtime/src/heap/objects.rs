@@ -28,6 +28,7 @@ pub(super) enum Field {
     Element(usize),
     SymbolHome,
     SymbolValue,
+    SymbolPlist,
 }
 
 impl Object {
@@ -156,12 +157,18 @@ impl Objects {
         self.insert(Object::Slots(words.into_boxed_slice()))
     }
 
-    pub(crate) fn symbol(&mut self, linkage: usize, name: usize, home: usize) -> Option<usize> {
+    pub(crate) fn symbol(
+        &mut self,
+        linkage: usize,
+        name: usize,
+        home: usize,
+        nil: usize,
+    ) -> Option<usize> {
         let mut words = Vec::new();
         words.try_reserve_exact(3).ok()?;
-        words.push(Block([header(SYMBOL_LAYOUT, 5).ok()? as usize, linkage]));
+        words.push(Block([header(SYMBOL_LAYOUT, 6).ok()? as usize, linkage]));
         words.push(Block([name, home]));
-        words.push(Block([crate::abi::MARKER_TAG as usize, 0]));
+        words.push(Block([crate::abi::MARKER_TAG as usize, nil]));
         self.insert(Object::Slots(words.into_boxed_slice()))
     }
 
@@ -266,6 +273,13 @@ impl Objects {
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[0])
     }
 
+    pub(crate) fn symbol_plist(&self, value: usize) -> Option<usize> {
+        let Object::Slots(words) = self.get(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[1])
+    }
+
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
         if obj.header()? as u32 == SYMBOL_LAYOUT {
@@ -303,6 +317,7 @@ impl Objects {
         let index = match (obj.header()? as u32, field) {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
             (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
+            (SYMBOL_LAYOUT, Field::SymbolPlist) => 3,
             (SYMBOL_LAYOUT, _) => return None,
             (_, Field::Element(index)) => index,
             _ => return None,
@@ -440,7 +455,7 @@ mod tests {
         let raw = heap.cons(2, 4).unwrap();
         let name = heap.string("name").unwrap();
         let home = heap.string("home").unwrap();
-        let mut roots = [heap.objects.symbol(raw, name, home).unwrap()];
+        let mut roots = [heap.objects.symbol(raw, name, home, heap.nil()).unwrap()];
         let hash = heap.identity_hash(roots[0]).unwrap();
         for pass in 0..3 {
             let report = heap.collect(&mut roots, pass == 2).unwrap();
@@ -456,6 +471,21 @@ mod tests {
             assert_eq!(words[0].0[1], raw);
             assert_eq!(heap.string_value(words[1].0[0]).as_deref(), Some("name"));
             assert_eq!(heap.string_value(words[1].0[1]).as_deref(), Some("home"));
+        }
+        assert_eq!(heap.objects.symbol_plist(roots[0]), Some(heap.nil()));
+        // Test each barrier alone so a dirty value slot cannot mask
+        // a missing barrier on the adjacent property list.
+        let tail = heap.cons(8, heap.nil()).unwrap();
+        let plist = heap.cons(2, tail).unwrap();
+        assert!(heap.store_symbol_plist(roots[0], plist));
+        for cards in [1, 1, 0] {
+            let report = heap.collect(&mut roots, false).unwrap();
+            assert_eq!(report.scanned_cards, cards);
+            let moved = heap.objects.symbol_plist(roots[0]).unwrap();
+            assert_ne!(moved, plist);
+            let (key, rest) = heap.fields(moved).unwrap();
+            assert_eq!(key, 2);
+            assert_eq!(heap.fields(rest), Some((8, heap.nil())));
         }
         let young = heap.cons(6, 8).unwrap();
         assert!(heap.store_symbol_value(roots[0], young));

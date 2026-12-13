@@ -111,6 +111,15 @@
     ;; Expand target control names only inside the compiled host helper.
     ;; Quoted source keeps its target symbols and never receives host macros.
     (when (world-package-library (session-world s))
+      (let ((table `(world-plists ',(session-world s))))
+        (push `((setf ,(standard-name s "SYMBOL-PLIST")) (value symbol)
+                (check-type symbol symbol)
+                (check-type value list)
+                (setf (gethash symbol ,table) value)) bindings)
+        (push `((setf ,(standard-name s "GET")) (value symbol key &optional default)
+                (declare (ignore default))
+                (check-type symbol symbol)
+                (setf (getf (gethash symbol ,table) key) value)) bindings))
       (let ((aliases
               (loop for op in '(when unless block return return-from multiple-value-bind push setf)
                     for rest = (gensym)

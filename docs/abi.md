@@ -271,7 +271,7 @@ symbols can die. Installing a function definition on a fresh symbol
 remains open.
 
 Primitive version 17 adds a fifth word to each movable symbol, a traced
-global value initialized to the unbound marker. Skip the padding word.
+global value initialized to the unbound marker.
 Core `:symbol-cell dst mode symbol [operand]` calls the noncollecting
 helper at execution offset 312. Mode 0 reads with a Lisp fallback for
 an unbound cell, mode 1 stores and returns the supplied value, and mode
@@ -286,9 +286,17 @@ name record. Movable symbols store through the card barrier at word 3.
 Neither operation changes the linkage address or the symbol value.
 Lisp owns package identity and decides when a home changes.
 
+Primitive version 19 uses word 5 (former padding) for the movable symbol's
+traced property list, initially NIL. Modes 4 and 5 read and write that
+list. Pinned symbols use a separate window root per symbol plus one for
+NIL. Property lists are independent of dynamic bindings. Modes 6 and 7
+store a cons car or cdr with the usual generational barrier. All three
+stores return the supplied value. Lisp handles indicator identity, order,
+and destructive replacement and removal.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 18.
+Rebuild older native objects for call version 5 and primitive version 19.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

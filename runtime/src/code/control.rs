@@ -39,15 +39,21 @@ struct Record {
 pub(super) struct Chain<'a> {
     bindings: Table,
     globals: &'a mut [AtomicUsize],
+    plists: &'a mut [usize],
     symbols: &'a [super::Symbol],
     records: Vec<Record>,
     target: usize,
 }
 
 impl<'a> Chain<'a> {
-    pub fn new(globals: &'a mut [AtomicUsize], symbols: &'a [super::Symbol]) -> Self {
+    pub fn new(
+        globals: &'a mut [AtomicUsize],
+        symbols: &'a [super::Symbol],
+        plists: &'a mut [usize],
+    ) -> Self {
         Self {
             globals,
+            plists,
             symbols,
             ..Self::default()
         }
@@ -86,6 +92,7 @@ impl<'a> Chain<'a> {
                 _ => None,
             })
             .chain(self.bindings.roots())
+            .chain(self.plists.iter_mut())
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
     }
 
@@ -169,6 +176,36 @@ pub(super) unsafe extern "C" fn symbol_cell(
     let exec = unsafe { &mut *exec };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if mode >= 4 {
+        let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+        heap.advance(exec.cons_next);
+        let result = match (mode, args) {
+            (4, &[symbol]) | (5, &[symbol, _]) => {
+                // NIL has a list tag and occupies the final pinned root.
+                let index = if symbol == exec.nil {
+                    Some(chain.symbols.len())
+                } else {
+                    chain.index(symbol)
+                };
+                if let Some(i) = index {
+                    if mode == 5 {
+                        chain.plists[i] = args[1];
+                    }
+                    Some(chain.plists[i])
+                } else if mode == 5 {
+                    heap.store_symbol_plist(symbol, args[1]).then_some(args[1])
+                } else {
+                    heap.objects.symbol_plist(symbol)
+                }
+            }
+            (6 | 7, &[pair, value]) => heap.store(pair, mode == 7, value).then_some(value),
+            _ => None,
+        };
+        return result.unwrap_or_else(|| {
+            exec.pending = exec.type_error;
+            0
+        });
+    }
     if let (3, &[symbol, home]) = (mode, args) {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
         let changed = if chain.index(symbol).is_some() {

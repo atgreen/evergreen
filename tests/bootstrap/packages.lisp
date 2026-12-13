@@ -103,3 +103,26 @@
                    "(defvar car 1)" "(defconstant *late* 1)" "(defvar *bad* 1 2)"))
       (assert (nth-value 1 (ignore-errors (source bad)))))))
 (format t "Special declarations, isolated host values and ordered load actions passed.~%")
+
+;; Keywords are shared with SBCL. Neither their host properties nor those
+;; in another target world may be visible to a cross-compiled helper.
+(let ((old (symbol-plist :plist-probe)))
+  (dotimes (i 2)
+    (let* ((w (make-world)) (s (new-session w)))
+      (setf (world-package-library w) (define-package w "EGCL-PACKAGES"))
+      (install-package-helpers s)
+      (with-input-from-string (in
+          "(eval-when (:compile-toplevel)
+             (defun property-check ()
+               (let ((before (symbol-plist :plist-probe)))
+                 (setf (symbol-plist :plist-probe) (list :a 1))
+                 (setf (get :plist-probe :b 0) 2)
+                 (list before (get :plist-probe :b)
+                       (remprop :plist-probe :a)
+                       (get :plist-probe :a :missing)))))")
+        (process-source s in))
+      (assert (equal '(nil 2 t :missing)
+                     (funcall (gethash (target-symbol w nil "PROPERTY-CHECK")
+                                       (session-helpers s)))))
+      (assert (eq old (symbol-plist :plist-probe))))))
+(format t "Target symbol property isolation passed.~%")

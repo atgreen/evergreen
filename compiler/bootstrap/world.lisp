@@ -9,6 +9,7 @@
   (packages (make-hash-table :test #'equal))
   (names (make-hash-table))
   (symbols (make-hash-table))
+  (plists (make-hash-table :test #'eq))
   (features '(:egcl :common-lisp :ansi-cl))
   evaluator current vector-package hash-package sequence-package condition-package condition-plans stream-package
   package-library (keywords (make-hash-table :test #'equal))
@@ -100,7 +101,7 @@
                     "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "CHAR" "SCHAR" "CHAR-CODE" "AREF" "LOGAND" "RETURN"
                     "ETYPECASE" "KEYWORD" "SATISFIES" "MEMBER" "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
                     "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
-                    "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND"
+                    "GET" "REMPROP" "SYMBOL-PLIST" "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND"
                     "CELL-ERROR" "CELL-ERROR-NAME" "UNBOUND-VARIABLE"
                     "PACKAGE-ERROR" "PACKAGE-ERROR-PACKAGE"
                     "PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES" "*PACKAGE*"

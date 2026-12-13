@@ -166,7 +166,7 @@ unsafe extern "C" fn instance(
         let &[name, home] = slots else {
             return allocation_result(exec, None, false);
         };
-        objects.symbol(0, name, home)
+        objects.symbol(0, name, home, exec.nil)
     } else if layout == CALLABLE_LAYOUT {
         // Only a pinned function descriptor can back a closure. As with
         // indirect calls, operands must be valid tagged Lisp values.
@@ -520,6 +520,7 @@ pub struct Window {
     literal_roots: *mut [usize],
     formats: format::Formats,
     globals: Box<[AtomicUsize]>,
+    plists: Box<[usize]>,
     pub conses: ConsSpace,
     pub numbers: Numbers,
     pub last_deopts: usize,
@@ -575,6 +576,7 @@ impl Window {
             unsafe { base.as_ptr().cast::<usize>().add(first) },
             root_count,
         );
+        let conses = ConsSpace::new(4096 + cells.len());
         let mut window = Self {
             identity: Default::default(),
             epochs: (0..slots).map(|_| std::cell::Cell::new(0)).collect(),
@@ -596,7 +598,8 @@ impl Window {
                     linkage: 0,
                 })
                 .collect(),
-            conses: ConsSpace::new(4096 + cells.len()),
+            plists: vec![conses.nil(); symbols + 1].into_boxed_slice(),
+            conses,
             numbers: Numbers::default(),
             last_deopts: 0,
             packets: Packets::default(),
@@ -1221,7 +1224,7 @@ impl Window {
             args
         };
         let mut prefix = [0; 4];
-        let mut chain = control::Chain::new(&mut self.globals, &self.symbols);
+        let mut chain = control::Chain::new(&mut self.globals, &self.symbols, &mut self.plists);
         let requested = force || self.conses.objects.due();
         let mut exec = Execution {
             heap: std::ptr::from_mut(&mut self.conses).cast(),

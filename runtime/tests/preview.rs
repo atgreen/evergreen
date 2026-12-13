@@ -1903,6 +1903,21 @@ fn ordered_initializers() {
 }
 
 #[test]
+fn symbol_properties() {
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--script",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/plists.lisp"),
+            ],
+            Ok("T\n(4 3 2 1)\nNIL\nNIL\n1\nNIL\nT\n3\nNIL\n42\nT\nT\n(12)\n"),
+        );
+    }
+}
+
+#[test]
 fn asdf_package_lookup() {
     // Link the complete EVAL-WHEN ending with NOTE-PACKAGE-FISHINESS.
     let source =
@@ -1918,6 +1933,13 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
+    // Close the surrounding EVAL-WHEN after GET-DUMMY-SYMBOL.
+    let dummy = dir.join("dummy.lisp");
+    let (through_dummy, _) = source
+        .split_once("  (defun nuke-symbol-in-package ")
+        .unwrap();
+    let checks = include_str!("../../tests/asdf/dummy.lisp");
+    std::fs::write(&dummy, format!("{through_dummy})\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -1935,6 +1957,10 @@ fn asdf_package_lookup() {
                 fish.to_str().unwrap(),
             ],
             Ok("(:HOST T)\n(T)\n((:NATIVE 42) T)\nNIL\n((:NATIVE 42) T)\nNIL\n"),
+        );
+        run(
+            &["--tier", tier, "--script", dummy.to_str().unwrap()],
+            Ok("(T T T T T T)\n(T T T T T T)\n"),
         );
         // The first list comes from a macro executing the host helpers.
         // The second exercises the same supplied UIOP definitions natively.
@@ -2001,6 +2027,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(dummy).unwrap();
     std::fs::remove_file(fish).unwrap();
     std::fs::remove_file(reify).unwrap();
     std::fs::remove_file(provider).unwrap();

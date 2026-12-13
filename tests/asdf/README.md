@@ -20,7 +20,7 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops at the GET writer in SET-DUMMY-SYMBOL (line 301). The
+The full provider stops at LOOP in NUKE-SYMBOL (line 322). The
 `asdf_package_lookup` regression links the complete source prefix
 through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
@@ -38,6 +38,11 @@ The [fishiness probe](fishiness.lisp) calls RECORD-FISHY inside a
 compile-time macro. Native execution starts with the original list
 and runs NOTE-PACKAGE-FISHINESS both enabled and dynamically disabled.
 This checks DEFVAR, PUSH and the two supplied macro expanders.
+
+The [dummy symbol probe](dummy.lisp) closes the next EVAL-WHEN after
+GET-DUMMY-SYMBOL. Both the macro and native code start with an empty
+property list, create a fresh replacement and verify the reciprocal links
+and the reason returned on a second lookup.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

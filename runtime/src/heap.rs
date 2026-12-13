@@ -186,6 +186,13 @@ impl ConsSpace {
             .is_some()
     }
 
+    pub(crate) fn store_symbol_plist(&mut self, symbol: usize, value: usize) -> bool {
+        let young = self.young_reference(value);
+        self.objects
+            .write(symbol, objects::Field::SymbolPlist, value, young)
+            .is_some()
+    }
+
     pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
         let young = self.young_reference(home);
         self.objects
