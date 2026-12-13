@@ -196,6 +196,7 @@
       (helper "WRITE-CHAR" #'write-char)
       (helper "WRITE-STRING" #'write-string)
       (helper "STRING-EQUAL" #'%string-equal)
+      (helper "STRING-UPCASE" #'%string-upcase)
       (helper "CHAR-UPCASE" #'%char-upcase)
       (helper "STRING<" #'string<)
       (helper "STRING" #'string)

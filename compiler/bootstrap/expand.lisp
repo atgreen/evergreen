@@ -219,7 +219,7 @@
                  (list 'call-with-host-progv (list 'quote ',s) names values
                        (list* 'lambda nil forms)))
               aliases)
-        (dolist (op '("SETF" "PUSH" "PUSHNEW" "POP" "INCF" "DECF"))
+        (dolist (op '("SETF" "ROTATEF" "PUSH" "PUSHNEW" "POP" "INCF" "DECF"))
           (push `(,(standard-name s op) (&whole form &rest args)
                    (declare (ignore args))
                    (host-place-form ',s form ',(or env (session-root s))))

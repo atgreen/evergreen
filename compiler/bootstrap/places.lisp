@@ -123,7 +123,28 @@
                 `(progn ,(store-form s stores `(,putf ,reader ,key ,new) writer) ,new)
                 `(,op ,reader ,key ,fallback))))))
 
+;;; Evergreen lib/boot.lisp ROTATEF. Bind each place's stores to its
+;;; successor's values before any writer runs. Even a single place can
+;;; have side effects in its subforms.
+(defun expand-rotatef (s places env)
+  (when places
+    (let ((bindings nil) (stores nil) (writers nil) (readers nil))
+      (dolist (place places)
+        (multiple-value-bind (vars forms news put get) (target-place s place env)
+          (setf bindings (append bindings (mapcar #'list vars forms)))
+          (push news stores)
+          (push put writers)
+          (push get readers)))
+      (let ((body `(progn ,@(nreverse writers) nil))
+            (source (car (last readers))))
+        ;; Wrap inside out, starting with the last place and first reader.
+        (loop for names in stores for reader in readers do
+          (setf body (store-form s names source body) source reader))
+        `(let* ,bindings ,body)))))
+
 (defun install-place-macros (s)
+  (setf (gethash (standard-name s "ROTATEF") (session-macros s))
+        (lambda (form env) (expand-rotatef s (cdr form) env)))
   (let ((pkg (world-package-library (session-world s))))
     (when pkg
       (let ((putf (intern "%PUTF" pkg)))

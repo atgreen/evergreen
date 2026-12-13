@@ -34,3 +34,13 @@
           (return-from %string-equal nil))
         (setf start1 (+ start1 1) start2 (+ start2 1))))
     t))
+
+(defun %string-upcase (designator &key (start 0) end)
+  (let* ((text (string designator)) (n (length text)) (stop (or end n)))
+    (%size (- n (%size stop)))
+    (%size (- stop (%size start)))
+    (let ((result (copy-seq text)))
+      (loop while (not (eq start stop)) do
+        (setf (char result start) (%char-upcase (char text start))
+              start (+ start 1)))
+      result)))
