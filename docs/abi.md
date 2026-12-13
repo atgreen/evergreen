@@ -297,7 +297,7 @@ and destructive replacement and removal.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 22. Layout 12 identifies packed bit vectors.
+primitive version 23. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -313,6 +313,18 @@ the last alignment word. Neither the element nor the structure store
 protocol can modify this object. Construction uses the instance helper
 after a mapped poll. The helper can box a widened component and allocate
 the pair without an intervening collection.
+
+## Bootstrap exact arithmetic
+
+The noncollecting arithmetic helper takes two tagged arguments and a
+mode. Modes 0 and 1 add and subtract. Mode 2 divides, moving a negative
+denominator sign to the numerator before reduction. Modes 3 and 4
+return the numerator and positive denominator, ignoring the second
+operand. A zero return is valid. Check the execution record for a
+pending numeric error on zero divisors, unsupported operands or
+unrepresentable results. The pinned bootstrap arena still limits each
+ratio component to a signed 64-bit integer and standalone integers
+to fixnums.
 
 ## Linux x86-64 stack arguments
 

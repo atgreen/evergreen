@@ -1,0 +1,10 @@
+(in-package #:egcl.abi)
+
+(defun parts (x)
+  (list (numerator x) (denominator x) (typep x 'ratio)))
+
+(defun main ()
+  (let* ((x (/ -4 -6)) (y (/ -4 9)) (z (/ x y)))
+    (values (parts x) (parts y) (parts z) (parts (/ x))
+            (parts (/ 36 -2 3)) (parts (/ 0 y)) (parts (apply #'/ '(8 2 3)))
+            (eql z (/ (numerator z) (denominator z))))))

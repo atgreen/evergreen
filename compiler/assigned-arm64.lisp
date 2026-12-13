@@ -514,12 +514,13 @@
                (line "~A:" done)))
            (generic-arithmetic (id kind args)
              (when baseline (resume-label (list def rev id :before)))
-             (destructuring-bind (dst a b) args
+             (destructuring-bind (dst a &optional b) args
                (load-into 1 (list :slot a))
-               (load-into 2 (list :slot b))
-               (when profiling (sample id :tags))
+               (if b (load-into 2 (list :slot b)) (line "mov x2,#0"))
+               (when (and profiling (member kind '(:add :sub))) (sample id :tags))
                (line "mov x0,x28")
-               (line "mov x3,#~D" (if (eq kind :sub) 1 0))
+               (line "mov x3,#~D" (ecase kind (:add 0) (:sub 1) (:rational-divide 2)
+                                             (:rational-numerator 3) (:rational-denominator 4)))
                (line "ldr x9,[x28,#~D]" egcl.abi::+exec-arithmetic+)
                (line "blr x9")
                (line "ldr x9,[x28,#~D]" egcl.abi::+exec-pending+)
@@ -772,7 +773,8 @@
                 (ecase (if selected :selected kind)
                   (:selected (if (guarded-operation-p selected)
                                  (guarded selected) (arithmetic selected)))
-                  ((:add :sub) (generic-arithmetic id kind args))
+                  ((:add :sub :rational-divide :rational-numerator :rational-denominator)
+                   (generic-arithmetic id kind args))
                   (:aref
                    (when baseline (resume-label (list def rev id :before)))
                    (destructuring-bind (dst owner index) args

@@ -235,6 +235,16 @@
 
 #+egcl
 (progn
+  (defun %/ (x &optional (y nil supplied) &rest more)
+    (if supplied
+        (let ((result (%rational-divide x y)))
+          (dolist (divisor more result)
+            (setf result (%rational-divide result divisor))))
+        (%rational-divide 1 x)))
+
+  (defun %numerator (x) (%rational-numerator x))
+  (defun %denominator (x) (%rational-denominator x))
+
   (defun %complexp (x) (typep x 'complex))
 
   (defun %complex (real &optional (imag 0))

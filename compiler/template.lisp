@@ -1041,6 +1041,17 @@
                      #x48 #x83 #xc0 +list-tag+)
                (store-home dst 0)))
             (:numeric-failure (branch nil bad-number))
+            ((:rational-divide :rational-numerator :rational-denominator)
+             (destructuring-bind (dst lhs &optional rhs) operands
+               (load-home 6 lhs)
+               (if rhs (load-home 2 rhs) (emit #x31 #xd2))
+               (emit #x4c #x89 #xff #xb9)
+               (little c (ecase op (:rational-divide 2) (:rational-numerator 3)
+                                   (:rational-denominator 4)) 4)
+               (emit #x41 #xff #x57 +exec-arithmetic+
+                     #x49 #x83 #x7f +exec-pending+ 0)
+               (branch #x85 transfer)
+               (store-home dst 0)))
             ((:add :sub)
              (destructuring-bind (dst lhs rhs) operands
                (let ((slow (gensym)) (done (gensym)))

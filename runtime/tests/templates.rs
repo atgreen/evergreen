@@ -181,6 +181,9 @@ fn native_pipeline() {
     check_loop_codegen(&files);
     check_unroll(&files);
     let mut floats = Window::reserve(1).unwrap();
+    let ratios = ["RATIONAL-T1", "RATIONAL-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::rationals(&mut floats, &ratios);
     let complexes = ["COMPLEX-T1", "COMPLEX-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::complexes(&mut floats, &complexes);

@@ -353,20 +353,30 @@ unsafe extern "C" fn arithmetic(
     exec: *mut Execution,
     l: usize,
     r: usize,
-    subtract: usize,
+    operation: usize,
 ) -> usize {
     // All arguments come from the active trusted template invocation.
     let ctx = unsafe { &mut *exec };
     let result = (|| {
         let (a, b) = unsafe { rational_parts(l) }?;
-        let (c, d) = unsafe { rational_parts(r) }?;
-        let n = if subtract != 0 {
-            a * d - c * b
-        } else {
-            a * d + c * b
+        // Components are signed 64-bit integers. Negate only widened
+        // products so that even the minimum numerator is safe.
+        let (n, den) = match operation {
+            3 => (a, 1),
+            4 => (b, 1),
+            _ => {
+                let (c, d) = unsafe { rational_parts(r) }?;
+                match operation {
+                    0 => (a * d + c * b, b * d),
+                    1 => (a * d - c * b, b * d),
+                    2 if c < 0 => (-a * d, -b * c),
+                    2 if c > 0 => (a * d, b * c),
+                    _ => return None,
+                }
+            }
         };
         // The host entry retains exclusive ownership of this arena.
-        unsafe { &mut *ctx.numbers.cast::<Numbers>() }.rational(n, b * d)
+        unsafe { &mut *ctx.numbers.cast::<Numbers>() }.rational(n, den)
     })();
     result.unwrap_or_else(|| {
         ctx.pending = ctx.number_error;

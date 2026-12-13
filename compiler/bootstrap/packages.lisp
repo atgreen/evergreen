@@ -217,6 +217,8 @@
       (helper "1-" #'1-)
       (helper "AREF" #'aref)
       (helper "CHARACTERP" #'characterp)
+      (helper "NUMERATOR" #'numerator)
+      (helper "DENOMINATOR" #'denominator)
       (helper "COMPLEX" #'complex)
       (helper "COMPLEXP" #'complexp)
       (helper "REALPART" #'realpart)

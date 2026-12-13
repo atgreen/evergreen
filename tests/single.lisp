@@ -67,6 +67,13 @@
                   (5 :tag-test 5 2 1 :double-float)
                   (6 :return 3 4 5))))
 
+(defun rational-core ()
+  (make-core-function :arity 2 :homes 5
+    :operations '((1 :rational-divide 2 0 1)
+                  (2 :rational-numerator 3 2)
+                  (3 :rational-denominator 4 2)
+                  (4 :return 3 4))))
+
 (defun complex-core ()
   (make-core-function :arity 2 :homes 6
     :operations '((1 :make-complex 2 0 1)

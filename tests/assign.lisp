@@ -546,6 +546,10 @@
         (assert (= (weight 7) (if (zerop hot) 1 1001))))
       (when (eq target :x64) (save-assigned (format nil "WEIGHT-~D" hot) m)))))
 
+(let ((core (rational-core)))
+  (egcl.abi::save-test "RATIONAL-T1" 389 1 2 5 (core-function-operations core))
+  (save-assigned "RATIONAL-T2" (build-assigned-machine core 389 1)))
+
 (let ((core (complex-core)))
   (egcl.abi::save-test "COMPLEX-T1" 387 1 2 6 (core-function-operations core))
   (save-assigned "COMPLEX-T2" (build-assigned-machine core 387 1)))

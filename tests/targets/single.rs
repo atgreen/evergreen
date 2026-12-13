@@ -131,6 +131,29 @@ pub fn doubles(w: &mut Window, bodies: &[usize]) {
     }
 }
 
+pub fn rationals(w: &mut Window, bodies: &[usize]) {
+    let two_thirds = w.numbers.rational(2, 3).unwrap();
+    let negative = w.numbers.rational(-4, 9).unwrap();
+    let huge = w.numbers.rational(i64::MIN as i128, 3).unwrap();
+    let min = 1usize << 63;
+    let neg = |x: usize| x.wrapping_neg();
+    for &id in bodies {
+        for (x, y, n, d) in [
+            (8, neg(12), neg(4), 6),
+            (0, negative, 0, 2),
+            (two_thirds, negative, neg(6), 4),
+            (huge, huge, 2, 2),
+            (min, 2, min, 2),
+        ] {
+            let actual = unsafe { w.invoke_values(id, &[x, y], Some(&mut [])) }.unwrap();
+            assert_eq!(actual, [n, d]);
+        }
+        for args in [[2, 0], [min, neg(2)], [huge, 2], [single(1.0), 2]] {
+            assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
+        }
+    }
+}
+
 pub fn complexes(w: &mut Window, bodies: &[usize]) {
     let third = w.numbers.rational(1, 3).unwrap();
     // Just above a binary32 midpoint. Rounding through binary64 would

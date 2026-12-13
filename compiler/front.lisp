@@ -81,7 +81,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("*" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "PEEK-CHAR" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
@@ -148,7 +148,10 @@ slots. Assign each ID before following any edge, including backedges."
              (let ((pkg (lookup-package (session-world s) "EGCL-PRIM"))
                    (numbers (world-number-package (session-world s))))
                (append (when numbers
-                         (list (cons (intern "%MAKE-COMPLEX" numbers) :make-complex)
+                         (list (cons (intern "%RATIONAL-DIVIDE" numbers) :rational-divide)
+                               (cons (intern "%RATIONAL-NUMERATOR" numbers) :rational-numerator)
+                               (cons (intern "%RATIONAL-DENOMINATOR" numbers) :rational-denominator)
+                               (cons (intern "%MAKE-COMPLEX" numbers) :make-complex)
                                (cons (intern "%COMPLEX-REAL" numbers) :complex-real)
                                (cons (intern "%COMPLEX-IMAG" numbers) :complex-imag)))
                        (list (cons (find-symbol "SINGLE-BITS" pkg) :single-bits)
@@ -775,10 +778,10 @@ slots. Assign each ID before following any edge, including backedges."
                              (lexical-value (cdr dst))))))))
                ((assoc (car x) numeric-primitives)
                 (let ((op (cdr (assoc (car x) numeric-primitives))))
-                  (if (member op '(:words-double :make-complex))
+                  (if (member op '(:words-double :make-complex :rational-divide))
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
-                          (emit :poll)
+                          (unless (eq op :rational-divide) (emit :poll))
                           (apply #'new op words)))
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
