@@ -279,6 +279,16 @@ deterministic per-site generator selects intervals of 16–47 visits.
 Individual samples can miss rare behavior. A zero edge count never
 proves that an edge is unreachable.
 
+For DOTIMES and counted LOOP, the front end marks an exhaustion test
+only when the body leaves its zero-based counter alone. A nested write
+to the same home disqualifies the outer test. On x86-64 the detailed
+T1 sampler uses the current frame's tagged counter at the taken exit.
+Kind 25 uses the test's operation ID and records one heat event per
+normal completion. Sample keys 1 through 4 represent zero, 1–3, 4–15
+and at least 16 completed iterations. Recursion and suspended callers
+need no shared current count. Early transfers supply no exhaustion
+sample, so retain independent branch and side-exit evidence.
+
 The window drains its non-executable counters between invocations.
 The [Lisp policy](../compiler/profiles.lisp) halves the prior epoch once,
 merges batches, sorts by descending count then token and retains four
@@ -289,8 +299,7 @@ points. These are preliminary operation estimates. The future machine
 selector must also account for actual text and metadata sizes.
 
 The [cost experiment](../bench/calls/README.md#profiling-cost) keeps
-instrumentation opt-in. The preview has a single mutator. Per-activation
-trip distributions, closure and method tokens, worker contention and
+instrumentation opt-in. The preview has a single mutator. Closure and method tokens, worker contention and
 threshold-triggered enqueue are outside this measurement.
 
 ## From the preview to a general optimizer
@@ -467,7 +476,10 @@ entry, separate from inline paths and OSR imports.
 The profiled builder accepts the same opt-in switch with additional
 filters. Require a current header sample of at least 1,024 observations
 and at least 16 body entries per observed exit, counting at least one
-exit. Each side exit needs at least 256 current samples with 99% or more
+exit. Also require a current completion histogram with a strict majority
+in the longest bin. This rejects a skewed workload where a few large
+invocations account for most backedges. Each side exit needs at least
+256 current samples with 99% or more
 fallthrough. Charge three extra bodies and two control operations to
 an experimental per-job budget of 50 Core operations on x86-64 or 38
 on AArch64. These limits admit at most 16 or 12 operations respectively

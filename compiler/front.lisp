@@ -3,7 +3,7 @@
 
 (defvar *elide-snapshots* t)
 
-(defstruct core-function name arity minimum rest-p homes operations types notinline (recovery :all))
+(defstruct core-function name arity minimum rest-p homes operations types notinline trip-tests (recovery :all))
 
 (defun symbol-index (s symbol)
   (unless (symbol-home (session-world s) symbol)
@@ -65,6 +65,7 @@ slots. Assign each ID before following either edge, including backedges."
            ;; A ranged entry adds a tagged count after the positional homes.
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
+           (trip-tests nil) (active-counters nil)
            (array-operators (mapcar (lambda (name) (standard-name s name))
                                     '("VECTOR" "MAKE-ARRAY" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF")))
            (notinline nil)
@@ -266,7 +267,13 @@ slots. Assign each ID before following either edge, including backedges."
                (emit :label head)
                (emit :poll)
                (emit :exit-ge i limit end)
-               (in-scope (bind-variable env var :lexical) (lambda () (forms body bindings)))
+               ;; The induction home counts completed iterations exactly
+               ;; unless the body writes it, including from a nested loop.
+               (let ((counter (cons i id)))
+                 (push counter active-counters)
+                 (in-scope (bind-variable env var :lexical) (lambda () (forms body bindings)))
+                 (pop active-counters)
+                 (when (cdr counter) (push (cdr counter) trip-tests)))
                (emit :add i i (constant 1))
                (emit :jump head)
                (emit :label end)
@@ -419,7 +426,10 @@ slots. Assign each ID before following either edge, including backedges."
                     (let ((src (expr rhs vars)))
                       (if (consp (cdr dst))
                           (progn (emit :write-special src (third dst)) src)
-                          (progn (emit :copy (cdr dst) src) (cdr dst)))))))
+                          (let ((counter (assoc (cdr dst) active-counters)))
+                            (when counter (setf (cdr counter) nil))
+                            (emit :copy (cdr dst) src)
+                            (cdr dst)))))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
                   (new :char-code (expr arg vars))))
@@ -825,7 +835,7 @@ slots. Assign each ID before following either edge, including backedges."
                  (finish-forms body bindings)))))
         (if macro-p (macro-body) (function-body))
         (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
-                            :operations (nreverse ops) :types types :notinline notinline :recovery nil)))))
+                            :operations (nreverse ops) :trip-tests trip-tests :types types :notinline notinline :recovery nil)))))
 
 (defun forward-result-calls (core)
   ;; No intervening cleanup, binding restoration or poll needs a saved
@@ -886,11 +896,18 @@ slots. Assign each ID before following either edge, including backedges."
           (when (eq (second op) :structure)
             (setf (fourth op) (apply #'resolve (fourth op)))))))))
 
+(defun emit-core-t1 (core id revision)
+  (let ((egcl.abi::*profile-trip-tests*
+          (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))
+            (let ((sites (make-hash-table)))
+              (dolist (test (core-function-trip-tests core) sites)
+                (setf (gethash test sites) t))))))
+    (egcl.abi::emit-baseline id revision (core-function-arity core)
+                            (core-function-homes core) (core-function-operations core)
+                            (core-function-minimum core) (core-function-rest-p core))))
+
 (defun emit-seed (core id revision)
-  (forward-result-calls core)
-  (egcl.abi::emit-baseline id revision (core-function-arity core)
-                           (core-function-homes core) (core-function-operations core)
-                           (core-function-minimum core) (core-function-rest-p core)))
+  (emit-core-t1 (forward-result-calls core) id revision))
 
 (defun compile-seed (s definition slots id revision)
   (let ((core (lower-seed s definition slots)))
