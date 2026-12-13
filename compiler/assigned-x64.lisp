@@ -92,13 +92,16 @@
                  (egcl.abi::little c (* -8 (1+ (x64-assigned-slot rhs homes))) 4)))))
     (encode-assigned-move c homes load store dst result)))
 
-(defun emit-frame-exit (c homes minimum id phase)
-  ;; No calls or polls between restoring homes and entering T1. A
-  ;; ranged frame keeps the raw argument count below the tagged area.
+(defun resize-assigned-frame (c homes minimum)
+  ;; OSR and recovery both move the raw count before any spill or
+  ;; safepoint can touch its former address. RAX is reserved scratch.
   (when minimum (egcl.abi::octets c #x48 #x8b #x04 #x24))
   (egcl.abi::octets c #x48 #x8d #xa5)
   (egcl.abi::little c (- (egcl.abi::entry-frame-size homes minimum)) 4)
-  (when minimum (egcl.abi::octets c #x48 #x89 #x04 #x24))
+  (when minimum (egcl.abi::octets c #x48 #x89 #x04 #x24)))
+
+(defun emit-frame-exit (c homes minimum id phase)
+  (resize-assigned-frame c homes minimum)
   ;; Preserve the exact tagged extent even when alignment hides a word.
   (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
                       #x4d #x8d #x5f egcl.abi::+exec-deopts+ #xb8)

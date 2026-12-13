@@ -29,7 +29,7 @@
               (when (eq (first loc) :slot) (assert (= home (second loc))))
            unless (eq (first loc) :slot) collect (list loc home)))))
 
-(defun emit-osr-entry (c load store edge homes spills)
+(defun emit-osr-entry (c load store edge homes spills minimum)
   ;; All copies read canonical homes and write disjoint registers or
   ;; fresh spills. Initialize even dead spill slots for the next poll.
   (push (list (osr-edge-site edge) 4 (egcl.abi::pc c)) (egcl.abi::body-code-resumes c))
@@ -37,8 +37,7 @@
   (egcl.abi::little c homes 4)
   (egcl.abi::octets c #x41 #xbb)
   (egcl.abi::little c (osr-edge-depth edge) 4)
-  (egcl.abi::octets c #x48 #x8d #xa5)
-  (egcl.abi::little c (- (egcl.abi::entry-frame-size (+ homes spills) nil)) 4)
+  (resize-assigned-frame c (+ homes spills) minimum)
   (egcl.abi::octets c #x31 #xc0)
   (dotimes (i spills) (funcall store (+ homes i) 0))
   (loop for ((kind dest) home) in (osr-edge-imports edge) do
@@ -49,8 +48,8 @@
   (egcl.abi::reference c 0 (osr-edge-label edge)))
 
 (defun build-osr-machine (core definition revision target bank)
-  (when (or (core-function-minimum core) (core-function-rest-p core))
-    (error "OSR requires a fixed-arity entry"))
+  (when (and (eq target :arm64) (core-function-minimum core))
+    (error "AArch64 OSR requires a fixed-arity entry"))
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
     (unless regions (error "OSR requires a natural loop in the selected entry"))
     (let* ((headers (mapcar #'natural-loop-header regions))
@@ -61,6 +60,7 @@
 (defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
   (let* ((machine (build-osr-machine core definition revision :x64 bank))
          (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
          (spills (assignment-spill-count (machine-function-assignment machine)))
          (edges (loop for loop-region in (machine-function-regions machine)
                       collect (osr-entry-edge machine loop-region))))
@@ -75,8 +75,9 @@
                   collect (if edge
                               (list (first op) :osr-header (osr-edge-label edge)
                                     (osr-edge-depth edge))
-                              op))))
+                              op)))
+      minimum (core-function-rest-p core))
      (emit-assigned-x64 machine :osr-entries
                         (lambda (c load store)
-                          (dolist (edge edges) (emit-osr-entry c load store edge homes spills))))
+                          (dolist (edge edges) (emit-osr-entry c load store edge homes spills minimum))))
      edges)))
