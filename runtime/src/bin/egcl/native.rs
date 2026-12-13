@@ -24,6 +24,7 @@ const COMPILER: &str = compiler!(
     "bootstrap/expand",
     "bootstrap/environment",
     "bootstrap/cltl2",
+    "bootstrap/structures",
     "front",
     "interface",
     "optimize",

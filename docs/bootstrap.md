@@ -192,31 +192,29 @@ private variables so a slot named T, NIL or a special variable cannot
 capture a binding. A by-order-of-arguments constructor has a separate
 lambda list and ordered expressions for the slot values.
 
-The implementation order follows these dependencies.
+The expander produces target DEFUNs with symbolic layout names. The
+preview linker assigns IDs in source order once it knows the entire
+unit, including provider files. It resolves each inherited slot against
+each descendant's effective descriptor. A parent's writer therefore
+enforces a child's narrower bounds, even when the parent came from an
+earlier file. These guards assume a closed unit. Loading new descendants
+into an open image will need invalidation or a dynamic subtype path.
+Persistent FASLs must retain the symbolic dependencies.
 
-1. **Definition planning in Lisp** (eg2-9yd). The bootstrap tests read
-   declarations directly from the compiler sources. They project the
-   constructor operands into a list on SBCL to test binding and default
-   evaluation. The CLI cannot instantiate these plans yet.
-   The expander produces target DEFUN forms with symbolic layout names.
-   For an inherited slot, the closed unit resolves each descendant's
-   effective descriptor in definition order. This keeps narrower child
-   types visible even when the source calls the parent's writer.
-2. **Moving storage** (eg2-6uf). The heap traces all tagged instance slots.
-   Mixed cycles, identity hashes, promotion and old-to-young stores have
-   collector tests. Both T1 and T2 pass aliased instances through native
-   argument roots at a forced collection. These tests construct the
-   initial instance through the heap API.
-3. **Native operations** (eg2-efg). Lower a positional constructor, reader,
-   predicate, shallow copier and SETF writer from Lisp through both
-   compilers. Use full layout guards and a Lisp subtype path. An optimized
-   writer must miss before performing the store. Keep type checks, naming,
-   slot inheritance and read-only policy out of the collector.
-4. **Default constructors** (eg2-i8d, eg2-z07). Ordinary keyword
-   parameter binding now runs in T1 and T2. Use it for the generated
-   keyword lambda lists. Verify the same structure definitions in the
-   cross-compiler and the self-build. Keep symbolic layout dependencies
-   in compiled files so process-local numbers cannot leak into images.
+The [shared emitter](../compiler/template.lisp) checks the instance tag
+before accessing the 32-bit layout ID. A T2 miss resumes T1 at the
+operation before the store. Allocation, copying and writes use the
+[heap](../runtime/src/heap.rs) for physical storage and remembered cards.
+The copier uses the actual layout and copies every tagged slot shallowly.
+The normal argument binder handles positional and keyword constructors.
+
+After a release build, run `tests/bootstrap/native-structures.sh`. It
+extracts 13 declarations directly from the compiler, builds one unit
+and compares its results under T1 and T2 with SBCL. The test exercises
+the records used for SSA, register allocation, inline definitions, the
+reader and core functions. It does not run the compiler itself on EGCL.
+The planner also reads BODY-CODE, WORLD, SESSION and ENVIRONMENT. Their
+array, hash-table and quoted-list defaults still need native support.
 
 List and vector representations (eg2-25i) are a separate branch. Their
 objects obey sequence layout and indexing rules, including name markers

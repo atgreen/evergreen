@@ -82,7 +82,7 @@ rescans only these cards on existing old instances. Both promotion and
 rescan remember cards with surviving young references. Cons cards also
 cover references to either kind of variable-sized object.
 
-For units allocating strings without conses, `Window::invoke_with_strings`
+For units allocating strings or instances without conses, `Window::invoke_with_strings`
 arms the next mapped poll after 64 KiB of fresh string or instance allocation. A further
 64 KiB of promotions since the last major requests a full trace. These
 are bootstrap thresholds, and an allocation can exceed them. The
