@@ -57,7 +57,11 @@ slots. Assign each ID before following either edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((or (assoc op *sequence-scans* :test #'equal)
+           (pkg (cond ((member op '("MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
+                                    "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
+                                    "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
+                       (world-condition-package w))
+                      ((or (assoc op *sequence-scans* :test #'equal)
                            (member op '("MAP" "COERCE" "CONCATENATE") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
@@ -90,7 +94,7 @@ slots. Assign each ID before following either edge, including backedges."
            (hashes (world-hash-package (session-world s)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes sequences)
+                              (loop for pkg in (list library hashes sequences (world-condition-package (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))

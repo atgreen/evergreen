@@ -1804,3 +1804,27 @@ fn symbol_designators() {
         }
     }
 }
+
+#[test]
+fn condition_clusters_and_transfers() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        for (entry, expected) in [
+            ("main", Ok("(7 3 2 1)\nT\nNIL\nT\nNIL\n")),
+            (
+                "transfer",
+                Ok("(42 (1))\n(3 2)\n(NIL T \"bad ~A\" (17))\nNIL\n"),
+            ),
+            ("unhandled", Err("unhandled CHILD-TROUBLE: Code 55")),
+            ("replaced", Ok("8\n")),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                expected,
+            );
+        }
+    }
+}

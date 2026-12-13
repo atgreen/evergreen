@@ -26,6 +26,7 @@ const COMPILER: &str = compiler!(
     "bootstrap/environment",
     "bootstrap/cltl2",
     "bootstrap/structures",
+    "bootstrap/conditions",
     "front",
     "interface",
     "optimize",
@@ -99,6 +100,10 @@ fn compile_and_run(
             )?;
         }
         for (name, source) in [
+            (
+                "condition",
+                include_str!("../../../../lisp/conditions.lisp"),
+            ),
             ("sequence", include_str!("../../../../lisp/sequences.lisp")),
             ("vector", include_str!("../../../../lisp/vectors.lisp")),
             ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
@@ -252,6 +257,8 @@ fn execute(
         }
     }
     let features = input.word()?;
+    let handlers = input.word()?.checked_sub(1);
+    let unhandled = input.word()?.checked_sub(1);
     let keywords = (0..input.word()?)
         .map(|_| input.word())
         .collect::<Result<Vec<_>, _>>()?;
@@ -319,6 +326,9 @@ fn execute(
         w.link_symbol(symbol, slot).map_err(load_error)?;
     }
     w.install_formats(plans, &symbols);
+    if let Some(index) = handlers {
+        w.initialize_symbol_list(index, &[]).map_err(load_error)?;
+    }
     w.initialize_symbol_list(features, &keywords)
         .map_err(load_error)?;
     let mut bodies: Vec<_> = (0..count).collect();
@@ -426,6 +436,15 @@ fn execute(
         }
         .to_string()
     })?;
+    if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
+        && w.symbol(index) == Some(*tag)
+    {
+        let class = display(&w, &symbols, *class, 0)?;
+        let message = w
+            .string_value(*detail)
+            .map_or(String::new(), |s| format!(": {s}"));
+        return Err(format!("unhandled {class}{message}"));
+    }
     for v in values {
         println!("{}", display(&w, &symbols, v, 0)?);
     }

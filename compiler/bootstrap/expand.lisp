@@ -204,6 +204,8 @@
          (declare (ignore operator))
          (setf (gethash name (session-declarations s)) (compile-helper s args body))
          (when loadp (record-action s form))))
+      ((and (world-condition-package w) (eq op (standard-name s "DEFINE-CONDITION")))
+       (register-condition s form loadp))
       ((eq op (standard-name s "DEFSTRUCT"))
        (when (or mode (not loadp))
          (error "Compile-time DEFSTRUCT execution is not available"))

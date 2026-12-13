@@ -10,7 +10,7 @@
   (names (make-hash-table))
   (symbols (make-hash-table))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current vector-package hash-package sequence-package)
+  evaluator current vector-package hash-package sequence-package condition-package condition-plans)
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))
@@ -76,6 +76,11 @@
                     "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT"
                     "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*"
                     "LISP-IMPLEMENTATION-TYPE"
+                    "DEFINE-CONDITION" "MAKE-CONDITION" "SIGNAL" "HANDLER-BIND" "IGNORE-ERRORS"
+                    "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR"
+                    "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
+                    "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
+                    "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE"
                     "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
                     "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
                     "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P" "FILL-POINTER"

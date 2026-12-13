@@ -177,6 +177,10 @@
              (bounds (target-fixnum-interval s spec)))
         (when (octet-vector-type-p s spec)
           (return-from transform-typep (list *tag-test* (first args) :octet-vector)))
+        (when (assoc spec (world-condition-plans (session-world s)))
+          (return-from transform-typep
+            (list (intern "%MATCH" (world-condition-package (session-world s)))
+                  (first args) (list 'quote spec))))
         (when (gethash spec (session-layouts s))
           (return-from transform-typep (list *structure-test* spec (first args))))
         (when bounds (return-from transform-typep (list* *fixnum-test* (first args) bounds)))

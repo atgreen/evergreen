@@ -20,7 +20,8 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The preview currently stops at the definition of NO-SUCH-PACKAGE-ERROR
-inside EVAL-WHEN. The source provider exercises the cross-compiler.
+The preview registers NO-SUCH-PACKAGE-ERROR inside EVAL-WHEN and stops
+at DEFMETHOD PACKAGE-DESIGNATOR (line 158). This checks compile-time
+registration only. The provider fails before linking the report function.
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

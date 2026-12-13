@@ -1,0 +1,45 @@
+(define-condition trouble (type-error)
+  ((code :initarg :code :reader trouble-code :initform 1))
+  (:default-initargs :expected-type 'integer))
+
+(defun main ()
+  (let ((log nil) (c (make-condition 'trouble :datum 7)))
+    (handler-bind ((error (lambda (x) (setf log (cons (type-error-datum x) log)))))
+      (handler-bind ((trouble (lambda (x)
+                                (setf log (cons (trouble-code x) log))
+                                (signal 'trouble :datum 2)))
+                     (condition (lambda (x) (setf log (cons 3 log)))))
+        (signal c)))
+    (values log (typep c 'serious-condition) (typep c 'warning)
+            (eq (type-error-expected-type c) 'integer) (signal c))))
+
+(defun transfer ()
+  (let ((log nil))
+    (values
+     (multiple-value-list
+      (handler-case
+          (unwind-protect (error 'trouble :code 42)
+            (setf log (cons 1 log)))
+        (warning () nil)
+        (type-error (c) (values (trouble-code c) log))))
+     (multiple-value-list
+      (handler-case (values 2 3)
+        (error () nil)
+        (:no-error (a b) (values b a))))
+     (multiple-value-bind (result c) (ignore-errors (error "bad ~A" 17))
+       (list result (typep c 'simple-condition)
+             (simple-condition-format-control c)
+             (simple-condition-format-arguments c)))
+     (signal 'trouble))))
+
+(define-condition child-trouble (trouble) ()
+  (:default-initargs :code 55)
+  (:report (lambda (c stream) (format stream "Code ~D" (trouble-code c)))))
+
+(defun unhandled ()
+  (error 'child-trouble))
+
+(defun replaced ()
+  (catch 'stop
+    (unwind-protect (error 'child-trouble)
+      (throw 'stop 8))))
