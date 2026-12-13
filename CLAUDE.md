@@ -75,3 +75,20 @@ _Add a brief overview of your project architecture_
 ## Conventions & Patterns
 
 _Add your project-specific conventions here_
+
+## AI-Assisted Contributions
+
+Adapted from the Linux kernel's [AI Coding Assistants](https://docs.kernel.org/process/coding-assistants.html) policy.
+
+- **A human owns every change.** The person who commits or merges AI-assisted work reviews it, confirms it can be distributed under the project's licence, and takes responsibility for it.
+- **Agents never certify on a person's behalf.** An agent must not add a `Signed-off-by:` tag. Only a human can make that statement.
+- **Credit the assistant with `Assisted-by:`.** End every commit that contains AI-generated content with one trailer per assistant, in place of `Co-Authored-By:`:
+
+  ```
+  Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
+  ```
+
+  For example, `Assisted-by: Claude:claude-opus-5-5 perf`. List analysis tools that shaped the change, such as `perf` or `llvm-dwarfdump`. Do not list everyday tools such as git, cargo, sbcl, compilers or editors.
+- **Say what was not verified.** If a test, target or benchmark could not be run (for example real AArch64 hardware, Windows, or a dedicated benchmark machine), say so in the commit message.
+- **Name the commit a fix repairs.** When the bug came from an identifiable commit, add `Fixes: <12-character SHA> ("subject")`.
+- **Agents do not publish.** An agent does not push, open pull requests or send bug reports to other projects on its own. The human decides.
