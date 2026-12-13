@@ -1,4 +1,4 @@
-;;; Compile noncollecting bodies for the freestanding Arm ABI test.
+;;; Compile static and runtime-installed Arm ABI tests.
 (load (second sb-ext:*posix-argv*))
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
@@ -30,3 +30,16 @@
                                                     :guard-fixnums t :bank bank)
                             :return-barriers t)
                            out))))
+
+(when (fourth sb-ext:*posix-argv*)
+  (flet ((emit (id arity homes ops)
+           (let* ((core (make-core-function :arity arity :homes homes :operations ops))
+                  (machine (build-assigned-machine core id 1 :target :arm64
+                                                   :guard-fixnums t :bank '(10))))
+             (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                                  :direction :output :if-exists :supersede)
+               (write-string (arm64-assembly machine :installable t :return-barriers t) out)))))
+    (emit 1 1 1 '((1 :poll) (2 :return 0)))
+    (emit 2 3 4 '((1 :call 3 0 0) (2 :add 1 1 2) (3 :poll) (4 :return 3 0 1)))
+    (emit 3 1 1 '((1 :constant 0 17) (2 :return 0)))
+    (emit 4 7 8 '((1 :poll) (2 :call 7 0 6) (3 :return 7 6 0)))))

@@ -1,4 +1,4 @@
-//! Single-mutator Linux x86-64 bootstrap code window.
+//! Single-mutator Linux bootstrap code window.
 mod control;
 mod format;
 pub use format::FormatOp;
@@ -19,6 +19,11 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+#[cfg(target_arch = "aarch64")]
+mod arm64;
+#[cfg(target_arch = "aarch64")]
+core::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/entry.S")));
+#[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/entry.S")),
     options(att_syntax)
@@ -26,6 +31,21 @@ core::arch::global_asm!(
 
 const WINDOW: usize = 7 << 28;
 const PAGE: usize = 4096;
+
+fn protection_granule() -> usize {
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe extern "C" {
+            fn getpagesize() -> i32;
+        }
+        // Linux may use 4, 16 or 64 KiB pages. ADRP always uses 4 KiB.
+        unsafe { getpagesize() as usize }
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        PAGE
+    }
+}
 const NONE: i32 = 0;
 const RW: i32 = 3;
 const RX: i32 = 5;
@@ -408,7 +428,7 @@ impl Window {
             .and_then(|n| n.checked_add(root_count))
             .ok_or(LoadError::Bounds)?
             .checked_mul(size_of::<AtomicUsize>())
-            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .and_then(|n| n.checked_next_multiple_of(protection_granule()))
             .filter(|&n| n > 0 && n < WINDOW)
             .ok_or(LoadError::Bounds)?;
         let strings = strings
@@ -665,6 +685,10 @@ impl Window {
         linking: bool,
         offset: usize,
     ) -> Result<usize, LoadError> {
+        // Verified currently describes only Linux x86-64 objects.
+        if !cfg!(target_arch = "x86_64") {
+            return Err(LoadError::Format);
+        }
         let page = self.next;
         let start = page + offset;
         let n = (offset + obj.text.len()).next_multiple_of(PAGE);
