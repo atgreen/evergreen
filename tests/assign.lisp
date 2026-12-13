@@ -257,6 +257,8 @@
   (egcl.abi::save-test "EXIT-SHADOW-T1" 22 1 1 3 ops)
   (save-assigned "EXIT-SHADOW" (build-assigned-machine (test-core 1 3 ops) 22 1) nil t))
 
+(load "../tests/profile-path.lisp")
+
 ;; The leaf's second addition may miss after an observable increment.
 ;; T1 must continue in the original leaf, unwind through a primary
 ;; consumer and deliver a packet to the outermost consumer.
@@ -269,6 +271,9 @@
                               (3 :add 1 1 2) (4 :write-special 1 0)
                               (5 :add 0 0 1) (6 :poll) (7 :return 0))))
        (path (list (list 31 root 3) (list 32 middle 1) (list 33 leaf nil))))
+  (multiple-value-bind (caller job) (test-profiled-path leaf :x64)
+    (egcl.abi::save-test "PROFILE-CALLER" 131 1 1 3 (core-function-operations caller))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "PROFILE-INLINE" (emit-inline-job job)))
   (multiple-value-bind (flat sites) (flatten-inline-path path)
     (let* ((machine (build-assigned-machine flat 31 1 :guard-fixnums t))
            (recipes (assignment-recipes (machine-function-assignment machine)))

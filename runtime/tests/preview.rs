@@ -1210,6 +1210,17 @@ fn native_profile_feedback() {
         "{log}"
     );
     assert!(!cold.contains(":GUARD-ADD"), "{cold}");
+    let chain = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-calls.lisp"
+    );
+    let hot = run(
+        &["--profile", "--script", chain, "20000"],
+        Ok("200010000\n"),
+    );
+    assert!(hot.contains(":INLINE-PATH (2 3) :INLINE-BYTES "), "{hot}");
+    let cold = run(&["--profile", "--script", chain, "3"], Ok("6\n"));
+    assert!(!cold.contains(":INLINE-PATH ("), "{cold}");
     run(
         &["--profile", "--tier", "T2", "--script", SUM, "3"],
         Err("requires T1"),

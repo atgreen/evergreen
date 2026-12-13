@@ -126,12 +126,15 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
         (incf cost (+ 3 (length (core-function-operations core))))))
     cost))
 
+(defun inline-budget (core)
+  (max 16 (floor (length (core-function-operations core)) 4)))
+
 (defun plan-profiled-calls (cfg snapshot resolve &key ancestors)
   "Rank reachable calls by heat and record each decision in stable order.
 RESOLVE must return NIL when a weak token is dead or has changed revision."
   (let* ((caller (cfg-core cfg))
          (ancestry (cons (cfg-definition cfg) ancestors))
-         (budget (max 16 (floor (length (core-function-operations caller)) 4)))
+         (budget (inline-budget caller))
          (sites nil))
     (dolist (b (cfg-blocks cfg))
       (loop for inst in (bb-instructions b) for id = (instruction-id inst)
@@ -215,6 +218,68 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                   collect (list (instruction-id (machine-op-source op)) (machine-op-opcode op))))
         #'< :key #'first))
 
+(defun inline-body-p (core)
+  (let ((ops (core-function-operations core)))
+    (and (not (core-function-minimum core)) (not (core-function-rest-p core))
+         (<= 0 (core-function-arity core) (min 6 (core-function-homes core)))
+         (plusp (core-function-homes core))
+         (eq :return (second (car (last ops))))
+         (= 1 (count :return ops :key #'second))
+         (every (lambda (form) (inline-operation-p (second form))) ops))))
+
+(defun profiled-inline-path (cfg snapshot resolve)
+  ;; Inline descriptors currently encode revision one. Keep a single
+  ;; growth budget across the chain, including guards and recovery.
+  (let ((remaining (inline-budget (cfg-core cfg))) (words 0) path)
+    (unless (and (= 1 (cfg-revision cfg)) (inline-body-p (cfg-core cfg)))
+      (return-from profiled-inline-path nil))
+    (loop for core = (cfg-core cfg) for def = (cfg-definition cfg) do
+      (incf words (inline-frame-words core))
+      (push (list def core nil) path)
+      (let ((next nil))
+        (dolist (row (plan-profiled-calls cfg snapshot resolve :ancestors (mapcar #'first (cdr path))))
+          (let* ((token (first (getf row :targets)))
+                 (id (getf row :site))
+                 (form (assoc id (core-function-operations core))))
+            (when (and token (eq :monomorphic (getf row :reason))
+                       (= 1 (ldb (byte 32 0) token)) (<= (getf row :charge) remaining)
+                       (member (second form) '(:call :save-call)))
+              (let* ((child (ash token -32)) (callee (funcall resolve child 1)))
+                (when (and callee (inline-body-p callee)
+                           (= (length (cddddr form)) (core-function-arity callee))
+                           (<= (+ words (inline-frame-words callee)) egcl.abi::+home-limit+))
+                  (decf remaining (getf row :charge))
+                  (setf (third (first path)) id
+                        next (build-pruned-ssa callee child 1))
+                  (return))))))
+        (unless next (return (when (cdr path) (nreverse path))))
+        (setf cfg next)))))
+
+(defun inline-tag-snapshot (snapshot definition sites)
+  ;; Cloning renumbers operations. Look up each arithmetic observation
+  ;; in the original innermost frame, never by the new caller-local ID.
+  (let ((view (make-profile-snapshot :epoch (profile-snapshot-epoch snapshot)))
+        (kind egcl.abi::+profile-tags+))
+    (maphash
+     (lambda (id frames)
+       (let* ((frame (car (last frames)))
+              (key (list (inline-frame-definition frame) 1 (inline-frame-site frame) kind))
+              (site (gethash key (profile-snapshot-sites snapshot))))
+         (when site
+           (setf (gethash (list definition 1 id kind) (profile-snapshot-sites view)) site))))
+     sites)
+    view))
+
+(defun profiled-inline-job (cfg snapshot resolve &key (target :x64))
+  (let ((path (profiled-inline-path cfg snapshot resolve))
+        (def (cfg-definition cfg)))
+    (when path
+      (prepare-inline-job
+       path target (register-bank target)
+       (lambda (core sites)
+         (build-profiled-machine core def 1 (inline-tag-snapshot snapshot def sites)
+                                 :target target))))))
+
 (defun profile-decisions (cores batch)
   "The host retains this exact unit while native execution collects a batch."
   (labels ((resolve (def rev)
@@ -227,10 +292,13 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                   (check-t2-support core)
                   (multiple-value-bind (machine weights analysis)
                       (build-profiled-machine core def 1 snapshot)
-                    (let ((cfg (machine-function-cfg machine)))
+                    (let* ((cfg (machine-function-cfg machine))
+                           (job (profiled-inline-job cfg snapshot #'resolve)))
                       (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
                             :weights weights :guards (selected-guards machine)
                             :arithmetic (arithmetic-decisions cfg analysis)
+                            :inline-path (when job (mapcar #'first (inline-job-path job)))
+                            :inline-bytes (when job (length (emit-inline-job job)))
                             :calls (plan-profiled-calls cfg snapshot #'resolve)))))
               (t2-decline (c)
                 (list :definition def :revision 1 :declined (decline-operation c)
@@ -239,7 +307,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
 (defun receive-profile (cores)
   ;; The trusted bootstrap adapter sends numeric data only after receiving
   ;; EOF on the object pipe. Never evaluate a second copy of the source.
-  (let ((*read-eval* nil) (*print-length* nil) (*print-level* nil)
+  (let ((egcl.abi::*profile-t1* nil) (*read-eval* nil) (*print-length* nil) (*print-level* nil)
         (*print-pretty* nil) (*print-circle* nil))
     (let ((batch (read *standard-input* nil nil)))
       (when batch
