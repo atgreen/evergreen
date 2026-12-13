@@ -421,6 +421,14 @@ relocations. The probe does not install or execute the resulting stub.
 The target currently supports fixnum products, BYTE and LDB. Full-width
 tagged immediates still need arithmetic beyond the fixnum range.
 
+The [destructuring probe](../tests/selfhost/destructure.lisp) exercises
+the binding patterns used to unpack compiler operands. The target
+expander emits LET* bindings for successive list tails. A generated
+keyword function uses the ordinary native argument scanner, then the
+caller evaluates defaults in binding order. The expression supplying
+the list runs once. The bootstrap host uses its own DESTRUCTURING-BIND
+when compiling helper bodies.
+
 The cross-compiler still runs on SBCL. The reader and expander have
 separate host dependencies.
 In particular, bootstrap/literals.lisp uses SB-KERNEL for raw float bits
