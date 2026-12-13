@@ -3,7 +3,11 @@
 .global eg2_d42_t1_v3
 .type eg2_d42_t1_v3, %function
 eg2_d42_t1_v3:
+#ifdef __s390x__
+    br %r14
+#else
     ret
+#endif
 .Lend:
 .size eg2_d42_t1_v3, .Lend-eg2_d42_t1_v3
 
