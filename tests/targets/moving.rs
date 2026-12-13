@@ -9,6 +9,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn main() {
+    packets();
     let mut w = Window::reserve(1).unwrap();
     let (text, maps) = unit(1);
     let leaf = w.install_arm64(&text, &maps).unwrap();
@@ -81,4 +82,101 @@ fn main() {
     assert_eq!(w.conses.fields(values[1]), Some((12, 16)));
     assert_eq!(w.last_deopts, 1);
     println!("AArch64 installed calls, moving GC, arithmetic fallback and redefinition passed");
+}
+
+fn install(w: &mut Window, id: usize) -> usize {
+    let (text, maps) = unit(id);
+    w.install_arm64(&text, &maps).unwrap()
+}
+
+fn check_order(values: &[usize]) {
+    assert_eq!(values.len(), 130);
+    for (i, &v) in values.iter().enumerate() {
+        assert_eq!(v, [values[0], 22, 44, 66, 88][i % 5], "result {i}");
+    }
+}
+
+fn packets() {
+    let mut w = Window::reserve(1).unwrap();
+    let many = install(&mut w, 5);
+    let none = install(&mut w, 7);
+    w.bind(0, many).unwrap();
+    let (text, maps) = unit(6);
+    let record = (44..maps.len())
+        .step_by(12)
+        .find(|&i| maps[i + 4] == 5)
+        .unwrap();
+    let pc = u32::from_le_bytes(maps[record..record + 4].try_into().unwrap()) as usize;
+    for at in [pc, pc + 4, pc + 8] {
+        let mut bad = text.clone();
+        bad[at] ^= 1;
+        assert!(w.install_arm64(&bad, &maps).is_err());
+    }
+    let mut bad = maps.clone();
+    bad[record + 4] = 3;
+    assert!(w.install_arm64(&text, &bad).is_err());
+    let saved = w.install_arm64(&text, &maps).unwrap();
+    let forward = install(&mut w, 10);
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (id, args, exits) in [
+        (forward, &[][..], 0),
+        (saved, &[4, 2][..], 0),
+        (saved, &[half, 2][..], 1),
+    ] {
+        let old = w.conses.cons(18, 24).unwrap();
+        let mut argv = vec![old];
+        argv.extend(args);
+        let returned = unsafe { w.invoke_values(id, &argv, Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, exits);
+        assert_eq!(returned.len(), 130);
+        assert_ne!(returned[0], old);
+        assert_eq!(w.conses.fields(returned[0]), Some((18, 24)));
+        check_order(&returned);
+    }
+    // Revoke during the producer. Capture the complete original packet
+    // before entering the canonical caller and collecting again.
+    let old = w.conses.cons(42, 22).unwrap();
+    let (returned, changed) =
+        unsafe { w.invoke_rebinding(saved, &[old, 4, 2], &mut [], many, 0, none) }.unwrap();
+    assert!(changed);
+    let values = returned.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(values.len(), 130);
+    assert_eq!(w.conses.fields(values[0]), Some((42, 22)));
+    check_order(&values);
+    assert!(
+        unsafe { w.invoke_values(saved, &[2, 4, 2], Some(&mut [])) }
+            .unwrap()
+            .is_empty()
+    );
+    let bind = install(&mut w, 8);
+    let nil = w.conses.nil();
+    assert_eq!(
+        unsafe { w.invoke_values(bind, &[2], Some(&mut [])) }.unwrap(),
+        [nil; 5]
+    );
+    w.bind(0, many).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(bind, &[42], Some(&mut [])) }.unwrap(),
+        [42, 22, 44, 66, 88]
+    );
+    let wrong_arity = install(&mut w, 12);
+    w.bind(0, wrong_arity).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(bind, &[2], Some(&mut [])) },
+        Err(1)
+    );
+    let tail_only = install(&mut w, 11);
+    let old = w.conses.cons(6, 10).unwrap();
+    let values = unsafe { w.invoke_values(tail_only, &[old], Some(&mut [])) }.unwrap();
+    assert_eq!(values, [24, 24, 24, values[3]]);
+    assert_ne!(old, values[3]);
+    assert_eq!(w.conses.fields(values[3]), Some((6, 10)));
+    let nested = install(&mut w, 9);
+    let old = w.conses.cons(16, 18).unwrap();
+    let values = unsafe { w.invoke_values(nested, &[old], Some(&mut [])) }.unwrap();
+    assert_eq!(w.conses.fields(values[1]), Some((16, 18)));
+    assert_ne!(values[1], old);
+    assert_eq!(values, [18, values[1], values[1], values[1]]);
+    println!("AArch64 saved packets, forwarding, tail relocation and nested values passed");
 }
