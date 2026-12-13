@@ -138,11 +138,3 @@
     (dotimes (i (length buckets)) (setf (aref buckets i) nil))
     (setf (%table-count table) 0)
     table))
-
-(defun %equalp (a b)
-  (cond ((%eql a b) t)
-        ((characterp a) (and (characterp b) (eq (char-upcase a) (char-upcase b))))
-        ((consp a) (and (consp b) (%equalp (car a) (car b)) (%equalp (cdr a) (cdr b))))
-        ((and (vectorp a) (vectorp b) (= (length a) (length b)))
-         (dotimes (i (length a) t)
-           (unless (%equalp (aref a i) (aref b i)) (return-from %equalp nil))))))

@@ -731,3 +731,16 @@
     (dotimes (i n t)
       (unless (eq (char a (+ start1 i)) (char b (+ start2 i)))
         (return-from %string= nil)))))
+
+;;; Case conversion belongs to this library. Keep the lower-level
+;;; hash table implementation usable without loading sequences.
+(defun %equalp (a b)
+  (cond ((eql a b) t)
+        ((characterp a) (and (characterp b) (eq (char-upcase a) (char-upcase b))))
+        ((consp a) (and (consp b) (%equalp (car a) (car b)) (%equalp (cdr a) (cdr b))))
+        ((and (vectorp a) (vectorp b) (eq (length a) (length b)))
+         (let ((i (length a)))
+           (loop while (not (eq i 0)) do
+             (setf i (- i 1))
+             (unless (%equalp (aref a i) (aref b i)) (return-from %equalp nil)))
+           t))))
