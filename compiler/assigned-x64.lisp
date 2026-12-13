@@ -74,6 +74,40 @@
                             (:before egcl.abi::+exit-before+)
                             (:after-call egcl.abi::+exit-after-call+)) id))
 
+(defun emit-recipe-exit (c core recipe id phase load store)
+  (let ((homes (core-function-homes core)))
+    (loop for (dst src) in
+          (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
+                                collect (list (list :slot home) loc)))
+          do (encode-assigned-move c homes load store dst src))
+    (emit-frame-exit c homes (core-function-minimum core) id phase)))
+
+(defun encode-guarded-arithmetic (machine op c load store)
+  (let* ((plan (machine-function-assignment machine))
+         (core (cfg-core (machine-function-cfg machine)))
+         (key (resume-state-key (instruction-before (machine-op-source op))))
+         (recipe (gethash key (assignment-recipes plan)))
+         (at (frame-recipe-point recipe))
+         (fail (gensym)) (commit (gensym)))
+    (flet ((move (dst src)
+             (encode-assigned-move c (core-function-homes core) load store dst src))
+           (branch (cc target)
+             (egcl.abi::octets c #x0f cc)
+             (egcl.abi::reference c 0 target)))
+      (destructuring-bind (left right) (machine-op-inputs op)
+        (move '(:reg 0) (assigned-location plan left at))
+        (move '(:reg 11) (assigned-location plan right at)))
+      (egcl.abi::octets c #xa8 1) ; test al,1
+      (branch #x85 fail)
+      (egcl.abi::octets c #x41 #xf6 #xc3 1) ; test r11b,1
+      (branch #x85 fail)
+      (x64-rr c (ecase (machine-op-opcode op) (:guard-add #x01) (:guard-sub #x29)) 0 11)
+      (branch #x81 commit) ; jno
+      (egcl.abi::mark-label c fail)
+      (emit-recipe-exit c core recipe (third key) :before load store)
+      (egcl.abi::mark-label c commit)
+      (move (assigned-location plan (first (machine-op-outputs op)) (+ at 2)) '(:reg 0)))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit)
   (assert (eq :x64 (machine-function-target machine)))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -89,7 +123,10 @@
     (when (and recipe (eq (fourth force-exit) :before)
                (not (gethash (third force-exit) (machine-function-sites machine))))
       (error "Pre-commit exit needs selected arithmetic"))
-    (flet ((encode (op c load store) (encode-assigned-operation machine op c load store))
+    (flet ((encode (op c load store)
+             (if (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                 (encode-guarded-arithmetic machine op c load store)
+                 (encode-assigned-operation machine op c load store)))
            (shuffle (phase id c load store)
              (flet ((moves (pairs)
                       (loop for (dst src) in pairs
@@ -100,10 +137,7 @@
                  ;; precede normal edge moves and follow result publication.
                  (when (eq phase :before)
                    (moves (gethash id (move-schedule-before schedule))))
-                 (moves (parallel-moves
-                         (loop for (home loc) in (frame-recipe-sources recipe)
-                               collect (list (list :slot home) loc))))
-                 (emit-frame-exit c homes (core-function-minimum core) id (fourth force-exit))
+                 (emit-recipe-exit c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
                  ((:prefix :result)

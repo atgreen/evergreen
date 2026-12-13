@@ -138,7 +138,7 @@
       (map nil #'check-t2-support cores)
       (when *graph-check*
         (loop for core across cores for id from 1
-              for machine = (funcall *graph-check* core id 1)
+              for machine = (funcall *graph-check* core id 1 :guard-fixnums (equal tier "T2-assigned"))
               when machines do (setf (aref machines (1- id)) machine))
         (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
     (labels ((word (n)

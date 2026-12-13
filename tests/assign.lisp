@@ -187,3 +187,12 @@
   (loop for bank in '(nil (12 14)) for i from 0 do
     (save-assigned (format nil "RANGE-EXIT-~D" i)
                    (build-assigned-machine core 13 1 :bank bank) '(13 1 5 :before))))
+
+;; Both operations overwrite their left operand. The second guard must
+;; restore the committed sum and the original third operand on a miss.
+(let* ((ops '((1 :add 0 0 1) (2 :sub 0 0 2) (3 :poll) (4 :return 0 3)))
+       (core (test-core 4 4 ops)))
+  (egcl.abi::save-test "GUARD-T1" 14 1 4 4 ops)
+  (loop for bank in '(nil (12) (12 13 14)) for i from 0
+        do (save-assigned (format nil "GUARD-~D" i)
+                          (build-assigned-machine core 14 1 :bank bank :guard-fixnums t))))

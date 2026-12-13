@@ -56,13 +56,21 @@ known. Other operations use the shared templates. It reports
 
 On Linux x86-64, `--tier allocated` executes the same general T2 graph
 with physical registers, spill slots and edge moves. It reports
-`tier=T2 mode=assigned`. Both diagnostics use the shared templates for
+`tier=T2 mode=assigned`. This diagnostic assumes fixnum operands for
+unproven addition and subtraction. It checks both tags and overflow
+before committing the result. A miss resumes the matching T1 operation.
+The trace counts one guard per such site across the compilation unit.
+This policy applies without profile feedback. Both diagnostics use the shared templates for
 calls and polls. Neither diagnostic performs speculative inlining or
 OSR. The usual `--tier T2` still uses the preview optimizer.
 
 ```sh
 target/release/egcl --tier allocated --trace --script tests/preview/sum.lisp 100
+target/release/egcl --tier allocated --trace --entry increment --script tests/preview/sum.lisp 1/2
 ```
+
+The first call prints 4950 with zero deoptimizations. The second prints
+3/2 with one deoptimization in ADD.
 
 ## Compiling several files
 

@@ -81,6 +81,14 @@ impl Verified<'_> {
         self.metadata.arity.clone()
     }
 
+    /// Assigned exit sites that require a matching T1 body.
+    pub fn frame_exits(&self) -> usize {
+        self.patches
+            .iter()
+            .filter(|(_, dest)| matches!(dest, Destination::Resume(_, _, Some(_))))
+            .count()
+    }
+
     /// Definitions whose installed callable identities guard inlined sites.
     pub fn guard_definitions(&self) -> impl Iterator<Item = u32> + '_ {
         self.patches.iter().filter_map(|(_, dest)| match dest {
@@ -327,14 +335,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             PROFILE_SAMPLE if value < len => Destination::Local(value),
             0 if value < len
                 && (before.ends_with(&[0xe9])
-                    || matches!(
-                        before,
-                        [
-                            ..,
-                            0x0f,
-                            0x80 | 0x82 | 0x83 | 0x84 | 0x85 | 0x86 | 0x87 | 0x8c | 0x8d | 0x8f
-                        ]
-                    )) =>
+                    || matches!(before, [.., 0x0f, 0x80..=0x87 | 0x8c | 0x8d | 0x8f])) =>
             {
                 Destination::Local(value)
             }

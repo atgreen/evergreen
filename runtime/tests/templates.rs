@@ -86,6 +86,7 @@ fn native_pipeline() {
     check_pruned_ssa(&files);
     check_assigned(&files);
     check_exit_records(&files);
+    check_assigned_guards(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -274,6 +275,42 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["GUARD-T1"]).unwrap()).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    for key in ["GUARD-0", "GUARD-1", "GUARD-2"] {
+        let obj = verify(&files[key]).unwrap();
+        assert_eq!(obj.frame_exits(), 2);
+        let hot = w.install_specialized(obj, base, &[]).unwrap();
+        for (a, b, c, expected, exits) in [
+            (10, 6, 2, (7, 1), 0),
+            (half, 6, 2, (5, 2), 1),
+            (10, half, 2, (9, 2), 1),
+            (10, 6, half, (15, 2), 1),
+        ] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(hot, &[a, b, c, old], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, exits, "{key}");
+            assert_eq!(values.len(), 2);
+            assert_eq!(
+                unsafe { egcl_runtime::data::rational_parts(values[0]) },
+                Some(expected)
+            );
+            assert_ne!(old, values[1]);
+            assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
+        }
+        for args in [
+            [isize::MAX as usize - 1, 2, 0, 0],
+            [isize::MIN as usize, 0, 2, 0],
+        ] {
+            assert_eq!(unsafe { w.invoke(hot, &args) }, Err(4));
+            assert_eq!(w.last_deopts, 1);
+        }
+    }
 }
 
 fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
