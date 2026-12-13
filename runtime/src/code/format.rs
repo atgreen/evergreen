@@ -50,6 +50,9 @@ pub enum FormatOp {
     Hex,
     Optional,
     End,
+    Iterate(usize),
+    Repeat,
+    Escape,
 }
 
 #[derive(Default)]
@@ -95,6 +98,7 @@ impl Window {
 fn parse(control: &str) -> Option<Vec<FormatOp>> {
     let mut chars = control.chars();
     let mut ops = Vec::new();
+    let mut nest = Vec::new();
     let mut text = String::new();
     while let Some(ch) = chars.next() {
         if ch != '~' {
@@ -116,17 +120,45 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             'X' => FormatOp::Hex,
             '@' if chars.next()? == '[' => FormatOp::Optional,
             ']' => FormatOp::End,
+            '{' => FormatOp::Iterate(0),
+            '}' => FormatOp::Repeat,
+            '^' => FormatOp::Escape,
             _ => return None,
         };
         if !text.is_empty() {
             ops.push(FormatOp::Text(std::mem::take(&mut text)));
+        }
+        match op {
+            FormatOp::Optional | FormatOp::Iterate(_) => nest.push(ops.len()),
+            FormatOp::End | FormatOp::Repeat => {
+                let start = nest.pop()?;
+                match (&ops[start], &op) {
+                    (FormatOp::Optional, FormatOp::End) => {}
+                    (FormatOp::Iterate(_), FormatOp::Repeat) => {
+                        ops[start] = FormatOp::Iterate(ops.len() - start - 1);
+                    }
+                    _ => return None,
+                }
+            }
+            _ => {}
         }
         ops.push(op);
     }
     if !text.is_empty() {
         ops.push(FormatOp::Text(text));
     }
-    Some(ops)
+    nest.is_empty().then_some(ops)
+}
+
+struct Iteration {
+    start: usize,
+    end: usize,
+    depth: usize,
+    outer: usize,
+    // Brent cycle detection bounds space even for long argument lists.
+    checkpoint: (usize, Option<usize>),
+    period: usize,
+    remaining: usize,
 }
 
 // SAFETY: The emitter passes the active execution and a nonempty, aligned
@@ -143,12 +175,10 @@ pub(super) unsafe extern "C" fn render(
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
     let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
     let argv = unsafe { std::slice::from_raw_parts(argv, count) };
-    // Only the variadic Lisp adapter supplies a rest list. Publish its
-    // inline cons allocations before reading them through the heap.
+    // Both direct iteration arguments and the variadic adapter can
+    // contain freshly allocated lists. Publish before reading fields.
     let packed = index == 0 && matches!(argv, [0, _, _]);
-    if packed {
-        heap.advance(exec.cons_next);
-    }
+    heap.advance(exec.cons_next);
     let objects = &heap.objects;
     let string = |value| {
         objects.text(value).or_else(|| {
@@ -192,7 +222,10 @@ pub(super) unsafe extern "C" fn render(
         let mut pending = None;
         let mut depth = 0usize;
         let mut skipping = None;
-        for op in plan {
+        let mut loops = Vec::<Iteration>::new();
+        let mut pc = 0;
+        while let Some(op) = plan.get(pc) {
+            pc += 1;
             if matches!(op, FormatOp::End) {
                 if skipping == Some(depth) {
                     skipping = None;
@@ -206,13 +239,48 @@ pub(super) unsafe extern "C" fn render(
             if skipping.is_some() {
                 continue;
             }
+            if matches!(op, FormatOp::Escape) {
+                if pending.is_none()
+                    && rest == exec.nil
+                    && (packed || !loops.is_empty() || args.len() == 0)
+                {
+                    let Some(frame) = loops.last() else {
+                        return Some(out);
+                    };
+                    pc = frame.end;
+                    depth = frame.depth;
+                }
+                continue;
+            }
+            if matches!(op, FormatOp::Repeat) {
+                let frame = loops.last_mut()?;
+                if pc != frame.end + 1 || depth != frame.depth {
+                    return None;
+                }
+                if rest == exec.nil && pending.is_none() {
+                    rest = loops.pop()?.outer;
+                } else {
+                    let cursor = (rest, pending);
+                    if cursor == frame.checkpoint {
+                        return None;
+                    }
+                    frame.remaining -= 1;
+                    if frame.remaining == 0 {
+                        frame.checkpoint = cursor;
+                        frame.period = frame.period.checked_mul(2)?;
+                        frame.remaining = frame.period;
+                    }
+                    pc = frame.start;
+                }
+                continue;
+            }
             if let FormatOp::Text(text) = op {
                 out.push_str(text);
                 continue;
             }
             let value = if let Some(value) = pending.take() {
                 value
-            } else if packed {
+            } else if packed || !loops.is_empty() {
                 if rest == exec.nil {
                     return None;
                 }
@@ -227,6 +295,27 @@ pub(super) unsafe extern "C" fn render(
                     skipping = Some(depth);
                 } else {
                     pending = Some(value);
+                }
+                continue;
+            }
+            if let FormatOp::Iterate(count) = op {
+                let end = pc.checked_add(*count)?;
+                if !matches!(plan.get(end)?, FormatOp::Repeat) {
+                    return None;
+                }
+                if value == exec.nil {
+                    pc = end + 1;
+                } else {
+                    loops.push(Iteration {
+                        start: pc,
+                        end,
+                        depth,
+                        outer: rest,
+                        checkpoint: (value, None),
+                        period: 1,
+                        remaining: 1,
+                    });
+                    rest = value;
                 }
                 continue;
             }
@@ -267,7 +356,7 @@ pub(super) unsafe extern "C" fn render(
                 }
             }
         }
-        (depth == 0).then_some(out)
+        (depth == 0 && loops.is_empty()).then_some(out)
     })();
     if let Some(out) = result {
         if let Some(word) = heap.objects.string(&out) {

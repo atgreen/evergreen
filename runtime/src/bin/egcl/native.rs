@@ -457,6 +457,9 @@ fn execute(
                 3 => FormatOp::Decimal,
                 4 => FormatOp::Optional,
                 5 => FormatOp::End,
+                6 => FormatOp::Iterate(input.word()?),
+                7 => FormatOp::Repeat,
+                8 => FormatOp::Escape,
                 _ => return Err("invalid FORMAT operation".into()),
             });
         }

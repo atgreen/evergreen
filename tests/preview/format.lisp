@@ -25,3 +25,11 @@
 (defun generic (x)
   (declare (notinline format))
   (format nil "~D" x))
+
+(defun iteration (x)
+  (let ((control "~{~{~D~^,~}~^/~}~A")
+        (rows '((1 20) (3))))
+    (values (format nil "~{~{~D~^,~}~^/~}~A" rows "!")
+            (format nil control rows "!")
+            (format nil "~{~@[~A~]~^,~}" '(nil 20 nil))
+            (format nil "~{~D~^,~}~A" nil x))))

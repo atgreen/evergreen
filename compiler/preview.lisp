@@ -373,8 +373,10 @@
       (loop for plan across (session-format-plans session) do
         (word (length plan))
         (dolist (op plan)
-          (if (stringp op) (progn (word 0) (string-field op))
-              (word (ecase op (:a 1) (:s 2) (:d 3) (:optional 4) (:end 5))))))
+          (cond ((stringp op) (word 0) (string-field op))
+                ((consp op) (word 6) (word (cdr op)))
+                (t (word (ecase op (:a 1) (:s 2) (:d 3) (:optional 4) (:end 5)
+                                   (:repeat 7) (:escape 8)))))))
       (loop for core across cores for id from 1
             for arity = (core-function-arity core)
             for homes = (core-function-homes core)

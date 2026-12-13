@@ -4,13 +4,32 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == version ]]; then
+            sed '/^  (defun version= /,/^$/!b; /^$/q' "$root/lisp/asdf.lisp" >"$work/version.lisp"
+            cat >>"$work/version.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun version-probe ()
+    (list (uiop/version:parse-version uiop/version:*uiop-version*)
+          (uiop/version:parse-version "1..0")
+          (uiop/version:next-version "2.9")
+          (uiop/version:version< "1.9" "1.10")
+          (uiop/version:version<= "2" "1"))))
+(defmacro host-version () (list 'quote (version-probe)))
+(defun main () (values (host-version) (version-probe) (uiop/version:version= "1.0" "1.0")))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/version.lisp" >"$work/result"
+            expected='((3 3 7) NIL "2.10" T NIL)'
+            printf '%s\n' "$expected" "$expected" T | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == conditions ]]; then
             sed '/^(in-package :uiop\/version)/q' "$root/lisp/asdf.lisp" >"$work/conditions.lisp"
@@ -211,7 +230,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

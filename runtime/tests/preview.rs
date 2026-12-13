@@ -359,6 +359,11 @@ fn format_plans_and_dynamic_controls() {
             ("ordered", "\"20 21 21 22\"\n", 0),
             ("generic", "\"20\"\n", 1),
             (
+                "iteration",
+                "\"1,20/3!\"\n\"1,20/3!\"\n\",20,\"\n\"20\"\n",
+                1,
+            ),
+            (
                 "optional-fields",
                 "\"20\"\n\"20!\"\n\"20+20!\"\n\"20\"\n",
                 2,
@@ -375,6 +380,16 @@ fn format_plans_and_dynamic_controls() {
                 "{trace}"
             );
         }
+        // Keep inline cons allocation out of the no-deoptimization fixture.
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                r#"(format nil "~{~D~^.~}" (list 3 3 7))"#,
+            ],
+            Ok("\"3.3.7\"\n"),
+        );
         // An unsupported static directive must still reach the dynamic parser.
         let trace = run(
             &[

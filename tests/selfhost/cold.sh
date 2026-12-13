@@ -185,6 +185,16 @@ cat >undefined.lisp <<'LISP'
   (handler-case (missing 1 2)
     (undefined-function (c) (cell-error-name c))))
 LISP
+cat >iteration.lisp <<'LISP'
+(defun main ()
+  (let ((control "~{~{~D~^,~}~^/~}~A"))
+    (values (format nil control '((1 2) (3) (4 5)) "!")
+            (format nil "~{~D~^.~}" nil)
+            (apply #'format nil "<~{~A~^ ~}>" '((a b)))
+            (format nil "~D~^/~D" 42))))
+LISP
+file iteration.lisp >actual
+printf '"1,2/3/4,5!"\n""\n"<A B>"\n"42"\n' | diff -u - actual
 cat >custom.lisp <<'LISP'
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (define-condition sample (simple-condition style-warning)

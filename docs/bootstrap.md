@@ -404,6 +404,11 @@ a tagged fixnum zero, the control string and the rest list. The helper
 publishes the inline cons cursor before reading the list. It consumes
 one cell per argument directive without retaining pointers across
 polls. Function controls passed through the adapter run in Lisp.
+Both direct arguments and APPLY use the same renderer. List iteration
+(~{...~}) saves the outer cursor, and exhaustion (~^) exits the
+innermost body. A repeated cursor rejects circular or non-consuming
+iterations. The preview compiles matching braces into plan offsets.
+Parameterized directives and escape modifiers remain open.
 
 [The loop fixture](../tests/preview/format.lisp) exercises nested plans,
 Unicode text, arguments with side effects and runtime controls. The
