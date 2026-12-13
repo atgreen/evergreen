@@ -4,13 +4,31 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == strings ]]; then
+            sed '/^  (defun string-prefix-p /,$d' "$root/lisp/asdf.lisp" >"$work/strings.lisp"
+            cat >>"$work/strings.lisp" <<'LISP'
+)
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun string-probe ()
+    (list (uiop/utility:strcat "a" nil #\b "é")
+          (uiop/utility:strcat "α" #\λ "字")
+          (uiop/utility:split-string "a.b.c.d.e" :max 3 :separator "."))))
+(defmacro host-strings () (list 'quote (string-probe)))
+(defun main () (values (host-strings) (string-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/strings.lisp" >"$work/result"
+            expected='("abé" "αλ字" ("a.b.c" "d" "e"))'
+            printf '%s\n%s\n' "$expected" "$expected" | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == characters ]]; then
             sed '/^;;; Strings/,$d' "$root/lisp/asdf.lisp" >"$work/characters.lisp"
@@ -107,7 +125,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

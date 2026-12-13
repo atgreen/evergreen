@@ -35,6 +35,18 @@
   (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
       (simple-bit-vector-p v) (typep v '(vector (unsigned-byte 8)))))
 
+(defun %array-element-type (array)
+  ;; Literal packing does not change the Lisp element type.
+  (let ((v (if (%vector-p array) (%vector-storage array) array)))
+    (cond ((simple-string-p v) 'character)
+          ((simple-bit-vector-p v) 'bit)
+          ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
+          (t (%require (simple-vector-p v)) t))))
+
+(defun %check-string-type (type)
+  (%require (or (eq type 'character) (eq type 'base-char)
+                (eq type 'standard-char) (eq type 'extended-char))))
+
 (defun %adjustable-array-p (v)
   (if (%vector-p v) (%vector-adjustable v) (progn (array-total-size v) nil)))
 

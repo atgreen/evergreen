@@ -124,6 +124,19 @@ cat >bounds.lisp <<'LISP'
 LISP
 file bounds.lisp >actual
 diff -u <(echo 4) actual
+cat >element.lisp <<'LISP'
+(defun main ()
+  (let* ((log nil)
+         (s (make-string (progn (push 1 log) 2)
+                         :element-type (progn (push 2 log) 'base-char)
+                         :initial-element (progn (push 3 log) #\x))))
+    (values log s (array-element-type s) (array-element-type "α")
+            (array-element-type (make-array 1 :element-type 'bit))
+            (array-element-type (make-array 1 :element-type '(unsigned-byte 8) :fill-pointer 0))
+            (array-element-type (vector 1 2)))))
+LISP
+file element.lisp >actual
+diff -u <(printf '(3 2 1)\n"xx"\nCHARACTER\nCHARACTER\nBIT\n(UNSIGNED-BYTE 8)\nT\n') actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual

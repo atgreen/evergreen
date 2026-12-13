@@ -82,7 +82,10 @@ size up to words and the allocation stride up to 16 bytes. Empty strings
 occupy two words. Internal EGC1 relocation 9 loads the corresponding root
 from the RW table after the symbol roots. The literal pool lives as long
 as the code window. Generated strings retain layout 5 in the moving
-heap. See [measured sizes](../bench/layout/strings/README.md) for SBCL
+heap. ARRAY-ELEMENT-TYPE reports CHARACTER regardless of physical
+width. MAKE-STRING accepts computed CHARACTER, BASE-CHAR, STANDARD-CHAR
+and EXTENDED-CHAR designators and upgrades them to CHARACTER.
+See [measured sizes](../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.
 
 Reserve layout zero. A sparse two-level directory resolves IDs. Retire a layout only after a full collection and code grace period prove no object, active frame, cached plan, code dependency or pending job retains it. Pair external references with a generation to prevent reuse races. Signal controlled exhaustion rather than wrap. Images serialize layout definitions and relocations, including embedded guards. Test more than 65,536 simultaneously live layouts plus repeated class changes while old instances remain live.

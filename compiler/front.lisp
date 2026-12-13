@@ -171,7 +171,7 @@ slots. Assign each ID before following any edge, including backedges."
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
-                                     '("VECTORP" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
+                                     '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                        "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
            (array-operators (mapcar (lambda (name) (standard-name s name))
                                     '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF")))
@@ -313,6 +313,7 @@ slots. Assign each ID before following any edge, including backedges."
                      (:element-type
                       (cond ((equal value (list 'quote (standard-name s "CHARACTER")))
                              (setf mode :string))
+                            (stringp (push (cons key value) forms))
                             ((and (not stringp) (or (equal value (list 'quote (standard-name s "BIT")))
                                                     (equal value '(quote (unsigned-byte 1)))))
                              (setf mode :bits))
@@ -331,6 +332,8 @@ slots. Assign each ID before following any edge, including backedges."
                         (contents (cdr (assoc :initial-contents homes)))
                         (fill (cdr (assoc :fill-pointer homes)))
                         (adjustable (cdr (assoc :adjustable homes))))
+                   (when (assoc :element-type homes)
+                     (library-call "%CHECK-STRING-TYPE" (list (cdr (assoc :element-type homes)))))
                    (emit :poll)
                    (let ((storage (new :vector-call mode (car args) initial)))
                      (when contents
