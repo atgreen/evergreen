@@ -48,8 +48,6 @@
   (egcl.abi::reference c 0 (osr-edge-label edge)))
 
 (defun build-osr-machine (core definition revision target bank)
-  (when (and (eq target :arm64) (core-function-minimum core))
-    (error "AArch64 OSR requires a fixed-arity entry"))
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
     (unless regions (error "OSR requires a natural loop in the selected entry"))
     (let* ((headers (mapcar #'natural-loop-header regions))

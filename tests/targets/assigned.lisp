@@ -168,6 +168,8 @@
     (emit-loop (nested-loop-core) 44 '(10 11 19))
     (emit-loop (local-loop-core) 49 '(10 11 19))
     (emit-loop (local-loop-core "preview/lexical.lisp") 50 '(10 11 19))
+    (emit-loop (local-loop-core "preview/osr-ranged.lisp") 301 nil)
+    (emit-loop (local-loop-core "preview/osr-optional-stack.lisp") 302 '(10 11))
     (emit-loop (recursive-loop-core) 47 '(10 11 19))))
 
 (when (fourth sb-ext:*posix-argv*)
