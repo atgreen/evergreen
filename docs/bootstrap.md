@@ -29,9 +29,16 @@ registry and the source package around the call. Aliases share a package
 object. Direct symbol entries carry a separate status, so an external
 NIL remains distinguishable from a missing name. Inherited lookup checks
 only external entries of used packages after checking local entries.
-The bootstrap registry lasts for one entry invocation. Dynamic interning,
-package mutation, package-local nicknames and identity across independent
-FASL loads require the persistent image registry.
+INTERN first checks the status from FIND-SYMBOL. On a miss it copies
+the string, allocates a movable symbol and records its home and local
+entry. The first lookup returns NIL status even in KEYWORD, where later
+lookups return :EXTERNAL. MAKE-SYMBOL copies the name and skips both
+tables. During expansion the host checks keyword visibility in the
+target world before consulting the shared host keyword package.
+
+The bootstrap registry lasts for one entry invocation. Further package
+mutation, package-local nicknames and preserving dynamic symbols across
+independent FASL loads remain open.
 
 ## Two dependency graphs
 

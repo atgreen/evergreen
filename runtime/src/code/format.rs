@@ -3,6 +3,27 @@
 use super::{Execution, PackedString, Window, rational_parts};
 use std::collections::HashMap;
 
+pub(super) fn symbol_text(
+    heap: &super::ConsSpace,
+    value: usize,
+    escape: bool,
+    string: impl Fn(usize) -> Option<String>,
+) -> Option<String> {
+    let [name, home] = heap.objects.symbol_fields(value)?;
+    let name = string(name)?;
+    if !escape {
+        return Some(name);
+    }
+    if home == heap.nil() {
+        return Some(format!("#:{name}"));
+    }
+    Some(match string(home)?.as_str() {
+        "COMMON-LISP" | "COMMON-LISP-USER" => name,
+        "KEYWORD" => format!(":{name}"),
+        package => format!("{package}::{name}"),
+    })
+}
+
 pub enum FormatOp {
     Text(String),
     Aesthetic,
@@ -145,6 +166,8 @@ pub(super) unsafe extern "C" fn render(
                 out.push_str(&ch);
             } else if let Some((name, start)) = state.symbols.get(&value) {
                 out.push_str(if escape { name } else { &name[*start..] });
+            } else if let Some(name) = symbol_text(heap, value, escape, string) {
+                out.push_str(&name);
             } else if let Some(text) = string(value) {
                 if escape {
                     out.push('"');

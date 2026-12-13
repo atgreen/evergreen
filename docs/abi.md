@@ -254,9 +254,26 @@ before testing the new edge. Update the CAR and dirty the owning card
 on old-to-young writes. Instance stores still select by instance tag.
 The helper returns a success flag. Lisp retains the assigned value.
 
+## Movable symbols
+
+Primitive version 16 accepts symbol layout 2 in the instance allocator.
+Pass two tagged arguments, the private name string and the canonical
+home package name or NIL. A mapped poll precedes allocation. The four
+words are the header, raw linkage address, name and home. Preserve the
+two-word pinned symbol prefix so computed calls use the same offsets.
+Initialize linkage to zero for an undefined function. Trace only words
+2 and 3. Exclude symbols from vector reads and writes despite the shared
+heap tag. The identity hash follows forwarding through both collections.
+
+The entry's Lisp registry owns interned symbols and maps them back to
+package objects. MAKE-SYMBOL bypasses the registry so unreachable fresh
+symbols can die. The current binding table still indexes compiler-known
+symbols. Dynamic special bindings and installing a function definition
+on a fresh symbol remain open.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 15.
+Rebuild older native objects for call version 5 and primitive version 16.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

@@ -3,7 +3,7 @@
 use crate::{
     abi::{
         ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, FIRST_INSTANCE_LAYOUT, HEAP_TAG,
-        INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, TAG_MASK,
+        INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, SYMBOL_LAYOUT, TAG_MASK,
     },
     data::PackedString,
     verify::header,
@@ -32,7 +32,7 @@ impl Object {
             Self::Slots(words) => {
                 words.as_ptr().expose_provenance()
                     + match words[0].0[0] as u32 {
-                        SIMPLE_VECTOR_LAYOUT => HEAP_TAG,
+                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT => HEAP_TAG,
                         CALLABLE_LAYOUT => CALLABLE_TAG,
                         _ => INSTANCE_TAG,
                     } as usize
@@ -60,7 +60,7 @@ impl Object {
         let header = self.header().unwrap_or(0);
         match header as u32 {
             CALLABLE_LAYOUT => 2..3,
-            SIMPLE_VECTOR_LAYOUT => 2..header >> SIZE_SHIFT,
+            SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT => 2..header >> SIZE_SHIFT,
             _ => 1..header >> SIZE_SHIFT,
         }
     }
@@ -147,6 +147,14 @@ impl Objects {
         while let Some(first) = values.next() {
             words.push(Block([first, values.next().unwrap_or(0)]));
         }
+        self.insert(Object::Slots(words.into_boxed_slice()))
+    }
+
+    pub(crate) fn symbol(&mut self, linkage: usize, name: usize, home: usize) -> Option<usize> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(2).ok()?;
+        words.push(Block([header(SYMBOL_LAYOUT, 4).ok()? as usize, linkage]));
+        words.push(Block([name, home]));
         self.insert(Object::Slots(words.into_boxed_slice()))
     }
 
@@ -237,8 +245,18 @@ impl Objects {
         Some(self.get(value)?.header()? as u32)
     }
 
+    pub(crate) fn symbol_fields(&self, value: usize) -> Option<[usize; 2]> {
+        let Object::Slots(words) = self.get(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[1].0)
+    }
+
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
+        if obj.header()? as u32 == SYMBOL_LAYOUT {
+            return None;
+        }
         let word = index.checked_add(obj.bounds().start)?;
         if word >= obj.bounds().end {
             return None;
@@ -264,6 +282,9 @@ impl Objects {
             .or_else(|| self.survivors.get_mut(&value))?;
         if let Object::String(text) = obj {
             return text.set(index, crate::data::character(new)?);
+        }
+        if obj.header()? as u32 == SYMBOL_LAYOUT {
+            return None;
         }
         let first = obj.bounds().start;
         let field = obj.field(index)?;
@@ -361,6 +382,14 @@ impl super::Evacuation {
             self.objects.survivors.remove(&value)
         }
         .unwrap();
+        if card.is_none() {
+            match obj.header().unwrap() as u32 {
+                SYMBOL_LAYOUT => self.stats.symbol_moves += 1,
+                SIMPLE_VECTOR_LAYOUT => self.stats.vector_moves += 1,
+                CALLABLE_LAYOUT => self.stats.closure_moves += 1,
+                _ => self.stats.instance_moves += 1,
+            }
+        }
         let size = obj.bounds().end;
         let first = obj.bounds().start;
         let start = card.map_or(first, |c| (c * WORDS_PER_CARD).max(first));
@@ -383,6 +412,33 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn symbol_traces_strings_and_preserves_raw_linkage() {
+        let mut heap = ConsSpace::new(4);
+        let raw = heap.cons(2, 4).unwrap();
+        let name = heap.string("name").unwrap();
+        let home = heap.string("home").unwrap();
+        let mut roots = [heap.objects.symbol(raw, name, home).unwrap()];
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        for pass in 0..3 {
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.copied + report.promoted, 0);
+            assert_eq!(report.symbol_moves, usize::from(pass < 2));
+            let sym = roots[0];
+            assert_eq!(heap.identity_hash(sym), Some(hash));
+            assert_eq!(heap.element(sym, 0), None);
+            assert!(!heap.store_element(sym, 0, raw));
+            let Object::Slots(words) = heap.objects.get(sym).unwrap() else {
+                panic!()
+            };
+            assert_eq!(words[0].0[1], raw);
+            assert_eq!(heap.string_value(words[1].0[0]).as_deref(), Some("name"));
+            assert_eq!(heap.string_value(words[1].0[1]).as_deref(), Some("home"));
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert!(heap.objects.get(roots[0]).is_none());
+    }
 
     #[test]
     fn closure_traces_only_the_environment() {

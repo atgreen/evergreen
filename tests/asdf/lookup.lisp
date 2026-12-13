@@ -8,4 +8,6 @@
           (multiple-value-list (uiop/package::find-symbol* :car :cl-user))
           (multiple-value-list (uiop/package::find-symbol* :nil :cl))
           (multiple-value-list (uiop/package::find-symbol* :absent :cl-user nil))
+          (multiple-value-list (uiop/package::intern* "FRESH" :cl-user))
+          (multiple-value-list (uiop/package::intern* :fresh :cl-user))
           (uiop/package::symbol-call :cl-user :probe 41)))

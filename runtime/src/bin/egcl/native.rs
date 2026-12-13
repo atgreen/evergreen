@@ -225,6 +225,9 @@ fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<Str
     if let Some(i) = (0..symbols.len()).find(|&i| w.symbol(i) == Some(v)) {
         return Ok(symbols[i].clone());
     }
+    if let Some(name) = w.dynamic_symbol_text(v) {
+        return Ok(name);
+    }
     if let Some(text) = w.string_value(v) {
         return Ok(format!(
             "\"{}\"",

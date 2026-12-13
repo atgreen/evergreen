@@ -58,7 +58,8 @@ slots. Assign each ID before following either edge, including backedges."
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((member op '("FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
-                                    "FIND-SYMBOL" "SYMBOL-PACKAGE") :test #'equal)
+                                    "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
+                                    "SYMBOL-NAME" "KEYWORDP") :test #'equal)
                        (world-package-library w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
@@ -106,6 +107,8 @@ slots. Assign each ID before following either edge, including backedges."
                               (loop for pkg in (list library hashes sequences streams (world-condition-package (session-world s))
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
+           (packages (world-package-library (session-world s)))
+           (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
                                      '("ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
@@ -516,6 +519,10 @@ slots. Assign each ID before following either edge, including backedges."
                     (emit :copy result (constant t))
                     (emit :label done)
                     result)))
+               ((and new-symbol (eq (car x) new-symbol))
+                (destructuring-bind (name home) (inputs (cdr x) vars)
+                  (emit :poll)
+                  (new :structure '(:allocate :symbol nil) name home)))
                ((eq (car x) *structure-test*)
                 (expanded-expr (cons '%structure-p (cdr x)) vars))
                ((member (car x) '(%allocate-structure %structure-p %copy-structure
@@ -706,7 +713,7 @@ slots. Assign each ID before following either edge, including backedges."
                          (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
                  (return-from slot-for nil))
                (setf name (or (library-binding s name) name))
-               (when (and name (not (member name require-ops)) (not (member name key-ops))
+               (when (and name (not (eq name new-symbol)) (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
                           (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test*))))
@@ -1173,6 +1180,8 @@ slots. Assign each ID before following either edge, including backedges."
                          (:write (let ((slot (aref slots index)))
                                    (if (car slot) :read-only (cdr slot))))))))
              (resolve (kind name index)
+               (when (and (eq name :symbol) (eq kind :allocate))
+                 (return-from resolve (list kind egcl.abi::+symbol-layout+ '(nil nil))))
                (unless (gethash name ids) (error "Unknown layout ~S" name))
                (if (eq kind :allocate)
                    (list kind (gethash name ids) (map 'list #'cdr (gethash name fields)))

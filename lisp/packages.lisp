@@ -51,3 +51,30 @@
           (return-from %find-symbol (values (cdr item) :inherited)))
         (setf uses (cdr uses))))
     (values nil nil)))
+
+(defun %symbol-name (symbol)
+  (%require (symbolp symbol))
+  (string symbol))
+
+(defun %keywordp (object)
+  (and (symbolp object) (eq (symbol-package object) (find-package "KEYWORD"))))
+
+(defun %copy-name (name)
+  (%require (stringp name))
+  (let* ((n (length name)) (result (make-string n)))
+    (dotimes (i n) (setf (char result i) (char name i)))
+    result))
+
+(defun %make-symbol (name)
+  (%new-symbol (%copy-name name) nil))
+
+(defun %intern (name &optional (designator *package*))
+  (let ((pkg (%resolve designator)))
+    (multiple-value-bind (symbol status) (find-symbol name pkg)
+      (when status (return-from %intern (values symbol status))))
+    (let* ((key (%copy-name name))
+           (symbol (%new-symbol key (%package-canonical pkg)))
+           (status (if (eq pkg (find-package "KEYWORD")) :external :internal)))
+      (setf (gethash symbol (cdr *registry*)) pkg)
+      (setf (gethash key (%package-entries pkg)) (cons status symbol))
+      (values symbol nil))))

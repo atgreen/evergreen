@@ -1861,10 +1861,10 @@ fn string_output_streams() {
 
 #[test]
 fn asdf_package_lookup() {
-    // Close the surrounding EVAL-WHEN after SYMBOL-CALL.
+    // Close the surrounding EVAL-WHEN after INTERN*.
     let source =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
-    let (prefix, _) = source.split_once("(defun intern* ").unwrap();
+    let (prefix, _) = source.split_once("(defun export* ").unwrap();
     let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let provider = dir.join("provider.lisp");
@@ -1902,7 +1902,7 @@ fn asdf_package_lookup() {
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/asdf/lookup.lisp"),
             ],
             Ok(
-                "\"UIOP/PACKAGE\"\nNIL\n:MISSING\n(CAR :INHERITED)\n(NIL :EXTERNAL)\n(NIL NIL)\n42\n",
+                "\"UIOP/PACKAGE\"\nNIL\n:MISSING\n(CAR :INHERITED)\n(NIL :EXTERNAL)\n(NIL NIL)\n(FRESH NIL)\n(FRESH :INTERNAL)\n42\n",
             ),
         );
     }
@@ -1996,6 +1996,10 @@ fn target_packages_and_conditionals() {
         "/../tests/preview/packages.lisp"
     );
     for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--eval", "(funcall (make-symbol \"FOO\"))"],
+            Err("undefined function"),
+        );
         for (entry, output) in [
             (
                 "main",
@@ -2010,6 +2014,15 @@ fn target_packages_and_conditionals() {
                 "T\nNIL\nNIL\n1\n1\nNIL\n(4 5)\n(6 7)\n(8 9)\n(1 10)\n",
             ),
             ("absent", ":ABSENT\n"),
+            (
+                "intern-probe",
+                concat!(
+                    "(LOOKUP-PROVIDER::λλ NIL)\n(LOOKUP-PROVIDER::λλ :INTERNAL)\n",
+                    "T\nT\nT\n\"λλ\"\nNIL\nNIL\nNIL\n\"#:λλ λλ\"\n",
+                    "(:NEW-KEY NIL)\nT\nNIL\n(:NEW-KEY :EXTERNAL)\n",
+                    "(NIL :EXTERNAL)\n(LOOKUP-PROVIDER::VISIBLE :INHERITED)\nT\n"
+                ),
+            ),
         ] {
             run(
                 &["--tier", tier, "--entry", entry, "--script", script],

@@ -160,7 +160,12 @@ unsafe extern "C" fn instance(
     let exec = unsafe { &mut *exec };
     let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    let result = if layout == CALLABLE_LAYOUT {
+    let result = if layout == SYMBOL_LAYOUT {
+        let &[name, home] = slots else {
+            return allocation_result(exec, None, false);
+        };
+        objects.symbol(0, name, home)
+    } else if layout == CALLABLE_LAYOUT {
         // Only a pinned function descriptor can back a closure. As with
         // indirect calls, operands must be valid tagged Lisp values.
         let &[body, env] = slots else {
@@ -672,6 +677,10 @@ impl Window {
         self.symbols
             .get(index)
             .map(|symbol| std::ptr::from_ref(symbol).expose_provenance() | HEAP_TAG as usize)
+    }
+
+    pub fn dynamic_symbol_text(&self, value: usize) -> Option<String> {
+        format::symbol_text(&self.conses, value, true, |v| self.string_value(v))
     }
 
     pub fn string_value(&self, value: usize) -> Option<String> {
