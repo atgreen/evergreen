@@ -1,55 +1,6 @@
 ;;; Bridge the assigned graph to the shared x86-64 object and map writer.
 (in-package #:egcl.xc)
 
-(defstruct move-schedule entry (before (make-hash-table)) (after (make-hash-table))
-  (targets (make-hash-table)) stubs)
-
-(defun schedule-assignment (machine)
-  (let* ((allocation (machine-function-assignment machine))
-         (live (machine-function-liveness machine))
-         (schedule (make-move-schedule))
-         (splits (assignment-splits allocation)))
-    (labels ((edge-moves (edge)
-               ;; Preheaders with no Core operation join incoming names
-               ;; before the final shuffle into the loop header.
-               (loop for e = edge then (first (bb-outgoing to))
-                     for to = (arc-to e)
-                     append (gethash e (assignment-edges allocation))
-                     while (and (null (bb-instructions to)) (bb-outgoing to))
-                     do (assert (null (rest (bb-outgoing to))))))
-             (after (id moves)
-               (when moves
-                 (setf (gethash id (move-schedule-after schedule))
-                       (append (gethash id (move-schedule-after schedule)) moves)))))
-      (dolist (b (cfg-blocks (machine-function-cfg machine)))
-        (let* ((index (bb-index b))
-               (ops (aref (machine-function-blocks machine) index))
-               (last (when ops (machine-op-source (car (last ops)))))
-               (id (when last (instruction-id last))))
-          (dolist (op ops)
-            (let* ((inst (machine-op-source op))
-                   (moves (gethash (gethash op (live-plan-positions live)) splits)))
-              (when moves
-                (assert (not (member (instruction-op inst) '(:commit :label))))
-                (setf (gethash (instruction-id inst) (move-schedule-before schedule)) moves))))
-          ;; Splits after a full clobber end in homes already. All
-          ;; nontrivial exit moves belong to an individual CFG edge.
-          (assert (not (gethash (live-block-exit (aref (live-plan-blocks live) index)) splits)))
-          (when (or ops (eq b (cfg-entry (machine-function-cfg machine))))
-            (dolist (edge (bb-outgoing b))
-              (let ((moves (edge-moves edge)))
-                (ecase (arc-kind edge)
-                  (:entry (setf (move-schedule-entry schedule) moves))
-                  (:transfer (assert (null moves)))
-                  ((:next :success :after-call) (after id moves))
-                  ((:eq :nil :exit :jump :miss)
-                   (when moves
-                     (let ((stub (gensym)))
-                       (setf (gethash id (move-schedule-targets schedule)) stub)
-                       (push (list stub moves (instruction-immediate last))
-                             (move-schedule-stubs schedule))))))))))))
-    schedule))
-
 (defun x64-assigned-register (loc)
   (case (first loc) (:reg (second loc)) (:scratch 11)))
 
@@ -122,6 +73,12 @@
                       (loop for (dst src) in pairs
                             do (encode-assigned-move c homes load store dst src))))
                (ecase phase
+                 ((:prefix :result)
+                  (let ((fixed (gethash id (assignment-fixed plan))))
+                    (when fixed
+                      (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
+                                 (list (fixed-transfer-result fixed))))
+                      t)))
                  (:entry (moves (move-schedule-entry schedule)))
                  (:before (moves (gethash id (move-schedule-before schedule))))
                  (:after (moves (gethash id (move-schedule-after schedule))))

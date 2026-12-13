@@ -1,0 +1,22 @@
+;;; Compile noncollecting bodies for the freestanding Arm ABI test.
+(load (second sb-ext:*posix-argv*))
+(dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
+                "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
+                "front" "optimize" "regalloc" "facts" "cfg" "pruned" "loops"
+                "ranges" "select" "live" "assign" "assigned-arm64"))
+  (load (format nil "../../compiler/~A.lisp" file)))
+(in-package #:egcl.xc)
+
+(defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
+  (let ((core (make-core-function :arity arity :homes homes :operations ops)))
+    (arm64-assembly (build-assigned-machine core id 1 :target :arm64 :bank bank))))
+
+(with-open-file (out (third sb-ext:*posix-argv*) :direction :output :if-exists :supersede)
+  (write-string (arm-test-body 1 2 3 '((1 :call 2 0 1 0 0 1 1 1 0) (2 :return 2 0 1))) out)
+  (let ((ops '((1 :constant 7 127) (2 :logand 0 0 7) (3 :logand 6 6 7)
+               (4 :branch-eq 0 6 :leave) (5 :copy 7 6) (6 :label :leave)
+               (7 :sub 7 0 6) (8 :add 7 7 7) (9 :return 7 0 6))))
+    (loop for bank in '((19) nil (10 11 19)) for id from 2
+          do (write-string (arm-test-body id 7 8 ops bank) out)))
+  (write-string (arm-test-body 5 1 2 '((1 :constant 1 -1) (2 :logand 0 0 1)
+                                       (3 :return 0))) out))

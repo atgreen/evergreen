@@ -17,6 +17,13 @@ Start with x86-64 and AArch64, both 64-bit little endian. Linux supports both an
 
 On Arm use X10–X15 as additional volatile temporaries. Reserve X16–X17 for veneers and leave X18 untouched. Treat vector registers and flags as volatile in the private ABI. Lisp has no allocatable callee-saved registers. Host bridges save all host-preserved state, including required SIMD lanes. Use BL or BLR, branch on X8 immediately after return and preserve X8 through tail forwarding. Save X29 and X30 as a pair at SP minus 16 and set X29 to that address before allocating locals. Argument seven starts at incoming SP. After the prologue both targets have old FP at FP+0, return PC at FP+8 and argument seven at FP+16. Stack alignment is 16 at calls. Use the same prefix and root ownership rules on both.
 
+The AArch64 target suite also compiles fixed-arity Core functions with
+`compiler/assigned-arm64.lisp` and links them to a freestanding harness.
+It exercises a named call with seven arguments, three return registers,
+failure propagation, and arithmetic across a branch with zero, one and
+three allocatable registers. The harness supplies a static callable and
+execution record. These bodies cannot collect or enter Rust.
+
 Check immediate ranges and branch reach after final layout. Use reserved veneers or fail installation before publication. Validate paired Arm page and low-offset relocations together. Seal text RX, perform target-required instruction cache synchronization across executing cores and publish the entry with release ordering. Use acquire reads for independent metadata and the narrowly scoped dependent path below for generated Arm calls. Reject CPU feature mismatches. Test far branches, negative offsets, stale code after replacement, relocation at alternate bases and precise interrupted prologue unwinding.
 
 Run `tests/targets/run.sh` with Clang, rustc and both Linux GNU Rust targets installed, Rust's bundled linker, GDB, LLVM tools and QEMU user mode for the non-host target. Freestanding assembly probes test the first overflow slot, result registers, transfer indicator and a Rust call back into assembly on the same stack. They do not construct Lisp objects or implement unwinding. Run full native tests and performance gates on real machines for each ISA. Emulation is for correctness smoke tests only.
