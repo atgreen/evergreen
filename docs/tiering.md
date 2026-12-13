@@ -313,6 +313,28 @@ Native tier transitions are separate from this construction test.
 
 ## Split register allocation
 
+### General T2 live intervals
+
+[Live interval construction](../compiler/live.lisp) runs on selected
+instructions for `--tier ssa` and graph verification. A tagged SSA
+definition owns a sequence of half-open segments in reverse postorder.
+Block boundaries remain explicit even when consecutive segments touch.
+Number inputs, clobbers and results separately. Before snapshots consume
+the original values even if selection folded their operation. After-call
+snapshots consume the committed result. A phi uses one incoming name on
+each predecessor edge. Effect and packet tokens remain in recovery state
+outside the tagged register bank.
+
+The reverse verifier starts with outgoing arguments, checks the last
+use and definition of every segment, and checks clobber positions.
+Observed edge counts weight operand and phi uses when available. Loop
+depth supplies a fallback. Zero samples leave the edge live. Values
+carried unchanged through a loop with a call and used only for recovery
+or exit are marked to stay in their homes. These are allocator inputs.
+The diagnostic path still assigns fixed homes to all values.
+
+### Preview register allocator
+
 [The split allocator](../compiler/regalloc.lisp) computes live-in sets to a
 fixed point. Each instruction has input and result locations, a pre-commit
 recovery map, and separate normal and branch moves. A value can have
