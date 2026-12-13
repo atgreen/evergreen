@@ -175,7 +175,7 @@
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
-        (dolist (op '("SETF" "PUSH" "POP" "INCF" "DECF"))
+        (dolist (op '("SETF" "PUSH" "PUSHNEW" "POP" "INCF" "DECF"))
           (push `(,(standard-name s op) (&whole form &rest args)
                    (declare (ignore args))
                    (host-place-form ',s form ',(or env (session-root s))))
@@ -217,7 +217,7 @@
                    (flet ,bindings
                      (symbol-macrolet
                          (,@(sort constants (lambda (a b) (binding-order s (car a) (car b))))
-                          (,(standard-name s "*FEATURES*") ',(world-features (session-world s))))
+                          (,(standard-name s "*FEATURES*") (world-features ',(session-world s))))
                        (locally ,@body))))))
       (multiple-value-bind (factory warnings failed) (compile nil form)
         (declare (ignore warnings))

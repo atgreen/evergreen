@@ -31,6 +31,7 @@
     (unless *suppress*
       (if (= 1 (length name)) first
           (or (cdr (assoc name '(("Space" . #\Space) ("Newline" . #\Newline)
+                                 ("Linefeed" . #\Newline)
                                  ("Tab" . #\Tab) ("Return" . #\Return)
                                  ("Page" . #\Page) ("Backspace" . #\Backspace)
                                  ("Rubout" . #\Rubout)) :test #'string-equal))

@@ -29,13 +29,24 @@
                  (terpri *error-output*))))))
       (process-source session input))))
 
+(defparameter *preview-features* '(:egcl :common-lisp :linux :x86-64))
+
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (flet ((type-name (x)
+           (if (or (null x) (eq x t)) x
+               (or (find-if (lambda (name) (eq x (standard-name s (symbol-name name))))
+                            '(character standard-char base-char extended-char))
+                   :unknown))))
+    (setf (gethash (standard-name s "SUBTYPEP") (session-helpers s))
+          (lambda (a b &optional env)
+            (checked-environment s env)
+            (%subtypep (type-name a) (type-name b)))))
   (setf (gethash (standard-name s "RANDOM") (session-helpers s)) #'%random
         (gethash (standard-name s "PLUSP") (session-helpers s)) #'%plusp))
 
 (defun preview-unit (stream entry evalp providers &optional inspect)
-  (let* ((w (make-world :features '(:egcl :common-lisp :linux :x86-64)))
+  (let* ((w (make-world :features *preview-features*))
          (*generator* nil)
          (s (new-session w))
          (numbers (define-package w "EGCL-NUMBERS" :use '("CL")))
@@ -315,7 +326,7 @@
                     (make-array (length cores))))
          (strings (session-string-pool session))
         (features (symbol-index session (standard-name session "*FEATURES*")))
-        (keywords (loop for k in (world-features world) collect (symbol-index session k)))
+        (keywords (loop for k in *preview-features* collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
     (link-structures session cores)
     (when all-hot (lower-closed-returns cores))

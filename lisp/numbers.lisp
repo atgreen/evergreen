@@ -77,3 +77,6 @@
   (and (typep value 'fixnum)
        (or (null low) (if low-open (%less low value) (not (%less value low))))
        (or (null high) (if high-open (%less value high) (not (%less high value))))))
+
+(defun %1+ (n) (+ n 1))
+(defun %1- (n) (- n 1))

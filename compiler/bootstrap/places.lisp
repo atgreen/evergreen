@@ -75,16 +75,20 @@
           (if (eq place (first args)) form (list op place (second args)))))))
 
 (defun expand-stack-place (s form env)
-  ;; Evergreen lib/boot.lisp PUSH and POP. Evaluate the item before
+  ;; Evergreen lib/boot.lisp PUSH, PUSHNEW and POP. Evaluate the item before
   ;; the place and return the saved result independently of the writer.
-  (let ((pushp (eq (car form) (standard-name s "PUSH"))))
-    (unless (= (length form) (if pushp 3 2)) (error "Invalid stack operation ~S" form))
+  (let* ((newp (eq (car form) (standard-name s "PUSHNEW")))
+         (pushp (or newp (eq (car form) (standard-name s "PUSH")))))
+    (unless (if newp (>= (length form) 3) (= (length form) (if pushp 3 2)))
+      (error "Invalid stack operation ~S" form))
     (multiple-value-bind (vars inits stores writer reader)
         (target-place s (if pushp (third form) (second form)) env)
       (let ((item (gensym "ITEM")) (result (gensym "LIST")))
         `(let* (,@(when pushp `((,item ,(second form))))
                 ,@(mapcar #'list vars inits)
-                (,result ,(if pushp `(cons ,item ,reader) reader)))
+                (,result ,(cond (newp `(,(standard-name s "ADJOIN") ,item ,reader ,@(cdddr form)))
+                               (pushp `(cons ,item ,reader))
+                               (t reader))))
            ,(if pushp
                 `(progn ,(store-form s stores result writer) ,result)
                 `(prog1 (car ,result) ,(store-form s stores `(cdr ,result) writer))))))))
@@ -105,7 +109,7 @@
               (prog1 (gensym prefix) (setf counter *gensym-counter*)))))))
 
 (defun install-place-macros (s)
-  (dolist (op '("PUSH" "POP"))
+  (dolist (op '("PUSH" "PUSHNEW" "POP"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (expand-stack-place s form env))))
   (dolist (name '("INCF" "DECF"))

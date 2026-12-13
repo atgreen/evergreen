@@ -57,8 +57,15 @@ DEFSETF accessor and a symbol macro.
 The [list utility probe](list-utils.lisp) adds the original list
 manipulation and property-list sections to the upgrade prefix. It checks
 proper and dotted lists, negative count rejection, ENSURE-LIST and
-both removal functions using LOOP ON with CDDR. The full provider next
-requires SUBTYPEP when evaluating the character hierarchy at read time.
+both removal functions using LOOP ON with CDDR.
+
+The [character probe](characters.lisp) adds the original Characters
+section to the upgrade prefix. Both expansion and native execution
+classify Latin-1 and extended characters, check the two SUBTYPEP values
+and observe UIOP's feature update. A compile-only feature affects later
+reader conditionals without entering the runtime feature list. The full
+provider currently fails in REDUCE/STRCAT at the computed MAKE-STRING
+element type. The debug utility still needs a native reader.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

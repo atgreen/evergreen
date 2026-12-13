@@ -2217,6 +2217,25 @@ fn asdf_with_upgradability() {
 }
 
 #[test]
+fn asdf_character_hierarchy() {
+    let source = include_str!("../../lisp/asdf.lisp");
+    let start = source.find(";;; Characters").unwrap();
+    let end = source.find(";;; Strings").unwrap();
+    let definitions = &source[start..end];
+    let probe = include_str!("../../tests/asdf/characters.lisp");
+    // EGCL includes Latin-1 in BASE-CHAR even on a 7-bit BASE-CHAR host.
+    let prefix = "(0 0 1 0 1 1 T T NIL T NIL (T T) (NIL T) 2 BASE-CHAR 1 T :READ-FEATURE :READER";
+    asdf_prefix_probe(
+        "characters",
+        ";;; Magic debugging help",
+        &format!("{definitions}\n{probe}"),
+        &format!(
+            "{prefix} :COMPILE :PRESENT)\n{prefix} :LOAD :PRESENT)\n((:KEY :PLACE :ITEM) T T)\n(1 3)\n"
+        ),
+    );
+}
+
+#[test]
 fn asdf_appendf() {
     // LOAD-UIOP-DEBUG-UTILITY still requires a native reader. Run the
     // original APPENDF definition under the actual WITH-UPGRADABILITY.

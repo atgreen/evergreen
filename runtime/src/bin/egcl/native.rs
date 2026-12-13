@@ -58,6 +58,7 @@ const GRAPH_CHECK: &str = concat!(
 const PREVIEW: &str = concat!(
     "(in-package #:egcl.xc)\n(defun %require (ok) (assert ok))\n",
     include_str!("../../../../lisp/numbers.lisp"),
+    include_str!("../../../../lisp/characters.lisp"),
     include_str!("../../../../compiler/preview.lisp")
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
@@ -114,7 +115,14 @@ fn compile_and_run(
                 "condition",
                 include_str!("../../../../lisp/conditions.lisp"),
             ),
-            ("number", include_str!("../../../../lisp/numbers.lisp")),
+            (
+                "number",
+                concat!(
+                    include_str!("../../../../lisp/numbers.lisp"),
+                    "\n",
+                    include_str!("../../../../lisp/characters.lisp")
+                ),
+            ),
             ("package", include_str!("../../../../lisp/packages.lisp")),
             ("mop", include_str!("../../../../lisp/mop.lisp")),
             ("stream", include_str!("../../../../lisp/streams.lisp")),

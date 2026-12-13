@@ -159,6 +159,14 @@
       (setf list (cdr list))))
   nil)
 
+;; Evergreen lib/boot.lisp ADJOIN applies KEY to the item as well.
+(defun %adjoin (item list &key key (test #'eql supplied) (test-not nil negate))
+  (%require (not (and supplied negate)))
+  (let ((value (if key (funcall key item) item)))
+    (if (if negate (%member value list :key key :test-not test-not)
+            (%member value list :key key :test test))
+        list (cons item list))))
+
 (defun %mapcar (fn first &rest more)
   (%require (listp first))
   (let* ((width (length more)) (rest (make-array width))

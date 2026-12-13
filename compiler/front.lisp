@@ -75,7 +75,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("RANDOM" "PLUSP" "ZEROP" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("RANDOM" "SUBTYPEP" "1+" "1-" "PLUSP" "ZEROP" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
@@ -90,7 +90,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
                            (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
-                           (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
+                           (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING<" "COPY-LIST" "LAST" "APPEND" "SEARCH") :test #'equal))
