@@ -285,6 +285,8 @@
                                     ((eq type (named "BASE-CHAR")) (test '(integer 0 255) code))
                                     (t `(if ,(test '(integer 0 255) code) nil t))))
                            nil))))
+                 ((eq type (named "RATIO"))
+                  (if host `(typep ,value 'ratio) (list *tag-test* value :ratio)))
                  ((eq type (named "KEYWORD")) `(,(named "KEYWORDP") ,value))
                  ((eq type (named "HASH-TABLE"))
                   (list (if host 'hash-table-p (named "HASH-TABLE-P")) value))

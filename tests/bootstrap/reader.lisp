@@ -48,6 +48,13 @@
       (assert (minusp (float-sign (second copy))))
       (assert (minusp (float-sign (third copy))))
       (assert (equal (cdddr copy) '(#c(1 2) 1/7 "EGCL"))))
+    ;; Compare integer fields so NaNs do not pass through numeric equality.
+    (dolist (row '((:binary32 0 #x80000000 1 #x3f800000 #xffc01234)
+                   (:binary64 0 #x8000000000000000 1 #x3ff0000000000000 #xfff8000000001234)))
+      (dolist (bits (rest row))
+        (let* ((nodes (vector (list (first row) bits)))
+               (value (materialize-literal w nodes)))
+          (assert (equalp nodes (literal-graph other value))))))
     (with-open-file (stream "corpus.lisp")
       (let ((first (read-target w stream)))
         (assert (eq (car first) (parse "defpackage")))

@@ -18,14 +18,26 @@ cat "$out/abi.lisp" tests/selfhost/destructure.lisp >"$out/destructure.lisp"
 cat "$out/abi.lisp" tests/selfhost/library.lisp >"$out/library.lisp"
 cat "$out/abi.lisp" tests/selfhost/output.lisp >"$out/output.lisp"
 cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
-cat "$out/abi.lisp" tests/selfhost/input.lisp >"$out/input-stream.lisp"
+# Exercise the real reader entry for whitespace and comment skipping.
+{
+    cat "$out/abi.lisp"
+    echo '(defpackage #:egcl.xc (:use #:cl))'
+    sed '/^(defun character-token /,$d' compiler/bootstrap/reader.lisp
+    cat tests/selfhost/input.lisp
+} >"$out/input-stream.lisp"
+cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream; do
+for module in core emitter destructure library output strings input-stream typecase; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do
         target/release/egcl --tier "$tier" --script "$out/$module.lisp" >"$out/actual"
         diff -u "$out/reference" "$out/actual"
+        if [[ $module == typecase ]]; then
+            # Command-line ratios use the runtime's canonical numeric arena.
+            target/release/egcl --tier "$tier" --entry classify --script "$out/$module.lisp" 3/2 >"$out/ratio"
+            diff -u <(echo :RATIO) "$out/ratio"
+        fi
     done
     case $module in
         core) detail=" ($(head -1 "$out/reference") operations)" ;;

@@ -1,5 +1,25 @@
 (in-package #:egcl.xc)
 
+;;; Stage zero only. Keep raw bit conversion behind the same four
+;;; operations required from the target numeric runtime. In particular
+;;; no arithmetic conversion may quiet a NaN or discard a zero sign.
+#+sbcl
+(progn
+  (defun binary32-bits (number)
+    (ldb (byte 32 0) (sb-kernel:single-float-bits number)))
+
+  (defun binary64-bits (number)
+    (ldb (byte 64 0) (sb-kernel:double-float-bits number)))
+
+  (defun signed-word (bits)
+    (if (logbitp 31 bits) (- bits (ash 1 32)) bits))
+
+  (defun binary32-value (bits)
+    (sb-kernel:make-single-float (signed-word bits)))
+
+  (defun binary64-value (bits)
+    (sb-kernel:make-double-float (signed-word (ash bits -32)) (ldb (byte 32 0) bits))))
+
 (defun symbol-home (w symbol)
   (when (symbol-package symbol)
     (or (gethash symbol (world-symbols w))
@@ -24,8 +44,8 @@ Edges are indices. Assign an index before traversing any children."
                  (integer (list :integer x))
                  (ratio (list :ratio (numerator x) (denominator x)))
                  (character (list :character (char-code x)))
-                 (single-float (list :binary32 (ldb (byte 32 0) (sb-kernel:single-float-bits x))))
-                 (double-float (list :binary64 (ldb (byte 64 0) (sb-kernel:double-float-bits x))))
+                 (single-float (list :binary32 (binary32-bits x)))
+                 (double-float (list :binary64 (binary64-bits x)))
                  (complex (list :complex (visit (realpart x)) (visit (imagpart x))))
                  (simple-string (list :string (map 'vector #'char-code x)))
                  (simple-bit-vector (list :bits (copy-seq x)))
@@ -33,9 +53,6 @@ Edges are indices. Assign an index before traversing any children."
                  (t (error "Unsupported bootstrap literal type ~S" (type-of x))))))
       (visit object)
       (coerce nodes 'simple-vector))))
-
-(defun signed-word (bits)
-  (if (logbitp 31 bits) (- bits (ash 1 32)) bits))
 
 (defun materialize-literal (w nodes)
   "Rebuild a trusted literal graph in another world with matching packages."
@@ -50,9 +67,8 @@ Edges are indices. Assign an index before traversing any children."
                 (:integer a)
                 (:ratio (/ a b))
                 (:character (code-char a))
-                (:binary32 (sb-kernel:make-single-float (signed-word a)))
-                (:binary64 (sb-kernel:make-double-float
-                            (signed-word (ash a -32)) (ldb (byte 32 0) a)))
+                (:binary32 (binary32-value a))
+                (:binary64 (binary64-value a))
                 (:string (map 'string #'code-char a))
                 (:bits (copy-seq a))
                 (:complex nil)))))

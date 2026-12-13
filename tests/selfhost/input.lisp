@@ -30,4 +30,9 @@
          (list c (read-char s) (peek-char nil s))))
      (catch 'escape
        (with-input-from-string (s "q" :index index) (throw 'escape (read-char s))))
-     index (host-input) (read-enabled) (let ((*read-eval* nil)) (read-enabled)) (read-enabled))))
+     index
+     (with-input-from-string (s " ; first
+; second
+   q; final")
+       (list (egcl.xc::next-char s) (read-char s) (egcl.xc::next-char s)))
+     (host-input) (read-enabled) (let ((*read-eval* nil)) (read-enabled)) (read-enabled))))

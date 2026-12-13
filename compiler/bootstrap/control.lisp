@@ -1,5 +1,24 @@
 (in-package #:egcl.xc)
 
+(defun expand-typecase (s form &key host)
+  (destructuring-bind (op expression &rest clauses) form
+    (let ((key (gensym)) (strict (eq op (standard-name s "ETYPECASE"))))
+      (flet ((test (type)
+               (if host
+                   (or (type-test-form s type key :host t)
+                       `(error "Unsupported cross-host type ~S" ',type))
+                   `(,(standard-name s "TYPEP") ,key ',type))))
+        `(let ((,key ,expression))
+           (cond
+             ,@(loop for ((type . body) . rest) on clauses
+                     for default = (and (not strict) (member type '(t otherwise)))
+                     when (and default rest) do (error "Non-final TYPECASE default")
+                     collect `(,(if default t (test type)) (progn ,@body)))
+             ,@(when strict
+                 `((t (,(if host 'error (standard-name s "ERROR"))
+                       ',(if host 'type-error (standard-name s "TYPE-ERROR"))
+                       :datum ,key :expected-type '(or ,@(mapcar #'car clauses))))))))))))
+
 (defun expand-conditional (s form)
   (labels ((clauses (rows)
              (when rows
@@ -25,31 +44,14 @@
       ((and or) (short (cdr form) (eq (car form) 'and)))
       (otherwise
        (destructuring-bind (op &optional test &rest body) form
-         (cond ((eq op (standard-name s "ETYPECASE"))
-                (unless (cdr form) (error "Missing ETYPECASE key"))
-                (let ((key (gensym)))
-                  `(let ((,key ,test))
-                     (cond ,@(loop for (type . forms) in body
-                                   collect `((,(standard-name s "TYPEP") ,key ',type)
-                                             (progn ,@forms)))
-                           (t (,(standard-name s "ERROR") ',(standard-name s "TYPE-ERROR")
-                               :datum ,key :expected-type '(or ,@(mapcar #'car body))))))))
+         (cond ((member op (list (standard-name s "TYPECASE") (standard-name s "ETYPECASE")))
+                (expand-typecase s form))
                ((eq op (standard-name s "RETURN"))
                 (when body (error "Too many RETURN arguments"))
                 (list (standard-name s "RETURN-FROM") nil test))
                ((null (cdr form)) (error "Missing conditional test"))
                ((eq op (standard-name s "WHEN")) `(if ,test (progn ,@body) nil))
                (t `(if ,test nil (progn ,@body)))))))))
-
-(defun expand-host-etypecase (s form)
-  (let ((key (gensym)))
-    (flet ((test (type)
-             (or (type-test-form s type key :host t)
-                 `(error "Unsupported cross-host type ~S" ',type))))
-      `(let ((,key ,(second form)))
-         (cond ,@(loop for (type . body) in (cddr form)
-                       collect `(,(test type) (progn ,@body)))
-               (t (error 'type-error :datum ,key :expected-type '(or ,@(mapcar #'car (cddr form))))))))))
 
 (defun expand-loop (s form &key host)
   ;; Reduce FOR IN/ON to one cursor and the existing polled WHILE loop.
@@ -288,6 +290,6 @@
                   (let ((,var nil)) ,@decls ,result)))))))
   (setf (gethash (standard-name s "LOOP") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-loop s form)))
-  (dolist (name '("PROG1" "COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))
+  (dolist (name '("PROG1" "COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "TYPECASE" "ETYPECASE"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-conditional s form)))))

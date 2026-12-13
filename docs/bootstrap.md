@@ -385,8 +385,18 @@ copies the specified slice to isolate subsequent caller mutations.
 GET-OUTPUT-STREAM-STRING copies chunks from the end into a single
 string and resets the stream. A condition report receives this stream.
 Only its writes contribute to the diagnostic, regardless of its return
-values. This bootstrap path supports explicit character string output
-streams. Standard output and Gray dispatch are separate work.
+values. WITH-OUTPUT-TO-STRING can also write directly into a supplied
+fill-pointer string. Writes remain visible across non-local exits.
+The adjustable vector wrapper traces the backing string. CHAR indexes
+the full capacity, while LENGTH, printing and sequence conversion see
+the active prefix. SCHAR still requires a simple string.
+
+[Explicit string input streams](../lisp/input.lisp) retain a traced
+source string and character indices. FILE-POSITION is relative to the
+start of the selected range. WITH-INPUT-FROM-STRING updates its INDEX
+place with the absolute position on normal return. READ-LINE reports
+a missing newline as its second value. END-OF-FILE carries the stream.
+Standard I/O and Gray dispatch are separate work.
 
 The callable FORMAT adapter accepts arbitrary rest arguments. With
 index zero its private renderer request contains exactly three words,
@@ -440,10 +450,16 @@ caller evaluates defaults in binding order. The expression supplying
 the list runs once. The bootstrap host uses its own DESTRUCTURING-BIND
 when compiling helper bodies.
 
-The cross-compiler still runs on SBCL. The reader and expander have
-separate host dependencies.
-In particular, bootstrap/literals.lisp uses SB-KERNEL for raw float bits
-and bootstrap/expand.lisp uses host COMPILE to install expanders. The
+The [input probe](../tests/selfhost/input.lisp) compiles the unchanged
+reader through NEXT-CHAR and checks comment skipping, lookahead and
+dynamic *READ-EVAL* bindings. The full reader lowers in the combined
+source probe. Running READ-TARGET still depends on linking the world,
+literal graph and reader utilities.
+
+The cross-compiler still runs on SBCL. A stage-zero feature conditional
+in bootstrap/literals.lisp isolates the SB-KERNEL float codecs. The
+target needs its own exact conversions for binary32 and binary64.
+bootstrap/expand.lisp uses host COMPILE to install expanders. The
 preview driver uses SBCL command-line, encoding and stream interfaces.
 Those interfaces belong on the stage-zero side of the cold image.
 
