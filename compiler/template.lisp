@@ -7,6 +7,10 @@
          :type (vector (unsigned-byte 8)))
   labels fixups calls resumes profile-stubs)
 
+(defconstant +sample-multiplier+ 1664525)
+(defconstant +sample-increment+ 1013904223)
+(defun trip-thresholds () '(1 4 16))
+
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
 (defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, T adds sampling.")
 
@@ -68,7 +72,7 @@
              ;; Subtract one for each threshold not reached. Keys are
              ;; 1 (zero), 2 (1..3), 3 (4..15), 4 (16 or more).
              (octets c #x41 #xbc 4 0 0 0)
-             (dolist (threshold '(1 4 16))
+             (dolist (threshold (trip-thresholds))
                (octets c #x48 #x83 #xf8 (* 2 threshold) #x41 #x83 #xdc 0)))
             ((= kind +profile-tags+)
              ;; Normalize every even low nibble to fixnum tag zero.
@@ -82,8 +86,8 @@
         (mark-label c record)
         ;; Schedule the next sample 16..47 visits later. Vary the interval
         ;; so periodic branches do not always hit the same phase.
-        (octets c #x45 #x69 #x6b +profile-seed+) (little c 1664525 4)
-        (octets c #x41 #x81 #xc5) (little c 1013904223 4)
+        (octets c #x45 #x69 #x6b +profile-seed+) (little c +sample-multiplier+ 4)
+        (octets c #x41 #x81 #xc5) (little c +sample-increment+ 4)
         (octets c #x45 #x89 #x6b +profile-seed+ #x41 #xc1 #xed 27
                 #x42 #x8d #x5c #x2b 16 #x41 #x89 #x5b 4
                 #x49 #x89 #xc6) ; save RAX in R14

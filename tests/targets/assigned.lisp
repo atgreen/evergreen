@@ -193,3 +193,15 @@
             do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                     :direction :output :if-exists :supersede)
                  (write-string (arm64-osr-assembly core id 1) out))))))
+
+(when (fourth sb-ext:*posix-argv*)
+  (let* ((session (new-session))
+         (world (session-world session))
+         (egcl.abi::*profile-t1* t)
+         (slots (list (cons (target-symbol world nil "NESTED") 0))))
+    (with-open-file (in "../preview/profile-trips.lisp")
+      (loop for id from 311 to 313
+            for core = (lower-seed session (read-target world in) slots)
+            do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                                    :direction :output :if-exists :supersede)
+                 (write-string (arm64-t1-assembly core id 1) out))))))

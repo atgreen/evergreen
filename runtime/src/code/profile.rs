@@ -13,8 +13,9 @@ pub struct Site {
 }
 
 // No Rust references to these records may survive entry into managed code.
-// The native sampler claims keys with CMPXCHG and uses aligned 32-bit
-// approximate counts. The current window has a single mutator.
+// x86-64 claims dynamic keys with CMPXCHG. AArch64 currently writes
+// only fixed keys at their known indices. Both use approximate aligned
+// 32-bit counts. The current window has a single mutator.
 #[repr(C, align(64))]
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Counts {
@@ -46,6 +47,38 @@ impl Site {
 }
 
 impl Window {
+    // Each loader checks site uniqueness within the object. Reinstalling
+    // a revision reuses its records. Publish new offsets only after RX.
+    pub(super) fn profile_offset(
+        &self,
+        site: Site,
+        start: usize,
+        fresh: &mut Vec<(Site, usize)>,
+    ) -> Result<usize, super::LoadError> {
+        if let Some(&offset) = self.profiles.get(&site) {
+            return Ok(offset);
+        }
+        let offset = start + fresh.len() * size_of::<Counts>();
+        if offset > super::WINDOW - size_of::<Counts>() {
+            return Err(super::LoadError::Memory);
+        }
+        fresh.push((site, offset));
+        Ok(offset)
+    }
+
+    // The loader has made the aligned suffix containing these offsets RW.
+    pub(super) unsafe fn initialize_profiles(&mut self, fresh: &[(Site, usize)]) {
+        for &(site, offset) in fresh {
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .add(offset)
+                    .cast::<Counts>()
+                    .write(site.initial())
+            };
+        }
+    }
+
     /// Serialize one owner-drained epoch for the Lisp optimizer.
     pub fn drain_profile_batch(&mut self) -> String {
         let mut batch = String::from("(:egcl-profile 1");
@@ -77,7 +110,7 @@ impl Window {
             .iter()
             .map(|(&site, &offset)| {
                 // Exclusive window access. Every offset was allocated, initialized
-                // and aligned in the RW suffix by install_body.
+                // and aligned in the RW suffix by the loader.
                 let live = unsafe { &mut *self.base.as_ptr().add(offset).cast::<Counts>() };
                 let mut empty = site.initial();
                 empty.seed = live.seed;

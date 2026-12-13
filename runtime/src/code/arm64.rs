@@ -100,6 +100,43 @@ struct Unit {
     homes: u32,
 }
 
+// Decode the two fixed-bin samplers independently of their relocation
+// records. Both use a forward BL to a private noncollecting leaf.
+fn sample_kind(code: &[u32]) -> Option<u32> {
+    let [
+        0x90000011,
+        0x91000231,
+        source,
+        0x29402e2a,
+        0x3100054a,
+        0x540000a2,
+        0xb900022a,
+        0x6b0b015f,
+        0x54000043,
+        call,
+        ..,
+    ] = code
+    else {
+        return None;
+    };
+    if call >> 25 != 0x4a {
+        return None;
+    }
+    let stub = code.get(9 + (call & 0x1ffffff) as usize..)?;
+    let seed = 0xb940022b | ((PROFILE_SEED / 4) << 10);
+    match *source {
+        0x2a0f03ec if stub.first() == Some(&seed) => Some(17),
+        0x2a1f03ec
+            if stub.starts_with(&[
+                0xf100081f, 0x1a8c358c, 0xf100201f, 0x1a8c358c, 0xf100801f, 0x1a8c358c, seed,
+            ]) =>
+        {
+            Some(18)
+        }
+        _ => None,
+    }
+}
+
 fn frame_size(total: u32, ranged: bool) -> u32 {
     (8 * (total + u32::from(ranged))).next_multiple_of(16)
 }
@@ -249,6 +286,10 @@ impl Unit {
                 {
                     return Err(LoadError::Resume);
                 }
+            }
+            if insn == 0x90000011 {
+                let kind = sample_kind(&code[i..]).ok_or(LoadError::Fixup)?;
+                required.push((pc + base, kind));
             }
             if insn == 0x90000010 {
                 if i == 0 || !code[i + 1..].starts_with(&[0x91000210, 0xd61f0200]) {
@@ -699,6 +740,8 @@ impl Window {
         let mut guard_slots = Vec::new();
         let mut guard_slot = None;
         let mut revocable = false;
+        let mut new_sites = Vec::new();
+        let mut sampled = BTreeSet::new();
         while !rest.is_empty() {
             let (header, tail) = rest.split_at(3);
             let base = header[0] as usize;
@@ -759,6 +802,29 @@ impl Window {
                     }
                     10..=12 => targets[&r[0]],
                     16 => self.symbol_offset(r[2])?,
+                    17 | 18 => {
+                        // Only standalone T1 units can use the RW suffix
+                        // for profiles. Paired bodies use it for guards.
+                        if base != 0
+                            || !next.is_empty()
+                            || !frames.is_empty()
+                            || r[2] == 0
+                            || !sampled.insert((r[1], r[2]))
+                        {
+                            return Err(LoadError::Fixup);
+                        }
+                        let site = profile::Site {
+                            definition,
+                            revision,
+                            operation: r[2],
+                            kind: if r[1] == 17 {
+                                PROFILE_BRANCH
+                            } else {
+                                PROFILE_TRIPS
+                            },
+                        };
+                        self.profile_offset(site, start + size, &mut new_sites)?
+                    }
                     2 => {
                         revocable = true;
                         start + size
@@ -771,7 +837,7 @@ impl Window {
                 let delta = ((offset >> 12) as i64 - ((start + pc) >> 12) as i64) as u32;
                 code[pc / 4] |= ((delta & 3) << 29) | (((delta >> 2) & 0x7ffff) << 5);
                 let low = offset as u32 & 4095;
-                code[pc / 4 + 1] |= (if matches!(r[1], 10..=12) {
+                code[pc / 4 + 1] |= (if matches!(r[1], 10..=12 | 17 | 18) {
                     low
                 } else {
                     low >> 3
@@ -779,7 +845,10 @@ impl Window {
             }
             rest = next;
         }
+        let profile_bytes =
+            (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(granule);
         let extent = size
+            + profile_bytes
             + if revocable || !frames.is_empty() {
                 granule
             } else {
@@ -804,6 +873,7 @@ impl Window {
             return Err(LoadError::Fixup);
         }
         self.protect(start, extent, RW)?;
+        unsafe { self.initialize_profiles(&new_sites) };
         let entry = unsafe { self.base.as_ptr().add(start) };
         for (i, &id) in originals.iter().enumerate() {
             unsafe {
@@ -869,6 +939,7 @@ impl Window {
             self.slot(slot)?
                 .store(self.callable(id + 1)?, Ordering::Release);
         }
+        self.profiles.extend(new_sites);
         self.next += extent;
         Ok(id)
     }

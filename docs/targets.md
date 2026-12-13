@@ -75,10 +75,20 @@ hosts this runs under QEMU. Physical Arm validation is still required.
 
 Kind 16 names a pinned symbol root by pool index. Patch the page
 displacement in ADRP X9 and the scaled word offset in LDR X0,[X9].
-Only kinds 10–12 use unscaled byte offsets for ADD. The T1 and T2
+Kinds 10–12 and 17–18 use unscaled byte offsets for ADD. The T1 and T2
 bodies share one symbol pool so keyword identity survives OSR during
 argument scanning. The Lisp front end owns duplicate precedence,
 supplied-p variables and the rules for unknown keys.
+
+Standalone T1 templates in detailed profiling mode use kind 17 for
+binary branch outcomes and kind 18 for completed counted loops. Relocate
+ADRP/ADD through X17 to a writable, non-executable 64-byte record keyed
+by definition, revision, operation and profile kind. Reinstalling the
+same revision shares these records. Validate the increment sequence and
+the forward BL to the appropriate sampling stub before publishing the
+records. Preserve X0 and W15 across the noncollecting leaf. The caller's
+return address is already saved in the T1 frame. The two paths use the
+same epoch drain and [bin definitions](tiering.md) as x86-64.
 
 The runtime checks the frame prologue and initialization, derives expected
 records from instruction sequences, verifies maps, patches ADRP/LDR pairs,

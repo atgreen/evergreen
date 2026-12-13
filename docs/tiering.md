@@ -281,8 +281,8 @@ proves that an edge is unreachable.
 
 For DOTIMES and counted LOOP, the front end marks an exhaustion test
 only when the body leaves its zero-based counter alone. A nested write
-to the same home disqualifies the outer test. On x86-64 the detailed
-T1 sampler uses the current frame's tagged counter at the taken exit.
+to the same home disqualifies the outer test. The x86-64 and standalone
+AArch64 T1 samplers use the frame's tagged counter at the taken exit.
 Kind 25 uses the test's operation ID and records one heat event per
 normal completion. Sample keys 1 through 4 represent zero, 1–3, 4–15
 and at least 16 completed iterations. Recursion and suspended callers
