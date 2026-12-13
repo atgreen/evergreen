@@ -39,47 +39,60 @@ lets the overflow edge invert an in-place operation modulo word size."
 ;; dropping a copy never requires another spill slot or a root map.
 (defstruct single-placement op inputs result)
 
+(defun single-register-count (target)
+  (ecase target (:x64 16) (:arm64 32)))
+
 (defun single-register-bank (target)
   ;; Reserve registers 0 and 1 for checked inputs. Each scalar occupies
   ;; the entire architectural vector register, including upper lanes.
-  (loop for i from 2 below (ecase target (:x64 16) (:arm64 32)) collect i))
+  (loop for i from 2 below (single-register-count target) collect i))
+
+(defstruct single-demand reg uses)
 
 (defun allocate-single-run (ops bank table)
-  ;; Each name's use queue is in execution order. With a full bank,
-  ;; keep the values needed soonest, including the prospective result.
-  (let ((uses (make-hash-table)) (resident (make-hash-table)))
+  ;; Index demand by SSA name and by physical register. Only a new
+  ;; result needs to search the bank for a free register or a victim.
+  (let ((demands (make-hash-table)) (resident (make-array 32 :initial-element nil)))
     (loop for op in (reverse ops) for p downfrom (length ops) do
-      (dolist (name (machine-op-inputs op)) (push p (gethash name uses))))
+      (dolist (name (machine-op-inputs op))
+        (let ((demand (or (gethash name demands)
+                          (setf (gethash name demands) (make-single-demand)))))
+          (push p (single-demand-uses demand)))))
     (loop for op in ops for p from 1
-          for name = (first (machine-op-outputs op))
           for inputs = (loop for arg in (machine-op-inputs op)
-                             for use = (pop (gethash arg uses))
+                             for demand = (gethash arg demands)
+                             for use = (pop (single-demand-uses demand))
                              do (assert (= p use))
-                             collect (find-if (lambda (r) (eq arg (gethash r resident))) bank))
-          for next = (first (gethash name uses))
-          for result = (when next
-                         (loop with farthest = next with victim
-                               for reg in bank
-                               for occupant = (gethash reg resident)
-                               for needed = (first (gethash occupant uses))
-                               unless needed return reg
-                               when (> needed farthest)
-                                 do (setf farthest needed victim reg)
-                               finally (return victim)))
-          do (when result (setf (gethash result resident) name))
+                             collect (single-demand-reg demand))
+          for result = (gethash (first (machine-op-outputs op)) demands)
+          for next = (and result (first (single-demand-uses result)))
+          for dst = (when next
+                      (loop with farthest = next with victim
+                            for reg in bank
+                            for old = (aref resident reg)
+                            for needed = (and old (first (single-demand-uses old)))
+                            unless needed return reg
+                            when (> needed farthest)
+                              do (setf farthest needed victim reg)
+                            finally (return victim)))
+          do (when dst
+               (let ((old (aref resident dst)))
+                 (when old (setf (single-demand-reg old) nil))
+                 (setf (aref resident dst) result (single-demand-reg result) dst)))
              (setf (gethash (instruction-id (machine-op-source op)) table)
-                   (make-single-placement :op op :inputs inputs :result result)))))
+                   (make-single-placement :op op :inputs inputs :result dst)))))
 
 (defun verify-single-registers (machine plan)
-  (let ((bank (assignment-single-bank plan))
-        (table (assignment-singles plan)) (count 0))
+  (let ((limit (single-register-count (machine-function-target machine)))
+        (table (assignment-singles plan)) (count 0) (mask 0))
     (unless (machine-function-single-runs machine)
       (assert (null table))
       (return-from verify-single-registers))
-    (assert (and (subsetp bank (single-register-bank (machine-function-target machine)))
-                 (= (length bank) (length (remove-duplicates bank)))))
+    (dolist (r (assignment-single-bank plan))
+      (assert (and (integerp r) (<= 2 r) (< r limit) (not (logbitp r mask))))
+      (setf mask (logior mask (ash 1 r))))
     (dolist (run (machine-function-single-runs machine))
-      (let ((state (make-hash-table)))
+      (let ((state (make-array limit :initial-element nil)))
         (dolist (op run)
           (let* ((id (instruction-id (machine-op-source op)))
                  (choice (gethash id table))
@@ -89,10 +102,10 @@ lets the overflow edge invert an in-place operation modulo word size."
                          (= 2 (length (single-placement-inputs choice)))))
             (loop for reg in (single-placement-inputs choice)
                   for name in (machine-op-inputs op)
-                  when reg do (assert (eq name (gethash reg state))))
+                  when reg do (assert (eq name (aref state reg))))
             (when dst
-              (assert (member dst bank))
-              (setf (gethash dst state) (first (machine-op-outputs op))))))))
+              (assert (logbitp dst mask))
+              (setf (aref state dst) (first (machine-op-outputs op))))))))
     (assert (= count (hash-table-count table)))))
 
 (defun single-locations (machine choice)
