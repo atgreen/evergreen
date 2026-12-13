@@ -74,12 +74,12 @@ slots. Assign each ID before following any edge, including backedges."
   (let ((w (session-world s)))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("GETENV" "SETENV" "UNSETENV" "%BUILD-FINGERPRINT") :test #'equal))
+               (member (symbol-name name) '("GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "%BUILD-FINGERPRINT") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("LISP-IMPLEMENTATION-VERSION" "TYPE-OF" "PATHNAMEP" "PATHNAME" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
+           (pkg (cond ((member op '("LISP-IMPLEMENTATION-VERSION" "TYPE-OF" "PATHNAMEP" "PATHNAME" "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
                                     "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
                                     "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL" "GENSYM"
@@ -98,7 +98,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
-                      ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                      ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
                                     "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
                                     "CONTINUE" "ABORT" "MUFFLE-WARNING"
@@ -174,7 +174,7 @@ slots. Assign each ID before following any edge, including backedges."
                              (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
                              (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high)))))
            (env-ops (when packages
-                      (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION")
+                      (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
                             collect (intern op packages))))
            (cell-ops (when packages
                        (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"

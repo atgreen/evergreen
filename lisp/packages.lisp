@@ -12,6 +12,15 @@
 
 (defun %unsetenv (name) (%env-remove name))
 
+(defun %getcwd () (%current-directory))
+
+(defun %chdir (namestring)
+  (unless (stringp namestring)
+    (error 'type-error :datum namestring :expected-type 'string))
+  (if (%change-directory namestring)
+      t
+      (error 'file-error :pathname (pathname namestring))))
+
 (defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
   canonical aliases uses entries shadows users)
 

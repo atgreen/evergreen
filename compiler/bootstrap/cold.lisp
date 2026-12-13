@@ -141,9 +141,13 @@
                (setf (gethash sym (session-helpers s)) fn
                      (gethash (library-binding s sym) (session-helpers s)) fn)))
         (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
+        (extension 'egcl-ext:getcwd #'egcl-ext:getcwd)
+        (extension 'egcl-ext:chdir #'egcl-ext:chdir)
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))
+      (helper "PARSE-NAMESTRING" #'parse-namestring)
+      (helper "FILE-ERROR-PATHNAME" #'file-error-pathname)
       (helper "PATHNAMEP" #'pathnamep)
       (helper "PATHNAME" #'pathname)
       (helper "NAMESTRING" #'namestring)

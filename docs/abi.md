@@ -347,10 +347,21 @@ The runtime defaults to read-only. Only the single-threaded CLI opts
 into process-wide mutation. A future threaded launcher must keep this
 disabled until libc and foreign readers can be excluded during writes.
 
+## Linux process working directory
+
+Primitive version 28 extends the process helper at offset 328. Mode 5
+takes no arguments and returns a fresh UTF-8 directory namestring with
+one trailing slash, or NIL if the OS cannot supply a representable path.
+Mode 6 takes one string, returning that string on success or NIL on OS
+failure. The Lisp CHDIR wrapper returns T or signals FILE-ERROR with
+the requested pathname. Neither operation alters pathname defaults.
+Directory changes require their own embedding permission, independent
+of environment writes. Only the single-threaded CLI enables both.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 27. Layout 12 identifies packed bit vectors.
+primitive version 28. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

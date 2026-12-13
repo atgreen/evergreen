@@ -135,6 +135,9 @@
                (#\' (list 'function (required)))
                (#\( (coerce (sequence-form) 'simple-vector))
                (#\: (token w stream t))
+               ((#\p #\P)
+                ;; A suppressed pathname still consumes one whole object.
+                (if *suppress* (required) (error "Unsupported pathname literal")))
                ((#\+ #\-)
                 (let* ((expr (let ((*feature-expression* t)) (required)))
                        (reader (world-feature-reader w))

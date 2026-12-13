@@ -62,6 +62,7 @@
             (checked-environment s env)
             (%subtypep (type-name a) (type-name b)))))
   (setf (gethash (standard-name s "PATHNAMEP") (session-helpers s)) #'%pathnamep
+        (gethash (standard-name s "PARSE-NAMESTRING") (session-helpers s)) #'%parse-namestring
         (gethash (standard-name s "PATHNAME") (session-helpers s)) #'%pathname
         (gethash (standard-name s "NAMESTRING") (session-helpers s)) #'%namestring
         (gethash (standard-name s "DIRECTORY-NAMESTRING") (session-helpers s)) #'%directory-namestring

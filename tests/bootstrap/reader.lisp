@@ -9,6 +9,7 @@
     (assert (equal (parse "(#\\a #\\A #\\é #\\😀 #\\sPaCe #\\; #\\))")
                    '(#\a #\A #\é #\😀 #\Space #\; #\))))
     (assert (equal (parse "(#+missing #\\Unknown #\\Tab)") '(#\Tab)))
+    (assert (equal (parse "(#+missing #p\"foreign:\" #-egcl #P #.1 42)") '(42)))
     (assert (equal (parse "(#xB8 #X-ff #o17 #B+11 #36rZ #2R101)") '(184 -255 15 3 35 5)))
     (assert (equal (parse "(#+missing #xBADTOKEN 1)") '(1)))
     (assert (eq (parse "CL:TYPEP") (parse "typep")))

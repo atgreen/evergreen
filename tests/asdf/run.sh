@@ -4,13 +4,44 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == directory ]]; then
+            sed '/^;;;; Windows shortcut support/,$d' "$root/lisp/asdf.lisp" >"$work/directory.lisp"
+            cat >>"$work/directory.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun directory-probe ()
+    (let ((here (uiop/os:getcwd)))
+      (unwind-protect
+           (list (pathnamep here) (namestring here)
+                 (uiop/os:chdir "dir=λ")
+                 (directory-namestring (uiop/os:getcwd))
+                 (handler-case (uiop/os:chdir "missing")
+                   (file-error (c) (namestring (file-error-pathname c))))
+                 (egcl-ext:getcwd)
+                 (uiop/os:chdir "/") (egcl-ext:getcwd)
+                 (multiple-value-bind (p i)
+                     (parse-namestring "@λ/test.x!" nil nil :start 1 :end 9)
+                   (list (namestring p) (file-namestring p) i
+                         (eq p (parse-namestring p)))))
+        (uiop/os:chdir here)))))
+(defmacro host-directory () (list 'quote (directory-probe)))
+(defun main () (values (host-directory) (directory-probe) (egcl-ext:getcwd)))
+LISP
+            mkdir "$work/dir=λ"
+            cd "$work"
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" directory.lisp >result
+            here=$(pwd -P)/
+            expected="(T \"$here\" T \"${here}dir=λ/\" \"missing\" \"${here}dir=λ/\" T \"/\" (\"λ/test.x\" \"test.x\" 9 T))"
+            printf '%s\n' "$expected" "$expected" "\"$here\"" | diff -u - result
+            exit 0
         fi
         if [[ $1 == identity ]]; then
             sed '/^;;;; Other system information/,$d' "$root/lisp/asdf.lisp" >"$work/identity.lisp"
@@ -283,7 +314,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

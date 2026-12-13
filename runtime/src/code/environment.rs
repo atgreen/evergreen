@@ -28,6 +28,12 @@ impl Window {
         Some(format!("{:016x}{compiler_id:016x}", BINARY.get()?))
     }
 
+    /// Opt in to changing the process-wide working directory. Separate
+    /// from environment writes so existing embedders retain their policy.
+    pub fn enable_directory_changes(&mut self) {
+        self.directory_writable = true;
+    }
+
     /// Allow Lisp code to mutate the process environment.
     ///
     /// # Safety
@@ -54,6 +60,18 @@ pub(super) unsafe extern "C" fn access(
         let value = match mode {
             3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
             4 => heap.string(env!("CARGO_PKG_VERSION")),
+            5 => {
+                let Some(mut path) = std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.into_os_string().into_string().ok())
+                else {
+                    return exec.nil;
+                };
+                if !path.ends_with('/') {
+                    path.push('/');
+                }
+                heap.string(&path)
+            }
             _ => {
                 exec.pending = exec.type_error;
                 return 0;
@@ -69,6 +87,17 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (6, &[path]) = (mode, args) {
+        let Some(directory) = text(path).filter(|_| exec.directory_writable) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        return if std::env::set_current_dir(directory).is_ok() {
+            path
+        } else {
+            exec.nil
+        };
+    }
     let Some(name) = args
         .first()
         .copied()

@@ -545,6 +545,7 @@ fn execute(
     // SAFETY: The bootstrap CLI runs on one thread. Its stage-zero
     // compiler is a separate process, with a separate environment.
     unsafe { w.enable_environment_writes() };
+    w.enable_directory_changes();
     w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
     w.install_formats(plans, &symbols, &bare_names);
     if first {

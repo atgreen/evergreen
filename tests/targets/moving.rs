@@ -409,6 +409,20 @@ fn packets() {
 }
 
 fn process_environment() {
+    for id in [806, 807] {
+        let mut w = Window::reserve(1).unwrap();
+        let body = install(&mut w, id);
+        let path = w.conses.string(".").unwrap();
+        let invoke = |w: &mut Window| unsafe { w.invoke_values(body, &[path], None) };
+        assert!(invoke(&mut w).is_err());
+        w.enable_directory_changes();
+        let values = invoke(&mut w).unwrap();
+        assert_eq!(values[0],path);
+        let expected = std::env::current_dir().unwrap();
+        let namestring = w.string_value(values[1]).unwrap();
+        assert_eq!(std::path::Path::new(&namestring),expected);
+        assert!(namestring.ends_with('/'));
+    }
     for id in [804, 805] {
         let mut w = Window::reserve(1).unwrap();
         w.set_compiler_id(123);

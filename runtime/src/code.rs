@@ -120,6 +120,7 @@ struct Execution {
     install_code: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     process_env: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     environment_writable: bool,
+    directory_writable: bool,
     compiler_id: u64,
 }
 
@@ -623,6 +624,7 @@ pub struct Window {
     packets: Packets,
     inline_data: Vec<usize>,
     environment_writable: bool,
+    directory_writable: bool,
     compiler_id: u64,
 }
 
@@ -732,6 +734,7 @@ impl Window {
             packets: Packets::default(),
             inline_data: Vec::new(),
             environment_writable: false,
+            directory_writable: false,
             compiler_id: 0,
         };
         window.protect(0, size, RW)?;
@@ -1488,6 +1491,7 @@ impl Window {
             install_code: helpers::install,
             process_env: environment::access,
             environment_writable: self.environment_writable,
+            directory_writable: self.directory_writable,
             compiler_id: self.compiler_id,
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
