@@ -87,3 +87,64 @@ measurements and investigate before claiming unchanged integer costs.
 
 All nine x86-64 single-float fixture objects and the AArch64 assembly
 for the five assigned variants matched the first allocator byte for byte.
+
+## Register occupancy and spill reuse
+
+The [integer recheck](chain-before-x64.csv) compared `09b5f89` with
+`55cacab` on a short integer control and a longer dependency chain. The
+short-control intervals included parity on both targets. The long chain
+was about 1% faster. These results do not establish a consistent penalty
+for integer-only compilation from the single-float changes.
+
+Previously every register and spill-slot probe could scan the earlier
+assignments to that location. The new allocator checks register occupancy
+by live position and tracks the latest end of each spill slot. The
+[paired comparison](occupancy-x64.csv) uses `09b5f89` as the base. The
+chain has 128 checked integer updates rotating through four accumulators,
+two available registers and a final four-value return. Warmup and timing
+use groups of four assignments for this larger graph. The short control
+still uses groups of 100. All ratios use process CPU time on the same
+SBCL host as above.
+
+| Core | Target | Base µs | New µs | Ratio | 95% interval |
+|---|---|---:|---:|---:|---:|
+| Chain | x86-64 | 2171.857 | 1178.510 | 0.5422 | 0.5411–0.5480 |
+| Chain | AArch64 | 2165.917 | 1174.215 | 0.5412 | 0.5389–0.5481 |
+| Integer | x86-64 | 66.908 | 60.698 | 0.9113 | 0.9068–0.9166 |
+| Integer | AArch64 | 66.959 | 60.732 | 0.9108 | 0.9050–0.9266 |
+
+A [separate comparison with 55cacab](occupancy-control-x64.csv) includes
+both the single-float and occupancy changes. Integer ratios were 0.9239
+[0.9051, 0.9282] for x86-64 and 0.9083 [0.8993, 0.9127] for Arm.
+Single-float ratios were 0.9023 [0.8888, 0.9075] and 0.9106
+[0.8990, 0.9210] respectively.
+
+The generated code matched `09b5f89` byte for byte across 40 configurations
+per backend. The comparison covered the single-float pressure fixture,
+the eight-accumulator native stress test, the rotation fixture and the
+four-accumulator chain, using zero, one, two, four and all available
+tagged registers with tie preferences off and on. It compared x86-64
+objects and Arm assembly text. The native stress test checks all eight
+results and two references to the same moved object, including a late
+deoptimization with the spill slots still in use.
+
+To measure the long chain against the previous allocator, run the
+following from the repository root. Use `--current` to supply an archived
+candidate tree when comparing two earlier revisions.
+
+```sh
+dir=$(mktemp -d)
+git archive 09b5f89 compiler | tar -xf - -C "$dir"
+sbcl --script abi/generate.lisp "$dir"
+taskset -c 0 python3 bench/allocator/run.py "$dir/chain.csv" \
+    --chain --base "$dir" --abi "$dir/abi.lisp"
+```
+
+To compare emitted code using the same temporary directory, run
+
+```sh
+sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" "$dir" "$dir/base"
+sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" . "$dir/new"
+cmp "$dir/base.bin" "$dir/new.bin"
+cmp "$dir/base.s" "$dir/new.s"
+```
