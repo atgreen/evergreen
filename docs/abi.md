@@ -416,10 +416,17 @@ The CLI passes numeric operands before `--` to MAIN. The delimiter and
 subsequent arguments remain visible through this function at compile
 time and execution. No arguments are cached in a saved core.
 
+Primitive version 33 adds symbol-cell mode 9. Given a pinned symbol
+and a generalized boolean selecting its SETF writer, acquire-load the
+callable from the current slot. Return NIL for a missing link. The
+Lisp library validates function names and signals UNDEFINED-FUNCTION.
+Writer links live outside the pinned symbol, leaving the ordinary
+symbol call sequence unchanged.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 32. Layout 12 identifies packed bit vectors.
+primitive version 33. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

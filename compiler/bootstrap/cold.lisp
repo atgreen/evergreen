@@ -192,6 +192,8 @@
       (helper "MAP" (lambda (kind fn seq &rest more)
                       (apply #'map kind (helper-designator s fn)
                              seq more)))
+      (dolist (name '("FDEFINITION" "SYMBOL-FUNCTION"))
+        (helper name (gethash (standard-name s name) (session-helpers s))))
       (helper "SYMBOL-VALUE" #'symbol-value)
       (helper "SET" #'set)
       (helper "BOUNDP" #'boundp)
@@ -453,7 +455,7 @@
 (defun cold-objects (s stream)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
-  (let ((slots (make-hash-table :test #'equal))
+  (let ((unresolved nil) (slots (make-hash-table :test #'equal))
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil) (entry nil) (serial 0)
@@ -533,11 +535,14 @@
                     (emit-generic-entries s)
                     ;; Discover function designators inside quoted lists
                     ;; before package initialization adds the CL exports.
-                    (when (some (lambda (body)
-                                  (and body (some (lambda (op)
-                                                    (member (second op) '(:invoke :save-invoke :invoke-packet)))
-                                                  (core-function-operations body))))
-                                bodies)
+                    (when (or (gethash (library-binding s (standard-name s "FDEFINITION")) slots)
+                              (gethash (library-binding s (standard-name s "SYMBOL-FUNCTION")) slots)
+                              (some (lambda (body)
+                                      (and body
+                                           (some (lambda (op)
+                                                   (member (second op) '(:invoke :save-invoke :invoke-packet)))
+                                                 (core-function-operations body))))
+                                    bodies))
                       (encode-literal-graph s)
                       (loop for sym across (session-symbol-pool s)
                             for binding = (library-binding s sym)
@@ -554,6 +559,7 @@
                              (base (if (consp name) (second name) name)))
                         (when (and (not (aref bodies i))
                                    (public-package-name world (symbol-package base)))
+                          (push name unresolved)
                           (let ((args (private-name "IGNORED")))
                             (define `(,(standard-name s "DEFUN") ,name (&rest ,args)
                                        (declare (ignore ,args))
@@ -636,6 +642,9 @@
           (setf (aref objects i)
                 (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector)
                 (aref bodies i) nil))
+        ;; Direct references can call a signaling stub, but a stub does
+        ;; not establish a global function binding.
+        (dolist (name unresolved) (remhash name slots))
         (values objects start names slots)))))
 
 #+egcl
@@ -667,8 +676,10 @@
       (field (length symbols))
       (loop for sym across symbols
             for binding = (gethash (or (library-binding s sym) sym) slots)
+            for writer = (gethash (list (standard-name s "SETF") sym) slots)
             do (identity-fields sym)
-               (field (if binding (1+ (cdr binding)) 0)))
+               (field (if binding (1+ (cdr binding)) 0))
+               (field (if writer (1+ (cdr writer)) 0)))
       (field features)
       (dolist (name '("*HANDLERS*" "%UNHANDLED"))
         (let ((index (position (condition-symbol s name) symbols)))

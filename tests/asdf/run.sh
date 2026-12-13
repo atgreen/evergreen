@@ -398,6 +398,7 @@ LISP
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defvar *hooks* nil)
   (defvar *runs* 0)
+  (defun named-hook (x) (+ x 1))
   (defun hook-probe ()
     (let ((*hooks* nil) (*runs* 0))
       (let ((fn (lambda () (incf *runs*))))
@@ -406,13 +407,14 @@ LISP
         (uiop/utility:call-functions *hooks*)
         (list *runs* (length *hooks*)
               (uiop/utility:call-function :constant)
+              (uiop/utility:call-function 'named-hook 16)
               (uiop/utility:access-at '((:a 42)) '(0 :a))
               (uiop/utility:call-function (list #'+ 10) 3))))))
 (defmacro host-hooks () (list 'quote (hook-probe)))
 (defun main () (values (host-hooks) (hook-probe)))
 LISP
             env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/hooks.lisp" >"$work/result"
-            printf '(2 1 :CONSTANT 42 13)\n(2 1 :CONSTANT 42 13)\n' | diff -u - "$work/result"
+            printf '(2 1 :CONSTANT 17 42 13)\n(2 1 :CONSTANT 17 42 13)\n' | diff -u - "$work/result"
             exit 0
         fi
         if [[ $1 == timestamps ]]; then

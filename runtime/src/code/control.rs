@@ -43,6 +43,7 @@ pub(super) struct Chain<'a> {
     globals: &'a mut [AtomicUsize],
     plists: &'a mut [usize],
     symbols: &'a [super::Symbol],
+    writers: &'a [usize],
     records: Vec<Record>,
     target: usize,
 }
@@ -52,10 +53,12 @@ impl<'a> Chain<'a> {
         globals: &'a mut [AtomicUsize],
         symbols: &'a [super::Symbol],
         plists: &'a mut [usize],
+        writers: &'a [usize],
     ) -> Self {
         Self {
             globals,
             plists,
+            writers,
             symbols,
             ..Self::default()
         }
@@ -189,6 +192,24 @@ pub(super) unsafe extern "C" fn symbol_cell(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
+    }
+    if let (9, &[symbol, writer]) = (mode, args) {
+        let Some(index) = chain.index(symbol) else {
+            return exec.nil;
+        };
+        let address = if writer == exec.nil {
+            chain.symbols[index].linkage
+        } else {
+            chain.writers.get(index).copied().unwrap_or(0)
+        };
+        if address == 0 {
+            return exec.nil;
+        }
+        // SAFETY: link_function exposes only checked, aligned slots
+        // owned by the invoking window. They outlive this chain.
+        let slot = unsafe { &*std::ptr::with_exposed_provenance::<AtomicUsize>(address) };
+        let callable = slot.load(Ordering::Acquire);
+        return if callable == 0 { exec.nil } else { callable };
     }
     if mode >= 4 {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };

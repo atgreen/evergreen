@@ -690,7 +690,7 @@ mode requires a toplevel. Without either option, only the hooks run.
 
 The executable contains the runtime followed by the application image
 and a footer with its offset. Build identity covers the runtime prefix.
-The separate image begins with EGUNIT01, compiler identity, entry ordinal,
+The separate image begins with EGUNIT02, compiler identity, entry ordinal,
 code length and checksum, followed by the native unit and 16-byte-aligned
 heap. Checksums detect accidental damage. **Only load trusted files.**
 Saving a live REPL with its incremental compiler and saving T2 code are

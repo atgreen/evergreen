@@ -615,6 +615,7 @@ pub struct Window {
     bodies: Vec<Body>,
     profiles: std::collections::BTreeMap<profile::Site, usize>,
     symbols: Box<[Symbol]>,
+    writers: Vec<usize>,
     strings: Vec<PackedString>,
     pool_capacity: usize,
     literal_roots: *mut [usize],
@@ -726,6 +727,7 @@ impl Window {
             globals: (0..symbols)
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
+            writers: Vec::new(),
             symbols: (0..symbols)
                 .map(|_| Symbol {
                     header: header(SYMBOL_LAYOUT, 2).unwrap(),
@@ -897,12 +899,31 @@ impl Window {
     /// Link an interned name once, before executing the unit. Symbol
     /// indices come from the compiler's identity table, never display text.
     pub fn link_symbol(&mut self, index: usize, slot: u32) -> Result<(), LoadError> {
-        let address = std::ptr::from_ref(self.slot(slot)?).addr();
+        self.link_function(index, slot, false)
+    }
+
+    /// SETF names have independent slots. Allocate the side table only
+    /// for windows with writers and leave the fast symbol call unchanged.
+    pub fn link_function(
+        &mut self,
+        index: usize,
+        slot: u32,
+        writer: bool,
+    ) -> Result<(), LoadError> {
+        let address = std::ptr::from_ref(self.slot(slot)?).expose_provenance();
         let symbol = self.symbols.get_mut(index).ok_or(LoadError::Bounds)?;
-        if symbol.linkage != 0 && symbol.linkage != address {
+        let link = if writer {
+            if self.writers.len() <= index {
+                self.writers.resize(index + 1, 0);
+            }
+            &mut self.writers[index]
+        } else {
+            &mut symbol.linkage
+        };
+        if *link != 0 && *link != address {
             return Err(LoadError::Format);
         }
-        symbol.linkage = address;
+        *link = address;
         Ok(())
     }
 
@@ -1462,7 +1483,12 @@ impl Window {
             args
         };
         let mut prefix = [0; 4];
-        let mut chain = control::Chain::new(&mut self.globals, &self.symbols, &mut self.plists);
+        let mut chain = control::Chain::new(
+            &mut self.globals,
+            &self.symbols,
+            &mut self.plists,
+            &self.writers,
+        );
         let requested = force
             || context.as_ref().is_some_and(|ctx| ctx.keep_armed)
             || self.conses.objects.due();

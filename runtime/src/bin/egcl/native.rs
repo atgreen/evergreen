@@ -107,7 +107,7 @@ fn compile_and_run(
     cross_compile(args, providers, argv, trace, profile, None)
 }
 
-const COLD_MAGIC: &[u8] = b"EGCL-COLD\x03";
+const COLD_MAGIC: &[u8] = b"EGCL-COLD\x04";
 
 fn cross_compile(
     args: [&str; 4],
@@ -503,8 +503,10 @@ fn execute(
         let (printed, bare) = input.name()?;
         symbols.push(printed);
         bare_names.push(bare);
-        if let Some(slot) = input.word()?.checked_sub(1) {
-            links.push((index, slot as u32));
+        for writer in [false, true] {
+            if let Some(slot) = input.word()?.checked_sub(1) {
+                links.push((index, slot as u32, writer));
+            }
         }
     }
     let features = input.word()?;
@@ -594,8 +596,8 @@ fn execute(
             .map_err(load_error)?;
         (&mut local, (0..count).collect())
     };
-    for (symbol, slot) in links {
-        w.link_symbol(symbol, slot).map_err(load_error)?;
+    for (symbol, slot, writer) in links {
+        w.link_function(symbol, slot, writer).map_err(load_error)?;
     }
     // SAFETY: The bootstrap CLI runs on one thread. Its stage-zero
     // compiler is a separate process, with a separate environment.

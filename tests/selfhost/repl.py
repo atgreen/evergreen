@@ -47,6 +47,9 @@ forms = """(+ 1
 (package-name *package*)
 (in-package :cl-user)
 (caller)
+(defparameter *old-bump* (fdefinition 'bump))
+(defun bump (x) (+ x 4))
+(list (funcall *old-bump* 39) (funcall (symbol-function 'bump) 39))
 """
 expected = """3
 20
@@ -79,6 +82,9 @@ POINT
 "EXAMPLE"
 "COMMON-LISP-USER"
 42
+*OLD-BUMP*
+BUMP
+(42 43)
 """
 run = subprocess.run(cmd, env=env, input=forms, capture_output=True, text=True, timeout=90)
 assert run.returncode == 0 and run.stdout == expected, (run.stdout, run.stderr)

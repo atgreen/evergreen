@@ -18,7 +18,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh characters` | Check the target character hierarchy and feature changes across reading, compilation and loading. |
 | `tests/asdf/run.sh strings` | Exercise STRCAT and bounded SPLIT-STRING with narrow and wide characters at compile and load time. |
 | `tests/asdf/run.sh timestamps` | Check fixnum ordering and sentinel values with UIOP's timestamp reducers in both phases. |
-| `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Symbol lookup via FDEFINITION and evaluated designators remain open. |
+| `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Exercise named hooks via FDEFINITION. Evaluated designators remain open. |
 | `tests/asdf/run.sh unix` | Run UIOP’s directory splitting, file extension splitting and Unix namestring printing in both phases. |
 | `tests/asdf/run.sh quit` | Run UIOP QUIT with default stream flushing and verify cleanup output and process status. |
 | `tests/asdf/run.sh syntax` | Exercise UIOP safe reading, terminal and synonym input, adjustable string output, null streams, flushing, buffered copying and linewise copying at macro expansion and execution. |

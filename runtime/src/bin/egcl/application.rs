@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-const MAGIC: &[u8; 8] = b"EGUNIT01";
+const MAGIC: &[u8; 8] = b"EGUNIT02";
 
 fn checksum(compiler: u64, entry: u64, code: &[u8]) -> u64 {
     let mut hash = DefaultHasher::new();

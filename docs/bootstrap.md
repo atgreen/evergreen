@@ -685,7 +685,14 @@ entry wrapper runs them once in order before forwarding the arguments
 to MAIN. DEFVAR reads its cell with a private sentinel so a previous
 binding to NIL suppresses the initializer.
 
-Cold image version 3 keeps the six-value lambda result. File mode
+Cold image version 4 records two 32-bit linkage words per symbol,
+ordinary function first and SETF writer second. Each is zero for an
+unbound name or one plus the slot index. The compiler omits signaling
+stubs from these bindings. At expansion time FDEFINITION and
+SYMBOL-FUNCTION consult the target session's helper definitions.
+A fetched function keeps its identity across later redefinitions.
+
+This version keeps the six-value lambda result. File mode
 returns one vector of fields in the same order as PREVIEW-OUTPUT.
 The Lisp compiler assigns IDs for symbols, linked functions, dynamic
 bindings, literals and code. It discovers function designators in

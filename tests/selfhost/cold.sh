@@ -15,6 +15,10 @@ tests/selfhost/readtable.sh "$out/image"
 python3 tests/selfhost/exit.py "$out/image"
 python3 tests/selfhost/argv.py "$out/image"
 python3 tests/selfhost/application.py "$out/image"
+printf '%s\n' '(42 43 44 T)' '(42 43 44 T)' 45 T :INVALID :FRESH >"$out/functions.expected"
+"$bin" --script tests/selfhost/fdefinition.lisp | diff -u "$out/functions.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/fdefinition.lisp |
+    diff -u "$out/functions.expected" -
 cp -f tests/selfhost/stdio.lisp "$out/stdio.lisp"
 cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"

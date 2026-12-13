@@ -45,6 +45,20 @@
 #+sbcl
 (defvar *target-runtime* nil)
 
+;; Expansion sees the current target function itself, not the forwarding
+;; closure used by direct calls to a possibly redefined source function.
+(defun target-fdefinition (s name)
+  (unless (or (symbolp name)
+              (and (consp name) (eq (car name) (standard-name s "SETF"))
+                   (consp (cdr name)) (symbolp (second name)) (null (cddr name))))
+    (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
+  (or (gethash name (session-helpers s))
+      ;; Shared primitives compile directly and need no helper binding.
+      (case name
+        (car #'car) (cdr #'cdr) (cons #'cons) (list #'list)
+        (eq #'eq) (not #'not) (+ #'+) (- #'-))
+      (error 'undefined-function :name name)))
+
 (defun target-implementation-type () "Evergreen Common Lisp")
 
 (defun new-session (&optional (world (make-world)))
@@ -69,7 +83,13 @@
           #'target-implementation-type)
     ;; EVAL sees the global environment of this compilation, including
     ;; target macros and specials, without inheriting the caller's lexicals.
-    (setf (gethash (standard-name s "EVAL") (session-helpers s))
+    (setf (gethash (standard-name s "FDEFINITION") (session-helpers s))
+          (lambda (name) (target-fdefinition s name))
+          (gethash (standard-name s "SYMBOL-FUNCTION") (session-helpers s))
+          (lambda (name)
+            (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+            (target-fdefinition s name))
+          (gethash (standard-name s "EVAL") (session-helpers s))
           (lambda (form) (funcall (compile-helper s nil (list form) (session-root s))))
           (gethash (standard-name s "VALUES") (session-helpers s)) #'values
           (gethash (standard-name s "FUNCALL") (session-helpers s))

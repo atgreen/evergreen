@@ -284,12 +284,14 @@
           (setf entry target requested target))
         ;; Quoted designators can be nested inside literal lists. Resolve
         ;; their libraries before deciding which private sources to load.
-        (when (invokes-p)
+        (when (or (invokes-p)
+                  (gethash (library-binding s (standard-name s "FDEFINITION")) slots)
+                  (gethash (library-binding s (standard-name s "SYMBOL-FUNCTION")) slots))
           (setf literal-edges (encode-literal-graph s)
                 root-count (length (session-literal-roots s)))
           (loop for symbol across (session-symbol-pool s)
                 for binding = (library-binding s symbol)
-                when binding do (allocate-slot binding)))
+                do (if binding (allocate-slot binding) (primitive-slot symbol))))
         ;; OPEN in the input library uses physical pathnames.
         (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers)))) names)
                   (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
@@ -388,13 +390,13 @@
       (word (length symbols))
       ;; Zero denotes an unbound symbol. Compound SETF names have
       ;; separate bindings and cannot serve as symbol designators.
-      (let ((links (make-hash-table :test #'eq)))
+      (let ((links (make-hash-table :test #'equal)))
         (loop for core across cores for id from 1
-              for name = (core-function-name core)
-              when (symbolp name) do (setf (gethash name links) id))
+              do (setf (gethash (core-function-name core) links) id))
         (loop for symbol across symbols do
           (identity-fields symbol)
-          (word (gethash (or (library-binding session symbol) symbol) links 0))))
+          (word (gethash (or (library-binding session symbol) symbol) links 0))
+          (word (gethash (list (standard-name session "SETF") symbol) links 0))))
       (word features)
       (dolist (name '("*HANDLERS*" "%UNHANDLED"))
         (let ((index (position (condition-symbol session name) symbols)))

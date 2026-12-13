@@ -188,6 +188,19 @@
 (defun %boundp (symbol)
   (if (eq (%current-value symbol) '%unbound) nil t))
 
+(defun %fdefinition (name)
+  (let ((writer (consp name)))
+    (unless (or (symbolp name)
+                (and writer (eq (car name) 'setf) (consp (cdr name))
+                     (symbolp (second name)) (null (cddr name))))
+      (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
+    (or (%read-function (if writer (second name) name) writer)
+        (error 'undefined-function :name name))))
+
+(defun %symbol-function (name)
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  (%fdefinition name))
+
 (defun %symbol-value (symbol)
   (let ((value (%current-value symbol)))
     (if (eq value '%unbound)
