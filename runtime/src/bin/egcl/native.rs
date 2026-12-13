@@ -514,6 +514,7 @@ fn execute(
         );
     }
     let argv = if cold {
+        w.enable_compiler().map_err(load_error)?;
         let source = args.first().ok_or("missing lambda expression")?;
         vec![w.conses.string(source).ok_or("source allocation failed")?]
     } else {
@@ -523,7 +524,9 @@ fn execute(
     };
     // The trusted entry owns all live argument roots during invocation.
     let result = unsafe {
-        if tier == "T2-osr" {
+        if cold {
+            w.invoke_compiler(entry, argv[0])
+        } else if tier == "T2-osr" {
             let site = w
                 .metadata(entry)
                 .unwrap()
@@ -550,6 +553,9 @@ fn execute(
         }
     };
     if trace {
+        if let Some((count, collections, moves)) = w.helper_stats() {
+            eprintln!("helpers={count} helper-collections={collections} helper-root-moves={moves}");
+        }
         eprintln!(
             "deoptimizations={} format-parses={}",
             w.last_deopts,

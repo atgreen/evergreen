@@ -293,9 +293,9 @@
                   `(cdr ,whole))
            ,@body)))))
 
-(defun build-expander (s lambda-list body compiler-p)
+(defun build-expander (s lambda-list body compiler-p &optional env)
   (let ((form (expander-lambda s lambda-list body compiler-p)))
-    (compile-helper s (second form) (cddr form))))
+    (compile-helper s (second form) (cddr form) env)))
 
 (defun call-name (s form)
   (cond ((not (consp form)) nil)

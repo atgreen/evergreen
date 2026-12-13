@@ -48,6 +48,8 @@ On Linux x86-64, build the compiler image once with SBCL and Rust
 compiler/bootstrap/build-cold.sh
 PATH=/nonexistent target/release/egcl --cold build/compiler.cold '(lambda (x) (+ x 1))' 41
 # 42
+target/release/egcl --cold build/compiler.cold '(lambda (x) (loop repeat 3 do (incf x) finally (return x)))' 3
+# 6
 ```
 
 Only load trusted images and source. Both execute native code.

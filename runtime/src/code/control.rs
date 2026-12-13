@@ -187,6 +187,9 @@ pub(super) unsafe extern "C" fn symbol_cell(
     let exec = unsafe { &mut *exec };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (8, &[symbol]) = (mode, args) {
+        return chain.index(symbol).map_or(exec.nil, |i| i << 1);
+    }
     if mode >= 4 {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
         heap.advance(exec.cons_next);

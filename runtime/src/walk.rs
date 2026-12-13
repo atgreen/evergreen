@@ -1,6 +1,7 @@
 //! Cooperative traversal for the fixed-home System V bootstrap adapter.
 use crate::object::Metadata;
 
+#[derive(Clone, Copy)]
 pub(crate) struct CodeRange<'a> {
     pub start: usize,
     pub metadata: &'a Metadata,
@@ -14,11 +15,11 @@ pub(crate) struct CodeRange<'a> {
 /// FP and host_fp must delimit a live, uncorrupted frame chain on the
 /// current thread. All PCs must belong to trusted fixed-home bodies.
 /// No managed code may run while the homes are being visited.
-pub(crate) unsafe fn visit(
+pub(crate) unsafe fn visit<'a>(
     mut fp: usize,
     mut pc: usize,
     host_fp: usize,
-    registry: &[CodeRange<'_>],
+    registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     visitor: &mut dyn FnMut(&mut [usize]),
 ) -> Result<usize, ()> {
     let mut callers = 0;
@@ -29,7 +30,7 @@ pub(crate) unsafe fn visit(
             return Err(());
         }
         let meta = registry
-            .iter()
+            .clone()
             .find_map(|range| {
                 let offset = u32::try_from(pc.checked_sub(range.start)?).ok()?;
                 let sites = if parent_size.is_none() {

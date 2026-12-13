@@ -294,10 +294,36 @@ store a cons car or cdr with the usual generational barrier. All three
 stores return the supplied value. Lisp handles indicator identity, order,
 and destructive replacement and removal.
 
+## Installing compiler helpers
+
+Primitive version 25 appends INSTALL-CODE at execution offset 320.
+Only a trusted Linux x86-64 cold compiler invocation enables it. The
+noncollecting buffer call takes mode zero and two simple vectors. The
+first contains tagged octets of a T1 object. The second contains four
+vectors in relocation order for callable links, symbols, strings and
+literal roots. The result is a callable or a pending transfer. Symbol
+cell mode 8 maps a pinned symbol to its active global index and returns
+NIL when no such index exists. Index zero is a valid fixnum.
+
+The installer verifies the object before publication, translates each
+distinct pool reference to a traced writable slot and uses the native
+linker's existing writable-to-executable transition. References preserve
+Lisp identity. On failure the published slot count stays unchanged.
+The helper arena shares the parent execution, stack and heap. Every
+collection enumerates its slots and looks up helper PCs alongside
+the original compiler's stack maps. The initial arena has 65,536 pool
+slots. Its code and roots live until the compiler window is dropped.
+
+The compiler keeps the poll callback armed so an exhausted cons
+span can always request evacuation. In pressure mode, polls return
+immediately while the cons span has room and the object allocator
+has no collection request. Forced evacuation remains available to
+the runtime tests.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 24. Layout 12 identifies packed bit vectors.
+primitive version 25. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

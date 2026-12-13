@@ -1,6 +1,6 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 4) (call-version 5) (map-version 1)
- (primitive-version 24) (primitive-invalid 0)
+ (primitive-version 25) (primitive-invalid 0)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -33,7 +33,7 @@
  (ctrl-target 8) (ctrl-return 9) (ctrl-go 10)
  (ctrl-bind 11) (ctrl-unbind 12) (ctrl-read 13) (ctrl-write 14)
  (ctrl-progv 15) (ctrl-end-progv 16)
- (exec-undefined-function 304) (exec-symbol-cell 312) (symbol-link-offset 8)
+ (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (symbol-link-offset 8)
  (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7) (octet-vector-layout 8)

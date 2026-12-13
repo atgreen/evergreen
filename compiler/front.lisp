@@ -146,6 +146,8 @@ slots. Assign each ID before following any edge, including backedges."
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
+           (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" (lookup-package (session-world s) "EGCL-PRIM")))
+           (installer (find-symbol "INSTALL-CODE" (lookup-package (session-world s) "EGCL-PRIM")))
            (numeric-primitives
              (let ((pkg (lookup-package (session-world s) "EGCL-PRIM"))
                    (numbers (world-number-package (session-world s))))
@@ -664,6 +666,12 @@ slots. Assign each ID before following any edge, including backedges."
                ((eq (car x) 'progn) (forms (cdr x) vars))
                ((eq (car x) 'if) (conditional x vars))
                ((counted-p (car x)) (counted-form x vars nil))
+               ((eq (car x) pinned-index)
+                (unless (= (length x) 2) (error "PINNED-SYMBOL-INDEX needs a symbol"))
+                (new :symbol-cell 8 (expr (second x) vars)))
+               ((eq (car x) installer)
+                (unless (= (length x) 3) (error "INSTALL-CODE needs code and pools"))
+                (apply #'new :install-code 0 (inputs (cdr x) vars)))
                ((member (car x) cell-ops)
                 (apply #'new :symbol-cell (position (car x) cell-ops) (inputs (cdr x) vars)))
                ((member (car x) key-ops)
@@ -859,7 +867,7 @@ slots. Assign each ID before following any edge, including backedges."
                          (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
                  (return-from slot-for nil))
                (setf name (or (library-binding s name) name))
-               (when (and name (not (eq name new-symbol)) (not (member name cell-ops))
+               (when (and name (not (eq name pinned-index)) (not (eq name installer)) (not (eq name new-symbol)) (not (member name cell-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
@@ -889,7 +897,7 @@ slots. Assign each ID before following any edge, including backedges."
              (let* ((slot (slot-for x))
                     (actuals (if (eq (car x) (standard-name s "FUNCALL"))
                                  (cddr x) (cdr x))))
-               (unless slot (error "Unknown seed callee in ~S" x))
+               (unless slot (error "Unknown seed callee ~S" (call-name s x)))
                ;; Resolve the three standard function designators without
                ;; constructing a host function or modifying the source form.
                (when (eq (call-name s x) (standard-name s "MAKE-HASH-TABLE"))

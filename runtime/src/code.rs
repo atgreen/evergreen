@@ -1,6 +1,7 @@
 //! Single-mutator Linux bootstrap code window.
 mod control;
 mod format;
+mod helpers;
 pub use format::FormatOp;
 mod packets;
 mod publication;
@@ -114,10 +115,12 @@ struct Execution {
     key: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     undefined_function: usize,
     symbol_cell: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    install_code: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
     assert!(offset_of!(Execution, symbol_cell) == EXEC_SYMBOL_CELL as usize);
     assert!(offset_of!(Execution, undefined_function) == EXEC_UNDEFINED_FUNCTION as usize);
     assert!(offset_of!(Symbol, linkage) == SYMBOL_LINK_OFFSET as usize);
@@ -394,6 +397,7 @@ struct PollContext<'a> {
     packet_moves: usize,
     callers: usize,
     registry: Vec<crate::walk::CodeRange<'a>>,
+    helpers: Option<&'a mut helpers::Arena>,
     force: bool,
     external: &'a mut [usize],
     literal_roots: *mut [usize],
@@ -403,7 +407,18 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Called synchronously from a mapped poll with the adapter's execution.
     let exec = unsafe { &mut *exec };
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
+    // The compiler keeps the callback armed for inline cons exhaustion.
+    // Ordinary loop polls can return before enumerating frames and roots.
+    if context.helpers.is_some()
+        && !context.force
+        && context.route.is_none()
+        && exec.cons_next < exec.cons_end
+        && !unsafe { &*exec.heap.cast::<ConsSpace>() }.objects.due()
+    {
+        return 0;
+    }
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let helpers = context.helpers.as_deref();
         let mut failure = 0;
         let mut collect = |slots: &mut [usize]| {
             // Managed execution is suspended. The entry adapter owns the
@@ -417,6 +432,10 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             // Native code only reads this RW table while the visitor is inactive.
             let literals = unsafe { &mut *context.literal_roots };
             roots.extend_from_slice(literals);
+            let helper_start = roots.len();
+            if let Some(arena) = helpers {
+                roots.extend(arena.roots().map(|r| r.load(Ordering::Relaxed)));
+            }
             let packet_start = roots.len();
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
@@ -436,7 +455,10 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 context
                     .external
                     .copy_from_slice(&roots[slots.len()..literal_start]);
-                literals.copy_from_slice(&roots[literal_start..packet_start]);
+                literals.copy_from_slice(&roots[literal_start..helper_start]);
+                if let Some(arena) = helpers {
+                    arena.update_roots(pc, &roots[helper_start..packet_start]);
+                }
                 let mut rewritten = roots[packet_start..].iter();
                 context.packet_moves = 0;
                 for (root, moved) in packets.roots().zip(&mut rewritten) {
@@ -450,13 +472,18 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
-            if !context.force && !heap.objects.due() {
+            if helpers.is_none() && !context.force && !heap.objects.due() {
                 exec.poll = None;
             }
         };
         // The trusted generated frame chain ends at the current host adapter.
+        let registry = context
+            .registry
+            .iter()
+            .copied()
+            .chain(helpers.into_iter().flat_map(helpers::Arena::ranges));
         context.callers =
-            unsafe { crate::walk::visit(fp, pc, exec.host_fp, &context.registry, &mut collect) }?;
+            unsafe { crate::walk::visit(fp, pc, exec.host_fp, registry, &mut collect) }?;
         if failure == 0
             && let Some(route) = context.route.as_deref_mut()
             && let Some((at, slot, value)) = route.rebind
@@ -564,6 +591,7 @@ fn publish(
 }
 
 pub struct Window {
+    helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
     epochs: Box<[std::cell::Cell<u64>]>,
     dependents: std::collections::BTreeMap<u32, Vec<usize>>,
@@ -660,6 +688,7 @@ impl Window {
         );
         let conses = ConsSpace::new(4096 + nodes.iter().filter(|node| node.pair).count());
         let mut window = Self {
+            helpers: None,
             identity: Default::default(),
             epochs: (0..slots).map(|_| std::cell::Cell::new(0)).collect(),
             literal_roots,
@@ -1279,6 +1308,7 @@ impl Window {
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
             bodies: &self.bodies,
+            helpers: self.helpers.as_deref_mut(),
             dependents: &self.dependents,
             // The aligned linkage prefix is pinned for the whole invocation.
             epochs: &self.epochs,
@@ -1317,7 +1347,9 @@ impl Window {
         };
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals, &self.symbols, &mut self.plists);
-        let requested = force || self.conses.objects.due();
+        let requested = force
+            || context.as_ref().is_some_and(|ctx| ctx.helpers.is_some())
+            || self.conses.objects.due();
         let mut exec = Execution {
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: format::render,
@@ -1347,6 +1379,7 @@ impl Window {
             key: key_operation,
             undefined_function: 9,
             symbol_cell: control::symbol_cell,
+            install_code: helpers::install,
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,

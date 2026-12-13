@@ -1,0 +1,15 @@
+;;; A cold compiler fixture for the installation boundary. Allocate the
+;;; literal only after emission, so it is still young when installed.
+(in-package #:egcl.abi)
+
+(defun main (source)
+  (declare (ignore source))
+  (let* ((load-literal (emit-baseline 1 1 0 1 '((1 :literal 0 0) (2 :return 0))))
+         (result (emit-baseline 1 1 0 1 '((1 :constant 0 42) (2 :return 0))))
+         (literal (list 42))
+         (helper (egcl-prim:install-code (coerce load-literal 'simple-vector)
+                                         (vector #() #() #() (vector literal)))))
+    (dotimes (i 50000) (cons i nil))
+    (unless (eq (funcall helper) literal)
+      (error "Stale installed literal"))
+    (values (coerce result 'simple-vector) #() #() 0 #())))

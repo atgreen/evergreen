@@ -5,16 +5,24 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 compiler/bootstrap/build-cold.sh "$out/image"
 bin=$PWD/target/release/egcl
+# A newly allocated literal must be rewritten in the installed body.
+sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
+cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.lisp >"$out/roots.lisp"
+"$bin" --build-cold "$out/roots.lisp" "$out/roots"
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
 cd "$out"
+env -i PATH=/nonexistent "$bin" --trace --cold roots fixture >actual 2>trace
+diff -u <(echo 42) actual
+grep -Eq 'helpers=1 .*helper-root-moves=[1-9]' trace || { cat trace >&2; exit 1; }
 cold() {
     env -i PATH=/nonexistent "$bin" --cold image "$@"
 }
 check() {
     local expected=$1
     shift
-    cold "$@" >actual
+    env -i PATH=/nonexistent "$bin" --trace --cold image "$@" >actual 2>trace ||
+        { cat trace >&2; exit 1; }
     diff -u <(printf '%s\n' "$expected") actual
 }
 reject() {
@@ -30,12 +38,30 @@ check 42 '(lambda (x) (+ x 1))' 41
 check 42 '(lambda (x) (when x (incf x)))' 41
 check 5 '(lambda (x) (do ((i 0 (+ i 1))) ((eq i x) i)))' 5
 check $'2\n3' '(lambda (x) (let ((b 2)) (rotatef x b) (values x b)))' 3
+check 6 '(lambda (x) (loop repeat 3 do (incf x) finally (return x)))' 3
+check 5 "(lambda (x) (macrolet ((add2 (n) (list '+ n 2))) (add2 x)))" 3
+check 7 "(lambda () (macrolet ((outer (x) (list '+ x 2)))
+                     (macrolet ((inner () (outer 5))) (inner))))"
+check 0 '(lambda () (macrolet ((counter () *gensym-counter*)) (counter)))'
+check '"value=7"' '(lambda () (macrolet ((m () (format nil "value=~D" 7))) (m)))'
+check '"n=3"' '(lambda (x) (format nil "n=~D" x))' 3
+# Exhaust the nursery from a helper. Read a quoted form after moving
+# collection, then call a second helper with its own relocation table.
+check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 30000) (cons i nil)) '(+ x 1))
+                                   (b () '(+ x 2))) (values (a) (b))))" 3
+grep -Eq 'helpers=2 helper-collections=[1-9]' trace || { cat trace >&2; exit 1; }
+check $'-4611686018427387904\n4611686018427387903' \
+    '(lambda () (values -4611686018427387904 4611686018427387903))'
+check $'NIL\nT' "(lambda () (values (typep -4611686018427387904 '(integer -4611686018427387903 4611686018427387903))
+                               (typep 4611686018427387903 '(integer -4611686018427387903 4611686018427387903))))"
 check 17 '(lambda (u v) (- (+ u 7) v))' 15 5
 check $'8\n5' '(lambda (n) (let ((v (+ n 2))) (values v (- n 1))))' 6
 check 5/2 '(lambda (x) (+ x 1))' 3/2
 check '(9)' '(lambda (n) (cons n nil))' 9
 check '(1 :OK 3)' "(lambda () '(1 :ok 3))"
 check '"λ"' '(lambda (n) (if (eq n 0) "λ" "bad"))' 0
+reject 'Destructuring mismatch' '(lambda () (macrolet ((m (x) x)) (m)))'
+reject 'Unknown seed callee MISSING' '(lambda (x) (missing x))' 2
 reject 'wrong lambda argument count' '(lambda (x) x)'
 reject 'Expected one lambda expression' '(lambda (x) x) 0' 2
 reject 'Unknown seed expression' '(lambda (x) y)' 17

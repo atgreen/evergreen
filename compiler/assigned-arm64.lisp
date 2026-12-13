@@ -1023,7 +1023,7 @@
                        (line "csel x0,x1,x2,eq")
                        (move (list :slot dst) '(:reg 0)))))
                   (:environment (assert (eql id (caar (core-function-operations core)))))
-                  (:symbol-cell
+                  ((:symbol-cell :install-code)
                    (destructuring-bind (dst mode symbol &optional value) args
                      (load-into 9 (list :slot symbol))
                      (when value (load-into 10 (list :slot value)))
@@ -1031,7 +1031,8 @@
                      (literal 1 mode)
                      (line "mov x2,sp")
                      (literal 3 (if value 2 1))
-                     (helper egcl.abi::+exec-symbol-cell+)
+                     (helper (if (eq kind :install-code)
+                                 egcl.abi::+exec-install-code+ egcl.abi::+exec-symbol-cell+))
                      (line "add sp,sp,#16")
                      (check-pending)
                      (move (list :slot dst) '(:reg 0))))
