@@ -12,6 +12,10 @@
     (assert (equal (parse "(#+missing #p\"foreign:\" #-egcl #P #.1 42)") '(42)))
     (assert (equal (parse "(#xB8 #X-ff #o17 #B+11 #36rZ #2R101)") '(184 -255 15 3 35 5)))
     (assert (equal (parse "(#+missing #xBADTOKEN 1)") '(1)))
+    (assert (equal (parse "#|#| #.1 |# ; |# (1 . 2 #||#)") '(1 . 2)))
+    (assert (equal (parse "(#+missing #|:a|# 1 #+(:or #|:x|# :egcl) 2)") '(2)))
+    (assert (eq (catch 'need-line
+                  (let ((*reading-line* t)) (parse "#| partial"))) nil))
     (assert (eq (parse "CL:TYPEP") (parse "typep")))
     (assert (eq (parse "common-lisp:quote") 'quote))
     (assert (not (eq (parse "typep") 'typep)))
@@ -25,7 +29,7 @@
       (assert (eq x (aref x 3))))
     (let ((x (parse "#1=(foo . #1#)")))
       (assert (eq x (cdr x))))
-    (dolist (s '("#\\Unknown" "cl:sxhash" "sb-ext:exit" "(a . b c)" "#.1" "#1=#1#" "#2#"
+    (dolist (s '("#\\Unknown" "cl:sxhash" "sb-ext:exit" "(a . b c)" "#|##||#" "#|#" "#.1" "#1=#1#" "#2#"
                  "cl::host-only" "#x" "#b2" "#o9" "#x|f|" "#1r1" "#37r0" ",a" "`,@x" "`(a . ,@b)" "(a" "a:b:c"))
       (assert (handler-case (progn (parse s) nil) (error () t)) () "Accepted ~A" s))
     (let ((form (parse "`(1 ,(+ 1 1) ,@'(3 4) . 5)")))

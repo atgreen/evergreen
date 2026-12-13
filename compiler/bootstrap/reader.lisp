@@ -18,6 +18,18 @@
 (defun whitespace (c)
   (member c '(#\Space #\Tab #\Newline #\Return #\Page)))
 
+(defun skip-block-comment (stream)
+  ;; The opening pair has been consumed. Delimiters never overlap,
+  ;; and quotes, line comments and dispatch syntax are inert here.
+  (let ((depth 1))
+    (loop while (plusp depth) do
+      (let ((ch (read-char stream nil)))
+        (cond ((null ch) (incomplete-input "Unclosed block comment"))
+              ((and (eql ch #\#) (eql (peek-char nil stream nil) #\|))
+               (read-char stream) (incf depth))
+              ((and (eql ch #\|) (eql (peek-char nil stream nil) #\#))
+               (read-char stream) (decf depth)))))))
+
 (defun next-char (stream)
   (loop for c = (peek-char nil stream nil nil)
         do (cond ((whitespace c) (read-char stream))
@@ -120,14 +132,16 @@
                                      ((eq x +dot+)
                                       (unless elements (error "Missing head"))
                                       (let ((tail (required)))
-                                        (unless (eql (next-char stream) #\))
-                                          (error "Expected close after dotted tail"))
+                                        (loop until (eql (next-char stream) #\)) do
+                                          (unless (eq (item) +skip+)
+                                            (error "Expected close after dotted tail")))
                                         (read-char stream)
                                         (return (nreconc elements tail))))
                                      (t (push x elements))))))))
          (dispatch ()
            (let ((ch (read-char stream)))
              (case ch
+               (#\| (skip-block-comment stream) +skip+)
                ((#\x #\X) (token w stream nil 16))
                ((#\o #\O) (token w stream nil 8))
                ((#\b #\B) (token w stream nil 2))
