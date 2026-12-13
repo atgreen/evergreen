@@ -382,9 +382,8 @@ after-call resume point. A taken branch with moves targets a separate
 stub which copies its arguments before jumping to the destination.
 Synthetic preheaders concatenate the incoming and outgoing sequences.
 The allocated CLI path currently requires Linux x86-64.
-A freestanding AArch64 test executes a noncollecting subset of the same
-assignment and edge schedules under QEMU. It uses static assembly and
-ELF linkage, without runtime installation or moving GC stack maps.
+The AArch64 target tests exercise these schedules through both a
+freestanding harness and the Linux runtime under QEMU.
 
 ### Assigned AArch64 frame exits
 
@@ -401,9 +400,14 @@ Optional return barriers read a per-version revocation word after
 committing a primary result. Transfers skip the barrier. The QEMU
 probe revokes the caller inside the callee and checks exactly one
 invocation, result publication, stack extent and pending transfers.
-It substitutes a numeric test helper for the runtime arena. Only
-fixed-arity frames with empty packet stacks are covered. Inline
-recovery and runtime installation remain open under eg2-n1l.
+The freestanding test substitutes a numeric helper. The runtime test
+installs both bodies in one window with separate frame maps, forces
+a ratio miss and collects across the recovered frame. A poll barrier
+uses the incoming canonical homes after GC rewrites them and resumes
+after the successful poll. The tests exercise replacement in a child
+and at an active poll with aliased register and stack arguments.
+Only fixed-arity frames with empty packet stacks are covered. Inline
+recovery remains open under eg2-n1l.
 
 ### Assigned x86-64 frame exits
 

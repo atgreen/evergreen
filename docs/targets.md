@@ -24,6 +24,23 @@ failure propagation, and arithmetic across a branch with zero, one and
 three allocatable registers. The harness supplies a static callable and
 execution record. These bodies cannot collect or enter Rust.
 
+A second harness, `tests/targets/moving.rs`, links the release runtime
+for `aarch64-unknown-linux-musl` and requires that additional Rust target.
+Clang resolves local branches. LLVM objcopy extracts text and a separate
+`.egcl` section per unit. Its little-endian words give magic, target,
+five ABI versions, definition, revision, arity and canonical home count.
+Each following triple gives a unit-relative byte offset, kind and payload.
+Kind 0 starts a body with its tagged word count. Kind 1 names a linkage
+slot. Kind 2 requests a revocation word. Kinds 3 and 4 mark managed return
+and poll PCs. Only kinds 0 and 1 have nonzero payloads.
+
+The runtime checks the frame prologue and initialization, derives expected
+records from instruction sequences, verifies maps, patches ADRP/LDR pairs,
+cleans data and invalidates instruction caches, then seals and publishes
+the text. This bootstrap path trusts the compiler and assumes one mutator.
+The execution tests use the shared Rust arithmetic helper, GC and stack
+walker. The native CLI remains x86-64 only.
+
 Check immediate ranges and branch reach after final layout. Use reserved veneers or fail installation before publication. Validate paired Arm page and low-offset relocations together. Seal text RX, perform target-required instruction cache synchronization across executing cores and publish the entry with release ordering. Use acquire reads for independent metadata and the narrowly scoped dependent path below for generated Arm calls. Reject CPU feature mismatches. Test far branches, negative offsets, stale code after replacement, relocation at alternate bases and precise interrupted prologue unwinding.
 
 Run `tests/targets/run.sh` with Clang, rustc and both Linux GNU Rust targets installed, Rust's bundled linker, GDB, LLVM tools and QEMU user mode for the non-host target. Freestanding assembly probes test the first overflow slot, result registers, transfer indicator and a Rust call back into assembly on the same stack. They do not construct Lisp objects or implement unwinding. Run full native tests and performance gates on real machines for each ISA. Emulation is for correctness smoke tests only.

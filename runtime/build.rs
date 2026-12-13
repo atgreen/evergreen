@@ -10,15 +10,16 @@ fn main() {
         .expect("SBCL is required to generate the bootstrap ABI");
     assert!(status.success(), "invalid ABI schema");
 
+    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux"
-        && env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "x86_64"
+        && matches!(arch.as_str(), "x86_64" | "aarch64")
     {
-        println!("cargo::rerun-if-changed=src/entry-x86_64.S");
+        println!("cargo::rerun-if-changed=src/entry-{arch}.S");
         let out = std::path::PathBuf::from(env::var_os("OUT_DIR").unwrap());
         let status = Command::new("clang")
-            .args(["--target=x86_64-linux-gnu", "-E", "-P", "-I"])
+            .args([&format!("--target={arch}-linux-gnu"), "-E", "-P", "-I"])
             .arg(&out)
-            .args(["src/entry-x86_64.S", "-o"])
+            .args([&format!("src/entry-{arch}.S"), "-o"])
             .arg(out.join("entry.S"))
             .status()
             .expect("clang required for bootstrap adapter");
