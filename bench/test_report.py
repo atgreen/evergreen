@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import named_layout
 import pairs
 import report
 
@@ -54,6 +55,30 @@ class Gate(unittest.TestCase):
         self.assertEqual(len(self.read()["NAMED"]["STATIC"]), 21)
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
+
+    def test_named_layout(self):
+        self.make_rows(named_layout.TIERS)
+        for row in self.rows:
+            runs = 1 + row["order"] % 3
+            row["ops"] *= runs
+            row["sum"] *= runs
+            row.update(allocated=0, text=700, metadata=600, instructions=100,
+                       cycles=row["ops"] * (2 if "BOTTOM" in row["tier"] else 1))
+        groups = named_layout.validate(self.read())
+        self.assertEqual(len(groups), 32)
+        for leaf in ("T1", "T2"):
+            comparisons = list(named_layout.comparisons(leaf))
+            self.assertEqual(len(comparisons), 6)
+            for (change, _), cells in comparisons:
+                self.assertEqual(len(cells), 8 if change in ("caller", "leaf") else 4)
+                expected = 2 if change == "rotation" else 1
+                self.assertEqual(named_layout.ratios(groups, cells, "cycles"), (expected,)*3)
+        for key, bad in (("cycles", "NA"), ("allocated", 1), ("text", 123)):
+            saved = self.rows[0][key]
+            self.rows[0][key] = bad
+            with self.assertRaises(ValueError):
+                named_layout.validate(self.read())
+            self.rows[0][key] = saved
 
     def test_matched(self):
         self.make_rows(pairs.MATCHED)
