@@ -10,7 +10,10 @@
   (assert (= (length old) (length new)))
   (mapcar (lambda (a b) (merge-fact a b widen)) old new))
 
-(defun block-ranges (cfg block edges)
+(defun block-ranges (cfg block edges &optional imports)
+  (when imports
+    (multiple-value-bind (parameters imported) (gethash block imports)
+      (when imported (return-from block-ranges (values parameters t)))))
   (if (eq block (cfg-entry cfg))
       (values nil t)
       (let (ranges reached)
@@ -105,11 +108,19 @@
                                                    (t (fact name))))))))
                 (funcall emit edge (mapcar #'fact args)))))))))
 
-(defun analyze-ranges (cfg)
+(defun analyze-ranges (cfg &key unknown-entries)
   (let* ((analysis (make-range-analysis))
          (edges (range-analysis-edges analysis))
+         (imports (when unknown-entries (make-hash-table)))
          (work (list (cfg-entry cfg)))
          (pending (make-hash-table)))
+    ;; A T1 import makes this block reachable even when the ordinary
+    ;; predecessor is provably dead. Joining any facts with the synthetic
+    ;; all-unknown edge stays unknown, including during narrowing.
+    (dolist (header unknown-entries)
+      (setf (gethash header imports) (make-list (length (bb-parameters header)))
+            (gethash header pending) t)
+      (push header work))
     (labels ((record (edge args)
                (let ((to (arc-to edge)))
                  (multiple-value-bind (old live) (gethash edge edges)
@@ -124,7 +135,7 @@
                          (setf (gethash to pending) t)
                          (push to work)))))))
              (visit (block emit &optional results)
-               (multiple-value-bind (params live) (block-ranges cfg block edges)
+               (multiple-value-bind (params live) (block-ranges cfg block edges imports)
                  (when live (propagate-block-ranges block params emit results))))
              (narrow (edge args)
                (multiple-value-bind (old live) (gethash edge edges)
