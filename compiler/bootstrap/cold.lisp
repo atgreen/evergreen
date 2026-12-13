@@ -19,26 +19,29 @@
           (session-literal-roots unit) (make-array 8 :adjustable t :fill-pointer 0)
           (session-literal-indices unit) (make-hash-table :test #'eq))
     (let* ((definition (list* 'defun (gensym "HELPER") (cdr form)))
-           (links (make-array 4 :adjustable t :fill-pointer 0))
-           (core (flet ((link (fn)
-                          (or (position fn links) (vector-push-extend fn links))))
-                   (lower-seed unit definition
-                               (lambda (name)
-                                 (let ((fn (gethash name (session-helpers s))))
-                                   (when fn (cons name (link fn)))))
-                               ;; Use the actual session symbol even when it
-                               ;; has no pinned index in the boot image.
-                               :helper-slot (lambda (kind)
-                                              (link (ecase kind
-                                                      (:read #'symbol-value)
-                                                      (:bind #'helper-binding)))))))
-           (object (emit-seed core 1 1)))
-      (egcl-prim:install-code
-       (coerce object 'simple-vector)
-       (vector (coerce links 'simple-vector)
-               (coerce (session-symbol-pool unit) 'simple-vector)
-               (coerce (session-string-pool unit) 'simple-vector)
-               (coerce (session-literal-roots unit) 'simple-vector))))))
+           (links (make-array 4 :adjustable t :fill-pointer 0)))
+      (labels ((link (fn)
+                 (or (position fn links) (vector-push-extend fn links)))
+               (install (core)
+                 (egcl-prim:install-code
+                  (coerce (emit-seed core 1 1) 'simple-vector)
+                  (vector (coerce links 'simple-vector)
+                          (coerce (session-symbol-pool unit) 'simple-vector)
+                          (coerce (session-string-pool unit) 'simple-vector)
+                          (coerce (session-literal-roots unit) 'simple-vector))))
+               (lift (compile-body)
+                 ;; Inner bodies refer only to earlier links. Install each
+                 ;; before its enclosing body takes the callable's address.
+                 (link (install (funcall compile-body (gensym "LOCAL")))))
+               (slot (name)
+                 (let ((fn (gethash name (session-helpers s))))
+                   (when fn (cons name (link fn)))))
+               (special-slot (kind)
+                 (link (ecase kind
+                         (:read #'symbol-value)
+                         (:bind #'helper-binding)))))
+        (install (lower-seed unit definition #'slot :lift #'lift
+                             :helper-slot #'special-slot))))))
 
 #+egcl
 (defun cold-session ()
@@ -111,6 +114,12 @@
             (lambda (key table default value)
               (declare (ignore default))
               (setf (gethash key table) value)))
+      (setf (gethash (intern "%TABLE-VALUES" (world-hash-package w)) (session-helpers s))
+            (lambda (table &optional keys)
+              (let ((items nil))
+                (maphash (lambda (key value) (push (if keys key value) items)) table)
+                (coerce (nreverse items) 'simple-vector))))
+      (helper "COERCE" #'coerce)
       (helper "GETHASH" #'gethash)
       (helper "=" #'=)
       (helper "RANDOM" #'random)

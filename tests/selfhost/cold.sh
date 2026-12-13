@@ -59,6 +59,21 @@ cat >dynamic.lisp <<'LISP'
 LISP
 file dynamic.lisp >actual
 diff -u <(printf '41\n42\n') actual
+cat >nested.lisp <<'LISP'
+(eval-when (:compile-toplevel) (defvar *offset* 40))
+(defmacro make-answer ()
+  (let ((n 0) (*offset* 39))
+    (labels ((step-it () (incf n) (+ n *offset*))
+             (again () (step-it)))
+      (again)
+      (dotimes (i 30000) (cons i nil))
+      (again)
+      (funcall (lambda () (again))))))
+(defun main () (make-answer))
+LISP
+env -i PATH=/nonexistent "$bin" --trace --cold-file image nested.lisp >actual 2>nested.trace
+diff -u <(echo 42) actual
+grep -Eq 'helper-collections=[1-9]' nested.trace || { cat nested.trace >&2; exit 1; }
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual

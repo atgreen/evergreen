@@ -214,6 +214,7 @@ slots. Assign each ID before following any edge, including backedges."
                                 (multiple-value-bind (core free)
                                     (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
                                                 slots :primitive-slot primitive-slot :lift lift :nested t :local-name block-name
+                                                :helper-slot helper-slot
                                                 :outer-vars bindings :outer-blocks blocks :outer-tags tags)
                                   (setf sources free)
                                   core))))

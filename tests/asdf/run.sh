@@ -4,13 +4,26 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup)
+  native|method|lookup|definition)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
-        if [[ $1 == lookup ]]; then
+        if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == definition ]]; then
+            sed '/^;;; ensure-package, define-package/,$d' "$root/lisp/asdf.lisp" >"$work/definition.lisp"
+            cat "$root/tests/asdf/definition.lisp" >>"$work/definition.lisp"
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/definition.lisp" >"$work/result"
+            # Expansion and execution must see the same package contents.
+            expected='(DEFPACKAGE "PD" (:NICKNAMES "PROBE") (:USE "PD-SOURCE") (:SHADOW "PRIVATE")'
+            expected+=' (:SHADOWING-IMPORT-FROM "PD-ORIGIN" "SHARED") (:IMPORT-FROM "PD-ORIGIN" "BLUE" "RED")'
+            expected+=' (:EXPORT "A" "PRIVATE" "Z") (:INTERN "INTERNAL"))'
+            printf '%s\n%s\nNIL\n' "$expected" "$expected" | diff -u - "$work/result"
+            exit 0
+        fi
+        if [[ $1 == lookup ]]; then
             # Keep complete top-level forms through NOTE-PACKAGE-FISHINESS.
             sed '/^  (defmacro note-package-fishiness /{n;q;}' "$root/lisp/asdf.lisp" >"$work/lookup.lisp"
             echo '(in-package :cl-user)' >>"$work/lookup.lisp"
@@ -30,8 +43,6 @@ EXPECTED
             exit 0
         fi
         if [[ $1 == method ]]; then
-            work=$(mktemp -d)
-            trap 'rm -rf -- "$work"' EXIT
             # Stop at the next DEFUN and close the surrounding EVAL-WHEN.
             sed '/^  (defun find-package\* /,$d' "$root/lisp/asdf.lisp" >"$work/method.lisp"
             cat >>"$work/method.lisp" <<'LISP'
@@ -55,7 +66,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
