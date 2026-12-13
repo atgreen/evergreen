@@ -87,6 +87,15 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if (7..=10).contains(&mode) {
+        // The adapter lends the window's file table to this call.
+        let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };
+        let result = match (mode, args) {
+            (7, &[path]) => text(path).and_then(|s| inputs.open(s)),
+            _ => inputs.access(mode, args),
+        };
+        return result.unwrap_or(exec.nil);
+    }
     if let (6, &[path]) = (mode, args) {
         let Some(directory) = text(path).filter(|_| exec.directory_writable) else {
             exec.pending = exec.type_error;

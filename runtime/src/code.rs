@@ -1,6 +1,7 @@
 //! Single-mutator Linux bootstrap code window.
 mod control;
 mod environment;
+mod files;
 mod format;
 mod helpers;
 mod image;
@@ -122,6 +123,7 @@ struct Execution {
     environment_writable: bool,
     directory_writable: bool,
     compiler_id: u64,
+    inputs: *mut std::ffi::c_void,
 }
 
 const _: () = {
@@ -626,6 +628,7 @@ pub struct Window {
     environment_writable: bool,
     directory_writable: bool,
     compiler_id: u64,
+    inputs: files::Inputs,
 }
 
 struct LiteralNode<'a> {
@@ -736,6 +739,7 @@ impl Window {
             environment_writable: false,
             directory_writable: false,
             compiler_id: 0,
+            inputs: Default::default(),
         };
         window.protect(0, size, RW)?;
         // Pinned literal roots follow the binding slots on RW pages.
@@ -1493,6 +1497,7 @@ impl Window {
             environment_writable: self.environment_writable,
             directory_writable: self.directory_writable,
             compiler_id: self.compiler_id,
+            inputs: (&mut self.inputs as *mut files::Inputs).cast(),
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,

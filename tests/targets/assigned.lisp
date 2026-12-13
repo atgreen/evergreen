@@ -74,6 +74,14 @@
     (emit 12 2 2 '((1 :return 0 1)))
     ;; T1 owns the block and runs the cleanup after the assigned caller
     ;; has resumed in its canonical version and unwound the shadow binding.
+    (loop for id in '(808 809)
+          do (emit id 1 7 '((1 :process-env 1 7 0)
+                            (2 :process-env 2 9 1)
+                            (3 :process-env 3 8 1)
+                            (4 :process-env 4 9 1 2)
+                            (5 :process-env 5 8 1)
+                            (6 :process-env 6 10 1)
+                            (7 :return 2 3 4 5 6)) (= id 808)))
     (loop for id in '(806 807)
           do (emit id 1 3 '((1 :process-env 1 6 0) (2 :process-env 2 5)
                             (3 :return 1 2)) (= id 806)))

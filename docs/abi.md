@@ -358,10 +358,29 @@ the requested pathname. Neither operation alters pathname defaults.
 Directory changes require their own embedding permission, independent
 of environment writes. Only the single-threaded CLI enables both.
 
+## Bootstrap octet input
+
+Primitive version 29 adds synchronous input modes at the same offset.
+Mode 7 opens a physical namestring for reading and returns a positive
+fixnum handle, -1 for a missing path or NIL on other errors. Mode 8
+reads one byte, returning -1 at EOF. Mode 9 reports the byte position
+or seeks to its second argument (-1 selects EOF), returning the new
+position. Mode 10 closes a handle and returns it. These modes return
+NIL on invalid handles or I/O failure. Zero is a valid offset or byte.
+Generated code tests the pending transfer field after process calls.
+
+Each window owns its buffered files and issues monotonically increasing
+handles. The GC sees only a fixnum in the Lisp stream. Dumping a window
+with live inputs fails. CLOSE or dropping the window releases the file.
+WITH-OPEN-FILE closes the original stream on normal and non-local exits.
+The bootstrap only opens input files of element type (UNSIGNED-BYTE 8).
+General character file streams, finalization and scheduler integration
+remain separate work.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 28. Layout 12 identifies packed bit vectors.
+primitive version 29. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

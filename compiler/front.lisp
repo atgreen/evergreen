@@ -92,7 +92,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("PRINT-OBJECT" "SUBTYPEP" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
-                      ((member op '("MAKE-STRING-INPUT-STREAM" "PEEK-CHAR" "READ-CHAR"
+                      ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "READ-BYTE" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
@@ -118,7 +118,7 @@ slots. Assign each ID before following any edge, including backedges."
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
-                                    "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
+                                    "HASH-TABLE-P" "EQL" "EQUAL" "EQUALP") :test #'equal)
                        (world-hash-package w)))))
       (when pkg (intern (concatenate 'string "%" op) pkg)))))
 
@@ -174,8 +174,12 @@ slots. Assign each ID before following any edge, including backedges."
                              (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
                              (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high)))))
            (env-ops (when packages
-                      (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
-                            collect (intern op packages))))
+                      (append (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
+                                    collect (intern op packages))
+                              (let ((input (world-input-package (session-world s))))
+                                (when input
+                                  (loop for name in '("%OPEN-INPUT" "%NEXT-OCTET" "%SEEK-INPUT" "%RELEASE-INPUT")
+                                        collect (intern name input)))))))
            (cell-ops (when packages
                        (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                            "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

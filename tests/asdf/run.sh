@@ -4,13 +4,54 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == shortcut ]]; then
+            sed '/^;;;; Portability layer around Common Lisp pathnames/,$d' "$root/lisp/asdf.lisp" >"$work/shortcut.lisp"
+            cd "$work"
+            python3 - <<'PY'
+from pathlib import Path
+from struct import pack
+guid = bytes([1, 20, 2, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 70])
+name = b"library.lisp"
+data = pack("<I", 76) + guid + pack("<I", 8) + bytes(52) + pack("<H", len(name)) + name
+Path("file.lnk").write_bytes(data)
+Path("short.lnk").write_bytes(data[:22])
+Path("bad.lnk").write_bytes(data[:4] + bytes(16) + data[20:])
+Path("octets").write_bytes(b"abc\0\xff")
+PY
+            cat >expected <<'RESULT'
+NIL
+(0 3 (9 97 98 9) T 5 :EOF T 97)
+T
+T
+(97 98)
+RESULT
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$root/tests/asdf/octets.lisp" >result
+            diff -u expected result
+            cat >>shortcut.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun shortcut-probe ()
+    (list (uiop/os::parse-windows-shortcut "file.lnk")
+          (uiop/os::parse-windows-shortcut "short.lnk")
+          (uiop/os::parse-windows-shortcut "bad.lnk")
+          (with-open-file (s "octets" :element-type '(unsigned-byte 8))
+            (list (uiop/os::read-null-terminated-string s)
+                  (file-position s) (read-byte s) (read-byte s nil :end))))))
+(defmacro host-shortcut () (list 'quote (shortcut-probe)))
+(defun main () (values (host-shortcut) (shortcut-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" shortcut.lisp >result
+            expected='("library.lisp" NIL NIL ("abc" 4 255 :END))'
+            printf '%s\n' "$expected" "$expected" | diff -u - result
+            exit 0
         fi
         if [[ $1 == directory ]]; then
             sed '/^;;;; Windows shortcut support/,$d' "$root/lisp/asdf.lisp" >"$work/directory.lisp"
@@ -314,7 +355,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

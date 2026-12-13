@@ -15,6 +15,9 @@ impl Window {
     }
 
     pub fn dump_window(&self, file: &mut File, unit: &[u8]) -> Result<(), String> {
+        if !self.inputs.empty() {
+            return Err("cannot dump a window with open files".into());
+        }
         let mut pins = self.core_pins();
         let mut payload = Vec::new();
         if let Some(helpers) = self.helpers.as_ref() {

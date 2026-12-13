@@ -1,5 +1,5 @@
-;;; A source cursor holds the string itself, never an address into its
-;;; character data. The public file position is relative to START.
+;;; A cursor holds the string itself or a window-local octet file handle.
+;;; Public string positions are relative to START.
 (defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))
   source start cursor end closed)
 
@@ -20,6 +20,15 @@
 
 (defun %file-position (stream &optional position)
   (%check-open stream)
+  (let ((source (%input-source stream)))
+    (when (integerp source)
+      (return-from %file-position
+        (if position
+            (let ((n (case position (:start 0) (:end -1)
+                           (otherwise
+                            (%require (and (integerp position) (<= 0 position))) position))))
+              (when (%seek-input source n) t))
+            (%seek-input source)))))
   (let ((start (%input-start stream)))
     (if position
         (let ((limit (- (%input-end stream) start)))
@@ -35,7 +44,7 @@
 
 (defun %read-char (stream &optional (errorp t) value recursive)
   (declare (ignore recursive))
-  (%check-open stream)
+  (%check-character-input stream)
   (let ((i (%input-cursor stream)))
     (if (eq i (%input-end stream)) (%eof stream errorp value)
         (let ((ch (char (%input-source stream) i)))
@@ -44,7 +53,7 @@
 
 (defun %peek-char (kind stream &optional (errorp t) value recursive)
   (declare (ignore recursive))
-  (%check-open stream)
+  (%check-character-input stream)
   (%require (or (null kind) (eq kind t) (characterp kind)))
   (loop while (not (eq (%input-cursor stream) (%input-end stream))) do
     (let* ((i (%input-cursor stream)) (ch (char (%input-source stream) i)))
@@ -56,7 +65,7 @@
 
 (defun %read-line (stream &optional (errorp t) value recursive)
   (declare (ignore recursive))
-  (%check-open stream)
+  (%check-character-input stream)
   (let* ((start (%input-cursor stream)) (end (%input-end stream))
          (source (%input-source stream)) (i start))
     (when (eq i end) (return-from %read-line (values (%eof stream errorp value) t)))
@@ -65,3 +74,49 @@
       (replace line source :start2 start :end2 i)
       (setf (%input-cursor stream) (if (eq i end) i (+ i 1)))
       (values line (eq i end)))))
+
+(defun %check-character-input (stream)
+  (%check-open stream)
+  (unless (stringp (%input-source stream)) (error 'stream-error :stream stream)))
+
+(defun %open (file &key (direction :input) element-type (if-does-not-exist :error))
+  (unless (and (eq direction :input) (equal element-type '(unsigned-byte 8))
+               (member if-does-not-exist '(nil :error)))
+    (error "Expected an octet input file"))
+  (let* ((path (pathname file)) (handle (%open-input (namestring path))))
+    (cond ((and (eql handle -1) (null if-does-not-exist)) nil)
+          ((or (null handle) (eql handle -1)) (error 'file-error :pathname path))
+          (t (%input handle 0 0 nil)))))
+
+(defun %close (stream &key abort)
+  (declare (ignore abort))
+  (unless (%input-closed stream)
+    (let ((source (%input-source stream)))
+      (when (integerp source)
+        (unless (%release-input source) (error 'stream-error :stream stream))))
+    (%close-input stream))
+  t)
+
+(defun %read-byte (stream &optional (errorp t) value)
+  (%check-open stream)
+  (let* ((source (%input-source stream))
+         (octet (and (integerp source) (%next-octet source))))
+    (cond ((null octet) (error 'stream-error :stream stream))
+          ((eql octet -1) (%eof stream errorp value))
+          (t octet))))
+
+(defun %read-sequence (seq stream &key (start 0) end)
+  (%check-open stream)
+  (let* ((n (length seq)) (limit (or end n)) (i start)
+         (octets (integerp (%input-source stream)))
+         (tail nil))
+    (%require (and (integerp start) (integerp limit) (<= 0 start) (<= start limit) (<= limit n)))
+    (when (listp seq) (setf tail (nthcdr start seq)))
+    (loop while (< i limit) do
+      (let ((x (if octets (%read-byte stream nil) (%read-char stream nil))))
+        (unless x (return-from %read-sequence i))
+        (if tail
+            (setf (car tail) x tail (cdr tail))
+            (setf (aref seq i) x))
+        (incf i)))
+    i))

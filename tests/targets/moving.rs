@@ -409,6 +409,15 @@ fn packets() {
 }
 
 fn process_environment() {
+    for id in [808, 809] {
+        let mut w = Window::reserve(1).unwrap();
+        let body = install(&mut w, id);
+        let file = format!("{}/unit{id}.text", std::env::args().nth(1).unwrap());
+        let first = usize::from(read(&file).unwrap()[0]) << 1;
+        let path = w.conses.string(&file).unwrap();
+        let result = unsafe { w.invoke_values(body, &[path], None) }.unwrap();
+        assert_eq!(result, [0, first, 0, first, 2]);
+    }
     for id in [806, 807] {
         let mut w = Window::reserve(1).unwrap();
         let body = install(&mut w, id);

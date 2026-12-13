@@ -258,7 +258,9 @@
           (loop for symbol across (session-symbol-pool s)
                 for binding = (library-binding s symbol)
                 when binding do (allocate-slot binding)))
-        (when (or (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+        ;; OPEN in the input library uses physical pathnames.
+        (when (or (some (lambda (n) (and (symbolp n) (eq (symbol-package n) inputs))) names)
+                  (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
                   (position (standard-name s "*PRINT-ESCAPE*") (session-symbol-pool s))
                   (position (standard-name s "*PRINT-READABLY*") (session-symbol-pool s))
                   (position (standard-name s "*READ-EVAL*") (session-symbol-pool s))
