@@ -626,6 +626,12 @@ The local host is :UNSPECIFIC and the device is NIL. Only local spelling
 is supported for names, types and directories. USER-HOMEDIR-PATHNAME
 uses an absolute HOME when available.
 
+COMPILE-FILE-PATHNAME computes a physical output pathname without
+opening either file. The default type is "fasl". An output with no
+directory inherits the source directory. An explicit relative directory
+uses *DEFAULT-PATHNAME-DEFAULTS*. Both compilation and execution use the
+same Lisp routine, with the current target defaults in each phase.
+
 The compiler and user image initialize *DEFAULT-PATHNAME-DEFAULTS*
 from the launch directory, falling back to an empty physical pathname
 when the process cannot provide a namestring. A NIL source in the

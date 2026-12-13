@@ -126,6 +126,10 @@
         (lambda (&optional host) (%home-path (sb-ext:posix-getenv "HOME") host))
         (gethash (standard-name s "TRANSLATE-LOGICAL-PATHNAME") (session-helpers s))
         #'%translate-logical-pathname
+        (gethash (standard-name s "COMPILE-FILE-PATHNAME") (session-helpers s))
+        (lambda (input &rest keys)
+          (apply #'%compilation-path (symbol-value (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*"))
+                 input keys))
         (gethash (standard-name s "MAKE-PATHNAME") (session-helpers s)) #'%make-pathname
         (gethash (standard-name s "PATHNAME-HOST") (session-helpers s)) #'%pathname-host
         (gethash (standard-name s "PATHNAME-DEVICE") (session-helpers s)) #'%pathname-device

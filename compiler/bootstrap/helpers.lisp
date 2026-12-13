@@ -173,6 +173,7 @@
       (helper "FILE-WRITE-DATE" #'file-write-date)
       (helper "TRUENAME" #'truename)
       (helper "PROBE-FILE" #'probe-file)
+      (helper "COMPILE-FILE-PATHNAME" #'compile-file-pathname)
       (helper "MAKE-PATHNAME" #'make-pathname)
       (helper "PATHNAME-HOST" #'pathname-host)
       (helper "PATHNAME-DEVICE" #'pathname-device)

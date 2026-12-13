@@ -162,6 +162,26 @@
                   (and (integerp ver) (plusp ver))))
     (%new-path text (length prefix) dir stem ext ver)))
 
+(defun %compilation-path (defaults input &key (output-file nil supplied) &allow-other-keys)
+  ;; A bare output name inherits the source directory. An explicit
+  ;; relative directory is based on the caller's pathname defaults.
+  (let* ((base (%pathname defaults))
+         (source (%pathname input))
+         (output (and supplied (%pathname output-file)))
+         (dir (or (and output (%path-directory output)) (%path-directory source)))
+         (parent (%path-directory base)))
+    (%make-pathname
+     :directory (cond ((null dir) parent)
+                      ((and parent (eq (car dir) :relative)) (append parent (cdr dir)))
+                      (t dir))
+     :name (or (and output (%path-name output)) (%path-name source) (%path-name base))
+     :type (or (and output (%path-type output)) "fasl")
+     :version (or (and output (%path-version output)) :newest))))
+
+#+egcl
+(defun %compile-file-pathname (input &rest keys)
+  (apply #'%compilation-path *default-pathname-defaults* input keys))
+
 (defun %parse-namestring (thing &optional host defaults &key (start 0) end junk-allowed)
   ;; Every character in a physical Unix namestring belongs to the path.
   ;; Defaults select a host, never directory or filename components.
