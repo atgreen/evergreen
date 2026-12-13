@@ -219,6 +219,7 @@
       (helper "REMOVE" #'remove)
       (helper "REMOVE-DUPLICATES" #'remove-duplicates)
       (helper "MAPCAR" #'mapcar)
+      (helper "STABLE-SORT" #'stable-sort)
       (helper "SORT" #'sort)
       (helper "REMOVE-IF" #'remove-if)
       (helper "REMOVE-IF-NOT" #'remove-if-not)

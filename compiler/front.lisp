@@ -155,7 +155,7 @@ slots. Assign each ID before following any edge, including backedges."
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "INTERSECTION" "SET-EXCLUSIVE-OR" "MAKE-SEQUENCE"
                                         "LIST-LENGTH" "DELETE-DUPLICATES" "REMOVE-DUPLICATES"
-                                        "SORT" "EQUALP" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"
+                                        "SORT" "STABLE-SORT" "EQUALP" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"
                                         "STRING-DOWNCASE" "CHAR-DOWNCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"

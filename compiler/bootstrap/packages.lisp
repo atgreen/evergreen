@@ -419,6 +419,8 @@
         (helper "COERCE" (lambda (seq kind) (coerce seq (sequence-kind kind))))
         (helper "ADJOIN" (lambda (item list &rest args)
                            (apply #'adjoin item list (options args))))
+        (helper "STABLE-SORT" (lambda (seq predicate &rest args)
+                                (apply #'stable-sort seq (callback predicate) (options args))))
         (helper "SORT" (lambda (seq predicate &rest args)
                          (apply #'sort seq (callback predicate) (options args))))
         (helper "SOME" (lambda (fn first &rest more)

@@ -422,6 +422,11 @@
 (defun %limit (i n)
   (if (typep (- i n) '(integer 1 4294967293)) n i))
 
+(defun %stable-sort (seq predicate &key key)
+  ;; The merge below takes the left element unless the right one
+  ;; strictly precedes it. Equal keys retain their input order.
+  (%sort seq predicate :key key))
+
 ;;; Merge adjacent runs into alternating scratch vectors. Read active
 ;;; elements once and leave any slots beyond the fill pointer untouched.
 (defun %sort (seq predicate &key key)
