@@ -21,6 +21,26 @@
     (or (gethash value indices)
         (setf (gethash value indices) (vector-push-extend value (session-literal-roots s))))))
 
+(defun pathname-plan (s value)
+  ;; Pathnames are private Lisp structures. Record just their incoming
+  ;; edges, so the object loader need not know a particular layout ID.
+  (let ((paths (world-pathname-literals (session-world s))))
+    (unless (zerop (hash-table-count paths))
+      (let ((plan (list value)) (seen (make-hash-table :test #'eq)) (pending nil))
+        (labels ((visit (parent key x)
+                   (cond ((or (consp x) (simple-vector-p x))
+                          (unless (gethash x seen)
+                            (setf (gethash x seen) t)
+                            (push x pending)))
+                         ((gethash x paths)
+                          (push (cons parent key) (cdr plan))))))
+          (visit plan :car value)
+          (loop while pending for node = (pop pending) do
+            (if (consp node)
+                (progn (visit node :car (car node)) (visit node :cdr (cdr node)))
+                (dotimes (i (length node)) (visit node i (aref node i))))))
+        (when (cdr plan) plan)))))
+
 (defun encode-literal-graph (s &optional (start 0))
   "All directly loaded nodes come first. Interior nodes need no root
 slots. Assign each ID before following any edge, including backedges."
@@ -52,7 +72,9 @@ slots. Assign each ID before following any edge, including backedges."
                  (character (reference egcl.abi::+character-tag+ (char-code item)))
                  ((signed-byte 63)
                   (put (ash (ldb (byte 31 0) item) 1) (ldb (byte 32 31) item)))
-                 (t (error "Unsupported literal graph element ~S" item)))))
+                 (t (let ((cell (gethash item (world-pathname-literals (session-world s)))))
+                      (unless cell (error "Unsupported literal graph element ~S" item))
+                      (edge cell))))))
       ;; Zero introduces a pair. A vector stores length + 1 so a
       ;; two-element vector cannot be mistaken for a pair.
       (loop for i from 0 while (< i (length queue)) for node = (aref queue i) do
@@ -379,7 +401,13 @@ slots. Assign each ID before following any edge, including backedges."
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
                    ((stringp value) (new :string (string-index s value)))
-                   ((or (consp value) (simple-vector-p value)) (new :literal (literal-root s value)))
+                   ((or (consp value) (simple-vector-p value) (gethash value (world-pathname-literals (session-world s))))
+                    ;; Native expanders keep the original objects in this heap.
+                    (let* ((plan (unless helper-slot (pathname-plan s value)))
+                           (home (new :literal (literal-root s (or plan value)))))
+                      (if plan
+                          (new :call (cdr (slot-for (list (intern "%REALIZE-PATHS" packages)))) home)
+                          home)))
                    ((symbolp value) (new :symbol (symbol-index s value)))
                    ((typep value '(signed-byte 63)) (new :constant value))
                    (t (error "Unsupported seed literal ~S" value))))
@@ -611,6 +639,7 @@ slots. Assign each ID before following any edge, including backedges."
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))
+               ((and (atom x) (gethash x (world-pathname-literals (session-world s)))) (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
                ((eq (car x) *local-lambda*) (lift-lambda (cdr x) vars (second x)))
                ((eq (car x) 'lambda) (lift-lambda x vars))

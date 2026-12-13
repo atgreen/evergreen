@@ -198,9 +198,19 @@ compile/load control still uses SBCL's macro definitions.
 
 The [bootstrap reader](../compiler/bootstrap/reader.lisp) supports the
 seed source subset, including decimal integers, strings, character literals,
-quoting, feature expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
+quoting, physical `#P` pathname literals, feature expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
 uses SBCL-specific raw float conversions at the host boundary. Unsupported
 literal objects are rejected. The reader has no default read-time evaluator.
+
+The compiler records the original spelling of each `#P` object. A native
+unit stores one shared namestring cell per object and records the cons
+and vector slots that reference it. On first access Lisp parses the
+namestring, caches the pathname in that cell, patches the slots and
+discards the patch list. This keeps private structure layout numbers
+out of the loader and preserves sharing through cycles. Native macro
+helpers already share the compiler heap and use its objects directly.
+This covers reader literals in the single-mutator bootstrap. Arbitrary
+constructed pathname constants need a component-preserving load form.
 
 The target `READ-FROM-STRING` shares tokenization and graph resolution
 with the compiler. Its [adapter](../lisp/reader.lisp) resolves names in

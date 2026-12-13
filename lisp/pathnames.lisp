@@ -189,3 +189,19 @@
 (defun %translate-logical-pathname (designator)
   ;; Unix physical designators require no translation.
   (%pathname designator))
+
+(defun %realize-paths (plan)
+  ;; One namestring cell per reader object, shared across all literal
+  ;; roots. Replace each edge before exposing the graph to user code.
+  (dolist (patch (cdr plan))
+    (let* ((parent (car patch)) (key (cdr patch))
+           (cell (case key (:car (car parent)) (:cdr (cdr parent))
+                       (otherwise (svref parent key)))))
+      (unless (pathnamep cell)
+        (when (stringp (car cell)) (%write-car cell (pathname (car cell))))
+        (case key
+          (:car (%write-car parent (car cell)))
+          (:cdr (%write-cdr parent (car cell)))
+          (otherwise (setf (svref parent key) (car cell)))))))
+  (%write-cdr plan nil)
+  (car plan))

@@ -5,6 +5,10 @@
 
 (defstruct world features feature-reader evaluator literal-validator)
 
+(defun read-physical-path (world text)
+  (declare (ignore world))
+  (pathname text))
+
 (defun target-symbol (world package name &optional internal)
   (declare (ignore world))
   (let ((pkg (if package (find-package package) *package*)))

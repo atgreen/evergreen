@@ -14,8 +14,16 @@
   (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
   evaluator literal-validator feature-reader current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
+  pathname-reader
+  (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
+
+(defun read-physical-path (world text)
+  (let* ((reader (world-pathname-reader world))
+         (path (if reader (funcall reader text) (pathname text))))
+    (setf (gethash path (world-pathname-literals world)) (list text))
+    path))
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))

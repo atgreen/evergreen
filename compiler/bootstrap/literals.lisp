@@ -62,7 +62,9 @@ Edges are indices. Assign an index before traversing any children."
                  (simple-string (list :string (map 'vector #'char-code x)))
                  (simple-bit-vector (list :bits (copy-seq x)))
                  (simple-vector (list :vector (map 'vector #'visit x)))
-                 (t (error "Unsupported bootstrap literal type ~S" (type-of x))))))
+                 (t (let ((cell (gethash x (world-pathname-literals w))))
+                      (unless cell (error "Unsupported bootstrap literal type ~S" (type-of x)))
+                      (list :pathname (map 'vector #'char-code (car cell))))))))
       (visit object)
       (coerce nodes 'simple-vector))))
 
@@ -81,6 +83,7 @@ Edges are indices. Assign an index before traversing any children."
                 (:character (code-char a))
                 (:binary32 (binary32-value a))
                 (:binary64 (binary64-value a b))
+                (:pathname (read-physical-path w (map 'string #'code-char a)))
                 (:string (map 'string #'code-char a))
                 (:bits (copy-seq a))
                 (:complex nil)))))

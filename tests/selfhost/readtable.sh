@@ -5,9 +5,9 @@ image=$(realpath "${1:-build/compiler.cold}")
 bin=$PWD/target/release/egcl
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
-cp -f tests/selfhost/{readtable,terminal}.lisp "$out/"
+cp -f tests/selfhost/{readtable,terminal,path-literal}.lisp "$out/"
 cd "$out"
-for source in readtable.lisp terminal.lisp; do
+for source in readtable.lisp terminal.lisp path-literal.lisp; do
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (main))))' >expected
     env -i PATH=/nonexistent "$bin" --cold-file "$image" "$source" >actual

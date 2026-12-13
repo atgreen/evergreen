@@ -33,6 +33,7 @@
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (setf (world-pathname-reader (session-world s)) #'%pathname)
   (let ((table (%make-class-table (lambda (x) (standard-name s (symbol-name x))))))
     (setf (gethash (standard-name s "CLASS-OF") (session-helpers s))
           (lambda (object)

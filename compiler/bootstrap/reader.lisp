@@ -171,7 +171,10 @@
                (#\: (read-token t))
                ((#\p #\P)
                 ;; A suppressed pathname still consumes one whole object.
-                (if *suppress* (required) (error "Unsupported pathname literal")))
+                (let ((text (required)))
+                  (unless *suppress*
+                    (unless (stringp text) (error "Expected string after #P"))
+                    (read-physical-path w text))))
                ((#\+ #\-)
                 (let* ((expr (let ((*feature-expression* t)) (required)))
                        (reader (world-feature-reader w))
