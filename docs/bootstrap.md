@@ -522,6 +522,11 @@ Special reads and writes follow the actual relocated symbol via
 SYMBOL-VALUE and the symbol cell setter. LET uses a single PROGV
 binding packet so a freshly interned special needs no boot image index.
 The registry helpers resolve package designators in the session world.
+The internal EGCL-PRIM::LIBRARY-HELPER macro links the compiler's
+own Lisp library bodies for private operations such as CHECK-TYPE
+failure and hash table writes. Relocating the private handler,
+restart and association stacks to the running compiler lets an
+expander invoke STORE-VALUE and resume in the same dynamic context.
 Unresolved calls signal errors.
 Cold FORMAT calls use dynamic control strings because emitted bodies
 have no plan table of their own.

@@ -74,6 +74,20 @@ LISP
 env -i PATH=/nonexistent "$bin" --trace --cold-file image nested.lisp >actual 2>nested.trace
 diff -u <(echo 42) actual
 grep -Eq 'helper-collections=[1-9]' nested.trace || { cat nested.trace >&2; exit 1; }
+cat >conditions.lisp <<'LISP'
+(defmacro answer ()
+  (let ((value :bad))
+    (handler-bind ((type-error (lambda (c) (store-value 42 c))))
+      (check-type value integer))
+    value))
+(defmacro recover ()
+  (let ((n (restart-case (invoke-restart 'supply 43)
+             (supply (x) x))))
+    (if (find-restart 'supply) 0 n)))
+(defun main () (values (answer) (recover)))
+LISP
+file conditions.lisp >actual
+diff -u <(printf '42\n43\n') actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual
