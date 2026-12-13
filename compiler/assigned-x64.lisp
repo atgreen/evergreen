@@ -44,6 +44,12 @@
     (when (eq (first dst) :immediate)
       (assert (and (eq code :literal) (= imm (second dst))))
       (return-from encode-assigned-operation))
+    (when (eq code :vector-read)
+      (encode-assigned-move c homes load store '(:reg 0) lhs)
+      (encode-assigned-move c homes load store '(:reg 11) rhs)
+      (egcl.abi::emit-array-payload c egcl.abi::+simple-vector-layout+)
+      (return-from encode-assigned-operation
+        (encode-assigned-move c homes load store dst '(:reg 0))))
     (when (eq code :copy)
       (return-from encode-assigned-operation (encode-assigned-move c homes load store dst lhs)))
     (if (eq code :literal)
@@ -124,10 +130,12 @@
                 (egcl.abi::reference c 0 commit))
               (progn
                 (load-right)
-                (egcl.abi::octets c #xa8 1)
-                (branch #x85 fail)
-                (egcl.abi::octets c #x41 #xf6 #xc3 1)
-                (branch #x85 fail)
+                (unless (logbitp 0 (machine-op-fixnum-mask op))
+                  (egcl.abi::octets c #xa8 1)
+                  (branch #x85 fail))
+                (unless (logbitp 1 (machine-op-fixnum-mask op))
+                  (egcl.abi::octets c #x41 #xf6 #xc3 1)
+                  (branch #x85 fail))
                 (x64-rr c (ecase (machine-op-opcode op) (:guard-add #x01) (:guard-sub #x29)) 0 11)
                 (branch #x81 commit)))))
       (egcl.abi::mark-label c fail)
@@ -158,6 +166,31 @@
     (emit-recipe-exit c core recipe id phase load store)
     (egcl.abi::mark-label c valid)))
 
+(defun x64-entry-checks (c core checks load id)
+  ;; The first :before PC owns this exit. All arguments still occupy
+  ;; their canonical homes and the body has performed no effects.
+  (let ((fail (gensym)) (pass (gensym)))
+    (flet ((reject (cc)
+             (egcl.abi::octets c #x0f cc)
+             (egcl.abi::reference c 0 fail)))
+      (loop for (home . length) in checks do
+        (funcall load 0 home)
+        (if length
+            (progn
+              (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+              (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                                egcl.abi::+simple-vector-layout+)
+              (reject #x85)
+              (egcl.abi::octets c #x48 #x81 #x78 (- 8 egcl.abi::+heap-tag+))
+              (egcl.abi::little c (ash length 1) 4)
+              (reject #x82))
+            (progn (egcl.abi::octets c #xa8 1) (reject #x85)))))
+    (egcl.abi::octets c #xe9)
+    (egcl.abi::reference c 0 pass)
+    (egcl.abi::mark-label c fail)
+    (emit-frame-exit c (core-function-homes core) nil id :before)
+    (egcl.abi::mark-label c pass)))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
                                     return-barriers inline-encoder osr-entries)
   (assert (eq :x64 (machine-function-target machine)))
@@ -166,6 +199,7 @@
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine))
+         (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
                    (or (gethash force-exit (assignment-recipes plan))
@@ -173,8 +207,9 @@
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (append (butlast form) (list target)) form))))
+    (when (or checks (cfg-origins cfg))
+      (assert (not (or inline-encoder osr-entries force-exit))))
     (when (cfg-origins cfg)
-      (assert (not (or inline-encoder osr-entries force-exit)))
       (maphash (lambda (id op)
                  (let ((source (gethash id (cfg-origins cfg))))
                    (when (and source (guarded-operation-p op))
@@ -207,8 +242,11 @@
                       (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
                                  (list (fixed-transfer-result fixed))))
                       t)))
-                 (:entry (moves (move-schedule-entry schedule)))
+                 (:entry (unless checks (moves (move-schedule-entry schedule))))
                  (:before
+                  (when (and checks (= id (caar ops)))
+                    (x64-entry-checks c core checks load id)
+                    (moves (move-schedule-entry schedule)))
                   (let ((exit (gethash id exits))
                         (op (gethash id (machine-function-sites machine))))
                     ;; A stronger scalar proof can remove the last guard.

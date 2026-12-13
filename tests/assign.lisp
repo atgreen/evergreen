@@ -371,3 +371,7 @@
       (when (eq target :x64) (save-assigned "REMAT-EXIT" machine key))
       (incf (second (second (first (frame-recipe-sources recipe)))))
       (allocation-must-fail machine plan))))
+
+(egcl.abi::save-test "ENTRY-BASE" 227 1 4 10 (core-function-operations (entry-core)))
+(save-assigned "ENTRY-SCALAR" (entry-machine :x64 nil))
+(save-assigned "ENTRY-GROUP" (entry-machine :x64 t))

@@ -118,6 +118,15 @@ fn native_pipeline() {
         .install_specialized(verify(&files["GROUP-PROFILE"]).unwrap(), base, &[])
         .unwrap();
     rotation::grouped(&mut loops, [base, profiled], true);
+    let base = loops
+        .install(verify(&files["ENTRY-BASE"]).unwrap())
+        .unwrap();
+    let [scalar, group] = ["ENTRY-SCALAR", "ENTRY-GROUP"].map(|key| {
+        loops
+            .install_specialized(verify(&files[key]).unwrap(), base, &[])
+            .unwrap()
+    });
+    rotation::entry_guards(&mut loops, [base, scalar, group]);
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);

@@ -142,3 +142,48 @@
           (append (subseq ops 0 4) extra (nthcdr 4 ops)))
     (multiple-value-bind (cfg loops) (build-loop-ssa core 223 1)
       (assert (eq core (grouped-core cfg loops))))))
+
+(defun entry-core (&optional (mask 3) change-owner)
+  (make-core-function
+   :arity 4 :homes 10
+   :operations `((1 :constant 4 0) (2 :constant 5 1) (3 :constant 6 ,mask)
+                 (4 :copy 7 1) (5 :label head) (6 :poll) (7 :exit-ge 4 0 done)
+                 (8 :branch-eq 4 3 done) (9 :logand 8 4 6) (10 :aref 9 7 8)
+                 (11 :add 2 2 9) ,@(when change-owner '((16 :copy 7 9)))
+                 (12 :add 4 4 5) (13 :jump head)
+                 (14 :label done) (15 :return 2 4 7))))
+
+(defun entry-machine (target group)
+  (let* ((batch `(:egcl-profile 1
+                  (227 1 7 ,egcl.abi::+profile-branch+ 8192 0 (1 8180) (2 12))
+                  (227 1 8 ,egcl.abi::+profile-branch+ 8180 0 (1 8180))
+                  (227 1 10 ,egcl.abi::+profile-layout+ 8180 0
+                       (,(1+ egcl.abi::+simple-vector-layout+) 8180))
+                  (227 1 11 ,egcl.abi::+profile-tags+ 8180 0 (1 8180))))
+         (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t))))
+    (flet ((job (core)
+             (build-profiled-machine core 227 1 snapshot :target target :group group)))
+      (let* ((machine (job (entry-core))) (blocks (machine-function-blocks machine))
+             (copies (if group 4 1)))
+        (assert (equal '((1 . 4) (2)) (machine-function-entry-checks machine)))
+        (assert (= copies (loop for block across blocks
+                                sum (count :vector-read block :key #'machine-op-opcode))))
+        (assert (= copies (loop for block across blocks sum
+                            (loop for op in block count
+                              (and (eq :guard-add (machine-op-opcode op))
+                                   (= 1 (machine-op-fixnum-mask op)))))))
+        ;; An unguarded element on the backedge invalidates the
+        ;; accumulator proof even if the initial seed was a fixnum.
+        (let* ((core (entry-core)) (ops (core-function-operations core)))
+          (setf (core-function-operations core)
+                (loop for op in ops collect op when (= 11 (first op)) collect '(16 :copy 2 9)))
+          (let ((other (job core)))
+            (assert (null (assoc 2 (machine-function-entry-checks other))))
+            (assert (zerop (machine-op-fixnum-mask (gethash 11 (machine-function-sites other)))))))
+        ;; A mutable loop-carried owner or an unbounded index needs
+        ;; per-access checks even after monomorphic training.
+        (dolist (core (list (entry-core 3 t) (entry-core -1)))
+          (let ((other (job core)))
+            (assert (null (assoc 1 (machine-function-entry-checks other))))
+            (assert (find :guard-aref (selected-guards other) :key #'second))))
+        machine))))

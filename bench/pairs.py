@@ -23,7 +23,8 @@ GROUPING = {k: ("BASE", "REG", "TOP", "FOUR") for k in ("ARITHMETIC", "SIDE")}
 TRAINED = {k: ("TOP", "FOUR", "PGO", "PGO4", "REG") for k in ("ARITHMETIC", "SIDE")}
 TRAINED["ARITHMETIC"] += ("SPEED", "TYPED")
 MOVES = {k: ("HOMES", "PGO4") for k in TRAINED}
-STUDIES = {"moves": MOVES, "trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+ENTRY = {k: ("PGO", "ENTRY", "PGO4", "ENTRY4") for k in TRAINED}
+STUDIES = {"entry": ENTRY, "moves": MOVES, "trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
            "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
@@ -124,7 +125,7 @@ def run(args):
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x") as file:
         directory = Path(tmp)
         sp.run(["sbcl", "--script", "abi/generate.lisp", directory], check=True)
-        if args.study in ("trained", "moves"):
+        if args.study in ("trained", "moves", "entry"):
             with args.output.with_suffix(".profiles").open("x") as profiles:
                 for kernel in TRAINED:
                     profiles.write(f"({kernel} {train(directory, kernel).strip()})\n")

@@ -234,6 +234,38 @@ python3 bench/pairs.py build/moves.csv --moves
 python3 bench/report.py --moves build/moves.csv
 ```
 
+## Entry guards
+
+[Observations](ssa-entry-x64.profiles) and [raw samples](ssa-entry-x64.csv)
+use the trained protocol on Linux x86-64, Core Ultra 7 255H, CPU 0.
+Other validation ran on CPU 6 during part of the study. Each of 21
+randomized blocks pairs PGO with ENTRY and PGO4 with ENTRY4. The latter
+pair groups four iterations. All four select copies and constants.
+
+The entry variants check the vector tag, layout, minimum length of
+8,192 and seed tag once. They propagate the accumulator tag around the
+loop and keep per-element tag and overflow checks. Both optimizations
+are switched together. This comparison measures their combined effect.
+The table gives medians per element with 95% bootstrap intervals for
+the paired time ratios.
+
+| Kernel | Comparison | ns before → after | Instructions | Cycles | Paired ratio |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | ENTRY/PGO | 0.9542 → 0.7363 | 46 → 33 | 4.603 → 3.583 | 0.7701 [0.7642, 0.7786] |
+| Arithmetic | ENTRY4/PGO4 | 0.7827 → 0.5131 | 40.5 → 24.5 | 3.829 → 2.515 | 0.6575 [0.6510, 0.6612] |
+| Side exit | ENTRY/PGO | 1.1247 → 0.9302 | 53 → 40 | 5.449 → 4.527 | 0.8234 [0.8145, 0.8297] |
+| Side exit | ENTRY4/PGO4 | 1.0018 → 0.7416 | 49.5 → 33.5 | 4.830 → 3.574 | 0.7370 [0.7343, 0.7427] |
+
+Grouped arithmetic falls from 11.5 to 4 branches per element.
+The disassembly shows repeated register transfers through RAX and R11
+and stack traffic around the header poll. Preview T2 retired 10
+instructions per element in the separate trained study above.
+
+```sh
+python3 bench/pairs.py build/entry.csv --entry
+python3 bench/report.py --entry build/entry.csv
+```
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
