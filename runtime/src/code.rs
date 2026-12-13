@@ -651,40 +651,39 @@ impl Window {
         let old = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
         let a = &old.metadata;
         let b = &obj.metadata;
-        // Legacy jumps retain SP. Only checked shrinking exits can
-        // discard additional spill homes when resuming a smaller T1.
-        let mut resized = false;
+        if old.specialized
+            || a.definition != b.definition
+            || a.revision != b.revision
+            || a.arity != b.arity
+            || a.rest_start != b.rest_start
+        {
+            return Err(LoadError::Resume);
+        }
+        // Independent frames can have different spill extents. Check each
+        // transfer separately so a resizing exit cannot excuse a legacy
+        // jump elsewhere in the same body that retains SP.
         for entry in &b.osr_entries {
             if !a.osr_sources.iter().any(|s| {
                 s.operation == entry.operation && s.homes == entry.homes && s.depth == entry.depth
             }) {
                 return Err(LoadError::Resume);
             }
-            resized = true;
         }
         for (_, dest) in &obj.patches {
-            if let Destination::Inline(t) = dest {
-                if t.base == 0 && t.homes * WORD != a.frame.tagged_end {
-                    return Err(LoadError::Resume);
+            let extent = match dest {
+                Destination::Inline(t) if t.base == 0 => t.homes * WORD,
+                Destination::Resume(_, _, Some(bytes)) => *bytes,
+                Destination::Resume(_, _, None) => {
+                    if a.frame.size != b.frame.size {
+                        return Err(LoadError::Resume);
+                    }
+                    b.frame.tagged_end
                 }
-                resized = true;
+                _ => continue,
+            };
+            if extent != a.frame.tagged_end {
+                return Err(LoadError::Resume);
             }
-            if let Destination::Resume(_, _, extent) = dest {
-                if extent.unwrap_or(b.frame.tagged_end) != a.frame.tagged_end {
-                    return Err(LoadError::Resume);
-                }
-                resized |= extent.is_some();
-            }
-        }
-        if old.specialized
-            || a.definition != b.definition
-            || a.revision != b.revision
-            || (!resized && a.frame.size != b.frame.size)
-            || a.arity != b.arity
-            || a.rest_start != b.rest_start
-            || (!resized && a.frame.tagged_end != b.frame.tagged_end)
-        {
-            return Err(LoadError::Resume);
         }
         self.install_body(obj, Some(baseline), observed, false, offset)
     }

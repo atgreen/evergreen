@@ -104,10 +104,7 @@ fn native_pipeline() {
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
     let mut loops = Window::reserve(1).unwrap();
-    // Neither T2 body has an exit to T1.
-    let weighted = ["WEIGHT-T1", "WEIGHT-0", "WEIGHT-1"]
-        .map(|key| loops.install(verify(&files[key]).unwrap()).unwrap());
-    branching::pressure(&mut loops, weighted);
+    check_spill_publication(&files);
     let base = loops.install(verify(&files["ROTATE-T1"]).unwrap()).unwrap();
     let [off, on] = ["ROTATE-OFF", "ROTATE-ON"].map(|key| {
         loops
@@ -469,6 +466,25 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(w.last_deopts, 1);
         w.bind(0, middle).unwrap();
     }
+}
+
+fn check_spill_publication(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(body("WEIGHT-T1")).unwrap();
+    w.bind(0, base).unwrap();
+    let left = w.install_specialized(body("WEIGHT-0"), base, &[]).unwrap();
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let right = w.install_compilation(&job, body("WEIGHT-1")).unwrap();
+    for id in [left, right] {
+        assert!(
+            w.metadata(id).unwrap().frame.tagged_end > w.metadata(base).unwrap().frame.tagged_end
+        );
+    }
+    branching::pressure(&mut w, [base, left, right]);
+    w.promote(job, right).unwrap();
+    assert_eq!(w.entry(base), w.entry(right));
+    branching::pressure(&mut w, [base]);
 }
 
 fn check_publication(files: &HashMap<String, Vec<u8>>) {
@@ -1737,6 +1753,14 @@ fn check_values(files: &HashMap<String, Vec<u8>>) {
 fn check_declared(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["BOUNDED"]).unwrap()).unwrap();
+    let padded = w
+        .install(verify(&files["BOUNDED-PADDED"]).unwrap())
+        .unwrap();
+    // The legacy entry guard jumps into T1 without adjusting SP.
+    assert_eq!(
+        w.install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), padded, &[]),
+        Err(LoadError::Resume)
+    );
     let id = w
         .install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), base, &[])
         .unwrap();
