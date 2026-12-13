@@ -21,6 +21,10 @@
   (unless destination (return-from %send text))
   (%require (not (%output-closed destination)))
   (let ((target (%output-target destination)))
+    (when (or (eq target :stdout) (eq target :stderr))
+      (unless (if (eq target :stdout) (%stdout text) (%stderr text))
+        (error 'stream-error :stream destination))
+      (return-from %send nil))
     ;; Write through immediately, including before a non-local exit.
     (if target
         (dotimes (i (length text)) (vector-push-extend (char text i) target))
@@ -42,7 +46,7 @@
     (setf (%output-size stream) 0)
     result))
 
-(defun %write-string (string stream &key (start 0) end)
+(defun %write-string (string &optional stream &key (start 0) end)
   ;; The caller may modify the source as soon as WRITE-STRING returns.
   (%require (stringp string))
   (let* ((limit (if end end (length string))) (n (- limit start)))
@@ -51,11 +55,11 @@
     (%require (typep (- (length string) limit) '(integer 0 4294967293)))
     (let ((copy (make-string n)))
       (dotimes (i n) (setf (char copy i) (char string (+ start i))))
-      (%send stream copy)))
+      (%send (or stream t) copy)))
   string)
 
-(defun %write-char (ch stream)
-  (%send stream (make-string 1 :initial-element ch))
+(defun %write-char (ch &optional stream)
+  (%send (or stream t) (make-string 1 :initial-element ch))
   ch)
 
 (defun %princ (object &optional (stream t))

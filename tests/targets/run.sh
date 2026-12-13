@@ -133,6 +133,16 @@ target=aarch64-unknown-linux-musl
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
     --extern egcl_runtime="$out/target/$target/release/libegcl_runtime.rlib" moving.rs -o "$out/moving"
+# SSH uses stdin for the archive. Local and emulated runs can pipe a fixture.
+if [[ -z ${EGCL_ARM_SSH:-} ]]; then
+    printf 'λ\n' > "$out/stdio"
+    for id in 812 813; do
+        run_arm moving . "$id" < "$out/stdio" > "$out/stdout" 2> "$out/stderr"
+        cmp "$out/stdio" "$out/stdout"
+        cmp "$out/stdio" "$out/stderr"
+    done
+    echo "AArch64 T1 and T2 standard streams passed"
+fi
 run_arm moving . snapshot > "$out/installed.text"
 sbcl --script ../../compiler/disassemble-a64.lisp "$out/installed.text" "$out/unit2.maps" > "$out/installed.s"
 grep -q '^adrp .*link=0' "$out/installed.s"

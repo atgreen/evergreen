@@ -4,13 +4,39 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == stdio ]]; then
+            sed '/^;;; Encodings (mostly hooks only/,$d' "$root/lisp/asdf.lisp" >"$work/stdio.lisp"
+            cd "$work"
+            cat >>stdio.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun standard-bindings ()
+    (list (eq uiop/stream:*stdin* *standard-input*)
+          (eq uiop/stream:*stdout* *standard-output*)
+          (eq uiop/stream:*stderr* *error-output*)
+          (not (eq *standard-output* *error-output*)))))
+(defmacro compile-bindings () (list 'quote (standard-bindings)))
+(defun main ()
+  (let ((before (standard-bindings)))
+    (let ((*standard-input* (make-string-input-stream "abc"))
+          (*standard-output* (make-string-output-stream))
+          (*error-output* (make-string-output-stream)))
+      (uiop/stream:setup-stdin)
+      (uiop/stream:setup-stdout)
+      (uiop/stream:setup-stderr)
+      (values (compile-bindings) before (standard-bindings)))))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" stdio.lisp >result
+            printf '(T T T T)\n%.0s' 1 2 3 | diff -u - result
+            exit 0
         fi
         if [[ $1 == rmdir ]]; then
             sed '/^;;;; Utilities related to streams/,$d' "$root/lisp/asdf.lisp" >"$work/rmdir.lisp"
@@ -459,7 +485,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

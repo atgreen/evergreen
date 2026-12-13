@@ -276,7 +276,10 @@
                 for binding = (library-binding s symbol)
                 when binding do (allocate-slot binding)))
         ;; OPEN in the input library uses physical pathnames.
-        (when (or (some (lambda (n) (and (symbolp n) (eq (symbol-package n) inputs))) names)
+        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams)))) names)
+                  (position (standard-name s "*STANDARD-INPUT*") (session-symbol-pool s))
+                  (position (standard-name s "*STANDARD-OUTPUT*") (session-symbol-pool s))
+                  (position (standard-name s "*ERROR-OUTPUT*") (session-symbol-pool s))
                   (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
                   (position (standard-name s "*PRINT-ESCAPE*") (session-symbol-pool s))
                   (position (standard-name s "*PRINT-READABLY*") (session-symbol-pool s))

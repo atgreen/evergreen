@@ -79,7 +79,9 @@
                         ,@(when first
                             (loop for v in specials collect `(setf ,v nil)))
                         ,@(cond (first `((setf ,registry (,(intern "%LOAD" packages) ',rows))
-                                         (setf *gensym-counter* 0) (setf *read-eval* t)))
+                                         (setf *gensym-counter* 0) (setf *read-eval* t)
+                                         ,@(loop for binding in (standard-stream-bindings s)
+                                                 collect (cons 'setf binding))))
                                 (updates `((,(intern "%EXTEND-REGISTRY" packages) ',updates))))
                         ,@(when start-session
                             `((setf *default-pathname-defaults*

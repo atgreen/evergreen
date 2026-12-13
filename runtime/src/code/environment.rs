@@ -65,6 +65,15 @@ pub(super) unsafe extern "C" fn access(
         let value = match mode {
             3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
             4 => heap.string(env!("CARGO_PKG_VERSION")),
+            12 => {
+                // Share Rust's buffered stdin with the interactive reader.
+                let mut line = String::new();
+                match std::io::stdin().read_line(&mut line) {
+                    Ok(0) => return (-1isize as usize) << 1,
+                    Ok(_) => heap.string(&line),
+                    Err(_) => return exec.nil,
+                }
+            }
             5 => {
                 let Some(mut path) = std::env::current_dir()
                     .ok()
@@ -92,6 +101,22 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (13 | 14, &[value]) = (mode, args) {
+        fn send(mut stream: impl std::io::Write, text: String) -> std::io::Result<()> {
+            stream.write_all(text.as_bytes())?;
+            stream.flush()
+        }
+        let Some(string) = text(value) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let result = if mode == 13 {
+            send(std::io::stdout().lock(), string)
+        } else {
+            send(std::io::stderr().lock(), string)
+        };
+        return if result.is_ok() { value } else { exec.nil };
+    }
     if (7..=10).contains(&mode) {
         // The adapter lends the window's file table to this call.
         let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };

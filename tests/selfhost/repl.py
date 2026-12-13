@@ -89,6 +89,17 @@ assert len(errors) == 4 and all(
     )
 ), errors
 
+# The terminal reader and Lisp READ-LINE consume the same buffered input.
+probe = """(read-line)
+λtest
+(progn (write-string "diagnostic" *error-output*) (write-string "ok") 42)
+(+ 2 3)
+"""
+result = subprocess.run(cmd, env=env, input=probe, capture_output=True,
+                        text=True, check=True, timeout=90)
+assert result.stdout == '"λtest"\nNIL\nok42\n5\n', result
+assert result.stderr == "diagnostic", result
+
 # A restored compiler and its user heap start in the launching process's
 # directory. Rebinding and setting the special must survive later forms.
 with tempfile.TemporaryDirectory() as tmp:

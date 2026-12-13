@@ -386,7 +386,7 @@ evaluating arguments and before creating the slice.
 
 Direct calls snapshot the destination before evaluating other operands.
 The renderer receives NIL in the first word and returns a fresh string.
-For a stream destination, [the Lisp library](../lisp/streams.lisp) keeps
+For a string stream destination, [the Lisp library](../lisp/streams.lisp) keeps
 that string in a traced list of chunks and returns NIL. WRITE-STRING
 copies the specified slice to isolate subsequent caller mutations.
 GET-OUTPUT-STREAM-STRING copies chunks from the end into a single
@@ -403,7 +403,16 @@ source string and character indices. FILE-POSITION is relative to the
 start of the selected range. WITH-INPUT-FROM-STRING updates its INDEX
 place with the absolute position on normal return. READ-LINE reports
 a missing newline as its second value. END-OF-FILE carries the stream.
-Standard I/O and Gray dispatch are separate work.
+Standard input refills the same cursor with one UTF-8 line at a time.
+It is nonseekable. READ-CHAR, PEEK-CHAR and READ-LINE consult
+`*STANDARD-INPUT*` for NIL or omitted stream arguments. FORMAT with T
+and default WRITE-CHAR, WRITE-STRING and PRINC use `*STANDARD-OUTPUT*`.
+The REPL still captures output per form. Explicit `*ERROR-OUTPUT*`
+writes reach stderr. The three standard bindings are dynamic and their
+Lisp objects contain no OS file handles. Host-side expanders get an
+empty input stream so they cannot consume SBCL’s compiler script.
+Native expanders can read the process input. Terminal designators,
+Gray dispatch and nonblocking I/O remain separate work.
 
 The Linux compiler and preview advertise both :UNIX and :LINUX.
 Printer controls *PRINT-READABLY* and *PRINT-ESCAPE* start at NIL

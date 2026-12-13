@@ -183,7 +183,10 @@ slots. Assign each ID before following any edge, including backedges."
                                 (when input
                                   (append (loop for name in '("%OPEN-INPUT" "%NEXT-OCTET" "%SEEK-INPUT" "%RELEASE-INPUT")
                                                 collect (intern name input))
-                                          (list (intern "%REMOVE-DIRECTORY" packages))))))))
+                                          (list (intern "%REMOVE-DIRECTORY" packages)
+                                                (intern "%STDIN-LINE" input)
+                                                (intern "%STDOUT" streams)
+                                                (intern "%STDERR" streams))))))))
            (cell-ops (when packages
                        (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                            "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

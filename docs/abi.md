@@ -388,10 +388,21 @@ path resolution. Embedders must explicitly enable directory removal
 per window. CHDIR permission alone does not grant it. The CLI enables
 removal for user code and compile-time helpers.
 
+## Bootstrap standard streams
+
+Primitive version 31 adds three process modes. Mode 12 takes no
+arguments. It reads one UTF-8 line from the same buffered stdin as the
+REPL, retaining a final newline when present. The result is a fresh
+string, tagged -1 at EOF or NIL for an input error. Modes 13 and 14
+write a single string to stdout and stderr respectively. Each flushes
+and returns its argument on success or NIL on I/O failure. The Lisp
+stream raises STREAM-ERROR for failed transfers. These synchronous
+operations share the existing process helper calling convention.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 30. Layout 12 identifies packed bit vectors.
+primitive version 31. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

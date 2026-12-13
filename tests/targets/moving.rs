@@ -146,6 +146,14 @@ fn allocation_revocation() {
 }
 
 fn main() {
+    if let Some(id @ (812 | 813)) = std::env::args().nth(2).and_then(|s| s.parse().ok()) {
+        let mut w = Window::reserve(1).unwrap();
+        let body = install(&mut w, id);
+        let result = unsafe { w.invoke_values(body, &[], None) }.unwrap();
+        assert_eq!(result, [result[0], result[0], result[0], (-1isize as usize) << 1]);
+        assert_eq!(w.string_value(result[0]).as_deref(), Some("λ\n"));
+        return;
+    }
     if std::env::args().nth(2).as_deref() == Some("snapshot") {
         // The paired T2 and T1 bodies share unit-relative map offsets.
         use std::io::Write;
