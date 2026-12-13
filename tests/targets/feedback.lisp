@@ -1,0 +1,28 @@
+;;; Compile a guarded inline candidate solely from native Arm observations.
+(load "compiler.lisp")
+(in-package #:egcl.xc)
+
+(let* ((*read-eval* nil)
+       (caller (profile-caller))
+       (leaf (profile-leaf))
+       (cfg (build-pruned-ssa caller 131 1)))
+  (labels ((resolve (def rev)
+             (when (= rev 1) (case def (131 caller) (33 leaf))))
+           (next (old) (merge-profile-epoch old (list (read)) #'resolve))
+           (job (snapshot) (profiled-inline-job cfg snapshot #'resolve :target :arm64)))
+    (let* ((hot (next (make-profile-snapshot)))
+           (selected (job hot))
+           (changed (next hot)))
+      (assert (equal '(131 33) (mapcar #'first (inline-job-path selected))))
+      ;; Training observes both the increment and the result addition.
+      (let ((sites (loop for (id op) in (selected-guards (inline-job-machine selected))
+                         for frames = (gethash id (inline-job-sites selected))
+                         do (assert (eq op :guard-add))
+                         collect (mapcar #'inline-frame-site frames))))
+        (assert (equal sites '((3 3) (3 5)))))
+      ;; The next epoch spans six revisions. It cannot justify the old guard.
+      (assert (eq :diffuse (getf (first (plan-profiled-calls cfg changed #'resolve)) :reason)))
+      (assert (null (job changed)))
+      (format t "AArch64 native feedback selected an inline path and declined after rebinding.~%")
+      (with-open-file (out (third sb-ext:*posix-argv*) :direction :output :if-exists :supersede)
+        (write-string (arm64-inline-job selected) out)))))
