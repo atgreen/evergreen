@@ -98,6 +98,12 @@ fn compile_and_run(
                 b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
             )?;
         }
+        let vectors = include_str!("../../../../lisp/vectors.lisp");
+        writeln!(
+            input,
+            "(defparameter egcl.xc::*vector-source* \"{}\")",
+            vectors.replace('\\', "\\\\").replace('"', "\\\"")
+        )?;
         input.write_all(PREVIEW.as_bytes())
     })();
     // In profile mode the compiler closes its output after the unit and

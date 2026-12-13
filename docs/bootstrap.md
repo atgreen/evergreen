@@ -235,12 +235,13 @@ The copier uses the actual layout and copies every tagged slot shallowly.
 The normal argument binder handles positional and keyword constructors.
 
 After a release build, run `tests/bootstrap/native-structures.sh`. It
-extracts 14 declarations directly from the compiler, builds one unit
+extracts 15 declarations directly from the compiler, builds one unit
 and compares its results under T1 and T2 with SBCL. The test exercises
 the records used for SSA, register allocation, inline definitions, the
 reader and core functions. It does not run the compiler itself on EGCL.
 ENVIRONMENT runs with the compiler's quoted optimization policy. The
-planner also reads BODY-CODE, WORLD and SESSION. Their array and hash-table
+BODY-CODE test grows the compiler's actual byte buffer past its initial
+128 entries. The planner also reads WORLD and SESSION. Their hash-table
 defaults still need native support.
 
 List and vector representations (eg2-25i) are a separate branch. Their

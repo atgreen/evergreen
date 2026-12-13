@@ -1,0 +1,65 @@
+;;; Private target library. The first two slots are read by native array
+;;; templates. NIL denotes the absence of a fill pointer, zero is active.
+(defstruct (%vector (:constructor %make (storage fill adjustable)) (:copier nil))
+  storage fill adjustable)
+
+(defun %checked-fill (storage fill)
+  (%require (typep fill '(integer 0 4294967293)))
+  (%require (typep (- (array-total-size storage) fill) '(integer 0 4294967293)))
+  fill)
+
+(defun %wrap (storage fill adjustable)
+  (if fill
+      (%make storage (if (eq fill t) (array-total-size storage)
+                         (%checked-fill storage fill))
+             (if adjustable t nil))
+      (if adjustable (%make storage nil t) storage)))
+
+(defun %adjustable-array-p (v)
+  (if (%vector-p v) (%vector-adjustable v) (progn (array-total-size v) nil)))
+
+(defun %array-has-fill-pointer-p (v)
+  (if (%vector-p v) (if (%vector-fill v) t nil) (progn (array-total-size v) nil)))
+
+(defun %fill-pointer (v)
+  (%require (%vector-fill v)))
+
+(defun %set-fill (v fill)
+  (%fill-pointer v)
+  (setf (%vector-fill v) (%checked-fill (%vector-storage v) fill)))
+
+(defun %append-at (v storage index value)
+  (setf (aref storage index) value)
+  (setf (%vector-fill v) (+ index 1))
+  index)
+
+(defun %vector-push (value v)
+  (let ((index (%fill-pointer v)))
+    (if (eq index (array-total-size v)) nil
+        (%append-at v (%vector-storage v) index value))))
+
+(defun %vector-push-extend (value v &optional (extension 1 supplied))
+  (%require (typep extension '(integer 1 4294967293)))
+  (let* ((index (%fill-pointer v))
+         (storage (%vector-storage v)))
+    (if (eq index (array-total-size storage))
+        (progn
+          (%require (%vector-adjustable v))
+          (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
+                 (size (+ index delta))
+                 (next (if (typep storage '(vector (unsigned-byte 8)))
+                           (make-array size :element-type '(unsigned-byte 8))
+                           (make-array size))))
+            (dotimes (i index) (setf (aref next i) (aref storage i)))
+            ;; Check the element before publishing either change.
+            (setf (aref next index) value)
+            (setf (%vector-storage v) next)
+            (setf (%vector-fill v) (+ index 1))
+            index))
+        (%append-at v storage index value))))
+
+(defun %vector-pop (v)
+  (let* ((index (- (%fill-pointer v) 1))
+         (value (aref v index)))
+    (setf (%vector-fill v) index)
+    value))

@@ -1153,6 +1153,46 @@ fn managed_simple_vectors() {
 }
 
 #[test]
+fn adjustable_vectors() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/adjustable.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, expected| {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            )
+        };
+        let trace = call(
+            "main",
+            Ok(concat!(
+                "0\n3\n0\n1\nNIL\nT\nT\nNIL\n4\n0\n:C\n3\nNIL\n3\n8\n",
+                "T\n:A\n:C\n:D\n3\nNIL\n:OLD\n0\n:NEW\n"
+            )),
+        );
+        assert!(trace.contains("deoptimizations=0"), "{trace}");
+        call("pressure", Ok("T\n:LIVE\nT\n8194\nT\n254\n255\n2\n65537\n"));
+        for entry in [
+            "bad-fill",
+            "bad-set",
+            "missing",
+            "full",
+            "bad-svref",
+            "bad-byte",
+        ] {
+            let trace = call(entry, Err("type error"));
+            if tier == "T2" {
+                assert!(trace.contains("deoptimizations=1"), "{trace}");
+            }
+        }
+    }
+}
+
+#[test]
 fn packed_octets() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/octets.lisp");
     for tier in ["T1", "T2"] {

@@ -181,8 +181,17 @@ values. VECTOR evaluates its elements left to right. MAKE-ARRAY takes a
 single fixnum dimension, an optional literal element type T or
 `'(unsigned-byte 8)` and an optional `:initial-element`. The preview
 initializes general elements to NIL and octets to zero by default.
-Adjustable arrays, fill pointers, displacement and `:initial-contents`
-are outside this path.
+Both element types accept `:adjustable` and `:fill-pointer`. Displacement
+and `:initial-contents` remain outside this path.
+
+[Adjustable vectors](../tests/preview/adjustable.lisp) keep their identity
+when VECTOR-PUSH-EXTEND grows their storage. The [target library](../lisp/vectors.lisp)
+also implements VECTOR-PUSH, VECTOR-POP, FILL-POINTER and its SETF writer,
+ADJUSTABLE-ARRAY-P and ARRAY-HAS-FILL-POINTER-P. A fill pointer of T
+starts at capacity. LENGTH follows the fill pointer while AREF and
+ARRAY-TOTAL-SIZE use the full capacity. SVREF rejects these descriptors.
+The preview links the library on demand and reports failed checks through
+its existing type error path.
 
 Both tiers support AREF, SVREF and their two-argument SETF places on
 simple vectors. The place operands are saved before evaluating the

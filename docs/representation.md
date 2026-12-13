@@ -99,7 +99,12 @@ the tagged byte count. Payload bytes follow contiguously. The header
 counts whole words including the two-word prefix and the last partial
 payload word. Allocation rounds up to 16 bytes. The collector copies
 the entire allocation as a leaf and transfers identity hashes. Layout
-9 is reserved for adjustable vectors.
+9 uses instance tag 5 and three traced slots in order. They hold a simple
+backing vector, the tagged fill pointer or NIL, and the adjustability flag.
+Only the private vector library constructs these descriptors. Growth
+publishes a new backing through the descriptor's slot barrier. AREF
+stores into general vectors mark the backing object's card, including
+when a descriptor and its backing belong to different generations.
 
 The bootstrap heap accepts ordinary instance layout IDs from 10 through
 #xffffffff. Each heap records the logical width on first allocation and

@@ -2,7 +2,8 @@
 //! describes physical storage only. Lisp owns slot names and inheritance.
 use crate::{
     abi::{
-        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, TAG_MASK,
+        ADJUSTABLE_VECTOR_LAYOUT, FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG,
+        SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, TAG_MASK,
     },
     data::PackedString,
     verify::header,
@@ -145,7 +146,9 @@ impl Objects {
 
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
         let count = u32::try_from(slots.len()).ok()?.checked_add(1)?;
-        if layout < FIRST_INSTANCE_LAYOUT || self.sizes.get(&layout).is_some_and(|&n| n != count) {
+        if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 4))
+            || self.sizes.get(&layout).is_some_and(|&n| n != count)
+        {
             return None;
         }
         let len = (count as usize).div_ceil(2);

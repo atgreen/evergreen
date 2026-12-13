@@ -148,7 +148,24 @@
   (octets c #x0f #x83)
   (reference c 0 failure))
 
+(defun unwrap-vector (c &optional length-done)
+  ;; An instance with the reserved layout holds storage and tagged fill.
+  ;; Return the logical length early only for LENGTH on an active fill.
+  (let ((plain (gensym)) (storage (gensym)))
+    (check-rax-tag c +instance-tag+ plain)
+    (octets c #x83 #x78 (ldb (byte 8 0) (- +instance-tag+)) +adjustable-vector-layout+ #x0f #x85)
+    (reference c 0 plain)
+    (when length-done
+      (octets c #x4c #x8b #x58 (- 16 +instance-tag+) #x4d #x3b #x5f +exec-nil+ #x0f #x84)
+      (reference c 0 storage)
+      (octets c #x4c #x89 #xd8 #xe9)
+      (reference c 0 length-done)
+      (mark-label c storage))
+    (octets c #x48 #x8b #x40 (- 8 +instance-tag+))
+    (mark-label c plain)))
+
 (defun check-octet-vector (c failure)
+  (unwrap-vector c)
   (check-rax-tag c +heap-tag+ failure)
   (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+ #x0f #x85)
   (reference c 0 failure))
@@ -478,14 +495,15 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
-(defun emit-buffer-call (c helper plan inputs homes transfer)
+(defun emit-buffer-call (c helper plan inputs homes transfer &key owner-in-rax)
   ;; Noncollecting SysV helper. Both allocators have spilled live words.
   ;; Stack arguments are a temporary contiguous slice in source order.
   (let ((n (length inputs)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
-    (dolist (h (reverse inputs))
+    (dolist (h (reverse (if owner-in-rax (cdr inputs) inputs)))
       (assert (<= 0 h (1- homes)))
       (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))
+    (when owner-in-rax (octets c #x50))
     (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
     (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
     (octets c #x41 #xff #x97) (little c helper 4)
@@ -493,7 +511,7 @@
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
 
-(defun emit-vector-access (c op load-index failure &key strings store-word load-byte)
+(defun emit-vector-access (c op load-index failure &key strings store-word load-byte logical)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
   (let ((words (gensym)) (done (gensym)))
@@ -502,6 +520,7 @@
                (reference c 0 label))
              (jump (label) (octets c #xe9) (reference c 0 label))
              (index () (check-array-index c load-index failure)))
+      (unless (member op '(:svref :svstore)) (unwrap-vector c (and logical done)))
       (check-rax-tag c +heap-tag+ failure)
       (if-layout +simple-vector-layout+ words)
       (case op
@@ -546,6 +565,13 @@
            (octets c (if (< reg 8) #x48 #x4c) #x8b (logior #x85 (ash (logand reg 7) 3)))
            (little c (* -8 (1+ h)) 4)))
     (ecase mode
+      (:length
+       (load-input 0 (first inputs))
+       (emit-vector-access c :array-size nil failure :logical t))
+      (:require
+       (load-input 0 (first inputs))
+       (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
+       (reference c 0 failure))
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
       ((:fill :octets)
        (assert (= 2 (length inputs)))
@@ -561,7 +587,7 @@
          (emit-vector-access c mode (lambda () (load-input 11 index)) failure
                              :load-byte (lambda () (load-input 2 value))
                              :store-word (lambda ()
-                                           (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer)))
+                                           (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer :owner-in-rax t)))
          (load-input 0 value))))))
 
 (defun emit-structure (c descriptor inputs homes failure transfer)
