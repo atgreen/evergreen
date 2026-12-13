@@ -3,6 +3,7 @@ import argparse
 import csv
 import os
 import random
+import struct
 import subprocess as sp
 import tempfile
 from pathlib import Path
@@ -56,7 +57,49 @@ def banks():
             yield f"{offset},0", pair
 
 
-def main(output, blocks, frontend, pressure, bank):
+def alignment_cases():
+    for offset in (0, 1, 8, 16, 32, 48, 64):
+        for caller in "OAGL":
+            for leaf in "TO":
+                yield f"{offset},0", caller + leaf
+
+
+def boundary_cases():
+    for offset, callers in [(0, "OD"), (28, "GE")]:
+        for caller in callers:
+            for leaf in "TO":
+                yield f"{offset},0", caller + leaf
+
+
+def check_layout(d, matrix):
+    """Validate the actual backedge and resume PC before measuring."""
+    for layout, pair in matrix():
+        origin = int(layout.split(",")[0])
+        caller = pair[0]
+        suffix = "" if caller in "OG" else str(origin)
+        obj = (d/f"{caller}{suffix}-loop").read_bytes()
+        size, fixes, maps, states = struct.unpack_from("<4I", obj, 44)
+        end = 60 + fixes * 12
+        branches = [target for pc, kind, target in struct.iter_unpack("<III", obj[60:end])
+                    if kind == 0 and target < pc]
+        resumes = [pc for site, phase, pc in struct.iter_unpack("<III", obj[end+maps*4:-size])
+                   if site == 1 and phase == 0]
+        header = 63 if caller in "OAD" else 35
+        if caller in "DE" and (header + origin) % 64 != 63:
+            raise ValueError("boundary probe misses the final byte")
+        if suffix:
+            header += -(header + origin) % 16
+        if branches != [header] or resumes != [header]:
+            raise ValueError(f"unexpected loop targets for {pair} at {origin}")
+
+
+def main(output, blocks, frontend, pressure, bank, alignment, boundary):
+    if boundary:
+        alignment = True
+    if alignment:
+        if pressure or bank:
+            raise ValueError("alignment uses the one-result loop")
+        frontend = True
     if bank:
         frontend = pressure = True
     kernel, body = ("pressure", "pressure") if pressure else ("one", "loop")
@@ -72,6 +115,9 @@ def main(output, blocks, frontend, pressure, bank):
         writer.writerow(COLUMNS[:14] + events)
         installed = {}
         matrix = banks if bank else sweep if frontend else cases
+        if alignment:
+            matrix = boundary_cases if boundary else alignment_cases
+            check_layout(d, matrix)
         for block in range(blocks):
             trials = [(layout, pair) for layout, pair in matrix()
                       if not pressure or "R" not in pair]
@@ -80,6 +126,9 @@ def main(output, blocks, frontend, pressure, bank):
                 os.environ.pop("EGCL_CALL_LAYOUT", None)
                 if layout != "stock":
                     os.environ["EGCL_CALL_LAYOUT"] = layout
+                if alignment and pair[0] in "ALDE":
+                    prefix = pair[0] + layout.split(",")[0]
+                    (d/f"{pair[0]}-loop").write_bytes((d/f"{prefix}-loop").read_bytes())
                 row = timed_process(d, ["target/release/examples/calls", d, kernel, pair],
                                     True, compile_ns="NA", events=events)
                 assert int(row[4]) == 0 and all(int(v) >= 0 for v in row[10:])
@@ -100,4 +149,6 @@ if __name__ == "__main__":
     parser.add_argument("--frontend", action="store_true")
     parser.add_argument("--pressure", action="store_true")
     parser.add_argument("--bank", action="store_true")
+    parser.add_argument("--alignment", action="store_true")
+    parser.add_argument("--boundary", action="store_true")
     main(**vars(parser.parse_args()))

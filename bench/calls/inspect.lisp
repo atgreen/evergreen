@@ -2,7 +2,7 @@
 (load (second sb-ext:*posix-argv*))
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
-                "front" "optimize" "regalloc" "facts" "x64"))
+                "front" "optimize" "regalloc" "facts" "x64" "cfg" "pruned" "loops" "ranges" "select"))
   (load (format nil "../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
@@ -16,6 +16,15 @@
       (save "base" (egcl.abi::emit-baseline id 1 arity homes ops))
       ;; No observations, so no inlining or dependency guards.
       (save "O" (specialize core id 1 nil))
+      (when (string= name "loop")
+        (let ((machine (build-selected-ssa core id 1)))
+          (save "G" (emit-selected-stack machine :layout nil))
+          (save "D0" (specialize core id 1 nil :layout (x64-entry-layout machine)))
+          (save "E28" (emit-selected-stack machine :layout (x64-entry-layout machine 28)))
+          (dolist (origin '(0 1 8 16 32 48 64))
+            (let ((layout (x64-loop-layout machine :origin origin)))
+              (save (format nil "A~D" origin) (specialize core id 1 nil :layout layout))
+              (save (format nil "L~D" origin) (emit-selected-stack machine :layout layout))))))
       (when (string= name "pressure")
         (save "H" (specialize core id 1 nil :bank (subseq (register-bank :x64) 0 2))))
       (let ((*register-arguments* nil))

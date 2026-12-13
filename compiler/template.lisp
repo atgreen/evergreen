@@ -620,7 +620,17 @@
       (assert (= pos start))
       (replace obj (body-code-bytes c) :start1 start))))
 
-(defun emit-baseline (definition revision arity homes operations &optional minimum rest-p selected encoder)
+(defun pad-block (code layout id)
+  ;; Bind the branch label and resume PC only after the final padding.
+  (let ((request (gethash id layout)))
+    (when request
+      (destructuring-bind (origin boundary budget) request
+        (let ((count (mod (- (+ origin (pc code))) boundary)))
+          (when (<= count budget)
+            (loop repeat count do (octets code #x90))))))))
+
+(defun emit-baseline (definition revision arity homes operations
+                      &optional minimum rest-p selected encoder layout)
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
@@ -708,6 +718,7 @@
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
+          (when (and layout (eq op :label)) (pad-block c layout id))
           (resume id 0)
           (ecase (if replacement :selected op)
             (:selected

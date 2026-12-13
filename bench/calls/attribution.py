@@ -3,15 +3,17 @@ import argparse
 import csv
 from statistics import median
 
-from placement import banks, cases, sweep
+from placement import alignment_cases, banks, boundary_cases, cases, sweep
 from report import confidence
 
 
-def read(path, pressure, bank):
+def read(path, pressure, bank, alignment=False):
     with open(path) as stream:
         rows = csv.DictReader(stream)
         frontend = "idq_bubbles.core" in rows.fieldnames
         matrix = banks if bank else sweep if frontend else cases
+        if alignment:
+            matrix = boundary_cases if alignment == "boundary" else alignment_cases
         trials = {key for key in matrix()
                   if not pressure or "R" not in key[1]}
         data = {}
@@ -30,14 +32,18 @@ def read(path, pressure, bank):
             if int(row["allocated"]) or int(row["wall_ns"]) < 200_000_000:
                 raise ValueError("invalid timed region")
             data[i, key] = {k: int(row[k])/n for k in rows.fieldnames[14:]}
+            if alignment:
+                data[i, key]["text"] = int(row["text"])
     count = len({i for i, _ in positions})
     if count < 9 or positions != {(i, j) for i in range(count) for j in range(len(trials))}:
         raise ValueError("need nine or more complete blocks")
     return data, count, trials
 
 
-def report(path, pressure, bank):
-    data, count, trials = read(path, pressure, bank)
+def report(path, pressure, bank, alignment=False):
+    data, count, trials = read(path, pressure, bank, alignment)
+    if alignment:
+        return report_alignment(data, count, trials)
     fields = list(next(iter(data.values())))
     print("layout pair", *fields)
     for key in sorted(trials):
@@ -69,9 +75,36 @@ def report(path, pressure, bank):
             contrast(f"OT({layout})/OT", lambda c: c("OT", layout)/c("OT"))
 
 
+def report_alignment(data, count, trials):
+    print("entry caller leaf pad plain aligned ratio [95% CI] bubbles-before after")
+    for layout in sorted({key[0] for key in trials}, key=lambda s: int(s.split(",")[0])):
+        entry = int(layout.split(",")[0])
+        for base, padded, header in [("O", "A", 63), ("G", "L", 35),
+                                     ("O", "D", 63), ("G", "E", 35)]:
+            if (layout, padded + "T") not in trials:
+                continue
+            for leaf in "TO":
+                def values(caller, field):
+                    return [data[i, (layout, caller+leaf)][field] for i in range(count)]
+
+                before, after = [values(c, "cycles") for c in (base, padded)]
+                growth = {a-b for a, b in zip(values(padded, "text"), values(base, "text"))}
+                pad = 1 if padded in "DE" else -(entry + header) % 16
+                if growth != {pad}:
+                    raise ValueError("unexpected caller size change")
+                ratios = [a/b for a, b in zip(after, before)]
+                bubbles = [median(values(c, "idq_bubbles.core")) for c in (base, padded)]
+                print(entry, base, leaf, pad, f"{median(before):.3f} {median(after):.3f}",
+                      "%.4f [%.4f, %.4f]" % confidence(ratios),
+                      "%.3f %.3f" % tuple(bubbles))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("path")
     parser.add_argument("--pressure", action="store_true")
     parser.add_argument("--bank", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--alignment", action="store_true")
+    group.add_argument("--boundary", dest="alignment", action="store_const", const="boundary")
     report(**vars(parser.parse_args()))
