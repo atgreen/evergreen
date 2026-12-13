@@ -332,6 +332,11 @@
                          (line "ldr x9,[x10,#~D]" (* 8 (- i 6))))
                        (line "ldr x9,[x29,#~D]" (+ 16 (* 8 (- i 6)))))
                    (move (list :slot i) '(:reg 9)))))
+           (spill-environment ()
+             (let ((h (egcl.abi::environment-home (core-function-operations core) arity)))
+               (when h
+                 (line "ldur x9,[x7,#~D]" (- egcl.abi::+environment-offset+ egcl.abi::+callable-tag+))
+                 (move (list :slot h) '(:reg 9)))))
            (fixed-entry ()
              (line "cmp x6,#~D" arity)
              (line "b.ne ~A" (label arity-error))
@@ -360,6 +365,7 @@
                    (line "b.eq ~A" done))
                  (copy-argument i))
                (line "~A:" done)
+               (spill-environment)
                (when rest-p
                  ;; The noncollecting helper consumes only supplied arguments.
                  (line "sub sp,sp,#48")
@@ -702,7 +708,7 @@
         (line "stp x29,x30,[sp,#-16]!")
         (line "mov x29,sp")
         (line "sub sp,sp,#~D" (egcl.abi::entry-frame-size total minimum))
-        (if minimum (ranged-entry) (fixed-entry))
+        (if minimum (ranged-entry) (progn (fixed-entry) (spill-environment)))
         (when (and baseline osr-edges) (checkpoint nil))
         (when entry-exit (record 21 0))
         (when baseline (line ".Lentry_~D_~D:" def rev))
@@ -925,6 +931,19 @@
                        (line "cmp x0,#~D" bits)
                        (line "csel x0,x1,x2,eq")
                        (move (list :slot dst) '(:reg 0)))))
+                  (:environment (assert (eql id (caar (core-function-operations core)))))
+                  (:closure
+                   (destructuring-bind (dst body env) args
+                     (load-into 9 (list :slot body))
+                     (load-into 10 (list :slot env))
+                     (line "stp x9,x10,[sp,#-16]!")
+                     (literal 1 egcl.abi::+callable-layout+)
+                     (line "mov x2,sp")
+                     (literal 3 2)
+                     (helper egcl.abi::+exec-instance+)
+                     (line "add sp,sp,#16")
+                     (line "cbz x0,~A" (label transfer))
+                     (move (list :slot dst) '(:reg 0))))
                   (:function
                    (link-load (second args) t)
                    (move (list :slot (first args)) '(:reg 7)))

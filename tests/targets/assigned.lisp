@@ -5,6 +5,7 @@
 (load "../rotation.lisp")
 (load "../single.lisp")
 (load "../pressure.lisp")
+(load "../closures.lisp")
 (load "../osr.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
@@ -32,8 +33,9 @@
                            out))))
 
 (when (fourth sb-ext:*posix-argv*)
-  (flet ((emit (id arity homes ops &optional t1)
-           (let* ((core (make-core-function :arity arity :homes homes :operations ops))
+  (flet ((emit (id arity homes ops &optional t1 rest-p)
+           (let* ((core (make-core-function :arity arity :homes homes :operations ops
+                                            :minimum (and rest-p 0) :rest-p rest-p))
                   (machine (unless t1
                              (build-assigned-machine core id 1 :target :arm64
                                                      :guard-fixnums t :bank '(10)))))
@@ -42,6 +44,7 @@
                (write-string (if t1 (arm64-t1-assembly core id 1)
                                  (arm64-assembly machine :installable t :return-barriers t))
                              out)))))
+    (closure-probes #'emit)
     ;; The equal-input branch skips the only named call after refill.
     (emit 380 3 3 '((1 :cons 2 0 1) (2 :branch-eq 0 1 done)
                     (3 :call 0 0 0) (4 :label done) (5 :return 0 2)))

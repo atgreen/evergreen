@@ -212,9 +212,44 @@ instruction with the argument registers and count intact. There is no
 poll between resolution and entry. On a failed lookup discard outgoing
 stack arguments before unwinding.
 
+## Moving closures
+
+Primitive version 14 reserves callable layout 1 in the noncollecting
+instance allocator. Core `:closure dst body env` passes the pinned
+function object and a tagged environment. Reject an already closed
+object as a body. Allocation can request a collection at the next poll.
+
+| Byte offset | Named descriptor | Movable closure |
+|---|---|---|
+| 0 | Layout 1, four words | Layout 1, five words plus alignment padding |
+| 8 | Atomic native entry | Shared native dispatch stub |
+| 16 | Zero | Tagged environment |
+| 24 | Raw definition and revision | Same raw version |
+| 32 | Absent | Pinned original body descriptor with callable tag |
+
+Trace only word 2 of a movable closure. Both minor and major collection
+use the same field bounds. The window keeps every body descriptor pinned
+until teardown. A future code reclaimer must follow the descriptor at
+offset 32 as a code dependency. Reconstruct both native addresses on
+image load. Never trace a version word as a Lisp object.
+
+The stub preserves RAX or X7 and tail jumps through the pinned descriptor's
+current entry. Promotion therefore affects previously allocated closures.
+A subsequent redefinition changes the name's linkage slot independently.
+No argument shuffle, new return address or poll occurs in the stub.
+This path adds two dependent loads and an indirect jump for closures.
+Ordinary named calls retain their existing sequence.
+
+A body that consumes an environment begins with `:environment dst`,
+where the first nonargument home follows any tagged argument count.
+Both emitters spill the environment there before the first possible
+poll and before a rest helper can destroy the callable register.
+[Mixed-tier probes](../tests/closures.lisp) exercise fixed and rest
+entries with [moving roots and rebinding](../tests/targets/closures.rs).
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 13.
+Rebuild older native objects for call version 5 and primitive version 14.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

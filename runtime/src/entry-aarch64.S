@@ -101,4 +101,16 @@ egcl_enter:
     ret
     .cfi_endproc
 .size egcl_enter,.-egcl_enter
+
+// Preserve the closure and every argument. Follow the pinned body's
+// current entry without introducing a frame or a second return PC.
+.global egcl_closure_entry
+.type egcl_closure_entry,%function
+egcl_closure_entry:
+    .cfi_startproc
+    ldur x10,[x7,#(EGCL_CLOSURE_BODY_OFFSET-EGCL_CALLABLE_TAG)]
+    ldur x10,[x10,#(EGCL_ENTRY_OFFSET-EGCL_CALLABLE_TAG)]
+    br x10
+    .cfi_endproc
+.size egcl_closure_entry,.-egcl_closure_entry
 .section .note.GNU-stack,"",%progbits

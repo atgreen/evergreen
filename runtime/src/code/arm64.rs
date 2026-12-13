@@ -280,6 +280,14 @@ impl Unit {
                 return None;
             }
         }
+        if self.has_rest && self.arity < self.homes {
+            // Optional closure environment spill precedes the rest helper,
+            // which is free to overwrite the callable register.
+            let env = 0xf84000e9 | ((ENVIRONMENT_OFFSET - CALLABLE_TAG) << 12);
+            init = init
+                .strip_prefix(&[env, store(self.arity, 9)])
+                .unwrap_or(init);
+        }
         if self.has_rest {
             init = init.strip_prefix(&[
                 0xd100c3ff,
@@ -501,6 +509,7 @@ impl Unit {
             } else if [
                 EXEC_PREPARE,
                 EXEC_RESTORE,
+                EXEC_INSTANCE,
                 EXEC_POP_VALUE,
                 EXEC_PACK,
                 EXEC_EXTEND_VALUES,
@@ -509,7 +518,7 @@ impl Unit {
             .into_iter()
             .any(|offset| before.ends_with(&[0xaa1c03e0, helper_load(offset)]))
             {
-                continue; // packet helpers cannot poll
+                continue; // packet and allocation helpers cannot poll
             } else if before.ends_with(&[0xf9403389]) {
                 continue; // noncollecting arithmetic helper
             } else {

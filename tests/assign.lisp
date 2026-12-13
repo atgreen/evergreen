@@ -206,6 +206,20 @@
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
 
+(load "../tests/closures.lisp")
+(closure-probes
+ (lambda (id arity homes ops t1 &optional rest-p)
+   (let ((name (format nil "CLOSURE-~D" id)) (minimum (and rest-p 0)))
+     (if t1 (egcl.abi::save-test name id 1 arity homes ops minimum rest-p)
+         (let ((core (make-core-function :arity arity :homes homes :operations ops
+                                         :minimum minimum :rest-p rest-p)))
+           (save-assigned name (build-assigned-machine core id 1)))))))
+
+;; Swap the results to make the promotion observable on a saved closure.
+(save-assigned "CLOSURE-HOT"
+               (build-assigned-machine
+                (test-core 1 2 '((1 :environment 1) (2 :poll) (3 :return 0 1))) 541 1))
+
 ;; A critical edge into the arithmetic block must run its own reloads.
 ;; The third argument survives collection only through the native frame.
 (let* ((ops '((1 :constant 3 127) (2 :logand 0 0 3) (3 :logand 1 1 3)

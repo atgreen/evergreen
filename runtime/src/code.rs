@@ -57,6 +57,7 @@ unsafe extern "C" {
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
     fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
     fn munmap(addr: *mut u8, len: usize) -> i32;
+    fn egcl_closure_entry();
     fn egcl_enter(
         exec: *mut Execution,
         callable: usize,
@@ -159,7 +160,28 @@ unsafe extern "C" fn instance(
     let exec = unsafe { &mut *exec };
     let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    let result = objects.instance(layout, slots);
+    let result = if layout == CALLABLE_LAYOUT {
+        // Only a pinned function descriptor can back a closure. As with
+        // indirect calls, operands must be valid tagged Lisp values.
+        let &[body, env] = slots else {
+            return allocation_result(exec, None, false);
+        };
+        if body & TAG_MASK as usize != CALLABLE_TAG as usize || objects.layout(body).is_some() {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+        let descriptor =
+            std::ptr::with_exposed_provenance::<Callable>(body - CALLABLE_TAG as usize);
+        let version = unsafe { (*descriptor).version };
+        objects.closure(
+            egcl_closure_entry as *const () as usize,
+            env,
+            version as usize,
+            body,
+        )
+    } else {
+        objects.instance(layout, slots)
+    };
     allocation_result(exec, result, objects.due())
 }
 
@@ -407,6 +429,12 @@ struct Callable {
     environment: usize,
     version: u64,
 }
+
+const _: () = {
+    assert!(std::mem::offset_of!(Callable, environment) == ENVIRONMENT_OFFSET as usize);
+    assert!(std::mem::offset_of!(Callable, version) == CALLABLE_VERSION_OFFSET as usize);
+    assert!(size_of::<Callable>() == CLOSURE_BODY_OFFSET as usize);
+};
 
 struct Body {
     version: publication::Version,
@@ -1030,7 +1058,7 @@ impl Window {
 
     fn callable(&self, id: usize) -> Result<usize, LoadError> {
         let body = self.bodies.get(id).ok_or(LoadError::Bounds)?;
-        Ok((&*body.callable as *const Callable).addr() | CALLABLE_TAG as usize)
+        Ok((&*body.callable as *const Callable).expose_provenance() | CALLABLE_TAG as usize)
     }
 
     pub fn bind(&self, slot: u32, id: usize) -> Result<(), LoadError> {

@@ -1,6 +1,6 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 1) (call-version 5) (map-version 1)
- (primitive-version 13) (primitive-invalid 0)
+ (primitive-version 14) (primitive-invalid 0)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -8,7 +8,8 @@
  (layout-mask #xffffffff) (size-shift 32)
  ;; Serialized literal edges use pool indices, never machine addresses.
  (edge-cons 1) (edge-symbol 3) (edge-string 5) (edge-nil 7)
- (car-offset 0) (cdr-offset 8) (entry-offset 8) (callable-version-offset 24)
+ (car-offset 0) (cdr-offset 8) (entry-offset 8) (environment-offset 16)
+ (callable-version-offset 24) (closure-body-offset 32)
  ;; Optional T1 profiling relocations. One cache line per instrumented site.
  (profile-entry 11) (profile-backedge 12) (profile-call 13)
  (profile-branch 14) (profile-tags 15) (profile-sample 16) (profile-slot 17)

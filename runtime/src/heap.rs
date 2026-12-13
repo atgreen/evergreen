@@ -1,7 +1,7 @@
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
 mod objects;
-use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
+use crate::abi::{ALIGNMENT, CALLABLE_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
 use std::{
     collections::{HashMap, HashSet},
     sync::atomic::{AtomicU8, Ordering},
@@ -29,12 +29,18 @@ pub struct Collection {
     pub scanned_cards: usize,
     pub string_moves: usize,
     pub instance_moves: usize,
+    pub closure_moves: usize,
     pub vector_moves: usize,
 }
 
 impl Collection {
     pub fn moved(&self) -> usize {
-        self.copied + self.promoted + self.string_moves + self.instance_moves + self.vector_moves
+        self.copied
+            + self.promoted
+            + self.string_moves
+            + self.instance_moves
+            + self.closure_moves
+            + self.vector_moves
     }
 }
 
@@ -277,6 +283,7 @@ impl ConsSpace {
                 scanned_cards: 0,
                 string_moves: 0,
                 instance_moves: 0,
+                closure_moves: 0,
                 vector_moves: 0,
             },
         };
@@ -305,6 +312,8 @@ impl ConsSpace {
                 Destination::Slots(value) => {
                     if value & TAG_MASK as usize == HEAP_TAG as usize {
                         evacuation.stats.vector_moves += 1;
+                    } else if value & TAG_MASK as usize == CALLABLE_TAG as usize {
+                        evacuation.stats.closure_moves += 1;
                     } else {
                         evacuation.stats.instance_moves += 1;
                     }

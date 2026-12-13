@@ -1,9 +1,9 @@
 (in-package #:egcl.abi)
-(defun save-test (file definition revision arity homes operations)
+(defun save-test (file definition revision arity homes operations &optional minimum rest-p)
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output
                        :if-exists :supersede)
-    (write-sequence (emit-baseline definition revision arity homes operations) out)))
+    (write-sequence (emit-baseline definition revision arity homes operations minimum rest-p) out)))
 
 (loop for n in '(1 2) do
   (save-test (format nil "add~D" n) 1 n 1 2

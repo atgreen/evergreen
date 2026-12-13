@@ -2,8 +2,8 @@
 //! describes physical storage only. Lisp owns slot names and inheritance.
 use crate::{
     abi::{
-        ADJUSTABLE_VECTOR_LAYOUT, FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG,
-        SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, TAG_MASK,
+        ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, FIRST_INSTANCE_LAYOUT, HEAP_TAG,
+        INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, TAG_MASK,
     },
     data::PackedString,
     verify::header,
@@ -31,10 +31,10 @@ impl Object {
             Self::Octets(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::Slots(words) => {
                 words.as_ptr().expose_provenance()
-                    + if self.vector_p() {
-                        HEAP_TAG
-                    } else {
-                        INSTANCE_TAG
+                    + match words[0].0[0] as u32 {
+                        SIMPLE_VECTOR_LAYOUT => HEAP_TAG,
+                        CALLABLE_LAYOUT => CALLABLE_TAG,
+                        _ => INSTANCE_TAG,
                     } as usize
             }
         }
@@ -54,13 +54,15 @@ impl Object {
         }
     }
 
-    fn vector_p(&self) -> bool {
-        self.header()
-            .is_some_and(|h| h as u32 == SIMPLE_VECTOR_LAYOUT)
-    }
-
-    fn first_field(&self) -> usize {
-        1 + usize::from(self.vector_p())
+    // Only the environment is movable in a closure. Its dispatch stub,
+    // version and pinned body descriptor are outside the traced interval.
+    fn bounds(&self) -> std::ops::Range<usize> {
+        let header = self.header().unwrap_or(0);
+        match header as u32 {
+            CALLABLE_LAYOUT => 2..3,
+            SIMPLE_VECTOR_LAYOUT => 2..header >> SIZE_SHIFT,
+            _ => 1..header >> SIZE_SHIFT,
+        }
     }
 
     // No header or alignment padding is ever part of the root set.
@@ -72,13 +74,13 @@ impl Object {
         words
             .iter()
             .flat_map(|block| block.0)
-            .take(self.header().unwrap_or(0) >> SIZE_SHIFT)
-            .skip(self.first_field())
+            .take(self.bounds().end)
+            .skip(self.bounds().start)
     }
 
     fn field(&mut self, index: usize) -> Option<&mut usize> {
-        let word = index.checked_add(self.first_field())?;
-        if word >= self.header()? >> SIZE_SHIFT {
+        let word = index.checked_add(self.bounds().start)?;
+        if word >= self.bounds().end {
             return None;
         }
         let Self::Slots(words) = self else {
@@ -148,6 +150,21 @@ impl Objects {
         self.insert(Object::Slots(words.into_boxed_slice()))
     }
 
+    pub(crate) fn closure(
+        &mut self,
+        entry: usize,
+        env: usize,
+        version: usize,
+        body: usize,
+    ) -> Option<usize> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(3).ok()?;
+        words.push(Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]));
+        words.push(Block([env, version]));
+        words.push(Block([body, 0]));
+        self.insert(Object::Slots(words.into_boxed_slice()))
+    }
+
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
         let count = u32::try_from(slots.len()).ok()?.checked_add(1)?;
         if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 4))
@@ -190,7 +207,10 @@ impl Objects {
     }
 
     fn young(&self, value: usize) -> Option<&Object> {
-        if !matches!((value & TAG_MASK as usize) as u32, HEAP_TAG | INSTANCE_TAG) {
+        if !matches!(
+            (value & TAG_MASK as usize) as u32,
+            HEAP_TAG | INSTANCE_TAG | CALLABLE_TAG
+        ) {
             return None;
         }
         self.fresh
@@ -213,14 +233,14 @@ impl Objects {
         }
     }
 
-    pub(super) fn layout(&self, value: usize) -> Option<u32> {
+    pub(crate) fn layout(&self, value: usize) -> Option<u32> {
         Some(self.get(value)?.header()? as u32)
     }
 
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
-        let word = index.checked_add(obj.first_field())?;
-        if word >= obj.header()? >> SIZE_SHIFT {
+        let word = index.checked_add(obj.bounds().start)?;
+        if word >= obj.bounds().end {
             return None;
         }
         let Object::Slots(words) = obj else {
@@ -245,7 +265,7 @@ impl Objects {
         if let Object::String(text) = obj {
             return text.set(index, crate::data::character(new)?);
         }
-        let first = obj.first_field();
+        let first = obj.bounds().start;
         let field = obj.field(index)?;
         if old && young {
             self.dirty.try_reserve(1).ok()?;
@@ -341,8 +361,8 @@ impl super::Evacuation {
             self.objects.survivors.remove(&value)
         }
         .unwrap();
-        let size = obj.header().unwrap() >> SIZE_SHIFT;
-        let first = obj.first_field();
+        let size = obj.bounds().end;
+        let first = obj.bounds().start;
         let start = card.map_or(first, |c| (c * WORDS_PER_CARD).max(first));
         let end = card.map_or(size, |c| size.min((c + 1) * WORDS_PER_CARD));
         for word in start..end {
@@ -363,6 +383,24 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn closure_traces_only_the_environment() {
+        let mut heap = ConsSpace::new(4);
+        let raw = heap.cons(2, 4).unwrap();
+        let env = heap.cons(6, 8).unwrap();
+        // Make every opaque field look exactly like a live nursery pointer.
+        let mut roots = [heap.objects.closure(raw, env, raw, raw).unwrap()];
+        for pass in 0..3 {
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.copied + report.promoted, usize::from(pass < 2));
+            let Object::Slots(words) = heap.objects.get(roots[0]).unwrap() else {
+                panic!()
+            };
+            assert_eq!([words[0].0[1], words[1].0[1], words[2].0[0]], [raw; 3]);
+            assert_eq!(heap.fields(words[1].0[0]), Some((6, 8)));
+        }
+    }
 
     #[test]
     fn octet_payload_is_never_traced_or_rewritten() {

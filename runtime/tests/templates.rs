@@ -10,6 +10,8 @@ use std::{collections::HashMap, fs, process::Command};
 mod array;
 #[path = "../../tests/targets/branching.rs"]
 mod branching;
+#[path = "../../tests/targets/closures.rs"]
+mod closures;
 #[path = "../../tests/targets/pressure.rs"]
 mod pressure;
 #[path = "../../tests/targets/publication.rs"]
@@ -163,6 +165,10 @@ fn native_pipeline() {
         .unwrap();
     rotation::changing_bound(&mut loops, [base, hot]);
     check_callable_identity(&files);
+    closures::check(|w, id| {
+        w.install(verify(&files[&format!("CLOSURE-{id}")]).unwrap())
+            .unwrap()
+    });
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);
@@ -648,6 +654,18 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(call(&mut w, saved), [4]);
     assert_eq!(call(&mut w, fresh), [2]);
     assert_eq!(call(&mut w, symbol), [2]);
+
+    let base = w.install(body("CLOSURE-541")).unwrap();
+    w.bind(0, base).unwrap();
+    let make = w.install(body("CLOSURE-540")).unwrap();
+    let apply = w.install(body("CLOSURE-552")).unwrap();
+    let saved = unsafe { w.invoke_values(make, &[42], None).unwrap()[0] };
+    let run = |w: &mut Window| unsafe { w.invoke_values(apply, &[saved, 12], None).unwrap() };
+    assert_eq!(run(&mut w), [42, 12]);
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let hot = w.install_compilation(&job, body("CLOSURE-HOT")).unwrap();
+    w.promote(job, hot).unwrap();
+    assert_eq!(run(&mut w), [12, 42]);
 }
 
 fn check_publication(files: &HashMap<String, Vec<u8>>) {

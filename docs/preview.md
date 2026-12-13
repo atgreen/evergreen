@@ -354,8 +354,9 @@ and STRINGP as needed. Sequence and hash library symbols share the
 linkage slots used by their direct calls. The arithmetic adapters use the
 preview numeric subset. VALUES publishes the saved arguments as a
 result packet, including the packed suffix above 256 arguments.
-Closures and general access to function cells remain outside this
-subset. See the [designator tests](../tests/preview/designators.lisp).
+The native [closure protocol](abi.md#moving-closures) runs in T1 and
+allocated T2 on both ISAs. Source-level lexical capture and general
+access to function cells remain outside this subset. See the [designator tests](../tests/preview/designators.lisp).
 
 ```sh
 target/release/egcl --tier allocated --entry through-vector --script tests/preview/callable.lisp

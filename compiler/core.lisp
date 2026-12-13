@@ -42,6 +42,8 @@
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)
+      (define '(:environment) '(:dst) :dynamic :one :support :general)
+      (define '(:closure) '(:dst :src :src) :runtime :one :support :general)
       (define '(:function) '(:dst :u32) :dynamic :one :support :general)
       (define '(:invoke) '(:dst :src :inputs) :call :primary :safepoint :call :support :general)
       (define '(:save-invoke) '(:empty :src :inputs) :call :packet

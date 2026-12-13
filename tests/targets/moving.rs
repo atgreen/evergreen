@@ -11,6 +11,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 mod array;
 mod branching;
 mod callable;
+mod closures;
 mod pressure;
 mod publication;
 mod rotation;
@@ -150,6 +151,8 @@ fn main() {
     }
     reject_bad_poll_saves();
     callable::check();
+    closures::check(install);
+    println!("AArch64 moving closures passed");
     reject_bad_recovery();
     allocation_revocation();
     array::check(&mut Window::reserve(1).unwrap(), install);

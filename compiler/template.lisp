@@ -260,7 +260,21 @@
 (defun entry-frame-size (homes minimum)
   (* +alignment+ (ceiling (* (+ homes (if minimum 1 0)) +word+) +alignment+)))
 
-(defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer)
+(defun environment-home (operations arity)
+  ;; The loader checks the arity prefix. Save the environment immediately
+  ;; after that prefix and before incoming stack copies can overwrite RAX.
+  (when (eq (second (first operations)) :environment)
+    (let ((h (third (first operations))))
+      (assert (= h arity))
+      h)))
+
+(defun spill-environment (c home store)
+  (when home
+    (octets c #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
+    (funcall store home 0)))
+
+(defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
+                          &optional environment)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary SSA input and may die before the first poll.
   (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
@@ -270,10 +284,11 @@
     (compare-count minimum #x82 failure)
     (compare-count (if rest-p (1- +count-limit+) maximum) #x87 failure)
     (octets c #x48 #x89 #x0c #x24) ; mov [rsp], rcx
+    (spill-environment c environment store)
     (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
     (funcall store maximum 0)
     (octets c #x31 #xc0)
-    (loop for i from minimum below homes unless (= i maximum) do (funcall store i 0))
+    (loop for i from minimum below homes unless (or (= i maximum) (eql i environment)) do (funcall store i 0))
     (let ((done (gensym)))
       (dotimes (i maximum)
         ;; An omitted register may contain arbitrary bits. No unprovided
@@ -726,6 +741,7 @@
   (assert (<= arity homes +home-limit+))
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
+        (environment (environment-home operations arity))
         (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
         (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
@@ -812,15 +828,16 @@
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+)))
         (if minimum
-            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer)
+            (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment)
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
+              (spill-environment c environment #'store-home)
               (dotimes (i (min 6 arity)) (store-home i (aref args i)))
               (emit-incoming c arity #'store-home)
               (when (< arity homes)
                 (emit #x31 #xc0)
-                (loop for i from arity below homes do (store-home i 0)))))
+                (loop for i from arity below homes unless (eql i environment) do (store-home i 0)))))
         (when *profile-t1* (emit-profile c +profile-entry+ 0))
         (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
         (loop for (id op . operands) in operations
@@ -1088,6 +1105,11 @@
              (destructuring-bind (dst plan &rest inputs) operands
                (emit-buffer-call c (if (eq op :format) +exec-format+ +exec-key+)
                                  plan inputs homes transfer)
+               (store-home dst 0)))
+            (:environment (assert (eql id (caar operations))))
+            (:closure
+             (destructuring-bind (dst body env) operands
+               (emit-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
                (store-home dst 0)))
             (:function
              (destructuring-bind (dst slot) operands
