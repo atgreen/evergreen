@@ -84,6 +84,7 @@ fn native_pipeline() {
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
     check_profile(&files);
     check_pruned_ssa(&files);
+    check_assigned(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -272,6 +273,57 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_assigned(files: &HashMap<String, Vec<u8>>) {
+    for key in ["ASSIGN-T1", "ASSIGN-0", "ASSIGN-1", "ASSIGN-2", "ASSIGN-3"] {
+        let mut w = Window::reserve(1).unwrap();
+        let id = w.install(verify(&files[key]).unwrap()).unwrap();
+        assert_eq!(w.metadata(id).unwrap().polls.len(), 1);
+        for (x, y) in [(0isize, 0isize), (-1, 127), (7, 103), (127, 0), (8, 9)] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(22, 44).unwrap();
+            let args = [(x * 2) as usize, (y * 2) as usize, old];
+            // One live cons, rooted only by generated code across a moving poll.
+            let [count, sum, diff, moved] =
+                unsafe { w.invoke_with_gc(id, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(count, 3);
+            assert_eq!(sum, (2 * ((x & 127) + (y & 127))) as usize, "{key}");
+            assert_eq!(diff, (2 * ((x & 127) - (y & 127))) as usize, "{key}");
+            assert_ne!(moved, old, "{key}");
+            assert_eq!(w.conses.fields(moved), Some((22, 44)));
+        }
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = w.install(verify(&files["ASSIGN-POLL"]).unwrap()).unwrap();
+    w.bind(0, leaf).unwrap();
+    let caller = w
+        .install(verify(&files["ASSIGN-PRESSURE"]).unwrap())
+        .unwrap();
+    w.conses = egcl_runtime::heap::ConsSpace::new(8);
+    let mut args = [0, 6, 0, 0, 0, 0];
+    for (i, root) in args[2..].iter_mut().enumerate() {
+        *root = w.conses.cons(2 * i, 14).unwrap();
+    }
+    // All four conses survive three leaf polls solely via the calling frame.
+    let values = unsafe { w.invoke_values(caller, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(values.len(), 5);
+    assert_eq!(values[0], 6);
+    for (i, moved) in values[1..].iter().enumerate() {
+        assert_ne!(*moved, args[i + 2]);
+        assert_eq!(w.conses.fields(*moved), Some((2 * i, 14)));
+    }
+    for key in ["TIED-T1", "TIED-0", "TIED-1", "TIED-2"] {
+        let id = w.install(verify(&files[key]).unwrap()).unwrap();
+        for x in 0usize..128 {
+            for y in [0usize, 7, 63, 127] {
+                // Bounded tagged arithmetic, no allocation or external references.
+                let result = unsafe { w.invoke(id, &[2 * x, 2 * y]) }.unwrap();
+                let value = 4 * (y as isize - 2 * x as isize);
+                assert_eq!((result[0], result[1]), (1, value as usize), "{key}");
+            }
+        }
+    }
 }
 
 fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {

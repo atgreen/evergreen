@@ -63,3 +63,41 @@
     (assert (equal (allocated-inputs m plan 3) (allocated-inputs m plan 4)))
     (assert (zerop (assignment-spill-count plan)))))
 (format t "Global register assignments, split moves and spill reuse passed.~%")
+
+(defun save-assigned (file machine)
+  (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (emit-assigned-x64 machine) out)))
+
+;; A critical edge into the arithmetic block must run its own reloads.
+;; The third argument survives collection only through the native frame.
+(let* ((ops '((1 :constant 3 127) (2 :logand 0 0 3) (3 :logand 1 1 3)
+              (4 :branch-eq 0 1 join) (5 :copy 3 1)
+              (6 :label join) (7 :add 3 0 1) (8 :poll)
+              (9 :sub 4 0 1) (10 :return 3 4 2)))
+       (core (test-core 3 5 ops)))
+  (egcl.abi::save-test "ASSIGN-T1" 11 1 3 5 ops)
+  (loop for bank in '(nil (14) (12 14) (2 3)) for i from 0
+        for machine = (build-assigned-machine core 11 1 :bank bank)
+        for plan = (machine-function-assignment machine) do
+          (assert (= (max 0 (- 2 (length bank))) (assignment-spill-count plan)))
+          (assert (move-schedule-stubs (schedule-assignment machine)))
+          (save-assigned (format nil "ASSIGN-~D" i) machine)))
+
+;; Select a chain through the same definition and use a high register.
+;; The second subtraction needs the old right operand until it commits.
+(let* ((ops '((1 :constant 2 127) (2 :logand 0 0 2) (3 :logand 1 1 2)
+              (4 :add 0 0 0) (5 :sub 1 1 0) (6 :add 1 1 1)
+              (7 :return 1)))
+       (core (test-core 2 3 ops)))
+  (egcl.abi::save-test "TIED-T1" 11 1 2 3 ops)
+  (loop for bank in '((14) (12 14) nil) for i from 0
+        do (save-assigned (format nil "TIED-~D" i) (build-assigned-machine core 11 1 :bank bank))))
+
+;; Keep the four unused arguments in mapped homes through a polling leaf.
+(let ((caller (test-core 6 6 '((1 :label head) (2 :exit-ge 0 1 done)
+                               (3 :call 0 0 0) (4 :jump head)
+                               (5 :label done) (6 :return 0 2 3 4 5))))
+      (leaf (test-core 1 2 '((1 :poll) (2 :constant 1 1) (3 :add 0 0 1) (4 :return 0)))))
+  (save-assigned "ASSIGN-PRESSURE" (build-assigned-machine caller 1 1 :bank '(12 14)))
+  (save-assigned "ASSIGN-POLL" (build-assigned-machine leaf 2 1)))

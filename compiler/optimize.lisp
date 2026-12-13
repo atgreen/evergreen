@@ -19,7 +19,7 @@
   locations recipes)
 
 (defvar *graph-check* nil)
-(defvar *stack-emitter* nil)
+(defvar *graph-emitter* nil)
 (defvar *profile-receiver* nil)
 
 (define-condition t2-decline (error)

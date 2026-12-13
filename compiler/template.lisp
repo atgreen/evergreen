@@ -630,7 +630,7 @@
             (loop repeat count do (octets code #x90))))))))
 
 (defun emit-baseline (definition revision arity homes operations
-                      &optional minimum rest-p selected encoder layout)
+                      &optional minimum rest-p selected encoder layout shuffle)
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
@@ -711,6 +711,7 @@
                 (emit #x31 #xc0)
                 (loop for i from arity below homes do (store-home i 0)))))
         (when *profile-t1* (emit-profile c +profile-entry+ 0))
+        (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
         (loop for (id op . operands) in operations
               for contract = (core-contract op)
               for replacement = (and selected (gethash id selected))
@@ -720,6 +721,7 @@
           (setf (gethash id seen) t)
           (when (and layout (eq op :label)) (pad-block c layout id))
           (resume id 0)
+          (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
           (ecase (if replacement :selected op)
             (:selected
              (assert (and (not *profile-t1*) (member op '(:add :sub :logand))))
@@ -1049,7 +1051,8 @@
                           (assert (eq (rest maps) prior-maps))
                           (if (logbitp 31 (first maps)) :poll :call)))
               (error "Wrong safepoint map for ~S at ~D" op id))
-            (when (after-call-p contract point) (resume id 1)))))
+            (when (after-call-p contract point) (resume id 1)))
+          (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
@@ -1066,5 +1069,6 @@
         (loop for target in (reverse landings) for i from 1
               do (emit #x3d) (little c i 4) (branch #x84 target)))
       (epilogue #xf9)
+      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
       (emit-profile-stubs c)
       (finish-object c definition revision frame homes arity minimum rest-p))))
