@@ -13,7 +13,7 @@
 (load "../compiler/regalloc.lisp")
 (load "../compiler/facts.lisp")
 (load "../compiler/x64.lisp")
-(when (member (fifth sb-ext:*posix-argv*) '("TOP" "BOTTOM" "TOP-T2" "BOTTOM-T2") :test #'equal)
+(when (member (fifth sb-ext:*posix-argv*) '("FOUR" "TOP" "BOTTOM" "TOP-T2" "BOTTOM-T2") :test #'equal)
   (dolist (file '("cfg" "pruned" "loops" "ranges" "select" "live" "assign" "assigned-x64"))
     (load (format nil "../compiler/~A.lisp" file))))
 (load "../bench/compile.lisp")

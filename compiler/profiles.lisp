@@ -170,6 +170,7 @@ An unobserved edge remains possible even when its sample count is zero."
       (dolist (edge (bb-outgoing block)) (setf (arc-samples edge) nil))
       (loop for inst in (bb-instructions block)
             for id = (instruction-id inst) for op = (instruction-op inst)
+            for origin = (and (cfg-origins cfg) (gethash id (cfg-origins cfg)))
             do (setf (instruction-tag-hint inst) nil (instruction-layout-hint inst) nil)
                (cond
                  ((member op '(:branch-nil :branch-eq :exit-ge :exit-lt))
@@ -183,14 +184,14 @@ An unobserved edge remains possible even when its sample count is zero."
                             ((:exit :nil :eq) (setf (arc-samples edge) taken))))
                         (push (list :site id :taken taken :fallthrough fall) log)))))
                  ((eq op :aref)
-                  (let ((site (site-for snapshot cfg id egcl.abi::+profile-layout+)))
+                  (let ((site (site-for snapshot cfg (or origin id) egcl.abi::+profile-layout+)))
                     (multiple-value-bind (tokens reason) (candidate-tokens site)
                       (when (eq reason :monomorphic)
                         (setf (instruction-layout-hint inst) (1- (first tokens))))
                       (push (list :site id :reason reason :layout
                                   (instruction-layout-hint inst)) log))))
                  ((member op '(:add :sub))
-                  (let ((site (site-for snapshot cfg id egcl.abi::+profile-tags+)))
+                  (let ((site (site-for snapshot cfg (or origin id) egcl.abi::+profile-tags+)))
                     (multiple-value-bind (tokens reason) (candidate-tokens site)
                       (when tokens
                         (setf (instruction-tag-hint inst)
@@ -211,10 +212,36 @@ An unobserved edge remains possible even when its sample count is zero."
                   decisions)))))
     (sort decisions #'< :key #'first)))
 
-(defun build-profiled-machine (core definition revision snapshot &key (target :x64) rotate)
+(defun grouping-policy (snapshot target)
+  ;; Charge every extra Core operation, including the new test and label.
+  ;; Keep these experimental budgets local to a single compilation.
+  (let ((budget (ecase target (:x64 50) (:arm64 38))))
+    (lambda (cfg test body)
+      (let* ((site (site-for snapshot cfg (instruction-id test) egcl.abi::+profile-branch+))
+             (samples (profile-samples site))
+             (trips (and site (second (assoc 1 (profile-site-bins site)))))
+             (cost (+ 2 (* 3 (length body)))))
+        (when (and trips (>= samples 1024) (<= cost budget)
+                   (= (profile-site-last-seen site) (profile-snapshot-epoch snapshot))
+                   (>= trips (* 16 (max 1 (- samples trips))))
+                   ;; A side exit also ends a trip sequence. Require
+                   ;; evidence that each such branch usually falls through.
+                   (loop for (id op) in body always
+                     (or (not (eq op :branch-eq))
+                         (let* ((edge (site-for snapshot cfg id egcl.abi::+profile-branch+))
+                                (n (profile-samples edge))
+                                (fall (and edge (second (assoc 1 (profile-site-bins edge))))))
+                           (and fall (>= n 256) (>= (* 100 fall) (* 99 n))
+                                (= (profile-site-last-seen edge)
+                                   (profile-snapshot-epoch snapshot)))))))
+          (decf budget cost)
+          t)))))
+
+(defun build-profiled-machine (core definition revision snapshot &key (target :x64) rotate group)
   "Apply site feedback before selection so allocation sees weighted edges
 and recovery uses for precisely the arithmetic guards we actually emit."
-  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate)
+  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate
+                          :group (and group (grouping-policy snapshot target)))
     (let* ((weights (apply-profile-weights cfg snapshot))
            (machine (select-machine-function cfg regions analysis target :profile)))
       (values (attach-assignment (attach-liveness machine) (register-bank target))

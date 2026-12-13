@@ -67,3 +67,78 @@
           (7 (assert (gethash inst (range-analysis-safe analysis)))
              (assert (equal '(0 . 9) (first (gethash inst (range-analysis-inputs analysis))))))
           (10 (assert (equal '(10 . 10) (first (gethash inst (range-analysis-inputs analysis)))))))))))
+
+(defun group-core ()
+  (make-core-function
+   :arity 5 :homes 7
+   :operations '((1 :constant 5 1)
+                 (2 :label head) (3 :poll) (4 :exit-ge 0 1 done)
+                 (5 :branch-eq 0 2 done) (6 :aref 6 3 0)
+                 (7 :add 4 4 6) (8 :add 0 0 5) (9 :jump head)
+                 (10 :label done) (11 :return 4 0 3))))
+
+(defun group-machine (target)
+  (let* ((core (group-core))
+         (machine (build-assigned-machine core 223 1 :target target :group t :guard-fixnums t))
+         (cfg (machine-function-cfg machine))
+         (ops (core-function-operations (cfg-core cfg))))
+    (assert (eq core (cfg-original cfg)))
+    (assert (= 12 (hash-table-count (cfg-origins cfg))))
+    (assert (= 1 (count :short-group ops :key #'second)))
+    (assert (= 4 (count :aref ops :key #'second)))
+    (assert (= 1 (count :poll ops :key #'second)))
+    (verify-cfg-ssa cfg)
+    machine))
+
+(let ((core (rotation-core)))
+  (multiple-value-bind (cfg loops) (build-loop-ssa core 220 1)
+    (assert (eq core (grouped-core cfg loops)))))
+
+;; Pure branches must finish their blocks even when the first cloned
+;; operation is an ordinary load instead of another conditional exit.
+(let ((core (group-core)))
+  (setf (core-function-operations core)
+        (remove 5 (core-function-operations core) :key #'first))
+  (let* ((machine (build-assigned-machine core 223 1 :group t :guard-fixnums t))
+         (cfg (machine-function-cfg machine)))
+    (assert (cfg-origins cfg))
+    (assert (loop for block in (cfg-blocks cfg)
+                  for last = (car (last (bb-instructions block)))
+                  thereis (and last (eq (instruction-op last) :short-group)
+                               (= 2 (length (bb-outgoing block))))))))
+
+(defun profiled-group (target)
+  (flet ((feedback (trips exits stops)
+           (merge-profile-epoch
+            (make-profile-snapshot)
+            (list `(:egcl-profile 1
+                    (223 1 4 ,egcl.abi::+profile-branch+ ,(+ trips exits) 0 (1 ,trips) (2 ,exits))
+                    (223 1 5 ,egcl.abi::+profile-branch+ ,(+ trips stops) 0 (1 ,trips) (2 ,stops))
+                    (223 1 6 ,egcl.abi::+profile-layout+ 1024 0
+                         (,(1+ egcl.abi::+simple-vector-layout+) 1024))
+                    (223 1 7 ,egcl.abi::+profile-tags+ 1024 0 (1 1024))))
+            (constantly t)))
+         (job (snapshot)
+           (build-profiled-machine (group-core) 223 1 snapshot :target target :group t)))
+    (let* ((hot (feedback 4096 8 1))
+           (machine (job hot)))
+      (dolist (snapshot (list (make-profile-snapshot) (feedback 500 1 1)
+                              (feedback 4096 512 1) (feedback 4096 8 500)
+                              (merge-profile-epoch hot nil (constantly t))))
+        (assert (null (cfg-origins (machine-function-cfg (job snapshot))))))
+      (assert (cfg-origins (machine-function-cfg machine)))
+      (let ((guards (selected-guards machine)))
+        (assert (= 4 (count :guard-add guards :key #'second)))
+        (assert (= 4 (count :guard-aref guards :key #'second))))
+      machine)))
+
+;; Preserve a scalar loop if there is an extra safepoint, the body
+;; exceeds the growth budget, or fresh operation IDs would wrap.
+(dolist (extra (list '((12 :poll))
+                     (loop for id from 12 to 24 collect (list id :copy 4 4))
+                     '((#xffffffff :copy 4 4))))
+  (let* ((core (group-core)) (ops (core-function-operations core)))
+    (setf (core-function-operations core)
+          (append (subseq ops 0 4) extra (nthcdr 4 ops)))
+    (multiple-value-bind (cfg loops) (build-loop-ssa core 223 1)
+      (assert (eq core (grouped-core cfg loops))))))

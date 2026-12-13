@@ -9,7 +9,7 @@
   instructions incoming outgoing canonical index idom children frontier depth parameters start end
   (use 0) (kill 0) (live-in 0) (live-out 0) (phis 0))
 (defstruct (arc (:constructor arc (from to kind))) from to kind arguments samples)
-(defstruct cfg core entry blocks definition revision initial)
+(defstruct cfg core entry blocks definition revision initial original origins)
 
 (defun decode-instruction (form core)
   (destructuring-bind (id op . args) form
@@ -214,7 +214,7 @@
                          (instruction-reads commit) nil
                          (instruction-writes inst) nil)
                    (push commit (bb-instructions current))))
-                ((or (not (eq effect :pure)) (member control '(:eq :nil)))
+                ((or (not (eq effect :pure)) (member control '(:eq :nil :exit)))
                  (setf fallthrough (if (egcl.abi::after-call-p
                                         contract (egcl.abi::core-safepoint
                                                   contract (instruction-args inst)))

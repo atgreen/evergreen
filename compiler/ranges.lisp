@@ -125,9 +125,15 @@
                analysis)))
     analysis))
 
-(defun build-analyzed-ssa (core definition revision &key rotate)
+(defun build-analyzed-ssa (core definition revision &key rotate group)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
-    (when rotate
+    (when group
+      (multiple-value-bind (ordered origins) (grouped-core cfg regions group)
+        (when origins
+          (multiple-value-bind (next loops) (build-loop-ssa ordered definition revision)
+            (when (check-group-recovery next cfg origins)
+              (setf cfg next regions loops))))))
+    (when (and rotate (not (cfg-origins cfg)))
       (let ((ordered (rotated-core cfg regions)))
         (unless (eq core ordered)
           (multiple-value-setq (cfg regions) (build-loop-ssa ordered definition revision)))))
