@@ -19,6 +19,7 @@ struct Checked {
     text_len: usize,
     metadata: Metadata,
     patches: Vec<(u32, Destination)>,
+    target: crate::verify::Target,
 }
 
 impl Preflight {
@@ -42,6 +43,7 @@ impl Preflight {
                 text_len: obj.text.len(),
                 metadata: obj.metadata,
                 patches: obj.patches,
+                target: obj.target,
             });
         }
         true
@@ -65,6 +67,7 @@ impl Preflight {
             text: &bytes[bytes.len() - checked.text_len..],
             metadata: checked.metadata,
             patches: checked.patches,
+            target: checked.target,
         })
     }
 }

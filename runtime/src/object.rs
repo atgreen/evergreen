@@ -5,6 +5,8 @@ use crate::{
 };
 use std::collections::HashSet;
 
+mod s390x;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
     Format,
@@ -97,6 +99,8 @@ pub struct Metadata {
 }
 
 pub struct Verified<'a> {
+    /// The instruction set the text was verified against.
+    pub(crate) target: Target,
     pub(crate) metadata: Metadata,
     pub(crate) text: &'a [u8],
     pub(crate) patches: Vec<(u32, Destination)>,
@@ -369,6 +373,9 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
 /// Only accepts the fixed-home x86-64 template subset. Treat all homes as
 /// tagged at every call. Instruction selection itself is trusted.
 pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
+    if bytes.get(4..8) == Some(LINUX_S390X.to_le_bytes().as_slice()) {
+        return s390x::verify(bytes);
+    }
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {
         return Err(LoadError::Format);
@@ -1001,6 +1008,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
     }
     Ok(Verified {
+        target: Target::LinuxX64,
         metadata: Metadata {
             osr_sources,
             osr_entries,

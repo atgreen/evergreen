@@ -15,6 +15,10 @@
   (if warm (values 29 8) (values 27 16)))
 (defun trip-thresholds () '(1 4 16))
 
+(defvar *object-target* +linux-x64+ "ABI target identifier written into each EGC1 header.")
+(defvar *target-feature* :x86-64 "Target architecture feature visible to compiled source.")
+(defvar *baseline-emitter* nil
+  "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
 (defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, T adds sampling.")
 
@@ -941,7 +945,7 @@
                    (progn (word32 a) (word32 kind) (word32 b)))))
       (check-type fixups (unsigned-byte 31))
       (mapc #'word32
-            (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
+            (list +object-magic+ *object-target* +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
                   definition revision frame
                   (logior homes (if minimum (logior #x80000000 (if rest-p (ash arity 16) 0))
@@ -973,6 +977,10 @@
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle)
   "Return an installable object. Each operation starts with its stable ID."
+  (when *baseline-emitter*
+    (return-from emit-baseline
+      (funcall *baseline-emitter* definition revision arity homes operations
+               minimum rest-p selected encoder layout shuffle)))
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))

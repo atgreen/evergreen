@@ -16,7 +16,7 @@ use crate::{
     data::{Numbers, PackedString, Real, complex_key, rational_parts},
     heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Phase, Verified},
-    verify::header,
+    verify::{Target, header},
 };
 use packets::Packets;
 use std::{
@@ -45,6 +45,25 @@ core::arch::global_asm!(
 
 const WINDOW: usize = 7 << 28;
 const PAGE: usize = 4096;
+
+/// The 32-bit relative field at window offset FIELD that reaches TARGET.
+/// x86-64 counts bytes from the end of the field in little-endian order.
+/// s390x RIL immediates count halfwords from the instruction start, two
+/// bytes before the field, in big-endian order.
+fn relative_field(field: usize, target: usize) -> Result<[u8; 4], LoadError> {
+    if cfg!(target_arch = "s390x") {
+        let delta = target as i64 - (field as i64 - 2);
+        if delta % 2 != 0 {
+            return Err(LoadError::Fixup);
+        }
+        let halfwords = i32::try_from(delta / 2).map_err(|_| LoadError::Fixup)?;
+        Ok(halfwords.to_be_bytes())
+    } else {
+        let delta =
+            i32::try_from(target as i64 - (field as i64 + 4)).map_err(|_| LoadError::Fixup)?;
+        Ok(delta.to_le_bytes())
+    }
+}
 
 fn protection_granule() -> usize {
     #[cfg(target_arch = "aarch64")]
@@ -1190,8 +1209,15 @@ impl Window {
         linking: bool,
         offset: usize,
     ) -> Result<usize, LoadError> {
-        // Verified currently describes only Linux x86-64 objects.
-        if !cfg!(target_arch = "x86_64") {
+        // Install only text verified for the host instruction set.
+        let host = if cfg!(target_arch = "x86_64") {
+            Some(Target::LinuxX64)
+        } else if cfg!(target_arch = "s390x") {
+            Some(Target::LinuxS390x)
+        } else {
+            None
+        };
+        if host != Some(obj.target) {
             return Err(LoadError::Format);
         }
         if !obj.metadata.osr_entries.is_empty() && baseline.is_none() {
@@ -1345,9 +1371,7 @@ impl Window {
                 }
             };
             let p = pos as usize;
-            let delta = i32::try_from(target as i64 - (start + p + 4) as i64)
-                .map_err(|_| LoadError::Fixup)?;
-            text[p..p + 4].copy_from_slice(&delta.to_le_bytes());
+            text[p..p + 4].copy_from_slice(&relative_field(start + p, target)?);
         }
         let data_size = (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(PAGE);
         if data_size > WINDOW - data_start {
