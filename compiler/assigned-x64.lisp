@@ -383,6 +383,7 @@
                       (when after (emit-return-barrier c core after id :after-call load store))))
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
+                  (when inline-encoder (funcall inline-encoder :stubs nil c load store))
                   (when osr-entries
                     (funcall osr-entries c load store))
                   (loop for (label pairs target) in (move-schedule-stubs schedule) do

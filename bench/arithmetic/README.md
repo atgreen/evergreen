@@ -539,3 +539,23 @@ NAMED selected guarded inlining and still had a substantial instruction
 gap. Both regressions persist across this sweep. These results apply to
 an opt-in single-owner experiment. It lacks a background queue, concurrent
 mutation, automatic OSR, repeated recompilation and production backoff.
+
+## Promoted inline loops on x86-64
+
+The [entry-check run](inline-entry-x64.csv) and [rotated run](inline-rotated-x64.csv)
+each used two randomized blocks of `python3 bench/adaptive.py OUTPUT --blocks 2`
+on a Linux Intel Core Ultra 7 255H. Each block visits all four offsets.
+The first run used the compiler in d5f5de9. The second places identity
+misses out of line, compares the poll slot directly, coalesces copies
+and rotates counted inline loops. The accumulator stays in one register.
+Profile counts follow the original body edge when rotation reverses the
+branch. Every AUTO process checked ratio recovery and redefinition for
+NAMED. The second run also exercised a short vector on the entry exit.
+
+Across eight NAMED samples, AUTO went from 19 to 15 instructions per
+element and from 2.371 to 1.805 median cycles per element. The latter
+ranged from 1.781 to 1.912, with SPEC at 1.807 (1.801 to 1.900).
+Median wall time fell from 0.476 to 0.394 ns per element. SPEC took
+0.397 ns in the second run. The two runs used separate processes and
+system load varied. Two blocks per offset provide pilot evidence only.
+The full timing gate and SBCL comparisons remain open.
