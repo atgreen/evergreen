@@ -82,10 +82,14 @@ struct Execution {
     instance: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     store_slot: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     vector: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    inline_entry: usize,
+    inline_data: *mut usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, inline_entry) == EXEC_INLINE_ENTRY as usize);
+    assert!(offset_of!(Execution, inline_data) == EXEC_INLINE_DATA as usize);
     assert!(offset_of!(Execution, vector) == EXEC_VECTOR as usize);
     assert!(offset_of!(Execution, instance) == EXEC_INSTANCE as usize);
     assert!(offset_of!(Execution, store_slot) == EXEC_STORE_SLOT as usize);
@@ -376,6 +380,7 @@ pub struct Window {
     pub numbers: Numbers,
     pub last_deopts: usize,
     packets: Packets,
+    inline_data: Vec<usize>,
 }
 
 impl Window {
@@ -449,6 +454,7 @@ impl Window {
             numbers: Numbers::default(),
             last_deopts: 0,
             packets: Packets::default(),
+            inline_data: Vec::new(),
         };
         window.protect(0, size, RW)?;
         // Pinned literal roots follow the binding slots on RW pages.
@@ -593,6 +599,12 @@ impl Window {
         // discard additional spill homes when resuming a smaller T1.
         let mut resized = false;
         for (_, dest) in &obj.patches {
+            if let Destination::Inline(t) = dest {
+                if t.base == 0 && t.homes * WORD != a.frame.tagged_end {
+                    return Err(LoadError::Resume);
+                }
+                resized = true;
+            }
             if let Destination::Resume(_, _, extent) = dest {
                 if extent.unwrap_or(b.frame.tagged_end) != a.frame.tagged_end {
                     return Err(LoadError::Resume);
@@ -681,6 +693,8 @@ impl Window {
         let mut new_sites = Vec::new();
         let data_start = page + n + guard_bytes;
         let mut text = obj.text.to_vec();
+        let mut next_arity = None;
+        let mut staging = 0;
         for (pos, to) in obj.patches {
             let target = match to {
                 Destination::Profile { kind, operation } => {
@@ -699,6 +713,55 @@ impl Window {
                     }
                 }
                 Destination::Local(off) => start + off as usize,
+                Destination::Inline(t) => {
+                    let id = if t.base == 0 {
+                        baseline.ok_or(LoadError::Resume)?
+                    } else {
+                        if next_arity.take() != Some(t.arity) {
+                            return Err(LoadError::Resume);
+                        }
+                        *observed
+                            .iter()
+                            .find(|&&id| {
+                                let m = &self.bodies[id].metadata;
+                                m.definition == t.definition && m.revision == t.revision
+                            })
+                            .ok_or(LoadError::Resume)?
+                    };
+                    let body = &self.bodies[id];
+                    let m = &body.metadata;
+                    if body.specialized
+                        || m.definition != t.definition
+                        || m.revision != t.revision
+                        || m.frame.tagged_end != t.homes * WORD
+                        || m.arity != (t.arity..=t.arity)
+                        || m.rest_start.is_some()
+                    {
+                        return Err(LoadError::Resume);
+                    }
+                    let phase = if t.descend {
+                        Phase::AfterCall
+                    } else {
+                        Phase::Before
+                    };
+                    let label = m
+                        .resumes
+                        .iter()
+                        .find(|r| r.operation == t.operation && r.phase == phase)
+                        .ok_or(LoadError::Resume)?;
+                    if label.packet != t.packet {
+                        return Err(LoadError::Resume);
+                    }
+                    staging = staging.max(t.total as usize);
+                    let pc = if t.descend {
+                        let (pc, arity) = label.direct_call.ok_or(LoadError::Resume)?;
+                        next_arity = Some(arity);
+                        pc
+                    } else {
+                        label.pc
+                    };
+                    body.start + pc as usize
+                }
                 Destination::ReturnBarrier(_) => page + n + observed.len() * 8,
                 Destination::Resume(op, phase, _) => {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
@@ -761,6 +824,14 @@ impl Window {
         let data_size = (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(PAGE);
         if data_size > WINDOW - data_start {
             return Err(LoadError::Memory);
+        }
+        // One mutator owns this buffer. It holds tagged data only in
+        // a no-poll interval, ending before the first T1 instruction.
+        if staging > self.inline_data.len() {
+            self.inline_data
+                .try_reserve(staging - self.inline_data.len())
+                .map_err(|_| LoadError::Memory)?;
+            self.inline_data.resize(staging, 0);
         }
         self.protect(page, n + guard_bytes + data_size, RW)?;
         for &(site, offset) in &new_sites {
@@ -1004,6 +1075,8 @@ impl Window {
             instance,
             store_slot,
             vector: allocate_vector,
+            inline_entry: 0,
+            inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,
             arity_error: 1,
             nil,
