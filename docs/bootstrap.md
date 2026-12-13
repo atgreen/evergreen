@@ -466,8 +466,10 @@ The [input probe](../tests/selfhost/input.lisp) compiles the unchanged
 reader through CHARACTER-TOKEN. It checks comment skipping, lookahead,
 dynamic *READ-EVAL* bindings, named characters and suppressed tokens.
 Both macro helpers and native code use the same [case functions](../lisp/case.lisp).
-The checked-in table contains reciprocal uppercase and lowercase pairs
-from Unicode 18.0.0. Rebuild it with `sbcl --script abi/case-table.lisp
+The two tables index the same 1,498 reciprocal Unicode 18.0.0 pairs
+by lowercase and uppercase code point respectively. CHAR-DOWNCASE
+and CHAR-UPCASE use a direct ASCII path and the same binary search
+for non-ASCII characters. Characters outside these pairs are unchanged. Rebuild it with `sbcl --script abi/case-table.lisp
 /path/to/UnicodeData.txt` from the repository root. No Unicode database
 is required at runtime. The [integer probe](../tests/selfhost/integer.lisp) runs TOKEN
 with the actual world constructor, package lookup and symbol interning.

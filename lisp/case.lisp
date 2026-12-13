@@ -3,23 +3,31 @@
   (%require (typep n '(integer 0 4294967293)))
   n)
 
+(defun %lookup-case (c pairs)
+  ;; Each key is followed by its mapping. The shared step list works
+  ;; in both directions because only reversible pairs are admitted.
+  (let ((code (char-code c)) (low -2))
+    (dolist (step (%case-steps))
+      (let ((i (+ low step)))
+        (when (typep (- (length pairs) i) '(integer 1 1114111))
+          (let ((key (char-code (char pairs i))))
+            (when (eq key code) (return-from %lookup-case (char pairs (+ i 1))))
+            (when (typep (- code key) '(integer 1 1114111)) (setf low i))))))
+    c))
+
 (defun %char-upcase (c)
   (let ((code (char-code c)))
     (cond ((typep code '(integer 97 122))
            (char "ABCDEFGHIJKLMNOPQRSTUVWXYZ" (- code 97)))
           ((typep code '(integer 0 127)) c)
-          (t
-           ;; Each pair contains the lowercase key and its uppercase value.
-           ;; Probe a descending power of two at a time. This avoids
-           ;; loading the numeric library just to halve a search range.
-           (let ((pairs (%uppercase-pairs)) (low -2))
-             (dolist (step (%case-steps))
-               (let ((i (+ low step)))
-                 (when (typep (- (length pairs) i) '(integer 1 1114111))
-                   (let ((key (char-code (char pairs i))))
-                     (when (eq key code) (return-from %char-upcase (char pairs (+ i 1))))
-                     (when (typep (- code key) '(integer 1 1114111)) (setf low i))))))
-             c)))))
+          (t (%lookup-case c (%uppercase-pairs))))))
+
+(defun %char-downcase (c)
+  (let ((code (char-code c)))
+    (cond ((typep code '(integer 65 90))
+           (char "abcdefghijklmnopqrstuvwxyz" (- code 65)))
+          ((typep code '(integer 0 127)) c)
+          (t (%lookup-case c (%lowercase-pairs))))))
 
 (defun %string-equal (left right &key (start1 0) end1 (start2 0) end2)
   (let* ((a (string left)) (b (string right))
@@ -35,12 +43,19 @@
         (setf start1 (+ start1 1) start2 (+ start2 1))))
     t))
 
-(defun %string-upcase (designator &key (start 0) end)
+(defun %convert-case (designator start end upper)
   (let* ((text (string designator)) (n (length text)) (stop (or end n)))
     (%size (- n (%size stop)))
     (%size (- stop (%size start)))
     (let ((result (copy-seq text)))
       (loop while (not (eq start stop)) do
-        (setf (char result start) (%char-upcase (char text start))
+        (setf (char result start) (if upper (%char-upcase (char text start))
+                                     (%char-downcase (char text start)))
               start (+ start 1)))
       result)))
+
+(defun %string-upcase (designator &key (start 0) end)
+  (%convert-case designator start end t))
+
+(defun %string-downcase (designator &key (start 0) end)
+  (%convert-case designator start end nil))

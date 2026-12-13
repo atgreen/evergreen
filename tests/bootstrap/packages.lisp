@@ -13,7 +13,8 @@
 (load "../../lisp/case.lisp")
 (let ((pairs (%uppercase-pairs)))
   (loop for i from 0 below (length pairs) by 2
-        do (assert (eql (%char-upcase (char pairs i)) (char pairs (1+ i)))))
+        do (assert (eql (%char-upcase (char pairs i)) (char pairs (1+ i))))
+           (assert (eql (%char-downcase (char pairs (1+ i))) (char pairs i))))
   (assert (not (%string-equal "ß" "SS")))
   (assert (not (%string-equal "ı" "i"))))
 (load "../../compiler/bootstrap/packages.lisp")

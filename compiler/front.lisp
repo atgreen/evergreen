@@ -99,7 +99,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
-                                    "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
+                                    "WRITE-STRING" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
                       ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
@@ -117,7 +117,7 @@ slots. Assign each ID before following any edge, including backedges."
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "INTERSECTION" "SET-EXCLUSIVE-OR" "MAKE-SEQUENCE"
                                         "LIST-LENGTH" "DELETE-DUPLICATES" "REMOVE-DUPLICATES"
-                                        "SORT" "EQUALP" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
+                                        "SORT" "EQUALP" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING-DOWNCASE" "CHAR-DOWNCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"

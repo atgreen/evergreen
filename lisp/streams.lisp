@@ -58,6 +58,10 @@
   (%send stream (make-string 1 :initial-element ch))
   ch)
 
+(defun %princ (object &optional (stream t))
+  (%format (or stream t) "~A" object)
+  object)
+
 (defun %string (designator)
   (if (stringp designator) designator
       (if (characterp designator) (make-string 1 :initial-element designator)

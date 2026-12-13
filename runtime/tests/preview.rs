@@ -1990,6 +1990,25 @@ fn condition_clusters_and_transfers() {
 }
 
 #[test]
+fn unix_namestring_primitives() {
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                r#"(let ((s (make-string-output-stream)) (word (copy-seq "ÆBΣZ")))
+                     (values (string-downcase word :start 1 :end 3) word
+                             (string-downcase :ASDF) (char-downcase #\Λ)
+                             (eq word (princ word s)) (princ #\/ s)
+                             (get-output-stream-string s)))"#,
+            ],
+            Ok("\"ÆbσZ\"\n\"ÆBΣZ\"\n\"asdf\"\n#\\λ\nT\n#\\/\n\"ÆBΣZ/\"\n"),
+        );
+    }
+}
+
+#[test]
 fn string_output_streams() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/output.lisp");
     for tier in ["T1", "allocated"] {

@@ -4,13 +4,37 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == unix ]]; then
+            sed '/^;;; Absolute and relative pathnames/,$d' "$root/lisp/asdf.lisp" >"$work/unix.lisp"
+            cd "$work"
+            cat >>unix.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun unix-probe ()
+    (list (multiple-value-list
+           (uiop/pathname:split-unix-namestring-directory-components "/α/./../dir//text.lisp"))
+          (multiple-value-list
+           (uiop/pathname:split-unix-namestring-directory-components "a/../b" :dot-dot :up :ensure-directory t))
+          (multiple-value-list (uiop/pathname:split-name-type ".init"))
+          (multiple-value-list (uiop/pathname:split-name-type "x.a.b"))
+          (uiop/pathname:unix-namestring (pathname "/src/../foo.lisp"))
+          (string-downcase :ASDF)
+          (string-downcase "ÆBΣZ" :start 1 :end 3))))
+(defmacro expand-unix () (list 'quote (unix-probe)))
+(defun main () (values (expand-unix) (unix-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" unix.lisp >result
+            expected='((:ABSOLUTE ("α" :BACK "dir") "text.lisp" NIL) (:RELATIVE ("a" :UP "b") NIL NIL) (".init" NIL) ("x.a" "b") "/src/../foo.lisp" "asdf" "ÆbσZ")'
+            printf '%s\n' "$expected" "$expected" | diff -u - result
+            exit 0
         fi
         if [[ $1 == paths ]]; then
             sed '/^;;; Some pathname predicates/,$d' "$root/lisp/asdf.lisp" >"$work/paths.lisp"
@@ -382,7 +406,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
