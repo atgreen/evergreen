@@ -103,6 +103,8 @@
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
 (defun %report (condition)
+  (when (%match condition 'unbound-variable)
+    (return-from %report (format nil "Unbound variable ~S" (%cell-error-name condition))))
   (when (%match condition 'undefined-function)
     (return-from %report (format nil "Undefined function ~S" (%cell-error-name condition))))
   (let ((report (%condition-report condition)))

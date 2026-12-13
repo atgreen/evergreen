@@ -325,6 +325,7 @@ printf '%s\n' "$expected" "$expected" | diff -u - actual
 file undefined.lisp >actual
 diff -u <(echo MISSING) actual
 bad_file '(defun main () (missing))' 'Undefined function MISSING'
+bad_file "(defun main () (symbol-value 'missing-binding))" "Unbound variable MISSING-BINDING"
 echo '(defun main () 1) (defun main () 2)' >redefined-entry.lisp
 file redefined-entry.lisp | diff -u <(echo 2) -
 env -i PATH=/nonexistent "$bin" --trace --cold roots fixture >actual 2>trace

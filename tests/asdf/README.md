@@ -50,9 +50,12 @@ A successful prefix probe establishes only the behavior it exercises.
 In particular, advancing through source forms during expansion does
 not establish that the corresponding load actions have run. The hosted
 provider requires EVAL while lowering LOAD-UIOP-DEBUG-UTILITY. The
-standalone compiler can defer unresolved calls to execution and has
-reached the ASDF source registry. Use `native` for the full standalone
-test and check both process launches.
+standalone compiler has expanded the complete file and entered the
+generated T1 program. It can defer unresolved calls to execution.
+Use `native` to check initialization and both system loads. To locate
+a failure, run the combined source and driver with `--trace --cold-file`.
+The first T1 entry runs the compiler. The second runs the load actions
+and then the driver.
 
 The native, sbcl and egcl commands each create a private tree and cache. The cold
 process checks the version and advertised feature, exercises UIOP lookup,
