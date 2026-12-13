@@ -154,6 +154,9 @@ pub fn maps(
         return Err(Error::Site);
     }
     let mut previous = None;
+    // T1 shares one live slice across a body's safepoints. Its validity
+    // depends on this frame and target, plus the site's register rules.
+    let (mut poll_live, mut return_live) = (None, None);
     for (&(pc, site), map) in sites.iter().zip(maps) {
         if pc >= text_len
             || (pc == 0 && site == Site::Return)
@@ -164,6 +167,13 @@ pub fn maps(
             return Err(Error::Site);
         }
         previous = Some(pc);
+        let checked = match site {
+            Site::Poll => &mut poll_live,
+            Site::Return => &mut return_live,
+        };
+        if checked.is_some_and(|live| std::ptr::eq(live, map.live)) {
+            continue;
+        }
         let mut occupied = HashSet::new();
         for &(loc, kind) in map.live {
             match kind {
@@ -181,6 +191,7 @@ pub fn maps(
                 return Err(Error::Location);
             }
         }
+        *checked = Some(map.live);
     }
     Ok(())
 }

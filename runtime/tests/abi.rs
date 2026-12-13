@@ -287,3 +287,35 @@ fn malformed_frames_and_pc_directories() {
         Err(Error::Site)
     );
 }
+
+#[test]
+fn shared_liveness_still_checks_site_kind_length_and_pc() {
+    let pair = |first, second, sites: [(u32, Site); 2]| {
+        let rows = [
+            Map {
+                pc: 4,
+                site: Site::Poll,
+                live: first,
+            },
+            Map {
+                pc: 8,
+                site: sites[1].1,
+                live: second,
+            },
+        ];
+        maps(LinuxX64, FRAME, 12, &sites, &rows)
+    };
+    let regs = [(Register(0), MAP_TAGGED)];
+    let slots = [(Stack(-8), MAP_TAGGED); 2];
+    let polls = [(4, Site::Poll), (8, Site::Poll)];
+    assert_eq!(pair(&regs, &regs, polls), Ok(()));
+    assert_eq!(
+        pair(&regs, &regs, [polls[0], (8, Site::Return)]),
+        Err(Error::Location)
+    );
+    assert_eq!(pair(&slots[..1], &slots, polls), Err(Error::Location));
+    assert_eq!(
+        pair(&regs, &regs, [polls[0], (9, Site::Poll)]),
+        Err(Error::Site)
+    );
+}
