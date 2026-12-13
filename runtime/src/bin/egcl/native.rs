@@ -482,8 +482,15 @@ fn load_error(e: LoadError) -> String {
     format!("invalid native unit: {e:?}")
 }
 
+// The listing decodes x86-64 only. Other targets refuse the request.
+#[cfg(not(target_arch = "x86_64"))]
+fn disassemble(_: &Window, _: usize, _: &str, _: &str) -> Result<(), String> {
+    Err("--disassemble is available only on x86-64".into())
+}
+
 // Adapted from Evergreen c0926876 format_native_listing. Use verified
 // maps instead of recognizing deoptimization stubs from opcode patterns.
+#[cfg(target_arch = "x86_64")]
 fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), String> {
     use iced_x86::{Decoder, DecoderOptions, Formatter, NasmFormatter, OpKind};
     use std::collections::BTreeMap;
