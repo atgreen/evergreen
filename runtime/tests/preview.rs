@@ -1103,3 +1103,42 @@ fn quoted_cons_graphs() {
         );
     }
 }
+
+#[test]
+fn managed_simple_vectors() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/vectors.lisp");
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, expected| {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            )
+        };
+        for (entry, expected) in [
+            ("main", "T\n4\n0\n:SAME\nT\n0\n0\nNIL\nNIL\nNIL\n"),
+            ("order-test", "0\n1\n:NEW\n:NEW\n1\n0\n"),
+            ("lengths", "12\n2\n0\n3\nA\n:Y\n"),
+        ] {
+            let trace = call(entry, Ok(expected));
+            assert!(trace.contains("deoptimizations=0"), "{trace}");
+        }
+        let trace = call("pressure", Ok("T\n:LIVE\n64\n2\n"));
+        if tier == "T2" {
+            assert!(!trace.contains("deoptimizations=0"), "{trace}");
+        }
+        for entry in [
+            "bad-index",
+            "negative-index",
+            "bad-length",
+            "bad-target",
+            "bad-svref",
+        ] {
+            let trace = call(entry, Err("type error"));
+            if tier == "T2" {
+                assert!(trace.contains("deoptimizations=1"), "{trace}");
+            }
+        }
+    }
+}

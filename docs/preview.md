@@ -135,6 +135,24 @@ For example, this call prints 9 followed by 1 through 6 on separate lines.
 target/release/egcl --tier T2 --entry spread --script tests/preview/stack-arguments.lisp 9
 ```
 
+[Simple vectors](../tests/preview/vectors.lisp) can hold arbitrary tagged
+values. VECTOR evaluates its elements left to right. MAKE-ARRAY takes a
+single fixnum dimension, an optional literal element type T and an
+optional `:initial-element`. An omitted initializer currently yields
+NIL. Adjustable arrays, fill pointers, specialized element types,
+displacement and `:initial-contents` are outside this path.
+
+Both tiers support AREF, SVREF and their two-argument SETF places on
+simple vectors. The place operands are saved before evaluating the
+value. Type and bounds guards run before mutation. ARRAY-TOTAL-SIZE
+reads the size of a simple vector or string. LENGTH also walks proper
+lists. Return elements or lengths to the diagnostic printer.
+
+```sh
+target/release/egcl --tier T2 --script tests/preview/vectors.lisp
+target/release/egcl --tier T2 --trace --entry pressure --script tests/preview/vectors.lisp
+```
+
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
 counted DOTIMES and LOOP, named calls, FUNCALL of a named function,

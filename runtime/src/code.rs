@@ -80,10 +80,12 @@ struct Execution {
         unsafe extern "C" fn(*mut Execution, *const usize, *const usize, usize, usize) -> usize,
     instance: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     store_slot: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    vector: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, vector) == EXEC_VECTOR as usize);
     assert!(offset_of!(Execution, instance) == EXEC_INSTANCE as usize);
     assert!(offset_of!(Execution, store_slot) == EXEC_STORE_SLOT as usize);
     assert!(offset_of!(Execution, pack) == EXEC_PACK as usize);
@@ -125,8 +127,30 @@ unsafe extern "C" fn instance(
     let exec = unsafe { &mut *exec };
     let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    if let Some(word) = objects.instance(layout, slots) {
-        if objects.due() && !exec.context.is_null() {
+    let result = objects.instance(layout, slots);
+    allocation_result(exec, result, objects.due())
+}
+
+unsafe extern "C" fn allocate_vector(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    let result = match (mode, args) {
+        (0, values) => objects.vector(values.iter().copied()),
+        (1, &[size, initial]) => objects.vector(std::iter::repeat_n(initial, size >> 1)),
+        _ => None,
+    };
+    allocation_result(exec, result, objects.due())
+}
+
+fn allocation_result(exec: &mut Execution, result: Option<usize>, due: bool) -> usize {
+    if let Some(word) = result {
+        if due && !exec.context.is_null() {
             exec.poll = Some(poll);
         }
         word
@@ -146,7 +170,13 @@ unsafe extern "C" fn store_slot(
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
     // Publish inline cons allocations before testing the new edge for youth.
     heap.advance(exec.cons_next);
-    if len == 2 && heap.store_slot(unsafe { *ptr }, index as usize, unsafe { *ptr.add(1) }) {
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let stored = match *args {
+        [object, value] => heap.store_slot(object, index as usize, value),
+        [vector, subscript, value] => heap.store_element(vector, subscript >> 1, value),
+        _ => false,
+    };
+    if stored {
         return 1;
     }
     exec.pending = exec.storage_error;
@@ -817,6 +847,7 @@ impl Window {
             save_rest: packets::save_rest,
             instance,
             store_slot,
+            vector: allocate_vector,
             pending: 0,
             arity_error: 1,
             nil,
