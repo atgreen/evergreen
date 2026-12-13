@@ -5,6 +5,7 @@
   (assert (member :asdf3.3 *features*))
   (assert (eq (find-package :cl) (uiop:find-package* :common-lisp)))
   (assert (null (uiop:find-package* :egcl-asdf-absent nil)))
+  (format t "EGCL-ASDF-LOADED ~A ~A~%" (lisp-implementation-type) (asdf:asdf-version))
   (asdf:load-asd (truename "egcl-asdf-probe.asd"))
   (asdf:load-system "egcl-asdf-probe")
   (assert (= 42 (uiop:symbol-call :egcl-asdf-probe :answer)))

@@ -50,9 +50,11 @@ A successful prefix probe establishes only the behavior it exercises.
 In particular, advancing through source forms during expansion does
 not establish that the corresponding load actions have run. The hosted
 provider requires EVAL while lowering LOAD-UIOP-DEBUG-UTILITY. The
-standalone compiler has expanded the complete file and entered the
-generated T1 program. It can defer unresolved calls to execution.
-Use `native` to check initialization and both system loads. To locate
+standalone compiler has compiled the complete file and run its
+initializers. The driver prints `EGCL-ASDF-LOADED` after checking
+the version, feature and UIOP lookups. Only `EGCL-ASDF-PASS` on
+both launches and an unchanged compilation log establish the system
+load and cache result. To locate
 a failure, run the combined source and driver with `--trace --cold-file`.
 The first T1 entry runs the compiler. The second runs the load actions
 and then the driver.

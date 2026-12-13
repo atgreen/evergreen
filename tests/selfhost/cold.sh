@@ -29,7 +29,7 @@ printf '%s\n' '(T T 41 3 (10) NIL T NIL)' '(T T 41 3 (10) NIL T NIL)' 42 '(:LEFT
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/instances.lisp |
     diff -u "$out/instances.expected" -
 # A fresh FASL load keeps compile-only methods out of the runtime.
-for probe in early-generic shared-reader modules; do
+for probe in early-generic shared-reader modules package-order; do
     sbcl --noinform --no-sysinit --no-userinit --non-interactive \
         --eval "(compile-file \"tests/selfhost/$probe.lisp\" :output-file \"$out/$probe.fasl\")" >/dev/null
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/$probe.fasl" \

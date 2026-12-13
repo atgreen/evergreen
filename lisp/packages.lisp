@@ -66,31 +66,38 @@
 (defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
   canonical aliases uses entries shadows users)
 
-(defstruct (%registry (:constructor %new-registry (names homes packages docs)) (:copier nil))
-  names homes packages docs)
+(defstruct (%registry (:constructor %new-registry (names homes packages docs pending)) (:copier nil))
+  names homes packages docs pending)
 
-(defun %load (descriptors)
-  (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq)))
+;; Preserve the symbol objects embedded in compiled code. Delay exposure
+;; through SYMBOL-PACKAGE until the registration itself has succeeded.
+(defun %descriptor-package (row)
+  (let* ((entries (fourth row))
+         (symbols (make-hash-table :test 'equal :size (length entries))))
+    (dolist (entry entries)
+      (setf (gethash (first entry) symbols) (cddr entry)))
+    (%new (first row) (second row) nil symbols (fifth row))))
+
+(defun %install-homes (row pkg homes docs)
+  (when (sixth row) (setf (gethash (cons pkg t) docs) (sixth row)))
+  (dolist (entry (fourth row))
+    (when (second entry)
+      (setf (gethash (cdddr entry) homes) pkg))))
+
+(defun %load (descriptors &optional startup)
+  (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq))
+        (pending (make-hash-table :test 'equal)))
     (let ((packages nil) (docs (make-hash-table :test 'equal)))
-      (loop while descriptors do
-        (let* ((row (car descriptors)) (name (car row)) (aliases (car (cdr row)))
-               (uses (car (cdr (cdr row)))) (entries (car (cdr (cdr (cdr row)))))
-               (symbols (make-hash-table :test 'equal :size (length entries)))
-               (shadows (car (cdr (cdr (cdr (cdr row))))))
-               (pkg (%new name aliases uses symbols shadows)))
-          (when (sixth row) (setf (gethash (cons pkg t) docs) (sixth row)))
-          (push pkg packages)
-          (setf (gethash name table) pkg)
-          (loop while aliases do
-            (progn (setf (gethash (car aliases) table) pkg)
-                   (setf aliases (cdr aliases))))
-          (loop while entries do
-            (let ((entry (car entries)))
-              (when (car (cdr entry))
-                (setf (gethash (cdr (cdr (cdr entry))) homes) pkg))
-              (setf (gethash (car entry) symbols) (cdr (cdr entry)))
-              (setf entries (cdr entries))))
-          (setf descriptors (cdr descriptors))))
+      (dolist (row descriptors)
+        (let ((name (first row)))
+          (if (and startup (not (member name startup :test #'equal)))
+              (setf (gethash name pending) row)
+              (let ((pkg (%descriptor-package row)))
+                (%install-homes row pkg homes docs)
+                (setf (%package-uses pkg) (third row))
+                (push pkg packages)
+                (setf (gethash name table) pkg)
+                (dolist (alias (second row)) (setf (gethash alias table) pkg))))))
       ;; Resolve both directions only after all aliases are registered.
       (loop for pkg in packages do
         (let ((parents nil))
@@ -99,7 +106,7 @@
               (push parent parents)
               (push pkg (%package-users parent))))
           (setf (%package-uses pkg) parents)))
-      (%new-registry table homes packages docs))))
+      (%new-registry table homes packages docs pending))))
 
 ;;; Evergreen lib/boot.lisp uses one EQUAL table for all documentation
 ;;; kinds. Scope it to this registry and release keys on removal.
@@ -498,8 +505,22 @@
     (not (eq i (length b)))))
 
 (defun %make-package (name &key nicknames use)
-  (let ((pkg (%new (string name) nil nil (make-hash-table :test 'equal) nil)))
-    (%register pkg name nicknames use t)))
+  (let* ((canonical (string name))
+         (pending (%registry-pending *registry*))
+         (row (gethash canonical pending))
+         (pkg (if row (%descriptor-package row)
+                  (%new canonical nil nil (make-hash-table :test 'equal) nil))))
+    (%register pkg name nicknames use t)
+    (when row
+      (%install-homes row pkg (%registry-homes *registry*) (%registry-docs *registry*))
+      (remhash canonical pending))
+    pkg))
+
+(defun %publish-package (name)
+  (let ((row (gethash name (%registry-pending *registry*))))
+    (if row
+        (%make-package name :nicknames (second row) :use (third row))
+        (%resolve name))))
 
 (defun %rename-package (designator new-name &optional nicknames)
   (%register (%resolve designator) new-name nicknames nil nil))

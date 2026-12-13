@@ -433,7 +433,7 @@
     (install-condition-macros s)
     s))
 
-(defun cold-package-entry (s entry descriptors current initializers path truename)
+(defun cold-package-entry (s entry descriptors startup current initializers path truename)
   ;; A compiler image can be entered repeatedly. Publish its registry
   ;; and run the load thunks only on the first entry.
   (let* ((pkg (world-package-library (session-world s)))
@@ -444,7 +444,7 @@
          (declare (special ,registry))
          (if (,(intern "%READ-CELL" pkg) ',registry nil) nil
              (progn
-               (,store ,registry (,(intern "%LOAD" pkg) ',descriptors))
+               (,store ,registry (,(intern "%LOAD" pkg) ',descriptors ',startup))
                (,store ,(standard-name s "*PACKAGE*")
                        (,(standard-name s "FIND-PACKAGE") ,current))
                (,store ,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
@@ -466,6 +466,8 @@
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil) (entry nil) (serial 0)
+        (startup (public-package-names (session-world s)))
+        (start-package (public-package-name (session-world s) (world-current (session-world s))))
         (world (session-world s)))
     (labels ((private-name (prefix)
                ;; Keep compiler-owned identities independent of host GENSYM
@@ -511,6 +513,15 @@
                ;; The file driver consumes each action immediately.
                (setf (aref (session-actions s) (1- id)) nil)
                (cond ((eq (car form) (standard-name s "DEFUN")) (define form))
+                     ((eq (car form) (standard-name s "DEFPACKAGE"))
+                      (define (initializer
+                               (list (intern "%PUBLISH-PACKAGE" (world-package-library world))
+                                     (string (second form))) id)))
+                     ((eq (car form) (standard-name s "IN-PACKAGE"))
+                      (define (initializer
+                               (list (standard-name s "SETF") (standard-name s "*PACKAGE*")
+                                     (list (intern "%RESOLVE" (world-package-library world))
+                                           (string (second form)))) id)))
                      ((special-definition-p s (car form))
                       (when (cddr form)
                         (let* ((name (second form))
@@ -525,7 +536,7 @@
                      ((not (member (car form)
                                    (mapcar (lambda (x) (standard-name s (symbol-name x)))
                                            '(defmacro define-compiler-macro deftype
-                                             defconstant declaim defpackage in-package
+                                             defconstant declaim
                                              defsetf define-setf-expander define-modify-macro))))
                       (error "Unsupported cold load action ~S" (car form))))))
       #+egcl
@@ -634,7 +645,7 @@
                              (setf s package-session
                                    (world-current world) (world-package-library world))
                              (cold-package-entry s package-target (package-descriptors world)
-                                                 (public-package-name world current)
+                                                 startup start-package
                                                  (reverse initializers) path truename)
                              (setf initializers nil)))
                         (setf (world-current world) current s source)))))
