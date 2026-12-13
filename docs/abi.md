@@ -175,9 +175,15 @@ The helper publishes any inline cons allocations before classifying
 the new edge. A T2 guard miss resumes T1 at the operation with all
 three inputs in mapped homes. No element has been written at that PC.
 
+Primitive version 10 adds mode 2 to vector allocation. Its two operands
+are a tagged octet count and a tagged fill value. Both tiers check the
+layout, index and value before a byte store. Raw bytes create no heap
+edges, so the store needs no card mark. Layout IDs 8 and 9 are reserved
+for packed bytes and adjustable vector descriptors respectively.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 9.
+Rebuild older native objects for call version 5 and primitive version 10.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

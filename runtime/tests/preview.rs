@@ -1142,3 +1142,38 @@ fn managed_simple_vectors() {
         }
     }
 }
+
+#[test]
+fn packed_octets() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/octets.lisp");
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, args: &[&str], expected| {
+            let mut options = vec![
+                "--tier", tier, "--trace", "--entry", entry, "--script", script,
+            ];
+            options.extend_from_slice(args);
+            run(&options, expected)
+        };
+        let trace = call(
+            "main",
+            &[],
+            Ok("17\n17\nNIL\nT\nNIL\n255\n128\n0\n0\n255\n128\n255\n0\n"),
+        );
+        assert!(trace.contains("deoptimizations=0"), "{trace}");
+        call("pressure", &[], Ok("17\n254\n65537\n"));
+        for (entry, args) in [
+            ("bad-value", &["-1"][..]),
+            ("bad-value", &["256"]),
+            ("bad-value", &["1/2"]),
+            ("bad-index", &["17"]),
+            ("bad-svref", &[]),
+            ("bad-field", &[]),
+            ("bad-init", &[]),
+        ] {
+            let trace = call(entry, args, Err("type error"));
+            if tier == "T2" {
+                assert!(trace.contains("deoptimizations=1"), "{trace}");
+            }
+        }
+    }
+}
