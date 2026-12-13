@@ -518,8 +518,9 @@
           (setf (first (single-placement-inputs (choice (if (= n 1) 4 7)))) hi)
           (allocation-must-fail m plan)))))
   (let ((m (single-pressure-machine target 1)))
-    (assert (handler-case (progn (assign-machine m :single-bank '(1)) nil)
-              (error () t)))))
+    (dolist (bad (list '(1) '(3 3) (list (single-register-count target))))
+      (assert (handler-case (progn (assign-machine m :single-bank bad) nil)
+                (error () t))))))
 
 ;; Even if the same SSA name reaches both uses, a call can destroy its
 ;; raw copy and a join can have multiple incoming register states.
