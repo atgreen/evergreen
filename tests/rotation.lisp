@@ -108,10 +108,11 @@
                                (= 2 (length (bb-outgoing block))))))))
 
 (defun profiled-group (target)
-  (flet ((feedback (trips exits stops)
+  (flet ((feedback (trips exits stops &optional (bins '((4 32))) (previous (make-profile-snapshot)))
            (merge-profile-epoch
-            (make-profile-snapshot)
+            previous
             (list `(:egcl-profile 1
+                    ,@(when bins `((223 1 4 ,egcl.abi::+profile-trips+ 1024 0 ,@bins)))
                     (223 1 4 ,egcl.abi::+profile-branch+ ,(+ trips exits) 0 (1 ,trips) (2 ,exits))
                     (223 1 5 ,egcl.abi::+profile-branch+ ,(+ trips stops) 0 (1 ,trips) (2 ,stops))
                     (223 1 6 ,egcl.abi::+profile-layout+ 1024 0
@@ -124,6 +125,10 @@
            (machine (job hot)))
       (dolist (snapshot (list (make-profile-snapshot) (feedback 500 1 1)
                               (feedback 4096 512 1) (feedback 4096 8 500)
+                              (feedback 4096 8 1 nil)
+                              (feedback 4096 8 1 nil hot)
+                              (feedback 4096 8 1 '((2 16) (4 16)))
+                              (feedback 4096 8 1 '((1 32)) hot)
                               (merge-profile-epoch hot nil (constantly t))))
         (assert (null (cfg-origins (machine-function-cfg (job snapshot))))))
       (assert (cfg-origins (machine-function-cfg machine)))
@@ -175,6 +180,7 @@
 (defun entry-machine (target group)
   (let* ((batch `(:egcl-profile 1
                   (227 1 7 ,egcl.abi::+profile-branch+ 8192 0 (1 8180) (2 12))
+                  (227 1 7 ,egcl.abi::+profile-trips+ 12 0 (4 1))
                   (227 1 8 ,egcl.abi::+profile-branch+ 8180 0 (1 8180))
                   (227 1 10 ,egcl.abi::+profile-layout+ 8180 0
                        (,(1+ egcl.abi::+simple-vector-layout+) 8180))

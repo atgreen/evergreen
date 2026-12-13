@@ -33,6 +33,7 @@
     (cond ((= kind egcl.abi::+profile-call+)
            (check-type token (unsigned-byte 64))
            (assert (and (plusp (ash token -32)) (plusp (ldb (byte 32 0) token)))))
+          ((= kind egcl.abi::+profile-trips+) (check-type token (integer 1 4)))
           ((= kind egcl.abi::+profile-branch+) (check-type token (integer 1 2)))
           ((= kind egcl.abi::+profile-layout+) (check-type token (integer 1 #x100000000)))
           ((= kind egcl.abi::+profile-tags+) (check-type token (integer 1 256))))))
@@ -66,7 +67,8 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
             (check-type rev (integer 1 #xffffffff))
             (check-type op (unsigned-byte 32))
             (assert (or (<= egcl.abi::+profile-entry+ kind egcl.abi::+profile-tags+)
-                        (= kind egcl.abi::+profile-layout+)))
+                        (= kind egcl.abi::+profile-layout+)
+                        (= kind egcl.abi::+profile-trips+)))
             (when (= kind egcl.abi::+profile-entry+) (assert (zerop op)))
             (check-profile-row kind heat other bins)
             (assert (not (gethash key seen)))
@@ -298,6 +300,14 @@ All incoming values of a phi must qualify, including every backedge."
           (sort (append (mapcar #'list fixnums) vectors) #'< :key #'car))
     machine))
 
+(defun mostly-long-loops-p (snapshot cfg test)
+  ;; Branch samples are weighted by iterations. Require independent
+  ;; evidence that a majority of completed invocations also ran long.
+  (let* ((site (site-for snapshot cfg (instruction-id test) egcl.abi::+profile-trips+))
+         (long (and site (second (assoc 4 (profile-site-bins site))))))
+    (and long (= (profile-site-last-seen site) (profile-snapshot-epoch snapshot))
+         (> (* 2 long) (profile-samples site)))))
+
 (defun grouping-policy (snapshot target)
   ;; Charge every extra Core operation, including the new test and label.
   ;; Keep these experimental budgets local to a single compilation.
@@ -310,6 +320,7 @@ All incoming values of a phi must qualify, including every backedge."
         (when (and trips (>= samples 1024) (<= cost budget)
                    (= (profile-site-last-seen site) (profile-snapshot-epoch snapshot))
                    (>= trips (* 16 (max 1 (- samples trips))))
+                   (mostly-long-loops-p snapshot cfg test)
                    ;; A side exit also ends a trip sequence. Require
                    ;; evidence that each such branch usually falls through.
                    (loop for (id op) in body always

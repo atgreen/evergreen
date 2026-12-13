@@ -1188,6 +1188,40 @@ fn packed_octets() {
 }
 
 #[test]
+fn profile_completed_loops() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/profile-trips.lisp"
+    );
+    let log = run(&["--profile", "--script", script, "512"], Ok("8192\n"));
+    let row = log
+        .split_once("(1 1 5 25 1024 0 ")
+        .unwrap()
+        .1
+        .split_once("))")
+        .unwrap()
+        .0;
+    assert!(row.contains("(2 ") && row.contains("(4 "), "{row}");
+    assert!(!row.contains("(1 ") && !row.contains("(3 "), "{row}");
+    let changed = run(
+        &["--profile", "--entry", "mutated", "--script", script, "10"],
+        Ok("10\n"),
+    );
+    assert!(!changed.contains("(3 1 5 25 "), "{changed}");
+    assert!(changed.contains("(3 1 11 25 5 0 (2 1))"), "{changed}");
+    let log = run(
+        &["--profile", "--entry", "boundaries", "--script", script],
+        Ok("0\n1\n3\n4\n15\n16\n"),
+    );
+    let bins: Vec<_> = log
+        .split(" 25 1 0 (")
+        .skip(1)
+        .map(|s| s.as_bytes()[0])
+        .collect();
+    assert_eq!(bins, b"122334", "{log}");
+}
+
+#[test]
 fn native_profile_feedback() {
     let folded = run(&["--profile", "--eval", "(+ 1 2)"], Ok("3\n"));
     assert!(folded.contains(":ARITHMETIC ((3 :CONSTANT 3))"), "{folded}");
