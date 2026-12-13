@@ -82,6 +82,39 @@ Publish only after rechecking definition and dependency versions under the insta
 
 Log definition, code version, loop, site, reason, source and destination keys, bytes reconstructed and elapsed time. Count misses by site and assumption. As an initial policy double the heat threshold on repeated exits, disable that speculation after three consecutive failures in a revision and keep generic optimization available. Reset on new revision. Cap logs and compilation queues. Expose forced entry, forced OSR, forced deopt and disabled modes for deterministic tests.
 
+### Publication in the single-mutator window
+
+The [publication API](../runtime/src/code/publication.rs) separates
+installing immutable text and maps from selecting an entry. A
+`Compilation` ticket captures the window identity, the canonical T1
+body index and entry generation, and each observed slot's body index
+and binding epoch. Indices are stable while the window retains all
+versions. A worker can hold the ticket without accessing the heap,
+callable addresses or executable pages. Capturing the ticket belongs
+at observation time. The forced CLI links the whole unit first and
+uses the same API synchronously.
+
+The x86-64 installer checks freshness before allocating space.
+Both targets check again at promotion, under exclusive window access.
+The candidate must name the exact baseline and cover its inline
+identity guards and revocable linkage dependencies with the ticket.
+A change followed by restoration still advances the slot epoch.
+Competing promotions advance the callable generation even when the
+binding stays fixed. A stale job cannot publish. Unrelated changes
+and promoting a guarded callee preserve its callable identity.
+
+Promotion release-stores the registered entry into the original
+callable. Redefinition revokes each affected body before publishing
+the new binding. The fallback always names the original T1 text.
+Only a callable still pointing to the revoked body is redirected.
+A retired dependency cannot evict a newer independent version.
+Per-use guards continue to check the current slot at each lookup.
+
+This is an owner-mediated protocol. The window stays on its owner
+thread. The worker interleaving test passes a ticket across a channel
+while the owner rebinds a dependency. The compiler queue and a
+rendezvous across multiple mutators remain separate milestones.
+
 ## Profile-guided optimization and inlining
 
 Use shared aligned 32-bit approximate heat per definition revision and loop, independent of workers and fibers. Keep it in a nearby nonmoving writable data page. Increment by relaxed atomic load and relaxed atomic store. Concurrent bumps can be lost. No ordinary Rust data races, locked increments or per-fiber allocation. For x86-64 budget MOV from RIP-relative slot, ADD, MOV back, CMP and JAE to cold handling. For Arm budget ADRP, LDR, ADD, STR, CMP and B.HS. Check the threshold in the slow path, claim the queued state with a separate CAS, reset the interval and back off if full. Saturate before wrap. A stale bump affects sampling only. Neither correctness nor version publication depends on heat. Test shared hot sites spread across many fibers and measure cache-line contention against no instrumentation.

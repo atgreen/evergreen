@@ -533,6 +533,8 @@ impl Window {
             return Err(LoadError::Resume);
         }
         let mut slots = BTreeSet::new();
+        let mut guard_slots = Vec::new();
+        let mut guard_slot = None;
         let mut revocable = false;
         while !rest.is_empty() {
             let (header, tail) = rest.split_at(3);
@@ -575,16 +577,22 @@ impl Window {
                         if slot.load(Ordering::Acquire) == 0 && initial != Some(r[2]) {
                             return Err(LoadError::Undefined(r[2]));
                         }
+                        if r[1] == 8 {
+                            guard_slot = Some(r[2]);
+                        }
                         slots.insert(r[2]);
                         r[2] as usize * 8
                     }
                     9 => {
-                        start
-                            + size
-                            + 8 * frames
-                                .iter()
-                                .position(|b| b.metadata.definition == r[2])
-                                .ok_or(LoadError::Resume)?
+                        let index = frames
+                            .iter()
+                            .position(|b| b.metadata.definition == r[2])
+                            .ok_or(LoadError::Resume)?;
+                        guard_slots.push((
+                            guard_slot.take().ok_or(LoadError::Fixup)?,
+                            Some(originals[index]),
+                        ));
+                        start + size + 8 * index
                     }
                     10..=12 => targets[&r[0]],
                     2 => {
@@ -652,6 +660,7 @@ impl Window {
         let id = self.bodies.len();
         let revocation = revocable.then(|| {
             for slot in slots {
+                guard_slots.push((slot, None));
                 self.dependents.entry(slot).or_default().push(id);
             }
             let word = unsafe { NonNull::new_unchecked(entry.add(size).cast::<AtomicUsize>()) };
@@ -660,7 +669,10 @@ impl Window {
             }
             (word, entry.addr() + parts[1].0)
         });
-        let paired = parts.len() == 2 || !frames.is_empty();
+        let baseline = originals
+            .first()
+            .copied()
+            .or_else(|| (parts.len() == 2).then_some(id + 1));
         for (offset, len, metadata) in parts {
             let callable = Box::new(Callable {
                 header: header(CALLABLE_LAYOUT, 4).unwrap(),
@@ -672,7 +684,11 @@ impl Window {
                 start: start + offset,
                 len,
                 osr_baseline: (osr && offset == 0).then_some(id + 1),
-                specialized: paired && offset == 0,
+                specialized: baseline.is_some() && offset == 0,
+                version: publication::Version::new(
+                    baseline.filter(|_| offset == 0),
+                    std::mem::take(&mut guard_slots),
+                ),
                 revocation: if offset == 0 { revocation } else { None },
                 callable,
                 metadata,
@@ -681,6 +697,7 @@ impl Window {
         if let Some(slot) = initial {
             // This is the first binding. Subsequent redefinitions must
             // revoke the optimized version through the usual dependency.
+            publication::bump(&self.epochs[slot as usize]);
             self.slot(slot)?
                 .store(self.callable(id + 1)?, Ordering::Release);
         }

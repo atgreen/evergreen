@@ -3,6 +3,8 @@ mod control;
 mod format;
 pub use format::FormatOp;
 mod packets;
+mod publication;
+pub use publication::Compilation;
 pub mod profile;
 pub mod recovery;
 mod specials;
@@ -241,6 +243,7 @@ unsafe extern "C" fn arithmetic(
 struct PollContext<'a> {
     bodies: &'a [Body],
     bindings: &'a [AtomicUsize],
+    epochs: &'a [std::cell::Cell<u64>],
     dependents: &'a std::collections::BTreeMap<u32, Vec<usize>>,
     route: Option<&'a mut recovery::Route>,
     moved: usize,
@@ -317,6 +320,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         {
             publish(
                 &context.bindings[slot as usize],
+                &context.epochs[slot as usize],
                 value,
                 context.bodies,
                 context.dependents.get(&slot),
@@ -350,6 +354,7 @@ struct Callable {
 }
 
 struct Body {
+    version: publication::Version,
     start: usize,
     len: usize,
     specialized: bool,
@@ -371,7 +376,13 @@ struct Symbol {
 
 // All publication occurs on the single mutator, including cooperative
 // redefinition during a poll. A revoked version never becomes valid again.
-fn publish(cell: &AtomicUsize, value: usize, bodies: &[Body], dependents: Option<&Vec<usize>>) {
+fn publish(
+    cell: &AtomicUsize,
+    epoch: &std::cell::Cell<u64>,
+    value: usize,
+    bodies: &[Body],
+    dependents: Option<&Vec<usize>>,
+) {
     if cell.load(Ordering::Acquire) == value {
         return;
     }
@@ -381,13 +392,28 @@ fn publish(cell: &AtomicUsize, value: usize, bodies: &[Body], dependents: Option
             let (word, fallback) = body.revocation.unwrap();
             // The guard suffix and both bodies live for the whole window.
             unsafe { word.as_ref() }.store(1, Ordering::Release);
-            body.callable.entry.store(fallback, Ordering::Release);
+            let old = body.callable.entry.swap(fallback, Ordering::AcqRel);
+            if old != fallback {
+                let owner = &bodies[body.version.baseline.unwrap()];
+                // A retired version cannot demote a newer installation.
+                if owner
+                    .callable
+                    .entry
+                    .compare_exchange(old, fallback, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    owner.version.advance();
+                }
+            }
         }
     }
+    publication::bump(epoch);
     cell.store(value, Ordering::Release);
 }
 
 pub struct Window {
+    identity: std::sync::Arc<()>,
+    epochs: Box<[std::cell::Cell<u64>]>,
     dependents: std::collections::BTreeMap<u32, Vec<usize>>,
     base: NonNull<u8>,
     next: usize,
@@ -455,6 +481,8 @@ impl Window {
             root_count,
         );
         let mut window = Self {
+            identity: Default::default(),
+            epochs: (0..slots).map(|_| std::cell::Cell::new(0)).collect(),
             literal_roots,
             base,
             next: size,
@@ -731,6 +759,7 @@ impl Window {
         let mut new_sites = Vec::new();
         let data_start = page + n + guard_bytes;
         let mut text = obj.text.to_vec();
+        let mut guard_slots = Vec::new();
         let mut next_arity = None;
         let mut staging = 0;
         for (pos, to) in obj.patches {
@@ -818,7 +847,7 @@ impl Window {
                     }
                     body.start + label.pc as usize
                 }
-                Destination::Expected(def) => {
+                Destination::Expected(def, slot) => {
                     let i = observed
                         .iter()
                         .position(|&id| {
@@ -826,6 +855,7 @@ impl Window {
                             m.definition == def && m.revision == 1
                         })
                         .ok_or(LoadError::Fixup)?;
+                    guard_slots.push((slot, Some(observed[i])));
                     page + n + i * 8
                 }
                 Destination::Literal(i) => {
@@ -900,7 +930,10 @@ impl Window {
                     .cast::<AtomicUsize>()
             };
             unsafe { ptr.write(AtomicUsize::new(0)) };
-            Some((ptr, self.entry(baseline.unwrap()).unwrap()))
+            Some((
+                ptr,
+                self.base.as_ptr().addr() + self.bodies[baseline.unwrap()].start,
+            ))
         } else {
             None
         };
@@ -924,9 +957,11 @@ impl Window {
         self.profiles.extend(new_sites);
         let id = self.bodies.len();
         for slot in dependencies {
+            guard_slots.push((slot, None));
             self.dependents.entry(slot).or_default().push(id);
         }
         self.bodies.push(Body {
+            version: publication::Version::new(baseline, guard_slots),
             revocation,
             start,
             len: text.len(),
@@ -946,6 +981,7 @@ impl Window {
     pub fn bind(&self, slot: u32, id: usize) -> Result<(), LoadError> {
         publish(
             self.slot(slot)?,
+            &self.epochs[slot as usize],
             self.callable(id)?,
             &self.bodies,
             self.dependents.get(&slot),
@@ -1053,6 +1089,7 @@ impl Window {
             bodies: &self.bodies,
             dependents: &self.dependents,
             // The aligned linkage prefix is pinned for the whole invocation.
+            epochs: &self.epochs,
             bindings: unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast(), self.slots) },
             literal_roots: self.literal_roots,
             route,
