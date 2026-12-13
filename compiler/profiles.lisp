@@ -198,7 +198,7 @@ An unobserved edge remains possible even when its sample count is zero."
             (handler-case
                 (progn
                   (check-t2-support core)
-                  (let ((cfg (build-pruned-ssa core def 1)))
+                  (let ((cfg (build-loop-ssa core def 1)))
                     (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)
                           :weights (apply-profile-weights cfg snapshot)
                           :calls (plan-profiled-calls cfg snapshot #'resolve))))

@@ -275,7 +275,7 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
 }
 
 fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
-    for case in ["DIAMOND", "IRREDUCIBLE"] {
+    for case in ["DIAMOND", "IRREDUCIBLE", "PREHEADER"] {
         let mut window = Window::reserve(1).unwrap();
         for suffix in ["-T1", "-ORACLE", ""] {
             let body = window
