@@ -381,3 +381,62 @@ separate runs. V measured 13.535 and F measured 11.053 in the repeat.
 J still loses to stack selection. With all registers, the paired F/V
 cycle ratio was 0.8170 [0.8055, 0.8209]. The two-register restriction
 is an artificial stress test.
+
+## Placement of the globally allocated NAMED caller and leaf
+
+The [placement study](named-layout-x64.csv) runs the data-dependent
+[NAMED kernel](../kernels.lisp) on a Core Ultra 7 255H, Linux x86-64,
+CPU 0. One T2 caller executes a named addition per vector element.
+TOP tests the bound at the head. BOTTOM uses SSA rotation. Stock and
+ties select the ordinary allocator and experimental register preferences.
+The leaf is either T1 or globally allocated T2. Both install a fresh
+body and promote through the same callable. The runner checks both
+entry addresses and holds page order fixed. It also checks identical
+caller objects across leaf choices and identical leaves across caller
+policies. After timing, every process tests a ratio mutation and rebinds
+the function to subtraction.
+
+Each of 21 randomized blocks contains all 32 combinations. Offsets in
+bytes from the respective page starts are (caller, leaf). Each sample
+runs at least 200 ms in a fresh process. Compilation precedes the study.
+The repeated compilation field records a single preparation per policy
+and cannot measure compilation variance. Other tests ran concurrently
+on separate CPUs. Ratios use the median of paired ratios across matching
+cells within each block, then the median and 95% bootstrap interval
+across blocks. The intervals describe this machine and these offsets.
+
+Median cycles per element, including the leaf, were as follows. Every
+cell retired 66 instructions per element to two decimal places. The
+tie preference reduced caller text from 676 to 673 bytes.
+
+| Caller | Leaf | Allocation | (0, 0) | (0, 16) | (16, 0) | (16, 16) |
+|---|---|---|---:|---:|---:|---:|
+| TOP | T1 | Stock | 7.796 | 8.212 | 8.235 | 8.618 |
+| TOP | T1 | Ties | 8.239 | 8.238 | 8.230 | 8.647 |
+| TOP | T2 | Stock | 8.204 | 8.192 | 8.283 | 8.666 |
+| TOP | T2 | Ties | 7.719 | 8.242 | 8.238 | 8.642 |
+| BOTTOM | T1 | Stock | 8.228 | 8.618 | 7.755 | 8.234 |
+| BOTTOM | T1 | Ties | 8.239 | 8.628 | 7.802 | 8.237 |
+| BOTTOM | T2 | Stock | 8.245 | 8.624 | 8.236 | 8.274 |
+| BOTTOM | T2 | Ties | 8.256 | 8.641 | 8.242 | 8.244 |
+
+Moving the leaf by 16 bytes increased cycles by a factor of 1.0492
+[1.0444, 1.0541] for T1 and 1.0453 [1.0404, 1.0505] for T2. Moving
+the caller gave 0.9965 [0.9859, 1.0057] and 1.0107 [1.0005, 1.0207].
+The stock BOTTOM/TOP wall ratios were 1.0040 [0.9960, 1.0093] with
+T1 and 1.0049 [0.9981, 1.0152] with T2. All four ties/stock wall
+intervals also include parity. Leave rotation and ties opt-in.
+
+Matching all other factors, T1/T2 leaf cycles were 0.9996 [0.9975,
+1.0011] and wall time was 0.9972 [0.9949, 1.0024]. Placement can
+favor either tier in a single cell. This measures the whole named
+loop with different leaf bodies. The identical-body ABI gate remains
+separate. Two offsets cannot establish a universal alignment policy.
+
+Run on Linux x86-64 with CPU 0 and user performance counters available.
+
+```sh
+python3 bench/named_layout.py build/named-layout.csv
+python3 bench/named_layout.py --report build/named-layout.csv
+python3 bench/test_report.py
+```
