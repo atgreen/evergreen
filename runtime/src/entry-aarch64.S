@@ -39,6 +39,13 @@ egcl_enter:
     .cfi_offset 78,-32
     .cfi_offset 79,-24
     str x4,[sp,#160]
+    // FPCR and FPSR occupy the remaining two words. Use nearest-even,
+    // gradual underflow, masked exceptions and fresh sticky flags.
+    mrs x9,fpcr
+    mrs x10,fpsr
+    stp w9,w10,[sp,#168]
+    msr fpcr,xzr
+    msr fpsr,xzr
     mov x28,x0
     str x29,[x28,#EGCL_EXEC_HOST_FP]
     mov x7,x1
@@ -75,6 +82,9 @@ egcl_enter:
 .Lrestore:
     mov x0,x8
     mov sp,x29
+    ldp w9,w10,[sp,#168]
+    msr fpcr,x9
+    msr fpsr,x10
     ldp d14,d15,[sp,#144]
     ldp d12,d13,[sp,#128]
     ldp d10,d11,[sp,#112]

@@ -12,6 +12,7 @@ mod array;
 mod branching;
 mod publication;
 mod rotation;
+mod single;
 
 fn reject_bad_poll_saves() {
     let (text, maps) = unit(229);
@@ -46,6 +47,9 @@ fn main() {
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
     let mut loops = Window::reserve(1).unwrap();
+    let floats = [363, 364].map(|id| install(&mut loops, id));
+    let exit = install(&mut loops, 365);
+    single::check(&mut loops, &floats, exit);
     let weighted = [360, 361, 362].map(|id| install(&mut loops, id));
     branching::pressure(&mut loops, weighted);
     let bodies = [220, 221, 222].map(|id| install(&mut loops, id));

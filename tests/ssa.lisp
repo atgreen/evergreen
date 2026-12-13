@@ -112,10 +112,9 @@
             (error () t))))
 (format t "SSA state and allocation checks passed.~%")
 
-(let* ((ops '((1 :single-mul 3 0 1)
-              (2 :single-add 4 3 2)
-              (3 :return 4 3 0)))
-       (core (test-core 3 5 ops))
+(load "../tests/single.lisp")
+(let* ((core (single-core))
+       (ops (core-function-operations core))
        (g (build-ssa core 43 1)))
   (assert (equal (allocated-core g) ops))
   (assert (eq (ssa-node-next-effect (first (graph-nodes g)))

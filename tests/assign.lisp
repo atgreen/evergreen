@@ -492,3 +492,8 @@
         (assert (= (weight 3) (if (zerop hot) 1001 1)))
         (assert (= (weight 7) (if (zerop hot) 1 1001))))
       (when (eq target :x64) (save-assigned (format nil "WEIGHT-~D" hot) m)))))
+
+(save-assigned "F32-ASSIGNED" (build-assigned-machine (single-core) 43 1))
+(let ((core (single-exit-core)))
+  (egcl.abi::save-test "F32-EXIT-T1" 365 1 4 6 (core-function-operations core))
+  (save-assigned "F32-EXIT-T2" (build-assigned-machine core 365 1 :guard-fixnums t)))

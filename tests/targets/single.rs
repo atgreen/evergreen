@@ -1,0 +1,38 @@
+use egcl_runtime::code::Window;
+
+pub fn check(w: &mut Window, bodies: &[usize], exit: usize) {
+    fn single(f: f32) -> usize {
+        ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize
+    }
+    let epsilon = 1.0f32 / 8192.0;
+    let tiny = f32::from_bits(1);
+    let payload = f32::from_bits(0xffc0abcd);
+    let nan = f32::from_bits(0x7fc00000);
+    let half = w.numbers.rational(1, 2).unwrap();
+    for &id in bodies.iter().chain([&exit]) {
+        for (a, b, c, product, sum) in [
+            (1.0 + epsilon, 1.0 - epsilon, -1.0, 1.0, 0.0),
+            (-0.0, 2.0, -0.0, -0.0, -0.0),
+            (tiny, 1.0, tiny, tiny, tiny + tiny),
+            (payload, 1.0, 0.0, nan, nan),
+            (f32::INFINITY, 0.0, 1.0, nan, nan),
+        ] {
+            let args = [single(a), single(b), single(c), half];
+            let count = if id == exit { 4 } else { 3 };
+            let actual = unsafe { w.invoke(id, &args[..count]) }.unwrap();
+            assert_eq!(w.last_deopts, usize::from(id == exit));
+            assert_eq!(actual, [3, single(sum), single(product), single(a)]);
+        }
+        if id == exit {
+            continue;
+        }
+        // Require the whole low word to match, including on the second operation.
+        for bad in [0, single(1.0) | 0x100] {
+            for i in 0..3 {
+                let mut args = [single(1.0); 3];
+                args[i] = bad;
+                assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
+            }
+        }
+    }
+}

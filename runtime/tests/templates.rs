@@ -14,6 +14,8 @@ mod branching;
 mod publication;
 #[path = "../../tests/targets/rotation.rs"]
 mod rotation;
+#[path = "../../tests/targets/single.rs"]
+mod single;
 
 fn fixtures() -> HashMap<String, Vec<u8>> {
     struct FixtureDir(std::path::PathBuf);
@@ -155,7 +157,16 @@ fn native_pipeline() {
     check_declared(&files);
     check_loop_codegen(&files);
     check_unroll(&files);
-    check_single(&files["F32-TEMPLATE"], &files["F32-SSA"]);
+    let mut floats = Window::reserve(1).unwrap();
+    let ids = ["F32-TEMPLATE", "F32-SSA", "F32-ASSIGNED"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    let base = floats
+        .install(verify(&files["F32-EXIT-T1"]).unwrap())
+        .unwrap();
+    let exit = floats
+        .install_specialized(verify(&files["F32-EXIT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    single::check(&mut floats, &ids, exit);
     check_source(
         &files["BIAS-FORM"],
         &files["WITH-BIAS"],
@@ -1026,35 +1037,6 @@ fn check_ssa(bytes: &[u8], add: &[u8]) {
             );
         }
         assert_eq!(w.invoke(id, &[i64::MAX as usize - 1]), Err(4));
-    }
-}
-
-fn check_single(baseline: &[u8], optimized: &[u8]) {
-    fn single(f: f32) -> usize {
-        ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize
-    }
-    let mut w = Window::reserve(1).unwrap();
-    let epsilon = 1.0f32 / 8192.0;
-    let tiny = f32::from_bits(1);
-    let payload = f32::from_bits(0xffc0abcd);
-    for bytes in [baseline, optimized] {
-        let id = w.install(verify(bytes).unwrap()).unwrap();
-        for (a, b, c, product, sum) in [
-            (1.0 + epsilon, 1.0 - epsilon, -1.0, 1.0, 0.0),
-            (-0.0, 2.0, -0.0, -0.0, -0.0),
-            (tiny, 1.0, tiny, tiny, tiny + tiny),
-            (payload, 1.0, 0.0, f32::NAN, f32::NAN),
-            (f32::INFINITY, 0.0, 1.0, f32::NAN, f32::NAN),
-        ] {
-            // Fixed nonallocating body with three immediate single arguments.
-            let actual = unsafe { w.invoke(id, &[single(a), single(b), single(c)]) }.unwrap();
-            assert_eq!(actual, [3, single(sum), single(product), single(a)]);
-        }
-        // A tagged integer instead of a single must take the checked exit.
-        assert_eq!(
-            unsafe { w.invoke(id, &[0, single(1.0), single(1.0)]) },
-            Err(4)
-        );
     }
 }
 
