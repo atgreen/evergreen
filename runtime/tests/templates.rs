@@ -167,6 +167,14 @@ fn native_pipeline() {
         .install_specialized(verify(&files["F32-EXIT-T2"]).unwrap(), base, &[])
         .unwrap();
     single::check(&mut floats, &ids, exit);
+    let pressure = [
+        "F32-PRESSURE-T1",
+        "F32-PRESSURE-0",
+        "F32-PRESSURE-1",
+        "F32-PRESSURE-2",
+    ]
+    .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::pressure(&mut floats, &pressure);
     check_source(
         &files["BIAS-FORM"],
         &files["WITH-BIAS"],

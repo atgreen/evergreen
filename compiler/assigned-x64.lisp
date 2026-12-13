@@ -26,6 +26,42 @@
             (t (unless s (funcall load 0 (x64-assigned-slot src homes)))
                (funcall store (x64-assigned-slot dst homes) (or s 0)))))))
 
+(defun encode-assigned-single (machine choice c homes load store bad-number)
+  (multiple-value-bind (inputs dst) (single-locations machine choice)
+    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
+           (output (single-placement-result choice))
+           (r (or output 0)))
+      (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+               (sse (prefix opcode reg rm)
+                 (when prefix (emit prefix))
+                 (when (or (> reg 7) (> rm 7))
+                   (emit (+ #x40 (if (> reg 7) 4 0) (if (> rm 7) 1 0))))
+                 (emit #x0f opcode (+ #xc0 (* 8 (mod reg 8)) (mod rm 8))))
+               (input (i)
+                 (or (nth i (single-placement-inputs choice))
+                     (progn
+                       (encode-assigned-move c homes load store '(:reg 0) (nth i inputs))
+                       (emit #x83 #xf8 egcl.abi::+single-tag+ #x0f #x85)
+                       (egcl.abi::reference c 0 bad-number)
+                       (emit #x48 #xc1 #xe8 32)
+                       (sse #x66 #x6e i 0)
+                       i))))
+        (let ((a (input 0)) (b (input 1)))
+          ;; Both operations commute after computed NaNs are canonicalized.
+          (when (= r b) (rotatef a b))
+          (unless (= r a) (sse nil #x28 r a))
+          (sse #xf3 (ecase op (:single-add #x58) (:single-mul #x59)) r b)
+          (sse nil #x2e r r)
+          (sse #x66 #x7e r 0)
+          ;; Only further ADD/MUL operations consume the raw register.
+          ;; Canonicalize each tagged result, including recovery copies.
+          (emit #x41 #xbb)
+          (egcl.abi::little c #x7fc00000 4)
+          (emit #x41 #x0f #x4a #xc3) ; CMOVP eax,r11d
+          (emit #x48 #xc1 #xe0 32 #x0c egcl.abi::+single-tag+)
+          (encode-assigned-move c homes load store dst '(:reg 0))
+          t)))))
+
 (defun x64-vector-read (c owner index result)
   ;; MOV result,[owner + tagged-index * 4 + data-offset]. Use disp8
   ;; for every base, including R13, and REX.X for high index registers.
@@ -265,6 +301,10 @@
                  (emit-recipe-exit c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
+                 (:single
+                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
+                    (when choice
+                      (encode-assigned-single machine choice c homes load store bad-number))))
                  (:inline-guard (funcall inline-encoder :guard id c load store) t)
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))

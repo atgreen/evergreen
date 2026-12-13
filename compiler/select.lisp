@@ -3,7 +3,7 @@
 (in-package #:egcl.xc)
 
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0))
-(defstruct machine-function cfg target regions blocks sites liveness assignment entry-checks)
+(defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))
@@ -36,6 +36,9 @@
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis)))))
     (cond
+      ((and analysis (member op '(:single-add :single-mul)))
+       (make-machine-op :source inst :opcode :template :inputs inputs :outputs outputs
+                        :clobbers '(:flags :single-scratch)))
       ((and *allocated-tests* (or analysis guard-fixnums)
             (member op '(:exit-ge :exit-lt :short-group :branch-eq)))
        (assert (and (= 2 (length inputs)) (null outputs)))
@@ -85,19 +88,40 @@
                         :clobbers (unless (member op '(:label :jump :inline-keep))
                                     '(:all)))))))
 
+(defun single-runs (core singles sites)
+  ;; Labels, transfers, polls and calls all end a run. Selected integer
+  ;; operations have no vector clobbers along their normal continuation.
+  (let (current runs)
+    (flet ((finish () (when current (push (nreverse current) runs) (setf current nil))))
+      (loop for (id) in (core-function-operations core)
+            for op = (gethash id singles)
+            for selected = (gethash id sites)
+            when op do (push op current)
+            else unless (and selected
+                             (member (machine-op-opcode selected)
+                                     '(:copy :literal :add :sub :logand :vector-read
+                                       :guard-add :guard-sub :guard-aref)))
+                   do (finish))
+      (finish))
+    (nreverse runs)))
+
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums)
   (check-type target (member :x64 :arm64))
-  (let* ((sites (make-hash-table))
+  (let* ((sites (make-hash-table)) singles
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
       (setf (aref blocks (bb-index block))
             (loop for inst in (bb-instructions block)
                   for selected = (select-operation inst target analysis guard-fixnums)
+                  when (member :single-scratch (machine-op-clobbers selected))
+                    do (unless singles (setf singles (make-hash-table)))
+                       (setf (gethash (instruction-id inst) singles) selected)
                   unless (eq :template (machine-op-opcode selected))
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (make-machine-function :cfg cfg :regions regions :target target
-                           :blocks blocks :sites sites)))
+                           :blocks blocks :sites sites
+                           :single-runs (and singles (single-runs (cfg-core cfg) singles sites)))))
 
 (defun build-selected-ssa (core definition revision &key (target :x64) (optimize t) guard-fixnums rotate group)
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate :group group)
