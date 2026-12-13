@@ -320,10 +320,24 @@ immediately while the cons span has room and the object allocator
 has no collection request. Forced evacuation remains available to
 the runtime tests.
 
+## Linux process environment
+
+Primitive version 26 adds a noncollecting process environment helper
+at execution offset 328. Rebuild older objects and cold images. Modes
+0, 1 and 2 read, write and remove a key. The argument buffer holds
+a tagged string key and, for writes, a tagged string value. The result
+is a fresh string or NIL on read, the supplied value on write and NIL
+on removal. A read of non-UTF-8 data returns NIL as in Evergreen.
+No environment data is serialized into the image by this helper.
+
+The runtime defaults to read-only. Only the single-threaded CLI opts
+into process-wide mutation. A future threaded launcher must keep this
+disabled until libc and foreign readers can be excluded during writes.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 25. Layout 12 identifies packed bit vectors.
+primitive version 26. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

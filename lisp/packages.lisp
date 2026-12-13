@@ -1,6 +1,14 @@
 ;;; One object per canonical name. All aliases share the same identity.
 (declaim (special *registry*))
 
+;;; EGCL-EXT environment entry points share the package library's links.
+(defun %getenv (name) (%env-read name))
+
+(defun %setenv (name value &optional (overwrite t))
+  (if (and (not overwrite) (%getenv name)) value (%env-write name value)))
+
+(defun %unsetenv (name) (%env-remove name))
+
 (defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
   canonical aliases uses entries shadows users)
 

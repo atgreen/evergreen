@@ -185,6 +185,20 @@ cat >undefined.lisp <<'LISP'
   (handler-case (missing 1 2)
     (undefined-function (c) (cell-error-name c))))
 LISP
+cat >environment.lisp <<'LISP'
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun try-env ()
+    (let ((key "EGCL_TEST"))
+      (list (egcl-ext:getenv "PATH") (egcl-ext:getenv key)
+            (egcl-ext:setenv key "λ") (egcl-ext:getenv key)
+            (egcl-ext:setenv key "skip" nil) (egcl-ext:getenv key)
+            (egcl-ext:unsetenv key) (egcl-ext:getenv key)))))
+(defmacro from-host () (list 'quote (try-env)))
+(defun main () (values (from-host) (try-env)))
+LISP
+file environment.lisp >actual
+expected='("/nonexistent" NIL "λ" "λ" "skip" "λ" NIL NIL)'
+printf '%s\n' "$expected" "$expected" | diff -u - actual
 cat >printer-method.lisp <<'LISP'
 (define-condition printable (condition) ())
 (defmethod print-object ((object printable) stream)

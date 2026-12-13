@@ -1222,9 +1222,10 @@
              (destructuring-bind (dst descriptor &rest inputs) operands
                (emit-structure c descriptor inputs homes bad-list transfer)
                (store-home dst 0)))
-            ((:format :key-call :install-code :symbol-cell)
+            ((:format :key-call :process-env :install-code :symbol-cell)
              (destructuring-bind (dst plan &rest inputs) operands
                (emit-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                                          (:process-env +exec-process-env+)
                                           (:install-code +exec-install-code+)
                                           (:symbol-cell +exec-symbol-cell+))
                                  plan inputs homes transfer)

@@ -75,7 +75,7 @@
 
 (defun clobbers-registers-p (op)
   (member op '(:bind-progv :end-progv :bind-special :read-special :write-special :unbind-special
-               :call :format :structure :key-call :install-code :symbol-cell :vector-call :forward-call :save-call :bind-values :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
+               :call :format :structure :key-call :process-env :install-code :symbol-cell :vector-call :forward-call :save-call :bind-values :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
 
 (defun solve-liveness (g nodes)
   ;; Home indices identify corresponding phi arguments on each edge.

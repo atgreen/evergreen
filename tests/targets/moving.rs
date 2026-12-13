@@ -218,6 +218,7 @@ fn main() {
     keywords();
     profiles();
     inline_recovery();
+    process_environment();
     transfers();
     packets();
     let mut w = Window::reserve(2).unwrap();
@@ -405,6 +406,26 @@ fn packets() {
     assert_ne!(values[1], old);
     assert_eq!(values, [18, values[1], values[1], values[1]]);
     println!("AArch64 saved packets, forwarding, tail relocation and nested values passed");
+}
+
+fn process_environment() {
+    for id in [802, 803] {
+        let mut w = Window::reserve(1).unwrap();
+        let body = install(&mut w, id);
+        let name = w.conses.string("EGCL_ARM64_ENV_TEST").unwrap();
+        let value = w.conses.string("abcλ").unwrap();
+        let invoke = |w: &mut Window| unsafe { w.invoke_values(body, &[name, value], None) };
+        assert!(invoke(&mut w).is_err());
+        // SAFETY: This standalone test process has one thread.
+        unsafe { w.enable_environment_writes() };
+        let result = invoke(&mut w).unwrap();
+        assert_eq!(result.len(), 3);
+        assert_eq!(result[0], value);
+        assert_eq!(w.string_value(result[1]).as_deref(), Some("abcλ"));
+        assert_eq!(result[2], w.conses.nil());
+        assert!(std::env::var_os("EGCL_ARM64_ENV_TEST").is_none());
+    }
+    println!("AArch64 T1 and T2 process environment passed");
 }
 
 fn transfers() {

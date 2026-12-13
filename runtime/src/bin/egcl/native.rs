@@ -518,6 +518,9 @@ fn execute(
     for (symbol, slot) in links {
         w.link_symbol(symbol, slot).map_err(load_error)?;
     }
+    // SAFETY: The bootstrap CLI runs on one thread. Its stage-zero
+    // compiler is a separate process, with a separate environment.
+    unsafe { w.enable_environment_writes() };
     w.install_formats(plans, &symbols, &bare_names);
     if first {
         if let Some(index) = handlers {

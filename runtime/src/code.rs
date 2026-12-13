@@ -1,5 +1,6 @@
 //! Single-mutator Linux bootstrap code window.
 mod control;
+mod environment;
 mod format;
 mod helpers;
 pub use format::FormatOp;
@@ -116,10 +117,13 @@ struct Execution {
     undefined_function: usize,
     symbol_cell: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     install_code: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    process_env: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    environment_writable: bool,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, process_env) == EXEC_PROCESS_ENV as usize);
     assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
     assert!(offset_of!(Execution, symbol_cell) == EXEC_SYMBOL_CELL as usize);
     assert!(offset_of!(Execution, undefined_function) == EXEC_UNDEFINED_FUNCTION as usize);
@@ -613,6 +617,7 @@ pub struct Window {
     pub last_deopts: usize,
     packets: Packets,
     inline_data: Vec<usize>,
+    environment_writable: bool,
 }
 
 struct LiteralNode<'a> {
@@ -720,6 +725,7 @@ impl Window {
             last_deopts: 0,
             packets: Packets::default(),
             inline_data: Vec::new(),
+            environment_writable: false,
         };
         window.protect(0, size, RW)?;
         // Pinned literal roots follow the binding slots on RW pages.
@@ -1473,6 +1479,8 @@ impl Window {
             undefined_function: 9,
             symbol_cell: control::symbol_cell,
             install_code: helpers::install,
+            process_env: environment::access,
+            environment_writable: self.environment_writable,
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,

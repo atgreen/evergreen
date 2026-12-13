@@ -4,13 +4,33 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == environment ]]; then
+            sed '/^;;;; implementation-identifier/,$d' "$root/lisp/asdf.lisp" >"$work/environment.lisp"
+            cat >>"$work/environment.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun environment-probe ()
+    (let ((key "EGCL_TEST"))
+      (list (uiop/os:getenv "PATH") (uiop/os:getenv key)
+            (setf (uiop/os:getenv key) "") (uiop/os:getenvp key)
+            (setf (uiop/os:getenv key) "λ") (uiop/os:getenvp key)
+            (egcl-ext:setenv key "skip" nil) (uiop/os:getenv key)
+            (setf (uiop/os:getenv key) nil) (uiop/os:getenv key)))))
+(defmacro host-env () (list 'quote (environment-probe)))
+(defun main () (values (host-env) (environment-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/environment.lisp" >"$work/result"
+            expected='("/nonexistent" NIL "" NIL "λ" "λ" "skip" "λ" NIL NIL)'
+            printf '%s\n' "$expected" "$expected" | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == os ]]; then
             sed '/^;;;; Environment variables:/,$d' "$root/lisp/asdf.lisp" >"$work/os.lisp"
@@ -246,7 +266,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

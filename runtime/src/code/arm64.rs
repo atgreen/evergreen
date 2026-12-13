@@ -512,6 +512,7 @@ impl Unit {
                 EXEC_INSTANCE,
                 EXEC_SYMBOL_CELL,
                 EXEC_INSTALL_CODE,
+                EXEC_PROCESS_ENV,
                 EXEC_STORE_SLOT,
                 EXEC_POP_VALUE,
                 EXEC_PACK,

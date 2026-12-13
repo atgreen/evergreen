@@ -19,7 +19,7 @@
          (home (and pkg (public-package-name (session-world s) pkg)))
          (fn (gethash name (session-helpers s))))
     (if (or (null home)
-            (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL-CLTL2") :test #'equal))
+            (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL-EXT" "EGCL-CLTL2") :test #'equal))
         fn
         (let* ((links (session-helper-links s))
                (cell (or (gethash name links)
@@ -99,6 +99,8 @@
           (gethash keywords (world-names world)) "KEYWORD"
           (gethash user (world-names world)) "COMMON-LISP-USER"
           (gethash cl (world-names world)) "COMMON-LISP"
+          (gethash "EGCL-EXT" (world-packages world)) (find-package "EGCL-EXT")
+          (gethash (find-package "EGCL-EXT") (world-names world)) "EGCL-EXT"
           (gethash "EGCL-CLTL2" (world-packages world)) cltl2
           (gethash cltl2 (world-names world)) "EGCL-CLTL2"
           (world-current world) user)
@@ -135,6 +137,12 @@
                (setf (gethash sym (session-helpers s)) fn)
                (when binding (setf (gethash binding (session-helpers s)) fn)))))
       (install-registry-helpers w #'helper)
+      (flet ((extension (sym fn)
+               (setf (gethash sym (session-helpers s)) fn
+                     (gethash (library-binding s sym) (session-helpers s)) fn)))
+        (extension 'egcl-ext:getenv #'egcl-ext:getenv)
+        (extension 'egcl-ext:setenv #'egcl-ext:setenv)
+        (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))
       (helper "PATHNAMEP" #'pathnamep)
       (helper "PATHNAME" #'pathname)
       (helper "NAMESTRING" #'namestring)
