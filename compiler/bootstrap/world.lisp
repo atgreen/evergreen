@@ -12,7 +12,7 @@
   (plists (make-hash-table :test #'eq))
   (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator literal-validator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
+  evaluator literal-validator feature-reader current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
   package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
 

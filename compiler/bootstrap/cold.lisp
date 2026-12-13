@@ -181,6 +181,7 @@
       (helper "ZEROP" #'zerop)
       (helper "GENSYM" (gethash (standard-name s "GENSYM") (session-helpers s)))
       (helper "CONSTANTLY" #'constantly)
+      (helper "SUBTYPEP" #'subtypep)
       (helper "REDUCE" #'reduce)
       (helper "CAR" #'car)
       (helper "CDDR" #'cddr)
@@ -363,6 +364,8 @@
                         (session-load-initializer s) #'initializer)
                   (let ((libraries (cold-libraries s)))
                     (process-source s stream)
+                    ;; Private libraries use the target's initial features.
+                    (setf (world-feature-reader world) nil)
                     (emit-generic-entries s)
                     ;; Discover function designators inside quoted lists
                     ;; before package initialization adds the CL exports.
@@ -528,8 +531,11 @@
               (world-literal-validator world) #'literal-graph)))
     (with-input-from-string (input source)
       (if filep
-          (multiple-value-bind (objects entry names slots) (cold-objects session input)
-            (cold-unit-fields session objects entry names slots))
+          (let* ((world (session-world session))
+                 (*features* (copy-list (world-features world))))
+            (setf (world-feature-reader world) (lambda () *features*))
+            (multiple-value-bind (objects entry names slots) (cold-objects session input)
+              (cold-unit-fields session objects entry names slots)))
           (multiple-value-bind (objects entry) (cold-lambda session input)
             (let ((edges (encode-literal-graph session)))
               (values objects

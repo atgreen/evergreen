@@ -547,7 +547,11 @@ interned keywords share symbol identity.
 
 Trusted cold files enable #. through COMPILE-HELPER and validate
 the result with LITERAL-GRAPH. The standalone lambda reader leaves
-the evaluator disabled. The reader still checks *READ-EVAL* and skips
+the evaluator disabled. File compilation dynamically binds *FEATURES*
+to a copy of the target list. Reader conditionals consult this binding
+so changes made by compile-time forms affect subsequent reads. Private
+libraries and the loaded program start from the original feature set.
+The reader still checks *READ-EVAL* and skips
 suppressed forms before invoking the evaluator.
 Cold FORMAT calls use dynamic control strings because emitted bodies
 have no plan table of their own.

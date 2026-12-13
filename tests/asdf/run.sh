@@ -4,13 +4,22 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists)
+  native|method|lookup|definition|reexport|frob|lists|characters)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == characters ]]; then
+            sed '/^;;; Strings/,$d' "$root/lisp/asdf.lisp" >"$work/characters.lisp"
+            cat "$root/tests/asdf/characters.lisp" >>"$work/characters.lisp"
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/characters.lisp" >"$work/result"
+            prefix='(0 0 1 0 1 1 T T NIL T NIL (T T) (NIL T) 2 BASE-CHAR 1 T :READ-FEATURE :READER'
+            printf '%s :COMPILE :PRESENT)\n%s :LOAD :PRESENT)\n((:KEY :PLACE :ITEM) T T)\n(1 3)\n' \
+                "$prefix" "$prefix" | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == lists ]]; then
             sed '/^;;; Sequences/,$d' "$root/lisp/asdf.lisp" >"$work/lists.lisp"
@@ -98,7 +107,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

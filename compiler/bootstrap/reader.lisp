@@ -137,9 +137,11 @@
                (#\: (token w stream t))
                ((#\+ #\-)
                 (let* ((expr (let ((*feature-expression* t)) (required)))
+                       (reader (world-feature-reader w))
+                       (features (if reader (funcall reader) (world-features w)))
                        (skip (or *suppress*
-                                 (if (eql ch #\+) (not (enabled expr (world-features w)))
-                                     (enabled expr (world-features w))))))
+                                 (if (eql ch #\+) (not (enabled expr features))
+                                     (enabled expr features)))))
                   (if skip (let ((*suppress* t)) (required) +skip+) (required))))
                (#\. (let ((form (required)))
                       (unless *suppress*
