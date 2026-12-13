@@ -148,3 +148,13 @@
             (let ((value (apply fn args)))
               (if kind (setf (aref out i) value)))))
         (%finish kind out n)))))
+
+(defun %member (item list &key key (test #'eql supplied) (test-not nil negate))
+  (%require (not (and supplied negate)))
+  (loop while list do
+    (let* ((element (car list))
+           (value (if key (funcall key element) element)))
+      (when (if negate (not (funcall test-not item value)) (funcall test item value))
+        (return-from %member list))
+      (setf list (cdr list))))
+  nil)

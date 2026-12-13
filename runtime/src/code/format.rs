@@ -14,14 +14,32 @@ pub(super) fn symbol_text(
     if !escape {
         return Some(name);
     }
-    if home == heap.nil() {
-        return Some(format!("#:{name}"));
+    let package = if home == heap.nil() {
+        None
+    } else {
+        Some(string(home)?)
+    };
+    Some(qualified(package.as_deref(), &name))
+}
+
+fn qualified(home: Option<&str>, name: &str) -> String {
+    match home {
+        None => format!("#:{name}"),
+        Some("COMMON-LISP" | "COMMON-LISP-USER") => name.to_owned(),
+        Some("KEYWORD") => format!(":{name}"),
+        Some(package) => format!("{package}::{name}"),
     }
-    Some(match string(home)?.as_str() {
-        "COMMON-LISP" | "COMMON-LISP-USER" => name,
-        "KEYWORD" => format!(":{name}"),
-        package => format!("{package}::{name}"),
-    })
+}
+
+impl Formats {
+    pub(super) fn change_home(&mut self, symbol: usize, package: Option<&str>) -> Option<()> {
+        let (text, offset) = self.symbols.get_mut(&symbol)?;
+        let bare = &text[*offset..];
+        let updated = qualified(package, bare);
+        *offset = updated.len() - bare.len();
+        *text = updated;
+        Some(())
+    }
 }
 
 pub enum FormatOp {
@@ -58,6 +76,13 @@ impl Window {
                 ))
             })
             .collect();
+    }
+
+    pub fn pinned_symbol_text(&self, symbol: usize) -> Option<&str> {
+        self.formats
+            .symbols
+            .get(&symbol)
+            .map(|(name, _)| name.as_str())
     }
 
     pub fn format_parses(&self) -> usize {

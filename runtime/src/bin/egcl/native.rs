@@ -192,7 +192,7 @@ fn number(w: &mut Window, s: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("invalid or out-of-range numeric argument {s}"))
 }
 
-fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<String, String> {
+fn display(w: &Window, v: usize, depth: usize) -> Result<String, String> {
     if depth > 128 {
         return Err("result nesting exceeds preview printer limit".into());
     }
@@ -203,7 +203,7 @@ fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<Str
         return Ok("NIL".into());
     }
     if let Some((a, mut d)) = w.conses.fields(v) {
-        let mut out = format!("({}", display(w, symbols, a, depth + 1)?);
+        let mut out = format!("({}", display(w, a, depth + 1)?);
         let mut seen = std::collections::HashSet::from([v]);
         while d != w.conses.nil() {
             if !seen.insert(d) {
@@ -211,19 +211,19 @@ fn display(w: &Window, symbols: &[String], v: usize, depth: usize) -> Result<Str
             }
             if let Some((head, tail)) = w.conses.fields(d) {
                 out.push(' ');
-                out.push_str(&display(w, symbols, head, depth + 1)?);
+                out.push_str(&display(w, head, depth + 1)?);
                 d = tail;
             } else {
                 out.push_str(" . ");
-                out.push_str(&display(w, symbols, d, depth + 1)?);
+                out.push_str(&display(w, d, depth + 1)?);
                 break;
             }
         }
         out.push(')');
         return Ok(out);
     }
-    if let Some(i) = (0..symbols.len()).find(|&i| w.symbol(i) == Some(v)) {
-        return Ok(symbols[i].clone());
+    if let Some(name) = w.pinned_symbol_text(v) {
+        return Ok(name.to_owned());
     }
     if let Some(name) = w.dynamic_symbol_text(v) {
         return Ok(name);
@@ -454,14 +454,14 @@ fn execute(
     if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
         && w.symbol(index) == Some(*tag)
     {
-        let class = display(&w, &symbols, *class, 0)?;
+        let class = display(&w, *class, 0)?;
         let message = w
             .string_value(*detail)
             .map_or(String::new(), |s| format!(": {s}"));
         return Err(format!("unhandled {class}{message}"));
     }
     for v in values {
-        println!("{}", display(&w, &symbols, v, 0)?);
+        println!("{}", display(&w, v, 0)?);
     }
     Ok(())
 }

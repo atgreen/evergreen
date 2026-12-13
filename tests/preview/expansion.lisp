@@ -17,7 +17,7 @@
   (eval-when (:load-toplevel)
     (defun through-top-level (x) (local x))))
 
-(defun shadow (x)
+(defun shadow-expansion (x)
   (symbol-macrolet ((y 11))
     (macrolet ((combine (x y) (list 'values x y)))
       (combine (let* ((y (+ y x)) (z y)) z) y))))

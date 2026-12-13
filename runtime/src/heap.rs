@@ -174,12 +174,23 @@ impl ConsSpace {
 
     fn store_field(&mut self, value: usize, index: usize, new: usize) -> bool {
         let young = self.young_reference(new);
-        self.objects.write(value, Some(index), new, young).is_some()
+        self.objects
+            .write(value, objects::Field::Element(index), new, young)
+            .is_some()
     }
 
     pub(crate) fn store_symbol_value(&mut self, symbol: usize, value: usize) -> bool {
         let young = self.young_reference(value);
-        self.objects.write(symbol, None, value, young).is_some()
+        self.objects
+            .write(symbol, objects::Field::SymbolValue, value, young)
+            .is_some()
+    }
+
+    pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
+        let young = self.young_reference(home);
+        self.objects
+            .write(symbol, objects::Field::SymbolHome, home, young)
+            .is_some()
     }
 
     fn young_reference(&self, word: usize) -> bool {

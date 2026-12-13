@@ -95,6 +95,10 @@
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
+        (push `(,(standard-name s "ETYPECASE") (&whole form &rest args)
+                 (declare (ignore args))
+                 (expand-host-etypecase ',s form))
+              aliases)
         (setf body `((macrolet ,aliases
                        (symbol-macrolet ((,(standard-name s "*PACKAGE*")
                                           (world-current ',(session-world s))))

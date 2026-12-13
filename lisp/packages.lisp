@@ -1,26 +1,37 @@
 ;;; One object per canonical name. All aliases share the same identity.
 (declaim (special *registry*))
 
-(defstruct (%package (:constructor %new (canonical aliases uses entries)) (:copier nil))
-  canonical aliases uses entries)
+(defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
+  canonical aliases uses entries shadows users)
 
 (defun %load (descriptors)
   (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq)))
-    (loop while descriptors do
-      (let* ((row (car descriptors)) (name (car row)) (aliases (car (cdr row)))
-             (uses (car (cdr (cdr row)))) (entries (car (cdr (cdr (cdr row)))))
-             (symbols (make-hash-table :test 'equal :size (length entries)))
-             (pkg (%new name aliases uses symbols)))
-        (setf (gethash name table) pkg)
-        (loop while aliases do
-          (progn (setf (gethash (car aliases) table) pkg)
-                 (setf aliases (cdr aliases))))
-        (loop while entries do
-          (let ((entry (car entries)))
-            (setf (gethash (cdr (cdr entry)) homes) pkg)
-            (setf (gethash (car entry) symbols) (cdr entry))
-            (setf entries (cdr entries))))
-        (setf descriptors (cdr descriptors))))
+    (let ((rows descriptors))
+      (loop while descriptors do
+        (let* ((row (car descriptors)) (name (car row)) (aliases (car (cdr row)))
+               (uses (car (cdr (cdr row)))) (entries (car (cdr (cdr (cdr row)))))
+               (symbols (make-hash-table :test 'equal :size (length entries)))
+               (shadows (car (cdr (cdr (cdr (cdr row))))))
+               (pkg (%new name aliases uses symbols shadows)))
+          (setf (gethash name table) pkg)
+          (loop while aliases do
+            (progn (setf (gethash (car aliases) table) pkg)
+                   (setf aliases (cdr aliases))))
+          (loop while entries do
+            (let ((entry (car entries)))
+              (when (car (cdr entry))
+                (setf (gethash (cdr (cdr (cdr entry))) homes) pkg))
+              (setf (gethash (car entry) symbols) (cdr (cdr entry)))
+              (setf entries (cdr entries))))
+          (setf descriptors (cdr descriptors))))
+      ;; Resolve reverse use edges only after all aliases are registered.
+      (loop while rows do
+        (let* ((pkg (gethash (car (car rows)) table)) (uses (%package-uses pkg)))
+          (loop while uses do
+            (let ((parent (gethash (car uses) table)))
+              (setf (%package-users parent) (cons pkg (%package-users parent)))
+              (setf uses (cdr uses))))
+          (setf rows (cdr rows)))))
     (cons table homes)))
 
 (defun %symbol-package (symbol)
@@ -102,3 +113,92 @@
 (defun %makunbound (symbol)
   (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
   (%clear-cell symbol))
+
+(defun %copy-symbol (symbol &optional copy-properties)
+  (%require (not copy-properties))
+  (make-symbol (symbol-name symbol)))
+
+(defun %package-shadowing-symbols (designator)
+  (%package-shadows (%resolve designator)))
+
+(defun %conflict (pkg) (error 'package-error :package pkg))
+
+(defun %adopt (pkg symbol)
+  (unless (symbol-package symbol)
+    (%change-home symbol (%package-canonical pkg))
+    (setf (gethash symbol (cdr *registry*)) pkg)))
+
+(defun %detach (pkg symbol)
+  (when (eq pkg (symbol-package symbol))
+    (%change-home symbol nil)
+    (remhash symbol (cdr *registry*)))
+  (let ((items (%package-shadows pkg)) (keep nil))
+    (loop while items do
+      (progn
+        (unless (eq symbol (car items)) (setf keep (cons (car items) keep)))
+        (setf items (cdr items))))
+    (setf (%package-shadows pkg) keep)))
+
+(defun %unintern (symbol &optional (designator *package*))
+  (let* ((pkg (%resolve designator)) (name (symbol-name symbol))
+         (entry (gethash name (%package-entries pkg)))
+         (uses (%package-uses pkg)) (prior nil))
+    (unless (and entry (eq symbol (cdr entry))) (return-from %unintern nil))
+    ;; Removing a shadow can expose two distinct inherited symbols.
+    (loop while uses do
+      (let ((other (gethash name (%package-entries (%resolve (car uses))))))
+        (when (eq (car other) :external)
+          (when (and prior (not (eq (cdr prior) (cdr other)))) (%conflict pkg))
+          (setf prior other))
+        (setf uses (cdr uses))))
+    (%detach pkg symbol)
+    (remhash name (%package-entries pkg))))
+
+(defun %check-users (pkg name symbol)
+  (let ((users (%package-users pkg)))
+    (loop while users do
+      (let ((user (car users)))
+        (multiple-value-bind (visible status) (find-symbol name user)
+          (when (and status (not (eq visible symbol))
+                     (not (member visible (%package-shadows user))))
+            (%conflict user)))
+        (setf users (cdr users))))))
+
+(defun %install (pkg mode item)
+  (let* ((name (if (eq mode :shadow) (string item) (symbol-name item)))
+         (entries (%package-entries pkg)) (local (gethash name entries))
+         (symbol item) (status :internal))
+    (cond
+      ((eq mode :shadow)
+       (if local (setf symbol (cdr local))
+           (setf symbol (make-symbol name))))
+      ((eq mode :shadowing-import)
+       (when (and local (not (eq (cdr local) symbol))) (%detach pkg (cdr local))))
+      ((eq mode :import)
+       (multiple-value-bind (visible found) (find-symbol name pkg)
+         (when (and found (not (eq visible symbol))) (%conflict pkg))))
+      (t
+       (multiple-value-bind (visible found) (find-symbol name pkg)
+         (unless (and found (eq visible symbol)) (%conflict pkg)))
+       (%check-users pkg name symbol)
+       (setf status :external)))
+    (when (and local (eq (cdr local) symbol) (eq (car local) :external))
+      (setf status :external))
+    (%adopt pkg symbol)
+    (setf (gethash (symbol-name symbol) entries) (cons status symbol))
+    (when (or (eq mode :shadow) (eq mode :shadowing-import))
+      (unless (member symbol (%package-shadows pkg))
+        (setf (%package-shadows pkg) (cons symbol (%package-shadows pkg)))))))
+
+(defun %mutate (mode items designator)
+  (let ((pkg (%resolve designator)))
+    (unless (listp items) (setf items (list items)))
+    (loop while items do
+      (progn (%install pkg mode (car items)) (setf items (cdr items)))))
+  t)
+
+(defun %import (symbols &optional (pkg *package*)) (%mutate :import symbols pkg))
+(defun %export (symbols &optional (pkg *package*)) (%mutate :export symbols pkg))
+(defun %shadow (names &optional (pkg *package*)) (%mutate :shadow names pkg))
+(defun %shadowing-import (symbols &optional (pkg *package*))
+  (%mutate :shadowing-import symbols pkg))

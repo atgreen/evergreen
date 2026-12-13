@@ -24,6 +24,12 @@ pub(super) enum Object {
     Slots(Box<[Block]>),
 }
 
+pub(super) enum Field {
+    Element(usize),
+    SymbolHome,
+    SymbolValue,
+}
+
 impl Object {
     fn tagged(&self) -> usize {
         match self {
@@ -278,7 +284,7 @@ impl Objects {
     pub(super) fn write(
         &mut self,
         value: usize,
-        index: Option<usize>,
+        field: Field,
         new: usize,
         young: bool,
     ) -> Option<()> {
@@ -289,13 +295,17 @@ impl Objects {
             .or_else(|| self.fresh.get_mut(&value))
             .or_else(|| self.survivors.get_mut(&value))?;
         if let Object::String(text) = obj {
-            return text.set(index?, crate::data::character(new)?);
+            let Field::Element(index) = field else {
+                return None;
+            };
+            return text.set(index, crate::data::character(new)?);
         }
-        // Only a symbol-cell store can touch the traced global value.
-        let index = match (obj.header()? as u32, index) {
-            (SYMBOL_LAYOUT, None) => 2,
-            (SYMBOL_LAYOUT, Some(_)) | (_, None) => return None,
-            (_, Some(index)) => index,
+        let index = match (obj.header()? as u32, field) {
+            (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
+            (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
+            (SYMBOL_LAYOUT, _) => return None,
+            (_, Field::Element(index)) => index,
+            _ => return None,
         };
         let first = obj.bounds().start;
         let field = obj.field(index)?;

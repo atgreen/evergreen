@@ -280,9 +280,15 @@ transfer status explicitly because a successful result can be zero.
 The target library handles self-valued symbols and translates unbound
 reads to UNBOUND-VARIABLE with the original CELL-ERROR-NAME.
 
+Primitive version 18 adds mode 3 to update the printable home. Pass a
+canonical package name or NIL. Pinned symbols update their window-local
+name record. Movable symbols store through the card barrier at word 3.
+Neither operation changes the linkage address or the symbol value.
+Lisp owns package identity and decides when a home changes.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 17.
+Rebuild older native objects for call version 5 and primitive version 18.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

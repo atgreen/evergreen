@@ -169,6 +169,32 @@ pub(super) unsafe extern "C" fn symbol_cell(
     let exec = unsafe { &mut *exec };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (3, &[symbol, home]) = (mode, args) {
+        let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+        let changed = if chain.index(symbol).is_some() {
+            let formats = unsafe { &mut *exec.formats.cast::<super::format::Formats>() };
+            let literals = unsafe { &*exec.literals.cast::<Vec<super::PackedString>>() };
+            if home == exec.nil {
+                formats.change_home(symbol, None)
+            } else {
+                heap.string_value(home)
+                    .or_else(|| {
+                        literals
+                            .iter()
+                            .find(|s| s.tagged() == home)
+                            .map(super::PackedString::text)
+                    })
+                    .and_then(|pkg| formats.change_home(symbol, Some(&pkg)))
+            }
+            .is_some()
+        } else {
+            heap.store_symbol_home(symbol, home)
+        };
+        if !changed {
+            exec.pending = exec.storage_error;
+        }
+        return symbol;
+    }
     let marker = MARKER_TAG as usize;
     let (symbol, store) = match (mode, args) {
         (0, &[symbol, _]) => (symbol, None),

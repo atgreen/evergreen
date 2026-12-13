@@ -60,6 +60,8 @@ slots. Assign each ID before following either edge, including backedges."
            (pkg (cond ((member op '("FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
                                     "SYMBOL-NAME" "KEYWORDP"
+                                    "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
+                                    "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
@@ -71,7 +73,7 @@ slots. Assign each ID before following either edge, including backedges."
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
                       ((or (assoc op *sequence-scans* :test #'equal)
-                           (member op '("MAP" "COERCE" "CONCATENATE") :test #'equal))
+                           (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
@@ -110,7 +112,7 @@ slots. Assign each ID before following either edge, including backedges."
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
            (cell-ops (when packages
-                       (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL")
+                       (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME")
                              collect (intern name packages))))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))

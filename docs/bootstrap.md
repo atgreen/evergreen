@@ -36,9 +36,19 @@ lookups return :EXTERNAL. MAKE-SYMBOL copies the name and skips both
 tables. During expansion the host checks keyword visibility in the
 target world before consulting the shared host keyword package.
 
-The bootstrap registry lasts for one entry invocation. Further package
-mutation, package-local nicknames and preserving dynamic symbols across
-independent FASL loads remain open.
+Each descriptor includes the sorted shadowing symbols and a home flag
+for each local entry. Resolve the reverse use edges after creating all
+package objects. IMPORT of a symbol already owned elsewhere preserves
+its home. EXPORT checks the users for conflicts before making the name
+external. SHADOW creates a local symbol even when the name is inherited.
+SHADOWING-IMPORT replaces a conflicting local symbol. UNINTERN checks
+for conflicting inherited names before removing the local entry and
+only detaches a home owned by that package.
+
+The bootstrap registry lasts for one entry invocation. List arguments
+are processed sequentially. Conflict restarts, package-local nicknames
+and preserving dynamic symbols across independent FASL loads remain
+open. COPY-SYMBOL currently supports the default fresh copy only.
 
 ## Two dependency graphs
 

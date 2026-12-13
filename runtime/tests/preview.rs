@@ -157,7 +157,7 @@ fn expansion_scopes_reach_native_code() {
         ("rewritten", "10\n"),
         ("scoped", "22\n"),
         ("through-top-level", "15\n"),
-        ("shadow", "22\n11\n"),
+        ("shadow-expansion", "22\n11\n"),
     ] {
         run(&["--entry", entry, "--script", FILE, "11"], Ok(out));
     }
@@ -1861,14 +1861,18 @@ fn string_output_streams() {
 
 #[test]
 fn asdf_package_lookup() {
-    // Close the surrounding EVAL-WHEN after INTERN*.
+    // Link the complete EVAL-WHEN ending with HOME-PACKAGE-P.
     let source =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
-    let (prefix, _) = source.split_once("(defun export* ").unwrap();
+    let (prefix, _) = source
+        .split_once(
+            "(eval-when (:load-toplevel :compile-toplevel :execute)\n  (defun symbol-package-name ",
+        )
+        .unwrap();
     let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let provider = dir.join("provider.lisp");
-    std::fs::write(&provider, format!("{prefix})\n")).unwrap();
+    std::fs::write(&provider, prefix).unwrap();
     for tier in ["T1", "allocated"] {
         run(
             &[
@@ -1903,6 +1907,21 @@ fn asdf_package_lookup() {
             ],
             Ok(
                 "\"UIOP/PACKAGE\"\nNIL\n:MISSING\n(CAR :INHERITED)\n(NIL :EXTERNAL)\n(NIL NIL)\n(FRESH NIL)\n(FRESH :INTERNAL)\n42\n",
+            ),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--provider",
+                provider.to_str().unwrap(),
+                "--entry",
+                "changes",
+                "--script",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/asdf/lookup.lisp"),
+            ],
+            Ok(
+                "NIL\n\"MOVABLE\"\nT\nT\nT\n:EXTERNAL\nT\nNIL\nT\nT\nT\n(#:MOVABLE :INTERNAL)\nNIL\n(NIL NIL)\n",
             ),
         );
     }
@@ -2014,6 +2033,15 @@ fn target_packages_and_conditionals() {
                 "T\nNIL\nNIL\n1\n1\nNIL\n(4 5)\n(6 7)\n(8 9)\n(1 10)\n",
             ),
             ("absent", ":ABSENT\n"),
+            ("export-conflict", "\"TWO-PARENTS\"\n:INTERNAL\nT\n"),
+            (
+                "mutate",
+                concat!(
+                    "T\nT\nT\nT\nT\nNIL\nT\n:INTERNAL\nT\n:INHERITED\nT\nT\n",
+                    "\"#:OLD-HOME\"\nT\n\"LOOKUP-PROVIDER::OLD-HOME\"\n",
+                    "T\n\"LOOKUP-PROVIDER::MOVE\"\nT\n\"#:MOVE\"\n42\n"
+                ),
+            ),
             (
                 "cells",
                 "NIL\nT\n0\n0\nNIL\nNIL\nT\nT\nNIL\n(42)\n:DYNAMIC\n:LITERAL\nT\nNIL\nT\nT\n10\n8\n14\n",
