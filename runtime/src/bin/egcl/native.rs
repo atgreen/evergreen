@@ -17,6 +17,7 @@ macro_rules! compiler {
 }
 
 const COMPILER: &str = compiler!(
+    "core",
     "template",
     "bootstrap/world",
     "bootstrap/literals",

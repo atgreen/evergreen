@@ -28,6 +28,8 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
             "--load",
             concat!(env!("OUT_DIR"), "/abi.lisp"),
             "--load",
+            "../compiler/core.lisp",
+            "--load",
             "../compiler/template.lisp",
             "--script",
             "tests/fixtures.lisp",

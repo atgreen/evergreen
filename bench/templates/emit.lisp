@@ -1,5 +1,6 @@
 ;;; Warm cross-compiler emission from prebuilt core. Keep I/O off the clock.
 (load (second sb-ext:*posix-argv*))
+(load "compiler/core.lisp")
 (load (third sb-ext:*posix-argv*))
 (in-package #:egcl.abi)
 

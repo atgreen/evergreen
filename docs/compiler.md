@@ -53,6 +53,33 @@ The [bootstrap contract](bootstrap.md) defines the reader, host symbol facade, d
 3. Emit [native FASLs containing core IR](fasl.md). Load them through native cold-init in a host-constructed stage-1 image. Recompile the same sources on eg2 to produce stage 2. Compare canonical SBCL-hosted eg2 output against eg2-hosted output. Test repeatability separately.
 4. Save images only at quiescence with relocatable code references, explicit resource reopen hooks and optimized compiler bodies free of speculative process dependencies.
 
+## Executable Core contract
+
+[core.lisp](../compiler/core.lisp) defines the current operation vocabulary
+in Lisp. Each row declares home and immediate positions, effect ordering,
+result shape, normal control flow, saved packet use, mapped calls and
+lowering support. Descriptor arguments are opaque to the graph builder.
+The shared front end resolves their language semantics. T1 checks its
+emitted maps against the contract. SSA decodes operands before assigning
+outputs, including when the source and destination are the same home.
+The canonical-home oracle encodes the result through the same roles.
+
+| Source construct | Core representation |
+|---|---|
+| APPLY, MULTIPLE-VALUE-CALL | Save and extend packets, pack arguments, combine with an optional dispatch slot |
+| &KEY and &REST | Entry packet, POP-VALUE for the value and presence flag, BIND-VALUES to consume |
+| DEFSTRUCT and vectors | STRUCTURE and VECTOR-CALL descriptors, checked AREF, SVREF and ARRAY-SIZE |
+| Multiple values | SAVE-VALUES, SAVE-CALL, BIND-VALUES, NTH-VALUE, RETURN-SAVED, FORWARD-CALL |
+
+Every T1 operation has a before PC. A returning call also has an
+after-call PC once the primary or packet has been published. Forwarding
+has a call map only. COMBINE-VALUES with a NIL slot combines packets
+locally. Slot zero invokes a callee. CONS has a slow allocation poll.
+Dynamic landing operations stay T1-only pending recovery support.
+The preview checks the entire forced T2 unit before writing any output.
+A known unsupported site signals T2-DECLINE with function, ID and opcode.
+An unknown opcode is a compiler error. See the [contract checks](../tests/core.lisp).
+
 ## Baseline algorithm
 
 Core is a compact arena of blocks, typed operands and explicit edges. Each operation records source span, value context (discard, primary, fixed count, all), exceptional successor and effect flags (allocate, call, signal, mutate, transfer). Required forms reduce to constants, reads, writes, bind/unbind, closure creation, branches, calls, result packing, dynamic record operations, landing blocks, polls and returns. Preserve left-to-right evaluation. One shared core feeds both tiers. The baseline never executes this representation.

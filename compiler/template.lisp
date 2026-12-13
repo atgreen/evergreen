@@ -620,7 +620,9 @@
               (when (< arity homes)
                 (emit #x31 #xc0)
                 (loop for i from arity below homes do (store-home i 0)))))
-        (loop for (id op . operands) in operations do
+        (loop for (id op . operands) in operations
+              for contract = (core-contract op)
+              for prior-maps = (body-code-calls c) do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -860,8 +862,8 @@
                (emit-named-dispatch c slot transfer (and (> (length inputs) 6) frame))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
-                 (:save-call (capture) (resume id 1))
-                 (:call (store-home dst +x64-results-0+) (resume id 1)))))
+                 (:save-call (capture))
+                 (:call (store-home dst +x64-results-0+)))))
             ((:bind-special :write-special :read-special)
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
@@ -907,8 +909,7 @@
                (store-home dst 0)))
             (:combine-values
              (destructuring-bind (groups slot) operands
-               (emit-combine-values c groups slot transfer frame)
-               (when slot (resume id 1))))
+               (emit-combine-values c groups slot transfer frame)))
             (:nth-value
              (destructuring-bind (dst index) operands
                (emit-nth-value c (lambda () (load-home 1 index)) bad-list)
@@ -939,7 +940,14 @@
             (:return-saved
              (assert (null operands))
              (emit-saved-results c)
-             (epilogue #xf8)))))
+             (epilogue #xf8)))
+          (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
+            (unless (eq point
+                        (unless (eq maps prior-maps)
+                          (assert (eq (rest maps) prior-maps))
+                          (if (logbitp 31 (first maps)) :poll :call)))
+              (error "Wrong safepoint map for ~S at ~D" op id))
+            (when (after-call-p contract point) (resume id 1)))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
