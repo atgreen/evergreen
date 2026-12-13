@@ -120,6 +120,32 @@ macro, including indirect calls and lexical suppression. Structure, class
 and generalized place definitions still require further lowering. Use
 this bootstrap driver only on trusted compiler sources.
 
+### Special variable initialization in the linked preview
+
+DEFVAR and DEFPARAMETER proclaim the target name special immediately.
+Only a compile-time EVAL-WHEN runs the initializer in the host session.
+The host proclaims private target symbols and uses PROGV to install the
+session values for the outermost helper call. Nested helpers see the
+same dynamic bindings. On exit, save the updated values in the session
+and unwind the host bindings. An absent entry means unbound, including
+when a previous definition supplied no initializer. A present NIL
+suppresses a later DEFVAR initializer.
+
+For each load action with an initializer, lower a private native function
+at the source site, before later macros can change its meaning. The
+linked preview carries load-time special declarations across providers
+and starts a fresh compile-time value table for each file. After creating
+the package registry, invoke the functions in source order with their
+source package bound. DEFVAR checks the target binding before evaluating
+the initializer. DEFPARAMETER always assigns. The [provider](../tests/preview/initializers.lisp)
+and [consumer](../tests/preview/initialize.lisp) exercise both phases,
+including a later macro redefinition and dynamic rebinding.
+
+This batch executes the initializer sequence before its single entry
+invocation, after linking the function definitions. A persistent loader
+must interleave definition publication with the other load actions.
+PUSH currently handles variables and ordinary single-store accessors.
+
 [The first seed library](../lisp/seed.lisp) defines WHEN and UNLESS.
 Only the library driver may install these target COMMON-LISP macros.
 SBCL compiles the helper lambdas in its private environment. The native

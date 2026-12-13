@@ -1878,13 +1878,38 @@ fn string_output_streams() {
 }
 
 #[test]
+fn ordered_initializers() {
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--provider",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../tests/preview/initializers.lisp"
+                ),
+                "--script",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../tests/preview/initialize.lisp"
+                ),
+            ],
+            Ok(
+                "(21 22 21 (4 3) NIL)\n(3)\nNIL\nNIL\n\"INIT-SOURCE\"\n(13 12 11)\n14\n16\n14\n(1)\n2\n(1)\n",
+            ),
+        );
+    }
+}
+
+#[test]
 fn asdf_package_lookup() {
-    // Link the complete EVAL-WHEN ending with UNREIFY-SYMBOL.
+    // Link the complete EVAL-WHEN ending with NOTE-PACKAGE-FISHINESS.
     let source =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
     let (prefix, _) = source
         .split_once(
-            "(eval-when (:load-toplevel :compile-toplevel :execute)\n  (defvar *all-package-happiness* ",
+            "(eval-when (:load-toplevel :compile-toplevel :execute)\n  #+(or clisp clozure)\n  (defun get-setf-function-symbol ",
         )
         .unwrap();
     let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
@@ -1893,10 +1918,24 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
+    let fish = dir.join("fishiness.lisp");
+    let checks = include_str!("../../tests/asdf/fishiness.lisp");
+    std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
     let reify = dir.join("reify.lisp");
     let checks = include_str!("../../tests/asdf/reify.lisp");
     std::fs::write(&reify, format!("{prefix}\n{checks}")).unwrap();
     for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "check-fishy",
+                "--script",
+                fish.to_str().unwrap(),
+            ],
+            Ok("(:HOST T)\n(T)\n((:NATIVE 42) T)\nNIL\n((:NATIVE 42) T)\nNIL\n"),
+        );
         // The first list comes from a macro executing the host helpers.
         // The second exercises the same supplied UIOP definitions natively.
         let reference = "(\"COMMON-LISP\" T T T \"REIFICATION-RESULTS\" T T T \"NEW\" NIL NIL)\n";
@@ -1962,6 +2001,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(fish).unwrap();
     std::fs::remove_file(reify).unwrap();
     std::fs::remove_file(provider).unwrap();
     std::fs::remove_dir(dir).unwrap();

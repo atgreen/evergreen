@@ -20,9 +20,9 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops at the first DEFVAR (line 259). The
+The full provider stops at the GET writer in SET-DUMMY-SYMBOL (line 301). The
 `asdf_package_lookup` regression links the complete source prefix
-through UNREIFY-SYMBOL in T1 and T2. It exercises the
+through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
 INTERN* and SYMBOL-CALL. The mutation probe uses MAKE-SYMBOL*, IMPORT*,
 EXPORT*, SHADOWING-IMPORT*, SHADOW* and UNINTERN* and compares the
@@ -33,6 +33,11 @@ in the same compilation unit. A macro calls the UIOP helpers during
 cross-compilation. Native code repeats the calls and both result lists
 must match the SBCL reference. The probe checks context-relative package
 names, keyword and standard symbol identity, and fresh uninterned copies.
+
+The [fishiness probe](fishiness.lisp) calls RECORD-FISHY inside a
+compile-time macro. Native execution starts with the original list
+and runs NOTE-PACKAGE-FISHINESS both enabled and dynamically disabled.
+This checks DEFVAR, PUSH and the two supplied macro expanders.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

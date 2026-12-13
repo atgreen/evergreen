@@ -46,7 +46,20 @@
                        collect `(,(test type) (progn ,@body)))
                (t (error 'type-error :datum ,key :expected-type '(or ,@(mapcar #'car (cddr form))))))))))
 
+(defun expand-push (s form env)
+  (destructuring-bind (op item place) form
+    (declare (ignore op))
+    (let* ((new (gensym))
+           (expanded (expand-for-core place env :compiler-macros nil))
+           (args (when (consp expanded) (cdr expanded)))
+           (temps (loop repeat (length args) collect (gensym)))
+           (saved (if (consp expanded) (cons (car expanded) temps) expanded)))
+      `(let ((,new ,item) ,@(mapcar #'list temps args))
+         (,(standard-name s "SETF") ,saved (cons ,new ,saved))))))
+
 (defun install-conditionals (s)
+  (setf (gethash (standard-name s "PUSH") (session-macros s))
+        (lambda (form env) (expand-push s form env)))
   (dolist (name '("COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-conditional s form)))))

@@ -13,6 +13,8 @@
   (string-pool (make-array 8 :adjustable t :fill-pointer 0))
   (symbol-pool (make-array 8 :adjustable t :fill-pointer 0))
   (constants (make-hash-table))
+  special-names load-specials
+  (compile-values (make-hash-table))
   (helpers (make-hash-table))
   (macros (make-hash-table))
   (compiler-macros (make-hash-table :test #'equal))
@@ -61,6 +63,25 @@
     (if (equal pa pb) (string< (symbol-name a) (symbol-name b))
         (string< pa pb))))
 
+(defvar *active-compile-session* nil)
+
+(defun call-with-compile-bindings (s fn args)
+  ;; Only the outermost helper installs the session defaults. Nested calls
+  ;; must observe enclosing LET bindings. PROGV leaves trailing names unbound.
+  (if (or (eq *active-compile-session* s) (null (session-special-names s)))
+      (apply fn args)
+      (let ((*active-compile-session* s) (table (session-compile-values s))
+            (bound nil) (unbound nil) (values nil))
+        (dolist (name (session-special-names s))
+          (multiple-value-bind (value present) (gethash name table)
+            (if present (progn (push name bound) (push value values))
+                (push name unbound))))
+        (progv (append bound unbound) values
+          (unwind-protect (apply fn args)
+            (dolist (name (session-special-names s))
+              (if (boundp name) (setf (gethash name table) (symbol-value name))
+                  (remhash name table))))))))
+
 (defun compile-helper (s args body &optional env)
   ;; Only expose definitions with a compile-time effect. Do not install
   ;; target function or value bindings in the global host environment.
@@ -91,7 +112,7 @@
     ;; Quoted source keeps its target symbols and never receives host macros.
     (when (world-package-library (session-world s))
       (let ((aliases
-              (loop for op in '(when unless block return return-from multiple-value-bind)
+              (loop for op in '(when unless block return return-from multiple-value-bind push setf)
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
@@ -116,7 +137,7 @@
       (multiple-value-bind (fn warnings failed) (compile nil form)
         (declare (ignore warnings))
         (when failed (error "Failed to compile target helper ~S" body))
-        fn))))
+        (lambda (&rest actuals) (call-with-compile-bindings s fn actuals))))))
 
 (defun expander-lambda (s lambda-list body compiler-p)
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
@@ -171,6 +192,7 @@
         (error "Invalid bootstrap definition name ~S" name)))
     (cond
       ((eq op (standard-name s "DEFCONSTANT"))
+       (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
        (let ((value (funcall (compile-helper s nil (list (first tail))))))
          (literal-graph (session-world s) value)
          (multiple-value-bind (old present) (gethash name (session-constants s))
@@ -198,6 +220,34 @@
   (let ((global (eq env (session-root s))))
     (dolist (form forms)
       (process-top-level s form mode loadp (if global (session-root s) env)))))
+
+(defun special-definition-p (s op)
+  (or (eq op (standard-name s "DEFVAR")) (eq op (standard-name s "DEFPARAMETER"))))
+
+(defun declare-target-special (s name)
+  ;; Only dedicated target symbols may receive a host proclamation.
+  (unless (and (symbolp name) (symbol-package name)
+               (not (known-constant-p s name))
+               (not (member (symbol-home (session-world s) name)
+                            '("COMMON-LISP" "KEYWORD") :test #'equal)))
+    (error "Invalid special variable ~S" name))
+  (unless (member name (session-special-names s))
+    (proclaim `(special ,name))
+    (push name (session-special-names s))
+    (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
+
+(defun process-special-definition (s form now loadp env)
+  (destructuring-bind (op name &optional (init nil supplied) (doc nil docp)) form
+    (let ((parameter (eq op (standard-name s "DEFPARAMETER")))
+          (table (session-compile-values s)))
+      (when (and parameter (not supplied)) (error "Missing DEFPARAMETER initializer"))
+      (when docp (check-type doc string))
+      (declare-target-special s name)
+      (when (and now supplied (or parameter (not (nth-value 1 (gethash name table)))))
+        (setf (gethash name table) (funcall (compile-helper s nil (list init) env))))
+      (when loadp
+        (pushnew name (session-load-specials s))
+        (record-action s form)))))
 
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
   (let* ((*source-form* (if (and *source-offsets* (gethash input *source-offsets*))
@@ -241,6 +291,8 @@
          (vector-push-extend name (session-layout-order s))
          (dolist (definition (structure-definitions w plan))
            (install-definition s definition nil t))))
+      ((special-definition-p s op)
+       (process-special-definition s form mode loadp env))
       ((eq op (standard-name s "DECLAIM"))
        (setf (session-root s) (apply-declarations (session-root s) (cdr form)))
        (when loadp (record-action s form)))

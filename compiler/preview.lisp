@@ -36,7 +36,7 @@
          (library (define-package w "EGCL-ARRAY" :use '("CL")))
          (streams (define-package w "EGCL-STREAMS" :use '("CL")))
          (packages (define-package w "EGCL-PACKAGES" :use '("CL")))
-         (descriptors nil) (current-package nil)
+         (descriptors nil) (current-package nil) (initializers nil)
          (mop (define-package w "EGCL-MOP" :use '("CL")))
          (conditions (define-package w "EGCL-CONDITIONS" :use '("CL")))
          (sequences (define-package w "EGCL-SEQUENCE" :use '("CL")))
@@ -89,6 +89,21 @@
                (unless (member (symbol-home w (if (consp name) (second name) name)) '(nil "COMMON-LISP" "KEYWORD")
                                :test #'equal)
                  (allocate-slot name)))
+             (initializer (form ordinal id)
+               ;; Lower the initform now. A later macro definition must not
+               ;; affect it. Bind the package that was current at this site.
+               (let ((fn (intern (format nil "INIT-~D-~D" ordinal id) lambdas))
+                     (name (second form))
+                     (home (public-package-name w (world-current w))))
+                 (push fn initializers)
+                 `(,(standard-name s "DEFUN") ,fn ()
+                    (let ((,(standard-name s "*PACKAGE*")
+                            (,(standard-name s "FIND-PACKAGE") ,home)))
+                      (if ,(when (eq (first form) (standard-name s "DEFVAR"))
+                             `(,(standard-name s "BOUNDP") ',name))
+                          nil
+                          (,(standard-name s "SETF") ,name ,(third form)))))))
+
              (source (input ordinal expression &optional package)
                (if package (setf (world-current w) package) (select-package w "CL-USER"))
                (let ((local nil) (pending nil)
@@ -100,6 +115,8 @@
                              when observation collect observation)))
                  (setf (session-on-action s)
                        (lambda (form id)
+                         (when (and (special-definition-p s (first form)) (cddr form))
+                           (setf form (initializer form ordinal id)))
                          (when (eq (first form) (standard-name s "DEFUN"))
                            (let* ((name (second form))
                                   (index (cdr (slot name))))
@@ -120,7 +137,7 @@
                  (when (and (null package) (= ordinal (length providers)))
                    (emit-generic-entries s))
                  (when (eq package packages)
-                   (setf entry (package-entry s entry descriptors current-package)))
+                   (setf entry (package-entry s entry descriptors current-package (reverse initializers))))
                  (when (eq package conditions)
                    (emit-condition-constructors s)
                    ;; The batch boundary is an ordinary Lisp catch. Unwind
@@ -138,6 +155,9 @@
       (flet ((fresh-session ()
                ;; Keep the unit's literal indices but discard compile-time bindings.
                (let ((next (new-session w)))
+                 (dolist (name (reverse (session-load-specials s)))
+                   (declare-target-special next name))
+                 (setf (session-load-specials next) (session-load-specials s))
                  (install-conditionals next)
                  (install-package-helpers next)
                  (install-condition-macros next)
