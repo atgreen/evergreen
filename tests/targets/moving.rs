@@ -46,6 +46,8 @@ fn main() {
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
     let mut loops = Window::reserve(1).unwrap();
+    let weighted = [360, 361, 362].map(|id| install(&mut loops, id));
+    branching::pressure(&mut loops, weighted);
     let bodies = [220, 221, 222].map(|id| install(&mut loops, id));
     rotation::check(&mut loops, bodies);
     let bodies = [223, 224].map(|id| install(&mut loops, id));

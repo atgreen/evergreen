@@ -16,11 +16,27 @@
       (dolist (b (natural-loop-blocks region))
         (let ((i (bb-index b)))
           (setf (aref weights i) (min 4096 (* 8 (aref weights i)))))))
-    (dolist (b (cfg-blocks (machine-function-cfg machine)))
-      (let ((incoming (bb-incoming b)))
-        (when (and incoming (every #'arc-samples incoming))
-          (setf (aref weights (bb-index b))
-                (1+ (loop for e in incoming sum (arc-samples e)))))))
+    ;; Propagate only along a unique normal continuation. In RPO an
+    ;; unknown backedge leaves its join at the static estimate. Keep
+    ;; inferred costs separate from observations used for speculation.
+    (let ((flow (make-array (length weights) :initial-element nil)))
+      (dolist (b (cfg-blocks (machine-function-cfg machine)))
+        (let* ((out (remove :transfer (bb-outgoing b) :key #'arc-kind))
+               (in (bb-incoming b))
+               (samples
+                 (cond ((and out (every #'arc-samples out))
+                        (loop for e in out sum (arc-samples e)))
+                       (in
+                        (loop for e in in
+                              for n = (or (arc-samples e)
+                                          (and (member (arc-kind e) '(:next :jump :after-call))
+                                               (aref flow (bb-index (arc-from e)))))
+                              unless n return nil
+                              sum n)))))
+          (when samples
+            (setf (aref weights (bb-index b)) (1+ samples))
+            (when (and out (null (rest out)))
+              (setf (aref flow (bb-index b)) samples))))))
     weights))
 
 (defun recovery-names (state)

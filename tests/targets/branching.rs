@@ -25,3 +25,19 @@ pub fn check(w: &mut Window, hot: usize, replacement: usize, packet: bool) {
     assert_eq!(run(w, &[6, 2, 4]), [4, if packet { 2 } else { 4 }, 4, 6]);
     assert_eq!(w.last_deopts, 1);
 }
+
+// Each T2 variant has one register and saw only one outcome in training.
+// Force relocation on both arms, including the zero-sample alternative.
+pub fn pressure(w: &mut Window, bodies: [usize; 3]) {
+    for body in bodies {
+        for equal in [true, false] {
+            let cell = w.conses.cons(22, 44).unwrap();
+            let args = [cell, if equal { cell } else { 2 }];
+            let out = unsafe { w.invoke_values(body, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(out.len(), 2);
+            assert_eq!(out[1], if equal { 2 } else { 0 });
+            assert_ne!(cell, out[0]);
+            assert_eq!(w.conses.fields(out[0]), Some((22, 44)));
+        }
+    }
+}
