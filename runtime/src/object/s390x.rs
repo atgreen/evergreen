@@ -60,6 +60,51 @@ fn home_store(code: &[u8]) -> bool {
     matches!(code, [0xe3, 0x20, b, _, _, 0x24] if b >> 4 == 0xb)
 }
 
+/// capture(exec, a, b, n, c) publishing R2, R3, R4 and the count in R0:
+/// LGR R6,R4; LGR R4,R3; LGR R3,R2; LGR R5,R0; LGR R2,R13; then the
+/// helper call through R1 with a register save area.
+fn packet_capture(code: &[u8]) -> bool {
+    let d = EXEC_CAPTURE;
+    code == [
+        0xb9,
+        0x04,
+        0x00,
+        0x64,
+        0xb9,
+        0x04,
+        0x00,
+        0x43,
+        0xb9,
+        0x04,
+        0x00,
+        0x32,
+        0xb9,
+        0x04,
+        0x00,
+        0x50,
+        0xb9,
+        0x04,
+        0x00,
+        0x2d,
+        0xe3,
+        0x10,
+        0xd0 | (d >> 8) as u8,
+        d as u8,
+        0x00,
+        0x04,
+        0xa7,
+        0xfb,
+        0xff,
+        0x60,
+        0x0d,
+        0xe1,
+        0xa7,
+        0xfb,
+        0x00,
+        0xa0,
+    ]
+}
+
 pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {
@@ -259,13 +304,17 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
         }
         let mut direct_call = None;
+        let mut packet = false;
         if phase == Phase::AfterCall {
             // After the status branch the primary result store completes
             // before the landing. A direct site set R0 just before LGRL.
             let call = *pending.next().ok_or(LoadError::Resume)?;
             let start = result_start(call as usize).ok_or(LoadError::Resume)?;
             let result = text.get(start..pc as usize).ok_or(LoadError::Resume)?;
-            if prev.is_none_or(|(op, p)| op != operation || p >= call) || !home_store(result) {
+            packet = packet_capture(result);
+            if prev.is_none_or(|(op, p)| op != operation || p >= call)
+                || !(home_store(result) || packet)
+            {
                 return Err(LoadError::Resume);
             }
             let load = call as usize - CALL.len() - 6;
@@ -278,7 +327,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             operation,
             phase,
             pc,
-            packet: false,
+            packet,
             direct_call,
             #[cfg(target_arch = "aarch64")]
             slot: None,
@@ -495,6 +544,64 @@ mod tests {
         }
         // Every non-forwarding return needs its after-call landing.
         assert!(verify(&called_object(&text, &fixups, &states[..1], ret)).is_err());
+    }
+
+    #[test]
+    fn saved_calls_publish_their_packet() {
+        let (mut text, mut fixups, mut states, ret) = called();
+        // Replace the home store with the capture sequence.
+        let store = ret as usize + CALL_STATUS.len() + 4;
+        let d = EXEC_CAPTURE;
+        let capture = [
+            0xb9,
+            0x04,
+            0x00,
+            0x64,
+            0xb9,
+            0x04,
+            0x00,
+            0x43,
+            0xb9,
+            0x04,
+            0x00,
+            0x32,
+            0xb9,
+            0x04,
+            0x00,
+            0x50,
+            0xb9,
+            0x04,
+            0x00,
+            0x2d,
+            0xe3,
+            0x10,
+            0xd0 | (d >> 8) as u8,
+            d as u8,
+            0x00,
+            0x04,
+            0xa7,
+            0xfb,
+            0xff,
+            0x60,
+            0x0d,
+            0xe1,
+            0xa7,
+            0xfb,
+            0x00,
+            0xa0,
+        ];
+        text.splice(store..store + 6, capture);
+        let landing = (store + capture.len()) as u32;
+        for fix in fixups.iter_mut().filter(|f| f[1] == 0) {
+            fix[2] = landing;
+        }
+        states[1][2] = landing;
+        let ok = called_object(&text, &fixups, &states, ret);
+        assert!(verify(&ok).unwrap().metadata.resumes[1].packet);
+        // R5 must carry the count from R0.
+        let mut bad = text.clone();
+        bad[store + 15] = 0x51;
+        assert!(verify(&called_object(&bad, &fixups, &states, ret)).is_err());
     }
 
     #[test]
