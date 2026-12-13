@@ -107,6 +107,14 @@ impl Verified<'_> {
     }
 }
 
+fn callable_home(code: &[u8], opcode: u8, homes: u32) -> bool {
+    let [0x48, op, 0x85, a, b, c, d, ..] = code else {
+        return false;
+    };
+    let offset = u32::from_le_bytes([*a, *b, *c, *d]).wrapping_neg();
+    *op == opcode && offset > 0 && offset.is_multiple_of(WORD) && offset / WORD <= homes
+}
+
 fn literal_load(before: &[u8], after: &[u8]) -> bool {
     // MOV r64,[RIP+disp32]. Templates materialize a home via RAX.
     // Register-selected code targets an allocatable tagged register.
@@ -483,6 +491,41 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 sites.push((end + 3, Site::Return));
                 Destination::Slot(value)
+            }
+            FUNCTION_SLOT
+                if before.ends_with(&[0x48, 0x8b, 0x05])
+                    && callable_home(&text[end as usize..], 0x89, homes) =>
+            {
+                Destination::Slot(value)
+            }
+            INVOKE_GUARD
+                if value < len
+                    && before.len() >= 20
+                    && callable_home(&before[before.len() - 20..], 0x8b, homes)
+                    && before.ends_with(&[
+                        0x41,
+                        0x89,
+                        0xc3, // mov r11d,eax
+                        0x41,
+                        0x83,
+                        0xe3,
+                        TAG_MASK as u8, // and r11d,mask
+                        0x41,
+                        0x83,
+                        0xfb,
+                        CALLABLE_TAG as u8, // cmp r11d,tag
+                        0x0f,
+                        0x85, // jne bad-call
+                    ])
+                    && text[end as usize..].starts_with(&[
+                        0xff,
+                        0x50,
+                        (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                    ])
+                    && result_start(end as usize + 3).is_some() =>
+            {
+                sites.push((end + 3, Site::Return));
+                Destination::Local(value)
             }
             10 if literal_load(before, &text[end as usize..]) => Destination::Literal(value),
             2 | 9 if literal_load(before, &text[end as usize..]) => {

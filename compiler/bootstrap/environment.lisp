@@ -149,6 +149,7 @@
 ;; Match target symbols by identity, including the imported syntax names.
 (defparameter *tag-predicates*
   '(("LIST" "LISTP" :list) ("CONS" "CONSP" :cons) ("ATOM" "ATOM" :atom)
+    ("FUNCTION" "FUNCTIONP" :function)
     ("NULL" "NULL" :null) ("SYMBOL" "SYMBOLP" :symbol)
     ("CHARACTER" "CHARACTERP" :character) ("STRING" "STRINGP" :string)
     ("SIMPLE-STRING" "SIMPLE-STRING-P" :simple-string)

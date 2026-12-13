@@ -162,6 +162,7 @@ fn native_pipeline() {
         .install_specialized(verify(&files["BOUND-T2"]).unwrap(), base, &[])
         .unwrap();
     rotation::changing_bound(&mut loops, [base, hot]);
+    check_callable_identity(&files);
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);
@@ -597,6 +598,38 @@ fn check_spill_publication(files: &HashMap<String, Vec<u8>>) {
     w.promote(job, right).unwrap();
     assert_eq!(w.entry(base), w.entry(right));
     branching::pressure(&mut w, [base]);
+}
+
+fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
+    let bytes = &files["INVOKE"];
+    let call = bytes.windows(3).position(|b| b == [0xff, 0x50, 5]).unwrap();
+    for index in [call - 7, call - 6, call + 2] {
+        let mut bad = bytes.clone();
+        bad[index] ^= 1;
+        assert!(verify(&bad).is_err());
+    }
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(2).unwrap();
+    let leaf = w.install(body("add1")).unwrap();
+    w.bind(0, leaf).unwrap();
+    let base = w.install(body("REBIND-INNER-T1")).unwrap();
+    w.bind(1, base).unwrap();
+    let load = w.install(body("CAPTURE")).unwrap();
+    let invoke = w.install(body("INVOKE")).unwrap();
+    let capture = |w: &mut Window| unsafe { w.invoke_values(load, &[], None).unwrap()[0] };
+    let call = |w: &mut Window, f| unsafe { w.invoke_values(invoke, &[f, 0], None).unwrap() };
+    let saved = capture(&mut w);
+    let job = w.begin_compilation(1, base, &[(0, leaf)]).unwrap();
+    let hot = w.install_compilation(&job, body("REBIND-INNER")).unwrap();
+    w.promote(job, hot).unwrap();
+    assert_eq!(w.entry(base), w.entry(hot));
+    assert_eq!(capture(&mut w), saved);
+    assert_eq!(call(&mut w, saved), [4]);
+    w.bind(1, leaf).unwrap();
+    let fresh = capture(&mut w);
+    assert_ne!(fresh, saved);
+    assert_eq!(call(&mut w, saved), [4]);
+    assert_eq!(call(&mut w, fresh), [2]);
 }
 
 fn check_publication(files: &HashMap<String, Vec<u8>>) {
@@ -1162,13 +1195,18 @@ fn check_ssa(bytes: &[u8], add: &[u8]) {
 }
 
 fn check_moving_gc(files: &HashMap<String, Vec<u8>>) {
-    for name in ["POLL-BASE", "POLL-SSA"] {
+    for (name, caller) in [
+        ("POLL-BASE", "POLL-OUTER"),
+        ("POLL-SSA", "POLL-OUTER"),
+        ("POLL-BASE", "POLL-INVOKE-T2"),
+        ("POLL-SSA", "POLL-INVOKE"),
+    ] {
         let bytes = &files[name];
         let mut w = Window::reserve(1).unwrap();
         let inner = w.install(verify(bytes).unwrap()).unwrap();
         assert_eq!(w.metadata(inner).unwrap().polls.len(), 1);
         w.bind(0, inner).unwrap();
-        let outer = w.install(verify(&files["POLL-OUTER"]).unwrap()).unwrap();
+        let outer = w.install(verify(&files[caller]).unwrap()).unwrap();
         let pair = w.conses.cons(42, 84).unwrap();
         let hash = w.conses.identity_hash(pair);
         let mut external = [pair];

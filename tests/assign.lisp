@@ -286,6 +286,13 @@
 
 ;; Redefine slot zero in the first leaf poll. Both suspended callers
 ;; use that binding and must enter T1 after the original call commits.
+(egcl.abi::save-test "CAPTURE" 501 1 0 1 '((1 :function 0 1) (2 :return 0)))
+(egcl.abi::save-test "INVOKE" 502 1 2 3 '((1 :invoke 2 0 1) (2 :return 2)))
+(let ((ops '((1 :function 5 0) (2 :invoke 2 5 0 1)
+             (3 :cons-ref 3 0 1) (4 :cons 4 2 0) (5 :return 2 3 4))))
+  (egcl.abi::save-test "POLL-INVOKE" 503 1 2 6 ops)
+  (save-assigned "POLL-INVOKE-T2" (build-assigned-machine (test-core 2 6 ops) 503 1)))
+
 (egcl.abi::save-test "REBIND-LEAF" 1 1 1 2
                      '((1 :poll) (2 :constant 1 1) (3 :add 0 0 1) (4 :return 0)))
 (egcl.abi::save-test "REBIND-PRODUCER" 1 1 1 1

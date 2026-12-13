@@ -1645,3 +1645,29 @@ fn lexical_control() {
     );
     assert!(log.contains("deoptimizations=1 "), "{log}");
 }
+
+#[test]
+fn computed_calls() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/callable.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        for (entry, expected) in [
+            ("predicates", Ok("T\nT\nNIL\nNIL\nNIL\n")),
+            ("changing", Ok("10\n20\n40\nT\n")),
+            ("through-vector", Ok(":B\n:A\n")),
+            ("many", Ok(":A\n8\n:B\n")),
+            ("packed", Ok(":A\n300\n299\n")),
+            ("producers", Ok(":B\n:A\n")),
+            ("bad", Err("type error")),
+        ] {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            );
+        }
+    }
+}

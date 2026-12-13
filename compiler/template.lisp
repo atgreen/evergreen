@@ -130,10 +130,10 @@
   (octets c #xb8)
   (little c (logior (ash code 4) +character-tag+) 4))
 
-(defun check-rax-tag (c tag failure)
+(defun check-rax-tag (c tag failure &optional (kind 0))
   (octets c #x41 #x89 #xc3 #x41 #x83 #xe3 +tag-mask+ ; r11d = eax & mask
             #x41 #x83 #xfb tag #x0f #x85)
-  (reference c 0 failure))
+  (reference c kind failure))
 
 (defun emit-char-code (c failure)
   (check-rax-tag c +character-tag+ failure)
@@ -182,6 +182,7 @@
         (:atom (if-nil hit) (check-rax-tag c +list-tag+ hit)
                (octets c #xe9) (reference c 0 miss))
         (:octet-vector (check-octet-vector c miss))
+        (:function (check-rax-tag c +callable-tag+ miss))
         (:character (check-rax-tag c +character-tag+ miss))
         ((:string :simple-string) (check-simple-string c miss))
         ((:symbol :simple-vector)
@@ -323,10 +324,7 @@
       (funcall load-source 0 src)
       (octets c #x50))))
 
-(defun emit-named-dispatch (c slot transfer &optional frame site)
-  (octets c #x48 #x8b #x05)
-  (reference c (if site +profile-slot+ 1) slot)
-  (when site (emit-profile c +profile-call+ site))
+(defun emit-callable-dispatch (c transfer frame)
   (octets c #xff #x50 (- +entry-offset+ +callable-tag+))
   (push (pc c) (body-code-calls c))
   ;; Restore the fixed frame on both edges without destroying carry.
@@ -335,6 +333,12 @@
     (little c (- frame) 4))
   (octets c #x0f #x82)
   (reference c 0 transfer))
+
+(defun emit-named-dispatch (c slot transfer &optional frame site)
+  (octets c #x48 #x8b #x05)
+  (reference c (if site +profile-slot+ 1) slot)
+  (when site (emit-profile c +profile-call+ site))
+  (emit-callable-dispatch c transfer frame))
 
 (defun emit-control-call (c action index load-key)
   (octets c #x48 #x89 #xee #xba) ; owner = rbp, action in edx
@@ -359,15 +363,15 @@
   (octets c #x48 #x85 #xc0 #x0f #x84)
   (reference c 0 transfer))
 
-(defun emit-combine-values (c groups slot transfer frame &optional site)
+(defun emit-combine-values (c groups slot transfer frame &optional site invoke)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
   (octets c #xbe) (little c groups 4)
-  (octets c #xba) (little c (if slot 1 0) 4)
+  (octets c #xba) (little c (if (or slot invoke) 1 0) 4)
   (emit-helper c +exec-combine+)
   (octets c #x48 #x85 #xc0 #x0f #x84)
   (reference c 0 transfer)
-  (when slot
+  (when (or slot invoke)
     ;; No poll until the callee has taken ownership of the arguments.
     (let ((ready (gensym)) (stack (gensym)))
       (octets c #x48 #x8b #x08 #x48 #x83 #xf9 7 #x0f #x82)
@@ -389,7 +393,7 @@
           for offset from +word+ by +word+
           do (octets c (if (< reg 8) #x48 #x4c) #x8b
                      (logior #x40 (ash (logand 7 reg) 3)) offset))
-    (emit-named-dispatch c slot transfer frame site)
+    (if invoke (funcall invoke) (emit-named-dispatch c slot transfer frame site))
     (emit-capture c)))
 
 (defun emit-saved-results (c)
@@ -695,7 +699,7 @@
                   fixups calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (word32 offset) (word32 kind)
-               (word32 (if (or (= kind +profile-sample+) (member kind '(0 3 7 8)))
+               (word32 (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
                            (or (cdr (assoc value (body-code-labels c)))
                                (error "Undefined label ~S" value))
                            value)))
@@ -722,7 +726,7 @@
   (assert (<= arity homes +home-limit+))
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
-        (bad-arity (gensym)) (transfer (gensym))
+        (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
         (landings nil) (seen (make-hash-table)))
     (labels ((emit (&rest bytes)
@@ -741,6 +745,11 @@
              (branch (condition target)
                (if condition (emit #x0f condition) (emit #xe9))
                (reference c 0 target))
+             (invoke (target cleanup)
+               ;; R11 is scratch even with all six argument registers live.
+               (load-home 0 target)
+               (check-rax-tag c +callable-tag+ bad-call +invoke-guard+)
+               (emit-callable-dispatch c transfer cleanup))
              (decision (cc target id)
                (if (eq t *profile-t1*)
                    (progn
@@ -1076,9 +1085,14 @@
                (emit-buffer-call c (if (eq op :format) +exec-format+ +exec-key+)
                                  plan inputs homes transfer)
                (store-home dst 0)))
-            ((:call :save-call :forward-call)
+            (:function
+             (destructuring-bind (dst slot) operands
+               (emit #x48 #x8b #x05)
+               (reference c +function-slot+ slot)
+               (store-home dst 0)))
+            ((:call :save-call :forward-call :invoke :save-invoke)
              (destructuring-bind (dst slot &rest inputs) operands
-               (when (eq op :save-call)
+               (when (member op '(:save-call :save-invoke))
                  (assert (null dst))
                  (prepare 0))
                (check-type slot (unsigned-byte 32))
@@ -1087,12 +1101,14 @@
                  (loop for src in inputs for reg across args do (load-home reg src)))
                (emit #xb9)
                (little c (length inputs) 4)
-               (emit-named-dispatch c slot transfer (and (> (length inputs) 6) frame)
-                                    (and (eq t *profile-t1*) id))
+               (let ((cleanup (and (> (length inputs) 6) frame)))
+                 (if (member op '(:invoke :save-invoke))
+                     (invoke slot cleanup)
+                     (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id))))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
-                 (:save-call (capture))
-                 (:call
+                 ((:save-call :save-invoke) (capture))
+                 ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +x64-results-0+))))))
             ((:bind-special :write-special :read-special)
@@ -1138,6 +1154,9 @@
              (destructuring-bind (dst groups) operands
                (emit-pack-arguments c groups transfer)
                (store-home dst 0)))
+            (:invoke-packet
+             (destructuring-bind (groups target) operands
+               (emit-combine-values c groups nil transfer frame nil (lambda () (invoke target frame)))))
             (:combine-values
              (destructuring-bind (groups slot) operands
                (emit-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
@@ -1183,6 +1202,12 @@
             (when (after-call-p contract point) (resume id 1)))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
+      (when (find bad-call (body-code-fixups c) :key #'third)
+        (mark-label c bad-call)
+        ;; Failed tag checks can still have outgoing arguments on stack.
+        (emit #x48 #x8d #xa5)
+        (little c (- frame) 4)
+        (branch nil bad-list))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)

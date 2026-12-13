@@ -14,6 +14,7 @@
  (profile-branch 14) (profile-tags 15) (profile-sample 16) (profile-slot 17)
  (exit-before 18) (exit-after-call 19) (return-barrier 20) (exit-after-poll 21)
  (inline-call 22) (inline-leaf 23) (profile-layout 24) (profile-trips 25)
+ (function-slot 26) (invoke-guard 27)
  (profile-stride 64) (profile-keys 8) (profile-counts 40)
  (profile-other 56) (profile-seed 60)
  (exec-scratch 0) (exec-capacity 8) (exec-pending 16) (exec-arity-error 24)

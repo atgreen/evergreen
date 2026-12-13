@@ -241,12 +241,12 @@ rehash policies remain outside this subset.
 
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
-counted DOTIMES and LOOP, single-form LOOP WHILE DO, named calls, FUNCALL of a named function,
+counted DOTIMES and LOOP, single-form LOOP WHILE DO, named calls, FUNCALL,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)
 for FIXNUM, bounded integer intervals that fit a fixnum, and the types
-tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, CHARACTERP, STRINGP,
+tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, FUNCTIONP, CHARACTERP, STRINGP,
 SIMPLE-STRING-P and SIMPLE-VECTOR-P. These predicates and NOT also
 work directly or via FUNCALL with a literal function name.
 Syntax and declarations are restricted. Numeric overflow beyond the
@@ -326,10 +326,28 @@ target/release/egcl --tier T1 --eval "(multiple-value-call #'values (values 1 2)
 target/release/egcl --tier T2 --entry gather --script tests/preview/packets.lisp 5
 ```
 
-The function form must expand to `#'name` or `'name`. VALUES and LIST
-consume the combined results directly. Calls to named preview functions
-use the same argument layout as direct calls across all producers. Computed functions and closures
-remain unsupported.
+MULTIPLE-VALUE-CALL accepts literal `#'name` and `'name` designators.
+VALUES and LIST consume the combined results directly.
+
+On Linux x86-64, T1 and the general T2 compiler (`--tier allocated`)
+also accept a computed function object in FUNCALL, APPLY and
+MULTIPLE-VALUE-CALL. Use `#'name` for a Lisp definition in the unit.
+The compiler saves the function before evaluating the arguments.
+Rebinding the name leaves a saved object usable. Promotion updates
+its entry in place. These objects pass FUNCTIONP and can be stored in
+general vectors. The older forced `--tier T2` path declines these Core
+operations. Closures, computed symbol designators and first-class
+objects for compiler primitives remain outside this subset.
+
+```sh
+target/release/egcl --tier allocated --entry through-vector --script tests/preview/callable.lisp
+```
+
+The example obtains the callback from a vector after allocation pressure
+and returns `:B` and `:A` as separate values. Computed calls use the
+usual register prefix, overflow area and multiple-value convention.
+The loader validates the tagged home load, callable tag check, entry
+offset and return map before publishing the body.
 
 MULTIPLE-VALUE-LIST collects one producer's results into a fresh list.
 MULTIPLE-VALUE-CALL with LIST can collect from several producers.
@@ -352,7 +370,7 @@ This round trip prints 1, NIL, 3 and 4 on separate lines.
 target/release/egcl --tier T2 --eval '(values-list (multiple-value-list (values 1 nil 3 4)))'
 ```
 
-APPLY accepts the same literal function names as MULTIPLE-VALUE-CALL.
+APPLY accepts the same function designators as MULTIPLE-VALUE-CALL.
 Each argument before the final list contributes exactly one value.
 An expression returning no values contributes NIL. Both compilers
 evaluate the arguments from left to right and append every element of

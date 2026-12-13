@@ -10,6 +10,10 @@
 
 (check-operands :structure '(2 (:write 0 ((1))) 3 5) '(3 5) 2 nil '(:write 0 ((1))))
 (check-operands :vector-call '(1 :set 2 4 0) '(2 4 0) 1 nil :set)
+(check-operands :function '(3 0) nil 3 nil 0)
+(check-operands :invoke '(0 3 1 1) '(3 1 1) 0 nil nil)
+(check-operands :save-invoke '(nil 1) '(1) nil nil nil)
+(check-operands :invoke-packet '(2 0) '(0) nil nil '(2))
 (check-operands :call '(0 3 7 1 1) '(7 1 1) 0 nil 3)
 (check-operands :forward-call '(nil 0 2) '(2) nil nil 0)
 (check-operands :pop-value '(0 3) nil nil '(0 3) nil)
