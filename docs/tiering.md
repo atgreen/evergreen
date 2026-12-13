@@ -357,16 +357,21 @@ arithmetic when the old right operand survives the initial move. Otherwise
 it computes in reserved RAX. R11 holds parallel-copy cycle temporaries,
 leaving RAX available for memory-to-memory moves. Spills extend the
 initialized tagged portion of the EGC1 frame and count toward the home
-limit. The existing walker traces that entire area. Shared templates
-handle ABI argument and result registers, calls, and polls.
+limit. The existing walker traces that entire area. Before emission the allocator schedules argument and return
+register moves from tagged homes. The verifier replays these copies,
+checks the count register and tail homes, and checks the primary store
+on normal return. Shared x86-64 templates still emit overflow words,
+counts, dispatch, transfer checks and polls.
 
 Fallthrough copies follow the normal continuation, including any
 after-call resume point. A taken branch with moves targets a separate
 stub which copies its arguments before jumping to the destination.
 Synthetic preheaders concatenate the incoming and outgoing sequences.
 This mode has no speculative exits and does not restore an allocated
-frame from a baseline resume key. AArch64 assignment is checked
-symbolically. Executing assigned code currently requires Linux x86-64.
+frame from a baseline resume key. The allocated CLI path currently requires Linux x86-64.
+A freestanding AArch64 test executes a noncollecting subset of the same
+assignment and edge schedules under QEMU. It uses static assembly and
+ELF linkage, without runtime installation, stack maps or tier changes.
 
 ### Preview register allocator
 

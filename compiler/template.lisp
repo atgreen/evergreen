@@ -959,7 +959,8 @@
                  (prepare 0))
                (check-type slot (unsigned-byte 32))
                (emit-overflow c inputs #'load-home)
-               (loop for src in inputs for reg across args do (load-home reg src))
+               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+                 (loop for src in inputs for reg across args do (load-home reg src)))
                (emit #xb9)
                (little c (length inputs) 4)
                (emit-named-dispatch c slot transfer (and (> (length inputs) 6) frame)
@@ -967,7 +968,9 @@
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  (:save-call (capture))
-                 (:call (store-home dst +x64-results-0+)))))
+                 (:call
+                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
+                    (store-home dst +x64-results-0+))))))
             ((:bind-special :write-special :read-special)
              (destructuring-bind (home index) operands
                (emit-special c op index (lambda () (load-home 8 home)) transfer)
@@ -1035,9 +1038,10 @@
              (when (eq op :save-values) (prepare 0))
              (unless operands (emit #x49 #x8b #x47 +exec-nil+))
              (emit-result-tail c (cdddr operands) #'prepare #'load-home)
-             (loop for src in operands
-                   for reg in (list +x64-results-0+ +x64-results-1+ +x64-results-2+)
-                   do (load-home reg src))
+             (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+               (loop for src in operands
+                     for reg in (list +x64-results-0+ +x64-results-1+ +x64-results-2+)
+                     do (load-home reg src)))
              (emit #xb9)
              (little c (length operands) 4)
              (if (eq op :save-values) (capture) (epilogue #xf8)))

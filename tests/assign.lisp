@@ -9,6 +9,21 @@
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
 
 (dolist (target '(:x64 :arm64))
+  ;; Six register arguments, a stack word and a fourth return value.
+  (let* ((core (test-core 7 8 '((1 :call 7 0 1 0 0 1 1 1 6) (2 :return 7 2 1 6))))
+         (m (build-assigned-machine core 1 1 :target target)))
+    (dolist (fault '(:prefix :stack :scratch :count :register :result))
+      (let* ((plan (assign-machine m))
+             (call (gethash 1 (assignment-fixed plan)))
+             (ret (gethash 2 (assignment-fixed plan))))
+        (ecase fault
+          (:prefix (pop (fixed-transfer-prefix call)))
+          (:stack (setf (fixed-transfer-tail call) nil))
+          (:scratch (setf (fixed-transfer-tail ret) nil))
+          (:count (decf (fixed-transfer-count ret)))
+          (:register (incf (fixed-transfer-count-register call)))
+          (:result (setf (fixed-transfer-result call) nil)))
+        (allocation-must-fail m plan))))
   ;; Two bounded inputs, both needed twice, separated by a moving poll.
   ;; A one-register bank must spill. Both sides can use the same slot.
   (let* ((core (test-core 2 5 '((1 :constant 2 63) (2 :logand 0 0 2)
