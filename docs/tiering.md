@@ -471,18 +471,29 @@ The preview emitter still handles its own rotation and grouping.
 ### Four-way grouping in general T2
 
 With `:group t`, assigned T2 tries to put three copies before the
-original scalar body. This experiment takes precedence over rotation.
+original scalar body. The copies and the scalar body share one poll.
 Require a single latch, a unit stride, an invariant bound and at most
 16 operations drawn from constants, copies, arithmetic, LOGAND, AREF
 and equality branches to the same exit. No internal labels, calls or
 polls are allowed. The first signed comparison proves both tags and
 I < N. Compare the tagged difference N-I as an unsigned word against
 eight. Even across the full signed fixnum range that difference fits.
-A short remainder jumps directly to the scalar body. Each cycle still
-polls, and each copy retains the side exits in source order.
+Each copy retains the side exits in source order.
 
-After rebuilding SSA, refine the fallthrough of the four-way distance
-test only if its sole predecessor falls through a signed I ≥ N exit
+With the original layout, SHORT-GROUP branches to the scalar body
+when fewer than four iterations remain. With rotation, the initial
+jump enters the header below the body. The last copy falls through to
+the header poll. FULL-GROUP branches back to the first copy when at
+least four elements remain. A short remainder jumps to the scalar
+copy. On x86-64 the full body starts on a 16-byte boundary for aligned
+entries. The initial jump and backedges skip the padding.
+Automatic non-inline promotion uses `:rotate :groups` so that
+loops declined for grouping retain their original order. Explicit
+`:rotate t` also tries scalar rotation when no group was formed.
+
+After rebuilding SSA, refine only the full edge (SHORT-GROUP
+fallthrough or FULL-GROUP taken). Require that the distance test's
+sole predecessor falls through a signed I ≥ N exit
 on the identical pair of SSA inputs. Without that ordering, unsigned
 subtraction can wrap. On the full-group path, intersect the upper
 bound of I with max(N) − 4 and the lower bound of N with min(I) + 4.
@@ -508,10 +519,11 @@ exit. Also require a current completion histogram with a strict majority
 in the longest bin. This rejects a skewed workload where a few large
 invocations account for most backedges. Each side exit needs at least
 256 current samples with 99% or more
-fallthrough. Charge three extra bodies and two control operations to
-an experimental per-job budget of 50 Core operations on x86-64 or 38
-on AArch64. These limits admit at most 16 or 12 operations respectively
-for one body. Copies share operand and layout evidence with their
+fallthrough. Charge three extra bodies and two control operations
+(four with rotation) to an experimental per-job budget of 50 Core
+operations on x86-64 or 38 on AArch64. Rotation admits bodies up to
+15 or 11 operations respectively. The original layout admits 16 or 12.
+Copies share operand and layout evidence with their
 source. Branch counts stay attached to the original site. These are
 experimental selection limits. The x86-64 `--profile` report runs this
 policy on the retained unit and emits an assigned candidate when grouping

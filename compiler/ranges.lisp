@@ -57,8 +57,10 @@
 (defun full-group-edge-p (block test kind)
   ;; Unsigned tagged N-I >= 8 implies I+4 <= N only after a signed
   ;; comparison establishes fixnums and I < N for these exact values.
-  (when (and *group-distance-proof* (eq kind :next)
-             (eq (instruction-op test) :short-group)
+  (when (and *group-distance-proof*
+             (case (instruction-op test)
+               (:short-group (eq kind :next))
+               (:full-group (eq kind :exit)))
              (null (rest (bb-incoming block))))
     (let* ((edge (first (bb-incoming block)))
            (pred (and edge (car (last (bb-instructions (arc-from edge)))))))
@@ -99,7 +101,7 @@
                                (member kind '(:next :exit))))
                 (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
                   (multiple-value-bind (a b)
-                      (comparison-ranges (comparison-edge (instruction-op last) kind)
+                      (comparison-ranges (if group :next (comparison-edge (instruction-op last) kind))
                                          (fact x) (fact y) (eq x y) (if group 4 1))
                     (when a
                       (funcall emit edge
@@ -157,12 +159,12 @@
 (defun build-analyzed-ssa (core definition revision &key rotate group)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
     (when group
-      (multiple-value-bind (ordered origins) (grouped-core cfg regions group)
+      (multiple-value-bind (ordered origins) (grouped-core cfg regions group rotate)
         (when origins
           (multiple-value-bind (next loops) (build-loop-ssa ordered definition revision)
             (when (check-group-recovery next cfg origins)
               (setf cfg next regions loops))))))
-    (when (and rotate (not (cfg-origins cfg)))
+    (when (and (eq rotate t) (not (cfg-origins cfg)))
       (let ((ordered (rotated-core cfg regions)))
         (unless (eq core ordered)
           (multiple-value-setq (cfg regions) (build-loop-ssa ordered definition revision)))))

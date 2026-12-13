@@ -710,7 +710,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                    (moves (gethash (gethash op (live-plan-positions live)) splits)))
               (when (and (eq :template (machine-op-opcode op))
                          (equal '(:flags) (machine-op-clobbers op)))
-                (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :branch-eq)))
+                (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
                 (destructuring-bind (left right) (machine-op-inputs op)
                   (let ((at (gethash op (live-plan-positions live))))
                     (setf (gethash (instruction-id inst) (move-schedule-comparisons schedule))

@@ -49,7 +49,7 @@
        (make-machine-op :source inst :opcode :template :inputs inputs :outputs outputs
                         :clobbers '(:flags :single-scratch)))
       ((and *allocated-tests* (or analysis guard-fixnums)
-            (member op '(:exit-ge :exit-lt :short-group :branch-eq)))
+            (member op '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
        (assert (and (= 2 (length inputs)) (null outputs)))
        (make-machine-op :source inst :opcode :template :inputs inputs :clobbers '(:flags)))
       ((and *split-polls* (eq op :poll) (or analysis guard-fixnums))
@@ -182,7 +182,19 @@
 
 (defun x64-entry-layout (machine &optional (origin 0))
   ;; A single NOP can keep a multi-byte header instruction together.
-  (x64-loop-layout machine :origin origin :boundary 64 :budget 1))
+  (let ((layout (x64-loop-layout machine :origin origin :boundary 64 :budget 1))
+        (cfg (machine-function-cfg machine)))
+    ;; Rotated full groups have a separate hot target after the initial
+    ;; jump. Padding there is skipped on entry and on every backedge.
+    (when (cfg-origins cfg)
+      (dolist (block (cfg-blocks cfg))
+        (let ((test (car (last (bb-instructions block)))))
+          (when (and test (eq (instruction-op test) :full-group))
+            (let* ((edge (find :exit (bb-outgoing block) :key #'arc-kind))
+                   (body (first (bb-instructions (arc-to edge)))))
+              (assert (eq :label (instruction-op body)))
+              (setf (gethash (instruction-id body) layout) (list origin 16 15)))))))
+    layout))
 
 (defun emit-selected-stack (machine &key (layout (x64-entry-layout machine)))
   (assert (eq :x64 (machine-function-target machine)))

@@ -933,15 +933,15 @@
                  (branch #x85 transfer)
                  (mark-label c done)
                  (store-home dst 0))))
-            (:short-group
+            ((:short-group :full-group)
              ;; The dominating signed test proved both tags and I < N.
              ;; Tagged N-I can span the entire unsigned word.
-             (destructuring-bind (i n scalar) operands
+             (destructuring-bind (i n target) operands
                (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
                  (load-home 0 n)
                  (load-home 2 i)
                  (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8))
-               (branch #x82 scalar)))
+               (branch (if (eq op :short-group) #x82 #x83) target)))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
                (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home bad-number))

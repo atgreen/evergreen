@@ -133,7 +133,7 @@
                     (223 1 7 ,egcl.abi::+profile-tags+ 1024 0 (1 1024))))
             (constantly t)))
          (job (snapshot)
-           (build-profiled-machine (group-core) 223 1 snapshot :target target :group t)))
+           (build-profiled-machine (group-core) 223 1 snapshot :target target :group t :rotate t)))
     (let* ((hot (feedback 4096 8 1))
            (machine (job hot)))
       (dolist (snapshot (list (make-profile-snapshot) (feedback 500 1 1)
@@ -145,6 +145,9 @@
                               (merge-profile-epoch hot nil (constantly t))))
         (assert (null (cfg-origins (machine-function-cfg (job snapshot))))))
       (assert (cfg-origins (machine-function-cfg machine)))
+      (let ((ops (core-function-operations (cfg-core (machine-function-cfg machine)))))
+        (assert (= 1 (count :full-group ops :key #'second)))
+        (assert (= 1 (count :poll ops :key #'second))))
       (let ((guards (selected-guards machine)))
         (assert (= 4 (count :guard-add guards :key #'second)))
         (assert (= 4 (count :guard-aref guards :key #'second))))
@@ -160,6 +163,18 @@
           (append (subseq ops 0 4) extra (nthcdr 4 ops)))
     (multiple-value-bind (cfg loops) (build-loop-ssa core 223 1)
       (assert (eq core (grouped-core cfg loops))))))
+
+;; Four operations need fourteen fresh IDs without rotation and
+;; sixteen with it. A declined auto group leaves scalar order alone.
+(let* ((core (group-core))
+       (ops (copy-tree (core-function-operations core))))
+  (setf (first (car (last ops))) #xfffffff0
+        (core-function-operations core) ops)
+  (multiple-value-bind (cfg loops) (build-loop-ssa core 223 1)
+    (assert (not (eq core (grouped-core cfg loops))))
+    (assert (eq core (grouped-core cfg loops t t))))
+  (let ((cfg (build-analyzed-ssa core 223 1 :group t :rotate :groups)))
+    (assert (eq core (cfg-core cfg)))))
 
 (defun entry-core (&optional (mask 3) change-owner)
   (make-core-function

@@ -316,11 +316,10 @@ All incoming values of a phi must qualify, including every backedge."
   ;; Charge every extra Core operation, including the new test and label.
   ;; Keep these experimental budgets local to a single compilation.
   (let ((budget (ecase target (:x64 50) (:arm64 38))))
-    (lambda (cfg test body)
+    (lambda (cfg test body cost)
       (let* ((site (site-for snapshot cfg (instruction-id test) egcl.abi::+profile-branch+))
              (samples (profile-samples site))
-             (trips (and site (second (assoc 1 (profile-site-bins site)))))
-             (cost (+ 2 (* 3 (length body)))))
+             (trips (and site (second (assoc 1 (profile-site-bins site))))))
         (when (and trips (>= samples 1024) (<= cost budget)
                    (= (profile-site-last-seen site) (profile-snapshot-epoch snapshot))
                    (>= trips (* 16 (max 1 (- samples trips))))
@@ -439,7 +438,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
               (values (emit-inline-job job) :inline)
               ;; Keep loop-carried values in place across x86 two-address updates.
               (let* ((*prefer-ties* t)
-                     (machine (build-profiled-machine core definition revision snapshot :group t)))
+                     (machine (build-profiled-machine core definition revision snapshot
+                                                      :group t :rotate :groups)))
                 (values (emit-assigned-x64 machine)
                         (if (cfg-origins (machine-function-cfg machine)) :grouped :assigned))))))
     (t2-decline (c) (values nil (decline-operation c)))))
@@ -455,9 +455,9 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                 (progn
                   (check-t2-support core)
                   (multiple-value-bind (machine weights analysis)
-                      (build-profiled-machine core def 1 snapshot :group t)
+                      (build-profiled-machine core def 1 snapshot :group t :rotate :groups)
                     (let* ((cfg (machine-function-cfg machine))
-                           (groups (count :short-group (core-function-operations (cfg-core cfg))
+                           (groups (count :full-group (core-function-operations (cfg-core cfg))
                                           :key #'second))
                            (job (profiled-inline-job cfg snapshot #'resolve)))
                       (list :definition def :revision 1 :epoch (profile-snapshot-epoch snapshot)

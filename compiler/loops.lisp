@@ -172,12 +172,17 @@ header poll and a reversed conditional branches back into the body."
       (case kind (:next :exit) (:exit :next) (otherwise kind))
       kind))
 
-(defun grouped-core (cfg regions &optional (policy t))
+(defun group-growth (length rotate)
+  ;; Three clones, a distance test and a scalar label. Rotating adds
+  ;; the full-body label and an explicit jump for the remainder.
+  (+ (* 3 length) (if rotate 4 2)))
+
+(defun grouped-core (cfg regions &optional (policy t) rotate)
   "Place three copies before the scalar body, sharing its latch and poll.
 The signed comparison already established I < N and both fixnum tags."
   (let* ((core (cfg-core cfg)) (ops (core-function-operations core))
          (fresh (reduce #'max ops :key #'first :initial-value 0))
-         (origins (make-hash-table)) (prefixes (make-hash-table)))
+         (origins (make-hash-table)) (changes (make-hash-table)))
     (dolist (region regions)
       (let* ((iv (counted-induction region))
              (test (and iv (induction-test iv)))
@@ -191,26 +196,39 @@ The signed comparison already established I < N and both fixnum tags."
                    (eq :label (second (first start))) (eq :poll (second (second start)))
                    (eq tail (cddr start)) (eq :label (second (nth (1+ end) tail)))
                    (eql (third (nth (1+ end) tail)) (fifth (first tail)))
-                   (<= (+ fresh 2 (* 3 (1- end))) #xffffffff))
+                   (<= (+ fresh (group-growth (1- end) rotate)) #xffffffff))
           (let ((body (subseq tail 1 end)) (scalar (gensym "SCALAR")))
             (when (and (loop for op in body always
                          (or (member (second op) '(:add :sub :copy :constant :logand :aref))
                              (and (eq (second op) :branch-eq)
                                   (eql (fifth op) (fifth (first tail))))))
-                       (or (eq policy t) (funcall policy cfg test body)))
-              (setf (gethash (caar tail) prefixes)
-                    (append
-                     (list (list (incf fresh) :short-group (third (first tail))
-                                 (fourth (first tail)) scalar))
-                     (loop repeat 3 append
-                       (loop for (id . args) in body
-                             do (setf (gethash (incf fresh) origins) id)
-                             collect (cons fresh args)))
-                     (list (list (incf fresh) :label scalar)))))))))
+                       (or (eq policy t) (funcall policy cfg test body (group-growth (length body) rotate))))
+              (let* ((copies (loop repeat 3 append
+                               (loop for (id . args) in body
+                                     do (setf (gethash (incf fresh) origins) id)
+                                     collect (cons fresh args))))
+                     (expanded (nconc copies (list (list (incf fresh) :label scalar))))
+                     (test-id (incf fresh))
+                     (i (third (first tail))) (n (fourth (first tail))))
+                (if rotate
+                    ;; Enter through the old latch, then fall through from
+                    ;; the scalar copy to the header on every iteration.
+                    ;; Only the short tail needs an unconditional jump.
+                    (let ((full (gensym "FULL")))
+                      (setf (gethash (caar start) changes)
+                            (list* (nth end tail) (list (incf fresh) :label full) expanded)
+                            (gethash (first (second start)) changes) nil
+                            (gethash (caar tail) changes) nil
+                            (gethash (instruction-id jump) changes)
+                            (list (first start) (second start) (first tail)
+                                  (list test-id :full-group i n full)
+                                  (list (incf fresh) :jump scalar))))
+                    (setf (gethash (caar tail) changes)
+                          (list* (first tail) (list test-id :short-group i n scalar) expanded)))))))))
     (if (zerop (hash-table-count origins)) core
         (let ((copy (copy-core-function core)))
           (setf (core-function-operations copy)
-                (loop for op in ops append (cons op (gethash (first op) prefixes))))
+                (loop for op in ops append (gethash (first op) changes (list op))))
           (values copy origins)))))
 
 (defun check-group-recovery (cfg original origins)

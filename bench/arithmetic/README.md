@@ -676,3 +676,25 @@ and 8.47 ms for typed SBCL. Against default SBCL the median pair had
 already broken even by that first batch at every offset. The typed
 NAMED control explicitly forbids inlining. These restricted kernels
 do not establish general Lisp performance.
+
+## Rotating the grouped loop
+
+On the same host, the [two-block rotation pilot](rotated-auto-x64.csv)
+removed one unconditional jump per full group. Every ARITHMETIC AUTO
+sample retired 10 instructions per element, down from 10.25 in the
+complete comparison. At entry offset 48 both samples took over 1.07
+cycles per element. Moving cloned recovery code out of line in a
+separate experiment left that placement sensitivity. The compiler
+keeps the original recovery layout.
+
+The [alignment pilot](rotated-aligned-x64.csv) repeated two blocks
+with only ARITHMETIC and its controls. Aligning the full body to 16
+bytes added 12 bytes of skipped padding. At offset 48, AUTO fell to
+1.006 and 1.008 cycles per element. All eight samples were between
+1.004 and 1.012, with a median of 1.009, essentially unchanged from
+the original 21-block median. The machine was busy and wall times
+varied widely. Neither pilot establishes timing parity.
+
+To reproduce the aligned pilot from the repository root, run
+`PYTHONPATH=bench python3 -c 'import adaptive as a; a.KERNELS=("ARITHMETIC",); a.run(a.Path("build/aligned.csv"), 2, 0)'`.
+The complete gate still uses the default two kernels and 21 blocks.
