@@ -100,7 +100,7 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (condition-symbol s (symbol-name name))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
+               (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
@@ -222,7 +222,8 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%STDIN-LINE" input)
                                                 (intern "%STDOUT" streams)
                                                 (intern "%STDERR" streams)
-                                                (intern "%PROCESS-ARGV" packages))))))))
+                                                (intern "%PROCESS-ARGV" packages)
+                                                (intern "%CAPTURE-PROCESS" packages))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

@@ -21,6 +21,20 @@
         (setf end i)))
     args))
 
+(defun %run-program (command)
+  ;; Only string commands request shell parsing. Preserve empty argv entries.
+  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command)))
+    (unless (and (consp args) (list-length args))
+      (error "Expected a command string or nonempty list of strings"))
+    (let ((argv (make-array (length args))) (i 0))
+      (dolist (arg args)
+        (unless (stringp arg) (error 'type-error :datum arg :expected-type 'string))
+        (setf (svref argv i) arg)
+        (incf i))
+      (let ((result (%capture-process argv)))
+        (unless result (error 'file-error :pathname (pathname (car args))))
+        (values (svref result 0) (svref result 1) (svref result 2))))))
+
 (defun %save-lisp-and-die (filename &key executable application toplevel)
   (when (and application (not toplevel))
     (error "An application needs a toplevel"))

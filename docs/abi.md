@@ -423,10 +423,20 @@ Lisp library validates function names and signals UNDEFINED-FUNCTION.
 Writer links live outside the pinned symbol, leaving the ordinary
 symbol call sequence unchanged.
 
+Primitive version 34 adds process mode 16. A simple vector supplies
+the program name followed by its arguments. Only a window that enables
+subprocess creation may run a child. The bootstrap CLI opts in. The
+synchronous Linux adapter closes child stdin, drains both pipes and
+returns a traced vector of exit status, stdout and stderr. Signals map
+to -1. Output uses UTF-8 with replacement for malformed bytes. Launch
+failure or a disabled window returns NIL. The Lisp wrapper handles shell
+strings, file errors and multiple values. This bootstrap operation blocks
+the calling thread pending scheduler integration.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 33. Layout 12 identifies packed bit vectors.
+primitive version 34. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

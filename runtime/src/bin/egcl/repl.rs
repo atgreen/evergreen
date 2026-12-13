@@ -8,6 +8,13 @@ pub(super) fn dump(compiler: &mut Window, entry: usize, path: &str) -> Result<()
     let result = unsafe { compiler.invoke_compiler(entry, &[nil, 4, nil]) }
         .map_err(|e| format!("core compilation failed ({e})"))?;
     let [4, _, fields, _, _, _] = result.as_slice() else {
+        if let [_, class, detail] = result.as_slice() {
+            return Err(format!(
+                "core initialization failed: {} {}",
+                display(compiler, *class, 0)?,
+                compiler.string_value(*detail).unwrap_or_default()
+            ));
+        }
         return Err("invalid core reply".into());
     };
     let data = cold_unit(compiler, *fields)?;

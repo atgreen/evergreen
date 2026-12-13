@@ -123,6 +123,7 @@ struct Execution {
     environment_writable: bool,
     directory_writable: bool,
     directory_removal: bool,
+    subprocesses: bool,
     compiler_id: u64,
     inputs: *mut std::ffi::c_void,
 }
@@ -630,6 +631,7 @@ pub struct Window {
     environment_writable: bool,
     directory_writable: bool,
     directory_removal: bool,
+    subprocesses: bool,
     compiler_id: u64,
     inputs: files::Inputs,
 }
@@ -750,6 +752,7 @@ impl Window {
             environment_writable: false,
             directory_writable: false,
             directory_removal: false,
+            subprocesses: false,
             compiler_id: 0,
             inputs: Default::default(),
         };
@@ -1563,6 +1566,7 @@ impl Window {
             environment_writable: self.environment_writable,
             directory_writable: self.directory_writable,
             directory_removal: self.directory_removal,
+            subprocesses: self.subprocesses,
             compiler_id: self.compiler_id,
             inputs: (&mut self.inputs as *mut files::Inputs).cast(),
             inline_entry: 0,

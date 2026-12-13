@@ -34,6 +34,17 @@ sbcl --noinform --no-sysinit --no-userinit --non-interactive \
 "$bin" --script tests/selfhost/generic-keys.lisp | diff -u "$out/keys.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/generic-keys.lisp |
     diff -u "$out/keys.expected" -
+cat >"$out/process.expected" <<'RESULT'
+(4 "compile" "warning")
+(7 "hé" "err")
+(0 "[a b][$HOME][]" "")
+:MISSING
+:INVALID
+:EMPTY
+RESULT
+"$bin" --script tests/selfhost/process.lisp | diff -u "$out/process.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/process.lisp |
+    diff -u "$out/process.expected" -
 cp -f tests/selfhost/stdio.lisp "$out/stdio.lisp"
 cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"

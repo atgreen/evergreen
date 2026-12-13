@@ -60,6 +60,11 @@ impl Window {
         self.directory_removal = true;
     }
 
+    /// Permit synchronous process creation in this window.
+    pub fn enable_subprocesses(&mut self) {
+        self.subprocesses = true;
+    }
+
     /// Allow Lisp code to mutate the process environment.
     ///
     /// # Safety
@@ -130,6 +135,37 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (16, &[argv]) = (mode, args) {
+        if !exec.subprocesses {
+            return exec.nil;
+        }
+        let Some(program) = heap.element(argv, 0).and_then(text) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let mut command = std::process::Command::new(program);
+        let mut index = 1;
+        while let Some(word) = heap.element(argv, index) {
+            let Some(arg) = text(word) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            command.arg(arg);
+            index += 1;
+        }
+        // As in Evergreen's process library, drain stdout and stderr
+        // concurrently. No Lisp allocation or callback while waiting.
+        let Ok(output) = command.output() else {
+            return exec.nil;
+        };
+        let result = (|| {
+            let status = (output.status.code().unwrap_or(-1) as usize) << 1;
+            let stdout = heap.string(&String::from_utf8_lossy(&output.stdout))?;
+            let stderr = heap.string(&String::from_utf8_lossy(&output.stderr))?;
+            heap.objects.vector([status, stdout, stderr].into_iter())
+        })();
+        return allocation_result(exec, result, heap.objects.due());
+    }
     if let (13 | 14, &[value]) = (mode, args) {
         fn send(mut stream: impl std::io::Write, text: String) -> std::io::Result<()> {
             stream.write_all(text.as_bytes())?;

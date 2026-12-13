@@ -189,7 +189,7 @@
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "PINNED-SYMBOL-INDEX"))
     (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"))
-    (define-package w "EGCL-EXT" :exports '("SAVE-LISP-AND-DIE" "*INIT-HOOKS*" "RAW-COMMAND-LINE-ARGUMENTS" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
+    (define-package w "EGCL-EXT" :exports '("SAVE-LISP-AND-DIE" "*INIT-HOOKS*" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
     (define-package w "EGCL-CLTL2"
                     :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"
                                "DECLARATION-INFORMATION" "AUGMENT-ENVIRONMENT"

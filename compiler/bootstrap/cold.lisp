@@ -149,6 +149,7 @@
         (extension 'egcl-ext:save-lisp-and-die #'egcl-ext:save-lisp-and-die)
         (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
         (extension 'egcl-ext:raw-command-line-arguments #'egcl-ext:raw-command-line-arguments)
+        (extension 'egcl-ext:run-program #'egcl-ext:run-program)
         (extension 'egcl-ext:getcwd #'egcl-ext:getcwd)
         (extension 'egcl-ext:chdir #'egcl-ext:chdir)
         (extension 'egcl-ext:delete-directory #'egcl-ext:delete-directory)
