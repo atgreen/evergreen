@@ -401,6 +401,26 @@ preview tests check the runtime parse counter across all modes. This
 transport is local to a single linked unit. A persistent FASL needs
 its own plan references and compatibility checks.
 
+## Running the compiler sources on EGCL
+
+Run [tests/selfhost/run.sh](../tests/selfhost/run.sh) on Linux x86-64.
+It combines the generated ABI declarations and the complete, unchanged
+[Core module](../compiler/core.lisp) with a probe. SBCL generates sorted
+operand inputs from the contract roles. EGCL constructs its own contract
+table at load time. T1 and allocated T2 each decode and re-encode every
+operation and compare their results with SBCL. Extra cases cover packet
+depth, conditional calls, overlapping destinations and invalid operands.
+The preview implements /= for fixnums and NREVERSE for lists and vectors.
+
+The cross-compiler still runs on SBCL. The next module, the x86-64 T1
+emitter, needs integer multiplication and byte extraction in LITTLE,
+radix literals for instruction bytes, and full-width arithmetic for
+tagged constants. The reader and expander have separate host dependencies.
+In particular, bootstrap/literals.lisp uses SB-KERNEL for raw float bits
+and bootstrap/expand.lisp uses host COMPILE to install expanders. The
+preview driver uses SBCL command-line, encoding and stream interfaces.
+Those interfaces belong on the stage-zero side of the cold image.
+
 ## Structure bootstrap
 
 The compiler uses ordinary structures for environments, core functions,

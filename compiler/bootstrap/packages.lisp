@@ -178,6 +178,8 @@
       (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
       (helper "REMHASH" #'remhash)
       (helper "HASH-TABLE-P" #'hash-table-p)
+      (helper "/=" #'/=)
+      (helper "NREVERSE" #'nreverse)
       (helper "1+" #'1+)
       (helper "1-" #'1-)
       (helper "AREF" #'aref)

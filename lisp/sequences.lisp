@@ -449,3 +449,19 @@
 (defun %cddadr (x) (cdr (cdadr x)))
 (defun %cdddar (x) (cdr (cddar x)))
 (defun %cddddr (x) (cdr (cdddr x)))
+
+(defun %nreverse (seq)
+  (if (listp seq)
+      (let ((result nil))
+        (loop while seq do
+          (let ((next (cdr seq)))
+            (setf (cdr seq) result result seq seq next)))
+        result)
+      ;; Evergreen lib/boot.lisp swaps vector elements inside the active prefix.
+      (let ((i 0) (j (- (length seq) 1)))
+        (loop while (typep (- j i) '(integer 1 4611686018427387903)) do
+          (let ((tmp (aref seq i)))
+            (setf (aref seq i) (aref seq j) (aref seq j) tmp))
+          (incf i)
+          (decf j))
+        seq)))

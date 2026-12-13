@@ -80,3 +80,13 @@
 
 (defun %1+ (n) (+ n 1))
 (defun %1- (n) (- n 1))
+
+(defun %/= (first &rest more)
+  ;; Compare each argument with every later argument, not just its neighbor.
+  (%require (typep first 'fixnum))
+  (loop while more do
+    (dolist (next more)
+      (%require (typep next 'fixnum))
+      (when (eq first next) (return-from %/= nil)))
+    (setf first (car more) more (cdr more)))
+  t)

@@ -83,6 +83,7 @@ timing evidence follow the [native call](bench/calls/README.md) and
 # Rust, SBCL and Clang on Linux x86-64
 cargo test --offline
 tests/bootstrap/run.sh
+tests/selfhost/run.sh
 # Optional second host, requires ../miser
 tests/bootstrap/miser.sh
 python3 bench/layout/check.py
