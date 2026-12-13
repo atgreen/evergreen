@@ -49,7 +49,7 @@
         ((consp form) (and (eq (car form) 'quote) (= 2 (length form))))
         (t t)))
 
-#+sbcl
+#+(or sbcl egcl-host)
 (defvar *target-runtime* nil)
 
 (defun check-target-function-name (s name)
@@ -96,7 +96,7 @@
                              ;; A general vector uses two of the u32 word count for metadata.
                              4294967294 4294967294 #x110000)
           do (setf (gethash (standard-name s name) (session-constants s)) value))
-    #+sbcl
+    #+(or sbcl egcl-host)
     (when *target-runtime*
       (destructuring-bind (version fingerprint) *target-runtime*
         (setf (gethash (standard-name s "LISP-IMPLEMENTATION-VERSION") (session-helpers s))
@@ -240,7 +240,7 @@
     (let ((fn (funcall install s (list* 'lambda args body) (or env (session-root s)))))
       (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))
 
-#+sbcl
+#+(or sbcl egcl-host)
 (defun compile-helper (s args body &optional env)
   ;; Only expose definitions with a compile-time effect. Do not install
   ;; target function or value bindings in the global host environment.
@@ -518,7 +518,7 @@
                             '("COMMON-LISP" "KEYWORD") :test #'equal)))
     (error "Invalid special variable ~S" name))
   (unless (member name (session-special-names s))
-    #+sbcl (proclaim `(special ,name))
+    #+(or sbcl egcl-host) (proclaim `(special ,name))
     (push name (session-special-names s))
     (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
 

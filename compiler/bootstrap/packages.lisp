@@ -216,7 +216,7 @@
     (funcall register "POSITION-IF" (predicate-scan #'position-if))))
 
 ;;; Stage zero builds host closures around target package state.
-#+sbcl
+#+(or sbcl egcl-host)
 (defun install-package-helpers (s)
   (let ((w (session-world s)))
     (proclaim `(special ,(standard-name s "*PACKAGE*")))

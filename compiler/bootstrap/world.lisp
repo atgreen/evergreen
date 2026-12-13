@@ -267,14 +267,14 @@
 
 ;;; EGCL binds its script arguments in the top-level environment only,
 ;;; so capture them while loading.
-#+(and egcl (not sbcl))
+#+egcl-host
 (defvar *host-arguments* cl-user::*command-line-args*)
 
 (defun host-argv ()
   "The host program name followed by the user arguments."
   #+sbcl sb-ext:*posix-argv*
-  #+(and egcl (not sbcl)) (cons "egcl" *host-arguments*)
-  #-(or sbcl egcl) (error "Unsupported bootstrap host"))
+  #+egcl-host (cons "egcl" *host-arguments*)
+  #-(or sbcl egcl egcl-host) (error "Unsupported bootstrap host"))
 
 (defun host-utf-8-octets (string)
   (let ((out (make-array (length string) :element-type '(unsigned-byte 8)
@@ -318,7 +318,7 @@
   "Close STREAM so the reader of file descriptor 1 sees end of file."
   (close stream)
   ;; EGCL opened a second descriptor by name, so close the original too.
-  #+(and egcl (not sbcl))
+  #+egcl-host
   (egcl-ffi:foreign-call (egcl-ffi:foreign-symbol-pointer "close" nil) :int '(:int) '(1)))
 
 (defun host-toplevel (function)
@@ -328,11 +328,11 @@
 (defun host-exit (code)
   #+sbcl (sb-ext:exit :code code)
   ;; EGCL has no exit primitive, but its FFI reaches the C library.
-  #+(and egcl (not sbcl))
+  #+egcl-host
   (progn (finish-output *standard-output*)
          (finish-output *error-output*)
          (egcl-ffi:foreign-call (egcl-ffi:foreign-symbol-pointer "exit" nil)
                                 :void '(:int) (list code)))
   ;; Other hosts report failure through an unhandled error, which they
   ;; turn into a nonzero process status.
-  #-(or sbcl egcl) (if (zerop code) (throw 'host-exit nil) (error "egcl: exit ~D" code)))
+  #-(or sbcl egcl egcl-host) (if (zerop code) (throw 'host-exit nil) (error "egcl: exit ~D" code)))

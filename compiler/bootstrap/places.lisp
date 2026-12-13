@@ -102,7 +102,7 @@
   (let ((counter (standard-name s "*GENSYM-COUNTER*")))
     ;; Bind the target symbol under the session's PROGV. Host compiler
     ;; gensyms must neither consume nor reset this counter.
-    #+sbcl (proclaim `(special ,counter))
+    #+(or sbcl egcl-host) (proclaim `(special ,counter))
     (pushnew counter (session-special-names s))
     (setf (gethash counter (session-compile-values s)) 0
           (gethash (standard-name s "GENSYM") (session-helpers s))
@@ -161,7 +161,7 @@
                     (values (list temp) (list table) (list store)
                             (list setter temp store) (list op temp)))))))
       (let ((putf (intern "%PUTF" pkg)))
-        #+sbcl
+        #+(or sbcl egcl-host)
         (setf (gethash putf (session-helpers s))
               (lambda (plist key value) (setf (getf plist key) value) plist))
         (setf (gethash (standard-name s "GETF") (session-place-expanders s))

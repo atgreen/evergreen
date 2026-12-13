@@ -62,4 +62,4 @@
 
 ;; EGCL binds its script arguments in the top-level environment only.
 (generate #+sbcl (second sb-ext:*posix-argv*)
-          #+(and egcl (not sbcl)) (first cl-user::*command-line-args*))
+          #+egcl-host (first cl-user::*command-line-args*))

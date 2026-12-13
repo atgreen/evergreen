@@ -17,10 +17,13 @@ fn main() {
                 .expect("abi/generate.lisp");
             let generator = generator.to_str().expect("UTF-8 source path");
             let loader = std::path::Path::new(&out_dir).join("generate-abi.lisp");
+            // The host prelude marks a non-target EGCL as :EGCL-HOST.
+            println!("cargo::rerun-if-changed=../compiler/bootstrap/legacy-host.lisp");
+            let prelude = include_str!("../compiler/bootstrap/legacy-host.lisp");
             std::fs::write(
                 &loader,
                 format!(
-                    "(load \"{}\")\n",
+                    "{prelude}\n(load \"{}\")\n",
                     generator.replace('\\', "\\\\").replace('"', "\\\"")
                 ),
             )

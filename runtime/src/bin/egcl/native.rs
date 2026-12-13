@@ -288,7 +288,10 @@ fn spawn_compiler(
         .open(&path)
         .map_err(|e| format!("cannot create cross-compiler program: {e}"))?;
     let file = TempProgram(path);
-    fs::write(&file.0, program).map_err(|e| format!("cannot write cross-compiler program: {e}"))?;
+    // Mark a non-target EGCL as :EGCL-HOST before any compiler source.
+    let prelude = include_bytes!("../../../../compiler/bootstrap/legacy-host.lisp");
+    fs::write(&file.0, [prelude.as_slice(), b"\n", program].concat())
+        .map_err(|e| format!("cannot write cross-compiler program: {e}"))?;
     let mut child = Command::new(&host)
         .arg(&file.0)
         .arg("--")
