@@ -1918,6 +1918,24 @@ fn symbol_properties() {
 }
 
 #[test]
+fn list_iteration() {
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--script",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../tests/preview/list-loop.lisp"
+                ),
+            ],
+            Ok("(2 1 (2 1) (3) NIL)\n(2 1 (2 1) (3) NIL)\n"),
+        );
+    }
+}
+
+#[test]
 fn asdf_package_lookup() {
     // Link the complete EVAL-WHEN ending with NOTE-PACKAGE-FISHINESS.
     let source =
@@ -1933,13 +1951,13 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
-    // Close the surrounding EVAL-WHEN after GET-DUMMY-SYMBOL.
+    // Close the surrounding EVAL-WHEN after REHOME-SYMBOL.
     let dummy = dir.join("dummy.lisp");
-    let (through_dummy, _) = source
-        .split_once("  (defun nuke-symbol-in-package ")
+    let (through_rehome, _) = source
+        .split_once("  (defun ensure-package-unused ")
         .unwrap();
     let checks = include_str!("../../tests/asdf/dummy.lisp");
-    std::fs::write(&dummy, format!("{through_dummy})\n{checks}")).unwrap();
+    std::fs::write(&dummy, format!("{through_rehome})\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -1960,7 +1978,11 @@ fn asdf_package_lookup() {
         );
         run(
             &["--tier", tier, "--script", dummy.to_str().unwrap()],
-            Ok("(T T T T T T)\n(T T T T T T)\n"),
+            Ok(concat!(
+                "(T T T T T T)\n(T T T T T T)\n",
+                "(1 NIL NIL NIL NIL NIL T T T T)\n(1 NIL NIL NIL NIL NIL T T T T)\n",
+                "(T :INTERNAL T :EXTERNAL T NIL)\n(T :INTERNAL T :EXTERNAL T NIL)\n",
+            )),
         );
         // The first list comes from a macro executing the host helpers.
         // The second exercises the same supplied UIOP definitions natively.

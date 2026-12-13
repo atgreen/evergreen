@@ -57,7 +57,7 @@ slots. Assign each ID before following either edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
+           (pkg (cond ((member op '("LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
                                     "SYMBOL-NAME" "KEYWORDP"
                                     "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
@@ -461,7 +461,10 @@ slots. Assign each ID before following either edge, including backedges."
                (in-scope (bind-variable env var :lexical)
                          (lambda () (in-context (list result) bindings context)))))
            (counted-p (op)
-             (or (eq op (standard-name s "DOTIMES")) (eq op (standard-name s "LOOP"))))
+             ;; Minimal seed sessions lower WHILE and counted LOOP directly,
+             ;; before the library macro environment has been installed.
+             (or (eq op (standard-name s "DOTIMES")) (eq op *primitive-loop*)
+                 (eq op (standard-name s "LOOP"))))
            (counted-form (x vars context)
              (if (eq (car x) (standard-name s "DOTIMES"))
                  (destructuring-bind ((i n &optional result) &rest body) (cdr x)

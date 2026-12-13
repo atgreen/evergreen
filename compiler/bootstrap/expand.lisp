@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world on-action seed-definitions root compile-conditions
+  world on-action seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (functions (make-hash-table :test #'equal))
@@ -85,7 +85,10 @@
 (defun compile-helper (s args body &optional env)
   ;; Only expose definitions with a compile-time effect. Do not install
   ;; target function or value bindings in the global host environment.
-  (let ((bindings nil) (constants nil) (names nil))
+  ;; Wrap the lambda itself so &OPTIONAL and &KEY initforms share its
+  ;; target environment. Compile the factory once per definition.
+  (let ((bindings nil) (constants nil) (names nil)
+        (body `((function (lambda ,args ,@body)))))
     (maphash (lambda (name fn)
                (declare (ignore fn))
                (push name names))
@@ -99,15 +102,17 @@
              (session-constants s))
     ;; Enclosed code may expand local macros during host compilation.
     ;; Give expanders a target view, never the host lexical environment.
-    (when (and env (environment-macros env))
-      (let ((seen nil) (locals nil))
-        (loop for (name . fn) in (environment-macros env) unless (member name seen)
-              do (push name seen)
-                 (let ((whole (gensym)) (args (gensym)))
-                   (push `(,name (&whole ,whole &rest ,args)
-                                  (declare (ignore ,args))
-                                  (invoke-expander ',fn ,whole ',env)) locals)))
-        (setf body `((macrolet ,locals ,@body)))))
+    (let* ((env (or env (session-root s)))
+           (macros (append (environment-macros env) (session-source-macros s))))
+      (when macros
+        (let ((seen nil) (locals nil))
+          (loop for (name . fn) in macros unless (member name seen)
+                do (push name seen)
+                   (let ((whole (gensym)) (args (gensym)))
+                     (push `(,name (&whole ,whole &rest ,args)
+                                    (declare (ignore ,args))
+                                    (invoke-expander ',fn ,whole ',env)) locals)))
+          (setf body `((macrolet ,locals ,@body))))))
     ;; Expand target control names only inside the compiled host helper.
     ;; Quoted source keeps its target symbols and never receives host macros.
     (when (world-package-library (session-world s))
@@ -125,6 +130,10 @@
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
+        (push `(,(standard-name s "LOOP") (&whole form &rest args)
+                 (declare (ignore args))
+                 (expand-list-loop ',s form :host t))
+              aliases)
         (push `(,(standard-name s "TYPEP") (&rest args)
                  (or (constant-type-test ',s args :host t)
                      (error "Unsupported cross-host TYPEP arguments ~S" args)))
@@ -137,16 +146,17 @@
                        (symbol-macrolet ((,(standard-name s "*PACKAGE*")
                                           (world-current ',(session-world s))))
                          (locally ,@body)))))))
-    (let ((form `(lambda ,args
+    (let ((form `(lambda ()
                    (flet ,bindings
                      (symbol-macrolet
                          (,@(sort constants (lambda (a b) (binding-order s (car a) (car b))))
                           (,(standard-name s "*FEATURES*") ',(world-features (session-world s))))
                        (locally ,@body))))))
-      (multiple-value-bind (fn warnings failed) (compile nil form)
+      (multiple-value-bind (factory warnings failed) (compile nil form)
         (declare (ignore warnings))
         (when failed (error "Failed to compile target helper ~S" body))
-        (lambda (&rest actuals) (call-with-compile-bindings s fn actuals))))))
+        (let ((fn (funcall factory)))
+          (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))))
 
 (defun expander-lambda (s lambda-list body compiler-p)
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
@@ -220,7 +230,11 @@
                            ((eq op (standard-name s "DEFTYPE")) (session-types s))
                            (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
          (setf (gethash name table)
-               (build-expander s (first tail) (rest tail) compiler-p)))))
+               (build-expander s (first tail) (rest tail) compiler-p))
+         (when (eq table (session-macros s))
+           (let ((old (assoc name (session-source-macros s))))
+             (if old (setf (cdr old) (gethash name table))
+                 (push (cons name (gethash name table)) (session-source-macros s))))))))
     (when loadp (record-action s form))))
 
 (defun process-top-forms (s forms mode loadp env)

@@ -119,6 +119,7 @@
       finally (error "Expansion cycle through ~S" origins))))
 
 ;; Private operator identity prevents collisions with reader-created names.
+(defvar *primitive-loop* (make-symbol "PRIMITIVE-LOOP"))
 (defvar *fixnum-test* (make-symbol "FIXNUM-TEST"))
 
 (defun target-fixnum-interval (s spec)

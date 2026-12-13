@@ -32,6 +32,11 @@
                 when (and (eq p pkg) (not (equal key name))) collect key)
           #'string<)))
 
+(defun public-package-names (w)
+  (sort (loop for name being the hash-keys of (world-packages w) using (hash-value pkg)
+              when (equal name (public-package-name w pkg)) collect name)
+        #'string<))
+
 (defun install-package-helpers (s)
   (let ((w (session-world s)))
     (flet ((helper (name fn) (setf (gethash (standard-name s name) (session-helpers s)) fn)))
@@ -79,6 +84,8 @@
       (helper "MAKE-SYMBOL" #'make-symbol)
       (helper "SYMBOL-NAME" #'symbol-name)
       (helper "KEYWORDP" #'keywordp)
+      (helper "LIST-ALL-PACKAGES"
+              (lambda () (mapcar (lambda (name) (lookup-package w name)) (public-package-names w))))
       (helper "FIND-PACKAGE" (lambda (name) (target-find-package w name)))
       (helper "PACKAGEP" (lambda (x) (and (packagep x) (public-package-name w x) t)))
       (helper "PACKAGE-NAME" (lambda (x) (public-package-name w (required-target-package w x))))
@@ -93,9 +100,8 @@
   ;; Serialize target names only. Sort every unordered source, including
   ;; intern tables, so host hash iteration cannot affect literal indices.
   (let ((table (world-packages w)))
-    (loop for name in (sort (loop for key being the hash-keys of table collect key) #'string<)
-          for pkg = (gethash name table)
-          when (equal name (public-package-name w pkg)) collect
+    (loop for name in (public-package-names w)
+          for pkg = (gethash name table) collect
             (let ((uses (loop for p in (package-use-list pkg) collect (public-package-name w p)))
                   (shadows (sort (copy-list (package-shadowing-symbols pkg)) #'string<
                                  :key #'symbol-name))

@@ -4,15 +4,19 @@
 (defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
   canonical aliases uses entries shadows users)
 
+(defstruct (%registry (:constructor %new-registry (names homes packages)) (:copier nil))
+  names homes packages)
+
 (defun %load (descriptors)
   (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq)))
-    (let ((rows descriptors))
+    (let ((rows descriptors) (packages nil))
       (loop while descriptors do
         (let* ((row (car descriptors)) (name (car row)) (aliases (car (cdr row)))
                (uses (car (cdr (cdr row)))) (entries (car (cdr (cdr (cdr row)))))
                (symbols (make-hash-table :test 'equal :size (length entries)))
                (shadows (car (cdr (cdr (cdr (cdr row))))))
                (pkg (%new name aliases uses symbols shadows)))
+          (push pkg packages)
           (setf (gethash name table) pkg)
           (loop while aliases do
             (progn (setf (gethash (car aliases) table) pkg)
@@ -31,18 +35,25 @@
             (let ((parent (gethash (car uses) table)))
               (setf (%package-users parent) (cons pkg (%package-users parent)))
               (setf uses (cdr uses))))
-          (setf rows (cdr rows)))))
-    (cons table homes)))
+          (setf rows (cdr rows))))
+      (%new-registry table homes packages))))
+
+(defun %list-all-packages ()
+  ;; Descriptors arrive in canonical name order. Copy the reverse list
+  ;; so callers can mutate the returned spine without changing the registry.
+  (let ((result nil))
+    (loop for pkg in (%registry-packages *registry*) do (push pkg result))
+    result))
 
 (defun %symbol-package (symbol)
   (%require (symbolp symbol))
-  (let ((pkg (gethash symbol (cdr *registry*)))) pkg))
+  (let ((pkg (gethash symbol (%registry-homes *registry*)))) pkg))
 
 (defun %packagep (x) (%package-p x))
 
 (defun %find-package (designator)
   (if (%package-p designator) designator
-      (let ((pkg (gethash (string designator) (car *registry*)))) pkg)))
+      (let ((pkg (gethash (string designator) (%registry-names *registry*)))) pkg)))
 
 (defun %resolve (designator)
   (let ((pkg (find-package designator)))
@@ -86,7 +97,7 @@
     (let* ((key (%copy-name name))
            (symbol (%new-symbol key (%package-canonical pkg)))
            (status (if (eq pkg (find-package "KEYWORD")) :external :internal)))
-      (setf (gethash symbol (cdr *registry*)) pkg)
+      (setf (gethash symbol (%registry-homes *registry*)) pkg)
       (setf (gethash key (%package-entries pkg)) (cons status symbol))
       (values symbol nil))))
 
@@ -163,12 +174,12 @@
 (defun %adopt (pkg symbol)
   (unless (symbol-package symbol)
     (%change-home symbol (%package-canonical pkg))
-    (setf (gethash symbol (cdr *registry*)) pkg)))
+    (setf (gethash symbol (%registry-homes *registry*)) pkg)))
 
 (defun %detach (pkg symbol)
   (when (eq pkg (symbol-package symbol))
     (%change-home symbol nil)
-    (remhash symbol (cdr *registry*)))
+    (remhash symbol (%registry-homes *registry*)))
   (let ((items (%package-shadows pkg)) (keep nil))
     (loop while items do
       (progn

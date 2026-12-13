@@ -20,7 +20,9 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops at LOOP in NUKE-SYMBOL (line 322). The
+The full provider stops during host compilation of DO-SYMBOLS in
+DELETE-PACKAGE* (line 386). ENSURE-PACKAGE-UNUSED immediately before
+it still needs PACKAGE-USED-BY-LIST and UNUSE-PACKAGE to run. The
 `asdf_package_lookup` regression links the complete source prefix
 through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
@@ -40,9 +42,13 @@ and runs NOTE-PACKAGE-FISHINESS both enabled and dynamically disabled.
 This checks DEFVAR, PUSH and the two supplied macro expanders.
 
 The [dummy symbol probe](dummy.lisp) closes the next EVAL-WHEN after
-GET-DUMMY-SYMBOL. Both the macro and native code start with an empty
+REHOME-SYMBOL. Both the macro and native code start with an empty
 property list, create a fresh replacement and verify the reciprocal links
-and the reason returned on a second lookup.
+and the reason returned on a second lookup. NUKE-SYMBOL removes ordinary
+imports from all packages and replaces shadowing entries with dummies.
+The probe checks a package with a nickname appears once, then rehomes
+an exported symbol and checks both explicit and default removal lists.
+All six results must match the fresh SBCL FASL load.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

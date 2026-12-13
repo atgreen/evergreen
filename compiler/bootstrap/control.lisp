@@ -57,7 +57,31 @@
       `(let ((,new ,item) ,@(mapcar #'list temps args))
          (,(standard-name s "SETF") ,saved (cons ,new ,saved))))))
 
+(defun expand-list-loop (s form &key host)
+  ;; Reduce FOR IN/ON to one cursor and the existing polled WHILE loop.
+  ;; Bind the iteration variable once so closures see subsequent steps.
+  (flet ((word (x names) (and (symbolp x) (member (symbol-name x) names :test #'equal)))
+         (op (name) (if host name (standard-name s (symbol-name name)))))
+    (unless (and (word (second form) '("FOR" "AS")) (word (fourth form) '("IN" "ON")))
+      (when host (error "Unsupported cross-host LOOP ~S" form))
+      (return-from expand-list-loop (cons *primitive-loop* (cdr form))))
+    (destructuring-bind (loop for var how source action &rest body) form
+      (declare (ignore loop for))
+      (unless (and (symbolp var) var (not (eq var t)) (not (keywordp var))
+                   (word action '("DO" "DOING")) body (every #'consp body))
+        (error "Unsupported list LOOP ~S" form))
+      (let ((tail (gensym "TAIL")) (set (op 'setf)))
+        `(,(op 'block) nil
+           (let ((,tail ,source) (,var nil))
+             (,(if host 'loop *primitive-loop*) :while ,tail :do
+               (progn
+                 (,set ,var ,(if (string= how "IN") `(car ,tail) tail))
+                 ,@body
+                 (,set ,tail (cdr ,tail))))))))))
+
 (defun install-conditionals (s)
+  (setf (gethash (standard-name s "LOOP") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-list-loop s form)))
   (setf (gethash (standard-name s "PUSH") (session-macros s))
         (lambda (form env) (expand-push s form env)))
   (dolist (name '("COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))

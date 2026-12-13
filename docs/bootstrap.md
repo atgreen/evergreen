@@ -14,6 +14,23 @@ This choice requires maintaining the facade and auditing new dependencies. A com
 * Read one top-level form at a time. Process package, readtable and feature changes before reading the next. Implement target backquote with private syntax nodes for nesting, comma, comma-at and destructive splice, track depth, validate dotted contexts and lower to portable constructors before expansion. No SBCL-private comma objects. Interpret feature expressions against the target's feature set with correct skipped-form suppression. Honor *READ-EVAL*. When allowed, #. evaluates immediately in the current compile world. Reject host-only results. Escape handling, case, labels, shared subgraphs and circular literals must survive.
 * Encode literals through a graph builder with shell allocation before filling, preserving cycles and EQ sharing. Reconstruct arrays from requested element type and target upgrading, dimensions, fill pointer, adjustability and displacement. Track requested type at construction or reject ambiguous host upgrades. Transfer floats by target format and exact bits including signed zero. Encode structures by target class and slot IDs or explicit MAKE-LOAD-FORM creation and initialization actions. Rebuild hash tables with target tests, rehash EQ keys after identity resolution and preserve distinct uninterned symbols. Never serialize host hashes, addresses or layouts.
 
+### Helper scope and list iteration
+
+Compile a zero-argument factory with the target function bindings,
+constants, control aliases and source macros in scope around the whole
+helper lambda. Invoke it once to obtain the callable helper. Optional
+and keyword defaults now use the same environment as the body. Bind
+earlier DEFMACRO expanders locally, giving lexical macros precedence.
+Capture the expander visible at definition time. Later redefinitions
+affect newly compiled helpers.
+
+The shared list LOOP expander supports one FOR or AS variable, IN or ON,
+and DO or DOING with compound forms. Evaluate the source once outside the
+variable binding, advance a private cursor, and keep a single binding
+across iterations. An implicit NIL block receives RETURN values. The
+native expansion uses the existing polled WHILE header. The host helper
+uses SBCL only for the generated WHILE loop.
+
 ### Package lookup in the linked preview
 
 The [bootstrap facade](../compiler/bootstrap/packages.lisp) maps package
@@ -35,6 +52,12 @@ entry. The first lookup returns NIL status even in KEYWORD, where later
 lookups return :EXTERNAL. MAKE-SYMBOL copies the name and skips both
 tables. During expansion the host checks keyword visibility in the
 target world before consulting the shared host keyword package.
+
+LIST-ALL-PACKAGES returns a fresh list of canonical package objects.
+Use the same name ordering as the descriptor writer, skipping hidden
+compiler packages and extra names for aliases. Host helpers query the
+current world each time. The linked registry retains one entry per
+descriptor and copies its list spine on enumeration.
 
 Each descriptor includes the sorted shadowing symbols and a home flag
 for each local entry. Resolve the reverse use edges after creating all
