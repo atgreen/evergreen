@@ -19,4 +19,14 @@
     (loop for bank in '((19) nil (10 11 19)) for id from 2
           do (write-string (arm-test-body id 7 8 ops bank) out)))
   (write-string (arm-test-body 5 1 2 '((1 :constant 1 -1) (2 :logand 0 0 1)
-                                       (3 :return 0))) out))
+                                       (3 :return 0))) out)
+  (let ((core (make-core-function
+               :arity 3 :homes 4
+               :operations '((1 :call 3 1 0) (2 :add 3 3 1)
+                             (3 :sub 3 3 2) (4 :return 3 0 1)))))
+    (loop for bank in '(nil (10) (10 11 19)) for id from 6
+          do (write-string (arm64-assembly
+                            (build-assigned-machine core id 2 :target :arm64
+                                                    :guard-fixnums t :bank bank)
+                            :return-barriers t)
+                           out))))

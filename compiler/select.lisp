@@ -44,7 +44,7 @@
       ((and guard-fixnums (member op '(:add :sub)))
        ;; Retain both original inputs through the overflow test. The
        ;; guarded path uses reserved temporaries until result commit.
-       (assert (and (eq target :x64) (instruction-before inst)))
+       (assert (instruction-before inst))
        (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
                         :inputs inputs :outputs outputs :clobbers '(:flags)))
       (t

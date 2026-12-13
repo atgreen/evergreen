@@ -384,7 +384,26 @@ Synthetic preheaders concatenate the incoming and outgoing sequences.
 The allocated CLI path currently requires Linux x86-64.
 A freestanding AArch64 test executes a noncollecting subset of the same
 assignment and edge schedules under QEMU. It uses static assembly and
-ELF linkage, without runtime installation, stack maps or tier changes.
+ELF linkage, without runtime installation or moving GC stack maps.
+
+### Assigned AArch64 frame exits
+
+For guarded addition and subtraction X0 and X9 hold temporary copies
+until both tag checks and the signed overflow check succeed. A miss
+restores the before-state using the shared parallel move scheduler
+and drops spill space by setting SP relative to X29. The static linker
+resolves a local landing by definition, revision, site and phase in
+a second body generated from the same Core with optimization disabled
+and all values in canonical homes. Both bodies share the saved FP and
+LR. The fallback calls the noncollecting execution arithmetic helper.
+
+Optional return barriers read a per-version revocation word after
+committing a primary result. Transfers skip the barrier. The QEMU
+probe revokes the caller inside the callee and checks exactly one
+invocation, result publication, stack extent and pending transfers.
+It substitutes a numeric test helper for the runtime arena. Only
+fixed-arity frames with empty packet stacks are covered. Inline
+recovery and runtime installation remain open under eg2-n1l.
 
 ### Assigned x86-64 frame exits
 
