@@ -4,13 +4,20 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition)
+  native|method|lookup|definition|reexport)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == reexport ]]; then
+            sed '/^;;;; compatfmt:/,$d' "$root/lisp/asdf.lisp" >"$work/reexport.lisp"
+            cat "$root/tests/asdf/reexport.lisp" >>"$work/reexport.lisp"
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/reexport.lisp" >"$work/result"
+            printf 'T\nT\nT\n:EXTERNAL\n:EXTERNAL\n' | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == definition ]]; then
             sed '/^;;; ensure-package, define-package/,$d' "$root/lisp/asdf.lisp" >"$work/definition.lisp"
@@ -66,7 +73,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

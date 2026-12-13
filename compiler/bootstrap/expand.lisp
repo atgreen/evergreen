@@ -17,6 +17,7 @@
   special-names load-specials
   (compile-values (make-hash-table))
   (helpers (make-hash-table :test #'equal))
+  (helper-links (make-hash-table :test #'equal))
   (macros (make-hash-table))
   (compiler-macros (make-hash-table :test #'equal))
   (types (make-hash-table))
@@ -341,8 +342,10 @@
       ((eq op (standard-name s "DEFUN"))
        (when loadp (setf (gethash name (session-functions s)) t))
        (when now
-         (setf (gethash name (session-helpers s))
-               (compile-helper s (first tail) (host-function-body name (rest tail))))))
+         (let* ((fn (compile-helper s (first tail) (host-function-body name (rest tail))))
+                (link (gethash name (session-helper-links s))))
+           (setf (gethash name (session-helpers s)) fn)
+           (when link (setf (car link) fn)))))
       (t
        (let* ((compiler-p (eq op (standard-name s "DEFINE-COMPILER-MACRO")))
               (modify-p (eq op (standard-name s "DEFINE-MODIFY-MACRO")))

@@ -7,6 +7,27 @@
   (vector 1 symbol value))
 
 #+egcl
+(defun helper-callable (s name)
+  ;; Only source definitions have late binding. Library operations and
+  ;; primitives must still go through the compiler's ordinary resolution.
+  (let* ((base (if (consp name) (second name) name))
+         (pkg (and (symbolp base) (symbol-package base)))
+         (home (and pkg (public-package-name (session-world s) pkg)))
+         (fn (gethash name (session-helpers s))))
+    (if (or (null home)
+            (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL-CLTL2") :test #'equal))
+        fn
+        (let* ((links (session-helper-links s))
+               (cell (or (gethash name links)
+                         (setf (gethash name links) (cons fn nil)))))
+          (or (cdr cell)
+              (setf (cdr cell)
+                    (lambda (&rest args)
+                      (let ((callee (car cell)))
+                        (unless callee (error "Undefined compile-time function ~S" name))
+                        (apply callee args)))))))))
+
+#+egcl
 (defun install-cold-helper (s form env)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
@@ -47,10 +68,14 @@
                  ;; before its enclosing body takes the callable's address.
                  (link (install (funcall compile-body (gensym "LOCAL")))))
                (slot (name)
-                 (let ((fn (gethash name (session-helpers s))))
+                 (let ((fn (helper-callable s name)))
                    (when fn (cons name (link fn)))))
                (special-slot (kind)
                  (link (ecase kind
+                         (:resolve (lambda (fn)
+                                     (if (symbolp fn)
+                                         (or (gethash fn (session-helpers s)) fn)
+                                         fn)))
                          (:read #'symbol-value)
                          (:bind #'helper-binding)))))
         (install (lower-seed unit definition #'slot :lift #'lift
@@ -125,12 +150,15 @@
       (setf (gethash (intern "%PACKAGE-SYMBOLS" (world-package-library w)) (session-helpers s))
             (lambda (pkg external &optional present)
               (target-package-symbols w pkg external present)))
+      (setf (gethash (intern "%STORE-DOCUMENTATION" (world-package-library w)) (session-helpers s))
+            (lambda (object kind value) (store-target-documentation w object kind value)))
       (helper "GET" #'get)
       (helper "REMPROP" #'remprop)
       (helper "GETF" #'getf)
       (helper "LIST*" #'list*)
       (helper "STRING=" #'string=)
       (helper "STRING<" #'string<)
+      (helper "LAST" #'last)
       (helper "COPY-LIST" #'copy-list)
       (helper "MAKE-HASH-TABLE" #'make-hash-table)
       (flet ((register (name fn)
@@ -448,6 +476,12 @@
       (setf *interactive-compiler* (cold-objects (cold-session) nil)))
     (return-from main (funcall *interactive-compiler* source package)))
   (let ((session (cold-session)))
+    ;; Only trusted source files install the read-time evaluator.
+    (when filep
+      (let ((world (session-world session)))
+        (setf (world-evaluator world)
+              (lambda (form) (funcall (compile-helper session nil (list form))))
+              (world-literal-validator world) #'literal-graph)))
     (with-input-from-string (input source)
       (if filep
           (multiple-value-bind (objects entry names slots) (cold-objects session input)

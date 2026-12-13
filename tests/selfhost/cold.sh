@@ -88,6 +88,35 @@ cat >conditions.lisp <<'LISP'
 LISP
 file conditions.lisp >actual
 diff -u <(printf '42\n43\n') actual
+cat >forward.lisp <<'LISP'
+(eval-when (:compile-toplevel)
+  (defun a (n) (if (eq n 0) 1 (b (1- n))))
+  (defun b (n) (if (eq n 0) 2 (a (1- n))))
+  (defun call-missing () (unavailable)))
+(defmacro first-pair () (list 'values (a 4) (a 5)))
+(defun old () (first-pair))
+(eval-when (:compile-toplevel)
+  (defun b (n) (declare (ignore n)) 3))
+(defun main () (multiple-value-bind (x y) (old) (values x y (first-pair))))
+LISP
+file forward.lisp >actual
+diff -u <(printf '1\n2\n3\n') actual
+echo '(eval-when (:compile-toplevel) (call-missing))' >>forward.lisp
+if file forward.lisp >actual 2>trace; then exit 1; fi
+grep -Fq 'Undefined compile-time function UNAVAILABLE' trace || { cat trace >&2; exit 1; }
+cat >readtime.lisp <<'LISP'
+(eval-when (:compile-toplevel)
+  (defun answer () 42))
+(defun main () (values #.(answer) #-egcl #.(error "suppressed") #.(+ 21 22)))
+LISP
+file readtime.lisp >actual
+diff -u <(printf '42\n43\n') actual
+cat >disabled.lisp <<'LISP'
+(eval-when (:compile-toplevel) (setf *read-eval* nil))
+(defun main () #.42)
+LISP
+if file disabled.lisp >actual 2>trace; then exit 1; fi
+grep -Fq 'Target read-time evaluation disabled' trace || { cat trace >&2; exit 1; }
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual
@@ -164,6 +193,7 @@ check 5/2 '(lambda (x) (+ x 1))' 3/2
 check '(9)' '(lambda (n) (cons n nil))' 9
 check '(1 :OK 3)' "(lambda () '(1 :ok 3))"
 check '"λ"' '(lambda (n) (if (eq n 0) "λ" "bad"))' 0
+reject 'Target read-time evaluation disabled' '(lambda () #.42)'
 reject 'Destructuring mismatch' '(lambda () (macrolet ((m (x) x)) (m)))'
 reject 'Unknown seed callee MISSING' '(lambda (x) (missing x))' 2
 reject 'wrong entry argument count' '(lambda (x) x)'

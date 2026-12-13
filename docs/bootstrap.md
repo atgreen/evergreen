@@ -527,7 +527,17 @@ own Lisp library bodies for private operations such as CHECK-TYPE
 failure and hash table writes. Relocating the private handler,
 restart and association stacks to the running compiler lets an
 expander invoke STORE-VALUE and resume in the same dynamic context.
-Unresolved calls signal errors.
+Source function calls in native helpers share a session-local cell
+per name. The cell holds a variadic forwarding closure and the current
+definition. Publication follows successful compilation, allowing
+mutual recursion. Calling an empty cell signals an error. Computed
+symbol calls consult the active helper table. Ordinary file bodies
+continue to use native linkage slots.
+
+Trusted cold files enable #. through COMPILE-HELPER and validate
+the result with LITERAL-GRAPH. The standalone lambda reader leaves
+the evaluator disabled. The reader still checks *READ-EVAL* and skips
+suppressed forms before invoking the evaluator.
 Cold FORMAT calls use dynamic control strings because emitted bodies
 have no plan table of their own.
 

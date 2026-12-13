@@ -108,8 +108,8 @@ T2 and arbitrary Lisp libraries remain outside it.
 
 The [ASDF milestone](tests/asdf/README.md) uses the supplied ASDF 3.3.7
 source and a two-file system. The target reader handles the initial
-UIOP/PACKAGE section. The native compiler runs the package helpers
-through PACKAGE-DEFINITION-FORM. Loading the full file remains open.
+UIOP/PACKAGE section. The native compiler runs DEFINE-PACKAGE
+and verifies the UIOP/CL re-exports. Loading the full file remains open.
 
 ## First decision
 
