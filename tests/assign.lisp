@@ -67,6 +67,19 @@
             (assigned-location empty (first args) point))
       (allocation-must-fail m empty)))
 
+  ;; Successive bounded adds with every value spilled. The second
+  ;; sum can reuse a dying operand without shifting the first sum.
+  (let* ((core (test-core 3 5 '((1 :constant 3 63) (2 :logand 0 0 3) (3 :logand 1 1 3)
+                                (4 :logand 2 2 3) (5 :add 4 0 1) (6 :add 2 1 2)
+                                (7 :add 4 4 2) (8 :return 4))))
+         (m (build-live-machine core 1 1 :target target))
+         (plan (assign-machine m :bank nil)))
+    (assert (= 3 (assignment-spill-count plan)))
+    (dolist (id '(6 7))
+      (let ((edge (first (bb-incoming (at-site (machine-function-cfg m) id)))))
+        (assert edge)
+        (assert (null (gethash edge (assignment-edges plan)))))))
+
   ;; Coalesce through a block boundary, reusing the dying operand's
   ;; register for the next arithmetic result.
   (let* ((core (test-core 1 2 '((1 :constant 1 63) (2 :logand 0 0 1)
