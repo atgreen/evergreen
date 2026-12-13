@@ -19,6 +19,10 @@ printf '%s\n' '(42 43 44 T)' '(42 43 44 T)' 45 T :INVALID :FRESH >"$out/function
 "$bin" --script tests/selfhost/fdefinition.lisp | diff -u "$out/functions.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/fdefinition.lisp |
     diff -u "$out/functions.expected" -
+printf '%s\n' '((T NIL T) 2 NIL)' '((T NIL T) 2 NIL)' >"$out/unit.expected"
+"$bin" --script tests/selfhost/unit.lisp | diff -u "$out/unit.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/unit.lisp |
+    diff -u "$out/unit.expected" -
 cp -f tests/selfhost/stdio.lisp "$out/stdio.lisp"
 cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"

@@ -300,7 +300,31 @@
          ,@(io-bindings s t))
      ,@forms))
 
+(defun compilation-unit-form (s form)
+  (destructuring-bind (op options &rest body) form
+    (declare (ignore op))
+    (let ((unit (target-symbol (session-world s) "EGCL" "*COMPILATION-UNIT*" t))
+          (override nil) (bindings nil))
+      ;; Evaluate all option forms in source order. The first occurrence
+      ;; determines the value even when later occurrences have effects.
+      (loop while options do
+        (unless (and (consp options) (eq (car options) :override)
+                     (consp (cdr options)))
+          (error "Invalid WITH-COMPILATION-UNIT options ~S" options))
+        (let ((key (gensym)))
+          (push (list key (second options)) bindings)
+          (unless override (setf override key)))
+        (setf options (cddr options)))
+      `(let ,(nreverse bindings)
+         (,(standard-name s "PROGV") '(,unit)
+          (list (if (and (not ,override) (,(standard-name s "BOUNDP") ',unit))
+                    (,(standard-name s "SYMBOL-VALUE") ',unit)
+                    (list nil)))
+          (let () ,@body))))))
+
 (defun install-conditionals (s)
+  (setf (gethash (standard-name s "WITH-COMPILATION-UNIT") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (compilation-unit-form s form)))
   (setf (gethash (standard-name s "WITH-STANDARD-IO-SYNTAX") (session-macros s))
         (lambda (form env) (declare (ignore env)) (standard-io-form s (cdr form))))
   (setf (gethash (standard-name s "PRINT-UNREADABLE-OBJECT") (session-macros s))

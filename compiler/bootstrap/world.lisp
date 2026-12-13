@@ -106,7 +106,7 @@
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
     (dolist (setting *io-defaults*) (export (intern (car setting) cl) cl))
-    (dolist (name '("WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
+    (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
                     "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING"
                     "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"
                     "WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
@@ -182,7 +182,7 @@
       (export (intern name cl) cl))
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "PINNED-SYMBOL-INDEX"))
-    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE"))
+    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"))
     (define-package w "EGCL-EXT" :exports '("SAVE-LISP-AND-DIE" "*INIT-HOOKS*" "RAW-COMMAND-LINE-ARGUMENTS" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
     (define-package w "EGCL-CLTL2"
                     :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"

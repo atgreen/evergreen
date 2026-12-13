@@ -114,7 +114,7 @@
       session)))
 
 (defun private-helper-groups (w)
-  (list (cons (world-package-library w) '("%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
+  (list (cons (world-package-library w) '("%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%SET-READTABLE-CASE"))
         (cons (world-mop-package w) '("%CLASS-INSTANCE-P"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))

@@ -685,6 +685,12 @@ entry wrapper runs them once in order before forwarding the arguments
 to MAIN. DEFVAR reads its cell with a private sentinel so a previous
 binding to NIL suppresses the initializer.
 
+WITH-COMPILATION-UNIT evaluates its option forms before binding a
+dynamic unit with PROGV. Nested units share the enclosing object unless
+the first :OVERRIDE value is true. Expansion and execution both use
+this rule, including restoration after a non-local exit. The bootstrap
+compiler does not yet accumulate deferred warnings in the unit.
+
 Cold image version 4 records two 32-bit linkage words per symbol,
 ordinary function first and SETF writer second. Each is zero for an
 unbound name or one plus the slot index. The compiler omits signaling
