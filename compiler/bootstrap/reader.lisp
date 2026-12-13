@@ -6,6 +6,10 @@
 (defvar *source-offsets* nil)
 (defvar *suppress*)
 (defvar *depth*)
+(defvar *reading-line* nil)
+
+(defun incomplete-input (message)
+  (if *reading-line* (throw 'need-line nil) (error message)))
 (defvar *feature-expression*)
 (defparameter +skip+ (gensym))
 (defparameter +dot+ (gensym))
@@ -51,7 +55,7 @@
                    (bars (vector-push-extend c buffer))
                    (t (when (eql c #\:) (push (length buffer) colons))
                       (vector-push-extend (char-upcase c) buffer))))
-    (when bars (error "Unclosed symbol escape"))
+    (when bars (incomplete-input "Unclosed symbol escape"))
     (let ((s (coerce buffer 'simple-string)))
       (cond (radix
              (unless *suppress*
@@ -105,10 +109,11 @@
         ((required ()
            (loop for x = (item)
                  unless (eq x +skip+) return
-                   (if (or (eq x +end+) (eq x +dot+)) (error "Expected form") x)))
+                   (cond ((eq x +end+) (incomplete-input "Expected form"))
+                         ((eq x +dot+) (error "Expected form")) (t x))))
          (sequence-form ()
            (loop with elements = nil for c = (next-char stream)
-                 do (cond ((null c) (error "Unclosed list"))
+                 do (cond ((null c) (incomplete-input "Unclosed list"))
                           ((eql c #\)) (read-char stream) (return (nreverse elements)))
                           (t (let ((x (item)))
                                (cond ((eq x +skip+))

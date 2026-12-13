@@ -16,9 +16,35 @@ The CLI uses explicit tier selection. T2 can decline unsupported Core.
 The [automatic entry pilot](bench/arithmetic/README.md#automatic-entry-pilot)
 runs on Linux x86-64 with one mutator and the SBCL cross-compiler.
 AArch64 QEMU probes are separate from physical hardware acceptance.
-The next milestone covers self-hosting, conditions, native FASLs and
+The next milestone covers conditions, native FASLs and
 debugger metadata. Automatic tiering and additional platforms are later
 [release milestones](docs/compiler.md#milestones-and-exit-criteria).
+
+## Run the native REPL
+
+From the checkout on x86-64 Linux, build once with Rust, SBCL and
+cached Cargo dependencies. Then start EGCL with no arguments.
+
+```sh
+compiler/bootstrap/build-cold.sh
+target/release/egcl
+```
+
+```lisp
+CL-USER> (defun bump (x) (+ x 1))
+BUMP
+CL-USER> (values (bump 41) (bump 0))
+42
+1
+```
+
+The default image is `build/compiler.cold`. Use `--repl IMAGE` to
+select a different one. Regenerate images built before REPL support.
+The first form compiles the session libraries. Later forms reuse them.
+Terminal prompts use the shortest package nickname. Piped input has
+no prompts. Use EOF or `:quit` on its own line to exit. The REPL runs
+without SBCL and leaves input editing to your terminal or front end.
+Use trusted inputs only. See [current limits](docs/preview.md#interactive-sessions).
 
 ## Run the compiler preview
 
@@ -76,7 +102,7 @@ PATH=/nonexistent target/release/egcl --cold build/self.cold '(lambda (x) (+ x 1
 `tests/selfhost/rebuild.sh` compares the SBCL-built image with two
 successive EGCL builds byte for byte and boots each to compile fresh
 source. This checkpoint covers x86-64 Linux and the T1 compiler.
-T2, arbitrary Lisp libraries and a persistent REPL remain outside it.
+T2 and arbitrary Lisp libraries remain outside it.
 
 ## ASDF compatibility
 

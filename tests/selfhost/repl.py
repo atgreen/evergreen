@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Check the same native session protocol on a pipe and a terminal."""
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import sys
+import termios
+import time
+
+root = Path(__file__).resolve().parents[2]
+cmd = [root / "target/release/egcl", "--repl", Path(sys.argv[1]).resolve()]
+env = {"PATH": "/nonexistent"}
+forms = """(+ 1
+  2) (* 4 5)
+(defparameter *v* 39)
+(defun bump (x) (+ x 1))
+(defun caller () (bump *v*))
+(caller)
+(defun bump (x) (+ x 3))
+(caller)
+(values 1 2 3 4)
+(list * ** ***)
+(values)
+(defmacro addv (x) (list '+ x '*v*))
+(addv 3)
+(defparameter *f* (let ((x 0)) (lambda () (incf x))))
+(funcall *f*)
+(dotimes (i 100000) (cons i nil))
+(funcall *f*)
+(error "oops")
+(caller)
+)
+(+ 2 3)
+(defun bump (x) (missing x))
+(caller)
+(car 3)
+(format t "hello ~A~%" 42)
+(defstruct point x)
+(point-x (make-point :x 17))
+(defpackage #:example (:use #:cl) (:nicknames #:ex))
+(in-package #:ex)
+(package-name *package*)
+(in-package :cl-user)
+(caller)
+"""
+expected = """3
+20
+*V*
+BUMP
+CALLER
+40
+BUMP
+42
+1
+2
+3
+4
+(1 42 BUMP)
+ADDV
+42
+*F*
+1
+NIL
+2
+42
+5
+42
+hello 42
+NIL
+POINT
+17
+"EXAMPLE"
+"EXAMPLE"
+"EXAMPLE"
+"COMMON-LISP-USER"
+42
+"""
+run = subprocess.run(cmd, env=env, input=forms, capture_output=True, text=True, timeout=90)
+assert run.returncode == 0 and run.stdout == expected, (run.stdout, run.stderr)
+errors = run.stderr.splitlines()
+assert len(errors) == 4 and all(
+    text in line for text, line in zip(
+        ["oops", "Unmatched close", "Undefined function MISSING", "type error"], errors
+    )
+), errors
+
+master, slave = pty.openpty()
+attrs = termios.tcgetattr(slave)
+attrs[3] &= ~termios.ECHO
+termios.tcsetattr(slave, termios.TCSANOW, attrs)
+proc = subprocess.Popen(cmd, env=env, stdin=slave, stdout=slave, stderr=slave)
+os.close(slave)
+
+
+def expect(expected):
+    data = b""
+    until = time.monotonic() + 60
+    while not data.endswith(expected):
+        ready, _, _ = select.select([master], [], [], max(0, until - time.monotonic()))
+        assert ready, (expected, data)
+        data += os.read(master, 4096)
+    assert data == expected, (expected, data)
+
+
+try:
+    expect(b"CL-USER> ")
+    os.write(master, b"(+ 40\n")
+    expect(b"  ... ")
+    os.write(master, b"2)\n")
+    expect(b"42\r\nCL-USER> ")
+    os.write(master, b"(defpackage :example (:use :cl) (:nicknames :ex))\n")
+    expect(b'"EXAMPLE"\r\nCL-USER> ')
+    os.write(master, b"(in-package :example)\n")
+    expect(b'"EXAMPLE"\r\nEX> ')
+    os.write(master, b'(setf *package* (find-package "CL-USER"))\n')
+    expect(b'"COMMON-LISP-USER"\r\nCL-USER> ')
+    os.write(master, b":quit\n")
+    assert proc.wait(timeout=10) == 0
+finally:
+    os.close(master)
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+print("Native REPL passed pipe and terminal checks.")

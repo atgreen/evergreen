@@ -1,6 +1,6 @@
 ;;; Stage zero embeds the target sources for on-demand cold linking.
 (format t "(in-package #:egcl.xc)~%")
-(dolist (group '((package "packages") (input "input") (number "numbers" "characters")
+(dolist (group '((package "packages") (repl "repl") (input "input") (number "numbers" "characters")
                  (sequence "case-table" "case" "sequences")
                  (condition "conditions") (stream "streams") (hash "hash-tables") (vector "vectors")))
   (format t "(defun cold-~A-source () ~S)~%" (first group)

@@ -399,6 +399,7 @@ struct PollContext<'a> {
     registry: Vec<crate::walk::CodeRange<'a>>,
     helpers: Option<&'a mut helpers::Arena>,
     force: bool,
+    keep_armed: bool,
     external: &'a mut [usize],
     literal_roots: *mut [usize],
 }
@@ -407,9 +408,9 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Called synchronously from a mapped poll with the adapter's execution.
     let exec = unsafe { &mut *exec };
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
-    // The compiler keeps the callback armed for inline cons exhaustion.
+    // The compiler and interactive windows keep the callback armed for inline cons exhaustion.
     // Ordinary loop polls can return before enumerating frames and roots.
-    if context.helpers.is_some()
+    if context.keep_armed
         && !context.force
         && context.route.is_none()
         && exec.cons_next < exec.cons_end
@@ -472,7 +473,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
-            if helpers.is_none() && !context.force && !heap.objects.due() {
+            if !context.keep_armed && !context.force && !heap.objects.due() {
                 exec.poll = None;
             }
         };
@@ -602,6 +603,7 @@ pub struct Window {
     profiles: std::collections::BTreeMap<profile::Site, usize>,
     symbols: Box<[Symbol]>,
     strings: Vec<PackedString>,
+    pool_capacity: usize,
     literal_roots: *mut [usize],
     formats: format::Formats,
     globals: Box<[AtomicUsize]>,
@@ -643,7 +645,7 @@ impl Window {
     }
 
     pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
-        Self::with_literals(slots, symbols, &[], 0, &[])
+        Self::with_literals(slots, symbols, &[], 0, &[], 0)
     }
 
     fn with_literals(
@@ -652,6 +654,7 @@ impl Window {
         strings: &[&str],
         root_count: usize,
         graph: &[u64],
+        pool_capacity: usize,
     ) -> Result<Self, LoadError> {
         let nodes = literal_nodes(graph)?;
         if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
@@ -659,8 +662,8 @@ impl Window {
         }
         let size = slots
             .checked_add(symbols)
-            .and_then(|n| n.checked_add(strings.len()))
-            .and_then(|n| n.checked_add(root_count))
+            .and_then(|n| n.checked_add(strings.len().max(pool_capacity)))
+            .and_then(|n| n.checked_add(root_count.max(pool_capacity)))
             .ok_or(LoadError::Bounds)?
             .checked_mul(size_of::<AtomicUsize>())
             .and_then(|n| n.checked_next_multiple_of(protection_granule()))
@@ -681,17 +684,19 @@ impl Window {
             return Err(LoadError::Memory);
         };
         // Layout of the writable part is slots, symbols, strings, moving roots.
-        let first = slots + symbols + strings.len();
+        let first = slots + symbols + strings.len().max(pool_capacity);
         let literal_roots = std::ptr::slice_from_raw_parts_mut(
             unsafe { base.as_ptr().cast::<usize>().add(first) },
             root_count,
         );
-        let conses = ConsSpace::new(4096 + nodes.iter().filter(|node| node.pair).count());
+        let conses =
+            ConsSpace::new(4096 + pool_capacity + nodes.iter().filter(|node| node.pair).count());
         let mut window = Self {
             helpers: None,
             identity: Default::default(),
             epochs: (0..slots).map(|_| std::cell::Cell::new(0)).collect(),
             literal_roots,
+            pool_capacity,
             base,
             next: size,
             slots,
@@ -731,11 +736,15 @@ impl Window {
                     .write(value)
             };
         }
-        window.install_literals(&nodes)?;
+        window.install_literals(&nodes, 0)?;
         Ok(window)
     }
 
-    fn install_literals(&mut self, nodes: &[LiteralNode<'_>]) -> Result<(), LoadError> {
+    fn install_literals(
+        &mut self,
+        nodes: &[LiteralNode<'_>],
+        start: usize,
+    ) -> Result<(), LoadError> {
         // Reserve every address before following even one edge. No
         // collection or publication can occur while the graph is partial.
         let mut addresses = Vec::with_capacity(nodes.len());
@@ -777,9 +786,84 @@ impl Window {
             }
         }
         // This prefix was bounds checked before reserving the RW table.
-        let roots = unsafe { &mut *self.literal_roots };
+        let roots = &mut unsafe { &mut *self.literal_roots }[start..];
         roots.copy_from_slice(&addresses[..roots.len()]);
         Ok(())
+    }
+
+    /// Reserve stable PC-relative slots for a single-mutator interactive image.
+    pub fn interactive() -> Result<Self, LoadError> {
+        Self::with_literals(16384, 16384, &[], 0, &[], 16384)
+    }
+
+    /// Install a trusted T1 batch between invocations. Existing closures retain
+    /// their bodies and all named callers see the newly published bindings.
+    pub fn extend_interactive(
+        &mut self,
+        objects: Vec<Verified<'_>>,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+    ) -> Result<Vec<usize>, LoadError> {
+        let nodes = literal_nodes(graph)?;
+        let start = self.literal_roots.len();
+        if self.pool_capacity == 0
+            || strings.len() > self.pool_capacity
+            || strings.len() < self.strings.len()
+            || root_count > self.pool_capacity
+            || root_count
+                .checked_sub(start)
+                .is_none_or(|n| n > nodes.len())
+        {
+            return Err(LoadError::Bounds);
+        }
+        for (i, text) in strings.iter().enumerate().skip(self.strings.len()) {
+            let string = PackedString::literal(text).ok_or(LoadError::Bounds)?;
+            // The RW prefix reserves pool_capacity words before the moving roots.
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .cast::<usize>()
+                    .add(self.slots + self.symbols.len() + i)
+                    .write(string.tagged())
+            };
+            self.strings.push(string);
+        }
+        self.literal_roots =
+            std::ptr::slice_from_raw_parts_mut(self.literal_roots.cast::<usize>(), root_count);
+        if let Err(error) = self.install_literals(&nodes, start) {
+            self.literal_roots =
+                std::ptr::slice_from_raw_parts_mut(self.literal_roots.cast::<usize>(), start);
+            return Err(error);
+        }
+        let slots = objects
+            .iter()
+            .map(|obj| {
+                let slot = obj
+                    .metadata
+                    .definition
+                    .checked_sub(1)
+                    .ok_or(LoadError::Format)?;
+                self.slot(slot)?;
+                Ok(slot)
+            })
+            .collect::<Result<Vec<_>, LoadError>>()?;
+        let mut ids = Vec::new();
+        for obj in objects {
+            for (_, dest) in &obj.patches {
+                if let Destination::Slot(i) = dest
+                    && self.slot(*i)?.load(Ordering::Acquire) == 0
+                    && !slots.contains(i)
+                {
+                    return Err(LoadError::Undefined(*i));
+                }
+            }
+            ids.push(self.install_body(obj, None, &[], true, 0)?);
+        }
+        for (slot, &id) in slots.into_iter().zip(&ids) {
+            self.bind(slot, id)?;
+        }
+        Ok(ids)
     }
 
     fn symbol_offset(&self, index: u32) -> Result<usize, LoadError> {
@@ -803,6 +887,10 @@ impl Window {
         self.symbols
             .get(index)
             .map(|symbol| std::ptr::from_ref(symbol).expose_provenance() | HEAP_TAG as usize)
+    }
+
+    pub fn global_string(&self, index: usize) -> Option<String> {
+        self.string_value(self.globals.get(index)?.load(Ordering::Acquire))
     }
 
     pub fn dynamic_symbol_text(&self, value: usize) -> Option<String> {
@@ -944,7 +1032,7 @@ impl Window {
         if objects.is_empty() {
             return Err(LoadError::Format);
         }
-        let mut w = Self::with_literals(objects.len(), symbols, strings, root_count, graph)?;
+        let mut w = Self::with_literals(objects.len(), symbols, strings, root_count, graph, 0)?;
         for (slot, obj) in objects.into_iter().enumerate() {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);
@@ -1095,7 +1183,10 @@ impl Window {
                     if i as usize >= self.literal_roots.len() {
                         return Err(LoadError::Bounds);
                     }
-                    (self.slots + self.symbols.len() + self.strings.len() + i as usize)
+                    (self.slots
+                        + self.symbols.len()
+                        + self.strings.len().max(self.pool_capacity)
+                        + i as usize)
                         * size_of::<usize>()
                 }
                 Destination::String(i) => {
@@ -1281,7 +1372,8 @@ impl Window {
     ///
     /// # Safety
     /// The rooting rules of [Self::invoke_with_gc] apply. Units allocating
-    /// conses still require the forced visitor for their slow path.
+    /// conses require the forced visitor except in interactive windows,
+    /// which keep a pressure-driven visitor armed across loop polls.
     pub unsafe fn invoke_with_strings(
         &mut self,
         id: usize,
@@ -1308,6 +1400,7 @@ impl Window {
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
             bodies: &self.bodies,
+            keep_armed: self.helpers.is_some() || self.pool_capacity != 0,
             helpers: self.helpers.as_deref_mut(),
             dependents: &self.dependents,
             // The aligned linkage prefix is pinned for the whole invocation.
@@ -1348,7 +1441,7 @@ impl Window {
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(&mut self.globals, &self.symbols, &mut self.plists);
         let requested = force
-            || context.as_ref().is_some_and(|ctx| ctx.helpers.is_some())
+            || context.as_ref().is_some_and(|ctx| ctx.keep_armed)
             || self.conses.objects.due();
         let mut exec = Execution {
             heap: std::ptr::from_mut(&mut self.conses).cast(),

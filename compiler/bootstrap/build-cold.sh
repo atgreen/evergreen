@@ -13,7 +13,7 @@ sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lis
 cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
     compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
-    compiler/front.lisp "$out/libraries.lisp" compiler/bootstrap/cold.lisp >"$out/unit.lisp"
+    compiler/front.lisp "$out/libraries.lisp" compiler/repl.lisp compiler/bootstrap/cold.lisp >"$out/unit.lisp"
 # Preserve the exact expanded input for host-free rebuilds on request.
 if [[ -n ${2:-} ]]; then
     (set -C; cat "$out/unit.lisp" >"$2")

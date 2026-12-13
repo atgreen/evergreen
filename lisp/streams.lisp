@@ -15,7 +15,9 @@
 (defun %close-output (stream)
   (setf (%output-closed stream) t))
 
+(declaim (special *standard-output*))
 (defun %send (destination text)
+  (when (eq destination t) (setf destination *standard-output*))
   (unless destination (return-from %send text))
   (%require (not (%output-closed destination)))
   (let ((target (%output-target destination)))

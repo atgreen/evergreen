@@ -114,6 +114,26 @@
     (install-condition-macros s)
     s))
 
+(defun cold-package-entry (s entry descriptors current initializers)
+  ;; A compiler image can be entered repeatedly. Publish its registry
+  ;; and run the load thunks only on the first entry.
+  (let* ((pkg (world-package-library (session-world s)))
+         (run (intern "%RUN" pkg)) (registry (intern "*REGISTRY*" pkg))
+         (args (gensym)) (store (standard-name s "SETF")))
+    (install-definition s
+      `(,(standard-name s "DEFUN") ,run (&rest ,args)
+         (declare (special ,registry))
+         (if (,(intern "%READ-CELL" pkg) ',registry nil) nil
+             (progn
+               (,store ,registry (,(intern "%LOAD" pkg) ',descriptors))
+               (,store ,(standard-name s "*PACKAGE*")
+                       (,(standard-name s "FIND-PACKAGE") ,current))
+               (,store ,(standard-name s "*GENSYM-COUNTER*") 0)
+               (,store ,(standard-name s "*READ-EVAL*") t)
+               ,@initializers))
+         (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
+    run))
+
 (defun cold-objects (s stream)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
@@ -180,6 +200,10 @@
                                              defconstant declaim defpackage in-package
                                              defsetf define-setf-expander define-modify-macro))))
                       (error "Unsupported cold load action ~S" (car form))))))
+      #+egcl
+      (unless stream
+        (return-from cold-objects
+          (interactive-compiler s slots names bodies #'slot #'lift #'primitive)))
       (unwind-protect
            (progn (setf (session-on-action s) #'accept
                         (session-load-initializer s) #'initializer)
@@ -212,9 +236,9 @@
                                (with-input-from-string (input (funcall (cdr library)))
                                  (process-source s input))
                                (when (eq (car library) (world-package-library world))
-                                 (setf entry (package-entry s entry (package-descriptors world)
-                                                            (public-package-name world current)
-                                                            (mapcar #'car (reverse initializers)))
+                                 (setf entry (cold-package-entry s entry (package-descriptors world)
+                                                                 (public-package-name world current)
+                                                                 (reverse initializers))
                                        initializers nil))
                                (when (eq (car library) (world-number-package world))
                                  (let ((args (gensym)) (run (intern "%RUN" (car library))))
@@ -265,11 +289,11 @@
            (core (lower-seed s definition nil)))
       (values (vector (coerce (emit-seed core 1 1) 'simple-vector)) 0))))
 
-(defun cold-unit-fields (s objects entry names slots)
+(defun cold-unit-fields (s objects entry names slots &optional (start 0))
   ;; Same wire order as PREVIEW-OUTPUT. Keep large byte vectors intact.
   ;; The driver writes words and length-prefixed UTF-8 strings or blobs.
   (let* ((w (session-world s)) (fields (make-array 256 :adjustable t :fill-pointer 0))
-         (edges (encode-literal-graph s))
+         (edges (encode-literal-graph s start))
          (features (symbol-index s (standard-name s "*FEATURES*")))
          (keywords (loop for k in (world-features w) collect (symbol-index s k)))
          (symbols (session-symbol-pool s)) (strings (session-string-pool s)))
@@ -305,7 +329,14 @@
       (coerce fields 'simple-vector))))
 
 #+egcl
-(defun main (source &optional filep)
+(defvar *interactive-compiler* nil)
+
+#+egcl
+(defun main (source &optional filep package)
+  (when (eq filep 2)
+    (unless *interactive-compiler*
+      (setf *interactive-compiler* (cold-objects (cold-session) nil)))
+    (return-from main (funcall *interactive-compiler* source package)))
   (let ((session (cold-session)))
     (with-input-from-string (input source)
       (if filep

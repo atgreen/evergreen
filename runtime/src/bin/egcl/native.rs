@@ -64,7 +64,8 @@ const PREVIEW: &str = concat!(
     include_str!("../../../../compiler/preview.lisp")
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+Usage: egcl [--repl [IMAGE]]
+       egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
        egcl --build-cold SOURCE IMAGE
        egcl [--trace] --rebuild-cold IMAGE SOURCE NEW-IMAGE
@@ -187,7 +188,7 @@ fn cross_compile(
                 .unwrap()
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|_| execute(&bytes, args[3], argv, trace, Some(&mut input), false)),
+                .and_then(|_| execute(&bytes, args[3], argv, trace, Some(&mut input), false, None)),
         )
     } else {
         None
@@ -213,6 +214,7 @@ fn cross_compile(
             trace,
             None,
             args[0].starts_with("--list-"),
+            None,
         )
     })
 }
@@ -379,6 +381,13 @@ fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), Stri
     write().map_err(|e| e.to_string())
 }
 
+struct Interactive<'a> {
+    window: &'a mut Window,
+    initialized: bool,
+    installed: &'a mut bool,
+    transcript: usize,
+}
+
 fn execute(
     bytes: &[u8],
     tier: &str,
@@ -386,10 +395,12 @@ fn execute(
     trace: bool,
     profile: Option<&mut dyn Write>,
     listing: bool,
+    image: Option<Interactive<'_>>,
 ) -> Result<(), String> {
+    let repl = tier == "repl";
     let rebuild = tier == "rebuild-cold";
     let file = rebuild || tier == "cold-file";
-    let cold = file || tier == "cold";
+    let cold = repl || file || tier == "cold";
     let tier = if cold { "T1" } else { tier };
     let mut input = Reader(bytes);
     let count = input.word()?;
@@ -450,7 +461,7 @@ fn execute(
         let body = verify(input.blob()?).map_err(load_error)?;
         let counts = body.argument_counts();
         let argc = if cold {
-            1 + usize::from(file)
+            if repl { 3 } else { 1 + usize::from(file) }
         } else {
             args.len()
         };
@@ -471,18 +482,36 @@ fn execute(
     if !input.0.is_empty() {
         return Err("trailing compiler output".into());
     }
-    let mut w = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &graph)
-        .map_err(load_error)?;
+    let mut local;
+    let interactive = image.is_some();
+    let first = image.as_ref().is_none_or(|current| !current.initialized);
+    let mut feedback = None;
+    let (w, mut bodies) = if let Some(current) = image {
+        let w = current.window;
+        feedback = Some((current.installed, current.transcript));
+        if w.symbol(symbols.len().saturating_sub(1)).is_none() {
+            return Err("interactive symbol limit reached".into());
+        }
+        let ids = w
+            .extend_interactive(baseline, &strings, root_count, &graph)
+            .map_err(load_error)?;
+        (w, ids)
+    } else {
+        local = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &graph)
+            .map_err(load_error)?;
+        (&mut local, (0..count).collect())
+    };
     for (symbol, slot) in links {
         w.link_symbol(symbol, slot).map_err(load_error)?;
     }
     w.install_formats(plans, &symbols, &bare_names);
-    if let Some(index) = handlers {
-        w.initialize_symbol_list(index, &[]).map_err(load_error)?;
+    if first {
+        if let Some(index) = handlers {
+            w.initialize_symbol_list(index, &[]).map_err(load_error)?;
+        }
+        w.initialize_symbol_list(features, &keywords)
+            .map_err(load_error)?;
     }
-    w.initialize_symbol_list(features, &keywords)
-        .map_err(load_error)?;
-    let mut bodies: Vec<_> = (0..count).collect();
     let mut guarded = 0;
     // Guards refer to the original callable even when its entry changes.
     // Forward references therefore need no installation order.
@@ -508,7 +537,7 @@ fn execute(
     }
     let selected = bodies[entry];
     if listing {
-        return disassemble(&w, selected, &names[entry], tier);
+        return disassemble(w, selected, &names[entry], tier);
     }
     if trace {
         let tier = if tier == "T2-stack" {
@@ -526,6 +555,10 @@ fn execute(
             w.text(selected).unwrap().len()
         );
     }
+    if repl {
+        w.enable_compiler().map_err(load_error)?;
+        return repl::run(w, entry, unhandled);
+    }
     let argv = if cold {
         w.enable_compiler().map_err(load_error)?;
         let source = args.first().ok_or("missing lambda expression")?;
@@ -536,13 +569,15 @@ fn execute(
         input
     } else {
         args.iter()
-            .map(|s| number(&mut w, s))
+            .map(|s| number(w, s))
             .collect::<Result<Vec<_>, _>>()?
     };
     // The trusted entry owns all live argument roots during invocation.
     let result = unsafe {
         if cold {
             w.invoke_compiler(entry, &argv)
+        } else if interactive {
+            w.invoke_with_strings(selected, &argv, &mut [])
         } else if tier == "T2-osr" {
             let site = w
                 .metadata(entry)
@@ -589,6 +624,14 @@ fn execute(
         eprintln!("{batch}");
         writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
     }
+    if let Some((installed, transcript)) = feedback {
+        *installed = true;
+        if result.is_ok()
+            && let Some(text) = w.global_string(transcript)
+        {
+            print!("{text}");
+        }
+    }
     let values = result.map_err(|code| {
         match code {
             1 => "wrong argument count",
@@ -606,7 +649,7 @@ fn execute(
     if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
         && w.symbol(index) == Some(*tag)
     {
-        let class = display(&w, *class, 0)?;
+        let class = display(w, *class, 0)?;
         let message = w
             .string_value(*detail)
             .map_or(String::new(), |s| format!(": {s}"));
@@ -616,18 +659,17 @@ fn execute(
         let [fields] = values.as_slice() else {
             return Err("invalid cold unit".into());
         };
-        let unit = cold_unit(&w, *fields)?;
-        drop(w);
+        let unit = cold_unit(w, *fields)?;
         if rebuild {
             return save_cold(&args[1], &unit);
         }
-        return execute(&unit, "T1", &args[1..], trace, None, false);
+        return execute(&unit, "T1", &args[1..], trace, None, false, None);
     }
     if cold {
-        return run_cold(&w, &values, &args[1..], trace);
+        return run_cold(w, &values, &args[1..], trace);
     }
     for v in values {
-        println!("{}", display(&w, v, 0)?);
+        println!("{}", display(w, v, 0)?);
     }
     Ok(())
 }
@@ -753,8 +795,21 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
     Ok(())
 }
 
+#[path = "repl.rs"]
+mod repl;
+
 pub(super) fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
+    if args.len() == 0 || env::args().nth(1).as_deref() == Some("--repl") {
+        args.next();
+        let image = args.next().unwrap_or_else(|| "build/compiler.cold".into());
+        if args.next().is_some() {
+            return Err("usage: egcl --repl [IMAGE]".into());
+        }
+        let bytes = std::fs::read(&image).map_err(|e| format!("{image}: {e}"))?;
+        let unit = bytes.strip_prefix(COLD_MAGIC).ok_or("invalid cold image")?;
+        return execute(unit, "repl", &[], false, None, false, None);
+    }
     let mut tier = "T1";
     let mut providers = Vec::new();
     let mut entry = None;
@@ -810,7 +865,7 @@ pub(super) fn run() -> Result<(), String> {
                 } else {
                     "cold"
                 };
-                return execute(unit, mode, &inputs, trace, None, false);
+                return execute(unit, mode, &inputs, trace, None, false, None);
             }
             "--trace" => trace = true,
             "--disassemble" => listing = true,

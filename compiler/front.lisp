@@ -21,10 +21,11 @@
     (or (gethash value indices)
         (setf (gethash value indices) (vector-push-extend value (session-literal-roots s))))))
 
-(defun encode-literal-graph (s)
+(defun encode-literal-graph (s &optional (start 0))
   "All directly loaded nodes come first. Interior nodes need no root
 slots. Assign each ID before following any edge, including backedges."
-  (let* ((roots (session-literal-roots s))
+  (let* ((roots (if (zerop start) (session-literal-roots s)
+                    (subseq (session-literal-roots s) start)))
          (queue (make-array (length roots) :initial-contents roots
                             :fill-pointer t :adjustable t))
          (ids (make-hash-table :test #'eq))

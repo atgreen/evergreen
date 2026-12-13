@@ -127,7 +127,7 @@ run at compile time when requested by EVAL-WHEN. Load-time expressions
 compile to native initializers interleaved with DEFVAR and DEFPARAMETER
 in source order and run before the script entry. All function definitions
 are linked before those initializers run. Only one DEFUN per function
-name is supported. There is no interactive REPL. Functions
+name is supported per script. The native REPL permits redefinition. Functions
 share a budget of 1024 tagged homes among parameters, the optional
 argument count when needed, and temporaries. The first six arguments travel in registers. Through 256
 arguments the caller places the rest directly on the native stack.
@@ -576,3 +576,27 @@ or destinations raise a runtime error. Generated strings use the
 counts relocations and reports allocated string object bytes at exit,
 including garbage since the last collection and excluding literals,
 allocator overhead and GC tables.
+
+## Interactive sessions
+
+The x86-64 Linux CLI boots the T1 image for `--repl [IMAGE]` or no
+arguments. The compiler retains one native Lisp session. Each form
+updates a second code window containing user functions and data. Both
+use the calling thread's stack. Existing named callers see a new
+definition through a stable binding slot. Old code remains installed
+for live closures. Each batch appends literal roots and publishes
+changed functions after verification. Polls service allocation
+pressure. The first input compiles the private libraries once.
+
+The reader handles multiline forms. A terminal shows the package or
+shortest nickname and a continuation prompt. Redirected input gets
+results only on stdout and errors on stderr. The Lisp session keeps
+the last three primary values in `*`, `**` and `***`. It prints packages
+by canonical name. The preview printer still lacks general structure,
+function and vector printing. A session reserves 16,384 slots each for
+bindings, symbols, strings and literal roots. Exhausting a fixed pool
+can require a restart. Compiler errors can leave declarations or
+package changes in effect. Only use trusted programs and images.
+
+Run `python3 tests/selfhost/repl.py build/compiler.cold` after building
+the image to exercise pipes and a pseudo-terminal with SBCL off PATH.
