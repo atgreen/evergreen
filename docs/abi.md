@@ -443,10 +443,19 @@ pinned body if the preceding removal still owns the current epoch.
 Both changes use the same invalidation protocol as ordinary publication.
 Repeated removal of an unbound name has no effect.
 
+Primitive version 36 adds process mode 17. Given a physical UTF-8
+filename, resolve symbolic links and return an absolute string with
+a trailing slash for directories. Tagged -1 denotes a missing path.
+Other filesystem failures and unrepresentable results return NIL.
+A dangling final symlink resolves to the link itself. Mode 18 follows
+links and returns the signed Unix modification time in seconds as a
+fixnum, or NIL on failure. Lisp handles namestring quoting, defaults,
+universal time conversion and FILE-ERROR signaling.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 35. Layout 12 identifies packed bit vectors.
+primitive version 36. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

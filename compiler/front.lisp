@@ -115,7 +115,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "INPUT-STREAM-P" "OUTPUT-STREAM-P"
                                     "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
                                     "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "TYPE-OF" "PATHNAMEP" "PATHNAME"
-                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME"
+                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "TRUENAME" "PROBE-FILE" "FILE-WRITE-DATE"
                                     "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P"
                                     "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
                                     "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
@@ -224,7 +224,9 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%STDOUT" streams)
                                                 (intern "%STDERR" streams)
                                                 (intern "%PROCESS-ARGV" packages)
-                                                (intern "%CAPTURE-PROCESS" packages))))))))
+                                                (intern "%CAPTURE-PROCESS" packages)
+                                                (intern "%CANONICAL-PATH" packages)
+                                                (intern "%MODIFIED-SECONDS" packages))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

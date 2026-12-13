@@ -135,6 +135,49 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (18, &[path]) = (mode, args) {
+        use std::os::unix::fs::MetadataExt;
+        let Some(metadata) = text(path).and_then(|name| std::fs::metadata(name).ok()) else {
+            return exec.nil;
+        };
+        // Signed seconds preserve pre-1970 timestamps.
+        return (metadata.mtime() as usize) << 1;
+    }
+    if let (17, &[path]) = (mode, args) {
+        let Some(name) = text(path) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let path = std::path::Path::new(&name);
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(path) => path,
+            // Like SBCL, recognize a dangling final symlink as a file
+            // in its own right. Resolve the containing directory only.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !path.is_symlink() {
+                    return (-1isize as usize) << 1;
+                }
+                let (Some(parent), Some(file)) = (path.parent(), path.file_name()) else {
+                    return exec.nil;
+                };
+                let Ok(base) = std::fs::canonicalize(parent.join(".")) else {
+                    return exec.nil;
+                };
+                base.join(file)
+            }
+            Err(_) => return exec.nil,
+        };
+        let Ok(metadata) = resolved.symlink_metadata() else {
+            return exec.nil;
+        };
+        let Ok(mut name) = resolved.into_os_string().into_string() else {
+            return exec.nil;
+        };
+        if metadata.is_dir() && !name.ends_with('/') {
+            name.push('/');
+        }
+        return allocation_result(exec, heap.string(&name), heap.objects.due());
+    }
     if let (16, &[argv]) = (mode, args) {
         if !exec.subprocesses {
             return exec.nil;

@@ -205,3 +205,39 @@
           (otherwise (setf (svref parent key) (car cell)))))))
   (%write-cdr plan nil)
   (car plan))
+
+;; Resolve parent links in the kernel, before processing any following
+;; "..". Lisp namestring escapes are not part of the Unix filename.
+(defun %unix-filename (text)
+  (if (position #\\ text)
+      (with-output-to-string (out)
+        (let ((i 0))
+          (loop while (< i (length text)) do
+            (when (and (eql (char text i) #\\) (< (1+ i) (length text))) (incf i))
+            (write-char (char text i) out)
+            (incf i))))
+      text))
+
+(defun %resolve-file (designator operation)
+  (let* ((path (%pathname designator))
+         (defaults *default-pathname-defaults*)
+         (prefix (if (or (eq (car (%path-directory path)) :absolute) (null defaults))
+                     "" (%directory-namestring defaults))))
+    (when (%wild-pathname-p path) (error 'file-error :pathname path))
+    (let* ((file (%unix-filename (concatenate 'string prefix (%path-text path))))
+           (resolved (if (eq operation :date) (%modified-seconds file) (%canonical-path file))))
+      (cond ((stringp resolved)
+             (%pathname
+              (with-output-to-string (out)
+                (dotimes (i (length resolved))
+                  (let ((ch (char resolved i)))
+                    (when (member ch '(#\\ #\* #\? #\[)) (write-char #\\ out))
+                    (write-char ch out))))))
+            ((and (eq operation :probe) (eql resolved -1)) nil)
+            ;; Universal time counts from 1900, Unix time from 1970.
+            ((and (eq operation :date) resolved) (+ resolved 2208988800))
+            (t (error 'file-error :pathname path))))))
+
+(defun %truename (path) (%resolve-file path nil))
+(defun %probe-file (path) (%resolve-file path :probe))
+(defun %file-write-date (path) (%resolve-file path :date))
