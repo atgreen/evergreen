@@ -286,21 +286,23 @@
                         (egcl.abi::mark-label c skip))))
                   (moves (gethash id (move-schedule-before schedule))))
                  ((:distance :compare)
-                  (let ((inputs (gethash id (move-schedule-comparisons schedule))))
-                    (when inputs
-                      (destructuring-bind (left right) inputs
-                        (let ((a (or (x64-assigned-register left) 11))
-                              (b (or (and (eq phase :compare) (x64-assigned-register right)) 0)))
-                          (moves (list (list (list :reg a) left) (list (list :reg b) right)))
-                          (when bad-number
-                            (dolist (r (list a b))
-                              (x64-test-fixnum c r)
-                              (egcl.abi::octets c #x0f #x85)
-                              (egcl.abi::reference c 0 bad-number)))
-                          (if (eq phase :distance)
-                              (progn (x64-rr c #x29 b a)
-                                     (egcl.abi::octets c #x48 #x83 #xf8 8))
-                              (x64-rr c #x39 a b))))
+                  (let ((test (gethash id (move-schedule-comparisons schedule))))
+                    (when test
+                      (let* ((left (assigned-comparison-left test))
+                             (right (assigned-comparison-right test))
+                             (a (or (x64-assigned-register left) 11))
+                             (b (or (and (eq phase :compare) (x64-assigned-register right)) 0)))
+                        (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                        (when bad-number
+                          (loop for r in (list a b) for bit from 0
+                                unless (logbitp bit (assigned-comparison-fixnum-mask test)) do
+                                  (x64-test-fixnum c r)
+                                  (egcl.abi::octets c #x0f #x85)
+                                  (egcl.abi::reference c 0 bad-number)))
+                        (if (eq phase :distance)
+                            (progn (x64-rr c #x29 b a)
+                                   (egcl.abi::octets c #x48 #x83 #xf8 8))
+                            (x64-rr c #x39 a b)))
                       t)))
                  (:save-poll
                   ;; RAX already contains the helper address. Only direct

@@ -136,6 +136,11 @@ fn native_pipeline() {
         .install_specialized(verify(&files["EXTREME-T2"]).unwrap(), base, &[])
         .unwrap();
     rotation::extremes(&mut loops, [base, hot]);
+    let base = loops.install(verify(&files["BOUND-T1"]).unwrap()).unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["BOUND-T2"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::changing_bound(&mut loops, [base, hot]);
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);

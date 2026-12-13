@@ -478,6 +478,8 @@ lets the overflow edge invert an in-place operation modulo word size."
                                          :guard-fixnums guard-fixnums :rotate rotate :group group)
                      bank))
 
+(defstruct assigned-comparison left right fixnum-mask)
+
 (defstruct move-schedule entry (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
   (poll-saves (make-hash-table)) stubs)
@@ -510,10 +512,13 @@ lets the overflow edge invert an in-place operation modulo word size."
               (when (and (eq :template (machine-op-opcode op))
                          (equal '(:flags) (machine-op-clobbers op)))
                 (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :branch-eq)))
-                (setf (gethash (instruction-id inst) (move-schedule-comparisons schedule))
-                      (loop for input in (machine-op-inputs op)
-                            collect (assigned-location allocation input
-                                                       (gethash op (live-plan-positions live))))))
+                (destructuring-bind (left right) (machine-op-inputs op)
+                  (let ((at (gethash op (live-plan-positions live))))
+                    (setf (gethash (instruction-id inst) (move-schedule-comparisons schedule))
+                          (make-assigned-comparison
+                           :left (assigned-location allocation left at)
+                           :right (assigned-location allocation right at)
+                           :fixnum-mask (machine-op-fixnum-mask op))))))
               (when (member :slow-poll (machine-op-clobbers op))
                 (let* ((key (resume-state-key (instruction-before inst)))
                        (recipe (gethash key (assignment-recipes allocation))))
