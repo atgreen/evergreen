@@ -223,6 +223,18 @@
 (defun install-conditionals (s)
   (setf (gethash (standard-name s "DESTRUCTURING-BIND") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-destructuring-bind s form)))
+  ;; Evergreen lib/boot.lisp, fresh character stream case. Keep a private
+  ;; reference for draining even if the user rebinds the stream variable.
+  (setf (gethash (standard-name s "WITH-OUTPUT-TO-STRING") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op (var &optional string-form &rest keys) &body body) form
+            (declare (ignore op))
+            (when string-form (error "Output into an existing string is unsupported"))
+            (let ((stream (gensym "STREAM")))
+              `(let ((,stream (,(standard-name s "MAKE-STRING-OUTPUT-STREAM") ,@keys)))
+                 (let ((,var ,stream)) ,@body)
+                 (,(standard-name s "GET-OUTPUT-STREAM-STRING") ,stream))))))
   (install-place-macros s)
   (dolist (name '("CASE" "ECASE"))
     (setf (gethash (standard-name s name) (session-macros s))

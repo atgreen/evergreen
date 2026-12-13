@@ -153,6 +153,7 @@
       (helper "LISTP" #'listp)
       (helper "MAKE-STRING-OUTPUT-STREAM" #'make-string-output-stream)
       (helper "GET-OUTPUT-STREAM-STRING" #'get-output-stream-string)
+      (helper "WRITE-CHAR" #'write-char)
       (helper "WRITE-STRING" #'write-string)
       (helper "STRING<" #'string<)
       (helper "STRING" #'string)
