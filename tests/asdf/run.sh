@@ -618,6 +618,7 @@ for phase in cold warm; do
   echo "$implementation $phase"
   "${command[@]}" | tee "$phase.log"
   grep -Fxq "EGCL-ASDF-LOADED $implementation 3.3.7" "$phase.log"
+  grep -Fxq "EGCL-ASDF-REGISTERED $implementation 3.3.7" "$phase.log"
   grep -Fxq "EGCL-ASDF-PASS $implementation 3.3.7" "$phase.log"
   # A fresh process must reuse both compiled files on the second run.
   diff -u expected.log compiled.log
