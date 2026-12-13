@@ -45,7 +45,7 @@
                                     (let ((new (make-live-interval :name name)))
                                       (push new intervals)
                                       (setf (gethash name by-name) new))))
-                         (part (make-live-segment :block b :start point :end (1+ point))))
+                         (part (make-live-segment :block b :stay-home (bb-canonical b) :start point :end (1+ point))))
                      (push part (live-interval-segments range))
                      (push (cons name part) (live-block-segments block))
                      (setf (gethash name current) part)))

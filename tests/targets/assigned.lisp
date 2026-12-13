@@ -135,6 +135,7 @@
     (loop for bank in '(nil (10) (10 11 19)) for id from 41
           do (emit-loop (packet-loop-core) id bank))
     (emit-loop (nested-loop-core) 44 '(10 11 19))
+    (emit-loop (local-loop-core) 49 '(10 11 19))
     (emit-loop (recursive-loop-core) 47 '(10 11 19))))
 
 (when (fourth sb-ext:*posix-argv*)

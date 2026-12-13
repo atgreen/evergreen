@@ -65,3 +65,40 @@ pub fn recursive(w: &mut Window, baseline: usize, target: usize) {
         );
     }
 }
+
+// Both the cleanup and the catch belong to the frame that changes tier.
+pub fn local(w: &mut Window, base: usize, hot: usize) {
+    let operation = w.metadata(base).unwrap().osr_sources[0].operation;
+    let nil = w.conses.nil();
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (step, total, misses) in [(2, 12, 0), (half, 6, 4)] {
+        for (escape, replace) in [(nil, nil), (2, nil), (nil, 2), (2, 2)] {
+            let tag = w.conses.cons(18, 20).unwrap();
+            let (out, stats) =
+                unsafe { w.invoke_osr(base, &[step, tag, escape, replace], hot, operation, 3) }
+                    .unwrap();
+            let values = out.unwrap();
+            assert_eq!(stats.refused, None);
+            assert_eq!((stats.entries, w.last_deopts), (1 + misses, misses));
+            let [a, b, sum, runs] = values[..] else {
+                panic!("wrong number of results")
+            };
+            assert_eq!(runs, 2);
+            assert_eq!(
+                unsafe { egcl_runtime::data::rational_parts(sum) },
+                Some((total / 2, 1))
+            );
+            let moved = if replace != nil {
+                assert_eq!(a, 142);
+                b
+            } else if escape != nil {
+                assert_eq!(a, sum);
+                b
+            } else {
+                assert_eq!(b, sum);
+                a
+            };
+            assert_eq!(w.conses.fields(moved), Some((18, 20)));
+        }
+    }
+}

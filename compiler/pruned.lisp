@@ -19,7 +19,7 @@
          (effect (core-function-homes (cfg-core cfg))))
     (ecase phase
       (:before
-       (when (and (not (eq :commit (instruction-op inst)))
+       (when (and (not (member (instruction-op inst) '(:commit :dispatch :deliver)))
                   (or (eq :label (instruction-op inst))
                       (not (member (egcl.abi::core-contract-effect contract) '(:pure :consume)))))
          (instruction-live-before inst)))
@@ -96,10 +96,10 @@
           (when (plusp depth) (assert (member (1+ effect) (instruction-uses inst))))
           (unless (or (eq :consume kind) (miss-test-p inst))
             (assert (member effect (instruction-defs inst)))))
-        (setf depth (egcl.abi::packet-depth-after contract (instruction-args inst) depth))
+        (setf depth (next-packet-depth inst depth))
         (assert (= depth (instruction-next-depth inst)))))
     (dolist (edge (bb-outgoing b))
-      (assert (= (bb-depth (arc-to edge)) (if (eq :transfer (arc-kind edge)) 0 depth)))
+      (assert (= (bb-depth (arc-to edge)) (outgoing-depth edge depth)))
       (setf live (logior live (bb-live-in (arc-to edge)))))
     (assert (= live (bb-live-out b)))
     (dolist (inst (reverse (bb-instructions b)))

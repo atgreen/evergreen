@@ -6,7 +6,7 @@
   id op args contract reads writes immediate depth next-depth
   uses defs live-before live-after inputs results before after tag-hint)
 (defstruct (basic-block (:conc-name bb-))
-  instructions incoming outgoing index idom children frontier depth parameters start end
+  instructions incoming outgoing canonical index idom children frontier depth parameters start end
   (use 0) (kill 0) (live-in 0) (live-out 0) (phis 0))
 (defstruct (arc (:constructor arc (from to kind))) from to kind arguments samples)
 (defstruct cfg core entry blocks definition revision initial)
@@ -45,6 +45,79 @@
                   when (gethash (arc-from edge) seen) collect edge)))
     order))
 
+(defun connect-local-transfers (entry labels)
+  ;; Propagate dynamic owners along normal paths. An exceptional path sees
+  ;; the homes before the failed operation defines its result. The runtime
+  ;; tests tags, so every intervening catch is a possible destination, but
+  ;; the first armed cleanup always runs before searching farther out.
+  (let ((stacks (make-hash-table)) (landings (make-hash-table)) work)
+    (labels ((enqueue (b owners)
+               (multiple-value-bind (prior known) (gethash b stacks)
+                 (if known
+                     (unless (equal prior owners) (error "Inconsistent dynamic owners at join"))
+                     (progn (setf (gethash b stacks) owners) (push b work)))))
+             (pseudo (op inst)
+               (make-instruction :id (lognot (+ (* 2 (instruction-id inst)) (if (eq op :deliver) 1 0))) :op op
+                                 :contract (egcl.abi::make-core-contract
+                                            :effect :dynamic
+                                            :packet (if (eq op :deliver) :push :same))
+                                 :immediate inst))
+             (destinations (owners)
+               (loop for owner in owners
+                     unless (consp owner) collect (gethash owner landings)
+                     until (and (not (consp owner))
+                                (eq (instruction-op owner) :push-cleanup))))
+             (split (b inst targets)
+               (let ((normal (make-basic-block :instructions (list inst)
+                                               :outgoing (bb-outgoing b) :canonical t)))
+                 (dolist (edge (bb-outgoing normal)) (setf (arc-from edge) normal))
+                 (setf (bb-instructions b) (append (butlast (bb-instructions b))
+                                                  (list (pseudo :dispatch inst)))
+                       (bb-outgoing b) nil (bb-canonical b) t)
+                 (connect-blocks b normal :attempt)
+                 (dolist (target targets) (connect-blocks b target :unwind))
+                 normal)))
+      (enqueue entry nil)
+      (loop while work for b = (pop work)
+            for owners = (gethash b stacks)
+            for inst = (car (last (bb-instructions b)))
+            for op = (and inst (instruction-op inst))
+            for targets = (and owners (find :transfer (bb-outgoing b) :key #'arc-kind)
+                               (destinations owners))
+            for normal = (if targets (split b inst targets) b) do
+        (case op
+          ((:push-catch :push-cleanup)
+           (let ((to (or (gethash (instruction-immediate inst) labels)
+                         (error "Unknown control landing")))
+                 (landing (make-basic-block :instructions (list (pseudo :deliver inst))
+                                            :canonical t)))
+             (setf (gethash inst landings) landing (bb-canonical to) t)
+             (connect-blocks landing to :landing)
+             (enqueue to (if (eq op :push-cleanup) (cons (list inst) owners) owners))
+             (push inst owners)))
+          ((:pop-catch :begin-cleanup)
+           (unless (and (instruction-p (first owners))
+                        (eq (instruction-op (first owners))
+                            (if (eq op :pop-catch) :push-catch :push-cleanup)))
+             (error "Unmatched ~S" op))
+           (let ((armed (pop owners)))
+             (when (eq op :begin-cleanup) (push (list armed) owners))))
+          (:end-cleanup
+           (unless (consp (pop owners)) (error "Unmatched cleanup end"))))
+        (dolist (edge (bb-outgoing normal))
+          (unless (eq :transfer (arc-kind edge)) (enqueue (arc-to edge) owners)))))))
+
+(defun outgoing-depth (edge depth)
+  (if (member (arc-kind edge) '(:transfer :unwind)) 0 depth))
+
+(defun next-packet-depth (inst depth)
+  ;; The unwinder truncates to the owner's prefix and supplies a fresh
+  ;; result packet. For an error or GO the runtime supplies a reserved
+  ;; empty packet until the cleanup resumes the pending transfer.
+  (if (eq (instruction-op inst) :deliver)
+      (1+ (instruction-depth (instruction-immediate inst)))
+      (egcl.abi::packet-depth-after (instruction-contract inst) (instruction-args inst) depth)))
+
 (defun build-cfg (core)
   (let* ((entry (make-basic-block))
          (labels (make-hash-table))
@@ -75,8 +148,7 @@
             (setf (gethash imm labels) current))
           (when (member control '(:eq :nil :exit :miss :jump))
             (push (list current imm control) jumps))
-          ;; A transfer exits the current activation. T1-only local
-          ;; landing instructions are declined before reaching here.
+          ;; Keep the escaping edge even when local tags may match.
           (when (and (not (member effect '(:pure :consume)))
                      (not (eq control :miss)))
             (connect-blocks current (make-basic-block) :transfer))
@@ -101,6 +173,9 @@
       (finish)
       (loop for (from label kind) in (nreverse jumps) do
         (connect-blocks from (or (gethash label labels) (error "Unknown label ~S" label)) kind))
+      (when (loop for (nil op) in (core-function-operations core)
+                  thereis (member op '(:push-catch :push-cleanup :pop-catch :begin-cleanup :end-cleanup)))
+        (connect-local-transfers entry labels))
       (let ((blocks (reachable-blocks entry)))
         (when (and previous (bb-index previous)) (error "Reachable fallthrough at end of Core"))
         (make-cfg :core core :entry entry :blocks blocks)))))
@@ -168,7 +243,7 @@
           (dolist (inst (bb-instructions b))
             (let* ((contract (instruction-contract inst))
                    (kind (egcl.abi::core-contract-effect contract))
-                   (next (egcl.abi::packet-depth-after contract (instruction-args inst) depth)))
+                   (next (next-packet-depth inst depth)))
               (setf (instruction-depth inst) depth (instruction-next-depth inst) next)
               (let* ((ordered (or (not (eq kind :pure))
                                   (eq :label (instruction-op inst))))
@@ -188,7 +263,7 @@
               (setf depth next)))
           (dolist (edge (bb-outgoing b))
             (let* ((to (arc-to edge))
-                   (next (if (eq (arc-kind edge) :transfer) 0 depth)))
+                   (next (outgoing-depth edge depth)))
               (when (and (bb-depth to) (/= (bb-depth to) next))
                 (error "Inconsistent packet depth at block ~D" (bb-index to)))
               (setf (bb-depth to) next)))))))

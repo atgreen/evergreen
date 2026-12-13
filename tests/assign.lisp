@@ -314,3 +314,7 @@
 (multiple-value-bind (base hot) (compile-osr-pair (recursive-loop-core) 47 1)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REC-BASE" base)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REC-HOT" hot))
+
+(multiple-value-bind (base hot) (compile-osr-pair (local-loop-core) 49 1)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LOCAL-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LOCAL-HOT" hot))

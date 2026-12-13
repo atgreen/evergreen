@@ -450,6 +450,10 @@ fn osr() {
     let callers = [45, 46, 48].map(|id| install(&mut w, id));
     activation::protected(&mut w, base, hot, callers);
 
+    let hot = install(&mut w, 49);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    activation::local(&mut w, base, hot);
+    println!("AArch64 local catch and cleanup through OSR passed");
     let (text, maps) = unit(47);
     assert!(w.install_arm64_recursive(&text, &maps, 0).is_err());
     let mut w = Window::reserve(1).unwrap();
