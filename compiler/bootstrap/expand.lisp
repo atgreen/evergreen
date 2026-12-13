@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world on-action seed-definitions root
+  world on-action seed-definitions root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (functions (make-hash-table :test #'equal))

@@ -14,17 +14,46 @@
             nil)
           nil)))
 
-(defun %slot (object name)
-  (let ((fields (%condition-fields object)))
-    (loop while fields do
-      (if (eq (car fields) name) (return-from %slot (car (cdr fields)))
-          (setf fields (cdr (cdr fields)))))
+(defun %argument (args keys)
+  (loop while args do
+    (let ((names keys))
+      (loop while names do
+        (if (eq (car args) (car names)) (return-from %argument (cdr args))
+            (setf names (cdr names))))
+      (setf args (cdr (cdr args)))))
+  nil)
+
+(defun %index (fields name)
+  (let ((i 0))
+    (loop while (not (eq i (length fields))) do
+      (if (eq name (svref fields i)) (return-from %index (+ i 1))
+          (setf i (+ i 2))))
     (%require nil)))
 
-(defun %type-error-datum (c) (%slot c :datum))
-(defun %type-error-expected-type (c) (%slot c :expected-type))
-(defun %simple-condition-format-control (c) (%slot c :format-control))
-(defun %simple-condition-format-arguments (c) (%slot c :format-arguments))
+(defun %raw-slot (object name)
+  (let ((fields (%condition-fields object)))
+    (svref fields (%index fields name))))
+
+(defun %slot-boundp (object name)
+  (not (eq (%raw-slot object name) '%unbound)))
+
+(defun %slot-value (object name)
+  (let ((value (%raw-slot object name)))
+    (%require (not (eq value '%unbound)))
+    value))
+
+(defun %set-slot (object name value)
+  (let ((fields (%condition-fields object)))
+    (setf (svref fields (%index fields name)) value)))
+
+(defun %slot-makunbound (object name)
+  (%set-slot object name '%unbound)
+  object)
+
+(defun %type-error-datum (c) (%slot-value c :datum))
+(defun %type-error-expected-type (c) (%slot-value c :expected-type))
+(defun %simple-condition-format-control (c) (%slot-value c :format-control))
+(defun %simple-condition-format-arguments (c) (%slot-value c :format-arguments))
 
 (defun %handlers () *handlers*)
 

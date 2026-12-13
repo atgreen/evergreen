@@ -6,3 +6,30 @@ Required for R2. Implement in Lisp using special binding, ordinary calls, catch 
 2. Implement condition classes and subtype dispatch, DEFINE-CONDITION, MAKE-CONDITION, slots, inherited defaults and reports, simple format designators and standard accessor functions. Bootstrap their class identities before exposing user signals. ERROR enters the debugger if unhandled. CERROR offers CONTINUE. WARN offers MUFFLE-WARNING and otherwise reports to *ERROR-OUTPUT*. Honor *BREAK-ON-SIGNALS*, BREAK, INVOKE-DEBUGGER and dynamic suppression of *DEBUGGER-HOOK* during hook invocation. Interactive debugger offers active restarts and evaluated input in the stopped context. Batch mode reports and transfers to a host boundary, running cleanup.
 3. RESTART-BIND invokes functions in place. RESTART-CASE transfers to a clause outside the binding. Support named, anonymous and shadowed restarts, object identity, :test, :report, :interactive in RESTART-CASE and their -function counterparts in RESTART-BIND, WITH-CONDITION-RESTARTS, implicit associations, COMPUTE-RESTARTS, FIND-RESTART, INVOKE-RESTART and INVOKE-RESTART-INTERACTIVELY. WITH-SIMPLE-RESTART and ABORT, CONTINUE, MUFFLE-WARNING, STORE-VALUE and USE-VALUE must follow their individual absent-restart behavior. Test ASSERT and CHECK-TYPE retry and place evaluation.
 4. Require the ANSI condition hierarchy including arithmetic, cell, control, file, package, parse, print, program, reader, storage, stream and type errors, warnings and their subclasses. Test signaling from generated type checks, arity, missing functions, reader, streams and allocation. Exercise condition construction during bootstrap separately from normal execution. An early boot failure reports the failing phase and terminates initialization. Never substitute a string-only error for a running Lisp condition.
+
+## Bootstrap implementation
+
+The cross-compiler keeps each class's direct slots, parents, defaults
+and report. It computes the class precedence list from local precedence
+constraints with the rightmost direct subclass tie break. Merging the
+already inherited definitions of each parent in turn would incorrectly
+promote a shared ancestor over a more specific sibling. Compile-only
+classes live in the source session. The native constructor table
+contains only loadable definitions.
+
+The defining session compiles nonliteral initializers and report
+functions. Constructors call those helpers under the current dynamic
+bindings. One default argument is evaluated once per missing key,
+including when several slots use it. For slots with several initarg
+names, the leftmost matching caller argument wins, including NIL.
+The local SBCL condition implementation evaluates a shared default
+separately per slot. The EGCL regression deliberately checks a single
+evaluation.
+
+The preview stores instance fields in a traced vector of alternating
+slot names and values. An inaccessible symbol marks an unbound slot.
+SLOT-VALUE writes and generated writers use the normal vector barrier.
+The named handler protocol and batch reports run in target Lisp.
+Shared class slots and generic accessor dispatch belong to eg2-9ts.1.
+Standard runtime error integration, compound handler types, restarts
+and the interactive debugger remain under eg2-2ec.8.

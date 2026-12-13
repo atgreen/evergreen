@@ -1885,3 +1885,39 @@ fn asdf_condition_report() {
     std::fs::remove_file(provider).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn condition_precedence_and_slots() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/condition-inheritance.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        // One default argument initializes both A and B. The two slots
+        // share a value even if constructing it has side effects.
+        for (entry, expected) in [
+            (
+                "main",
+                Ok("20\n20\n1\n1\n35\nNIL\nNIL\n7\n1\nNIL\nNIL\nT\n13\n13\nT\nNIL\n35\nT\nT\n"),
+            ),
+            ("inherited-report", Err("unhandled DIAMOND: right 20")),
+            ("dynamic-report", Err("unhandled DERIVED-DEFAULT: 8 at 10")),
+            ("pressure", Ok("(999)\n")),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                expected,
+            );
+        }
+    }
+    run(
+        &[
+            "--script",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../tests/preview/condition-conflict.lisp"
+            ),
+        ],
+        Err("Inconsistent class precedence"),
+    );
+}

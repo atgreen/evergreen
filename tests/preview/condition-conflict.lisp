@@ -1,0 +1,6 @@
+(define-condition a () ())
+(define-condition b () ())
+(define-condition ab (a b) ())
+(define-condition ba (b a) ())
+(define-condition inconsistent (ab ba) ())
+(defun main () 42)

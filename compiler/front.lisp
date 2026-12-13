@@ -60,7 +60,8 @@ slots. Assign each ID before following either edge, including backedges."
            (pkg (cond ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
-                      ((member op '("MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
+                      ((member op '("SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                                    "MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
@@ -605,6 +606,10 @@ slots. Assign each ID before following either edge, including backedges."
                 (destructuring-bind (place rhs) (cdr x)
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
+                  (when (and (consp place) (eq (car place) (standard-name s "SLOT-VALUE")))
+                    (destructuring-bind (object name) (cdr place)
+                      (return-from expanded-expr
+                        (named-call (list (condition-symbol s "%SET-SLOT") object name rhs) vars nil))))
                   (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
                     (destructuring-bind (key table &optional default) (cdr place)
                       (return-from expanded-expr
