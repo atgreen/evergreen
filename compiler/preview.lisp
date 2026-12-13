@@ -136,7 +136,11 @@
     (unless (equal tier "T1") (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
     ;; Forced T2 is all-or-nothing. Decline before the first output byte.
-    (unless (equal tier "T1") (map nil #'check-t2-support cores))
+    (unless (equal tier "T1")
+      (map nil #'check-t2-support cores)
+      (when *graph-check*
+        (loop for core across cores for id from 1 do (funcall *graph-check* core id 1))
+        (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
                (dotimes (i 4) (write-byte (ldb (byte 8 (* i 8)) n) out)))

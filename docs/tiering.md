@@ -105,6 +105,30 @@ promotion (eg2-dik.5) remains downstream of removal.
 
 ### Graph and inference
 
+The [CFG builder](../compiler/cfg.lisp) and [pruned SSA
+builder](../compiler/pruned.lisp) implement the first graph path for the
+current recoverable Core subset. Each block has one parameter per live
+incoming variable. Edges carry values in increasing variable order.
+A parameter needs a phi only at a live iterated dominance frontier.
+Every other parameter must be identical on every incoming edge. Tagged
+homes, the ordered effect and the live packet stack get distinct names.
+Checked arithmetic commits its output and effect on the success edge.
+The miss retains the old definitions. Terminal transfer edges leave the
+activation. Local handler landings still decline before construction.
+
+The verifier checks the renamed graph against block liveness, packet
+depths, definition order, dominator intervals and recovery keys. Before
+and after-call snapshots reference live names. A packet token records
+the version of the stack whose depth accompanies the snapshot. Physical
+packet locations and nested inline frames belong to recovery lowering.
+
+[Native comparison tests](../tests/cfg.lisp) give each tagged name a
+separate home and materialize edge copies with T1 templates. The test
+projection covers branches and arithmetic. It is independent of the
+preview T2 emitter. Set `EGCL_VERIFY_SSA=1` on a forced T2 preview
+invocation to build and verify the graph before the preview backend
+runs. Ordinary startup omits those sources from the host script.
+
 Split blocks at transfers, resumable continuations and handler entries.
 Build a dominator tree and insert phis on iterated dominance frontiers
 for live bindings. Rename along the tree. Captured mutable bindings have
