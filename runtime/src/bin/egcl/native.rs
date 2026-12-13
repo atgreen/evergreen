@@ -41,7 +41,9 @@ const GRAPH_CHECK: &str = concat!(
     include_str!("../../../../compiler/loops.lisp"),
     "\n",
     include_str!("../../../../compiler/ranges.lisp"),
-    "\n(setf *graph-check* #'build-analyzed-ssa)\n"
+    "\n",
+    include_str!("../../../../compiler/select.lisp"),
+    "\n(setf *graph-check* #'build-selected-ssa *stack-emitter* #'emit-selected-stack)\n"
 );
 const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
@@ -69,7 +71,9 @@ fn compile_and_run(
     let mut input = child.stdin.take().unwrap();
     let written = (|| {
         input.write_all(COMPILER.as_bytes())?;
-        if args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1") {
+        if args[3] == "T2-stack"
+            || (args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1"))
+        {
             input.write_all(GRAPH_CHECK.as_bytes())?;
         }
         if profile {
