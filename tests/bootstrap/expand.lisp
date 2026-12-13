@@ -157,3 +157,16 @@
       (assert (eq call (expand-for-core call (environment s :notinline (list name)))))
       (assert (eq call (expand-for-core call (environment s :shadowed (list (parse "project")))))))))
 (format t "Target sequence transforms passed.~%")
+
+(let* ((s (new-session)) (env (session-root s)))
+  (flet ((parse (text) (with-input-from-string (in text) (read-target (session-world s) in))))
+    (dolist (text '("(map 'string #'identity xs)" "(map nil #'apply-it a b)"
+                    "(concatenate '(vector (unsigned-byte 8) 3) xs)"
+                    "(coerce xs 'list)" "(funcall #'coerce xs 'simple-vector)"))
+      (let* ((form (parse text)) (op (call-name s form)))
+        (assert (eq 'let* (car (expand-for-core form env))))
+        (assert (eq form (expand-for-core form (environment s :notinline (list op)))))))
+    (dolist (text '("(map 'string dynamic-fn xs)" "(concatenate type a b)"
+                    "(coerce x 'float)" "(map nil #'f)" "(coerce a '(vector t -1))"))
+      (let ((form (parse text))) (assert (eq form (expand-for-core form env)))))))
+(format t "Target sequence result transforms passed.~%")

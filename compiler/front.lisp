@@ -73,7 +73,8 @@ slots. Assign each ID before following either edge, including backedges."
                                      '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                        "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
                                        "HASH-TABLE-P" "EQL" "EQUAL"))))
-           (require-ops (loop for pkg in (list library hashes) when pkg collect (intern "%REQUIRE" pkg)))
+           (require-ops (cons *require-result*
+                              (loop for pkg in (list library hashes) when pkg collect (intern "%REQUIRE" pkg))))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
                                      '("ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"

@@ -218,6 +218,17 @@ use the logical length. ODDP and EVENP lower to fixnum parity checks.
 Dynamic callbacks, additional keywords and NOTINLINE scans still require
 a generic sequence library.
 
+[Sequence results](../tests/preview/sequence-results.lisp) support MAP
+with a named function, CONCATENATE and sequence COERCE for constant
+LIST, VECTOR, SIMPLE-VECTOR, STRING, SIMPLE-STRING and octet vector types.
+The shared expansion evaluates inputs once in source order. MAP stops
+at the shortest input and accepts NIL to discard callback results.
+List results currently use a temporary general vector and a backwards
+consing pass. COERCE checks the capacity for an existing vector type
+match and copies only the logical sequence when conversion is required.
+The same checks apply to exact result dimensions. Dynamic result types
+and computed callbacks remain outside the transform.
+
 [Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
 with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
 value and presence. Its SETF writer evaluates the optional default before

@@ -1224,6 +1224,37 @@ fn mutable_strings() {
 }
 
 #[test]
+fn sequence_results() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/sequence-results.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, expected| {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            )
+        };
+        call(
+            "mapping",
+            Ok("T\n2\n12\n13\n7\nNIL\n32\n(10 10)\n\"aλ😀\"\nNIL\n32\n"),
+        );
+        call(
+            "copies",
+            Ok("7\n\"aλ😀\"\n255\n17\nT\nT\nT\nT\nT\n(1 2)\n\"ab\"\n(1 2 3)\n\"\"\n0\n"),
+        );
+        call("capacity", Ok("T\nNIL\n4\n2\n7\n"));
+        call("pressure", Ok("40001\n955\n128512\n955\n"));
+        for entry in ["bad-size", "bad-character", "bad-octet"] {
+            call(entry, Err("type error"));
+        }
+    }
+}
+
+#[test]
 fn sequence_scans() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/scans.lisp");
     for tier in ["T1", "T2"] {
