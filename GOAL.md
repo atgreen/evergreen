@@ -163,16 +163,37 @@ IMPLEMENTATION ORDER
 
 Use Beads as the authoritative implementation dependency graph.
 
-Begin with eg2-2ec.1, the versioned ABI schema and verifier, and
-eg2-ajv, the target reader and seed macro library.
+The top priority is self-hosting. Work through these goals in order.
+Choose ready work that advances the earliest unfinished goal. Implement
+shared language and runtime features as the active goal requires them.
+Keep existing regression tests running throughout.
 
-Prioritize the smallest executable path through the system that
-demonstrates the architecture.
+1. Self-host EGCL on x86-64 Linux (eg2-amd).
 
-Reach eg2-y5o, the early speculative optimization experiment, as soon
-as its real prerequisites permit. Do not make complete ANSI coverage,
-all platforms, the full debugger, or the complete runtime prerequisites
-for answering the early performance question.
+   Audit the compiler's own Lisp sources for missing language features
+   and host dependencies. Cross-compile the compiler modules and build
+   a cold image containing the target reader, macro expander and T1.
+   The first checkpoint is to boot without SBCL installed, compile a
+   fresh (lambda (x) (+ x 1)) and call it successfully.
+
+   Then use EGCL to rebuild its own compiler without invoking a host
+   Lisp. Compare normalized cross-build and self-build artifacts as
+   specified in docs/bootstrap.md. Resolve unexplained differences
+   before resuming REPL development.
+
+2. Deliver a minimal self-hosted REPL (eg2-wy4e).
+
+   Use EGCL's own reader, compiler and runtime in one persistent
+   session. Show the current package name or nickname in the prompt.
+   Verify multiline input, multiple values, redefinition, persistent
+   state and recovery after errors. Test terminal and piped input.
+   Leave advanced line editing and history to external front ends.
+
+3. Load the supplied lisp/asdf.lisp (eg2-nqn).
+
+   Load the unmodified file in a fresh EGCL process without host ASDF.
+   Check ASDF:ASDF-VERSION and UIOP package behavior, then run the
+   two-file ASDF:LOAD-SYSTEM test with cold and warm caches.
 
 Proceed through the staged release milestones defined in
 docs/compiler.md.
@@ -419,9 +440,10 @@ Make routine engineering decisions independently.
 Use the existing design as a strong starting point while remaining
 willing to revise decisions when implementation evidence warrants it.
 
-When blocked on one task, pursue independent ready work. Ask for
-guidance when a genuinely consequential product decision, unavailable
-resource or irreversible action requires user involvement.
+When blocked on one task, pursue independent ready work in the
+priority order above. Ask for guidance when a consequential product
+decision, unavailable resource or irreversible action requires user
+involvement.
 
 Periodically report meaningful progress, completed milestones,
 important findings and measured results. Keep these reports concise.
@@ -444,7 +466,12 @@ self-hosting, independently usable Common Lisp implementation that:
   dependencies. Boot under QEMU and on physical AArch64, load a
   cross-compiled FASL, compile and run fresh Lisp with T1 and T2,
   and compare normalized cross-build and target self-build output.
+- Rebuilds its own compiler without a host Lisp and verifies the
+  normalized artifacts against the cross-build.
 - Executes Lisp using its own native compiler and runtime.
+- Provides a persistent self-hosted REPL with a package-aware prompt.
+- Loads the supplied lisp/asdf.lisp unmodified and passes the cold
+  and warm two-file system tests.
 - Supports both native compilation tiers and verified transitions.
 - Passes the documented correctness and conformance gates.
 - Meets the documented platform and distribution requirements.
