@@ -48,7 +48,11 @@ the definition ID. Each subsequent triple gives a unit-relative byte
 offset, kind and payload.
 Kind 0 starts a body with its tagged word count. Kind 1 names a linkage
 slot. Kind 2 requests a revocation word. Kinds 3 and 4 mark managed return
-and poll PCs. Kind 5 marks a return that captures a result packet.
+and poll PCs. A body requesting revocation must check the word after
+each kind 4 poll, including nursery refill. The loader checks that the
+ADRP and load immediately follow the status test and all root reloads
+at the join with the disabled path. Kind 5 marks a return that captures
+a result packet.
 The loader checks the transfer branch and distinguishes capture from
 a primary or forwarded result. Kind 6 records the original Core site
 before a T1 arithmetic operation or register-only named call. Kinds

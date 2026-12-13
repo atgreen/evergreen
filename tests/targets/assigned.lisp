@@ -42,6 +42,9 @@
                (write-string (if t1 (arm64-t1-assembly core id 1)
                                  (arm64-assembly machine :installable t :return-barriers t))
                              out)))))
+    ;; The equal-input branch skips the only named call after refill.
+    (emit 380 3 3 '((1 :cons 2 0 1) (2 :branch-eq 0 1 done)
+                    (3 :call 0 0 0) (4 :label done) (5 :return 0 2)))
     (emit 304 2 6 (rest-caller-operations) t)
     (emit 1 1 1 '((1 :poll) (2 :return 0)))
     (emit 2 3 4 '((1 :call 3 0 0) (2 :add 1 1 2) (3 :poll) (4 :return 3 0 1)))

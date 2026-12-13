@@ -40,11 +40,58 @@ fn reject_bad_poll_saves() {
     w.install_arm64(&text, &maps).unwrap();
 }
 
+fn allocation_revocation() {
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = install(&mut w, 1);
+    let replacement = install(&mut w, 3);
+    w.bind(0, leaf).unwrap();
+    let (text, maps) = unit(380);
+    let active = w.install_arm64(&text, &maps).unwrap();
+    let baseline = w.entry(active + 1);
+    assert_ne!(w.entry(active), baseline);
+    w.conses = egcl_runtime::heap::ConsSpace::new(2);
+    let root = w.conses.cons(22, 44).unwrap();
+    w.conses.cons(0, 0).unwrap();
+    let (out, changed) =
+        unsafe { w.invoke_rebinding(active, &[root; 3], &mut [], active, 0, replacement) }.unwrap();
+    assert!(changed);
+    assert_eq!(w.entry(active), baseline);
+    assert_eq!(w.last_deopts, 1);
+    let values = out.unwrap();
+    assert_eq!(values.len(), 2);
+    let moved = values[0];
+    assert_ne!(moved, root);
+    assert_eq!(w.conses.fields(moved), Some((22, 44)));
+    assert_eq!(w.conses.fields(values[1]), Some((moved, moved)));
+    assert_eq!(w.conses.nursery_bytes(), 32);
+
+    // Erase just the poll barrier and its relocation. Preserve the call
+    // barrier, mapped poll, helper and offsets of all later instructions.
+    let mut bad = text.clone();
+    let mut records = maps.clone();
+    let record = (44..records.len())
+        .step_by(12)
+        .find(|&i| records[i + 4..i + 8] == 2u32.to_le_bytes())
+        .unwrap();
+    let pc = u32::from_le_bytes(records[record..record + 4].try_into().unwrap()) as usize;
+    assert_eq!(pc, w.metadata(active).unwrap().polls[0] as usize + 8);
+    records.drain(record..record + 12);
+    let cbz = u32::from_le_bytes(bad[pc + 8..pc + 12].try_into().unwrap());
+    let skip = 0x14000000 | ((cbz >> 5) & 0x7ffff);
+    for word in bad[pc..pc + 8].chunks_exact_mut(4) {
+        word.copy_from_slice(&0xd503201fu32.to_le_bytes());
+    }
+    bad[pc + 8..pc + 12].copy_from_slice(&skip.to_le_bytes());
+    assert!(w.install_arm64(&bad, &records).is_err());
+    println!("AArch64 allocation poll revocation passed");
+}
+
 fn main() {
     if std::env::args().nth(2).as_deref() == Some("train") {
         return train();
     }
     reject_bad_poll_saves();
+    allocation_revocation();
     array::check(&mut Window::reserve(1).unwrap(), install);
     println!("AArch64 profiled array layouts and recovery passed");
     let mut loops = Window::reserve(1).unwrap();
