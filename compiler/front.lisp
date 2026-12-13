@@ -65,6 +65,8 @@ slots. Assign each ID before following either edge, including backedges."
            ;; A ranged entry adds a tagged count after the positional homes.
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
+           (array-operators (mapcar (lambda (name) (standard-name s name))
+                                    '("VECTOR" "MAKE-ARRAY" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF")))
            (notinline nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
@@ -82,6 +84,46 @@ slots. Assign each ID before following either edge, including backedges."
                ;; The previous allocation may have requested evacuation.
                (emit :poll)
                (apply #'new :format index homes)))
+           (sequence-length (sequence)
+             ;; The cursor is private. A user variable naming the original
+             ;; list must still refer to its head after traversal.
+             (let ((cursor (new :copy sequence))
+                   (result (constant 0))
+                   (array (gensym)) (head (gensym)) (done (gensym)))
+               (emit :branch-nil (new :tag-test cursor (constant t) :list) array)
+               (emit :label head)
+               (emit :branch-nil cursor done)
+               (emit :poll)
+               (emit :cdr cursor cursor)
+               (emit :add result result (constant 1))
+               (emit :jump head)
+               (emit :label array)
+               (emit :array-size result cursor)
+               (emit :label done)
+               result))
+           (vector-call (mode forms vars)
+             (let ((homes (inputs forms vars)))
+               (unless (eq mode :store) (emit :poll))
+               (apply #'new :vector-call mode homes)))
+           (make-array-call (args vars)
+             ;; The simple-vector path only consumes literal representation
+             ;; options. Snapshot dimensions before evaluating any initializer.
+             (destructuring-bind (size &rest options) args
+               (let ((initial nil) (seen nil))
+                 (loop for remaining on options by #'cddr
+                       for key = (first remaining) for value = (second remaining) do
+                   (unless (and (cdr remaining) (not (member key seen)))
+                     (error "Missing value or repeated MAKE-ARRAY option ~S" key))
+                   (push key seen)
+                   (case key
+                     (:initial-element (setf initial value))
+                     (:element-type
+                      (unless (or (eq value t) (equal value '(quote t)))
+                        (error "Unsupported vector element type ~S" value)))
+                     ((:adjustable :fill-pointer :displaced-to)
+                      (when value (error "Unsupported array option ~S" key)))
+                     (otherwise (error "Unsupported MAKE-ARRAY option ~S" key))))
+                 (vector-call :fill (list size initial) vars))))
            (check-var (var)
              (unless (and (symbolp var) (not (known-constant-p s var))
                           (not (member var lambda-list-keywords)))
@@ -333,10 +375,29 @@ slots. Assign each ID before following either edge, including backedges."
                ((eq (car x) 'progn) (forms (cdr x) vars))
                ((eq (car x) 'if) (conditional x vars))
                ((counted-p (car x)) (counted-form x vars nil))
+               ((member (call-name s x) array-operators)
+                (let ((op (call-name s x))
+                      (args (if (eq (car x) (standard-name s "FUNCALL")) (cddr x) (cdr x))))
+                  (cond ((eq op (standard-name s "VECTOR")) (vector-call :elements args vars))
+                        ((eq op (standard-name s "MAKE-ARRAY")) (make-array-call args vars))
+                        ((eq op (standard-name s "SVREF"))
+                         (destructuring-bind (vector index) args
+                           (apply #'new :svref (inputs (list vector index) vars))))
+                        (t (destructuring-bind (sequence) args
+                             (let ((src (expr sequence vars)))
+                               (if (eq op (standard-name s "LENGTH"))
+                                   (sequence-length src)
+                                   (new :array-size src))))))))
                ((eq (car x) (standard-name s "SETF"))
                 (destructuring-bind (place rhs) (cdr x)
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
+                  (when (and (consp place)
+                             (member (car place) (list (standard-name s "AREF")
+                                                       (standard-name s "SVREF"))))
+                    (destructuring-bind (array index) (cdr place)
+                      (return-from expanded-expr
+                        (vector-call :store (list array index rhs) vars))))
                   (when (and (consp place) (symbolp (car place)))
                     (let* ((writer (list (standard-name s "SETF") (car place)))
                            (slot (and (gethash writer (session-functions s))

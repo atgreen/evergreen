@@ -89,7 +89,7 @@
                (setf (ssa-node-immediate n) parameters)
                (output dst)))
             (:nil (output (first args)))
-            ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :single-add :single-mul)
+            ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :svref :array-size :logand :single-add :single-mul)
              (unless (eq op :copy) (event))
              (apply #'inputs (rest args))
              (output (first args)))
@@ -147,9 +147,9 @@
              (setf (ssa-node-packet-outputs n)
                    (loop for h in args do (operand h)
                          collect (setf (aref slots h) (value h :tagged n)))))
-            ((:call :format :structure :forward-call :save-call)
+            ((:call :format :structure :vector-call :forward-call :save-call)
              (destructuring-bind (dst slot &rest argv) args
-               (unless (eq op :structure) (check-type slot (unsigned-byte 32)))
+               (unless (member op '(:structure :vector-call)) (check-type slot (unsigned-byte 32)))
                (setf (ssa-node-immediate n) slot)
                (apply #'inputs argv)
                (event)
@@ -278,9 +278,9 @@ Cold paths can resume at the canonical baseline slot without parallel moves."
             (push (list* id op
                          (ecase op
                            ((:constant :symbol :string :literal :character) (list dst imm))
-                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :logand :nil :extend-values :nth-value :single-add :single-mul) (cons dst args))
+                           ((:copy :char :char-code :car :cdr :cons :cons-ref :add :sub :aref :svref :array-size :logand :nil :extend-values :nth-value :single-add :single-mul) (cons dst args))
                            ((:fixnum-test :tag-test) (cons dst (append args imm)))
-                           ((:call :format :structure :forward-call :save-call) (list* dst imm args))
+                           ((:call :format :structure :vector-call :forward-call :save-call) (list* dst imm args))
                            ((:read-special :pack-arguments) (list dst imm))
                            ((:bind-special :write-special) (list (first args) imm))
                            (:unbind-special nil)

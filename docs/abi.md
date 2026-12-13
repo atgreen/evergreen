@@ -154,7 +154,7 @@ the prefix. The final list must be proper before the callee can run.
 VALUES returns the completed packet directly. LIST drains it in reverse.
 Other named calls use the same entry checks as direct calls.
 
-## Native instance helpers
+## Native instance and vector helpers
 
 Primitive version 8 adds allocation at execution offset 256 and a
 barriered slot store at 264. Both use the Linux x86-64 C convention.
@@ -167,9 +167,17 @@ value, including tagged zero. A zero helper result signals a pending
 transfer. Neither helper can collect or call Lisp. Allocation pressure
 arms the next mapped poll.
 
+Primitive version 9 adds simple-vector allocation at offset 272. ESI
+selects a slice of elements (0) or a tagged length and fill value (1).
+The compiler checks length before allocation. A three-word call to the
+existing slot store passes the vector, tagged index and new element.
+The helper publishes any inline cons allocations before classifying
+the new edge. A T2 guard miss resumes T1 at the operation with all
+three inputs in mapped homes. No element has been written at that PC.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 8.
+Rebuild older native objects for call version 5 and primitive version 9.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

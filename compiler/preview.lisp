@@ -123,8 +123,8 @@
 (defun preview-variant (core id tier observations)
   (dolist (op (core-function-operations core))
     (unless (member (second op)
-                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :branch-eq :check-end :fixnum-test :tag-test :format :structure
-                       :poll :add :sub :logand :aref :cons-ref :call :forward-call :return
+                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :branch-eq :check-end :fixnum-test :tag-test :format :structure :vector-call
+                       :poll :add :sub :logand :aref :svref :array-size :cons-ref :call :forward-call :return
                        :bind-special :read-special :write-special :unbind-special
                        :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
                        :symbol :string :literal :character :char :char-code :cons :car :cdr))
@@ -184,7 +184,7 @@
                  (error "~A needs ~D arguments and ~D homes (limits 1024 and 1024)"
                         (core-function-name core) arity homes))
                (word (cond ((find :cons ops :key #'second) 1)
-                           ((or (find :format ops :key #'second) (find :structure ops :key #'second)) 2) (t 0)))
+                           ((some (lambda (op) (member (second op) '(:format :structure :vector-call))) ops) 2) (t 0)))
                (blob (egcl.abi::emit-baseline id 1 arity homes ops (core-function-minimum core) (core-function-rest-p core)))
                (unless (equal tier "T1")
                  (handler-case

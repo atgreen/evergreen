@@ -6,8 +6,8 @@ A native Common Lisp implementation under development. In the planned architectu
 executable runs a restricted Common Lisp subset with a choice of T1
 and T2 compilers. The Rust runtime verifies and installs native bodies.
 A [moving collector](docs/concurrency.md#native-collector-checkpoint)
-updates mapped stack roots at safepoints for conses, strings and ordinary
-instances. Both compilers run [ordinary DEFSTRUCT](docs/preview.md)
+updates mapped stack roots at safepoints for conses, strings, simple
+vectors and ordinary instances. Both compilers run [ordinary DEFSTRUCT](docs/preview.md)
 with inheritance, constructors and checked accessors. SBCL hosts the
 cross-compiler.
 The next milestone covers self-hosting, conditions, native FASLs and
