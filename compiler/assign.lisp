@@ -2,7 +2,9 @@
 (in-package #:egcl.xc)
 
 (defstruct fragment name segment start end location (weight 0))
-(defstruct assignment bank fragments splits edges (fixed (make-hash-table)) (spill-count 0))
+(defstruct frame-recipe point depth sources)
+(defstruct assignment bank fragments splits edges (fixed (make-hash-table))
+  (recipes (make-hash-table :test #'equal)) (spill-count 0))
 
 (defun canonical-location (name)
   (list :slot (ssa-name-variable name)))
@@ -184,6 +186,33 @@
                                      (list :reg (first (result-registers target)))))))))))))
   allocation)
 
+(defun assign-recipes (machine allocation)
+  ;; Sources are read into staging storage before writing any T1 slot.
+  ;; Packet values remain on the execution's traced packet stack.
+  (let ((positions (live-plan-positions (machine-function-liveness machine)))
+        (recipes (assignment-recipes allocation)))
+    (flet ((record-state (snapshot point)
+             (when snapshot
+               (let ((key (resume-state-key snapshot)))
+                 (assert (not (gethash key recipes)))
+                 (setf (gethash (copy-list key) recipes)
+                       (make-frame-recipe
+                        :point point :depth (resume-state-depth snapshot)
+                        :sources (loop for name in (recovery-names snapshot)
+                                       collect (list (ssa-name-variable name)
+                                                     (copy-list (assigned-location allocation name point))))))))))
+      (loop for block across (machine-function-blocks machine) do
+        (loop for op in block for inst = (machine-op-source op)
+              for at = (gethash op positions) do
+                (record-state (instruction-before inst) at)
+                (record-state (instruction-after inst) (+ at 2))))))
+  allocation)
+
+(defun stage-tagged-frame (recipe physical)
+  (loop for (home location) in (frame-recipe-sources recipe)
+        collect (list home (or (gethash location physical)
+                               (error "Missing recovery source ~S" location)))))
+
 (defun assign-moves (machine allocation)
   (let* ((live (machine-function-liveness machine))
          (blocks (live-plan-blocks live))
@@ -206,7 +235,8 @@
                                 collect (list (assigned-location allocation param start)
                                               (assigned-location allocation arg exit)))))
             (setf (gethash edge (assignment-edges allocation)) (parallel-moves pairs))))))
-    (assign-fixed-transfers machine allocation)))
+    (assign-fixed-transfers machine allocation)
+    (assign-recipes machine allocation)))
 
 (defun check-physical-ranges (machine allocation)
   ;; Require a complete, non-overlapping partition of each live segment.
@@ -280,7 +310,8 @@
   (check-physical-ranges machine allocation)
   (let* ((cfg (machine-function-cfg machine))
          (live (machine-function-liveness machine))
-         (blocks (live-plan-blocks live)))
+         (blocks (live-plan-blocks live))
+         (recipes (assignment-recipes allocation)) (checked 0))
     (dolist (b (cfg-blocks cfg))
       (let* ((index (bb-index b)) (block (aref blocks index))
              (state (make-hash-table :test #'equal)))
@@ -290,6 +321,20 @@
                    (dolist (name names)
                      (unless (eq name (gethash (location name point) state))
                        (error "Lost home ~D at ~D" (ssa-name-variable name) point))))
+                 (check-frame (snapshot point)
+                   (when snapshot
+                     (let* ((recipe (gethash (resume-state-key snapshot) recipes))
+                            (names (recovery-names snapshot)))
+                       (incf checked)
+                       (assert (= point (frame-recipe-point recipe)))
+                       (assert (= (resume-state-depth snapshot) (frame-recipe-depth recipe)))
+                       (assert (equal (mapcar (lambda (name) (list (ssa-name-variable name) name))
+                                              names)
+                                      (stage-tagged-frame recipe state)))
+                       ;; Even a stale copy of the right name can be invalid
+                       ;; after relocation. Only read its live location.
+                       (loop for name in names for (home src) in (frame-recipe-sources recipe)
+                             do (assert (equal src (location name point)))))))
                  (shuffle (point)
                    (replay-shuffle state (gethash point (assignment-splits allocation)))))
           (dolist (name (tagged-operands (bb-parameters b)))
@@ -303,7 +348,7 @@
                    (out (+ at 2)))
               (shuffle at)
               (require-names (machine-op-inputs op) at)
-              (require-names (recovery-names (instruction-before inst)) at)
+              (check-frame (instruction-before inst) at)
               (verify-fixed-transfer (machine-function-target machine) inst state allocation)
               (when (member :all (machine-op-clobbers op))
                 ;; Keep only current roots. Neither stale stack copies nor
@@ -318,7 +363,7 @@
                           do (setf (gethash (canonical-location name) roots) name))
                   (setf state roots)))
               (dolist (name (machine-op-outputs op)) (put name out))
-              (require-names (recovery-names (instruction-after inst)) out)))
+              (check-frame (instruction-after inst) out)))
           (let ((exit (live-block-exit block)))
             (shuffle exit)
             (dolist (edge (bb-outgoing b))
@@ -331,7 +376,8 @@
                 (replay-shuffle next (gethash edge (assignment-edges allocation)))
                 (loop for name in (arc-arguments edge) for dst in (bb-parameters to)
                       when (eq :tagged (ssa-name-kind dst))
-                        do (assert (eq name (gethash (location dst start) next)))))))))))
+                        do (assert (eq name (gethash (location dst start) next))))))))))
+    (assert (= checked (hash-table-count recipes))))
   allocation)
 
 (defun assign-machine (machine &key (bank (register-bank (machine-function-target machine))))

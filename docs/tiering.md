@@ -352,8 +352,16 @@ Each split and CFG edge has a parallel move schedule. Replay assignments
 symbolically from each block entry, dropping stale copies at clobbers.
 Check all operand and recovery reads, require complete disjoint coverage
 of every segment, and prove outgoing moves establish the successor's
-parameter locations. Both diagnostic modes verify this assignment. The `--tier ssa` mode
-emits the fixed-home reference path.
+parameter locations. The allocated path builds one frame recipe for
+each reachable SSA snapshot. Its key is definition, revision, Core site
+and phase. It records the machine position, pending packet depth and a
+physical source for each live tagged T1 home. Read all sources before
+overwriting any destination. The effect token orders commits and has
+no physical word. Packet payloads stay on the traced packet stack.
+The verifier stages each recipe against simulated registers and slots
+and checks both SSA identity and current location. These are compiler
+records only. They have no installed PC ranges or native exit stubs yet.
+The `--tier ssa` mode emits the fixed-home reference path.
 
 [Assigned x86-64 emission](../compiler/assigned-x64.lisp) runs under
 `--tier allocated`. It uses the destination register for two-address
