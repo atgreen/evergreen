@@ -13,7 +13,9 @@ fn install(w: &mut Window, dir: &Path, name: &str, bytes: &[u8]) -> usize {
         // Equalize page allocation, callable allocation and linkage distances.
         let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
         let original = w.install(verify(&base).unwrap()).unwrap();
-        let recovery = (tier != "T").then_some(original);
+        // The assigned and selected callers have no speculative exits.
+        // Extra spill slots can make their frames larger than the baseline.
+        let recovery = (!matches!(tier, "T" | "V" | "J" | "F")).then_some(original);
         let id = w.install_at_offset(obj, recovery, &[], offset).unwrap();
         assert_eq!(
             w.entry(id).unwrap() - w.entry(original).unwrap(),
@@ -51,6 +53,18 @@ fn inspect(dir: &Path) {
     }
 }
 
+// Independent recurrence in tagged units, outside the measured region.
+fn mixed_results(args: &[usize]) -> [usize; 5] {
+    let mut lanes = [args[2], args[3], args[4], args[5]];
+    for step in (args[0] + 2..=args[1]).step_by(2) {
+        let mask = 65535 << 1;
+        lanes = std::array::from_fn(|i| {
+            (lanes[i] & mask) + (lanes[(i + 1) % 4] & mask) + (step & mask)
+        });
+    }
+    [args[1], lanes[0], lanes[1], lanes[2], lanes[3]]
+}
+
 fn main() {
     let params: Vec<_> = env::args().collect();
     let dir = Path::new(&params[1]);
@@ -59,10 +73,11 @@ fn main() {
         return inspect(dir);
     }
     let chain = &params[3];
-    let pressure = workload == "pressure";
+    let mixed = workload == "mix";
+    let pressure = mixed || workload == "pressure";
     let many = workload == "many";
     let names = [
-        if pressure { "pressure" } else { "loop" },
+        if pressure { workload } else { "loop" },
         "link",
         if many { "step8" } else { "step1" },
     ];
@@ -130,6 +145,13 @@ fn main() {
     );
     sync();
 
+    if mixed {
+        assert_eq!(
+            unsafe { w.invoke_values(caller, args, None) }.unwrap(),
+            mixed_results(args)
+        );
+        assert_eq!(w.last_deopts, 0);
+    }
     if matches!(chain.as_str(), "WW" | "SS") {
         use egcl_runtime::abi::*;
         let batch = w.drain_profiles();
@@ -171,10 +193,14 @@ fn main() {
         small[1] = 2 * (17 + 257);
         let values = unsafe { check.invoke_values(top, &small, None) }.unwrap();
         assert_eq!(check.last_deopts, 257);
-        assert_eq!(
-            values,
-            [small[1], 42, 44, 46, 48][..if pressure { 5 } else { 1 }]
-        );
+        if mixed {
+            assert_eq!(values, mixed_results(&small));
+        } else {
+            assert_eq!(
+                values,
+                [small[1], 42, 44, 46, 48][..if pressure { 5 } else { 1 }]
+            );
+        }
     }
     let leaf = bodies[0];
     let values = unsafe { w.invoke_values(leaf, &[34], None) }.unwrap();
