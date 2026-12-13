@@ -421,6 +421,21 @@ and recovery uses for precisely the arithmetic guards we actually emit."
         (when (<= total (ecase target (:arm64 32) (:x64 egcl.abi::+home-limit+)))
           job)))))
 
+(defun compile-hot-entry (core definition revision batch resolve)
+  "Compile retained Core on a heat request from the bootstrap window."
+  (handler-case
+      (let* ((egcl.abi::*profile-t1* nil)
+             (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) resolve)))
+        (assert (eq core (funcall resolve definition revision)))
+        (let* ((cfg (build-pruned-ssa core definition revision))
+               (job (profiled-inline-job cfg snapshot resolve)))
+          (if job
+              (values (emit-inline-job job) :inline)
+              (let ((machine (build-profiled-machine core definition revision snapshot :group t)))
+                (values (emit-assigned-x64 machine)
+                        (if (cfg-origins (machine-function-cfg machine)) :grouped :assigned))))))
+    (t2-decline (c) (values nil (decline-operation c)))))
+
 (defun profile-decisions (cores batch)
   "The host retains this exact unit while native execution collects a batch."
   (labels ((resolve (def rev)

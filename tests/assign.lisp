@@ -371,6 +371,10 @@
       (rejected opaque middle))
     (rejected root leaf)
     (rejected root (test-core 2 2 '((1 :bind-values 0) (2 :return 0)))))
+  (let ((egcl.abi::*profile-t1* t))
+    (loop for (id core) in path
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "SAMPLED-~D" id)
+                        (emit-core-t1 core id 1))))
   (loop for (id core) in path
         do (egcl.abi::save-test (format nil "PATH-~D" id) id 1
                                 (core-function-arity core) (core-function-homes core)
