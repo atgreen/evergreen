@@ -339,10 +339,12 @@
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
              (egcl.abi::s390-structure c imm (mapcar #'second args) homes (guard-target p) transfer)
              (move-one dst '(:reg 2)))
-            (:format
+            ((:format :key-call :symbol-cell)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::s390-buffer-call c egcl.abi::+exec-format+ imm (mapcar #'second args)
-                                         homes transfer)
+             (egcl.abi::s390-buffer-call c (ecase op (:format egcl.abi::+exec-format+)
+                                                      (:key-call egcl.abi::+exec-key+)
+                                                      (:symbol-cell egcl.abi::+exec-symbol-cell+))
+                                         imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 2)))
             (:return-saved
              (egcl.abi::s390-saved-results c)

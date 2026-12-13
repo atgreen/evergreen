@@ -246,6 +246,111 @@ fn lay(size: u32) -> [u8; 6] {
     ]
 }
 
+/// An RXY instruction with no index register.
+fn rxy(op: u16, r: u8, base: u8, disp: i32) -> [u8; 6] {
+    let d = disp as u32 & 0xf_ffff;
+    [
+        (op >> 8) as u8,
+        r << 4,
+        (base << 4) | (d >> 8 & 0xf) as u8,
+        d as u8,
+        (d >> 12) as u8,
+        op as u8,
+    ]
+}
+
+/// LG R1,home(R11); LGHI R8,mask; NGR R8,R1; CGHI R8,callable; BRCL 7.
+/// The fixup is the BRCL immediate, which names the symbol fallback.
+fn invoke_guard(before: &[u8], homes: u32) -> bool {
+    let Some(code) = before.len().checked_sub(20).map(|at| &before[at..]) else {
+        return false;
+    };
+    let tag = CALLABLE_TAG as u8;
+    code[..2] == [0xe3, 0x10]
+        && code[5] == 0x04
+        && rxy_home(&code[..6]).is_some_and(|h| h < homes)
+        && code[6..]
+            == [
+                0xa7,
+                0x89,
+                0x00,
+                TAG_MASK as u8,
+                0xb9,
+                0x80,
+                0x00,
+                0x81,
+                0xa7,
+                0x8f,
+                0x00,
+                tag,
+                0xc0,
+                0x74,
+            ]
+}
+
+// Follow the six local relocations in the symbol fallback. R1 holds the
+// designator and R8 its low tag. A successful lookup rejoins the original
+// call with R0 and R2-R7 intact.
+fn symbol_dispatch(
+    text: &[u8],
+    patches: &[(u32, Destination)],
+    start: u32,
+    call: u32,
+    frame: u32,
+) -> Option<()> {
+    let mut pc = start as usize;
+    let mut index = patches.partition_point(|&(pos, _)| pos < start);
+    let mut step = |code: &[u8], mask: u8| -> Option<u32> {
+        let code = [code, &[0xc0, (mask << 4) | 4]].concat();
+        if !text.get(pc..)?.starts_with(&code) {
+            return None;
+        }
+        pc += code.len();
+        let (pos, Destination::Local(target)) = patches.get(index)? else {
+            return None;
+        };
+        if *pos as usize != pc {
+            return None;
+        }
+        index += 1;
+        pc += 4;
+        Some(*target)
+    };
+    let nil = rxy(0xe321, 1, 13, EXEC_NIL as i32);
+    let heap = [0xa7, 0x8f, 0x00, HEAP_TAG as u8];
+    let layout = [
+        &rxy(0xe316, 8, 1, 4 - HEAP_TAG as i32)[..],
+        &[0xc2, 0x8f],
+        &SYMBOL_LAYOUT.to_be_bytes(),
+    ]
+    .concat();
+    let link = [
+        &rxy(0xe304, 1, 1, (SYMBOL_LINK_OFFSET - HEAP_TAG) as i32)[..],
+        &[0xb9, 0x02, 0x00, 0x11],
+    ]
+    .concat();
+    let slot = [&rxy(0xe304, 1, 1, 0)[..], &[0xb9, 0x02, 0x00, 0x11]].concat();
+    let undefined = step(&nil, 8)?;
+    let invalid = step(&heap, 7)?;
+    if step(&layout, 7)? != invalid
+        || step(&link, 8)? != undefined
+        || step(&slot, 8)? != undefined
+        || step(&[], 15)? != call
+    {
+        return None;
+    }
+    let restore = lay(frame);
+    for target in [undefined, invalid] {
+        let cold = text.get(target as usize..)?.strip_prefix(&restore)?;
+        if target == undefined {
+            cold.strip_prefix(&rxy(0xe304, 2, 13, EXEC_UNDEFINED_FUNCTION as i32))?;
+        } else {
+            cold.strip_prefix(&[0xc0, 0xf4])?;
+        }
+    }
+    (undefined != invalid).then_some(())
+}
+
 /// A T1 loop header leaves its depth in R8 at the checkpoint landing.
 fn osr_source(
     operation: u32,
@@ -485,6 +590,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut profile_sites = Vec::new();
     let mut profile_keys = HashSet::new();
     let mut sampled_calls = Vec::new();
+    let mut symbol_calls = Vec::new();
     let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
@@ -553,6 +659,28 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 sites.push((end + CALL.len() as u32, Site::Return));
                 Destination::Slot(value)
+            }
+            // A function object loads into R2 and goes straight to a home.
+            FUNCTION_SLOT
+                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x28])
+                    && text
+                        .get(end as usize..end as usize + 6)
+                        .is_some_and(home_store) =>
+            {
+                Destination::Slot(value)
+            }
+            // A computed call tests the callable it loaded into R1. A miss
+            // resolves a symbol designator in the fallback stub.
+            INVOKE_GUARD
+                if value < len
+                    && value.is_multiple_of(2)
+                    && invoke_guard(&text[..pos as usize], homes)
+                    && text[end as usize..].starts_with(&CALL)
+                    && result_start(end as usize + CALL.len()).is_some() =>
+            {
+                sites.push((end + CALL.len() as u32, Site::Return));
+                symbol_calls.push((value, end));
+                Destination::Local(value)
             }
             // poll(exec, fp, pc) receives the exact mapped return address.
             3 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc0, 0x40])
@@ -624,6 +752,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     };
     if required_patch.is_some() {
         return Err(LoadError::Fixup);
+    }
+    for (start, call) in symbol_calls {
+        symbol_dispatch(text, &patches, start, call, size).ok_or(LoadError::Fixup)?;
     }
     // Every home is tagged at every safepoint.
     let live: Vec<_> = (1..=homes)
@@ -1046,6 +1177,139 @@ mod tests {
         }
         // Every non-forwarding return needs its after-call landing.
         assert!(verify(&called_object(&text, &fixups, &states[..1], ret)).is_err());
+    }
+
+    /// A computed call of the callable in home 0, with the symbol
+    /// fallback and both cold exits exactly as the T1 emitter lays them
+    /// out. Returns the text, fixups, states, return PC and stub start.
+    fn invoked() -> (Vec<u8>, Records, Records, u32, u32) {
+        let mut t = body();
+        t.truncate(36);
+        let before = t.len() as u32;
+        t.extend_from_slice(&[0xa7, 0x09, 0, 2]); // LGHI R0,2
+        t.extend_from_slice(&rxy(0xe304, 1, 11, -8)); // LG R1,-8(R11)
+        t.extend_from_slice(&[0xa7, 0x89, 0, TAG_MASK as u8, 0xb9, 0x80, 0, 0x81]);
+        t.extend_from_slice(&[0xa7, 0x8f, 0, CALLABLE_TAG as u8, 0xc0, 0x74]);
+        let guard = t.len() as u32;
+        t.extend_from_slice(&[0; 4]);
+        let entry = t.len() as u32;
+        t.extend_from_slice(&CALL);
+        let ret = t.len() as u32;
+        t.extend_from_slice(&CALL_STATUS);
+        let status = t.len() as u32;
+        t.extend_from_slice(&[0; 4]);
+        t.extend_from_slice(&[0xe3, 0x20, 0xbf, 0xf8, 0xff, 0x24]); // STG R2,-8(R11)
+        let landing = t.len() as u32;
+        t.extend_from_slice(&[0xa7, 0x09, 0, 1, 0x07, 0xfe]);
+        let stub = t.len() as u32;
+        let mut branches = Vec::new();
+        let mut branch = |t: &mut Vec<u8>, code: &[u8], mask: u8| {
+            t.extend_from_slice(code);
+            t.extend_from_slice(&[0xc0, (mask << 4) | 4]);
+            branches.push(t.len() as u32);
+            t.extend_from_slice(&[0; 4]);
+        };
+        branch(&mut t, &rxy(0xe321, 1, 13, EXEC_NIL as i32), 8);
+        branch(&mut t, &[0xa7, 0x8f, 0, HEAP_TAG as u8], 7);
+        let layout = [
+            &rxy(0xe316, 8, 1, 4 - HEAP_TAG as i32)[..],
+            &[0xc2, 0x8f],
+            &SYMBOL_LAYOUT.to_be_bytes(),
+        ]
+        .concat();
+        branch(&mut t, &layout, 7);
+        let link = rxy(0xe304, 1, 1, (SYMBOL_LINK_OFFSET - HEAP_TAG) as i32);
+        branch(&mut t, &[&link[..], &[0xb9, 0x02, 0, 0x11]].concat(), 8);
+        branch(
+            &mut t,
+            &[&rxy(0xe304, 1, 1, 0)[..], &[0xb9, 0x02, 0, 0x11]].concat(),
+            8,
+        );
+        branch(&mut t, &[], 15);
+        let undefined = t.len() as u32;
+        t.extend_from_slice(&lay(32));
+        t.extend_from_slice(&rxy(0xe304, 2, 13, EXEC_UNDEFINED_FUNCTION as i32));
+        t.extend_from_slice(&rxy(0xe324, 2, 13, EXEC_PENDING as i32));
+        branch(&mut t, &[], 15);
+        let invalid = t.len() as u32;
+        t.extend_from_slice(&lay(32));
+        branch(&mut t, &[], 15);
+        let targets = [
+            undefined, invalid, invalid, undefined, undefined, entry, landing, landing,
+        ];
+        let mut fixups = vec![
+            [32, 0, landing],
+            [guard, INVOKE_GUARD, stub],
+            [status, 0, landing],
+        ];
+        fixups.extend(branches.iter().zip(targets).map(|(&pos, to)| [pos, 0, to]));
+        (t, fixups, vec![[1, 0, before], [1, 1, landing]], ret, stub)
+    }
+
+    #[test]
+    fn computed_calls_resolve_symbols_in_their_fallback() {
+        let (text, fixups, states, ret, stub) = invoked();
+        let ok = called_object(&text, &fixups, &states, ret);
+        let v = verify(&ok).unwrap();
+        assert_eq!(v.metadata.returns, [ret]);
+        assert!(matches!(v.patches[1].1, Destination::Local(s) if s == stub));
+        let guard = fixups[1][0] as usize;
+        // The guard's tag, its home load and the stub's symbol layout.
+        for (at, byte) in [
+            (guard - 3, HEAP_TAG as u8),
+            (guard - 19, 0x20),
+            (stub as usize + 12 + 10 + 6 + 5, SYMBOL_LAYOUT as u8 ^ 1),
+        ] {
+            let mut bad = text.clone();
+            bad[at] = byte;
+            assert!(verify(&called_object(&bad, &fixups, &states, ret)).is_err());
+        }
+        // A fallback must rejoin the original call and keep two exits.
+        for (index, value) in [(8, fixups[1][0] + 4 + 2), (4, fixups[3][2])] {
+            let mut bad = fixups.clone();
+            bad[index][2] = value;
+            assert!(verify(&called_object(&text, &bad, &states, ret)).is_err());
+        }
+        // The unbound exit must restore the fixed frame before failing.
+        let mut bad = text.clone();
+        bad[fixups[3][2] as usize + 3] ^= 8;
+        assert!(verify(&called_object(&bad, &fixups, &states, ret)).is_err());
+    }
+
+    #[test]
+    fn function_objects_load_into_a_home() {
+        let (mut text, mut fixups, states, ret) = called();
+        // Replace LGHI R0,2 and the LGRL R1 call slot with a function
+        // object load stored to home 1, keeping every later offset.
+        let slot = fixups[1][0] as usize;
+        let at = slot - 6;
+        text.splice(
+            at..slot + 4,
+            [0xc4, 0x28, 0, 0, 0, 0, 0xe3, 0x20, 0xbf, 0xf0, 0xff, 0x24],
+        );
+        text.splice(at + 12..at + 12, [0xa7, 0x09, 0, 2, 0xc4, 0x18, 0, 0, 0, 0]);
+        let shift = 12;
+        fixups[1][0] = (at + 12 + 6) as u32;
+        fixups[2][0] += shift;
+        fixups.insert(1, [at as u32 + 2, FUNCTION_SLOT, 9]);
+        let mut states = states;
+        let ret = ret + shift;
+        for state in &mut states {
+            state[2] += if state[2] > at as u32 { shift } else { 0 };
+        }
+        for fixup in &mut fixups {
+            fixup[2] += if fixup[1] == 0 && fixup[2] > at as u32 {
+                shift
+            } else {
+                0
+            };
+        }
+        let ok = called_object(&text, &fixups, &states, ret);
+        let v = verify(&ok).unwrap();
+        assert!(matches!(v.patches[1].1, Destination::Slot(9)));
+        // Only a home store may consume the loaded function.
+        text[at + 7] = 0x30;
+        assert!(verify(&called_object(&text, &fixups, &states, ret)).is_err());
     }
 
     #[test]
