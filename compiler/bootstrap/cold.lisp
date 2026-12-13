@@ -250,6 +250,9 @@
         (helper "SIGNAL" (signaler #'signal)))
       (helper "MUFFLE-WARNING" #'muffle-warning)
       (helper "REMHASH" #'remhash)
+      (helper "CLRHASH" #'clrhash)
+      (helper "HASH-TABLE-COUNT" #'hash-table-count)
+      (helper "HASH-TABLE-SIZE" #'hash-table-size)
       (helper "MAPHASH" #'maphash)
       (helper "HASH-TABLE-P" #'hash-table-p)
       (helper "MAKE-CONDITION"
@@ -575,10 +578,12 @@
                                        (declare (ignore ,args))
                                        (,(standard-name s "ERROR")
                                          ',(standard-name s "UNDEFINED-FUNCTION") :name ',name)))))))
-                    ;; Sequence errors reach condition reporting and stream
+                    ;; Numeric and sequence errors reach reporting and stream
                     ;; endpoints after the package library's turn has passed.
                     (when (or (needed (world-reader-package world))
                               (needed (world-mop-package world))
+                              (needed (world-number-package world))
+                              (needed (world-condition-package world))
                               (needed (world-sequence-package world))
                               (needed (world-input-package world))
                               (needed (world-stream-package world))

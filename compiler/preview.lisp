@@ -330,8 +330,9 @@
           (loop for symbol across (session-symbol-pool s)
                 for binding = (library-binding s symbol)
                 do (if binding (allocate-slot binding) (primitive-slot symbol))))
-        ;; Sequence errors also reach package-backed stream endpoints.
-        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop sequences)))) names)
+        ;; Numeric and sequence errors reach condition reporting, whose
+        ;; streams require the earlier package library.
+        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop numbers sequences conditions)))) names)
                   (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
                   (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
                   (position (target-symbol w "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))
