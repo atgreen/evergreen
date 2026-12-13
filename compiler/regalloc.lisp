@@ -10,7 +10,8 @@
   ;; and cycle breaking. All other candidates must have ABI poll homes.
   (let ((mask (ecase target
                 (:x64 egcl.abi::+x64-root-mask+)
-                (:arm64 egcl.abi::+arm64-root-mask+))))
+                (:arm64 egcl.abi::+arm64-root-mask+)
+                (:s390x egcl.abi::+s390x-root-mask+))))
     (loop for i from 1 below 32 when (logbitp i mask) collect i)))
 
 (defun parallel-moves (pairs)
@@ -51,7 +52,9 @@
     (:x64 (list egcl.abi::+x64-args-0+ egcl.abi::+x64-args-1+ egcl.abi::+x64-args-2+
                 egcl.abi::+x64-args-3+ egcl.abi::+x64-args-4+ egcl.abi::+x64-args-5+))
     (:arm64 (list egcl.abi::+arm64-args-0+ egcl.abi::+arm64-args-1+ egcl.abi::+arm64-args-2+
-                  egcl.abi::+arm64-args-3+ egcl.abi::+arm64-args-4+ egcl.abi::+arm64-args-5+))))
+                  egcl.abi::+arm64-args-3+ egcl.abi::+arm64-args-4+ egcl.abi::+arm64-args-5+))
+    (:s390x (list egcl.abi::+s390x-args-0+ egcl.abi::+s390x-args-1+ egcl.abi::+s390x-args-2+
+                  egcl.abi::+s390x-args-3+ egcl.abi::+s390x-args-4+ egcl.abi::+s390x-args-5+))))
 
 (defun entry-locations (core target bank mask)
   ;; The prologue also initializes canonical homes for baseline recovery.

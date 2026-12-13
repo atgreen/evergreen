@@ -16,7 +16,8 @@
       (when (ecase target
               (:x64 (typep value '(signed-byte 31)))
               (:arm64 (and (member op '(:add :sub))
-                           (typep value '(unsigned-byte 11)))))
+                           (typep value '(unsigned-byte 11))))
+              (:s390x (typep value '(signed-byte 31))))
         (ash value 1)))))
 
 (defun guarded-operation-p (op)
@@ -117,7 +118,7 @@
     (nreverse runs)))
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums)
-  (check-type target (member :x64 :arm64))
+  (check-type target (member :x64 :arm64 :s390x))
   (let* ((sites (make-hash-table)) singles
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
@@ -134,7 +135,7 @@
                            :blocks blocks :sites sites
                            :single-runs (and singles (single-runs (cfg-core cfg) singles sites)))))
 
-(defun build-selected-ssa (core definition revision &key (target :x64) (optimize t) guard-fixnums rotate group)
+(defun build-selected-ssa (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group)
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate :group group)
     (select-machine-function cfg regions (and optimize analysis) target guard-fixnums)))
 

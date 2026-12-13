@@ -468,13 +468,13 @@
 (defun emit-baseline-s390x (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle)
   "Return an installable s390x object for the supported T1 subset."
-  (declare (ignore encoder layout))
+  (declare (ignore layout))
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (or selected shuffle *profile-t1*)
-    (error "The s390x T1 emitter does not support profiles or T2 yet"))
+  (when (or shuffle *profile-t1*)
+    (error "The s390x T1 emitter does not support profiles or assigned T2 yet"))
   (when (> arity +stack-argument-limit+)
     (error "The s390x T1 emitter does not support packed arguments yet"))
   (let ((c (make-body-code))
@@ -570,12 +570,18 @@
               (loop for i from arity below homes do (store-home i 2)))))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
+            for replacement = (and selected (gethash id selected))
             for prior-maps = (body-code-calls c) do
         (check-type id (unsigned-byte 32))
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
         (resume id 0)
-        (case op
+        (case (if replacement :selected op)
+          (:selected
+           ;; Instruction selection proved these operations need no
+           ;; guard. The encoder reads and writes the same homes.
+           (assert (member op '(:add :sub :logand :aref :copy :constant)))
+           (funcall encoder replacement c #'load-home #'store-home))
           (:label (mark-label c (first operands)))
           (:jump (s390-branch c 15 (first operands)))
           (:constant
@@ -1035,4 +1041,5 @@
 
 (setf *object-target* +linux-s390x+
       *target-feature* :s390x
+      *machine-target* :s390x
       *baseline-emitter* #'emit-baseline-s390x)

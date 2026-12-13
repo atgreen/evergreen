@@ -17,6 +17,7 @@
 
 (defvar *object-target* +linux-x64+ "ABI target identifier written into each EGC1 header.")
 (defvar *target-feature* :x86-64 "Target architecture feature visible to compiled source.")
+(defvar *machine-target* :x64 "Instruction set the optimizing tiers select for.")
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")

@@ -196,6 +196,6 @@
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)
 
-(defun build-live-machine (core definition revision &key (target :x64) (optimize t) guard-fixnums rotate group)
+(defun build-live-machine (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group)
   (attach-liveness (build-selected-ssa core definition revision :target target :optimize optimize
                                        :guard-fixnums guard-fixnums :rotate rotate :group group)))

@@ -40,7 +40,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defstruct single-placement op inputs loads result)
 
 (defun single-register-count (target)
-  (ecase target (:x64 16) (:arm64 32)))
+  (ecase target (:x64 16) (:arm64 32) (:s390x 16)))
 
 (defun single-register-bank (target)
   ;; Reserve registers 0 and 1 for checked inputs. Each scalar occupies
@@ -306,7 +306,8 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun result-registers (target)
   (ecase target
     (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
-    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))))
+    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))
+    (:s390x (list egcl.abi::+s390x-results-0+ egcl.abi::+s390x-results-1+ egcl.abi::+s390x-results-2+))))
 
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
@@ -410,7 +411,8 @@ lets the overflow edge invert an in-place operation modulo word size."
     allocation))
 
 (defun count-register (target)
-  (ecase target (:x64 egcl.abi::+x64-count+) (:arm64 egcl.abi::+arm64-count+)))
+  (ecase target (:x64 egcl.abi::+x64-count+) (:arm64 egcl.abi::+arm64-count+)
+    (:s390x egcl.abi::+s390x-count+)))
 
 (defstruct fixed-transfer prefix tail count-register count result)
 
@@ -671,7 +673,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   (setf (machine-function-assignment machine) (assign-machine machine :bank bank))
   machine)
 
-(defun build-assigned-machine (core definition revision &key (target :x64) (optimize t) guard-fixnums rotate group
+(defun build-assigned-machine (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group
                                                          (bank (register-bank target)))
   (attach-assignment (build-live-machine core definition revision :target target :optimize optimize
                                          :guard-fixnums guard-fixnums :rotate rotate :group group)

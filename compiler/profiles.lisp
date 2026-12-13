@@ -315,7 +315,7 @@ All incoming values of a phi must qualify, including every backedge."
 (defun grouping-policy (snapshot target)
   ;; Charge every extra Core operation, including the new test and label.
   ;; Keep these experimental budgets local to a single compilation.
-  (let ((budget (ecase target (:x64 50) (:arm64 38))))
+  (let ((budget (ecase target (:x64 50) (:arm64 38) (:s390x 50))))
     (lambda (cfg test body cost)
       (let* ((site (site-for snapshot cfg (instruction-id test) egcl.abi::+profile-branch+))
              (samples (profile-samples site))
@@ -337,7 +337,8 @@ All incoming values of a phi must qualify, including every backedge."
           (decf budget cost)
           t)))))
 
-(defun build-profiled-machine (core definition revision snapshot &key (target :x64) rotate group (hoist t))
+(defun build-profiled-machine (core definition revision snapshot &key (target egcl.abi::*machine-target*)
+                                                                  rotate group (hoist t))
   "Apply site feedback before selection so allocation sees weighted edges
 and recovery uses for precisely the arithmetic guards we actually emit."
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate
@@ -415,7 +416,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
      sites)
     view))
 
-(defun profiled-inline-job (cfg snapshot resolve &key (target :x64))
+(defun profiled-inline-job (cfg snapshot resolve &key (target egcl.abi::*machine-target*))
   (let ((path (profiled-inline-path cfg snapshot resolve))
         (def (cfg-definition cfg)))
     (when path
@@ -430,7 +431,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
              (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))
-        (when (<= total (ecase target (:arm64 32) (:x64 egcl.abi::+home-limit+)))
+        (when (<= total (ecase target (:arm64 32) ((:x64 :s390x) egcl.abi::+home-limit+)))
           job)))))
 
 (defun compile-hot-entry (core definition revision batch resolve)
