@@ -261,6 +261,11 @@ GIT AND COMMIT POLICY
 You are explicitly authorized to create local Git commits throughout
 this goal without requesting permission for each commit.
 
+Follow the AI-Assisted Contributions policy in AGENTS.md. A human
+owns every change. The human committer or merger reviews the work,
+confirms it can be distributed under the project's licence and takes
+responsibility for it. Only humans may add a Signed-off-by: trailer.
+
 Work on main unless a separate branch is justified by an isolated
 experiment or substantial architectural change.
 
@@ -271,7 +276,9 @@ repository in a usable state.
 Do not accumulate an entire milestone into a single commit.
 Do not create meaningless commits merely to demonstrate activity.
 Do not rewrite published history, force-push, create a remote or
-push to a remote without separate authorization.
+push to a remote without separate authorization. The human also
+decides whether to open pull requests or send bug reports to other
+projects. Obtain explicit authorization before doing either.
 
 Review the staged diff before every commit. Exclude build artifacts,
 temporary files, credentials, unrelated changes and machine-local
@@ -307,21 +314,33 @@ For substantive changes, explain:
 - Any compatibility, ABI, representation or performance consequences.
 - How the change was verified.
 
+State which relevant tests, targets or benchmarks could not be run.
+Distinguish execution under QEMU from testing on physical hardware.
+
 Explain non-obvious reasoning. Avoid narrating the diff.
 
 Performance commits must include actual before-and-after measurements,
 the relevant platform and workload, and appropriate uncertainty when
 available. Distinguish measured improvements from expected ones.
 
-End each commit with a Beads trailer identifying the relevant issues.
+Use one trailer block in the following order. For a bug introduced by
+an identifiable commit, give its first 12 SHA characters and exact
+subject. Always include the relevant Beads issue IDs. End every commit
+containing AI-generated content with one Assisted-by: trailer per
+assistant.
 
+    Fixes: <12-character SHA> ("subject")
     Beads: eg2-2ec.1
+    Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
 
-Use multiple identifiers when appropriate.
+Use the actual assistant and model version. List only analysis tools
+that shaped the change, such as perf or llvm-dwarfdump. Omit everyday
+tools such as git, cargo, sbcl, compilers and editors. Omit the tool
+list when no analysis tools contributed.
 
-Do not include AI attribution, agent signatures, generated-by notices,
-session identifiers, conversational commentary, emojis or generic
-progress reports.
+Do not credit assistants with Co-Authored-By: trailers. Omit generated-by
+notices, session identifiers, conversational commentary, emojis and
+generic progress reports.
 
 Avoid vague subjects such as:
 
@@ -347,10 +366,12 @@ Example of a good commit message:
     This keeps the first stack map format independent of derived
     pointer relocation.
 
-    Add verifier tests for valid owner-offset pairs and malformed
-    maps.
+    Verifier tests passed for valid owner-offset pairs and malformed
+    maps on x86-64 Linux and under AArch64 QEMU. Physical AArch64
+    hardware was unavailable.
 
     Beads: eg2-2ec.1
+    Assisted-by: Codex:GPT-6
 
 Another example:
 
@@ -365,10 +386,11 @@ Another example:
     both native tiers consume the same expansion. Preserve NOTINLINE
     declarations and identity-based expansion refusal.
 
-    Exercise direct calls, FUNCALL and SETF function names in the
-    bootstrap corpus.
+    The bootstrap corpus passed for direct calls, FUNCALL and SETF
+    function names.
 
     Beads: eg2-gwu
+    Assisted-by: Claude:claude-opus-5-5
 
 These examples illustrate the desired writing style. Only describe
 changes and verification that actually occurred.
