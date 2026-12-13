@@ -92,3 +92,54 @@ about 9.5 ms. Both reserve old space for the compiler. Reusing that
 storage requires preserving the original heap until restore succeeds
 (eg2-xa3i). The measured linking and publication times give little
 reason to change executable storage for this workload.
+
+## Current compiler image at a771928
+
+The original 235 ms run had no phase timers. To isolate verification,
+we reran the same four variants on CPU 4 of the same host and toolchain,
+with 20 blocks and cold image SHA-256
+`776c995d0e4c0f068467cd8930a0831d0a95e9f4fc3160f22fb78c247784e3e8`.
+The runtime sources are identical at 286b91f and a771928. Both columns
+use the new compiler image. Before substitutes the 4103cf8 verifier.
+
+[Raw samples](linux-x64-a771928.csv) include all 80 timed launches.
+Reproduce the table with
+`python3 bench/startup/report.py <bench/startup/linux-x64-a771928.csv`.
+The report checks that exclusive startup counters sum to startup and
+that all stages plus the parent residual sum to elapsed time for every
+probe. Times are medians except for nearest-rank p95. Result runs
+through receipt of 5, tail from there through exit, and wall covers both.
+
+| Time in ms | Before | After |
+|---|---:|---:|
+| result | 205.16 | 82.72 |
+| tail | 3.22 | 3.05 |
+| wall | 208.40 | 85.81 |
+| p95 wall | 230.02 | 91.38 |
+| Read and decode (probe) | 5.08 | 5.06 |
+| Executable fingerprint (probe) | 6.60 | 6.63 |
+| Stack-map verification (probe) | 127.96 | 4.16 |
+| Other verification (probe) | 12.06 | 11.52 |
+| Allocation (probe) | 20.90 | 20.90 |
+| Link and install (probe) | 2.64 | 2.52 |
+| Publish native code (probe) | 5.73 | 5.72 |
+| Map and check core (probe) | 0.55 | 0.55 |
+| Relocate and index (probe) | 3.36 | 3.35 |
+| Other startup (probe) | 1.86 | 1.85 |
+| startup (probe) | 187.20 | 62.28 |
+| input (probe) | 20.34 | 20.28 |
+| shutdown (probe) | 1.82 | 1.80 |
+| outside (probe) | 1.84 | 1.81 |
+| wall (probe) | 210.89 | 86.38 |
+
+The 123.80 ms reduction in stack-map verification explains the
+122.59 ms improvement in ordinary median process time within the
+variation between builds. Of the 20.28 ms for the first input,
+18.94 ms went to compilation and 1.10 ms to copying the generated unit.
+Shutdown is the in-process part of the tail.
+
+The largest remaining startup category is allocation. Helper setup
+took 9.45 ms and replacement heaps took 9.32 ms. Deferring the first
+old-space reservation would require checking fallback on incompatible
+cores and preserving card indexes (eg2-xa3i). Leave that separate from
+this measurement. No further loader changes were made in this run.
