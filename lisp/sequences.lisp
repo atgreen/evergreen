@@ -657,6 +657,20 @@
                (if negate (not (funcall test-not old value)) (funcall test old value))))
            new))
 
+;;; Adapt Evergreen's whole-list path. Keep the original spine intact
+;;; while predicates run, and share the bounded scan with SUBSTITUTE.
+(defun %substitute-if (new pred seq &key key (start 0) end count from-end)
+  (if (and (listp seq) (eq start 0) (not end) (not count) (not from-end))
+      (let ((result nil))
+        (dolist (x seq (nreverse result))
+          (push (if (funcall pred (if key (funcall key x) x)) new x) result)))
+      (%filter seq start end from-end count
+               (lambda (x) (funcall pred (if key (funcall key x) x)))
+               new)))
+
+(defun %substitute-if-not (new pred seq &rest keys)
+  (apply #'%substitute-if new (lambda (x) (not (funcall pred x))) seq keys))
+
 (defun %acons (key datum alist) (cons (cons key datum) alist))
 
 (defun %pairlis (keys data &optional alist)
@@ -744,3 +758,19 @@
              (setf i (- i 1))
              (unless (%equalp (aref a i) (aref b i)) (return-from %equalp nil)))
            t))))
+
+;; Adapted from Evergreen's boot.lisp. Share the bounds so trimming
+;; both ends needs only one subsequence, even for a symbol designator.
+(defun %trim-string (bag designator left right)
+  (let* ((text (string designator)) (start 0) (end (length text)))
+    (when left
+      (loop while (and (< start end) (find (char text start) bag))
+            do (incf start)))
+    (when right
+      (loop while (and (< start end) (find (char text (1- end)) bag))
+            do (decf end)))
+    (subseq text start end)))
+
+(defun %string-trim (bag text) (%trim-string bag text t t))
+(defun %string-left-trim (bag text) (%trim-string bag text t nil))
+(defun %string-right-trim (bag text) (%trim-string bag text nil t))
