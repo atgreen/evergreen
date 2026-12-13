@@ -201,7 +201,7 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
-        (bad-list (gensym)) (exhausted (gensym))
+        (bad-list (gensym)) (exhausted (gensym)) (landings nil)
         (seen (make-hash-table))
         (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                       +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
@@ -212,6 +212,20 @@
              (store-home (index reg) (s390-stg c reg (home index) +s390-fp+))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
+             (control (action &optional key landing (index 0) (literal 0))
+               ;; control(exec, owner, action, index, key). Landing numbers
+               ;; never escape their owning body.
+               (s390-lgr c 3 +s390-fp+)
+               (s390-load-constant c 4 action)
+               (s390-load-constant c 5 (if landing (length (push landing landings)) index))
+               (cond (key (load-home 6 key))
+                     (t (s390-load-constant c 6 literal)))
+               (s390-lgr c 2 13)
+               (s390-call-helper c +exec-control+))
+             (control-status (mask)
+               ;; Branch to the transfer exit on the helper's result.
+               (s390-rre c #xb902 2 2)                    ; LTGR
+               (s390-branch c mask transfer))
              (prepare (tail)
                ;; prepare(exec, tail) is zero once the packet can hold TAIL.
                (s390-load-constant c 3 tail)
@@ -635,6 +649,50 @@
                (s390-rre c #xb902 9 9)
                (s390-branch c 7 transfer)
                (s390-capture c))))
+          ((:bind-special :write-special :read-special)
+           (destructuring-bind (home index) operands
+             (check-type index (unsigned-byte 32))
+             (control (ecase op (:bind-special +ctrl-bind+) (:write-special +ctrl-write+)
+                                (:read-special +ctrl-read+))
+                      (unless (eq op :read-special) home) nil index)
+             (s390-sil c #xe558 +exec-pending+ 13 0)      ; CGHSI
+             (s390-branch c 7 transfer)
+             (when (eq op :read-special) (store-home home 2))))
+          (:unbind-special (control +ctrl-unbind+))
+          ((:push-block :push-tags)
+           (destructuring-bind (dst &rest targets) operands
+             (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
+             (let ((base (1+ (length landings))))
+               (dolist (target targets) (push target landings))
+               (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
+             (control-status 8)
+             (store-home dst 2)))
+          (:return-from
+           (destructuring-bind (key) operands
+             (control +ctrl-return+ key)
+             (s390-branch c 15 transfer)))
+          (:go
+           (destructuring-bind (key index) operands
+             (check-type index (unsigned-byte 31))
+             (control +ctrl-go+ key nil index)
+             (s390-branch c 15 transfer)))
+          (:push-catch
+           (destructuring-bind (tag landing) operands
+             (control +ctrl-catch+ tag landing)
+             (control-status 7)))
+          ((:pop-catch :pop-target) (control +ctrl-pop+))
+          (:push-cleanup
+           (destructuring-bind (landing) operands
+             (control +ctrl-protect+ nil landing)
+             (control-status 7)))
+          (:begin-cleanup (control +ctrl-begin+))
+          (:end-cleanup
+           (control +ctrl-end+)
+           (control-status 7))
+          (:throw
+           (destructuring-bind (tag) operands
+             (control +ctrl-throw+ tag)
+             (s390-branch c 15 transfer)))
           (:pop-value
            ;; pop_value returns a 16-byte pair. The s390x ELF ABI returns
            ;; it through a buffer the caller passes in R2.
@@ -667,6 +725,14 @@
                  (s390-stg c 2 +exec-pending+ 13)
                  (unless (eq label bad-arity) (s390-branch c 15 transfer)))
       (mark-label c transfer)
+      ;; Only frames with dynamic obligations pay for dispatch, and only
+      ;; on transfer. The unwinder has installed the target's dynamic
+      ;; state and packet before it returns a landing number.
+      (when (or landings (find :bind-special operations :key #'second))
+        (control +ctrl-unwind+)
+        (loop for target in (reverse landings) for i from 1
+              do (s390-ril c #xc2c 2 i)                   ; CGFI R2,I
+                 (s390-branch c 8 target)))
       (s390-epilogue c +status-transfer+)
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
