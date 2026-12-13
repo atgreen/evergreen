@@ -67,3 +67,27 @@ fn install_target_emitted_increment() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn reuse_temporaries_within_one_region() {
+    // More than 1024 temporaries between labels. Repeated operands must
+    // release only one slot. Both packet outputs must remain distinct.
+    let expr = format!(
+        "(let ((x 0)) {} (multiple-value-bind (a b) (values x (+ x x))
+          (if (eq x 600) (values b a (+ a b)) (values 0))))",
+        "(setf x (+ x 1)) ".repeat(600)
+    );
+    for tier in ["T1", "allocated"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
+            .env("EGCL_VERIFY_SSA", "1")
+            .args(["--tier", tier, "--eval", &expr])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{tier}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.stdout, b"1200\n600\n1800\n", "{tier}");
+    }
+}
