@@ -85,6 +85,7 @@ fn native_pipeline() {
     check_profile(&files);
     check_pruned_ssa(&files);
     check_assigned(&files);
+    check_suspended_callers(&files);
     check_exit_records(&files);
     check_assigned_guards(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
@@ -275,6 +276,93 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
     // The same trusted caller and callee as check_ssa, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["REBIND-INNER"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let barriers: Vec<_> = (60..60 + 12 * word(48))
+        .step_by(12)
+        .filter(|i| word(i + 4) == egcl_runtime::abi::RETURN_BARRIER as usize)
+        .collect();
+    assert_eq!(barriers.len(), 2);
+    let fix = barriers[0];
+    let pos = obj.len() - word(44) + word(fix);
+    // Corrupt the branch condition, source operation and valid landing.
+    for at in [pos + 8, fix + 8, fix + 20] {
+        let mut bad = obj.clone();
+        bad[at] ^= 1;
+        assert!(verify(&bad).is_err());
+    }
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let install = |w: &mut Window, name: &str| {
+        let t1 = w.install(body(&format!("REBIND-{name}-T1"))).unwrap();
+        let hot = w
+            .install_specialized(body(&format!("REBIND-{name}")), t1, &[])
+            .unwrap();
+        (t1, hot)
+    };
+    let mut w = Window::reserve(3).unwrap();
+    assert_eq!(w.install(body("REBIND-INNER")), Err(LoadError::Resume));
+    let old = w.install(body("REBIND-LEAF")).unwrap();
+    let new = w.install(body("add2")).unwrap();
+    w.bind(0, old).unwrap();
+    let (base, inner) = install(&mut w, "INNER");
+    w.bind(1, inner).unwrap();
+    let (slow, outer) = install(&mut w, "OUTER");
+    let entries = (w.entry(inner), w.entry(outer));
+    // An unrelated binding and an idempotent write leave both versions live.
+    w.bind(2, new).unwrap();
+    w.bind(0, old).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(outer, &[0], Some(&mut [])) },
+        Ok(vec![6])
+    );
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(entries, (w.entry(inner), w.entry(outer)));
+    // The first addition is still +1. Both subsequent calls see +2.
+    let result = unsafe { w.invoke_rebinding(outer, &[0], &mut [], old, 0, new) }.unwrap();
+    assert_eq!(result, (Ok(vec![10]), true));
+    assert_eq!(w.last_deopts, 2);
+    assert_eq!(w.entry(inner), w.entry(base));
+    assert_eq!(w.entry(outer), w.entry(slow));
+    assert_eq!(
+        unsafe { w.invoke_values(outer, &[0], Some(&mut [])) },
+        Ok(vec![12])
+    );
+    assert_eq!(w.last_deopts, 0);
+    // Restoring the old callable does not resurrect invalidated code.
+    w.bind(0, old).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(outer, &[0], Some(&mut [])) },
+        Ok(vec![6])
+    );
+    assert_eq!(w.entry(outer), w.entry(slow));
+
+    let producer = w.install(body("REBIND-PRODUCER")).unwrap();
+    w.bind(0, producer).unwrap();
+    let (_, caller) = install(&mut w, "VALUES");
+    w.conses = egcl_runtime::heap::ConsSpace::new(8);
+    let root = w.conses.cons(14, 22).unwrap();
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(caller, &[root], &mut [], producer, 0, new) }.unwrap();
+    assert!(changed);
+    let values = result.unwrap();
+    assert_eq!(values.len(), 130);
+    assert!(values.iter().all(|v| *v == values[0]));
+    assert_ne!(values[0], root);
+    assert_eq!(w.conses.fields(values[0]), Some((14, 22)));
+    assert_eq!(w.last_deopts, 1);
+
+    let fail = w.install(body("REBIND-FAIL")).unwrap();
+    w.bind(0, fail).unwrap();
+    let (base, caller) = install(&mut w, "INNER");
+    assert_eq!(
+        unsafe { w.invoke_rebinding(caller, &[0], &mut [], fail, 0, new) }.unwrap(),
+        (Err(4), true)
+    );
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(w.entry(caller), w.entry(base));
 }
 
 fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {

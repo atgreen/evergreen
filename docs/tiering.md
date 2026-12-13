@@ -416,7 +416,26 @@ This path supports a synchronous top-frame exit with tagged values.
 Both bodies remain resident in the same window. It uses the preview
 counter marker in R11. It does not publish the general transition
 descriptor or support asynchronous inspection during the copy,
-suspended callers, unboxed materialization or inline frame expansion.
+unboxed materialization or inline frame expansion.
+
+The optional `:return-barriers` mode adds EGC1 relocation 20 at each
+normal after-call continuation. Its R11 load checks one aligned RW
+invalidation word per installed version. The loader checks complete
+coverage, operation, phase, placement immediately after publication
+and the branch over the corresponding exit. Exceptional returns
+bypass both publication and the check. Forwarding has no continuation.
+
+The single-mutator window indexes these versions by their referenced
+linkage slots. A changed binding marks dependent versions, redirects
+future entries to their own T1 bodies and then publishes the new
+callable. Restoring an old binding cannot reactivate revoked code.
+The walker uses immutable text addresses even after redirection.
+`invoke_rebinding` exercises this same publication path after a
+successful collection at a chosen body's first mapped poll.
+The native tests cover two suspended callers, 130 packet values,
+exceptional return and unrelated binding changes. No dependency
+assumptions are elided in the CLI. These probes do not implement
+concurrent rendezvous or reclaim old versions.
 
 ### Preview register allocator
 
