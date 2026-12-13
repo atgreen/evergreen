@@ -66,32 +66,41 @@
     (if (eq name 'vector)
         (if options
             (progn (setf element (car options)) (setf options (cdr options)))))
-    (let ((kind (if (eq spec 'list) :list
-                    (if (eq name 'simple-vector) :simple
-                        (if (if (eq name 'string) t (eq name 'simple-string)) :string
-                            (if (eq name 'vector)
-                                (if (eq element '*) :vector
-                                    (if (eq element t) :general
-                                        (if (eq element 'character) :string
-                                            (if (equal element '(unsigned-byte 8)) :octets)))))))))
+    (let ((kind (cond ((eq spec 'list) :list)
+                      ((eq name 'simple-vector) :simple)
+                      ((eq name 'simple-bit-vector) :simple-bits)
+                      ((eq name 'bit-vector) :bits)
+                      ((or (eq name 'string) (eq name 'simple-string)) :string)
+                      ((eq name 'vector)
+                       (cond ((eq element '*) :vector)
+                             ((eq element t) :general)
+                             ((eq element 'character) :string)
+                             ((or (eq element 'bit) (equal element '(unsigned-byte 1))) :bits)
+                             ((equal element '(unsigned-byte 8)) :octets)))))
           (dimension (if options (car options) '*)))
       (%require kind)
       (%require (null (cdr options)))
       (values kind (if (eq dimension '*) nil (%size dimension))))))
 
+(defun %vector-kind (seq)
+  (cond ((stringp seq) :string)
+        ((bit-vector-p seq) :bits)
+        ((typep seq '(vector (unsigned-byte 8))) :octets)
+        (t :general)))
+
 (defun %matches (seq kind)
-  (if (listp seq) (eq kind :list)
-      (if (eq kind :simple) (simple-vector-p seq)
-          (if (eq kind :vector) t
-              (if (stringp seq) (eq kind :string)
-                  (if (typep seq '(vector (unsigned-byte 8)))
-                      (eq kind :octets) (eq kind :general)))))))
+  (cond ((listp seq) (eq kind :list))
+        ((eq kind :simple) (simple-vector-p seq))
+        ((eq kind :simple-bits) (simple-bit-vector-p seq))
+        ((eq kind :vector) t)
+        (t (eq kind (%vector-kind seq)))))
 
 (defun %allocate (kind dimension n)
   (if dimension (%require (eq n dimension)))
-  (if (eq kind :string) (make-string n)
-      (if (eq kind :octets) (make-array n :element-type '(unsigned-byte 8))
-          (make-array n))))
+  (cond ((eq kind :string) (make-string n))
+        ((eq kind :octets) (make-array n :element-type '(unsigned-byte 8)))
+        ((or (eq kind :bits) (eq kind :simple-bits)) (make-array n :element-type 'bit))
+        (t (make-array n))))
 
 (defun %finish (kind out n)
   (if (eq kind :list)
@@ -202,8 +211,7 @@
         (dotimes (i (length data) out)
           (let ((x (aref data (- (- (length data) 1) i))))
             (unless (eq x skip) (setf out (cons x out))))))
-      (let* ((kind (if (stringp seq) :string
-                       (if (typep seq '(vector (unsigned-byte 8))) :octets :general)))
+      (let* ((kind (%vector-kind seq))
              (out (%allocate kind nil n)) (j 0))
         (dotimes (i (length data) out)
           (let ((x (aref data i)))
@@ -507,8 +515,7 @@
         (dolist (x seq) (push x result))
         result)
       (let* ((n (length seq))
-             (kind (if (stringp seq) :string
-                       (if (typep seq '(vector (unsigned-byte 8))) :octets :general)))
+             (kind (%vector-kind seq))
              (out (%allocate kind nil n)))
         (dotimes (i n out) (setf (aref out i) (aref seq (- (- n 1) i)))))))
 
@@ -536,12 +543,13 @@
 
 (defun %subseq (seq start &optional end)
   (let* ((n (%span seq start end))
-         (kind (cond ((listp seq) :list) ((stringp seq) :string)
-                     ((typep seq '(vector (unsigned-byte 8))) :octets)
-                     (t :general)))
+         (kind (if (listp seq) :list (%vector-kind seq)))
          (out (%allocate kind nil n)))
     (%replace out seq :start2 start :end2 end)
     (%finish kind out n)))
+
+(defun %copy-seq (seq)
+  (%subseq seq 0))
 
 (defun %splice-tail (first more)
   ;; Like Evergreen LIST*, allocate only the prefix. The final argument

@@ -242,6 +242,8 @@
     ("NULL" "NULL" :null) ("SYMBOL" "SYMBOLP" :symbol)
     ("CHARACTER" "CHARACTERP" :character) ("STRING" "STRINGP" :string)
     ("SIMPLE-STRING" "SIMPLE-STRING-P" :simple-string)
+    ("BIT-VECTOR" "BIT-VECTOR-P" :bit-vector)
+    ("SIMPLE-BIT-VECTOR" "SIMPLE-BIT-VECTOR-P" :simple-bit-vector)
     ("SIMPLE-VECTOR" "SIMPLE-VECTOR-P" :simple-vector)))
 
 (defun tag-kind (s name column)
@@ -333,14 +335,19 @@
                               (host-predicate name value)
                               `(,(named "FUNCALL") ',name ,value))
                          t nil)))
-                 ((and (consp type) (eq (car type) 'simple-vector)
+                 ((eq type (named "BIT")) (test '(integer 0 1) value))
+                 ((and (consp type) (eq (car type) (named "VECTOR"))
+                       (or (eq (second type) (named "BIT")) (equal (second type) '(unsigned-byte 1))))
+                  (test (cons (named "BIT-VECTOR") (cddr type)) value))
+                 ((and (consp type) (member (car type) (list 'simple-vector (named "BIT-VECTOR")
+                                                            (named "SIMPLE-BIT-VECTOR")))
                        (or (null (cdr type)) (and (consp (cdr type)) (null (cddr type)))))
                   (let ((size (if (cdr type) (second type) '*)) (key (gensym)))
-                    (cond ((eq size '*) (test 'simple-vector value))
+                    (cond ((eq size '*) (test (car type) value))
                           ((typep size '(integer 0 4294967293))
                            `(let ((,key ,value))
-                              (if ,(test 'simple-vector key)
-                                  (eql (,(if host 'length (named "LENGTH")) ,key) ,size) nil)))
+                              (if ,(test (car type) key)
+                                  (eql (,(if host 'array-total-size (named "ARRAY-TOTAL-SIZE")) ,key) ,size) nil)))
                           (t (decline)))))
                  (bounds
                   (if host
@@ -503,6 +510,8 @@
                     (values kind (car dimensions))))))
       (cond ((eq spec 'list) :list)
             ((eq name 'simple-vector) (result :simple options))
+            ((eq name (standard-name s "BIT-VECTOR")) (result :bits options))
+            ((eq name (standard-name s "SIMPLE-BIT-VECTOR")) (result :simple-bits options))
             ((member name (list (standard-name s "STRING") (standard-name s "SIMPLE-STRING")))
              (result :string options))
             ((eq name (standard-name s "VECTOR"))
@@ -510,6 +519,8 @@
                (result (cond ((eq element '*) :vector)
                              ((eq element t) :general)
                              ((eq element (standard-name s "CHARACTER")) :string)
+                             ((or (eq element (standard-name s "BIT"))
+                                  (equal element '(unsigned-byte 1))) :bits)
                              ((equal element '(unsigned-byte 8)) :octets))
                        (rest options))))))))
 
@@ -545,6 +556,7 @@
                    (case kind
                      (:discard nil)
                      (:string (list (standard-name s "MAKE-STRING") size))
+                     ((:bits :simple-bits) `(,make-array ,size :element-type ',(standard-name s "BIT")))
                      (:octets `(,make-array ,size :element-type '(unsigned-byte 8)))
                      (t (list make-array size))))
                  (identity-test (seq listp)
@@ -556,10 +568,13 @@
                                       (standard-name s "SIMPLE-STRING"))
                                   (list (standard-name s "SIMPLE-STRING-P") seq)
                                   (identity-string seq)))
+                     (:bits (list (standard-name s "BIT-VECTOR-P") seq))
+                     (:simple-bits (list (standard-name s "SIMPLE-BIT-VECTOR-P") seq))
                      (:octets (identity-octets seq))
                      (:general `(if ,listp nil
                                     (if ,(identity-string seq) nil
-                                        (not ,(identity-octets seq)))))))
+                                        (if (,(standard-name s "BIT-VECTOR-P") ,seq) nil
+                                            (not ,(identity-octets seq))))))))
                  (identity-string (seq) (list (standard-name s "STRINGP") seq))
                  (identity-octets (seq)
                    (list (standard-name s "TYPEP") seq

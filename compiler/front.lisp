@@ -99,7 +99,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
                            (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
-                           (member op '("ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
+                           (member op '("ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING-EQUAL" "CHAR-UPCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
@@ -163,7 +163,7 @@ slots. Assign each ID before following any edge, including backedges."
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
-                                     '("ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
+                                     '("BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                        "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
            (array-operators (mapcar (lambda (name) (standard-name s name))
                                     '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF")))
@@ -304,6 +304,9 @@ slots. Assign each ID before following any edge, including backedges."
                      (:element-type
                       (cond ((equal value (list 'quote (standard-name s "CHARACTER")))
                              (setf mode :string))
+                            ((and (not stringp) (or (equal value (list 'quote (standard-name s "BIT")))
+                                                    (equal value '(quote (unsigned-byte 1)))))
+                             (setf mode :bits))
                             ((and (not stringp) (equal value '(quote (unsigned-byte 8))))
                              (setf mode :octets))
                             ((and (not stringp) (or (eq value t) (equal value '(quote t)))))
@@ -315,7 +318,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (args (inputs (cons size (mapcar #'cdr ordered)) vars))
                         (homes (pairlis (mapcar #'car ordered) (cdr args)))
                         (initial (or (cdr (assoc :initial-element homes))
-                                     (constant (case mode (:octets 0) (:string (code-char 0))))))
+                                     (constant (case mode ((:bits :octets) 0) (:string (code-char 0))))))
                         (contents (cdr (assoc :initial-contents homes)))
                         (fill (cdr (assoc :fill-pointer homes)))
                         (adjustable (cdr (assoc :adjustable homes))))
@@ -723,6 +726,12 @@ slots. Assign each ID before following any edge, including backedges."
                     (destructuring-bind (key table &optional default) (cdr place)
                       (return-from expanded-expr
                         (named-call (list (intern "%PUT" hashes) key table default rhs) vars nil))))
+                  (when (and (consp place)
+                             (member (car place) (list (standard-name s "BIT") (standard-name s "SBIT"))))
+                    (destructuring-bind (v i) (cdr place)
+                      (return-from expanded-expr
+                        (library-call (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
+                                      (inputs (list v i rhs) vars)))))
                   (when (and (consp place) (eq (car place) (standard-name s "FILL-POINTER")))
                     (destructuring-bind (v) (cdr place)
                       (return-from expanded-expr (library-call "%SET-FILL" (inputs (list v rhs) vars)))))

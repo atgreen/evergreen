@@ -23,7 +23,7 @@
   (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref)))
 
 (defun array-layouts ()
-  (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+
+  (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+ egcl.abi::+bit-vector-layout+
         egcl.abi::+latin1-string-layout+ egcl.abi::+bmp-string-layout+ egcl.abi::+string-layout+))
 
 (defvar *allocated-tests* t "Consume allocated operands in loop tests.")

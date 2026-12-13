@@ -73,16 +73,26 @@ cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
     sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
 } >"$out/codecs.lisp"
 cat "$out/codecs.lisp" tests/selfhost/complex.lisp >"$out/complex.lisp"
+cat "$out/abi.lisp" tests/selfhost/bits.lisp >"$out/bits.lisp"
 for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex; do
+for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex bits; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do
         target/release/egcl --tier "$tier" --script "$out/$module.lisp" >"$out/actual"
         diff -u "$out/reference" "$out/actual"
+        if [[ $module == bits ]]; then
+            for entry in bad-store bad-index bad-sbit bad-fill bad-bit; do
+                if target/release/egcl --tier "$tier" --entry "$entry" --script "$out/bits.lisp" 2>"$out/error"; then
+                    echo "Accepted $entry in $tier" >&2
+                    exit 1
+                fi
+                grep -q 'type error' "$out/error" || { cat "$out/error" >&2; exit 1; }
+            done
+        fi
         if [[ $module == complex ]]; then
             target/release/egcl --tier "$tier" --entry ratio-parts --script "$out/complex.lisp" 3/2 >"$out/ratio"
             diff -u <(printf 'T\nT\n3\nT\n') "$out/ratio"

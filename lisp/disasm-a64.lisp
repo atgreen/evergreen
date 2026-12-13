@@ -103,6 +103,7 @@
                  ((is #xffe0fc1f #x1e202000) (ins "fcmp" (fp n) (fp m)))
                  ((is #xffe0dc00 #x1e200800)
                   (ins (if (logbitp 13 w) "fadd" "fmul") (fp d) (fp n) (fp m)))
+                 ((is #x7fe0fc00 #x1ac02400) (ins "lsrv" rd rn rm))
                  ((is #xffc00000 #xd3400000)
                   (let ((r (field w 6 16)) (s (field w 6 10)))
                     (cond ((= s 63) (ins "lsr" rd rn (imm r)))

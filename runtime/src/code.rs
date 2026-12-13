@@ -293,6 +293,9 @@ unsafe extern "C" fn allocate_vector(
         (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
             objects.octets(size >> 1, (initial >> 1) as u8)
         }
+        (4, &[size, initial]) if size & 1 == 0 && matches!(initial, 0 | 2) => {
+            objects.bits(size >> 1, initial == 2)
+        }
         (3, &[size, initial]) if size & 1 == 0 => {
             crate::data::character(initial).and_then(|ch| objects.filled_string(size >> 1, ch))
         }

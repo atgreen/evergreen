@@ -348,7 +348,7 @@ impl ConsSpace {
                 }
             }
         }
-        evacuation.stats.vector_moves += evacuation.objects.octet_moves;
+        evacuation.stats.vector_moves += evacuation.objects.packed_moves;
         evacuation
             .objects
             .finish(&mut self.objects, &mut self.hashes);

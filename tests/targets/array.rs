@@ -9,6 +9,7 @@ pub fn check(w: &mut Window, mut install: impl FnMut(&mut Window, usize) -> usiz
     let character = |code: usize| (code << 4) | CHARACTER_TAG as usize;
     let cases = [
         (SIMPLE_VECTOR_LAYOUT, [2, 84], 84),
+        (BIT_VECTOR_LAYOUT, [2, 0], 2),
         (OCTET_VECTOR_LAYOUT, [0xff01, 0], 510),
         (LATIN1_STRING_LAYOUT, [0xe961, 0], character(0xe9)),
         (BMP_STRING_LAYOUT, [0x03bb0061, 0], character(0x3bb)),
@@ -26,6 +27,15 @@ pub fn check(w: &mut Window, mut install: impl FnMut(&mut Window, usize) -> usiz
                 assert_eq!(unsafe { w.invoke(hot, &[ptr, bad]) }, Err(2));
                 assert_eq!(w.last_deopts, 1);
             }
+        }
+        let bits = Array([(4 << 32) | BIT_VECTOR_LAYOUT as usize, 256, 1 << 63, 1]);
+        let ptr = bits.0.as_ptr().expose_provenance() + HEAP_TAG as usize;
+        for i in [0, 62, 63, 64, 65, 127] {
+            assert_eq!(
+                unsafe { w.invoke(hot, &[ptr, 2 * i]) }.unwrap()[1],
+                2 * usize::from(matches!(i, 63 | 64))
+            );
+            assert_eq!(w.last_deopts, usize::from(expected != BIT_VECTOR_LAYOUT));
         }
         assert_eq!(unsafe { w.invoke(hot, &[0, 0]) }, Err(2));
         assert_eq!(w.last_deopts, 1);

@@ -224,6 +224,11 @@
       (helper "CHAR-CODE" #'char-code)
       (helper "SYMBOLP" #'symbolp)
       (helper "VECTOR" #'vector)
+      (helper "BIT" #'bit)
+      (helper "SBIT" #'sbit)
+      (helper "BIT-VECTOR-P" #'bit-vector-p)
+      (helper "SIMPLE-BIT-VECTOR-P" #'simple-bit-vector-p)
+      (helper "COPY-SEQ" #'copy-seq)
       (helper "SVREF" #'svref)
       (helper "MEMBER" #'member)
       ;; Quoted target names bypass the lexical wrappers in COMPILE-HELPER.

@@ -94,6 +94,12 @@ padding. An old vector's elements 61 and 62 occupy different 512-byte
 cards. The private packed argument buffer remains separately owned by
 the calling convention.
 
+Packed bit vectors use heap tag 7 and layout 12. A tagged bit count
+follows the header. Bit I occupies bit (I mod 64) of payload word
+floor(I/64), least significant bit first. Allocation clears padding.
+The collector moves the whole leaf without tracing payload words.
+Adjustable bit vectors use the same traced wrapper as other vectors.
+
 Packed octet vectors use heap tag 7 and layout 8. The second word holds
 the tagged byte count. Payload bytes follow contiguously. The header
 counts whole words including the two-word prefix and the last partial
@@ -109,7 +115,7 @@ publishes a new backing through the descriptor's slot barrier. AREF
 stores into general vectors mark the backing object's card, including
 when a descriptor and its backing belong to different generations.
 
-The bootstrap heap accepts ordinary instance layout IDs from 12 through
+The bootstrap heap accepts ordinary instance layout IDs from 13 through
 #xffffffff. Each heap records the logical width on first allocation and
 rejects conflicting widths for its lifetime. The low 32 bits of the header
 hold the ID. The high 32 count the header and tagged slots in words,

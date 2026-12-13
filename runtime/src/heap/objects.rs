@@ -22,7 +22,7 @@ pub(super) struct Block([usize; 2]);
 pub(super) enum Object {
     Double(Box<Block>),
     String(PackedString),
-    Octets(Box<[Block]>),
+    PackedVector(Box<[Block]>),
     Slots(Box<[Block]>),
 }
 
@@ -40,7 +40,7 @@ impl Object {
                 std::ptr::from_ref(&**block).expose_provenance() + HEAP_TAG as usize
             }
             Self::String(s) => s.tagged(),
-            Self::Octets(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
+            Self::PackedVector(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::Slots(words) => {
                 words.as_ptr().expose_provenance()
                     + match words[0].0[0] as u32 {
@@ -56,14 +56,14 @@ impl Object {
         match self {
             Self::Double(_) => size_of::<Block>(),
             Self::String(s) => s.bytes(),
-            Self::Slots(words) | Self::Octets(words) => size_of_val(&**words),
+            Self::Slots(words) | Self::PackedVector(words) => size_of_val(&**words),
         }
     }
 
     fn header(&self) -> Option<usize> {
         match self {
             Self::Slots(words) => Some(words[0].0[0]),
-            Self::Double(_) | Self::String(_) | Self::Octets(_) => None,
+            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => None,
         }
     }
 
@@ -82,7 +82,7 @@ impl Object {
     pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
         let words: &[Block] = match self {
             Self::Slots(words) => words,
-            Self::Double(_) | Self::String(_) | Self::Octets(_) => &[],
+            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => &[],
         };
         words
             .iter()
@@ -150,16 +150,44 @@ impl Objects {
 
     // A leaf has no tagged fields, even when its bytes look like pointers.
     pub(crate) fn octets(&mut self, len: usize, initial: u8) -> Option<usize> {
-        let count = u32::try_from(len.div_ceil(8)).ok()?.checked_add(2)?;
+        self.packed_vector(
+            crate::abi::OCTET_VECTOR_LAYOUT,
+            len,
+            len.checked_mul(8)?,
+            initial,
+        )
+    }
+
+    pub(crate) fn bits(&mut self, len: usize, initial: bool) -> Option<usize> {
+        self.packed_vector(
+            crate::abi::BIT_VECTOR_LAYOUT,
+            len,
+            len,
+            if initial { 255 } else { 0 },
+        )
+    }
+
+    fn packed_vector(
+        &mut self,
+        layout: u32,
+        len: usize,
+        bits: usize,
+        initial: u8,
+    ) -> Option<usize> {
+        let count = u32::try_from(bits.div_ceil(64)).ok()?.checked_add(2)?;
         let mut blocks = Vec::new();
         let size = (count as usize).div_ceil(2);
         blocks.try_reserve_exact(size).ok()?;
-        blocks.push(Block([
-            header(crate::abi::OCTET_VECTOR_LAYOUT, count).ok()? as usize,
-            len << 1,
-        ]));
+        blocks.push(Block([header(layout, count).ok()? as usize, len << 1]));
         blocks.resize(size, Block([usize::from_ne_bytes([initial; 8]); 2]));
-        self.insert(Object::Octets(blocks.into_boxed_slice()))
+        if !count.is_multiple_of(2) {
+            blocks[size - 1].0[1] = 0;
+        }
+        if !bits.is_multiple_of(64) {
+            let last = count as usize - 1;
+            blocks[last / 2].0[last % 2] &= (1usize << (bits % 64)) - 1;
+        }
+        self.insert(Object::PackedVector(blocks.into_boxed_slice()))
     }
 
     pub(crate) fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
@@ -381,7 +409,7 @@ impl Objects {
 #[derive(Default)]
 pub(super) struct Copies {
     forward: HashMap<usize, usize>,
-    pub(super) octet_moves: usize,
+    pub(super) packed_moves: usize,
     survivors: HashMap<usize, Object>,
 }
 
@@ -404,7 +432,7 @@ impl Copies {
         match copy {
             Object::Double(_) => {}
             Object::String(_) => space.string_moves += 1,
-            Object::Octets(_) => self.octet_moves += 1,
+            Object::PackedVector(_) => self.packed_moves += 1,
             Object::Slots(_) => work.push(super::Destination::Slots(target)),
         }
         if space.survivors.contains_key(&value) {
@@ -606,29 +634,36 @@ mod tests {
     }
 
     #[test]
-    fn octet_payload_is_never_traced_or_rewritten() {
-        let mut heap = ConsSpace::new(4);
-        let mut roots = [heap.objects.octets(17, 0xff).unwrap()];
-        let hash = heap.identity_hash(roots[0]).unwrap();
-        let dead = heap.cons(10, 12).unwrap();
-        let Object::Octets(words) = heap.objects.fresh.get_mut(&roots[0]).unwrap() else {
-            panic!()
-        };
-        assert_eq!(words.len(), 3);
-        words[1].0[0] = dead;
-        for pass in 0..3 {
-            let report = heap.collect(&mut roots, pass == 2).unwrap();
-            assert_eq!(report.vector_moves, usize::from(pass != 2));
-            assert_eq!(report.copied + report.promoted, 0);
-            assert_eq!(heap.identity_hash(roots[0]), Some(hash));
-            let Object::Octets(data) = heap.objects.get(roots[0]).unwrap() else {
+    fn packed_payloads_are_never_traced_or_rewritten() {
+        for bits in [false, true] {
+            let mut heap = ConsSpace::new(4);
+            let mut roots = [if bits {
+                heap.objects.bits(129, true)
+            } else {
+                heap.objects.octets(17, 0xff)
+            }
+            .unwrap()];
+            let hash = heap.identity_hash(roots[0]).unwrap();
+            let dead = heap.cons(10, 12).unwrap();
+            let Object::PackedVector(words) = heap.objects.fresh.get_mut(&roots[0]).unwrap() else {
                 panic!()
             };
-            assert_eq!(data[1].0, [dead, usize::MAX]);
-            assert_eq!(data[2].0[0] & 255, 255);
-            assert!(!heap.store_element(roots[0], 0, 2));
+            assert_eq!(words.len(), 3);
+            words[1].0[0] = dead;
+            for pass in 0..3 {
+                let report = heap.collect(&mut roots, pass == 2).unwrap();
+                assert_eq!(report.vector_moves, usize::from(pass != 2));
+                assert_eq!(report.copied + report.promoted, 0);
+                assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+                let Object::PackedVector(data) = heap.objects.get(roots[0]).unwrap() else {
+                    panic!()
+                };
+                assert_eq!(data[1].0, [dead, usize::MAX]);
+                assert_eq!(data[2].0, [if bits { 1 } else { 255 }, 0]);
+                assert!(!heap.store_element(roots[0], 0, 2));
+            }
+            heap.collect(&mut [], true).unwrap();
+            assert_eq!(heap.identity_hash(roots[0]), None);
         }
-        heap.collect(&mut [], true).unwrap();
-        assert_eq!(heap.identity_hash(roots[0]), None);
     }
 }

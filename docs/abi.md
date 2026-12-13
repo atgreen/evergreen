@@ -294,11 +294,15 @@ store a cons car or cdr with the usual generational barrier. All three
 stores return the supplied value. Lisp handles indicator identity, order,
 and destructive replacement and removal.
 
-## Boxed binary64 and complex numbers
+## Packed bit vectors, boxed binary64 and complex numbers
 
-Rebuild older native objects for tag version 3, call version 5 and
-primitive version 21. Layout 10 now identifies a two-word heap object
-with one untraced binary64 payload. User instance layouts begin at 12.
+Rebuild older native objects for tag version 4, call version 5 and
+primitive version 22. Layout 12 identifies packed bit vectors.
+Vector allocation mode 4 accepts a tagged length and a tagged bit.
+User instance layouts begin at 13.
+
+Layout 10 identifies a two-word heap object with one untraced
+binary64 payload.
 The constructor accepts two unsigned 32-bit fixnums, low word first.
 Both tiers preserve the inputs across the allocation poll. Extraction
 checks the heap tag and layout before reading either half.

@@ -204,12 +204,14 @@
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
         (:simple-string (check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :double-float :complex)
+        ((:symbol :simple-vector :ratio :double-float :complex :bit-vector :simple-bit-vector)
+         (when (eq kind :bit-vector) (unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (check-rax-tag c +heap-tag+ miss)
          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+))
                    (ecase kind
                      (:symbol +symbol-layout+)
+                     ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
                      (:complex +complex-layout+)
                      (:double-float +double-layout+)
                      (:ratio +ratio-layout+)
@@ -237,13 +239,17 @@
   ;; replaces RAX before any safepoint can observe an interior address.
   (cond ((= layout +simple-vector-layout+)
          (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+)))
+        ((= layout +bit-vector-layout+)
+         ;; BT with a memory operand selects the word as well as its bit.
+         (octets c #x49 #xd1 #xeb #x4c #x0f #xa3 #x58 (- 16 +heap-tag+)
+                   #x0f #x92 #xc0 #x0f #xb6 #xc0))
         ((= layout +string-layout+) (octets c #x42 #x8b #x44 #x58 (- 16 +heap-tag+)))
         ((= layout +bmp-string-layout+) (octets c #x42 #x0f #xb7 #x44 #x18 (- 16 +heap-tag+)))
         (t (assert (or (= layout +latin1-string-layout+) (= layout +octet-vector-layout+)))
            (octets c #x49 #xd1 #xeb #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+)))))
 
 (defun emit-array-tag (c layout)
-  (cond ((= layout +octet-vector-layout+) (octets c #x48 #xd1 #xe0))
+  (cond ((or (= layout +octet-vector-layout+) (= layout +bit-vector-layout+)) (octets c #x48 #xd1 #xe0))
         ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
 (defun emit-string-ref (c load-index failure &optional unwrapped)
@@ -573,11 +579,13 @@
       (if-layout +simple-vector-layout+ words)
       (case op
         (:array-size
+         (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
          (check-simple-string c failure))
         ((:svref :svstore) (jump failure))
         (otherwise
-         (let ((octets (gensym)))
+         (let ((octets (gensym)) (bits (gensym)))
+           (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
                  (store-character
@@ -586,6 +594,24 @@
                   (funcall store-character)
                   (jump done))
                  (t (jump failure)))
+           (mark-label c bits)
+           (index)
+           (if load-byte
+               (let ((clear (gensym)))
+                 (octets c #x49 #xd1 #xeb)
+                 (funcall load-byte)
+                 (octets c #x48 #x85 #xd2 #x0f #x84)
+                 (reference c 0 clear)
+                 (octets c #x48 #x83 #xfa 2 #x0f #x85)
+                 (reference c 0 failure)
+                 (octets c #x4c #x0f #xab #x58 (- 16 +heap-tag+)) ; BTS
+                 (jump done)
+                 (mark-label c clear)
+                 (octets c #x4c #x0f #xb3 #x58 (- 16 +heap-tag+))) ; BTR
+               (progn
+                 (emit-array-payload c +bit-vector-layout+)
+                 (emit-array-tag c +bit-vector-layout+)))
+           (jump done)
            (mark-label c octets)
            (index)
            (if load-byte
@@ -625,17 +651,17 @@
        (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
        (reference c 0 failure))
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :string)
+      ((:fill :octets :bits :string)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (emit-fixnum-guard c 0 (- #xffffffff 2) failure)
-       (when (eq mode :octets)
+       (when (member mode '(:octets :bits))
          (load-input 0 (second inputs))
-         (emit-fixnum-guard c 0 255 failure))
+         (emit-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
        (when (eq mode :string)
          (load-input 0 (second inputs))
          (check-rax-tag c +character-tag+ failure))
-       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3))
+       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
                          inputs homes transfer))
       ((:store :svstore :char-store)
        (destructuring-bind (owner index value) inputs

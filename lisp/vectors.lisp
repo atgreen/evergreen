@@ -3,6 +3,22 @@
 (defstruct (%vector (:constructor %make (storage fill adjustable)) (:copier nil))
   storage fill adjustable)
 
+(defun %bit (v i)
+  (%require (bit-vector-p v))
+  (aref v i))
+
+(defun %sbit (v i)
+  (%require (simple-bit-vector-p v))
+  (aref v i))
+
+(defun %set-bit (v i value)
+  (%require (bit-vector-p v))
+  (setf (aref v i) value))
+
+(defun %set-sbit (v i value)
+  (%require (simple-bit-vector-p v))
+  (setf (aref v i) value))
+
 (defun %checked-fill (storage fill)
   (%require (typep fill '(integer 0 4294967293)))
   (%require (typep (- (array-total-size storage) fill) '(integer 0 4294967293)))
@@ -48,6 +64,7 @@
           (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
                  (size (+ index delta))
                  (next (cond ((stringp storage) (make-string size))
+                             ((bit-vector-p storage) (make-array size :element-type 'bit))
                              ((typep storage '(vector (unsigned-byte 8)))
                               (make-array size :element-type '(unsigned-byte 8)))
                              (t (make-array size)))))
