@@ -114,6 +114,13 @@ at observation time. The forced CLI links the whole unit first and
 uses the same API synchronously.
 
 The x86-64 installer checks freshness before allocating space.
+Direct and queued x86-64 installation share one frame check. A candidate
+with no transfers to T1 may reserve its own spill slots. Check every
+transfer independently. Legacy jumps retain SP and require identical
+frame size and tagged extent. Shrinking exits and inline reconstruction
+must restore the exact T1 extent. OSR imports must match the original
+operation, home count and packet depth.
+
 Both targets check again at promotion, under exclusive window access.
 The candidate must name the exact baseline and cover its inline
 identity guards and revocable linkage dependencies with the ticket.

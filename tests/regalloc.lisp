@@ -116,6 +116,8 @@
                (lower-seed s (read-target w in) nil)))
        (plan (entry-guards (build-ssa core 216 1))))
   (assert (equalp plan #((-2 . 2) (:vector . 5))))
+  (egcl.abi::save-test "BOUNDED-PADDED" 216 1 2 (+ 2 (core-function-homes core))
+                       (core-function-operations core))
   (egcl.abi::save-test "BOUNDED" 216 1 2 (core-function-homes core)
                        (core-function-operations core))
   (save-body (pathname (second sb-ext:*posix-argv*)) "BOUNDED-SPEC"

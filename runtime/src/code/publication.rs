@@ -97,29 +97,10 @@ impl Window {
     ) -> Result<usize, LoadError> {
         self.validate_compilation(job)?;
         let mut observed = Vec::new();
-        let mut independent = obj.metadata.osr_entries.is_empty();
         for (_, patch) in &obj.patches {
-            match patch {
-                Destination::Expected(_, slot) => {
-                    observed.push(job.bindings.get(slot).ok_or(LoadError::Stale)?.0);
-                }
-                Destination::Resume(..)
-                | Destination::Inline(_)
-                | Destination::ReturnBarrier(_) => independent = false,
-                _ => {}
+            if let Destination::Expected(_, slot) = patch {
+                observed.push(job.bindings.get(slot).ok_or(LoadError::Stale)?.0);
             }
-        }
-        if independent && observed.is_empty() {
-            let a = &self.bodies[job.owner].metadata;
-            let b = &obj.metadata;
-            if a.definition != b.definition
-                || a.revision != b.revision
-                || a.arity != b.arity
-                || a.rest_start != b.rest_start
-            {
-                return Err(LoadError::Resume);
-            }
-            return self.install_body(obj, Some(job.owner), &[], false, 0);
         }
         self.install_specialized(obj, job.owner, &observed)
     }
