@@ -18,6 +18,8 @@
 (defstruct (allocation (:constructor allocation (locations recipes)))
   locations recipes)
 
+(defvar *graph-check* nil)
+
 (define-condition t2-decline (error)
   ((name :initarg :name :reader decline-name)
    (site :initarg :site :reader decline-site)

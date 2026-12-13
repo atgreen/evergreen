@@ -31,9 +31,15 @@ const COMPILER: &str = compiler!(
     "optimize",
     "regalloc",
     "facts",
-    "x64",
-    "preview"
+    "x64"
 );
+const GRAPH_CHECK: &str = concat!(
+    include_str!("../../../../compiler/cfg.lisp"),
+    "\n",
+    include_str!("../../../../compiler/pruned.lisp"),
+    "\n(setf *graph-check* #'build-pruned-ssa)\n"
+);
+const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
 Usage: egcl [--provider FILE]... [--tier T1|T2] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--provider FILE]... [--tier T1|T2] [--trace] --eval FORM
@@ -49,7 +55,14 @@ fn compile(args: [&str; 4], providers: &[String]) -> Result<Vec<u8>, String> {
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot launch SBCL cross-compiler: {e}"))?;
-    let written = child.stdin.take().unwrap().write_all(COMPILER.as_bytes());
+    let written = (|| {
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(COMPILER.as_bytes())?;
+        if args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1") {
+            input.write_all(GRAPH_CHECK.as_bytes())?;
+        }
+        input.write_all(PREVIEW.as_bytes())
+    })();
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
         return Err(if output.status.code() == Some(1) {

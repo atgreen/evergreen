@@ -8,6 +8,7 @@ fn run(args: &[&str], expected: Result<&str, &str>) -> String {
     // The binary must find its compiler independently of the checkout cwd.
     let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
         .args(args)
+        .env("EGCL_VERIFY_SSA", "1")
         .current_dir(std::env::temp_dir())
         .output()
         .unwrap();
@@ -38,6 +39,10 @@ fn tiers_and_recovery() {
         let name = if tier == "ssa" { "T2 mode=stack" } else { tier };
         assert!(log.contains(&format!("tier={name} entry=MAIN definitions=3")));
         assert!(log.contains("deoptimizations=0"));
+        assert_eq!(
+            log.contains("verified pruned SSA for 3 definitions"),
+            tier != "T1"
+        );
         if tier == "T2" {
             assert!(log.contains("guards=2"));
         }
