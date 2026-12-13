@@ -163,6 +163,14 @@ impl Unit {
                 .ends_with(&[0xf9402b89, 0xb40000e9, 0xaa1c03e0, 0xaa1d03e1, 0x10000042])
             {
                 (Site::Poll, 4)
+            } else if before.ends_with(&[
+                helper_load(EXEC_CHECKPOINT),
+                0xb4000129,
+                0xaa1c03e0,
+                0xaa1d03e1,
+                0x10000042,
+            ]) {
+                (Site::Poll, 15)
             } else if before.ends_with(&[0xaa1c03e0, helper_load(EXEC_CONTROL)]) {
                 // Control records use the native frame pointer as owner.
                 let [.., 0xaa1d03e1, action, _, _] = before else {
@@ -191,7 +199,7 @@ impl Unit {
         }
         if !required.into_iter().eq(records
             .chunks_exact(3)
-            .filter(|r| r[1] != 6)
+            .filter(|r| !matches!(r[1], 6 | 13 | 14))
             .map(|r| (r[0], if matches!(r[1], 11 | 12) { 10 } else { r[1] })))
         {
             return Err(LoadError::Fixup);
@@ -405,6 +413,11 @@ fn inline_targets(
 }
 
 impl Window {
+    /// Canonical entry installed alongside an Arm OSR target.
+    pub fn arm64_osr_baseline(&self, target: usize) -> Option<usize> {
+        self.bodies.get(target)?.osr_baseline
+    }
+
     /// Install one trusted compiler unit and its optional canonical fallback.
     /// This validates transport and maps, not arbitrary native instructions.
     pub fn install_arm64(&mut self, text: &[u8], section: &[u8]) -> Result<usize, LoadError> {
@@ -513,11 +526,14 @@ impl Window {
             let end = next.first().map_or(text.len(), |&pc| pc as usize);
             let body = code.get(base / 4..end / 4).ok_or(LoadError::Bounds)?;
             // Inline sites and original T1 entries use unit-relative PCs.
-            // A paired fallback has only the ordinary call and poll records.
-            if (base != 0 || !next.is_empty()) && sites.chunks_exact(3).any(|r| r[1] >= 6) {
+            // OSR is local to paired bodies and cannot mix with inline sites.
+            if (base != 0 || !next.is_empty())
+                && sites.chunks_exact(3).any(|r| (6..=12).contains(&r[1]))
+            {
                 return Err(LoadError::Resume);
             }
-            let meta = unit.metadata(body, header[0], header[2], sites)?;
+            let mut meta = unit.metadata(body, header[0], header[2], sites)?;
+            arm_osr(&mut meta, body, header[0], homes, header[2], sites)?;
             let targets = inline_targets(&frames, body, sites)?;
             if !frames.is_empty()
                 && (!next.is_empty() || sites.chunks_exact(3).any(|r| matches!(r[1], 2 | 6)))
@@ -572,6 +588,18 @@ impl Window {
         if parts.is_empty() || extent > WINDOW - start || (revocable && parts.len() != 2) {
             return Err(LoadError::Bounds);
         }
+        let entries = &parts[0].2.osr_entries;
+        let sources = parts.get(1).map_or(&[][..], |p| p.2.osr_sources.as_slice());
+        if entries.len() != sources.len()
+            || entries.iter().any(|e| {
+                !sources
+                    .iter()
+                    .any(|s| s.operation == e.operation && s.depth == e.depth)
+            })
+        {
+            return Err(LoadError::Resume);
+        }
+        let osr = !entries.is_empty();
         self.protect(start, extent, RW)?;
         let entry = unsafe { self.base.as_ptr().add(start) };
         for (i, &id) in originals.iter().enumerate() {
@@ -616,7 +644,7 @@ impl Window {
             self.bodies.push(Body {
                 start: start + offset,
                 len,
-                osr_baseline: None,
+                osr_baseline: (osr && offset == 0).then_some(id + 1),
                 specialized: paired && offset == 0,
                 revocation: if offset == 0 { revocation } else { None },
                 callable,
@@ -626,4 +654,123 @@ impl Window {
         self.next += extent;
         Ok(id)
     }
+}
+
+// The assembler resolves intra-unit branches. Decode the import path
+// before making the pair executable. No helper or poll may interrupt it.
+fn arm_import(code: &[u32], pc: u32, header: u32, homes: u32, total: u32) -> Option<(u32, usize)> {
+    let mut at = pc as usize / 4;
+    let depth = arm_depth(*code.get(at)?)?;
+    let size = (total * 8).next_multiple_of(16);
+    if *code.get(at + 1)? != 0xd10003bf | (size << 10) {
+        return None;
+    }
+    at += 2;
+    let store = |slot: u32, reg: u32| 0xf80003a0 | ((512 - 8 * (slot + 1)) << 12) | reg;
+    for i in homes..total {
+        if *code.get(at)? != store(i, 31) {
+            return None;
+        }
+        at += 1;
+    }
+    let mut sources = BTreeSet::new();
+    let mut dests = BTreeSet::new();
+    loop {
+        let op = *code.get(at)?;
+        if op >> 26 == 5 {
+            let delta = ((op << 6) as i32 >> 6) as i64;
+            if header >= pc || at as i64 + delta != i64::from(header / 4) {
+                return None;
+            }
+            return Some((depth, dests.len()));
+        }
+        let reg = op & 31;
+        let home = (0..homes).find(|&i| op == store(i, reg) | (1 << 22))?;
+        if !sources.insert(home) {
+            return None;
+        }
+        at += 1;
+        let dst = if reg == 0 {
+            let write = *code.get(at)?;
+            at += 1;
+            32 + (homes..total).find(|&i| write == store(i, 0))?
+        } else if ARM64_ROOT_MASK & (1 << reg) != 0 {
+            reg
+        } else {
+            return None;
+        };
+        if !dests.insert(dst) {
+            return None;
+        }
+    }
+}
+
+fn arm_depth(op: u32) -> Option<u32> {
+    (op & !0x1fffe0 == 0xd2800009).then_some((op >> 5) & 0xffff)
+}
+
+fn arm_osr(
+    meta: &mut Metadata,
+    code: &[u32],
+    base: u32,
+    homes: u32,
+    total: u32,
+    records: &[u32],
+) -> Result<(), LoadError> {
+    use crate::osr::Entry;
+    let mut headers = std::collections::BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for r in records.chunks_exact(3).filter(|r| r[1] >= 13) {
+        let operation = r[2];
+        let pc = r[0]
+            .checked_sub(base)
+            .filter(|p| p % 4 == 0 && (*p as usize / 4) < code.len())
+            .ok_or(LoadError::Resume)?;
+        match r[1] {
+            13 if base == 0 && seen.insert(operation) => {
+                headers.insert(operation, pc);
+            }
+            14 if base == 0 => {
+                let header = headers.remove(&operation).ok_or(LoadError::Resume)?;
+                let (depth, imports) =
+                    arm_import(code, pc, header, homes, total).ok_or(LoadError::Resume)?;
+                meta.osr_entries.push(Entry {
+                    operation,
+                    pc,
+                    depth,
+                    homes,
+                    imports,
+                });
+            }
+            15 if base != 0 && seen.insert(operation) => {
+                let [0xb4000080, 0xf100041f, branch, 0xd61f0000, marker, ..] =
+                    &code[pc as usize / 4..]
+                else {
+                    return Err(LoadError::Resume);
+                };
+                if branch & 0xff00001f != 0x54000000 {
+                    return Err(LoadError::Resume);
+                }
+                let depth = arm_depth(*marker).ok_or(LoadError::Resume)?;
+                meta.osr_sources.push(Entry {
+                    operation,
+                    pc,
+                    depth,
+                    homes,
+                    imports: 0,
+                });
+                meta.checkpoints.push(crate::object::Checkpoint {
+                    operation,
+                    phase: Phase::Before,
+                    return_pc: pc,
+                    landing: pc + 16,
+                });
+            }
+            _ => return Err(LoadError::Resume),
+        }
+    }
+    if !headers.is_empty() {
+        return Err(LoadError::Resume);
+    }
+    Ok(())
 }

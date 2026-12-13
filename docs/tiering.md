@@ -37,15 +37,16 @@ At a hot backedge queue a job keyed by definition, revision, loop ID, entry shap
 
 Install a loop target separately from ordinary entry. OSR replaces the current frame suffix. A matching deopt restores it without adding another physical caller. Repeated round trips must use bounded stack and staging memory. Exercise loops inside handlers and protected forms. Defer admission during an active transfer or incomplete entry. Record explicit refusal reasons.
 
-### Forced x86-64 path
+### Forced x86-64 and AArch64 paths
 
-The preview pairs a fixed-arity T1 body with a separately installed
-assigned T2 body. Each natural loop gets an alternate edge from tagged
+The x86-64 preview pairs a fixed-arity T1 body with a separately installed
+assigned T2 body. The Arm harness installs the two bodies together
+using [target-specific records](targets.md). Each natural loop gets an alternate edge from tagged
 T1 homes to the header parameter assignments. The compiler checks
 backedge variable identities and the header recovery recipe. It disables
 normal-entry range propagation and guards arithmetic on the new path.
 
-EGC1 resume kinds 3 and 4 identify a T1 header checkpoint and a T2
+On x86-64, EGC1 resume kinds 3 and 4 identify a T1 header checkpoint and a T2
 import stub by Core operation. Installation pairs the original body,
 home count and saved packet depth. The loader checks the frame adjustment,
 spill initialization, disjoint import destinations and final jump to the
