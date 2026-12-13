@@ -33,6 +33,7 @@
 
       (define '(:label) '(:imm) :pure :none :control :label)
       (define '(:jump) '(:imm) :pure :none :control :jump)
+      (define '(:short-group) '(:src :src :imm) :pure :none :control :exit :support :general)
       (define '(:exit-lt) '(:src :src :imm) :checked :none :control :exit :support :general)
       (define '(:exit-ge) '(:src :src :imm) :checked :none :control :exit)
       (define '(:branch-eq) '(:src :src :imm) :pure :none :control :eq)

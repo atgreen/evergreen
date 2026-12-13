@@ -55,6 +55,13 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_grouping(self):
+        self.make_rows(pairs.GROUPING)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="TOP")
+        self.assertEqual(output.getvalue().count("FOUR/TOP"), 2)
+
     def test_rotation(self):
         self.make_rows(pairs.ROTATION)
         output = io.StringIO()

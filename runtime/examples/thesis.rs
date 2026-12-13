@@ -31,7 +31,7 @@ fn main() {
     let id = match tier.as_str() {
         "BASE" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
-        "SPEC" | "REG" | "EGCL" | "TOP" | "BOTTOM" | "TOP-T2" | "BOTTOM-T2" => w
+        "SPEC" | "REG" | "EGCL" | "FOUR" | "TOP" | "BOTTOM" | "TOP-T2" | "BOTTOM-T2" => w
             .install_specialized(verify(&variant).unwrap(), original, &[callee])
             .unwrap(),
         _ => panic!("unknown tier"),

@@ -128,6 +128,32 @@ python3 bench/pairs.py build/rotation.csv --rotation --blocks 21 --no-perf
 python3 bench/report.py --rotation build/rotation.csv
 ```
 
+## SSA grouping
+
+[Raw samples](ssa-grouping-x64.csv) use the same untyped inputs, CPU,
+pinned randomized process design and wall-time clock as the rotation
+study. The 21 blocks each have eight samples. Other regression checks
+were running during part of the study. TOP retains the scalar loop.
+FOUR forces grouping with the same arithmetic guards and generic AREF.
+Both use the top test. No profile training or rotation is enabled.
+The table shows median ns per element and paired wall-time ratios.
+
+| Kernel | T1 | Preview | TOP | FOUR | FOUR/TOP (95% bootstrap CI) |
+|---|---:|---:|---:|---:|---:|
+| ARITHMETIC | 1.3504 | 0.2023 | 1.1551 | 1.0840 | 0.9510 [0.9349, 0.9611] |
+| SIDE | 1.3870 | 0.3377 | 1.1991 | 1.1248 | 0.9428 [0.9372, 0.9556] |
+
+Arithmetic text grew from 725 to 2,197 bytes and median compile plus
+install time rose from 459 to 715 microseconds. SIDE grew from 772 to
+2,313 bytes and from 496 to 851 microseconds. The lower poll frequency
+comes with replicated array dispatch and guard code. Grouping stays
+opt-in. The separate profile selection policy needs its own study.
+
+```sh
+python3 bench/pairs.py build/grouping.csv --grouping --blocks 21 --no-perf
+python3 bench/report.py --grouping build/grouping.csv
+```
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
