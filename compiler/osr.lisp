@@ -48,19 +48,22 @@
   (egcl.abi::octets c #xe9)
   (egcl.abi::reference c 0 (osr-edge-label edge)))
 
-(defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
-  ;; Ordinary-entry range facts may depend on code bypassed by OSR.
-  ;; Select guarded arithmetic until the alternate predecessor has its
-  ;; own range proof. Keep the normal optimized entry independent.
+(defun build-osr-machine (core definition revision target bank)
   (when (or (core-function-minimum core) (core-function-rest-p core))
     (error "OSR requires a fixed-arity entry"))
-  (let* ((machine (build-assigned-machine core definition revision :bank bank
-                                           :optimize nil :guard-fixnums t))
+  (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
+    (unless regions (error "OSR requires a natural loop in the selected entry"))
+    (let* ((headers (mapcar #'natural-loop-header regions))
+           (analysis (analyze-ranges cfg :unknown-entries headers))
+           (machine (select-machine-function cfg regions analysis target t)))
+      (attach-assignment (attach-liveness machine) bank))))
+
+(defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
+  (let* ((machine (build-osr-machine core definition revision :x64 bank))
          (homes (core-function-homes core))
          (spills (assignment-spill-count (machine-function-assignment machine)))
          (edges (loop for loop-region in (machine-function-regions machine)
                       collect (osr-entry-edge machine loop-region))))
-    (unless edges (error "OSR requires a natural loop in the selected entry"))
     (values
      (egcl.abi::emit-baseline
       definition revision (core-function-arity core) homes
