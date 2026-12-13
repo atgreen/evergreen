@@ -415,6 +415,233 @@
           (s390-lg c 2 +exec-nil+ 13))
         (mark-label c done)))))
 
+;;; Templates shared by T1 and specialized T2. R2 carries the operand
+;;; and result unless a lambda list says otherwise. LOAD-SOURCE and
+;;; LOAD-KEY style arguments load a value into the register they name.
+
+(defun s390-control (c action index load-key)
+  ;; control(exec, owner, action, index, key), owner = FP.
+  (s390-lgr c 3 +s390-fp+)
+  (s390-load-constant c 4 action)
+  (s390-load-constant c 5 index)
+  (if load-key (funcall load-key) (s390-load-constant c 6 0))
+  (s390-lgr c 2 13)
+  (s390-call-helper c +exec-control+))
+
+(defun s390-special (c op index load-key transfer)
+  (check-type index (unsigned-byte 32))
+  (s390-control c (ecase op (:bind-special +ctrl-bind+) (:write-special +ctrl-write+)
+                            (:read-special +ctrl-read+))
+                index (unless (eq op :read-special) load-key))
+  (s390-sil c #xe558 +exec-pending+ 13 0)                ; CGHSI
+  (s390-branch c 7 transfer))
+
+(defun s390-tag-test (c kind load-truth)
+  ;; R2 holds the operand. Leave TRUTH or NIL in R2.
+  (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
+    (flet ((if-nil (label)
+             (s390-compare-nil c 2)
+             (s390-branch c 8 label)))
+      (ecase kind
+        (:null (if-nil hit) (s390-branch c 15 miss))
+        (:list (s390-check-tag c +list-tag+ miss))
+        (:cons (if-nil miss) (s390-check-tag c +list-tag+ miss))
+        (:atom (if-nil hit)
+               (s390-check-tag c +list-tag+ hit)
+               (s390-branch c 15 miss))
+        (:character (s390-check-tag c +character-tag+ miss))
+        (:octet-vector (s390-check-octet-vector c miss))
+        ((:string :simple-string) (s390-check-simple-string c miss))
+        ((:symbol :simple-vector)
+         (when (eq kind :symbol) (if-nil hit))
+         (s390-check-tag c +heap-tag+ miss)
+         (s390-layout c 2 +heap-tag+)
+         (s390-ril c #xc2f 8 (if (eq kind :symbol) +symbol-layout+ +simple-vector-layout+))
+         (s390-branch c 7 miss))))
+    (mark-label c hit)
+    (funcall load-truth)
+    (s390-branch c 15 done)
+    (mark-label c miss)
+    (s390-lg c 2 +exec-nil+ 13)
+    (mark-label c done)))
+
+(defun s390-fixnum-test (c low high load-truth)
+  (let ((miss (gensym)) (done (gensym)))
+    (s390-fixnum-guard c low high miss)
+    (funcall load-truth)
+    (s390-branch c 15 done)
+    (mark-label c miss)
+    (s390-lg c 2 +exec-nil+ 13)
+    (mark-label c done)))
+
+(defun s390-char-code (c failure)
+  (s390-check-tag c +character-tag+ failure)
+  ;; Remove the low tag and leave the scalar shifted once.
+  (s390-ril c #xc07 2 +character-tag+)                   ; XILF
+  (octets c #xeb #x22 0 3 0 #x0c))                       ; SRLG R2,R2,3
+
+(defun s390-prepare (c tail exhausted)
+  ;; prepare(exec, tail) is zero once the packet can hold TAIL.
+  (s390-load-constant c 3 tail)
+  (s390-lgr c 2 13)
+  (s390-call-helper c +exec-prepare+)
+  (s390-rre c #xb902 2 2)                                ; LTGR
+  (s390-branch c 7 exhausted))
+
+(defun s390-result-tail (c sources grow load-source)
+  ;; GROW may call out while every operand is still rooted. Once the
+  ;; first tail word is written there is no poll before the return or
+  ;; capture.
+  (when sources
+    (let ((ready (gensym)) (tail (length sources)))
+      (assert (< (+ 3 tail) +count-limit+))
+      (s390-lg c 8 +exec-capacity+ 13)
+      (s390-ril c #xc2e 8 tail)                          ; CLGFI
+      (s390-branch c 10 ready)                           ; not low
+      (funcall grow tail)
+      (mark-label c ready)
+      (s390-lg c 8 +exec-scratch+ 13)
+      (loop for src in sources for offset from 0 by +word+
+            do (funcall load-source 2 src)
+               (s390-stg c 2 offset 8)))))
+
+(defun s390-overflow (c inputs load-source)
+  ;; Overflow words go below SP in source order, so the callee reads
+  ;; argument 6 at 16(FP). Padding sits above. Returns T if any.
+  (let* ((tail (nthcdr 6 inputs))
+         (reserve (* +word+ (+ (length tail) (if (oddp (length tail)) 1 0)))))
+    (assert (<= (length inputs) +stack-argument-limit+))
+    (when tail
+      (s390-aghi c +s390-sp+ (- reserve))
+      (loop for src in tail for k from 0
+            do (funcall load-source 2 src)
+               (s390-stg c 2 (* +word+ k) +s390-sp+))
+      t)))
+
+(defun s390-named-dispatch (c slot transfer frame)
+  ;; The count is in R0 and the arguments in R2-R7. The return map is
+  ;; the instruction after BASR, the address the callee saves at 8(FP).
+  (octets c #xc4 (logior (ash 1 4) 8))                   ; LGRL R1,slot
+  (reference c 1 slot)
+  (s390-lg c 8 (- +entry-offset+ +callable-tag+) 1)
+  (s390-rr c #x0d +s390-link+ 8)                         ; BASR R14,R8
+  (push (pc c) (body-code-calls c))
+  (when frame
+    ;; LAY restores the fixed frame without touching CC.
+    (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+))
+  (s390-rre c #xb902 9 9)                                ; LTGR R9,R9
+  (s390-branch c 7 transfer))
+
+(defun s390-count (c n)
+  (if (< n #x8000) (s390-lghi c 0 n) (s390-load-constant c 0 n)))
+
+(defun s390-nth-value (c load-index invalid)
+  ;; Guard before consuming the packet, so T2 can resume in T1.
+  (let ((prefix (gensym)) (missing (gensym)) (done (gensym)))
+    (funcall load-index 3)
+    (s390-rre c #xb902 3 3)                              ; LTGR
+    (s390-branch c 4 invalid)                            ; negative
+    (s390-ri c #xa71 3 +fixnum-mask+)                    ; TMLL
+    (s390-branch c 7 invalid)
+    (s390-restore c)
+    (funcall load-index 3)
+    (octets c #xeb #x33 0 1 0 #x0c)                      ; SRLG R3,R3,1
+    (s390-rxy c #xe321 3 0 2)                            ; CLG R3,0(R2)
+    (s390-branch c 10 missing)                           ; index >= count
+    (s390-ril c #xc2e 3 3)                               ; CLGFI
+    (octets c #xeb #x33 0 3 0 #x0d)                      ; SLLG R3,R3,3
+    (s390-branch c 4 prefix)
+    (s390-lg c 8 +exec-scratch+ 13)
+    (s390-rxy c #xe304 2 (- (* 3 +word+)) 8 3)           ; LG R2,-24(R3,R8)
+    (s390-branch c 15 done)
+    (mark-label c prefix)
+    (s390-rxy c #xe304 2 +word+ 2 3)                     ; LG R2,8(R3,R2)
+    (s390-branch c 15 done)
+    (mark-label c missing)
+    (s390-lg c 2 +exec-nil+ 13)
+    (mark-label c done)))
+
+(defun s390-pop-value (c item present store)
+  ;; pop_value returns a 16-byte pair. The s390x ELF ABI returns it
+  ;; through a buffer the caller passes in R2.
+  (s390-lg c 1 +exec-pop-value+ 13)
+  (s390-aghi c +s390-sp+ -176)
+  (s390-rxy c #xe371 2 160 +s390-sp+)                    ; LAY R2,160(R15)
+  (s390-lgr c 3 13)
+  (s390-rr c #x0d +s390-link+ 1)
+  (s390-lg c 2 160 +s390-sp+)
+  (s390-lg c 3 168 +s390-sp+)
+  (s390-aghi c +s390-sp+ 176)
+  (funcall store item 2)
+  (funcall store present 3))
+
+(defun s390-bind-values (c destinations store)
+  ;; The restored tail is untraced until every home is filled.
+  (s390-restore c)
+  (s390-lg c 0 0 2)
+  (s390-lg c 8 +exec-scratch+ 13)
+  (loop for dst in destinations for i from 0 for ready = (gensym)
+        do (s390-lg c 3 +exec-nil+ 13)
+           (s390-ril c #xc2e 0 (1+ i))                   ; CLGFI R0
+           (s390-branch c 4 ready)                       ; count <= i
+           (if (< i 3)
+               (s390-lg c 3 (* +word+ (1+ i)) 2)
+               (s390-lg c 3 (* +word+ (- i 3)) 8))
+           (mark-label c ready)
+           (funcall store dst 3)))
+
+(defun s390-combine-values (c groups slot transfer frame)
+  (check-type groups (unsigned-byte 32))
+  (check-type slot (or null (unsigned-byte 32)))
+  ;; combine(exec, groups, call) returns the spread prefix COUNT,
+  ;; A0..A5, then the tail, or zero on transfer.
+  (s390-load-constant c 3 groups)
+  (s390-lghi c 4 (if slot 1 0))
+  (s390-lgr c 2 13)
+  (s390-call-helper c +exec-combine+)
+  (s390-rre c #xb902 2 2)                                ; LTGR
+  (s390-branch c 8 transfer)
+  (when slot
+    ;; No poll until the callee owns the arguments.
+    (let ((ready (gensym)) (stack (gensym)) (copy (gensym)))
+      (s390-lgr c 8 2)
+      (s390-lg c 0 0 8)
+      (s390-ril c #xc2e 0 7)                             ; CLGFI R0,7
+      (s390-branch c 4 ready)
+      (s390-ril c #xc2e 0 (1+ +stack-argument-limit+))
+      (s390-branch c 4 stack)
+      ;; Beyond the limit the callee receives the packed vector.
+      (s390-aghi c +s390-sp+ -16)
+      (s390-lg c 2 (* 7 +word+) 8)
+      (s390-stg c 2 0 +s390-sp+)
+      (s390-branch c 15 ready)
+      (mark-label c stack)
+      ;; Reserve COUNT-6 words rounded up to 16 bytes, then copy them
+      ;; in order from the lowest address.
+      (s390-lgr c 4 0)
+      (s390-aghi c 4 -6)
+      (octets c #xeb #x34 0 3 0 #x0d)                    ; SLLG R3,R4,3
+      (s390-aghi c 3 15)
+      (s390-ri c #xa57 3 -16)                            ; NILL R3,0xFFF0
+      (s390-rre c #xb909 +s390-sp+ 3)                    ; SGR R15,R3
+      (s390-rxy c #xe371 5 (* 7 +word+) 8)               ; LAY R5,56(R8)
+      (s390-lgr c 6 +s390-sp+)
+      (mark-label c copy)
+      (s390-lg c 7 0 5)
+      (s390-stg c 7 0 6)
+      (s390-aghi c 5 +word+)
+      (s390-aghi c 6 +word+)
+      (octets c #xa7 #x47)                               ; BRCTG R4,copy
+      (big c (ash (- (cdr (assoc copy (body-code-labels c))) (- (pc c) 2)) -1) 2)
+      (mark-label c ready))
+    (loop for reg in (list +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
+                           +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)
+          for offset from +word+ by +word+
+          do (s390-lg c reg offset 8))
+    (s390-lg c 0 0 8)
+    (s390-named-dispatch c slot transfer frame)
+    (s390-capture c)))
+
 (defun emit-ranged-entry-s390x (c minimum maximum homes registers store failure rest-p transfer)
   ;; Keep the raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary input and may die before the first poll.
@@ -492,42 +719,17 @@
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
              (control (action &optional key landing (index 0) (literal 0))
-               ;; control(exec, owner, action, index, key). Landing numbers
-               ;; never escape their owning body.
-               (s390-lgr c 3 +s390-fp+)
-               (s390-load-constant c 4 action)
-               (s390-load-constant c 5 (if landing (length (push landing landings)) index))
-               (cond (key (load-home 6 key))
-                     (t (s390-load-constant c 6 literal)))
-               (s390-lgr c 2 13)
-               (s390-call-helper c +exec-control+))
+               ;; Landing numbers never escape their owning body.
+               (s390-control c action (if landing (length (push landing landings)) index)
+                             (cond (key (lambda () (load-home 6 key)))
+                                   ((plusp literal) (lambda () (s390-load-constant c 6 literal))))))
              (control-status (mask)
                ;; Branch to the transfer exit on the helper's result.
                (s390-rre c #xb902 2 2)                    ; LTGR
                (s390-branch c mask transfer))
-             (prepare (tail)
-               ;; prepare(exec, tail) is zero once the packet can hold TAIL.
-               (s390-load-constant c 3 tail)
-               (s390-lgr c 2 13)
-               (s390-call-helper c +exec-prepare+)
-               (s390-rre c #xb902 2 2)                    ; LTGR
-               (s390-branch c 7 exhausted))
+             (prepare (tail) (s390-prepare c tail exhausted))
              (result-tail (sources)
-               ;; PREPARE may call out while every operand is still rooted.
-               ;; Once the first tail word is written there is no poll
-               ;; before the return or capture.
-               (when sources
-                 (let ((ready (gensym)) (tail (length sources)))
-                   (assert (< (+ 3 tail) +count-limit+))
-                   (s390-lg c 8 +exec-capacity+ 13)
-                   (s390-ril c #xc2e 8 tail)              ; CLGFI
-                   (s390-branch c 10 ready)               ; not low
-                   (prepare tail)
-                   (mark-label c ready)
-                   (s390-lg c 8 +exec-scratch+ 13)
-                   (loop for src in sources for offset from 0 by +word+
-                         do (load-home 2 src)
-                            (s390-stg c 2 offset 8)))))
+               (s390-result-tail c sources #'prepare #'load-home))
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
@@ -613,45 +815,14 @@
              (check-type low (signed-byte 63))
              (check-type high (signed-byte 63))
              (assert (<= low high))
-             (let ((miss (gensym)) (done (gensym)))
-               (load-home 2 src)
-               (s390-fixnum-guard c low high miss)
-               (load-home 2 truth)
-               (s390-branch c 15 done)
-               (mark-label c miss)
-               (s390-lg c 2 +exec-nil+ 13)
-               (mark-label c done)
-               (store-home dst 2))))
+             (load-home 2 src)
+             (s390-fixnum-test c low high (lambda () (load-home 2 truth)))
+             (store-home dst 2)))
           (:tag-test
            (destructuring-bind (dst src truth kind) operands
-             (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
-               (load-home 2 src)
-               (flet ((if-nil (label)
-                        (s390-compare-nil c 2)
-                        (s390-branch c 8 label)))
-                 (ecase kind
-                   (:null (if-nil hit) (s390-branch c 15 miss))
-                   (:list (s390-check-tag c +list-tag+ miss))
-                   (:cons (if-nil miss) (s390-check-tag c +list-tag+ miss))
-                   (:atom (if-nil hit)
-                          (s390-check-tag c +list-tag+ hit)
-                          (s390-branch c 15 miss))
-                   (:character (s390-check-tag c +character-tag+ miss))
-                   (:octet-vector (s390-check-octet-vector c miss))
-                   ((:string :simple-string) (s390-check-simple-string c miss))
-                   ((:symbol :simple-vector)
-                    (when (eq kind :symbol) (if-nil hit))
-                    (s390-check-tag c +heap-tag+ miss)
-                    (s390-layout c 2 +heap-tag+)
-                    (s390-ril c #xc2f 8 (if (eq kind :symbol) +symbol-layout+ +simple-vector-layout+))
-                    (s390-branch c 7 miss))))
-               (mark-label c hit)
-               (load-home 2 truth)
-               (s390-branch c 15 done)
-               (mark-label c miss)
-               (s390-lg c 2 +exec-nil+ 13)
-               (mark-label c done)
-               (store-home dst 2))))
+             (load-home 2 src)
+             (s390-tag-test c kind (lambda () (load-home 2 truth)))
+             (store-home dst 2)))
           (:branch-eq
            (destructuring-bind (a b target) operands
              (load-home 2 a)
@@ -731,10 +902,7 @@
           (:char-code
            (destructuring-bind (dst value) operands
              (load-home 2 value)
-             (s390-check-tag c +character-tag+ bad-list)
-             ;; Remove the low tag and leave the scalar shifted once.
-             (s390-ril c #xc07 2 +character-tag+)         ; XILF
-             (octets c #xeb #x22 0 3 0 #x0c)              ; SRLG R2,R2,3
+             (s390-char-code c bad-list)
              (store-home dst 2)))
           ((:add :sub)
            (destructuring-bind (dst lhs rhs) operands
@@ -766,30 +934,10 @@
                (assert (null dst))
                (prepare 0))
              (check-type slot (unsigned-byte 32))
-             (assert (<= (length inputs) +stack-argument-limit+))
-             (let* ((tail (nthcdr 6 inputs))
-                    (reserve (* +word+ (+ (length tail) (if (oddp (length tail)) 1 0)))))
-               ;; Overflow words go below SP in source order, so the
-               ;; callee reads argument 6 at 16(FP). Padding sits above.
-               (when tail
-                 (s390-aghi c +s390-sp+ (- reserve))
-                 (loop for src in tail for k from 0
-                       do (load-home 2 src)
-                          (s390-stg c 2 (* +word+ k) +s390-sp+)))
+             (let ((tail (s390-overflow c inputs #'load-home)))
                (loop for src in inputs for reg across args do (load-home reg src))
-               (if (< (length inputs) #x8000)
-                   (s390-lghi c 0 (length inputs))
-                   (s390-load-constant c 0 (length inputs)))
-               (octets c #xc4 (logior (ash 1 4) 8))         ; LGRL R1,slot
-               (reference c 1 slot)
-               (s390-lg c 8 (- +entry-offset+ +callable-tag+) 1)
-               (s390-rr c #x0d +s390-link+ 8)               ; BASR R14,R8
-               (push (pc c) (body-code-calls c))
-               (when tail
-                 ;; LAY restores the fixed frame without touching CC.
-                 (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+))
-               (s390-rre c #xb902 9 9)                      ; LTGR R9,R9
-               (s390-branch c 7 transfer)
+               (s390-count c (length inputs))
+               (s390-named-dispatch c slot transfer (and tail frame))
                (ecase op
                  (:forward-call (assert (null dst)) (s390-epilogue c +status-normal+))
                  (:save-call (s390-capture c))
@@ -815,20 +963,7 @@
              (s390-restore c)
              (s390-lg c 2 8 2)
              (store-home dst 2)))
-          (:bind-values
-           ;; The restored tail is untraced until every home is filled.
-           (s390-restore c)
-           (s390-lg c 0 0 2)
-           (s390-lg c 8 +exec-scratch+ 13)
-           (loop for dst in operands for i from 0 for ready = (gensym)
-                 do (s390-lg c 3 +exec-nil+ 13)
-                    (s390-ril c #xc2e 0 (1+ i))           ; CLGFI R0
-                    (s390-branch c 4 ready)               ; count <= i
-                    (if (< i 3)
-                        (s390-lg c 3 (* +word+ (1+ i)) 2)
-                        (s390-lg c 3 (* +word+ (- i 3)) 8))
-                    (mark-label c ready)
-                    (store-home dst 3)))
+          (:bind-values (s390-bind-values c operands #'store-home))
           ((:pack-arguments :extend-values)
            ;; pack(exec, groups) and extend_values(exec, cursor) return
            ;; zero when they leave a pending transfer.
@@ -842,97 +977,15 @@
              (s390-branch c 8 transfer)
              (store-home dst 2)))
           (:nth-value
-           ;; Guard before consuming the packet, so T2 can resume in T1.
            (destructuring-bind (dst index) operands
-             (let ((prefix (gensym)) (missing (gensym)) (done (gensym)))
-               (load-home 3 index)
-               (s390-rre c #xb902 3 3)                    ; LTGR
-               (s390-branch c 4 bad-list)                 ; negative
-               (s390-ri c #xa71 3 +fixnum-mask+)          ; TMLL
-               (s390-branch c 7 bad-list)
-               (s390-restore c)
-               (load-home 3 index)
-               (octets c #xeb #x33 0 1 0 #x0c)            ; SRLG R3,R3,1
-               (s390-rxy c #xe321 3 0 2)                  ; CLG R3,0(R2)
-               (s390-branch c 10 missing)                 ; index >= count
-               (s390-ril c #xc2e 3 3)                     ; CLGFI
-               (octets c #xeb #x33 0 3 0 #x0d)            ; SLLG R3,R3,3
-               (s390-branch c 4 prefix)
-               (s390-lg c 8 +exec-scratch+ 13)
-               (s390-rxy c #xe304 2 (- (* 3 +word+)) 8 3) ; LG R2,-24(R3,R8)
-               (s390-branch c 15 done)
-               (mark-label c prefix)
-               (s390-rxy c #xe304 2 +word+ 2 3)           ; LG R2,8(R3,R2)
-               (s390-branch c 15 done)
-               (mark-label c missing)
-               (s390-lg c 2 +exec-nil+ 13)
-               (mark-label c done)
-               (store-home dst 2))))
+             (s390-nth-value c (lambda (r) (load-home r index)) bad-list)
+             (store-home dst 2)))
           (:combine-values
            (destructuring-bind (groups slot) operands
-             (check-type groups (unsigned-byte 32))
-             (check-type slot (or null (unsigned-byte 32)))
-             ;; combine(exec, groups, call) returns the spread prefix
-             ;; COUNT, A0..A5, then the tail, or zero on transfer.
-             (s390-load-constant c 3 groups)
-             (s390-lghi c 4 (if slot 1 0))
-             (s390-lgr c 2 13)
-             (s390-call-helper c +exec-combine+)
-             (s390-rre c #xb902 2 2)                      ; LTGR
-             (s390-branch c 8 transfer)
-             (when slot
-               ;; No poll until the callee owns the arguments.
-               (let ((ready (gensym)) (stack (gensym)) (copy (gensym)))
-                 (s390-lgr c 8 2)
-                 (s390-lg c 0 0 8)
-                 (s390-ril c #xc2e 0 7)                   ; CLGFI R0,7
-                 (s390-branch c 4 ready)
-                 (s390-ril c #xc2e 0 (1+ +stack-argument-limit+))
-                 (s390-branch c 4 stack)
-                 ;; Beyond the limit the callee receives the packed vector.
-                 (s390-aghi c +s390-sp+ -16)
-                 (s390-lg c 2 (* 7 +word+) 8)
-                 (s390-stg c 2 0 +s390-sp+)
-                 (s390-branch c 15 ready)
-                 (mark-label c stack)
-                 ;; Reserve COUNT-6 words rounded up to 16 bytes, then copy
-                 ;; them in order from the lowest address.
-                 (s390-lgr c 4 0)
-                 (s390-aghi c 4 -6)
-                 (octets c #xeb #x34 0 3 0 #x0d)          ; SLLG R3,R4,3
-                 (s390-aghi c 3 15)
-                 (s390-ri c #xa57 3 -16)                  ; NILL R3,0xFFF0
-                 (s390-rre c #xb909 +s390-sp+ 3)          ; SGR R15,R3
-                 (s390-rxy c #xe371 5 (* 7 +word+) 8)     ; LAY R5,56(R8)
-                 (s390-lgr c 6 +s390-sp+)
-                 (mark-label c copy)
-                 (s390-lg c 7 0 5)
-                 (s390-stg c 7 0 6)
-                 (s390-aghi c 5 +word+)
-                 (s390-aghi c 6 +word+)
-                 (octets c #xa7 #x47)                     ; BRCTG R4,copy
-                 (big c (ash (- (cdr (assoc copy (body-code-labels c))) (- (pc c) 2)) -1) 2)
-                 (mark-label c ready))
-               (loop for reg across args for offset from +word+ by +word+
-                     do (s390-lg c reg offset 8))
-               (s390-lg c 0 0 8)
-               (octets c #xc4 (logior (ash 1 4) 8))       ; LGRL R1,slot
-               (reference c 1 slot)
-               (s390-lg c 8 (- +entry-offset+ +callable-tag+) 1)
-               (s390-rr c #x0d +s390-link+ 8)
-               (push (pc c) (body-code-calls c))
-               (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+) ; LAY R15,-frame(R11)
-               (s390-rre c #xb902 9 9)
-               (s390-branch c 7 transfer)
-               (s390-capture c))))
+             (s390-combine-values c groups slot transfer frame)))
           ((:bind-special :write-special :read-special)
            (destructuring-bind (home index) operands
-             (check-type index (unsigned-byte 32))
-             (control (ecase op (:bind-special +ctrl-bind+) (:write-special +ctrl-write+)
-                                (:read-special +ctrl-read+))
-                      (unless (eq op :read-special) home) nil index)
-             (s390-sil c #xe558 +exec-pending+ 13 0)      ; CGHSI
-             (s390-branch c 7 transfer)
+             (s390-special c op index (lambda () (load-home 6 home)) transfer)
              (when (eq op :read-special) (store-home home 2))))
           (:unbind-special (control +ctrl-unbind+))
           ((:push-block :push-tags)
@@ -997,19 +1050,8 @@
              (s390-buffer-call c +exec-format+ plan inputs homes transfer)
              (store-home dst 2)))
           (:pop-value
-           ;; pop_value returns a 16-byte pair. The s390x ELF ABI returns
-           ;; it through a buffer the caller passes in R2.
            (destructuring-bind (item present) operands
-             (s390-lg c 1 +exec-pop-value+ 13)
-             (s390-aghi c +s390-sp+ -176)
-             (s390-rxy c #xe371 2 160 +s390-sp+)          ; LAY R2,160(R15)
-             (s390-lgr c 3 13)
-             (s390-rr c #x0d +s390-link+ 1)
-             (s390-lg c 2 160 +s390-sp+)
-             (s390-lg c 3 168 +s390-sp+)
-             (s390-aghi c +s390-sp+ 176)
-             (store-home item 2)
-             (store-home present 3)))
+             (s390-pop-value c item present #'store-home)))
           (t (error "The s390x T1 emitter does not support ~S yet" op)))
         (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
           (unless (eq point (unless (eq maps prior-maps)
