@@ -13,7 +13,7 @@ extern "C" {
     static caller_slot: usize;
     static packed_slot: usize;
     fn callback_sp() -> usize;
-    #[cfg_attr(target_arch = "aarch64", link_name = "probe_enter")]
+    #[cfg_attr(any(target_arch = "aarch64", target_arch = "s390x"), link_name = "probe_enter")]
     fn egcl_enter(
         exec: *mut Execution,
         callable: usize,
