@@ -34,12 +34,43 @@ struct Prepared {
     remaining: usize,
 }
 
+#[derive(Default)]
 pub(super) struct Route {
+    pub(super) rebind: Option<(usize, u32, usize)>,
     steps: Vec<Prepared>,
     events: Vec<Event>,
 }
 
 impl Window {
+    /// Replace a named binding at the first visit to a body's first
+    /// mapped poll. The bool records whether publication took place.
+    ///
+    /// # Safety
+    /// The requirements of [Window::invoke_with_gc] apply to both
+    /// the original and the replacement call graphs.
+    pub unsafe fn invoke_rebinding(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: &mut [usize],
+        polling_body: usize,
+        slot: u32,
+        replacement: usize,
+    ) -> Result<(Result<Vec<usize>, usize>, bool), LoadError> {
+        self.slot(slot)?;
+        self.callable(id)?;
+        let body = self.bodies.get(polling_body).ok_or(LoadError::Bounds)?;
+        let offset = body.metadata.polls.first().ok_or(LoadError::Resume)?;
+        let pc = self.base.as_ptr().addr() + body.start + *offset as usize;
+        let mut route = Route {
+            rebind: Some((pc, slot, self.callable(replacement)?)),
+            ..Default::default()
+        };
+        let result = unsafe { self.enter(id, args, Some(external), Some(&mut route), true) }
+            .map(|prefix| self.copy_values(prefix));
+        Ok((result, route.rebind.is_none()))
+    }
+
     /// Force transitions between trusted native probes using the same
     /// canonical tagged frame. Evacuate the nursery at every switch.
     ///
@@ -55,6 +86,7 @@ impl Window {
         plan: &[Transition],
     ) -> Result<Run, LoadError> {
         let mut route = Route {
+            rebind: None,
             steps: Vec::with_capacity(plan.len()),
             events: Vec::with_capacity(plan.len()),
         };

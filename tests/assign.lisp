@@ -127,10 +127,10 @@
     (assert (zerop (assignment-spill-count plan)))))
 (format t "Global register assignments, split moves and spill reuse passed.~%")
 
-(defun save-assigned (file machine &optional force-exit)
+(defun save-assigned (file machine &optional force-exit return-barriers)
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
-    (write-sequence (emit-assigned-x64 machine :force-exit force-exit) out)))
+    (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
 
 ;; A critical edge into the arithmetic block must run its own reloads.
 ;; The third argument survives collection only through the native frame.
@@ -196,3 +196,19 @@
   (loop for bank in '(nil (12) (12 13 14)) for i from 0
         do (save-assigned (format nil "GUARD-~D" i)
                           (build-assigned-machine core 14 1 :bank bank :guard-fixnums t))))
+
+;; Redefine slot zero in the first leaf poll. Both suspended callers
+;; use that binding and must enter T1 after the original call commits.
+(egcl.abi::save-test "REBIND-LEAF" 1 1 1 2
+                     '((1 :poll) (2 :constant 1 1) (3 :add 0 0 1) (4 :return 0)))
+(egcl.abi::save-test "REBIND-PRODUCER" 1 1 1 1
+                     `((1 :poll) (2 :return ,@(make-list 130 :initial-element 0))))
+(egcl.abi::save-test "REBIND-FAIL" 1 1 1 1 '((1 :poll) (2 :numeric-failure)))
+(loop for name in '("INNER" "OUTER" "VALUES")
+      for id from 15
+      for ops in '(((1 :call 0 0 0) (2 :call 0 0 0) (3 :return 0))
+                   ((1 :call 0 1 0) (2 :call 0 0 0) (3 :return 0))
+                   ((1 :save-call nil 0 0) (2 :poll) (3 :return-saved)))
+      do (egcl.abi::save-test (format nil "REBIND-~A-T1" name) id 1 1 1 ops)
+         (save-assigned (format nil "REBIND-~A" name)
+                        (build-assigned-machine (test-core 1 1 ops) id 1) nil t))
