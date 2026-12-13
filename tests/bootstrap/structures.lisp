@@ -174,9 +174,11 @@
       ;; Resolve after all definitions, including late descendants.
       (register "(defstruct other x)")
       (register "(defstruct (leaf (:include item)) z)")
-      (let ((variants (structure-variants layouts (reverse order) (parse "record") 0)))
-        (assert (equal (mapcar #'car variants) (parse "(record item leaf)")))
-        (assert (equal (mapcar (lambda (entry) (getf (cdr entry) :type)) variants)
+      (let* ((descendants (structure-descendants layouts (reverse order)))
+             (variants (gethash (parse "record") descendants)))
+        (assert (equal variants (parse "(record item leaf)")))
+        (assert (equal (loop for name in variants
+                             collect (getf (first (getf (gethash name layouts) :slots)) :type))
                        (parse "(integer (integer 0 5) (integer 0 5))"))))
       (assert (handler-case (progn (register "(defstruct (bad (:predicate make-bad)))") nil)
                 (error () t))))))

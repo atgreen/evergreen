@@ -1033,3 +1033,51 @@ fn nested_source_location() {
         );
     }
 }
+
+#[test]
+fn ordinary_structures() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/structures.lisp"
+    );
+    let gc = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/structure-gc.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, expected| {
+            run(
+                &[
+                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                ],
+                expected,
+            )
+        };
+        let trace = call(
+            "main",
+            Ok("T\nT\nNIL\nNIL\nT\n2\n4\n4\n2\n:RED\n42\n9\n8\n3\nT\n"),
+        );
+        assert!(trace.contains("deoptimizations=0"), "{trace}");
+        call("order-test", Ok("9\n9\n3\n"));
+        call("explicit-writer", Ok("T\n0\n0\n"));
+        for entry in ["invalid", "invalid-write", "invalid-init"] {
+            let trace = call(entry, Err("type error"));
+            if tier == "T2" {
+                assert!(trace.contains("deoptimizations=1"), "{trace}");
+            }
+        }
+        run(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "collect-structure",
+                "--provider",
+                script,
+                "--script",
+                gc,
+            ],
+            Ok("T\n:SPECIAL\n(42)\nNIL\n"),
+        );
+    }
+}

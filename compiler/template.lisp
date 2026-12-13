@@ -327,22 +327,25 @@
                (octets c #x49 #x89 #x83)
                (little c offset 4)))))
 
-(defun emit-fixnum-test (c low high load-truth)
+(defun emit-fixnum-guard (c low high miss)
   ;; RAX carries the operand and result. R11 is reserved in both tiers.
   ;; After the tag check unsigned subtraction also rejects values below LOW.
   (check-type low (signed-byte 63))
   (check-type high (signed-byte 63))
   (assert (<= low high))
+  (octets c #xa8 +fixnum-mask+ #x0f #x85)
+  (reference c 0 miss)
+  (unless (and (= low (- (ash 1 62))) (= high (1- (ash 1 62))))
+    (unless (zerop low)
+      (octets c #x49 #xbb) (little c (* low 2) 8)
+      (octets c #x4c #x29 #xd8))
+    (octets c #x49 #xbb) (little c (* (- high low) 2) 8)
+    (octets c #x49 #x39 #xc3 #x0f #x82)
+    (reference c 0 miss)))
+
+(defun emit-fixnum-test (c low high load-truth)
   (let ((miss (gensym)) (done (gensym)))
-    (octets c #xa8 +fixnum-mask+ #x0f #x85)
-    (reference c 0 miss)
-    (unless (and (= low (- (ash 1 62))) (= high (1- (ash 1 62))))
-      (unless (zerop low)
-        (octets c #x49 #xbb) (little c (* low 2) 8)
-        (octets c #x4c #x29 #xd8))
-      (octets c #x49 #xbb) (little c (* (- high low) 2) 8)
-      (octets c #x49 #x39 #xc3 #x0f #x82)
-      (reference c 0 miss))
+    (emit-fixnum-guard c low high miss)
     (funcall load-truth)
     (octets c #xe9)
     (reference c 0 done)
@@ -350,21 +353,84 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
-(defun emit-format (c plan inputs homes transfer)
+(defun emit-buffer-call (c helper plan inputs homes transfer)
   ;; Noncollecting SysV helper. Both allocators have spilled live words.
   ;; Stack arguments are a temporary contiguous slice in source order.
   (let ((n (length inputs)))
-    (assert (plusp n))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
     (dolist (h (reverse inputs))
       (assert (<= 0 h (1- homes)))
       (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))
     (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
     (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
-    (octets c #x41 #xff #x97) (little c +exec-format+ 4)
+    (octets c #x41 #xff #x97) (little c helper 4)
     (octets c #x48 #x81 #xc4) (little c (* 16 (ceiling n 2)) 4)
     (octets c #x48 #x85 #xc0 #x0f #x84) ; zero indicates a pending transfer
     (reference c 0 transfer)))
+
+(defun emit-structure (c descriptor inputs homes failure transfer)
+  ;; Both tiers place live inputs in tagged homes before a helper call.
+  ;; RAX and R11 are scratch. Every guard precedes the first mutation.
+  (destructuring-bind (kind operand variants) descriptor
+    (let ((done (gensym)) (miss (if (eq kind :test) (gensym) failure)))
+      (labels ((load-argument (home)
+                 (assert (<= 0 home (1- homes)))
+                 (octets c #x48 #x8b #x85)
+                 (little c (* -8 (1+ home)) 4))
+               (check-field (home bounds)
+                 (when bounds
+                   (load-argument home)
+                   (emit-fixnum-guard c (first bounds) (second bounds) failure)))
+               (dispatch ()
+                 (load-argument (first inputs))
+                 (check-rax-tag c +instance-tag+ miss)
+                 (octets c #x44 #x8b #x58 (ldb (byte 8 0) (- +instance-tag+)))
+                 (let ((handlers nil))
+                   (loop for (id payload) in variants
+                         for label = (or (cdr (assoc payload handlers :test #'equal))
+                                         (cdar (push (cons payload (gensym)) handlers)))
+                         do (octets c #x41 #x81 #xfb) (little c id 4)
+                            (octets c #x0f #x84) (reference c 0 label))
+                   (octets c #xe9) (reference c 0 miss)
+                   (loop for (payload . label) in handlers do
+                     (mark-label c label)
+                     (ecase kind
+                       (:test (load-argument (second inputs)))
+                       (:read
+                        (octets c #x48 #x8b #x80)
+                        (little c (- (* 8 (1+ operand)) +instance-tag+) 4))
+                       (:copy
+                        ;; Copy the entire actual layout into an aligned
+                        ;; stack slice before borrowing the heap for allocation.
+                        (let ((bytes (* 16 (ceiling payload 2))))
+                          (octets c #x48 #x81 #xec) (little c bytes 4)
+                          (octets c #x48 #x8d #x70 (- 8 +instance-tag+)
+                                  #x48 #x89 #xe7 #xb9)
+                          (little c payload 4)
+                          (octets c #xf3 #x48 #xa5 #x4c #x89 #xff #x44 #x89 #xde
+                                  #x48 #x89 #xe2 #xb9)
+                          (little c payload 4)
+                          (octets c #x41 #xff #x97) (little c +exec-instance+ 4)
+                          (octets c #x48 #x81 #xc4) (little c bytes 4))
+                        (octets c #x48 #x85 #xc0 #x0f #x84) (reference c 0 transfer))
+                       (:write
+                        (if (eq payload :read-only)
+                            (progn (octets c #xe9) (reference c 0 failure))
+                            (progn
+                              (check-field (second inputs) payload)
+                              (emit-buffer-call c +exec-store-slot+ operand inputs homes transfer)
+                              (load-argument (second inputs))))))
+                     (octets c #xe9) (reference c 0 done)))))
+        (if (eq kind :allocate)
+            (progn
+              (assert (= (length inputs) (length variants)))
+              (mapc #'check-field inputs variants)
+              (emit-buffer-call c +exec-instance+ operand inputs homes transfer))
+            (dispatch))
+        (when (eq kind :test)
+          (mark-label c miss)
+          (octets c #x49 #x8b #x47 +exec-nil+))
+        (mark-label c done)))))
 
 (defun finish-object (c definition revision frame homes arity &optional minimum rest-p)
   ;; The fixed header has 15 words. Fixups and resumes each use three,
@@ -695,9 +761,13 @@
                (emit #x48 #x01 #xd0)
                (branch #x80 slow)
                (store-home dst 0)))
+            (:structure
+             (destructuring-bind (dst descriptor &rest inputs) operands
+               (emit-structure c descriptor inputs homes bad-list transfer)
+               (store-home dst 0)))
             (:format
              (destructuring-bind (dst plan &rest inputs) operands
-               (emit-format c plan inputs homes transfer)
+               (emit-buffer-call c +exec-format+ plan inputs homes transfer)
                (store-home dst 0)))
             ((:call :save-call :forward-call)
              (destructuring-bind (dst slot &rest inputs) operands

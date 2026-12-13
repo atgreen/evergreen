@@ -33,6 +33,7 @@
 (load "../compiler/bootstrap/expand.lisp")
 (load "../compiler/bootstrap/environment.lisp")
 (load "../compiler/bootstrap/cltl2.lisp")
+(load "../compiler/bootstrap/structures.lisp")
 (load "../compiler/front.lisp")
 (load "../compiler/interface.lisp")
 (load "../tests/bootstrap/interface.lisp")
@@ -171,3 +172,18 @@
 
 (save-test "char-layout" 302 1 1 3
            '((1 :constant 1 0) (2 :char 2 0 1) (3 :return 2)))
+
+(in-package #:egcl.xc)
+(let* ((ops '((1 :structure 2 (:write 0 ((8 (0 5)))) 0 1) (2 :return 2)))
+       (core (test-core 2 3 ops)))
+  (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-SLOT-T2"
+             (specialize core 303 1 nil)))
+
+;; A parent emitted while reading its definition would miss the child.
+(let ((s (new-session)))
+  (with-input-from-string (in "(defstruct parent x) (defstruct (child (:include parent) (:constructor make-child (x y))) y)")
+    (let ((bodies (compile-seed-file s in nil)))
+      (dolist (key '("PARENT-X" "MAKE-CHILD"))
+        (save-body (pathname (second sb-ext:*posix-argv*)) key
+                   (cdr (assoc (target-symbol (session-world s) nil key) bodies)))))))

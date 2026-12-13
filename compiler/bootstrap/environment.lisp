@@ -160,6 +160,8 @@
       (when (and entry (eq name (standard-name s (funcall column entry))))
         (third entry)))))
 
+(defvar *structure-test* (make-symbol "STRUCTURE-TEST"))
+
 (defun transform-typep (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
@@ -169,6 +171,8 @@
                           (second type))
                          ((symbolp type) (gethash type (session-constants s)))))
              (bounds (target-fixnum-interval s spec)))
+        (when (gethash spec (session-layouts s))
+          (return-from transform-typep (list *structure-test* spec (first args))))
         (when bounds (return-from transform-typep (list* *fixnum-test* (first args) bounds)))
         (let ((kind (tag-kind s spec #'first)))
           (when kind (return-from transform-typep (list *tag-test* (first args) kind))))))

@@ -85,6 +85,21 @@ For 257 or more it passes one stack word pointing to a vector holding
 argument seven onward. The caller reclaims the stack space on normal
 and exceptional return.
 
+Ordinary DEFSTRUCT supports generated keyword and positional constructors,
+predicates, shallow copiers, slot readers, SETF writers, and single
+inheritance through `:include`. A constant structure name in TYPEP works
+even with `:predicate nil`. Slot checks currently cover T, FIXNUM and
+integer intervals representable as fixnums. Unsupported slot types,
+typed sequence representations, redefinition and compile-time execution
+of DEFSTRUCT are rejected. Return values through accessors because
+the preview printer cannot yet display instances.
+
+```sh
+target/release/egcl --tier T2 --script tests/preview/structures.lisp
+target/release/egcl --tier T1 --provider tests/preview/structures.lisp \
+  --entry collect-structure --script tests/preview/structure-gc.lisp
+```
+
 DEFUN supports required parameters, `&optional`, `&rest`, `&key`,
 `&allow-other-keys` and `&aux`. Each
 optional parameter can have an initializer and a supplied-p variable.

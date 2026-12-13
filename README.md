@@ -7,7 +7,9 @@ executable runs a restricted Common Lisp subset with a choice of T1
 and T2 compilers. The Rust runtime verifies and installs native bodies.
 A [moving collector](docs/concurrency.md#native-collector-checkpoint)
 updates mapped stack roots at safepoints for conses, strings and ordinary
-instances. Structure construction is still internal. SBCL hosts the cross-compiler.
+instances. Both compilers run [ordinary DEFSTRUCT](docs/preview.md)
+with inheritance, constructors and checked accessors. SBCL hosts the
+cross-compiler.
 The next milestone covers self-hosting, conditions, native FASLs and
 debugger metadata. Automatic tiering and additional platforms are later
 [release milestones](docs/compiler.md#milestones-and-exit-criteria).

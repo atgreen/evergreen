@@ -15,6 +15,8 @@ done
 tests/bootstrap/run.sh
 cargo test --offline --locked
 cargo test --offline --locked --release
+cargo build --offline --locked --release --bin egcl
+tests/bootstrap/native-structures.sh
 
 # Run every call path including the independent counting builds. Use the
 # first allowed CPU even on restricted CI workers, without perf access.

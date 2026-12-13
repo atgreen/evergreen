@@ -374,9 +374,13 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (branch #x85 (guard-target p))
              (emit #x49 #xd1 #xeb #x4a #x8b #x44 #x18 #xff)
              (move-one dst '(:reg 0)))
+            (:structure
+             (assert (every (lambda (loc) (eq :slot (car loc))) args))
+             (egcl.abi::emit-structure c imm (mapcar #'second args) homes (guard-target p) transfer)
+             (move-one dst '(:reg 0)))
             (:format
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::emit-format c imm (mapcar #'second args) homes transfer)
+             (egcl.abi::emit-buffer-call c egcl.abi::+exec-format+ imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 0)))
             (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
             ((:bind-special :write-special :read-special)

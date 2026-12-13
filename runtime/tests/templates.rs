@@ -68,6 +68,12 @@ fn native_pipeline() {
     check_rest(&files);
     check_stack_arguments(&files);
     check_argument_ranges(&files);
+    check_structure_guard(&files);
+    let mut w = Window::reserve(2).unwrap();
+    let read = w.install(verify(&files["PARENT-X"]).unwrap()).unwrap();
+    let make = w.install(verify(&files["MAKE-CHILD"]).unwrap()).unwrap();
+    let child = unsafe { w.invoke(make, &[8, 10]) }.unwrap()[1];
+    assert_eq!(unsafe { w.invoke(read, &[child]) }.unwrap()[1], 8);
     check_argument_vectors(&files);
     check_allocation_poll(&files["STACK-ONLY"], None);
     check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
@@ -1378,5 +1384,23 @@ fn check_layout_guard(bytes: &[u8]) {
                 assert_eq!(result, Err(2));
             }
         }
+    }
+}
+
+fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["STORE-SLOT"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["STORE-SLOT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    for target in [base, hot] {
+        let obj = w.conses.instance(8, &[2]).unwrap();
+        for bad in [12, usize::MAX - 1, w.conses.nil()] {
+            assert_eq!(unsafe { w.invoke(target, &[obj, bad]) }, Err(2));
+            assert_eq!(w.last_deopts, usize::from(target == hot));
+            assert_eq!(w.conses.slot(obj, 0), Some(2));
+        }
+        assert_eq!(unsafe { w.invoke(target, &[obj, 0]) }.unwrap()[1], 0);
+        assert_eq!(w.conses.slot(obj, 0), Some(0));
     }
 }
