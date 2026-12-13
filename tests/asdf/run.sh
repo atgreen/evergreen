@@ -4,13 +4,42 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|syntax)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == syntax ]]; then
+            sed '/^;;; Input helpers/,$d' "$root/lisp/asdf.lisp" >"$work/syntax.lisp"
+            cd "$work"
+            cat >>syntax.lisp <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun safe-probe ()
+    (list (uiop/stream:with-safe-io-syntax ()
+            (list (readtable-case *readtable*) *read-eval* *print-readably*
+                  *read-default-float-format* (package-name *package*)))
+          (multiple-value-list (uiop/stream:safe-read-from-string "xx (car :ok) " :start 3))
+          (multiple-value-list (uiop/stream:safe-read-from-string "xx :ok  " :start 3))
+          (multiple-value-list (uiop/stream:safe-read-from-string "xx :ok  " :start 3 :preserve-whitespace t))
+          (let ((s (make-array 1 :element-type 'character :adjustable t :fill-pointer 0))
+                (out (make-string-output-stream)))
+            (flet ((emit (stream) (write-string "λabc" stream)))
+              (uiop/stream::call-with-output s #'emit)
+              (uiop/stream::call-with-output out #'emit)
+              (list (fill-pointer s) (copy-seq s) (get-output-stream-string out)
+                    (uiop/stream::call-with-output nil #'emit))))
+          (handler-case (uiop/stream:safe-read-from-string "#.(+ 2 3)") (error () :disabled)))))
+(defmacro compile-safe () (list 'quote (safe-probe)))
+(defun main () (values (compile-safe) (safe-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" syntax.lisp >result
+            expected='((:UPCASE NIL NIL DOUBLE-FLOAT "COMMON-LISP") ((CAR :OK) 12) (:OK 7) (:OK 6) (4 "λabc" "λabc" "λabc") :DISABLED)'
+            printf '%s\n' "$expected" "$expected" | diff -u - result
+            exit 0
         fi
         if [[ $1 == stdio ]]; then
             sed '/^;;; Encodings (mostly hooks only/,$d' "$root/lisp/asdf.lisp" >"$work/stdio.lisp"
@@ -485,7 +514,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|syntax|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

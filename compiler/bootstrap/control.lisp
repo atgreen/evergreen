@@ -283,7 +283,26 @@
            (,fmt ,out ">")
            nil)))))
 
+(defun io-bindings (s standard)
+  (flet ((cl-name (name) (standard-name s name)))
+    (append
+     (list (list (cl-name "*READTABLE*") (list (cl-name "COPY-READTABLE") nil))
+           (list (cl-name "*READ-DEFAULT-FLOAT-FORMAT*")
+                 (list 'quote (cl-name "SINGLE-FLOAT")))
+           (list (cl-name "*PRINT-PPRINT-DISPATCH*") (list (cl-name "MAKE-HASH-TABLE"))))
+     (loop for (name value) in *io-defaults*
+           collect (list (cl-name name)
+                         (if (and (not standard) (equal name "*PRINT-READABLY*")) nil value))))))
+
+(defun standard-io-form (s forms)
+  `(let ((,(standard-name s "*PACKAGE*")
+          (,(standard-name s "FIND-PACKAGE") "COMMON-LISP-USER"))
+         ,@(io-bindings s t))
+     ,@forms))
+
 (defun install-conditionals (s)
+  (setf (gethash (standard-name s "WITH-STANDARD-IO-SYNTAX") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (standard-io-form s (cdr form))))
   (setf (gethash (standard-name s "PRINT-UNREADABLE-OBJECT") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-unreadable s form)))
   (dolist (op '("DO" "DO*"))

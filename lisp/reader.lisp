@@ -1,0 +1,22 @@
+;;; User units resolve names through their live Lisp package registry.
+;;; The shared reader follows this adapter in the private reader package.
+(declaim (special *labels* *source-offsets* *suppress* *depth* *reading-line*
+                  *feature-expression* +skip+ +dot+ +end+))
+
+(defstruct world features feature-reader evaluator literal-validator)
+
+(defun target-symbol (world package name &optional internal)
+  (declare (ignore world))
+  (let ((pkg (if package (find-package package) *package*)))
+    (unless pkg (error 'package-error :package package))
+    (multiple-value-bind (symbol status) (find-symbol name pkg)
+      (cond ((eq status :external) symbol)
+            ((or (not package) internal (eq pkg (find-package "KEYWORD")))
+             (intern name pkg))
+            (t (error 'package-error :package pkg))))))
+
+(defun %read-from-string (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
+  (let ((*source-offsets* nil) (*reading-line* nil)
+        (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
+    (read-text (make-world :features *features*) text errorp value start end
+               preserve-whitespace *read-suppress*)))

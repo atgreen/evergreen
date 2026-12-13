@@ -158,6 +158,11 @@ fn cross_compile(
                     include_str!("../../../../lisp/mop.lisp")
                 ),
             ),
+            ("reader", include_str!("../../../../lisp/reader.lisp")),
+            (
+                "syntax",
+                include_str!("../../../../compiler/bootstrap/reader.lisp"),
+            ),
             ("input", include_str!("../../../../lisp/input.lisp")),
             ("stream", include_str!("../../../../lisp/streams.lisp")),
             (

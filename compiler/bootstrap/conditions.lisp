@@ -169,12 +169,15 @@
     (setf (gethash (standard-name s "HANDLER-BIND") (session-macros s))
           (lambda (form env)
             (declare (ignore env))
-            `(let ((,stack
-                     (cons (list ,@(loop for (type fn) in (second form)
-                                         collect `(cons ',type ,fn)))
-                           (,(condition-symbol s "%HANDLERS")))))
-               (declare (special ,stack))
-               ,@(cddr form)))
+            ;; Feature conditionals can remove all handlers around definitions.
+            (if (and (cdr form) (null (second form)))
+                `(progn ,@(cddr form))
+                `(let ((,stack
+                         (cons (list ,@(loop for (type fn) in (second form)
+                                             collect `(cons ',type ,fn)))
+                               (,(condition-symbol s "%HANDLERS")))))
+                   (declare (special ,stack))
+                   ,@(cddr form))))
           (gethash (standard-name s "HANDLER-CASE") (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-handler-case s form))
           (gethash (standard-name s "IGNORE-ERRORS") (session-macros s))

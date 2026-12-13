@@ -14,7 +14,7 @@
   (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
   evaluator literal-validator feature-reader current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
-  package-library (keywords (make-hash-table :test #'equal))
+  reader-package package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
 
 (defun lookup-package (world name)
@@ -67,6 +67,16 @@
     caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
     cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
 
+;; Defaults from Evergreen lib/boot.lisp WITH-STANDARD-IO-SYNTAX.
+;; READTABLE, PACKAGE and dispatch tables need per-image objects.
+(defparameter *io-defaults*
+  '(("*PRINT-ARRAY*" t) ("*PRINT-BASE*" 10) ("*PRINT-CASE*" :upcase)
+    ("*PRINT-CIRCLE*" nil) ("*PRINT-ESCAPE*" t) ("*PRINT-GENSYM*" t)
+    ("*PRINT-LENGTH*" nil) ("*PRINT-LEVEL*" nil) ("*PRINT-LINES*" nil)
+    ("*PRINT-MISER-WIDTH*" nil) ("*PRINT-PRETTY*" nil) ("*PRINT-RADIX*" nil)
+    ("*PRINT-READABLY*" t) ("*PRINT-RIGHT-MARGIN*" nil)
+    ("*READ-BASE*" 10) ("*READ-EVAL*" t) ("*READ-SUPPRESS*" nil)))
+
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :evaluator evaluator
                     :literal-validator (lambda (world value) (literal-graph world value))))
@@ -87,7 +97,11 @@
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
-    (dolist (name '("WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
+    (dolist (setting *io-defaults*) (export (intern (car setting) cl) cl))
+    (dolist (name '("WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
+                    "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING"
+                    "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"
+                    "WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
                     "EVAL" "EVAL-WHEN" "DEFVAR" "DEFPARAMETER" "PUSH" "PUSHNEW" "ADJOIN" "POP" "DECF" "GENSYM" "*GENSYM-COUNTER*" "DEFCONSTANT" "DEFSTRUCT" "DEFCLASS" "DEFSETF"
                     "ROTATEF" "DEFINE-MODIFY-MACRO" "DEFINE-SETF-EXPANDER" "SETF"
                     "DECLAIM" "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
@@ -101,7 +115,7 @@
                     "COUNT" "COUNT-IF" "FIND" "FIND-IF" "POSITION" "POSITION-IF"
                     "WITH-INPUT-FROM-STRING" "MAKE-STRING-INPUT-STREAM" "FILE-POSITION"
                     "OPEN" "CLOSE" "WITH-OPEN-FILE" "READ-SEQUENCE" "EQUALP" "READ-BYTE" "READ-CHAR" "PEEK-CHAR" "READ-LINE" "*READ-EVAL*"
-                    "STREAM-ERROR" "STREAM-ERROR-STREAM" "END-OF-FILE"
+                    "STREAM" "STREAMP" "STREAM-ERROR" "STREAM-ERROR-STREAM" "END-OF-FILE"
                     "PRINT-NOT-READABLE" "PRINT-NOT-READABLE-OBJECT"
                     "PRINT-OBJECT" "PRINT-UNREADABLE-OBJECT" "*PRINT-READABLY*" "*PRINT-ESCAPE*"
                     "WITH-OUTPUT-TO-STRING" "MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING" "PRINC" "WRITE-CHAR" "WRITE-STRING"

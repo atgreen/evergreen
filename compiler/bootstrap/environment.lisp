@@ -19,15 +19,10 @@
   (assoc name (environment-variables env)))
 
 (defun globally-special-p (s name)
-  (or (eq name (standard-name s "*FEATURES*"))
+  (or (member name (session-io-specials s))
+      (eq name (standard-name s "*FEATURES*"))
       (eq name (standard-name s "*GENSYM-COUNTER*"))
-      (eq name (standard-name s "*PRINT-READABLY*"))
-      (eq name (standard-name s "*PRINT-ESCAPE*"))
       (eq name (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*"))
-      (eq name (standard-name s "*STANDARD-INPUT*"))
-      (eq name (standard-name s "*STANDARD-OUTPUT*"))
-      (eq name (standard-name s "*ERROR-OUTPUT*"))
-      (eq name (standard-name s "*READ-EVAL*"))
       (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))
 
@@ -304,6 +299,10 @@
                  ;; The physical library has no logical hosts yet.
                  ((eq type (named "LOGICAL-PATHNAME"))
                   (list 'progn value nil))
+                 ((eq type (named "STREAM"))
+                  (list (named "STREAMP") value))
+                 ((eq type (named "READTABLE"))
+                  (list (named "READTABLEP") value))
                  ((eq type (named "PATHNAME"))
                   (list (named "PATHNAMEP") value))
                  ((eq type (named "NUMBER"))

@@ -120,14 +120,19 @@
 #+sbcl
 (defun install-package-helpers (s)
   (let ((w (session-world s)))
+    (proclaim `(special ,(standard-name s "*PACKAGE*")))
     ;; Isolate the target reader and printer from host dynamic bindings.
     ;; The cross driver reads its own script from stdin. Target code
     ;; can rebind its streams without consuming the compiler protocol.
-    (dolist (setting (list (list "*READ-EVAL*" *read-eval*)
+    (dolist (setting (append *io-defaults*
+                        (list (list "*READTABLE*" (copy-readtable nil))
+                           (list "*READ-DEFAULT-FLOAT-FORMAT*" (standard-name s "SINGLE-FLOAT"))
+                           (list "*PRINT-PPRINT-DISPATCH*" (make-hash-table))
+                           (list "*READ-EVAL*" *read-eval*)
                            (list "*STANDARD-INPUT*" (make-string-input-stream ""))
                            (list "*STANDARD-OUTPUT*" *standard-output*)
                            (list "*ERROR-OUTPUT*" *error-output*)
-                           '("*PRINT-ESCAPE*" t) '("*PRINT-READABLY*" nil)))
+                           '("*PRINT-ESCAPE*" t) '("*PRINT-READABLY*" nil))))
       (let ((flag (standard-name s (first setting))))
         (assert (eq (symbol-package flag) (lookup-package w "CL")))
         (proclaim `(special ,flag))
@@ -137,7 +142,7 @@
       (flet ((cell (name)
                (check-type name symbol)
                (cond ((or (null name) (eq name t) (keywordp name)) (values name t))
-                     ((eq name (standard-name s "*PACKAGE*")) (values (world-current w) t))
+                     ((eq name (standard-name s "*PACKAGE*")) (values (symbol-value name) t))
                      ((eq name (standard-name s "*FEATURES*")) (values (world-features w) t))
                      ((host-binding-name s name)
                       (let ((key (host-binding-name s name)))
@@ -200,6 +205,23 @@
       (helper "GCD" #'gcd)
       (helper "INTEGER-LENGTH" #'integer-length)
       (helper "MINUSP" #'minusp)
+      (helper "READ-FROM-STRING"
+              (lambda (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
+                (let ((*readtable* (symbol-value (standard-name s "*READTABLE*")))
+                      (*read-base* (symbol-value (standard-name s "*READ-BASE*")))
+                      (*read-eval* (symbol-value (standard-name s "*READ-EVAL*"))))
+                  (let ((current (world-current w)))
+                    (unwind-protect
+                         (progn
+                           (setf (world-current w) (symbol-value (standard-name s "*PACKAGE*")))
+                           (read-text w text errorp value start end preserve-whitespace
+                                      (symbol-value (standard-name s "*READ-SUPPRESS*"))))
+                      (setf (world-current w) current))))))
+      (helper "COPY-READTABLE"
+              (lambda (&optional (from (symbol-value (standard-name s "*READTABLE*"))) to)
+                (copy-readtable from to)))
+      (helper "READTABLEP" #'readtablep)
+      (helper "READTABLE-CASE" #'readtable-case)
       (helper "CHAR=" #'char=)
       (helper "STRING=" #'string=)
       (helper "COPY-LIST" #'copy-list)
@@ -211,10 +233,17 @@
       (helper "LENGTH" #'length)
       (helper "CONSP" #'consp)
       (helper "LISTP" #'listp)
+      (helper "MAKE-ARRAY"
+              (lambda (dimensions &rest options &key element-type &allow-other-keys)
+                (when (eq element-type (standard-name s "CHARACTER"))
+                  (setf (getf options :element-type) 'character))
+                (apply #'make-array dimensions options)))
       (helper "MAKE-STRING-OUTPUT-STREAM" #'make-string-output-stream)
       (helper "GET-OUTPUT-STREAM-STRING" #'get-output-stream-string)
       (helper "MAKE-STRING-INPUT-STREAM" #'make-string-input-stream)
       (helper "FILE-POSITION" #'file-position)
+      (helper "STREAMP" #'streamp)
+      (helper "FILL-POINTER" #'fill-pointer)
       (helper "STREAM-ERROR-STREAM" #'stream-error-stream)
       (helper "STRING-EQUAL" #'%string-equal)
       (helper "STRING-UPCASE" #'%string-upcase)
@@ -413,6 +442,11 @@
                     (sort entries #'string< :key #'car) shadows
                     (gethash (cons pkg t) (world-documentation w)))))))
 
+(defun reader-library-source (adapter source)
+  ;; The compiler and public reader use different package registries.
+  ;; Keep tokenization, dispatch and graph resolution identical.
+  (concatenate 'string adapter (subseq source (search ";;; Shared reader" source))))
+
 (defun standard-stream-bindings (s)
   (let* ((w (session-world s))
          (open (intern "%OPEN" (world-stream-package w))))
@@ -433,9 +467,7 @@
                  (,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
                   (,(intern "%PATHNAME" pkg) (or (,(intern "%GETCWD" pkg)) "")))
                  (,(standard-name s "*GENSYM-COUNTER*") 0)
-                 (,(standard-name s "*PRINT-READABLY*") nil)
-                 (,(standard-name s "*PRINT-ESCAPE*") t)
-                 (,(standard-name s "*READ-EVAL*") t))
+                 ,@(io-bindings s nil))
              ,@(loop for init in initializers collect (list init))
              (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
     run))

@@ -202,6 +202,17 @@ quoting, feature expressions and graph labels. The [literal bridge](../compiler/
 uses SBCL-specific raw float conversions at the host boundary. Unsupported
 literal objects are rejected. The reader has no default read-time evaluator.
 
+The target `READ-FROM-STRING` shares tokenization and graph resolution
+with the compiler. Its [adapter](../lisp/reader.lisp) resolves names in
+the running program's packages. The readtable currently stores case mode
+only. User-defined dispatch characters and arbitrary read-time evaluation
+are outside this subset. `WITH-STANDARD-IO-SYNTAX` binds printer controls,
+but the printer does not yet implement every control or pprint dispatch.
+
+Run `tests/selfhost/readtable.sh` against an existing cold image for a
+focused comparison with SBCL at macro expansion and execution. Run
+`tests/asdf/run.sh syntax` to exercise UIOP through its output helpers.
+
 [The expansion driver](../compiler/bootstrap/expand.lisp) compiles host
 expander functions in a per-session helper environment. It keeps ordered
 load forms separate from the compile-time tables. The expansion test reads

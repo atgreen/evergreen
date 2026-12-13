@@ -528,6 +528,7 @@
 (defun %type-of (x)
   (cond ((null x) 'null)
         ((%path-p x) 'pathname)
+        ((%readtable-p x) 'readtable)
         ((symbolp x) (if (keywordp x) 'keyword 'symbol))
         ((consp x) 'cons)
         ((typep x 'fixnum) 'fixnum)
@@ -550,3 +551,27 @@
 
 (defun %user-homedir-pathname (&optional host)
   (%home-path (%getenv "HOME") host))
+
+(defun %streamp (x)
+  (or (%input-p x) (%output-p x)))
+
+(defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
+  (mode :upcase))
+
+(defun %readtablep (x) (%readtable-p x))
+
+(defun %readtable-case (table)
+  (unless (%readtable-p table)
+    (error 'type-error :datum table :expected-type 'readtable))
+  (%readtable-mode table))
+
+(defun %set-readtable-case (table mode)
+  (%readtable-case table)
+  (unless (member mode '(:upcase :downcase :preserve :invert))
+    (error 'type-error :datum mode :expected-type '(member :upcase :downcase :preserve :invert)))
+  (setf (%readtable-mode table) mode))
+
+(defun %copy-readtable (&optional (source *readtable*) destination)
+  (let ((result (or destination (%new-readtable))))
+    (%set-readtable-case result (if source (%readtable-case source) :upcase))
+    result))

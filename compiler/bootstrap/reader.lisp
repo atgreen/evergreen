@@ -1,19 +1,22 @@
 (in-package #:egcl.xc)
 
-(defstruct comma kind value)
-(defstruct link number)
 (defvar *labels*)
 (defvar *source-offsets* nil)
 (defvar *suppress*)
 (defvar *depth*)
 (defvar *reading-line* nil)
 
-(defun incomplete-input (message)
-  (if *reading-line* (throw 'need-line nil) (error message)))
 (defvar *feature-expression*)
 (defparameter +skip+ (gensym))
 (defparameter +dot+ (gensym))
 (defparameter +end+ (gensym))
+
+;;; Shared reader
+(defstruct comma kind value)
+(defstruct link number)
+
+(defun incomplete-input (message)
+  (if *reading-line* (throw 'need-line nil) (error message)))
 
 (defun whitespace (c)
   (member c '(#\Space #\Tab #\Newline #\Return #\Page)))
@@ -55,6 +58,7 @@
 
 (defun token (w stream &optional fresh radix)
   (let ((bars nil) (escaped nil) (colons nil)
+        (mode (readtable-case *readtable*)) (upper nil) (lower nil) (letters nil)
         (buffer (make-array 12 :element-type 'character :adjustable t :fill-pointer 0)))
     (loop for c = (peek-char nil stream nil nil)
           until (or (null c) (and (not bars)
@@ -66,7 +70,19 @@
                    ((eql c #\|) (setf bars (not bars) escaped t))
                    (bars (vector-push-extend c buffer))
                    (t (when (eql c #\:) (push (length buffer) colons))
-                      (vector-push-extend (char-upcase c) buffer))))
+                      (case mode
+                        (:upcase (setf c (char-upcase c)))
+                        (:downcase (setf c (char-downcase c)))
+                        (:invert
+                         (cond ((not (eql c (char-downcase c)))
+                                (setf upper t) (push (length buffer) letters))
+                               ((not (eql c (char-upcase c)))
+                                (setf lower t) (push (length buffer) letters)))))
+                      (vector-push-extend c buffer))))
+    (when (not (eq upper lower))
+      (dolist (i letters)
+        (let ((c (char buffer i)))
+          (setf (char buffer i) (if upper (char-downcase c) (char-upcase c))))))
     (when bars (incomplete-input "Unclosed symbol escape"))
     (let ((s (coerce buffer 'simple-string)))
       (cond (radix
@@ -82,8 +98,8 @@
             ((and (not escaped) (not *feature-expression*)
                   (let ((start (if (find (char s 0) "+-") 1 0)))
                     (and (< start (length s))
-                         (every #'digit-char-p (subseq s start)))))
-             (parse-integer s))
+                         (every (lambda (c) (digit-char-p c *read-base*)) (subseq s start)))))
+             (parse-integer s :radix *read-base*))
             ((null colons)
              (target-symbol w (when *feature-expression* "KEYWORD") s))
             ((and (equal colons '(0)) (> (length s) 1))
@@ -114,11 +130,15 @@
           (:or (some #'test (cdr expr)))
           (:not (assert (= 2 (length expr))) (not (test (second expr))))))))
 
-(defun read-target (w stream &optional (eof-error-p t) eof-value)
-  (let ((*labels* (make-hash-table)) (*suppress* nil)
-        (*depth* 0) (*feature-expression* nil))
+(defun read-target (w stream &optional (eof-error-p t) eof-value consume-space suppress)
+  (let ((*labels* (make-hash-table)) (*suppress* suppress)
+        (*depth* 0) (*feature-expression* nil) (boundary nil))
     (labels
-        ((required ()
+        ((read-token (&optional fresh radix)
+           (let ((value (token w stream fresh radix)))
+             (when consume-space (setf boundary (file-position stream)))
+             value))
+         (required ()
            (loop for x = (item)
                  unless (eq x +skip+) return
                    (cond ((eq x +end+) (incomplete-input "Expected form"))
@@ -142,13 +162,13 @@
            (let ((ch (read-char stream)))
              (case ch
                (#\| (skip-block-comment stream) +skip+)
-               ((#\x #\X) (token w stream nil 16))
-               ((#\o #\O) (token w stream nil 8))
-               ((#\b #\B) (token w stream nil 2))
+               ((#\x #\X) (read-token nil 16))
+               ((#\o #\O) (read-token nil 8))
+               ((#\b #\B) (read-token nil 2))
                (#\\ (character-token stream))
                (#\' (list 'function (required)))
                (#\( (coerce (sequence-form) 'simple-vector))
-               (#\: (token w stream t))
+               (#\: (read-token t))
                ((#\p #\P)
                 ;; A suppressed pathname still consumes one whole object.
                 (if *suppress* (required) (error "Unsupported pathname literal")))
@@ -173,7 +193,7 @@
                   (loop while (digit-char-p (peek-char nil stream))
                         do (setf n (+ (* 10 n) (digit-char-p (read-char stream)))))
                   (ecase (read-char stream)
-                    ((#\r #\R) (token w stream nil n))
+                    ((#\r #\R) (read-token nil n))
                     (#\= (cond (*suppress* (required))
                                (t (when (nth-value 1 (gethash n *labels*))
                                     (error "Duplicate label ~D" n))
@@ -211,7 +231,7 @@
                                   (t :plain))))
                       (make-comma :kind kind :value (required))))
                (#\# (read-char stream) (dispatch))
-               (otherwise (token w stream)))))
+               (otherwise (read-token)))))
          (resolve (x seen)
            (cond ((link-p x)
                   (let ((v (gethash (link-number x) *labels*)))
@@ -231,4 +251,13 @@
             unless (eq x +skip+) return
               (cond ((eq x +end+) (if eof-error-p (error 'end-of-file :stream stream) eof-value))
                     ((eq x +dot+) (error "Unexpected dot"))
-                    (t (resolve x (make-hash-table))))))))
+                    (t
+                     (when (and boundary (eql boundary (file-position stream))
+                                (whitespace (peek-char nil stream nil)))
+                       (read-char stream))
+                     (unless suppress (resolve x (make-hash-table)))))))))
+
+(defun read-text (w text errorp value start end preserve suppress)
+  (with-input-from-string (input text :start start :end end)
+    (let ((object (read-target w input errorp value (not preserve) suppress)))
+      (values object (+ start (file-position input))))))

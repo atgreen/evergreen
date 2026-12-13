@@ -147,6 +147,17 @@
         (lambda (form env) (expand-rotatef s (cdr form) env)))
   (let ((pkg (world-package-library (session-world s))))
     (when pkg
+      (let ((setter (intern "%SET-READTABLE-CASE" pkg)))
+        #+sbcl
+        (setf (gethash setter (session-helpers s))
+              (lambda (table mode) (setf (readtable-case table) mode)))
+        (setf (gethash (standard-name s "READTABLE-CASE") (session-place-expanders s))
+              (lambda (form env)
+                (declare (ignore env))
+                (destructuring-bind (op table) form
+                  (let ((temp (gensym)) (store (gensym)))
+                    (values (list temp) (list table) (list store)
+                            (list setter temp store) (list op temp)))))))
       (let ((putf (intern "%PUTF" pkg)))
         #+sbcl
         (setf (gethash putf (session-helpers s))

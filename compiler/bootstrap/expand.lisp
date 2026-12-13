@@ -14,7 +14,7 @@
   (string-pool (make-array 8 :adjustable t :fill-pointer 0))
   (symbol-pool (make-array 8 :adjustable t :fill-pointer 0))
   (constants (make-hash-table))
-  special-names load-specials
+  io-specials special-names load-specials
   (compile-values (make-hash-table))
   (helpers (make-hash-table :test #'equal))
   (helper-links (make-hash-table :test #'equal))
@@ -76,7 +76,13 @@
           (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
           (gethash (standard-name s "APPLY") (session-helpers s)) #'apply
           (gethash (standard-name s "ERROR") (session-helpers s)) #'error)
-    (setf (session-root s) (environment s))
+    (setf (session-io-specials s)
+          (append (loop for setting in *io-defaults* collect (standard-name s (car setting)))
+                  (loop for name in '("*READTABLE*" "*READ-DEFAULT-FLOAT-FORMAT*"
+                                      "*PRINT-PPRINT-DISPATCH*" "*STANDARD-INPUT*"
+                                      "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*")
+                        collect (standard-name s name)))
+          (session-root s) (environment s))
     (install-environment-helpers s)
     (install-place-helpers s)
     (install-cltl2 s)
@@ -100,6 +106,10 @@
       (apply fn args)
       (let ((*active-compile-session* s) (table (session-compile-values s))
             (bound nil) (unbound nil) (values nil))
+        #+sbcl
+        (when (world-package-library (session-world s))
+          (push (standard-name s "*PACKAGE*") bound)
+          (push (world-current (session-world s)) values))
         (dolist (name (session-special-names s))
           (multiple-value-bind (value present) (gethash name table)
             (if present (progn (push name bound) (push value values))
@@ -254,6 +264,9 @@
                    (declare (ignore args))
                    (expand-do-symbols ',s form :host t))
                 aliases))
+        (push `(,(standard-name s "WITH-STANDARD-IO-SYNTAX") (&body forms)
+                 (standard-io-form ',s forms))
+              aliases)
         (push `(,(standard-name s "LOOP") (&whole form &rest args)
                  (declare (ignore args))
                  (expand-loop ',s form :host t))
@@ -271,10 +284,7 @@
                    (declare (ignore args))
                    (expand-typecase ',s form :host t))
                 aliases))
-        (setf body `((macrolet ,aliases
-                       (symbol-macrolet ((,(standard-name s "*PACKAGE*")
-                                          (world-current ',(session-world s))))
-                         (locally ,@body)))))))
+        (setf body `((macrolet ,aliases (locally ,@body))))))
     (let ((form `(lambda ()
                    (flet ,bindings
                      (symbol-macrolet
