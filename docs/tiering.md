@@ -37,6 +37,29 @@ At a hot backedge queue a job keyed by definition, revision, loop ID, entry shap
 
 Install a loop target separately from ordinary entry. OSR replaces the current frame suffix. A matching deopt restores it without adding another physical caller. Repeated round trips must use bounded stack and staging memory. Exercise loops inside handlers and protected forms. Defer admission during an active transfer or incomplete entry. Record explicit refusal reasons.
 
+### Forced x86-64 path
+
+The preview pairs a fixed-arity T1 body with a separately installed
+assigned T2 body. Each natural loop gets an alternate edge from tagged
+T1 homes to the header parameter assignments. The compiler checks
+backedge variable identities and the header recovery recipe. It disables
+normal-entry range propagation and guards arithmetic on the new path.
+
+EGC1 resume kinds 3 and 4 identify a T1 header checkpoint and a T2
+import stub by Core operation. Installation pairs the original body,
+home count and saved packet depth. The loader checks the frame adjustment,
+spill initialization, disjoint import destinations and final jump to the
+same operation's before-state. The compiler owns the SSA value mapping.
+
+The forced route collects before reading imports and only selects the
+outer activation. It checks transfer state, packet depth, revocation and
+the stack extent already touched by the callback. After the callback
+returns, the stub extends the frame below the same FP, initializes the
+spill suffix and copies the relocated values without polling. The
+existing guard exit shrinks the frame on recovery. No suspended Rust
+callback or extra native caller accumulates across retries. Background
+compilation and adaptive retry policy remain separate from this test.
+
 ## Invalidation and feedback
 
 On guard failure, jump to exact baseline recovery or a verified generic slow edge for a local miss. Require real deoptimization paths even when local repairs are available. A fixnum overflow resumes before generic addition with original operands, never with the wrapped result. A type failure following a side-effecting call resumes after the call.

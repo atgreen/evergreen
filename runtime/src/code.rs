@@ -351,6 +351,7 @@ struct Body {
     start: usize,
     len: usize,
     specialized: bool,
+    osr_baseline: Option<usize>,
     // A per-version invalidation word in the pinned RW guard suffix
     // and the same-revision T1 entry for future invocations.
     revocation: Option<(NonNull<AtomicUsize>, usize)>,
@@ -618,6 +619,14 @@ impl Window {
         // Legacy jumps retain SP. Only checked shrinking exits can
         // discard additional spill homes when resuming a smaller T1.
         let mut resized = false;
+        for entry in &b.osr_entries {
+            if !a.osr_sources.iter().any(|s| {
+                s.operation == entry.operation && s.homes == entry.homes && s.depth == entry.depth
+            }) {
+                return Err(LoadError::Resume);
+            }
+            resized = true;
+        }
         for (_, dest) in &obj.patches {
             if let Destination::Inline(t) = dest {
                 if t.base == 0 && t.homes * WORD != a.frame.tagged_end {
@@ -688,6 +697,9 @@ impl Window {
         // Verified currently describes only Linux x86-64 objects.
         if !cfg!(target_arch = "x86_64") {
             return Err(LoadError::Format);
+        }
+        if !obj.metadata.osr_entries.is_empty() && baseline.is_none() {
+            return Err(LoadError::Resume);
         }
         let page = self.next;
         let start = page + offset;
@@ -917,6 +929,7 @@ impl Window {
             start,
             len: text.len(),
             specialized: baseline.is_some(),
+            osr_baseline: baseline,
             callable,
             metadata: obj.metadata,
         });

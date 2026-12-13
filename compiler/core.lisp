@@ -62,6 +62,7 @@
               :control :miss :support :canonical)
       (define '(:numeric-failure) nil :checked :none :control :transfer :support :canonical)
 
+      (define '(:osr-header) '(:parameters) :poll :none :safepoint :poll :support :t1)
       (define '(:checkpoint) '(:imm) :poll :none :safepoint :poll :support :t1)
       (define '(:push-block) '(:dst :imm) :dynamic :one :support :t1)
       (define '(:push-tags) '(:dst :parameters) :dynamic :one :support :t1)

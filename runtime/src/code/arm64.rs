@@ -230,6 +230,8 @@ impl Unit {
                 .collect()
         };
         Ok(Metadata {
+            osr_sources: vec![],
+            osr_entries: vec![],
             definition: self.definition,
             revision: self.revision,
             arity: self.arity..=self.arity,
@@ -614,6 +616,7 @@ impl Window {
             self.bodies.push(Body {
                 start: start + offset,
                 len,
+                osr_baseline: None,
                 specialized: paired && offset == 0,
                 revocation: if offset == 0 { revocation } else { None },
                 callable,
