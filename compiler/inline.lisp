@@ -1,0 +1,134 @@
+;;; Fixed-arity inline paths on the general SSA pipeline.
+(in-package #:egcl.xc)
+
+(defstruct inline-frame definition core base site packet)
+
+(defun inline-frame-words (core)
+  ;; Budget the complete T1 frame plus the real return PC and saved FP
+  ;; of the next child. Every reserved word starts as a tagged zero.
+  (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
+
+(defun flatten-inline-path (path)
+  "Each entry supplies (definition Core call-site), ending with a NIL site."
+  (let ((sites (make-hash-table)) (guards (make-hash-table))
+        (next 0) (words 0) ops)
+    (labels ((emit (stack op &rest args)
+               (setf (gethash (incf next) sites) (reverse stack))
+               (push (list* next op args) ops))
+             (expand (tail parents)
+               (destructuring-bind (definition core site) (first tail)
+                 (let ((base words) (found nil))
+                   (assert (and (not (core-function-minimum core))
+                                (not (core-function-rest-p core))
+                                (<= 0 (core-function-arity core) (min 6 (core-function-homes core)))
+                                (plusp (core-function-homes core))
+                                (eq (not site) (null (rest tail)))))
+                   ;; Check packet ownership before the parent's pending
+                   ;; result could mask a child underflow.
+                   (build-analyzed-ssa core definition 1)
+                   (incf words (inline-frame-words core))
+                   (assert (<= words egcl.abi::+home-limit+))
+                   (flet ((home (n) (+ base n)))
+                     (loop for (id op . args) in (core-function-operations core)
+                           for contract = (egcl.abi::core-contract op)
+                           for frame = (make-inline-frame :definition definition :core core
+                                                         :base base :site id :packet (eq op :save-call))
+                           for stack = (cons frame parents) do
+                       ;; A local dynamic record would have a different owner
+                       ;; after recovery. Keep such callees out of this path.
+                       (assert (member op '(:constant :nil :copy :add :sub :logand :poll
+                                            :read-special :write-special :call :save-call
+                                            :save-values :bind-values :return)))
+                       (multiple-value-bind (reads dst outputs immediate)
+                           (egcl.abi::decode-operands contract args (core-function-homes core))
+                         (let ((inputs (mapcar #'home reads)))
+                           (cond
+                             ((eql id site)
+                              (assert (and (not found) (member op '(:call :save-call))
+                                           (not (member id (core-function-notinline core)))))
+                              (setf found t)
+                              (let ((child (second (second tail))))
+                                (assert (= (length inputs) (core-function-arity child)))
+                                (apply #'emit stack :inline-guard immediate inputs)
+                                (setf (gethash next guards) (list immediate (first (second tail))))
+                                ;; The original CALL instruction assumes
+                                ;; a reserved result packet on entry.
+                                (when (eq op :save-call) (emit stack :save-values))
+                                (loop for src in inputs for dest from words
+                                      do (emit stack :copy dest src))
+                                (let ((results (expand (rest tail) stack)))
+                                  (cond ((eq op :save-call) (apply #'emit stack :inline-publish results))
+                                        (results (emit stack :copy (home dst) (first results)))
+                                        (t (emit stack :nil (home dst)))))))
+                             ((eq op :return)
+                              (assert (eq found (not (null site))))
+                              (unless parents (apply #'emit stack :return inputs))
+                              (return-from expand inputs))
+                             (t (apply #'emit stack op
+                                       (egcl.abi::encode-operands contract inputs
+                                                                  (and dst (home dst))
+                                                                  (mapcar #'home outputs) immediate)))))))
+                     (error "Inline path requires a normal return"))))))
+      (assert (<= 2 (length path) 16))
+      (expand path nil)
+      (values (make-core-function :arity (core-function-arity (second (first path)))
+                                  :homes words :operations (nreverse ops))
+              sites guards))))
+
+(defun emit-inline-exit (c total frames)
+  ;; Stage in increasing address order. No calls into Rust, allocation,
+  ;; or safepoints until every T1 frame is live. Nothing below SP is read.
+  (flet ((bytes (&rest octets) (apply #'egcl.abi::octets c octets))
+         (word (v) (egcl.abi::little c v 4)))
+    (bytes #x49 #xff #x47 egcl.abi::+exec-deopts+)
+    (bytes #x49 #x8b #xbf) (word egcl.abi::+exec-inline-data+) ; RDI
+    (bytes #x48 #x8d #xb5) (word (* -8 total)) ; RSI
+    (bytes #xb9) (word total) (bytes #xf3 #x48 #xa5)
+    (loop for (frame child) on frames
+          for base = (inline-frame-base frame)
+          for core = (inline-frame-core frame)
+          for homes = (core-function-homes core)
+          for size = (egcl.abi::entry-frame-size homes nil) do
+      (if (zerop base)
+          (progn (bytes #x48 #x8d #xa5) (word (- size)))
+          (progn
+            (bytes #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word size)
+            (bytes #x49 #x8b #xb7) (word egcl.abi::+exec-inline-data+)
+            (bytes #x48 #x81 #xc6) (word (* 8 (- total base homes)))
+            (bytes #x48 #x8d #xbd) (word (* -8 homes))
+            (bytes #xb9) (word homes) (bytes #xf3 #x48 #xa5)))
+      (when child
+        ;; The existing T1 CALL [RAX+5] will push its own mapped PC.
+        ;; RAX names a private entry word only for this one instruction.
+        (bytes #x4c #x8d #x1d) (word (+ 7 7 5 24))
+        (bytes #x4d #x89 #x9f) (word egcl.abi::+exec-inline-entry+)
+        (bytes #x49 #x8d #x87) (word (- egcl.abi::+exec-inline-entry+
+                                       (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+))))
+      (bytes #xe9)
+      (egcl.abi::reference c (if child egcl.abi::+inline-call+ egcl.abi::+inline-leaf+)
+                           (inline-frame-site frame))
+      ;; Unreachable descriptor follows the unconditional branch.
+      (word (inline-frame-definition frame)) (word 1) (word homes)
+      (word (logior (core-function-arity core)
+                    (if (and child (inline-frame-packet frame)) #x80000000 0)))
+      (word base) (word total))))
+
+(defun compile-inline-path (path &key (bank (register-bank :x64)))
+  (multiple-value-bind (core sites guards) (flatten-inline-path path)
+    (let* ((definition (first (first path)))
+           (machine (build-assigned-machine core definition 1 :bank bank :guard-fixnums t))
+           (recipes (assignment-recipes (machine-function-assignment machine))))
+      (flet ((encode (kind id c load store)
+               (let ((fail (gensym)) (done (gensym))
+                     (recipe (gethash (list definition 1 id :before) recipes)))
+                 (when (eq kind :guard)
+                   (destructuring-bind (slot expected) (gethash id guards)
+                     (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
+                     (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
+                     (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
+                     (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 done)
+                     (egcl.abi::mark-label c fail)))
+                 (restore-tagged-homes c core recipe load store)
+                 (emit-inline-exit c (core-function-homes core) (gethash id sites))
+                 (egcl.abi::mark-label c done))))
+        (emit-assigned-x64 machine :inline-encoder #'encode)))))

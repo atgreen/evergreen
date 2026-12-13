@@ -243,3 +243,35 @@
              (10 :call 2 1 0 1) (11 :unbind-special) (12 :return 2))))
   (egcl.abi::save-test "EXIT-SHADOW-T1" 22 1 1 3 ops)
   (save-assigned "EXIT-SHADOW" (build-assigned-machine (test-core 1 3 ops) 22 1) nil t))
+
+;; The leaf's second addition may miss after an observable increment.
+;; T1 must continue in the original leaf, unwind through a primary
+;; consumer and deliver a packet to the outermost consumer.
+(let* ((root (test-core 2 5 '((1 :constant 2 0) (2 :write-special 2 0)
+                              (3 :save-call nil 0 0 1) (4 :poll)
+                              (5 :bind-values 2 3) (6 :read-special 4 0)
+                              (7 :return 2 3 4 1))))
+       (middle (test-core 2 3 '((1 :call 2 1 0) (2 :poll) (3 :return 2 1))))
+       (leaf (test-core 1 3 '((1 :read-special 1 0) (2 :constant 2 1)
+                              (3 :add 1 1 2) (4 :write-special 1 0)
+                              (5 :add 0 0 1) (6 :poll) (7 :return 0))))
+       (path (list (list 31 root 3) (list 32 middle 1) (list 33 leaf nil))))
+  (flet ((rejected (parent child)
+           (assert (handler-case
+                       (progn (flatten-inline-path (list (list 31 parent 3)
+                                                         (list 32 child nil))) nil)
+                     (error () t)))))
+    (let ((opaque (copy-core-function root)))
+      (setf (core-function-notinline opaque) '(3))
+      (rejected opaque middle))
+    (rejected root leaf)
+    (rejected root (test-core 2 2 '((1 :bind-values 0) (2 :return 0)))))
+  (loop for (id core) in path
+        do (egcl.abi::save-test (format nil "PATH-~D" id) id 1
+                                (core-function-arity core) (core-function-homes core)
+                                (core-function-operations core)))
+  (loop for bank in '(nil (12) (12 13 14)) for i from 0
+        do (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "PATH-HOT-~D" i)
+                      (compile-inline-path path :bank bank))))
+(egcl.abi::save-test "PATH-NEW-MIDDLE" 32 2 2 2 '((1 :return 1 0)))
+(egcl.abi::save-test "PATH-NEW-LEAF" 33 2 1 1 '((1 :constant 0 42) (2 :return 0)))
