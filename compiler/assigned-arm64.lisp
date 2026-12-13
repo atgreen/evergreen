@@ -1,8 +1,8 @@
-;;; Static AArch64 output for noncollecting fixed-arity units. The
-;;; assembler owns branch reach and ELF relocations in this path.
+;;; Fixed-arity AArch64 output. For runtime installation keep position
+;;; independent text and a side section of frame and relocation records.
 (in-package #:egcl.xc)
 
-(defun arm64-assembly (machine &key baseline return-barriers)
+(defun arm64-assembly (machine &key baseline return-barriers installable)
   (assert (eq :arm64 (machine-function-target machine)))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (plan (verify-assignment machine (machine-function-assignment machine)))
@@ -49,7 +49,7 @@
                    unless (zerop bits) do (line "movk x~D,#~D,lsl #~D" r bits shift)))
            (landing (key)
              (format nil ".Lresume_~D_~D_~D_~A" def (cfg-revision cfg) (third key)
-                     (ecase (fourth key) (:before "before") (:after-call "after"))))
+                     (ecase (fourth key) (:before "before") (:after-call "after") (:after-poll "poll"))))
            (recover (key recipe)
              (assert (zerop (frame-recipe-depth recipe)))
              (moves (parallel-moves (loop for (home src) in (frame-recipe-sources recipe)
@@ -59,17 +59,53 @@
              (line "str x9,[x28,#~D]" egcl.abi::+exec-deopts+)
              (line "sub sp,x29,#~D" (* 16 (ceiling homes 2)))
              (line "b ~A" (landing key)))
-           (after-call (id)
-             (let ((key (list def (cfg-revision cfg) id :after-call)))
+           (record (kind value)
+             (when installable
+               (line "0:")
+               (line ".pushsection .egcl,\"a\"")
+               (line ".long 0b-.Lstart,~D,~D" kind value)
+               (line ".popsection")))
+           (link-load (slot)
+             (cond (installable
+                    (record (if slot 1 2) (or slot 0))
+                    (line ".inst 0x90000009") ; ADRP X9, to be relocated
+                    (line "ldr x~D,[x9]" (if slot 7 9)))
+                   (slot
+                    (line "adrp x9,egcl_slot_~D" slot)
+                    (line "ldr x7,[x9,:lo12:egcl_slot_~D]" slot))
+                   (t
+                    (line "adrp x9,egcl_revoked_~D_~D" def (cfg-revision cfg))
+                    (line "ldr x9,[x9,:lo12:egcl_revoked_~D_~D]" def (cfg-revision cfg)))))
+           (continuation (id &optional poll)
+             (let ((key (list def (cfg-revision cfg) id (if poll :after-poll :after-call))))
                (cond (baseline (line "~A:" (landing key)))
                      (return-barriers
                       (setf needs-baseline t)
                       (let ((done (label (gensym))))
-                        (line "adrp x9,egcl_revoked_~D_~D" def (cfg-revision cfg))
-                        (line "ldr x9,[x9,:lo12:egcl_revoked_~D_~D]" def (cfg-revision cfg))
+                        (link-load nil)
                         (line "cbz x9,~A" done)
-                        (recover key (gethash key (assignment-recipes plan)))
+                        (let* ((state (if poll (list def (cfg-revision cfg) id :before) key))
+                               (recipe (gethash state (assignment-recipes plan))))
+                          (when poll
+                            (loop for (home loc) in (frame-recipe-sources recipe)
+                                  do (assert (equal loc (list :slot home)))))
+                          (recover key recipe))
                         (line "~A:" done))))))
+           (poll (id)
+             (assert installable)
+             (let ((done (label (gensym))) (pc (label (gensym))))
+               (line "ldr x9,[x28,#~D]" egcl.abi::+exec-poll+)
+               (line "cbz x9,~A" done)
+               (line "mov x0,x28")
+               (line "mov x1,x29")
+               (line "adr x2,~A" pc)
+               (line "blr x9")
+               (line "~A:" pc)
+               (record 4 0)
+               (line "mov x8,x0")
+               (line "cbnz x8,~A" (label leave))
+               (line "~A:" done)
+               (continuation id t)))
            (guarded (op)
              (assert (not baseline))
              (setf needs-baseline t)
@@ -135,10 +171,10 @@
                    (load-into 0 loc) (line "str x0,[sp,#~D]" off)))
                (moves (fixed-transfer-prefix fixed))
                (line "mov x~D,#~D" (fixed-transfer-count-register fixed) (fixed-transfer-count fixed))
-               (line "adrp x9,egcl_slot_~D" slot)
-               (line "ldr x7,[x9,:lo12:egcl_slot_~D]" slot)
+               (link-load slot)
                (line "ldur x9,[x7,#~D]" (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+))
                (line "blr x9")
+               (record 3 0)
                (line "cbnz x8,~A" (label leave))
                (when tail (line "add sp,sp,#~D" size))
                (apply #'move (fixed-transfer-result fixed))))
@@ -151,6 +187,17 @@
         (check-type def (unsigned-byte 32))
         (line ".text")
         (line ".p2align 2")
+        (when installable
+          (unless baseline
+            (line ".Lstart:")
+            (line ".pushsection .egcl,\"a\"")
+            (line ".long ~{~D~^,~}"
+                  (list egcl.abi::+object-magic+ egcl.abi::+linux-arm64+
+                        egcl.abi::+abi-version+ egcl.abi::+tag-version+
+                        egcl.abi::+call-version+ egcl.abi::+map-version+
+                        egcl.abi::+primitive-version+ def (cfg-revision cfg) arity homes))
+            (line ".popsection"))
+          (record 0 total))
         (unless baseline (line ".global egcl_body_~D" def))
         (line "~A~D:" (if baseline ".Lbaseline_" "egcl_body_") def)
         (line "stp x29,x30,[sp,#-16]!")
@@ -192,7 +239,8 @@
                    (line "tbnz x9,#0,~A" (label number-error))
                    (line "and x0,x0,x9")
                    (move (list :slot (first args)) '(:reg 0)))
-                  (:call (named-call fixed (second args)) (after-call id))
+                  (:poll (poll id))
+                  (:call (named-call fixed (second args)) (continuation id))
                   (:return
                    (assert (null (fixed-transfer-tail fixed)))
                    (when (null args) (line "ldr x0,[x28,#~D]" egcl.abi::+exec-nil+))
@@ -214,5 +262,5 @@
           (write-string
            (arm64-assembly (build-assigned-machine core def (cfg-revision cfg)
                                                    :target :arm64 :optimize nil :bank nil)
-                           :baseline t)
+                           :baseline t :installable installable)
            out))))))

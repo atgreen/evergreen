@@ -40,6 +40,7 @@ egcl_enter:
     .cfi_offset 79,-24
     str x4,[sp,#160]
     mov x28,x0
+    str x29,[x28,#EGCL_EXEC_HOST_FP]
     mov x7,x1
     mov x6,x2
     mov x9,x3
