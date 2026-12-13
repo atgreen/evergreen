@@ -130,7 +130,9 @@ lets the overflow edge invert an in-place operation modulo word size."
                      (let ((cost 0))
                        (loop while (and uses (< (live-use-point (first uses)) stop))
                              for use = (pop uses)
-                             when (eq :input (live-use-kind use))
+                             when (and (eq :input (live-use-kind use))
+                                       (not (eq :return (instruction-op
+                                                         (machine-op-source (live-use-owner use))))))
                                do (incf cost (live-use-weight use)))
                        (push (make-fragment :name name :segment segment :start cursor :end stop
                                             :weight (if fixed 0 cost)
@@ -276,6 +278,11 @@ lets the overflow edge invert an in-place operation modulo word size."
                                     (vector-push-extend 0 ends)))))))
     (setf (assignment-spill-count allocation) (length ends))))
 
+(defun result-registers (target)
+  (ecase target
+    (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
+    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))))
+
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
   ;; phis. Split at existing cuts when no one register covers them.
@@ -287,7 +294,8 @@ lets the overflow edge invert an in-place operation modulo word size."
          (table (make-hash-table))
          (allocation (make-assignment :bank bank :fragments table
                                       :splits (make-hash-table) :edges (make-hash-table)))
-         groups spills)
+         (results (result-registers (machine-function-target machine)))
+         groups spills returns)
     (assert (and (subsetp bank (register-bank (machine-function-target machine)))
                  (= (length bank) (length (remove-duplicates bank)))))
     ;; Priority order is unrelated to program order. Index each used
@@ -308,7 +316,28 @@ lets the overflow edge invert an in-place operation modulo word size."
                        :start (fragment-start piece) :end (fragment-end piece))
                  (setf (fragment-location piece) location)))
              (choose (pieces)
-               (find-if (lambda (loc) (available loc pieces)) registers)))
+               (find-if (lambda (loc) (available loc pieces)) registers))
+             (try-result (name &optional hint)
+               ;; Restrict promotion to computed names whose entire
+               ;; range is free of forced homes and ordinary demand.
+               (let ((pieces (gethash name table)))
+                 (when (and (instruction-p (ssa-name-origin name))
+                            (loop for f in pieces always
+                              (and (zerop (fragment-weight f)) (null (fragment-location f)))))
+                   (let ((loc (if hint
+                                  (let ((reg (find hint registers :key #'second)))
+                                    (and reg (available reg pieces) reg))
+                                  (choose pieces))))
+                     (when loc (dolist (piece pieces) (place loc piece))))))))
+      ;; Terminal returns can consume existing homes directly. Give
+      ;; computed results spare registers only after ordinary uses have
+      ;; been colored. Try secondary and tertiary ABI registers first,
+      ;; including when one value also supplies the primary result.
+      (loop for block across (machine-function-blocks machine)
+            for op = (car (last block))
+            when (and op (eq :return (instruction-op (machine-op-source op)))
+                      (null (machine-op-clobbers op)))
+              do (push (machine-op-inputs op) returns))
       (dolist (family (allocation-families machine))
         (let* ((parts (loop for range in family
                             for pieces = (split-interval range live)
@@ -321,9 +350,6 @@ lets the overflow edge invert an in-place operation modulo word size."
                             append pieces))
                (active (loop for part in (extend-register-demand parts live)
                              when (plusp (fragment-weight part)) collect part)))
-          (dolist (part parts)
-            (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
-              (setf (fragment-location part) (canonical-location (fragment-name part)))))
           ;; A family shares a register only if all live pieces are disjoint.
           (when (rest family)
             (setf active (stable-sort active #'< :key #'fragment-start))
@@ -345,16 +371,18 @@ lets the overflow edge invert an in-place operation modulo word size."
                   (dolist (piece (if shared (rest chain) pieces))
                     (let ((loc (or common (choose (list piece)))))
                       (if loc (place loc piece) (push piece spills)))))))
+      (dolist (args returns)
+        (loop for name in (rest args) for r in (rest results) do (try-result name r)))
+      (dolist (args returns) (mapc #'try-result args))
+      (maphash (lambda (name parts)
+                 (dolist (part parts)
+                   (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
+                     (setf (fragment-location part) (canonical-location name))))) table)
       ;; Color the spill pool independently of the canonical root slots.
       ;; Spill slots are traced in place across slow polls.
       (when spills
         (color-spills allocation blocks spills)))
     allocation))
-
-(defun result-registers (target)
-  (ecase target
-    (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
-    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))))
 
 (defun count-register (target)
   (ecase target (:x64 egcl.abi::+x64-count+) (:arm64 egcl.abi::+arm64-count+)))
@@ -487,7 +515,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   (loop for (dst src) in moves do
     (setf (gethash dst state) (or (gethash src state) (error "Uninitialized move source ~S" src)))))
 
-(defun verify-fixed-transfer (target inst state allocation)
+(defun verify-fixed-transfer (target inst state allocation point)
   (let* ((kind (instruction-op inst))
          (regs (fixed-prefix target kind))
          (plan (gethash (instruction-id inst) (assignment-fixed allocation))))
@@ -499,8 +527,10 @@ lets the overflow edge invert an in-place operation modulo word size."
         (assert (equal (fixed-transfer-tail plan)
                        (mapcar #'canonical-location (nthcdr (length regs) args))))
         (dolist (name args)
-          (let ((home (canonical-location name)))
-            (setf (gethash home prefix) (gethash home state))))
+          (let ((src (if (and (eq kind :return) (<= (length args) (length regs)))
+                         (assigned-location allocation name point)
+                         (canonical-location name))))
+            (setf (gethash src prefix) (gethash src state))))
         (replay-shuffle prefix (fixed-transfer-prefix plan))
         (loop for r in regs for name in args do
           (assert (eq (gethash (list :reg r) prefix) name)))
@@ -558,7 +588,7 @@ lets the overflow edge invert an in-place operation modulo word size."
               (shuffle at)
               (require-names (machine-op-inputs op) at)
               (check-frame (instruction-before inst) at)
-              (verify-fixed-transfer (machine-function-target machine) inst state allocation)
+              (verify-fixed-transfer (machine-function-target machine) inst state allocation at)
               (when (member :slow-poll (machine-op-clobbers op))
                 ;; The slow edge publishes exactly the register subset
                 ;; of the snapshot. Exclude stale copies after relocation.
