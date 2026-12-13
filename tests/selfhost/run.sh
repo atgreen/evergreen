@@ -26,8 +26,15 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
     cat tests/selfhost/input.lisp
 } >"$out/input-stream.lisp"
 cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
+# Run the compiler's actual stage-zero and target bit adapters.
+{
+    cat "$out/abi.lisp"
+    echo '(defpackage #:egcl.xc (:use #:cl))'
+    sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
+    cat tests/selfhost/binary32.lisp
+} >"$out/binary32.lisp"
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream typecase; do
+for module in core emitter destructure library output strings input-stream typecase binary32; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do

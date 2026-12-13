@@ -138,6 +138,10 @@ slots. Assign each ID before following any edge, including backedges."
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
+           (single-casts
+             (let ((pkg (lookup-package (session-world s) "EGCL-PRIM")))
+               (list (cons (find-symbol "SINGLE-BITS" pkg) :single-bits)
+                     (cons (find-symbol "BITS-SINGLE" pkg) :bits-single))))
            (cell-ops (when packages
                        (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                            "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
@@ -738,6 +742,9 @@ slots. Assign each ID before following any edge, including backedges."
                              (emit :copy (cdr dst) src)
                              (when lift (push (list nil :update-cell (cdr dst)) ops))
                              (lexical-value (cdr dst))))))))
+               ((assoc (car x) single-casts)
+                (destructuring-bind (arg) (cdr x)
+                  (new (cdr (assoc (car x) single-casts)) (expr arg vars))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
                   (new :char-code (expr arg vars))))
@@ -801,6 +808,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (return-from slot-for nil))
                (setf name (or (library-binding s name) name))
                (when (and name (not (eq name new-symbol)) (not (member name cell-ops))
+                          (not (assoc name single-casts))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))

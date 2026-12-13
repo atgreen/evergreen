@@ -285,6 +285,8 @@
                                     ((eq type (named "BASE-CHAR")) (test '(integer 0 255) code))
                                     (t `(if ,(test '(integer 0 255) code) nil t))))
                            nil))))
+                 ((eq type (named "SINGLE-FLOAT"))
+                  (if host `(typep ,value 'single-float) (list *tag-test* value :single-float)))
                  ((eq type (named "RATIO"))
                   (if host `(typep ,value 'ratio) (list *tag-test* value :ratio)))
                  ((eq type (named "KEYWORD")) `(,(named "KEYWORDP") ,value))

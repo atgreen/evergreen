@@ -79,3 +79,35 @@ pub fn reuse(w: &mut Window, bodies: &[usize]) {
         }
     }
 }
+
+pub fn casts(w: &mut Window, bodies: &[usize]) {
+    for &id in bodies {
+        for bits in [
+            0usize, 1, 0x80000000, 0x3f800000, 0x7f800000, 0xff800000, 0x7f801234, 0xffc05678,
+            0xffffffff,
+        ] {
+            let other = bits ^ 0x80000000;
+            let args = [bits << 1, single(f32::from_bits(other as u32))];
+            let actual = unsafe { w.invoke(id, &args) }.unwrap();
+            assert_eq!(
+                actual,
+                [
+                    3,
+                    single(f32::from_bits(bits as u32)),
+                    other << 1,
+                    bits << 1
+                ]
+            );
+        }
+        let one = single(1.0);
+        for args in [
+            [one, one],
+            [usize::MAX - 1, one],
+            [1 << 33, one],
+            [0, 0],
+            [0, one | 0x100],
+        ] {
+            assert_eq!(unsafe { w.invoke(id, &args) }, Err(2));
+        }
+    }
+}

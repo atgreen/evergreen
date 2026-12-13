@@ -140,6 +140,22 @@
   ;; Remove the low tag and leave the scalar shifted once as a fixnum.
   (octets c #x34 +character-tag+ #x48 #xc1 #xe8 3))
 
+(defun emit-single-cast (c op failure)
+  ;; A tagged unsigned word is in [0, 2^33) and even. Shift it left 31
+  ;; to position the payload. The inverse drops the entire low tag word.
+  ;; Integer shifts preserve all NaN payloads, including signaling NaNs.
+  (ecase op
+    (:bits-single
+     (octets c #xa8 +fixnum-mask+ #x0f #x85)
+     (reference c 0 failure)
+     (octets c #x49 #x89 #xc3 #x49 #xc1 #xeb 33 #x0f #x85)
+     (reference c 0 failure)
+     (octets c #x48 #xc1 #xe0 31 #x0c +single-tag+))
+    (:single-bits
+     (octets c #x83 #xf8 +single-tag+ #x0f #x85)
+     (reference c 0 failure)
+     (octets c #x48 #xc1 #xe8 31))))
+
 (defun check-simple-string (c failure)
   (check-rax-tag c +heap-tag+ failure)
   (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
@@ -183,6 +199,8 @@
                (octets c #xe9) (reference c 0 miss))
         (:octet-vector (check-octet-vector c miss))
         (:function (check-rax-tag c +callable-tag+ miss))
+        (:single-float (octets c #x83 #xf8 +single-tag+ #x0f #x85)
+                       (reference c 0 miss))
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
         (:simple-string (check-simple-string c miss))
@@ -1045,6 +1063,11 @@
             (:character
              (destructuring-bind (dst code) operands
                (emit-character c code)
+               (store-home dst 0)))
+            ((:bits-single :single-bits)
+             (destructuring-bind (dst value) operands
+               (load-home 0 value)
+               (emit-single-cast c op bad-list)
                (store-home dst 0)))
             (:char-code
              (destructuring-bind (dst value) operands

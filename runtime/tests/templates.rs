@@ -181,6 +181,9 @@ fn native_pipeline() {
     check_loop_codegen(&files);
     check_unroll(&files);
     let mut floats = Window::reserve(1).unwrap();
+    let casts = ["F32-CAST-T1", "F32-CAST-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::casts(&mut floats, &casts);
     let ids = ["F32-TEMPLATE", "F32-SSA", "F32-ASSIGNED"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     let base = floats

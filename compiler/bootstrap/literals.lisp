@@ -20,6 +20,11 @@
   (defun binary64-value (bits)
     (sb-kernel:make-double-float (signed-word (ash bits -32)) (ldb (byte 32 0) bits))))
 
+#+egcl
+(progn
+  (defun binary32-bits (number) (egcl-prim:single-bits number))
+  (defun binary32-value (bits) (egcl-prim:bits-single bits)))
+
 (defun symbol-home (w symbol)
   (when (symbol-package symbol)
     (or (gethash symbol (world-symbols w))

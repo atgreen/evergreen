@@ -1,5 +1,12 @@
 (in-package #:egcl.xc)
 
+(defun single-cast-core ()
+  (make-core-function :arity 2 :homes 5
+    :operations '((1 :bits-single 2 0)
+                  (2 :single-bits 3 1)
+                  (3 :tag-test 4 1 0 :single-float)
+                  (4 :return 2 3 4))))
+
 (defun single-core ()
   (make-core-function :arity 3 :homes 5
     :operations '((1 :single-mul 3 0 1)

@@ -339,6 +339,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
             (:character
              (egcl.abi::emit-character c imm)
              (move-one dst '(:reg 0)))
+            ((:bits-single :single-bits)
+             (into 0 a)
+             (egcl.abi::emit-single-cast c op (guard-target p))
+             (move-one dst '(:reg 0)))
             (:char-code
              (into 0 a)
              (egcl.abi::emit-char-code c (guard-target p))
