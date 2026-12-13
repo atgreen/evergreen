@@ -59,7 +59,8 @@
 
 (defun %read-char (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
-  (unless stream (setf stream *standard-input*))
+  (unless (%input-p stream)
+    (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
   (%check-character-input stream)
   (unless (%available stream) (return-from %read-char (%eof stream errorp value)))
   (let* ((i (%input-cursor stream)) (ch (char (%input-source stream) i)))
@@ -68,7 +69,8 @@
 
 (defun %peek-char (&optional kind stream (errorp t) value recursive)
   (declare (ignore recursive))
-  (unless stream (setf stream *standard-input*))
+  (unless (%input-p stream)
+    (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
   (%check-character-input stream)
   (%require (or (null kind) (eq kind t) (characterp kind)))
   (loop while (%available stream) do
@@ -81,7 +83,8 @@
 
 (defun %read-line (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
-  (unless stream (setf stream *standard-input*))
+  (unless (%input-p stream)
+    (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
   (%check-character-input stream)
   (unless (%available stream) (return-from %read-line (values (%eof stream errorp value) t)))
   (let* ((start (%input-cursor stream)) (end (%input-end stream))
@@ -107,6 +110,7 @@
 
 (defun %close (stream &key abort)
   (declare (ignore abort))
+  (unless (%input-p stream) (return-from %close (%close-wrapper stream)))
   (unless (%input-closed stream)
     (let ((source (%input-source stream)))
       (when (integerp source)
@@ -115,6 +119,7 @@
   t)
 
 (defun %read-byte (stream &optional (errorp t) value)
+  (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
   (%check-open stream)
   (let* ((source (%input-source stream))
          (octet (and (integerp source) (%next-octet source))))
@@ -123,6 +128,7 @@
           (t octet))))
 
 (defun %read-sequence (seq stream &key (start 0) end)
+  (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
   (%check-open stream)
   (let* ((n (length seq)) (limit (or end n)) (i start)
          (octets (integerp (%input-source stream)))

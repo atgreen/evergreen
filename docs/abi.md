@@ -399,6 +399,13 @@ and returns its argument on success or NIL on I/O failure. The Lisp
 stream raises STREAM-ERROR for failed transfers. These synchronous
 operations share the existing process helper calling convention.
 
+Lisp pairs the initial input and output streams in `*TERMINAL-IO*`.
+`*DEBUG-IO*` and `*QUERY-IO*` are synonyms that follow its dynamic
+binding. Closing a composite stream leaves its constituents open.
+Ordinary character I/O interprets T as the terminal. FORMAT treats
+T as standard output. The Lisp input cursor currently retains unread
+characters within its window until the line is exhausted.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and

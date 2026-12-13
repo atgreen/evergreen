@@ -13,7 +13,7 @@ case ${1:-egcl} in
             trap 'rm -rf -- "$work"' EXIT
         fi
         if [[ $1 == syntax ]]; then
-            sed '/^;;; Input helpers/,$d' "$root/lisp/asdf.lisp" >"$work/syntax.lisp"
+            sed '/^;;; Null device/,$d' "$root/lisp/asdf.lisp" >"$work/syntax.lisp"
             cd "$work"
             cat >>syntax.lisp <<'LISP'
 (in-package :cl-user)
@@ -32,12 +32,17 @@ case ${1:-egcl} in
               (uiop/stream::call-with-output out #'emit)
               (list (fill-pointer s) (copy-seq s) (get-output-stream-string out)
                     (uiop/stream::call-with-output nil #'emit))))
+          (let* ((input (make-string-input-stream "io"))
+                 (*terminal-io* (make-two-way-stream input (make-string-output-stream))))
+            (list (uiop/stream::call-with-input t #'read-char)
+                  (uiop/stream::call-with-input *query-io* #'read-char)
+                  (uiop/stream::call-with-input "λ" #'read-char)))
           (handler-case (uiop/stream:safe-read-from-string "#.(+ 2 3)") (error () :disabled)))))
 (defmacro compile-safe () (list 'quote (safe-probe)))
 (defun main () (values (compile-safe) (safe-probe)))
 LISP
             env -i PATH=/nonexistent "$bin" --cold-file "$image" syntax.lisp >result
-            expected='((:UPCASE NIL NIL DOUBLE-FLOAT "COMMON-LISP") ((CAR :OK) 12) (:OK 7) (:OK 6) (4 "λabc" "λabc" "λabc") :DISABLED)'
+            expected='((:UPCASE NIL NIL DOUBLE-FLOAT "COMMON-LISP") ((CAR :OK) 12) (:OK 7) (:OK 6) (4 "λabc" "λabc" "λabc") (#\i #\o #\λ) :DISABLED)'
             printf '%s\n' "$expected" "$expected" | diff -u - result
             exit 0
         fi

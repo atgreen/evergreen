@@ -19,6 +19,8 @@
 (defun %send (destination text)
   (when (eq destination t) (setf destination *standard-output*))
   (unless destination (return-from %send text))
+  (unless (%output-p destination)
+    (setf destination (%stream-endpoint destination nil)))
   (%require (not (%output-closed destination)))
   (let ((target (%output-target destination)))
     (when (or (eq target :stdout) (eq target :stderr))
@@ -55,15 +57,15 @@
     (%require (typep (- (length string) limit) '(integer 0 4294967293)))
     (let ((copy (make-string n)))
       (dotimes (i n) (setf (char copy i) (char string (+ start i))))
-      (%send (or stream t) copy)))
+      (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
   string)
 
 (defun %write-char (ch &optional stream)
-  (%send (or stream t) (make-string 1 :initial-element ch))
+  (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch))
   ch)
 
-(defun %princ (object &optional (stream t))
-  (%format (or stream t) "~A" object)
+(defun %princ (object &optional stream)
+  (%format (if (eq stream t) *terminal-io* (or stream t)) "~A" object)
   object)
 
 (defun %string (designator)

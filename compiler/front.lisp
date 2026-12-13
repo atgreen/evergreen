@@ -80,7 +80,10 @@ slots. Assign each ID before following any edge, including backedges."
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((equal op "READ-FROM-STRING") (world-reader-package w))
-                      ((member op '("STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
+                      ((member op '("MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
+                                    "TWO-WAY-STREAM-OUTPUT-STREAM" "MAKE-SYNONYM-STREAM" "SYNONYM-STREAM-SYMBOL"
+                                    "INPUT-STREAM-P" "OUTPUT-STREAM-P"
+                                    "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
                                     "LISP-IMPLEMENTATION-VERSION" "TYPE-OF" "PATHNAMEP" "PATHNAME"
                                     "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME"
                                     "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P"

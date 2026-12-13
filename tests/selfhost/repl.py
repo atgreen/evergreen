@@ -148,6 +148,8 @@ try:
     expect(b'"EXAMPLE"\r\nEX> ')
     os.write(master, b'(setf *package* (find-package "CL-USER"))\n')
     expect(b'"COMMON-LISP-USER"\r\nCL-USER> ')
+    os.write(master, b"(list (peek-char nil *query-io*) (read-line t))\nabc\n")
+    expect(b'(#\\a "abc")\r\nCL-USER> ')
     os.write(master, b":quit\n")
     assert proc.wait(timeout=10) == 0
 finally:

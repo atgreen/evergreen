@@ -80,7 +80,8 @@
           (append (loop for setting in *io-defaults* collect (standard-name s (car setting)))
                   (loop for name in '("*READTABLE*" "*READ-DEFAULT-FLOAT-FORMAT*"
                                       "*PRINT-PPRINT-DISPATCH*" "*STANDARD-INPUT*"
-                                      "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*")
+                                      "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*" "*TERMINAL-IO*"
+                                      "*DEBUG-IO*" "*QUERY-IO*" "*TRACE-OUTPUT*")
                         collect (standard-name s name)))
           (session-root s) (environment s))
     (install-environment-helpers s)

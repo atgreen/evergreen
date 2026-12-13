@@ -528,6 +528,8 @@
 (defun %type-of (x)
   (cond ((null x) 'null)
         ((%path-p x) 'pathname)
+        ((%two-way-stream-p x) 'two-way-stream)
+        ((%synonym-stream-p x) 'synonym-stream)
         ((%readtable-p x) 'readtable)
         ((symbolp x) (if (keywordp x) 'keyword 'symbol))
         ((consp x) 'cons)
@@ -553,7 +555,52 @@
   (%home-path (%getenv "HOME") host))
 
 (defun %streamp (x)
-  (or (%input-p x) (%output-p x)))
+  (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x)))
+
+(defstruct (%two-way-stream (:constructor %pair-streams (input-stream output-stream)) (:copier nil))
+  input-stream output-stream closed)
+
+(defstruct (%synonym-stream (:constructor %alias-stream (symbol)) (:copier nil))
+  symbol closed)
+
+(defun %make-synonym-stream (symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
+  (%alias-stream symbol))
+
+(defun %stream-endpoint (stream input &optional probe)
+  ;; Resolve synonyms on each operation, including dynamic rebinding.
+  (let ((seen nil))
+    (loop
+      (when (member stream seen) (error 'stream-error :stream stream))
+      (cond ((%synonym-stream-p stream)
+             (when (%synonym-stream-closed stream) (error 'stream-error :stream stream))
+             (push stream seen)
+             (setf stream (symbol-value (%synonym-stream-symbol stream))))
+            ((%two-way-stream-p stream)
+             (when (%two-way-stream-closed stream) (error 'stream-error :stream stream))
+             (push stream seen)
+             (setf stream (if input (%two-way-stream-input-stream stream)
+                              (%two-way-stream-output-stream stream))))
+            ((if input (%input-p stream) (%output-p stream)) (return stream))
+            ((not (%streamp stream)) (error 'type-error :datum stream :expected-type 'stream))
+            (probe (return nil))
+            (t (error 'stream-error :stream stream))))))
+
+(defun %input-stream-p (stream) (not (null (%stream-endpoint stream t t))))
+(defun %output-stream-p (stream) (not (null (%stream-endpoint stream nil t))))
+
+(defun %make-two-way-stream (input output)
+  (unless (%input-stream-p input) (error 'stream-error :stream input))
+  (unless (%output-stream-p output) (error 'stream-error :stream output))
+  (%pair-streams input output))
+
+(defun %close-wrapper (stream)
+  ;; Composite streams do not own their constituents.
+  (cond ((%two-way-stream-p stream) (setf (%two-way-stream-closed stream) t))
+        ((%synonym-stream-p stream) (setf (%synonym-stream-closed stream) t))
+        ((%output-p stream) (%close-output stream))
+        (t (error 'type-error :datum stream :expected-type 'stream)))
+  t)
 
 (defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
   (mode :upcase))

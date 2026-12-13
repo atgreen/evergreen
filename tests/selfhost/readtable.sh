@@ -5,11 +5,13 @@ image=$(realpath "${1:-build/compiler.cold}")
 bin=$PWD/target/release/egcl
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
-cp -f tests/selfhost/readtable.lisp "$out/readtable.lisp"
+cp -f tests/selfhost/{readtable,terminal}.lisp "$out/"
 cd "$out"
-sbcl --noinform --no-sysinit --no-userinit --non-interactive --load readtable.lisp \
-    --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (main))))' >expected
-env -i PATH=/nonexistent "$bin" --cold-file "$image" readtable.lisp >actual
-diff -u expected actual
-"$bin" --tier T1 --script readtable.lisp >actual
-diff -u expected actual
+for source in readtable.lisp terminal.lisp; do
+    sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
+        --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (main))))' >expected
+    env -i PATH=/nonexistent "$bin" --cold-file "$image" "$source" >actual
+    diff -u expected actual
+    "$bin" --tier T1 --script "$source" >actual
+    diff -u expected actual
+done
