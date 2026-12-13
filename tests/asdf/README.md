@@ -20,7 +20,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh timestamps` | Check fixnum ordering and sentinel values with UIOP's timestamp reducers in both phases. |
 | `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Symbol lookup via FDEFINITION and evaluated designators remain open. |
 | `tests/asdf/run.sh unix` | Run UIOP’s directory splitting, file extension splitting and Unix namestring printing in both phases. |
-| `tests/asdf/run.sh syntax` | Exercise UIOP safe reading, terminal and synonym input, adjustable string output, null streams and flushing at macro expansion and execution. |
+| `tests/asdf/run.sh syntax` | Exercise UIOP safe reading, terminal and synonym input, adjustable string output, null streams, flushing, buffered copying and linewise copying at macro expansion and execution. |
 | `tests/asdf/run.sh stdio` | Check UIOP’s saved standard streams at expansion and load time, then refresh them under dynamic bindings. |
 | `tests/asdf/run.sh rmdir` | Exercise UIOP DELETE-EMPTY-DIRECTORY during expansion and execution. Check Unicode, missing paths, nonempty directories, symbolic links and type errors in a private tree. |
 | `tests/asdf/run.sh filesystem` | Compile through ENSURE-PATHNAME. Check OS-COND, WILDEN, PARSE-UNIX-NAMESTRING and native namestring conversion during expansion and execution. |

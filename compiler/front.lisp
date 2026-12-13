@@ -130,7 +130,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
-                                    "WRITE-STRING" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
+                                    "WRITE-STRING" "WRITE-SEQUENCE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
                       ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
@@ -345,6 +345,16 @@ slots. Assign each ID before following any edge, including backedges."
              (let ((slot (and library (slot-for (list (intern name library))))))
                (unless slot (error "Missing vector library for ~A" name))
                (apply #'new :call (cdr slot) homes)))
+           (vector-dimension (size)
+             ;; Accept an integer or a singleton list, after all argument
+             ;; side effects. Leave the original argument home untouched.
+             (let ((done (gensym)) (length (new :copy size)))
+               (emit :branch-nil (new :tag-test size (constant t) :list) done)
+               (new :vector-call :require size)
+               (new :vector-call :require (new :tag-test (new :cdr size) (constant t) :null))
+               (emit :car length size)
+               (emit :label done)
+               length))
            (make-array-call (args vars stringp)
              (destructuring-bind (size &rest options) args
                (let ((keys nil) (forms nil) (mode (if stringp :string :fill)))
@@ -373,7 +383,8 @@ slots. Assign each ID before following any edge, including backedges."
                             ((and (not stringp) (equal value '(quote (unsigned-byte 8))))
                              (setf mode :octets))
                             ((and (not stringp) (or (eq value t) (equal value '(quote t)))))
-                            (t (error "Unsupported vector element type ~S" value))))
+                            (t (setf mode :dynamic)
+                               (push (cons key value) forms))))
                      (:displaced-to (when (or stringp value) (error "Unsupported array option ~S" key)))
                      (otherwise (error "Unsupported MAKE-ARRAY option ~S" key))))
                  ;; Snapshot every dynamic argument in source order before allocating.
@@ -385,10 +396,16 @@ slots. Assign each ID before following any edge, including backedges."
                         (contents (cdr (assoc :initial-contents homes)))
                         (fill (cdr (assoc :fill-pointer homes)))
                         (adjustable (cdr (assoc :adjustable homes))))
-                   (when (assoc :element-type homes)
+                   (when (and stringp (assoc :element-type homes))
                      (library-call "%CHECK-STRING-TYPE" (list (cdr (assoc :element-type homes)))))
-                   (emit :poll)
-                   (let ((storage (new :vector-call mode (car args) initial)))
+                   (let* ((length (if (or stringp (integerp size)) (car args)
+                                      (vector-dimension (car args))))
+                          (storage
+                            (if (eq mode :dynamic)
+                                (library-call "%TYPED-STORAGE"
+                                  (list length (cdr (assoc :element-type homes)) initial
+                                        (constant (if (assoc :initial-element homes) t nil))))
+                                (progn (emit :poll) (new :vector-call mode length initial)))))
                      (when contents
                        (setf storage (library-call "%INITIALIZE" (list storage contents))))
                      (if (or fill adjustable)

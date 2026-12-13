@@ -13,9 +13,11 @@ case ${1:-egcl} in
             trap 'rm -rf -- "$work"' EXIT
         fi
         if [[ $1 == syntax ]]; then
-            sed '/^;;; Simple Whole-Stream processing/,$d' "$root/lisp/asdf.lisp" >"$work/syntax.lisp"
+            sed '/^  (defun slurp-stream-lines /,$d' "$root/lisp/asdf.lisp" >"$work/syntax.lisp"
             cd "$work"
+            # Close the WITH-UPGRADABILITY surrounding the stream helpers.
             cat >>syntax.lisp <<'LISP'
+)
 (in-package :cl-user)
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun safe-probe ()
@@ -43,12 +45,17 @@ case ${1:-egcl} in
             (write-string "discard" out)
             (uiop/stream:finish-outputs out)
             :done)
+          (with-output-to-string (out)
+            (uiop/stream:copy-stream-to-stream (make-string-input-stream "λabcd") out :buffer-size 2))
+          (with-output-to-string (out)
+            (uiop/stream:copy-stream-to-stream (make-string-input-stream "λ") out :linewise t :prefix ">"))
+          (uiop/stream:slurp-stream-string (make-string-input-stream "slurp"))
           (handler-case (uiop/stream:safe-read-from-string "#.(+ 2 3)") (error () :disabled)))))
 (defmacro compile-safe () (list 'quote (safe-probe)))
 (defun main () (values (compile-safe) (safe-probe)))
 LISP
             env -i PATH=/nonexistent "$bin" --cold-file "$image" syntax.lisp >result
-            expected='((:UPCASE NIL NIL DOUBLE-FLOAT "COMMON-LISP") ((CAR :OK) 12) (:OK 7) (:OK 6) (4 "λabc" "λabc" "λabc") (#\i #\o #\λ) "/dev/null" :END :DONE :DISABLED)'
+            expected='((:UPCASE NIL NIL DOUBLE-FLOAT "COMMON-LISP") ((CAR :OK) 12) (:OK 7) (:OK 6) (4 "λabc" "λabc" "λabc") (#\i #\o #\λ) "/dev/null" :END :DONE "λabcd" ">λ" "slurp" :DISABLED)'
             printf '%s\n' "$expected" "$expected" | diff -u - result
             exit 0
         fi

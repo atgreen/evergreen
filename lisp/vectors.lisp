@@ -43,6 +43,19 @@
           ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
           (t (%require (simple-vector-p v)) t))))
 
+(defun %typed-storage (size type initial supplied)
+  ;; Select the same specialized backing stores and default fills as the
+  ;; constant-type lowering. Leave wrapping and contents to the caller.
+  (let ((width (and (consp type) (eq (car type) 'unsigned-byte)
+                    (consp (cdr type)) (null (cddr type)) (second type))))
+    (cond ((eq type t) (make-array size :initial-element initial))
+          ((or (eq type 'bit) (eq width 1))
+           (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
+          ((eq width 8)
+           (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
+          (t (%check-string-type type)
+             (make-string size :initial-element (if supplied initial (code-char 0)))))))
+
 (defun %check-string-type (type)
   (%require (or (eq type 'character) (eq type 'base-char)
                 (eq type 'standard-char) (eq type 'extended-char))))

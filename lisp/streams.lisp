@@ -67,6 +67,23 @@
   (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch))
   ch)
 
+(defun %terpri (&optional stream)
+  (%write-char #\Newline stream)
+  nil)
+
+(defun %write-sequence (seq stream &key (start 0) end)
+  (let ((limit (or end (length seq))))
+    (%require (and (integerp start) (integerp limit) (<= 0 start)
+                   (<= start limit) (<= limit (length seq))))
+    (if (stringp seq)
+        (%write-string seq stream :start start :end limit)
+        (let ((text (make-string (- limit start)))
+              (tail (when (listp seq) (nthcdr start seq))))
+          (dotimes (i (length text))
+            (setf (char text i) (if tail (pop tail) (aref seq (+ i start)))))
+          (%send stream text))))
+  seq)
+
 (defun %princ (object &optional stream)
   (%format (if (eq stream t) *terminal-io* (or stream t)) "~A" object)
   object)

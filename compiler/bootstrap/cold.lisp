@@ -119,7 +119,7 @@
         (cons (world-stream-package w) '("%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
-        (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%CHECK-STRING-TYPE"
+        (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
                                         "%FILL-POINTER" "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE"
@@ -256,6 +256,8 @@
                     (funcall (gethash (condition-symbol s "%MATCH") (session-helpers s)) object type)
                     (typep object type))))
       (helper "PRINT-NOT-READABLE-OBJECT" #'print-not-readable-object)
+      (helper "WRITE-SEQUENCE" #'write-sequence)
+      (helper "TERPRI" #'terpri)
       (helper "WRITE-CHAR" #'write-char)
       (helper "OPEN" #'open)
       (helper "CLOSE" #'close)
