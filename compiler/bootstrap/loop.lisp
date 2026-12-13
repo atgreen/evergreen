@@ -134,12 +134,11 @@
                               `(let ((,part (list ,value)))
                                  (setf (cdr ,tail) ,part)
                                  (setq ,tail ,part ,var (cdr ,aux)))
-                          `(let ((,part ,(cond ((equal kind "COLLECT") `(list ,value))
-                                              ((equal kind "APPEND") `(copy-list ,value))
-                                              (t value))))
-                             (when ,part
-                               (rplacd ,tail ,part)
-                               (setq ,tail (last ,part) ,var (cdr ,aux)))))))
+                              `(let ((,part ,(if (equal kind "APPEND")
+                                                 `(copy-list ,value) value)))
+                                 (when ,part
+                                   (setf (cdr ,tail) ,part)
+                                   (setq ,tail (last ,part) ,var (cdr ,aux)))))))
                        ((equal kind "COUNT") `(when ,value (incf ,var)))
                        ((equal kind "SUM") `(incf ,var ,value))
                        (t (let ((next (gensym "LOOP-VALUE")))
@@ -378,7 +377,7 @@
              (walk (x)
                (cond ((gethash x source) x)
                      ((member x '(block return-from tagbody go when unless macrolet
-                                  gethash length aref funcall)) (op x))
+                                  gethash length aref funcall copy-list last)) (op x))
                      ((atom x) x)
                      ((eq (car x) 'setq)
                       `(progn ,@(loop for (var value) on (cdr x) by #'cddr

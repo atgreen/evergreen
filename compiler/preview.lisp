@@ -331,7 +331,9 @@
                (blob (sb-ext:string-to-octets name :external-format :utf-8)))
              (identity-fields (name)
                (let ((base (if (consp name) (second name) name)))
-                 (string-field (symbol-home world base))
+                 ;; Reserve an absent length for NIL. "" is a valid package name.
+                 (let ((home (symbol-home world base)))
+                   (if home (string-field home) (word #xffffffff)))
                  (string-field (if (consp name) (format nil "(SETF ~A)" (symbol-name base))
                                    (symbol-name base))))))
       (word (length cores))

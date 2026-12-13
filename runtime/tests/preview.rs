@@ -1151,6 +1151,39 @@ fn ordinary_structures() {
 }
 
 #[test]
+fn uninterned_literals_and_list_tails() {
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(let ((x '#1=#:test) (y '(#1# #:test)))
+                (values x y (eq x (car y)) (eq x (car (cdr y))) (symbol-name x)
+                        (symbol-package x) (keywordp x)))",
+            ],
+            Ok("#:TEST\n(#:TEST #:TEST)\nT\nNIL\n\"TEST\"\nNIL\nNIL\n"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(let* ((xs '(1 2 . :end)) (ys (list 3 4))
+                     (zs (loop for x in (list nil ys) nconc x)))
+                (values (last xs) (last xs 0) (eq xs (last xs 99999999999))
+                        (last nil) (eq ys zs)
+                        (loop for x in (list nil ys) append x collect :tail)
+                        ys
+                        (handler-case (last xs -1) (type-error (c) (type-error-datum c)))
+                        (handler-case (last 7) (type-error (c) (type-error-datum c)))))",
+            ],
+            Ok("(2 . :END)\n:END\nT\nNIL\nT\n(:TAIL 3 4 :TAIL)\n(3 4)\n-1\n7\n"),
+        );
+    }
+}
+
+#[test]
 fn quoted_cons_graphs() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -2181,6 +2214,10 @@ fn asdf_package_lookup() {
         .unwrap();
     let checks = include_str!("../../tests/asdf/imports.lisp");
     std::fs::write(&imports, format!("{through_exports})\n{checks}")).unwrap();
+    let parser = dir.join("parser.lisp");
+    let (through_parser, _) = source.split_once("(defmacro define-package ").unwrap();
+    let checks = include_str!("../../tests/asdf/parser.lisp");
+    std::fs::write(&parser, format!("{through_parser}\n{checks}")).unwrap();
     let ensure = dir.join("ensure.lisp");
     let (through_ensure, _) = source.split_once("(eval-when (:load-toplevel :compile-toplevel :execute)\n  (defun parse-define-package-form ").unwrap();
     let checks = include_str!("../../tests/asdf/ensure.lisp");
@@ -2192,6 +2229,10 @@ fn asdf_package_lookup() {
     let checks = include_str!("../../tests/asdf/reify.lisp");
     std::fs::write(&reify, format!("{prefix}\n{checks}")).unwrap();
     for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", parser.to_str().unwrap()],
+            Ok(&include_str!("../../tests/asdf/parser.expected").repeat(2)),
+        );
         let reference = r#"((T "First" :INTERNAL :EXTERNAL :INHERITED) T NIL T "Second" T :INTERNAL T :EXTERNAL NIL NIL)"#;
         run(
             &["--tier", tier, "--script", ensure.to_str().unwrap()],
@@ -2295,6 +2336,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(parser).unwrap();
     std::fs::remove_file(ensure).unwrap();
     std::fs::remove_file(imports).unwrap();
     std::fs::remove_file(dummy).unwrap();

@@ -186,7 +186,12 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(self.blob()?).map_err(|e| e.to_string())
     }
     fn name(&mut self) -> Result<(String, &'a str), String> {
-        let package = self.string()?;
+        let size = self.word()?;
+        if size == u32::MAX as usize {
+            let name = self.string()?;
+            return Ok((format!("#:{name}"), name));
+        }
+        let package = std::str::from_utf8(self.take(size)?).map_err(|e| e.to_string())?;
         let name = self.string()?;
         Ok((
             match package {

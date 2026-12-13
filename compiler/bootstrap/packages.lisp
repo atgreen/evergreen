@@ -145,6 +145,7 @@
                         (apply #'apply (or (gethash fn (session-helpers s)) fn) args)))
       (helper "FORMAT" #'format)
       (helper "COPY-LIST" #'copy-list)
+      (helper "LAST" #'last)
       (helper "STRING<" #'string<)
       (helper "STRING" #'string)
       (helper "INTERN" (lambda (name &optional (pkg (world-current w)))

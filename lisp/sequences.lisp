@@ -283,6 +283,21 @@
     (%write-cdr tail xs)
     (cdr head)))
 
+;;; Evergreen's lead pointer stops at the terminator even for large N.
+(defun %last (xs &optional (n 1))
+  (unless (listp xs)
+    (error 'type-error :datum xs :expected-type 'list))
+  (unless (typep n '(integer 0 4611686018427387903))
+    (error 'type-error :datum n :expected-type '(integer 0)))
+  (let ((lead xs))
+    (loop while (and (consp lead) (not (eq n 0))) do
+      (setf lead (cdr lead))
+      (setf n (- n 1)))
+    (loop while (consp lead) do
+      (setf lead (cdr lead))
+      (setf xs (cdr xs)))
+    xs))
+
 (defun %append (&rest parts)
   (let* ((head (cons nil nil)) (tail head))
     (loop while (cdr parts) do

@@ -6,8 +6,9 @@
 (defstruct core-function name arity minimum rest-p homes operations types notinline trip-tests (recovery :all))
 
 (defun symbol-index (s symbol)
-  (unless (symbol-home (session-world s) symbol)
-    (error "Uninterned literal requires graph serialization"))
+  ;; Validate interned symbols against this world. Pool by identity even
+  ;; when two uninterned symbols have the same spelling.
+  (symbol-home (session-world s) symbol)
   (let ((pool (session-symbol-pool s)))
     (or (position symbol pool) (vector-push-extend symbol pool))))
 
@@ -83,7 +84,7 @@ slots. Assign each ID before following either edge, including backedges."
                            (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
-                                        "SORT" "STRING<" "COPY-LIST" "APPEND") :test #'equal))
+                                        "SORT" "STRING<" "COPY-LIST" "LAST" "APPEND") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"

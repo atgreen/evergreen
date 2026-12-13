@@ -24,9 +24,14 @@ The [reconciliation probe](ensure.lisp) runs the complete source through
 ENSURE-PACKAGE. It creates and redefines a package in a compile-time macro
 and again in native code, comparing both with SBCL. It checks nickname
 replacement, documentation, removal of an inherited symbol, demotion of
-an old export and export of an imported symbol. The full provider next
-stops at PARSE-DEFINE-PACKAGE-FORM on line 857 because LOOP APPEND emits
-a host COPY-LIST symbol.
+an old export and export of an imported symbol.
+
+The [parser probe](parser.lisp) includes the source up to the DEFINE-PACKAGE
+macro. Compare both phase results with [SBCL output](parser.expected)
+from printing MAIN's primary value with *PRINT-PRETTY* disabled. Repeated
+and empty clauses exercise LOOP APPEND, COLLECT and independent accumulators.
+The parser distinguishes omitted USE and RECYCLE from explicitly empty
+lists. The full provider next stops at the first DEFINE-PACKAGE on line 947.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native
