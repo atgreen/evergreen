@@ -97,6 +97,13 @@ checks the manifest order IF, PROGN and verifies both native expansions
 including sharing of the original body tail. This covers the seed subset,
 not a self-hosted compiler or a full package implementation.
 
+The private preview stream follows each symbol's package and name with
+a little-endian 32-bit function binding index. Zero means absent. Positive
+indices are one plus the zero-based slot number. The compiler computes
+the mapping by target symbol identity after discovering literals inside
+quoted graphs. Compound SETF names do not occupy the base symbol's
+function binding. The runtime checks the indices before invocation.
+
 ### Native quoted lists
 
 The [Lisp front end](../compiler/front.lisp) assigns a root index by EQ

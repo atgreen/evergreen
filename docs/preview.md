@@ -330,14 +330,23 @@ MULTIPLE-VALUE-CALL accepts literal `#'name` and `'name` designators.
 VALUES and LIST consume the combined results directly.
 
 On Linux x86-64, T1 and the general T2 compiler (`--tier allocated`)
-also accept a computed function object in FUNCALL, APPLY and
+also accept computed function objects and symbols in FUNCALL, APPLY and
 MULTIPLE-VALUE-CALL. Use `#'name` for a Lisp definition in the unit.
 The compiler saves the function before evaluating the arguments.
 Rebinding the name leaves a saved object usable. Promotion updates
 its entry in place. These objects pass FUNCTIONP and can be stored in
 general vectors. The older forced `--tier T2` path declines these Core
-operations. Closures, computed symbol designators and first-class
-objects for compiler primitives remain outside this subset.
+operations. A symbol selects its current global definition at dispatch.
+NIL and symbols without definitions report an undefined function. Strings
+and other invalid designators report a type error. The preview still
+uses transfer codes for these errors.
+
+The linker provides callable bodies for LIST, VALUES, IDENTITY, CAR,
+CDR, CONS, EQ, + and - as needed. The arithmetic adapters use the
+preview numeric subset. VALUES publishes the saved arguments as a
+result packet, including the packed suffix above 256 arguments.
+Closures and general access to function cells remain outside this
+subset. See the [designator tests](../tests/preview/designators.lisp).
 
 ```sh
 target/release/egcl --tier allocated --entry through-vector --script tests/preview/callable.lisp

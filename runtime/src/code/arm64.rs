@@ -158,19 +158,36 @@ fn callable_home(op: u32, load: bool, homes: u32) -> bool {
 }
 
 fn computed_call(code: &[u32], call: usize, homes: u32) -> bool {
-    // AND X9,X7,#15; CMP X9,#3; B.NE type-error; LDUR X9,[X7,#5].
+    // A callable goes straight to the entry load. Every other tag
+    // takes the symbol path, which must rejoin this exact call.
     let [.., load, 0x92400ce9, 0xf1000d3f, miss, 0xf84050e9] = &code[..call] else {
         return false;
     };
-    let failure = call - 2 + ((miss >> 5) & 0x7ffff) as usize;
+    let slow = call - 2 + ((miss >> 5) & 0x7ffff) as usize;
+    let Some(resolver) = code.get(slow..slow + 13) else {
+        return false;
+    };
+    let error = |site: usize, opcode: u32, offset| {
+        let branch = resolver[site];
+        let dest = slow + site + ((branch >> 5) & 0x7ffff) as usize;
+        branch & 0xff00001f == opcode
+            && code.get(dest..).is_some_and(|tail| {
+                tail.starts_with(&[helper_load(offset), 0xf9000389 | ((EXEC_PENDING / 8) << 10)])
+            })
+    };
     callable_home(*load, true, homes)
         && miss & 0xff00001f == 0x54000001
-        && code.get(failure..).is_some_and(|tail| {
-            tail.starts_with(&[
-                helper_load(EXEC_TYPE_ERROR),
-                0xf9000389 | ((EXEC_PENDING / 8) << 10),
-            ])
-        })
+        && resolver[..2] == [0xf9401388, 0xeb0800ff] // NIL
+        && error(2, 0x54000000, EXEC_UNDEFINED_FUNCTION)
+        && resolver[3] == 0xf1001d3f // heap tag
+        && error(4, 0x54000001, EXEC_TYPE_ERROR)
+        && resolver[5..7] == [0xb85f90e9, 0x7100093f] // symbol layout
+        && error(7, 0x54000001, EXEC_TYPE_ERROR)
+        && resolver[8] == 0xf84010e7 // linkage address
+        && error(9, 0xb4000007, EXEC_UNDEFINED_FUNCTION)
+        && resolver[10] == 0xf94000e7 // current callable
+        && error(11, 0xb4000007, EXEC_UNDEFINED_FUNCTION)
+        && resolver[12] == 0x14000000 | ((call as u32).wrapping_sub(slow as u32 + 13) & 0x03ffffff)
 }
 
 fn resize_sp(size: u32) -> u32 {

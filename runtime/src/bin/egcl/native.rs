@@ -242,9 +242,14 @@ fn execute(
     if entry >= count {
         return Err("invalid entry index".into());
     }
-    let symbols = (0..input.word()?)
-        .map(|_| input.name())
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut symbols = Vec::new();
+    let mut links = Vec::new();
+    for index in 0..input.word()? {
+        symbols.push(input.name()?);
+        if let Some(slot) = input.word()?.checked_sub(1) {
+            links.push((index, slot as u32));
+        }
+    }
     let features = input.word()?;
     let keywords = (0..input.word()?)
         .map(|_| input.word())
@@ -309,6 +314,9 @@ fn execute(
     }
     let mut w = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &cells)
         .map_err(load_error)?;
+    for (symbol, slot) in links {
+        w.link_symbol(symbol, slot).map_err(load_error)?;
+    }
     w.install_formats(plans, &symbols);
     w.initialize_symbol_list(features, &keywords)
         .map_err(load_error)?;
@@ -412,6 +420,7 @@ fn execute(
             5 => "invalid control transfer",
             7 => "unbound special variable",
             8 => "unsupported FORMAT destination, directive or argument",
+            9 => "undefined function",
             _ => "unhandled transfer",
         }
         .to_string()

@@ -1695,3 +1695,38 @@ fn computed_calls() {
         );
     }
 }
+
+#[test]
+fn symbol_designators() {
+    const FILE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/designators.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        for (entry, expected) in [
+            ("main", Ok("2\n1\n4\n3\n6\n5\nNIL\n")),
+            ("packages", Ok("3\n4\n")),
+            ("argument-exit", Ok(":EVALUATED\n")),
+            (
+                "primitives",
+                Ok("T\nT\n:OK\n(1 2 3)\n(4 . 5)\n(:A :B)\nNIL\nNIL\n(1 2 3 4 5)\n"),
+            ),
+            ("arithmetic", Ok("0\n-7\n36\n35\n(42)\n7\n")),
+            ("non-function", Err("type error")),
+            ("unknown", Err("undefined function")),
+            ("nil-target", Err("undefined function")),
+            ("wrong-count", Err("wrong argument count")),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", FILE],
+                expected,
+            );
+        }
+        for (n, expected) in [("256", "255\n249\n0\nNIL\n"), ("257", "256\n250\n0\nNIL\n")] {
+            run(
+                &["--tier", tier, "--entry", "overflow", "--script", FILE, n],
+                Ok(expected),
+            );
+        }
+    }
+}

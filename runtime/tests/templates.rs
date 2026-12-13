@@ -603,13 +603,29 @@ fn check_spill_publication(files: &HashMap<String, Vec<u8>>) {
 fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
     let bytes = &files["INVOKE"];
     let call = bytes.windows(3).position(|b| b == [0xff, 0x50, 5]).unwrap();
-    for index in [call - 7, call - 6, call + 2] {
+    let resolver = bytes
+        .windows(4)
+        .position(|b| b == [0x49, 0x3b, 0x47, 32])
+        .unwrap();
+    for index in [
+        call - 7,
+        call - 6,
+        call + 2,
+        resolver,
+        resolver + 23,
+        resolver + 33,
+    ] {
         let mut bad = bytes.clone();
         bad[index] ^= 1;
         assert!(verify(&bad).is_err());
     }
     let body = |name: &str| verify(&files[name]).unwrap();
-    let mut w = Window::reserve(2).unwrap();
+    let mut w = Window::with_symbols(2, 2).unwrap();
+    let symbol = w.symbol(0).unwrap();
+    w.link_symbol(0, 1).unwrap();
+    assert_eq!(w.link_symbol(0, 0), Err(LoadError::Format));
+    assert_eq!(w.link_symbol(1, 2), Err(LoadError::Bounds));
+    assert_eq!(w.link_symbol(2, 0), Err(LoadError::Bounds));
     let leaf = w.install(body("add1")).unwrap();
     w.bind(0, leaf).unwrap();
     let base = w.install(body("REBIND-INNER-T1")).unwrap();
@@ -619,6 +635,7 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
     let capture = |w: &mut Window| unsafe { w.invoke_values(load, &[], None).unwrap()[0] };
     let call = |w: &mut Window, f| unsafe { w.invoke_values(invoke, &[f, 0], None).unwrap() };
     let saved = capture(&mut w);
+    assert_eq!(call(&mut w, symbol), [4]);
     let job = w.begin_compilation(1, base, &[(0, leaf)]).unwrap();
     let hot = w.install_compilation(&job, body("REBIND-INNER")).unwrap();
     w.promote(job, hot).unwrap();
@@ -630,6 +647,7 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
     assert_ne!(fresh, saved);
     assert_eq!(call(&mut w, saved), [4]);
     assert_eq!(call(&mut w, fresh), [2]);
+    assert_eq!(call(&mut w, symbol), [2]);
 }
 
 fn check_publication(files: &HashMap<String, Vec<u8>>) {

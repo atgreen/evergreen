@@ -65,9 +65,10 @@ and final stack adjustment before publishing the unit.
 
 Kind 26 resolves a linkage slot for FUNCTION and stores the tagged
 callable from X7 into a mapped home. A computed call reloads X7,
-checks the callable tag and branches to the type error path on failure.
-The loader verifies that sequence, including the home bounds and
-failure destination, before accepting the entry load and BLR X9.
+checks the callable tag and resolves symbol designators on the cold
+path using X8 and X9 as scratch. The loader verifies the home bounds,
+the symbol layout and linkage loads, both error paths and the branch
+back to the original entry load before accepting BLR X9.
 Both computed and named dispatch use the same kind 3 or 5 return map.
 
 For APPLY and MULTIPLE-VALUE-CALL, packing can poll between batches

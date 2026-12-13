@@ -32,12 +32,12 @@ fn reject_corruption(w: &mut Window, id: usize) {
 
 pub fn check() {
     for (caller, callee) in [(500, 520), (520, 500)] {
-        let mut w = Window::with_symbols(12, 4).unwrap();
+        let mut w = Window::with_symbols(14, 6).unwrap();
         let [truth, a, b] = [0, 1, 2].map(|i| w.symbol(i).unwrap());
         let nil = w.conses.nil();
         let mut functions = Vec::new();
-        for i in 0..12 {
-            let offset = if matches!(i, 0 | 1 | 5 | 7) {
+        for i in 0..14 {
+            let offset = if matches!(i, 0 | 1 | 5 | 7 | 12 | 13) {
                 callee
             } else {
                 caller
@@ -47,9 +47,35 @@ pub fn check() {
             functions.push(body);
         }
         reject_corruption(&mut w, caller + 3);
+        // DELIVER calls the symbol argument at run time. Rebinding
+        // must redirect the old symbol without recompiling DELIVER.
+        let symbol = w.symbol(3).unwrap();
+        w.link_symbol(3, 0).unwrap();
+        let via =
+            |w: &mut Window, f| unsafe { w.invoke_values(functions[2], &[f, 2, 4], Some(&mut [])) };
+        assert_eq!(via(&mut w, symbol).unwrap(), [2, 4]);
+        w.bind(0, functions[1]).unwrap();
+        assert_eq!(via(&mut w, symbol).unwrap(), [4, 2]);
+        w.bind(0, functions[0]).unwrap();
+        assert_eq!(via(&mut w, nil), Err(9));
+        assert_eq!(via(&mut w, a), Err(9));
+        assert_eq!(via(&mut w, 42), Err(2));
+        w.link_symbol(4, 12).unwrap();
+        w.link_symbol(5, 13).unwrap();
+        let list = w.symbol(4).unwrap();
+        let values = w.symbol(5).unwrap();
+        let result = via(&mut w, list).unwrap();
+        let (first, rest) = w.conses.fields(result[0]).unwrap();
+        assert_eq!(first, 2);
+        assert_eq!(w.conses.fields(rest), Some((4, nil)));
+        assert_eq!(via(&mut w, values).unwrap(), [2, 4]);
         let mut call = |i: usize, args: &[usize]| unsafe {
             w.invoke_values(functions[i], args, Some(&mut []))
         };
+        let args: Vec<_> = (0..257).map(|x| 2 * x).collect();
+        for n in [0, 1, 4, 256, 257] {
+            assert_eq!(call(13, &args[..n]).unwrap(), args[..n]);
+        }
         assert_eq!(call(3, &[]).unwrap(), [20, 40, 80, truth]);
         assert_eq!(call(4, &[]).unwrap(), [b, a]);
         assert_eq!(call(6, &[]), Err(2));

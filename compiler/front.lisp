@@ -49,7 +49,7 @@ slots. Assign each ID before following either edge, including backedges."
                (vector-push-extend (edge (cdr cell)) words)))
     words))
 
-(defun lower-seed (s definition slots)
+(defun lower-seed (s definition slots &key primitive-slot)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
@@ -359,7 +359,8 @@ slots. Assign each ID before following either edge, including backedges."
                ((atom x) (error "Unknown seed expression ~S" x))
                ((eq (car x) 'function)
                 (destructuring-bind (name) (cdr x)
-                  (let ((slot (slot-for (list name))))
+                  (let ((slot (or (slot-for (list name))
+                                  (and primitive-slot (funcall primitive-slot name)))))
                     (unless slot (error "Unknown function object ~S" name))
                     (new :function (cdr slot)))))
                ((eq (call-name s x) 'eq)
@@ -550,8 +551,10 @@ slots. Assign each ID before following either edge, including backedges."
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
                           (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test*))))
-                 (if (functionp slots) (funcall slots name)
-                     (assoc name slots :test #'equal)))))
+                 (or (if (functionp slots) (funcall slots name)
+                         (assoc name slots :test #'equal))
+                     (and primitive-slot (eq (car x) (standard-name s "FUNCALL"))
+                          (funcall primitive-slot name))))))
            (computed-call-p (x)
              (and (consp x) (eq (car x) (standard-name s "FUNCALL"))
                   (cdr x) (not (call-name s x))))
@@ -931,6 +934,33 @@ slots. Assign each ID before following either edge, including backedges."
         (if macro-p (macro-body) (function-body))
         (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
                             :operations (nreverse ops) :trip-tests trip-tests :types types :notinline notinline :recovery nil)))))
+
+(defun primitive-adapter (s name)
+  ;; Only address-taken primitives need callable bodies. Keep the same
+  ;; lambda binding, error edges and multiple-value ABI as user DEFUNs.
+  (unless (and (symbolp name) (equal (symbol-home (session-world s) name) "COMMON-LISP"))
+    (return-from primitive-adapter nil))
+  (let ((x (gensym)) (y (gensym)))
+    (flet ((body (args form)
+             (lower-seed s (list (standard-name s "DEFUN") name args form) nil)))
+      (cond ((eq name (standard-name s "VALUES"))
+             ;; A rest entry already owns the arguments as a packet.
+             (make-core-function :name name :arity 1 :minimum 0 :rest-p t :homes 1
+                                 :operations '((1 :combine-values 1 nil) (2 :return-saved))))
+            ((eq name 'list) (body (list '&rest x) x))
+            ((eq name (standard-name s "IDENTITY")) (body (list x) x))
+            ((member name '(+ -))
+             (let* ((setf (standard-name s "SETF"))
+                    (fold `(progn
+                             (,(standard-name s "LOOP") ,(make-symbol "WHILE") ,y
+                              ,(make-symbol "DO")
+                              (progn (,setf ,x (,name ,x (car ,y))) (,setf ,y (cdr ,y))))
+                             ,x)))
+               (if (eq name '+)
+                   (body (list '&rest y) `(let ((,x 0)) ,fold))
+                   (body (list x '&rest y) `(if ,y ,fold (- 0 ,x))))))
+            ((member name '(car cdr)) (body (list x) (list name x)))
+            ((member name '(cons eq)) (body (list x y) (list name x y)))))))
 
 (defun forward-result-calls (core)
   ;; No intervening cleanup, binding restoration or poll needs a saved

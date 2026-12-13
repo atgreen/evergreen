@@ -196,9 +196,25 @@ writes and 0 for general vectors. The helper checks managed ownership
 before modifying character data. This also rejects a literal containing
 wide characters, which shares its physical layout with a mutable string.
 
+Primitive version 13 adds the undefined-function transfer at execution
+offset 304. The bootstrap symbol's second word at offset 8 holds the
+address of its canonical linkage slot or zero. This address is raw,
+window-local and stable for the life of the pinned symbol. Reconstruct
+it from the symbol binding index when loading. Never persist it.
+An empty slot, an absent slot and NIL all select undefined-function.
+Other non-callable objects select the type error path.
+
+On a computed call, snapshot the designator before evaluating arguments.
+After the final packing poll, a callable takes the normal entry path.
+A symbol takes a cold branch that checks the layout, reads the linkage
+address and loads the current callable. Both paths reach the same call
+instruction with the argument registers and count intact. There is no
+poll between resolution and entry. On a failed lookup discard outgoing
+stack arguments before unwinding.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 12.
+Rebuild older native objects for call version 5 and primitive version 13.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

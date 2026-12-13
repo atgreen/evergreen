@@ -374,6 +374,18 @@ impl Packets {
                 out.prefix[1] = nil;
             }
             out.prefix[0] = count;
+            // VALUES as a callable can publish its rest packet directly.
+            // A packed entry owns the suffix separately from the first six.
+            if let Some(mut vector) = out.rest.take() {
+                debug_assert!(groups == 1 && count == 6);
+                let extra = vector.remaining();
+                out.tail
+                    .try_reserve(extra)
+                    .map_err(|_| CombineError::Storage)?;
+                out.tail.extend(vector.roots().map(|v| *v));
+                out.prefix[0] += extra;
+                self.vector = vector;
+            }
         }
         self.depth = base + 1;
         Ok(())

@@ -53,6 +53,10 @@ impl ArgumentVector {
         self.start = skip.min(self.initialized);
     }
 
+    pub fn remaining(&self) -> usize {
+        self.initialized - self.start
+    }
+
     pub fn pop_rest(&mut self) -> Option<usize> {
         if self.initialized == self.start {
             return None;

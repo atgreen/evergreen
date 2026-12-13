@@ -727,6 +727,7 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
+        (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
         (landings nil) (seen (make-hash-table)))
     (labels ((emit (&rest bytes)
@@ -748,8 +749,11 @@
              (invoke (target cleanup)
                ;; R11 is scratch even with all six argument registers live.
                (load-home 0 target)
-               (check-rax-tag c +callable-tag+ bad-call +invoke-guard+)
-               (emit-callable-dispatch c transfer cleanup))
+               (let ((miss (gensym)) (entry (gensym)))
+                 (check-rax-tag c +callable-tag+ miss +invoke-guard+)
+                 (push (cons miss entry) symbol-calls)
+                 (mark-label c entry)
+                 (emit-callable-dispatch c transfer cleanup)))
              (decision (cc target id)
                (if (eq t *profile-t1*)
                    (progn
@@ -1202,7 +1206,29 @@
             (when (after-call-p contract point) (resume id 1)))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
-      (when (find bad-call (body-code-fixups c) :key #'third)
+      ;; Resolve symbols only after argument evaluation and packing.
+      ;; Preserve RCX and the six argument registers until CALL.
+      (loop for (miss . entry) in symbol-calls do
+        (mark-label c miss)
+        (emit #x49 #x3b #x47 +exec-nil+)
+        (branch #x84 unbound-call)
+        (emit #x41 #x83 #xfb +heap-tag+) ; R11D still contains the low tag
+        (branch #x85 bad-call)
+        (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +symbol-layout+)
+        (branch #x85 bad-call)
+        (emit #x48 #x8b #x40 (- +symbol-link-offset+ +heap-tag+) #x48 #x85 #xc0)
+        (branch #x84 unbound-call)
+        (emit #x48 #x8b #x00 #x48 #x85 #xc0)
+        (branch #x84 unbound-call)
+        (branch nil entry))
+      (when symbol-calls
+        (mark-label c unbound-call)
+        (emit #x48 #x8d #xa5)
+        (little c (- frame) 4)
+        (emit #x49 #x8b #x87)
+        (little c +exec-undefined-function+ 4)
+        (emit #x49 #x89 #x47 +exec-pending+)
+        (branch nil transfer)
         (mark-label c bad-call)
         ;; Failed tag checks can still have outgoing arguments on stack.
         (emit #x48 #x8d #xa5)

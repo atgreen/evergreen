@@ -115,6 +115,56 @@ fn callable_home(code: &[u8], opcode: u8, homes: u32) -> bool {
     *op == opcode && offset > 0 && offset.is_multiple_of(WORD) && offset / WORD <= homes
 }
 
+// Follow the six local relocations in the symbol fallback. A successful
+// lookup rejoins the original indirect CALL with all arguments intact.
+fn symbol_dispatch(
+    text: &[u8],
+    patches: &[(u32, Destination)],
+    start: u32,
+    call: u32,
+    frame: u32,
+) -> Option<()> {
+    let mut pc = start as usize;
+    let mut index = patches.partition_point(|&(pos, _)| pos < start);
+    let mut branch = |bytes: &[u8]| {
+        if !text.get(pc..)?.starts_with(bytes) {
+            return None;
+        }
+        pc += bytes.len();
+        let (pos, Destination::Local(target)) = patches.get(index)? else {
+            return None;
+        };
+        if *pos as usize != pc {
+            return None;
+        }
+        index += 1;
+        pc += 4;
+        Some(*target)
+    };
+    let undefined = branch(&[0x49, 0x3b, 0x47, EXEC_NIL as u8, 0x0f, 0x84])?;
+    let invalid = branch(&[0x41, 0x83, 0xfb, HEAP_TAG as u8, 0x0f, 0x85])?;
+    if branch(&[0x83, 0x78, 0xf9, SYMBOL_LAYOUT as u8, 0x0f, 0x85])? != invalid
+        || branch(&[0x48, 0x8b, 0x40, 1, 0x48, 0x85, 0xc0, 0x0f, 0x84])? != undefined
+        || branch(&[0x48, 0x8b, 0x00, 0x48, 0x85, 0xc0, 0x0f, 0x84])? != undefined
+        || branch(&[0xe9])? != call
+    {
+        return None;
+    }
+    for target in [undefined, invalid] {
+        let cold = text
+            .get(target as usize..)?
+            .strip_prefix(&[0x48, 0x8d, 0xa5])?;
+        let cold = cold.strip_prefix(&frame.wrapping_neg().to_le_bytes())?;
+        if target == undefined {
+            cold.strip_prefix(&[0x49, 0x8b, 0x87])?
+                .strip_prefix(&EXEC_UNDEFINED_FUNCTION.to_le_bytes())?;
+        } else {
+            cold.strip_prefix(&[0xe9])?;
+        }
+    }
+    (undefined != invalid).then_some(())
+}
+
 fn literal_load(before: &[u8], after: &[u8]) -> bool {
     // MOV r64,[RIP+disp32]. Templates materialize a home via RAX.
     // Register-selected code targets an allocatable tagged register.
@@ -393,6 +443,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut sites = Vec::new();
     let mut profile_sites = Vec::new();
     let mut sampled_calls = Vec::new();
+    let mut symbol_calls = Vec::new();
     let mut profile_keys = HashSet::new();
     let mut required_patch = None;
     let mut next_inline = None;
@@ -525,6 +576,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                     && result_start(end as usize + 3).is_some() =>
             {
                 sites.push((end + 3, Site::Return));
+                symbol_calls.push((value, end));
                 Destination::Local(value)
             }
             10 if literal_load(before, &text[end as usize..]) => Destination::Literal(value),
@@ -612,6 +664,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             _ => return Err(LoadError::Fixup),
         };
         patches.push((pos, destination));
+    }
+    for (start, call) in symbol_calls {
+        symbol_dispatch(text, &patches, start, call, size).ok_or(LoadError::Fixup)?;
     }
     let frame = Frame {
         tagged_end: homes * WORD,

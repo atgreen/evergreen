@@ -107,10 +107,13 @@ struct Execution {
     inline_entry: usize,
     inline_data: *mut usize,
     key: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    undefined_function: usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    assert!(offset_of!(Execution, undefined_function) == EXEC_UNDEFINED_FUNCTION as usize);
+    assert!(offset_of!(Symbol, linkage) == SYMBOL_LINK_OFFSET as usize);
     assert!(offset_of!(Execution, inline_entry) == EXEC_INLINE_ENTRY as usize);
     assert!(offset_of!(Execution, inline_data) == EXEC_INLINE_DATA as usize);
     assert!(offset_of!(Execution, key) == EXEC_KEY as usize);
@@ -423,7 +426,9 @@ struct Body {
 #[repr(C, align(16))]
 struct Symbol {
     header: u64,
-    index: usize,
+    // The pinned slot belongs to this window. Rebinding publishes a
+    // new callable in the slot without changing the symbol.
+    linkage: usize,
 }
 
 // All publication occurs on the single mutator, including cooperative
@@ -548,9 +553,9 @@ impl Window {
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
             symbols: (0..symbols)
-                .map(|index| Symbol {
+                .map(|_| Symbol {
                     header: header(SYMBOL_LAYOUT, 2).unwrap(),
-                    index,
+                    linkage: 0,
                 })
                 .collect(),
             conses: ConsSpace::new(4096 + cells.len()),
@@ -618,6 +623,18 @@ impl Window {
     fn symbol_offset(&self, index: u32) -> Result<usize, LoadError> {
         self.symbols.get(index as usize).ok_or(LoadError::Bounds)?;
         Ok((self.slots + index as usize) * size_of::<usize>())
+    }
+
+    /// Link an interned name once, before executing the unit. Symbol
+    /// indices come from the compiler's identity table, never display text.
+    pub fn link_symbol(&mut self, index: usize, slot: u32) -> Result<(), LoadError> {
+        let address = std::ptr::from_ref(self.slot(slot)?).addr();
+        let symbol = self.symbols.get_mut(index).ok_or(LoadError::Bounds)?;
+        if symbol.linkage != 0 && symbol.linkage != address {
+            return Err(LoadError::Format);
+        }
+        symbol.linkage = address;
+        Ok(())
     }
 
     pub fn symbol(&self, index: usize) -> Option<usize> {
@@ -1191,6 +1208,7 @@ impl Window {
             store_slot,
             vector: allocate_vector,
             key: key_operation,
+            undefined_function: 9,
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,
