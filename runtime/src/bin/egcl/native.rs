@@ -39,7 +39,9 @@ const GRAPH_CHECK: &str = concat!(
     include_str!("../../../../compiler/pruned.lisp"),
     "\n",
     include_str!("../../../../compiler/loops.lisp"),
-    "\n(setf *graph-check* #'build-loop-ssa)\n"
+    "\n",
+    include_str!("../../../../compiler/ranges.lisp"),
+    "\n(setf *graph-check* #'build-analyzed-ssa)\n"
 );
 const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview

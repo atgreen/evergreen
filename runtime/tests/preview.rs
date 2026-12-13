@@ -1185,6 +1185,8 @@ fn packed_octets() {
 
 #[test]
 fn native_profile_feedback() {
+    let folded = run(&["--profile", "--eval", "(+ 1 2)"], Ok("3\n"));
+    assert!(folded.contains(":ARITHMETIC ((3 :CONSTANT 3))"), "{folded}");
     let log = run(&["--profile", "--script", SUM, "20000"], Ok("199990000\n"));
     assert!(log.contains("(:egcl-profile 1 "), "{log}");
     assert!(log.contains(" 13 20000 0 (8589934593 "), "{log}");

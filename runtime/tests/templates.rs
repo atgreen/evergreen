@@ -275,6 +275,21 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
 }
 
 fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let [base, off, on] = ["RANGES-T1", "RANGES-OFF", "RANGES-ON"].map(|key| {
+        let body = w.install(verify(&files[key]).unwrap()).unwrap();
+        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+        body
+    });
+    for x in [isize::MIN, -2, 0, 2, isize::MAX - 3, isize::MAX - 1] {
+        // Each body takes one tagged fixnum and increments it after a poll.
+        let args = [x as usize];
+        let expected = unsafe { w.invoke_values(base, &args, None) };
+        assert_eq!(expected.is_err(), x == isize::MAX - 1);
+        for body in [off, on] {
+            assert_eq!(unsafe { w.invoke_values(body, &args, None) }, expected);
+        }
+    }
     for case in ["DIAMOND", "IRREDUCIBLE", "PREHEADER"] {
         let mut window = Window::reserve(1).unwrap();
         for suffix in ["-T1", "-ORACLE", ""] {
