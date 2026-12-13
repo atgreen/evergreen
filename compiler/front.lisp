@@ -57,7 +57,7 @@ slots. Assign each ID before following either edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
+           (pkg (cond ((member op '("RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
                                     "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
                                     "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
                                     "SYMBOL-NAME" "KEYWORDP"
@@ -66,6 +66,7 @@ slots. Assign each ID before following either edge, including backedges."
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
+                      ((member op '("RANDOM" "PLUSP") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
@@ -110,7 +111,7 @@ slots. Assign each ID before following either edge, including backedges."
            (render-list (when streams (intern "%RENDER-LIST" streams)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes sequences streams (world-condition-package (session-world s))
+                              (loop for pkg in (list library hashes sequences streams (world-number-package (session-world s)) (world-condition-package (session-world s))
                                                       (world-package-library (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))

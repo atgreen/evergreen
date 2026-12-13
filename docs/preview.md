@@ -249,6 +249,13 @@ NIL. REMOVE-DUPLICATES keeps the last occurrence by default and the
 first with :from-end T. Symbol tests EQ, EQL and EQUAL use a hash table.
 Other predicates search a list of retained keys.
 
+The [numeric bootstrap library](../lisp/numbers.lisp) supplies fixnum
+PLUSP and RANDOM with a positive fixnum limit. The host compiler and
+target entry each start their own deterministic subtractive generator.
+Rejection sampling handles non-power-of-two limits. This bootstrap
+stream has a fixed seed. Explicit random states, entropy seeding, floats
+and bignum limits remain open.
+
 [Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
 with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
 value and presence. Its SETF writer evaluates the optional default before
@@ -261,7 +268,8 @@ rehash policies remain outside this subset.
 
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
-counted DOTIMES and LOOP, single-form LOOP WHILE DO, named calls, FUNCALL,
+counted DOTIMES and LOOP, single-form LOOP WHILE DO,
+[compound LOOP drivers](../tests/preview/loop.lisp), named calls, FUNCALL,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)

@@ -115,8 +115,8 @@
             (setf (%table-count table) (- (%table-count table) 1))
             t)))))
 
-(defun %table-values (table)
-  ;; Snapshot the values without leaking bucket links to the caller.
+(defun %table-values (table &optional keys)
+  ;; Snapshot the keys or values without leaking bucket links to the caller.
   ;; A single exact-size vector also keeps hash-only units free of
   ;; cons allocation, which currently requires forced polling.
   (let ((buckets (%table-buckets table))
@@ -125,7 +125,7 @@
       (let ((entry (aref buckets i)))
         (loop while entry do
           (progn
-            (setf (svref result index) (%entry-value entry))
+            (setf (svref result index) (if keys (%entry-key entry) (%entry-value entry)))
             (setf index (+ index 1))
             (setf entry (%entry-next entry))))))))
 

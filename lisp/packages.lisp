@@ -356,6 +356,33 @@
         (setf i (+ i 1))))
     (not (eq i (length b)))))
 
+(defun %rename-package (designator new-name &optional nicknames)
+  (let* ((pkg (%resolve designator)) (names (%registry-names *registry*))
+         (canonical (concatenate 'string (string new-name)))
+         (aliases nil))
+    (when (or (eq pkg (find-package "COMMON-LISP")) (eq pkg (find-package "KEYWORD")))
+      (%conflict pkg))
+    ;; Copy mutable designators and check all names before dropping any
+    ;; registration. A package may reuse its own name as a nickname.
+    (loop for x in (cons canonical nicknames) do
+      (let* ((key (concatenate 'string (string x))) (owner (gethash key names)))
+        (when (and owner (not (eq owner pkg))) (%conflict pkg))
+        (unless (or (equal key canonical) (member key aliases :test #'equal))
+          (push key aliases))))
+    (let* ((tail (%without pkg (%registry-packages *registry*))) (prefix nil))
+      (loop while (and tail (%name-before canonical (%package-canonical (car tail)))) do
+        (progn (push (car tail) prefix) (setf tail (cdr tail))))
+      (push pkg tail)
+      (loop for item in prefix do (push item tail))
+      (setf (%registry-packages *registry*) tail))
+    (loop for alias in (%package-aliases pkg) do (remhash alias names))
+    (remhash (%package-canonical pkg) names)
+    (setf (%package-canonical pkg) canonical)
+    (setf (%package-aliases pkg) aliases)
+    (setf (gethash canonical names) pkg)
+    (loop for alias in aliases do (setf (gethash alias names) pkg))
+    pkg))
+
 (defun %merge-symbols (a b)
   ;; Only the temporary list cells are rewired. The package entries and
   ;; the hash chains remain intact, even if the body later uninterns a name.
@@ -369,12 +396,12 @@
     (%write-cdr tail (or a b))
     (cdr head)))
 
-(defun %package-symbols (designator external)
+(defun %package-symbols (designator external &optional present)
   (let* ((pkg (%resolve designator)) (seen (make-hash-table :test 'eq))
          (runs nil))
     ;; Record local names first. A local binding masks every inherited
     ;; symbol of that name, including a distinct symbol with the same name.
-    (loop for source in (cons pkg (unless external (%package-uses pkg))) do
+    (loop for source in (cons pkg (unless (or external present) (%package-uses pkg))) do
       (let ((items (%table-values (%package-entries source))))
         (dotimes (i (length items))
           (let* ((entry (svref items i)) (symbol (cdr entry)))

@@ -117,6 +117,9 @@
     ;; Quoted source keeps its target symbols and never receives host macros.
     (when (world-package-library (session-world s))
       (let ((table `(world-plists ',(session-world s))))
+        (push `((setf ,(standard-name s "GETHASH")) (value key table &optional default)
+                (declare (ignore default))
+                (setf (gethash key table) value)) bindings)
         (push `((setf ,(standard-name s "SYMBOL-PLIST")) (value symbol)
                 (check-type symbol symbol)
                 (check-type value list)
@@ -137,7 +140,7 @@
                 aliases))
         (push `(,(standard-name s "LOOP") (&whole form &rest args)
                  (declare (ignore args))
-                 (expand-list-loop ',s form :host t))
+                 (expand-loop ',s form :host t))
               aliases)
         (push `(,(standard-name s "TYPEP") (&rest args)
                  (or (constant-type-test ',s args :host t)

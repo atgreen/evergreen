@@ -175,3 +175,13 @@
      (eq (car (package-used-by-list a)) *package*)
      (unuse-package parents)
      (package-used-by-list a) (package-used-by-list b))))
+
+(defun rename-conflict ()
+  (let ((pkg (find-package :lp)))
+    (values (handler-case (rename-package pkg :new '(:spare :lookup-consumer))
+              (package-error (c) (eq pkg (package-error-package c))))
+            (eq pkg (find-package :lp)) (find-package :new) (find-package :spare)
+            (eq pkg (rename-package pkg :lp '(:lookup-provider :spare)))
+            (eq pkg (find-package :spare))
+            (eq (find-symbol "VISIBLE" :lookup-consumer) 'lp:visible)
+            (package-name (symbol-package 'lp:visible)))))

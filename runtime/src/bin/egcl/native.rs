@@ -28,6 +28,7 @@ const COMPILER: &str = compiler!(
     "bootstrap/structures",
     "bootstrap/conditions",
     "bootstrap/generics",
+    "bootstrap/loop",
     "bootstrap/control",
     "bootstrap/packages",
     "front",
@@ -53,7 +54,11 @@ const GRAPH_CHECK: &str = concat!(
     include_str!("../../../../compiler/assign.lisp"),
     "\n(setf *graph-check* #'build-assigned-machine *graph-emitter* #'emit-selected-stack)\n"
 );
-const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
+const PREVIEW: &str = concat!(
+    "(in-package #:egcl.xc)\n(defun %require (ok) (assert ok))\n",
+    include_str!("../../../../lisp/numbers.lisp"),
+    include_str!("../../../../compiler/preview.lisp")
+);
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
 Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
@@ -107,6 +112,7 @@ fn compile_and_run(
                 "condition",
                 include_str!("../../../../lisp/conditions.lisp"),
             ),
+            ("number", include_str!("../../../../lisp/numbers.lisp")),
             ("package", include_str!("../../../../lisp/packages.lisp")),
             ("mop", include_str!("../../../../lisp/mop.lisp")),
             ("stream", include_str!("../../../../lisp/streams.lisp")),
@@ -301,6 +307,8 @@ fn execute(
                 1 => FormatOp::Aesthetic,
                 2 => FormatOp::Readable,
                 3 => FormatOp::Decimal,
+                4 => FormatOp::Optional,
+                5 => FormatOp::End,
                 _ => return Err("invalid FORMAT operation".into()),
             });
         }

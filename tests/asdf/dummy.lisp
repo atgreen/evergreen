@@ -126,6 +126,21 @@
 
 (defmacro host-package-names () (list 'quote (check-package-names)))
 
+(defpackage :busy (:use :cl) (:nicknames :busy-1))
+(defpackage :host-old (:use :cl) (:nicknames :host-alias))
+(defpackage :native-old (:use :cl) (:nicknames :native-alias))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun check-rename (old alias new)
+    (let* ((pkg (find-package alias)) (symbol (intern "KEPT" pkg))
+           (free (uiop/package::fresh-package-name :prefix :busy :separator "-" :index 0))
+           (renamed (uiop/package::rename-package-away pkg :prefix new :index 0)))
+      (list free (eq pkg renamed) (find-package old) (find-package alias)
+            (eq pkg (find-package new)) (eq pkg (symbol-package symbol))
+            (eq symbol (find-symbol "KEPT" new)) (package-nicknames pkg)))))
+
+(defmacro host-rename () (list 'quote (check-rename :host-old :host-alias :host-new)))
+
 (defun main ()
   (values (host-dummy) (check-dummy-links)
           (host-removal) (check-removal)
@@ -133,4 +148,5 @@
           (host-edges) (check-edges)
           (host-delete :hp nil) (check-delete :np nil)
           (host-delete :hn t) (check-delete :nn t)
-          (host-package-names) (check-package-names)))
+          (host-package-names) (check-package-names)
+          (host-rename) (check-rename :native-old :native-alias :native-new)))

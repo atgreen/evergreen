@@ -31,6 +31,18 @@ across iterations. An implicit NIL block receives RETURN values. The
 native expansion uses the existing polled WHILE header. The host helper
 uses SBCL only for the generated WHILE loop.
 
+[Compound LOOP](../compiler/bootstrap/loop.lisp) adapts Evergreen's
+`lib/loop.lisp` at 8c07e90a. It stages parallel FOR assignments, keeps
+separate FOR groups sequential and emits a lexical LOOP-FINISH exit.
+Generated TAGBODY labels have mapped polls. The adapter preserves source
+expressions and rewrites generated operators for the target world.
+Package traversal snapshots visible, present or external symbols. Hash
+traversal snapshots keys and looks up the value at each step. Tests cover
+arithmetic and list drivers, ACROSS, REPEAT, THEREIS, COLLECT, COUNT,
+SUM, FINALLY and USING. Native arithmetic comparisons currently require
+fixnum differences. Parsing a clause does not guarantee the target can
+execute every library call in its expansion.
+
 ### Package lookup in the linked preview
 
 The [bootstrap facade](../compiler/bootstrap/packages.lisp) maps package
@@ -89,6 +101,11 @@ symbol. The bootstrap host enumerates only target keywords. The shared
 expansion provides a NIL block, a tagged body and a result form with the
 iteration variable bound to NIL. Removing the current symbol leaves the
 remaining traversal intact.
+
+RENAME-PACKAGE checks the new canonical name and all requested nicknames
+before withdrawing old registrations. Other packages retain the same
+object and symbol homes. The host only changes the world's name tables.
+The native registry reorders the object by its new canonical name.
 
 DELETE-PACKAGE rejects a package with users before changing the registry.
 It removes use relationships, nicknames and the canonical name, and clears
@@ -313,7 +330,9 @@ in a loop, at both target limits and on a non-integral ratio.
 ### FORMAT plans in the preview
 
 The hosted compiler macro parses a literal control string once per site.
-It emits literal text and operations for ~A, ~S and ~D. It folds ~~ and
+It emits literal text and operations for ~A, ~S, ~D and nested
+`~@[...~]`. A NIL argument skips to the matching end. A true argument
+remains available to the next directive in either parser. It folds ~~ and
 ~% into text. The private preview stream carries a table shared across
 provider files. Each core FORMAT operation carries a one-based plan
 index. Index zero passes the evaluated control to the runtime parser.

@@ -15,6 +15,13 @@
   (let ((result (format nil "~D ~D ~D" x (setf x (+ x 1)) x (setf x (+ x 1)))))
     (format nil "~A ~D" result x)))
 
+(defun optional-fields (x)
+  (let ((control "~@[~A~@[+~D~]~]~A"))
+    (values (format nil "~@[~A~@[+~D~]~]~A" nil x)
+            (format nil control x nil "!")
+            (format nil control x x "!")
+            (format nil "~@[~]~A" x))))
+
 (defun generic (x)
   (declare (notinline format))
   (format nil "~D" x))

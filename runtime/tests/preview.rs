@@ -322,6 +322,11 @@ fn format_plans_and_dynamic_controls() {
             ("dynamic", "\"n=19\"\n", 20),
             ("ordered", "\"20 21 21 22\"\n", 0),
             ("generic", "\"20\"\n", 1),
+            (
+                "optional-fields",
+                "\"20\"\n\"20!\"\n\"20+20!\"\n\"20\"\n",
+                2,
+            ),
         ] {
             let trace = run(
                 &[
@@ -1927,6 +1932,19 @@ fn symbol_properties() {
 }
 
 #[test]
+fn compound_iteration() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/loop.lisp");
+    let reference =
+        "(((1 10) (2 1) (3 2)) 13 1 9 (2 3 4) 2 3 (:ITEM :ITEM :ITEM) (1 2) 33 2 2 2)\n";
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(&reference.repeat(2)),
+        );
+    }
+}
+
+#[test]
 fn list_iteration() {
     for tier in ["T1", "allocated"] {
         run(
@@ -1971,6 +1989,15 @@ fn symbol_iteration() {
 }
 
 #[test]
+fn bootstrap_random() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/random.lisp");
+    let batch = "(0 2 19 530178 693394082144822115 2066289913028223614)\n";
+    for tier in ["T1", "allocated"] {
+        run(&["--tier", tier, "--script", script], Ok(&batch.repeat(2)));
+    }
+}
+
+#[test]
 fn asdf_package_lookup() {
     // Link the complete EVAL-WHEN ending with NOTE-PACKAGE-FISHINESS.
     let source =
@@ -1986,11 +2013,13 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
-    // Close the surrounding EVAL-WHEN after PACKAGES-FROM-NAMES.
+    // Include the complete EVAL-WHEN ending with RENAME-PACKAGE-AWAY.
     let dummy = dir.join("dummy.lisp");
-    let (through_names, _) = source.split_once("  (defun fresh-package-name ").unwrap();
+    let (through_names, _) = source
+        .split_once(";;; Communicable representation")
+        .unwrap();
     let checks = include_str!("../../tests/asdf/dummy.lisp");
-    std::fs::write(&dummy, format!("{through_names})\n{checks}")).unwrap();
+    std::fs::write(&dummy, format!("{through_names}\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -2023,6 +2052,8 @@ fn asdf_package_lookup() {
                 "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL NIL NIL T)\n",
                 "(\"EDGE-PROVIDER\" \"EDGE-LEFT\" \"EDGE-RIGHT\")\n",
                 "(\"EDGE-PROVIDER\" \"EDGE-LEFT\" \"EDGE-RIGHT\")\n",
+                "(\"BUSY-2\" T NIL NIL T T T NIL)\n",
+                "(\"BUSY-2\" T NIL NIL T T T NIL)\n",
             )),
         );
         // The first list comes from a macro executing the host helpers.
@@ -2205,6 +2236,7 @@ fn target_packages_and_conditionals() {
                 "use-conflicts",
                 "\"COMMON-LISP\"\n\"COMMON-LISP\"\nT\nNIL\nNIL\nNIL\nT\nT\nT\nT\nT\n:INTERNAL\nT\nT\nT\nNIL\nNIL\n",
             ),
+            ("rename-conflict", "T\nT\nNIL\nNIL\nT\nT\nT\n\"LP\"\n"),
             ("export-conflict", "\"TWO-PARENTS\"\n:INTERNAL\nT\n"),
             (
                 "mutate",

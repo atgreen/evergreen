@@ -48,6 +48,8 @@ pub enum FormatOp {
     Readable,
     Decimal,
     Hex,
+    Optional,
+    End,
 }
 
 #[derive(Default)]
@@ -112,6 +114,8 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             'S' => FormatOp::Readable,
             'D' => FormatOp::Decimal,
             'X' => FormatOp::Hex,
+            '@' if chars.next()? == '[' => FormatOp::Optional,
+            ']' => FormatOp::End,
             _ => return None,
         };
         if !text.is_empty() {
@@ -169,12 +173,32 @@ pub(super) unsafe extern "C" fn render(
         };
         let mut rest = if packed { args.next()? } else { exec.nil };
         let mut out = String::new();
+        // ~@[ consumes NIL but leaves any true argument for the body,
+        // including an empty body or another nested conditional.
+        let mut pending = None;
+        let mut depth = 0usize;
+        let mut skipping = None;
         for op in plan {
+            if matches!(op, FormatOp::End) {
+                if skipping == Some(depth) {
+                    skipping = None;
+                }
+                depth = depth.checked_sub(1)?;
+                continue;
+            }
+            if matches!(op, FormatOp::Optional) {
+                depth += 1;
+            }
+            if skipping.is_some() {
+                continue;
+            }
             if let FormatOp::Text(text) = op {
                 out.push_str(text);
                 continue;
             }
-            let value = if packed {
+            let value = if let Some(value) = pending.take() {
+                value
+            } else if packed {
                 if rest == exec.nil {
                     return None;
                 }
@@ -184,6 +208,14 @@ pub(super) unsafe extern "C" fn render(
             } else {
                 args.next()?
             };
+            if matches!(op, FormatOp::Optional) {
+                if value == exec.nil {
+                    skipping = Some(depth);
+                } else {
+                    pending = Some(value);
+                }
+                continue;
+            }
             let escape = matches!(op, FormatOp::Readable);
             if value == exec.nil {
                 out.push_str("NIL");
@@ -221,7 +253,7 @@ pub(super) unsafe extern "C" fn render(
                 }
             }
         }
-        Some(out)
+        (depth == 0).then_some(out)
     })();
     if let Some(out) = result {
         if let Some(word) = heap.objects.string(&out) {

@@ -20,8 +20,9 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The full provider stops during host expansion of LOOP in
-FRESH-PACKAGE-NAME (line 396).
+The full provider stops compiling PACKAGE-DEFINITION-FORM (line 413).
+The host helper needs ECASE, LABELS and the implicit function block for
+RETURN-FROM.
 The `asdf_package_lookup` regression links the complete source prefix
 through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
@@ -40,8 +41,8 @@ compile-time macro. Native execution starts with the original list
 and runs NOTE-PACKAGE-FISHINESS both enabled and dynamically disabled.
 This checks DEFVAR, PUSH and the two supplied macro expanders.
 
-The [dummy symbol probe](dummy.lisp) closes the next EVAL-WHEN after
-PACKAGES-FROM-NAMES. Both the macro and native code start with an empty
+The [dummy symbol probe](dummy.lisp) includes the complete EVAL-WHEN
+through RENAME-PACKAGE-AWAY. Both the macro and native code start with an empty
 property list, create a fresh replacement and verify the reciprocal links
 and the reason returned on a second lookup. NUKE-SYMBOL removes ordinary
 imports from all packages and replaces shadowing entries with dummies.
@@ -57,8 +58,10 @@ package. With `:nuke t`, UIOP removes both internal and external symbols
 from the importer. Symbols borrowed from the importer survive both paths.
 PACKAGES-FROM-NAMES maps names to packages, drops missing names and
 keeps the first occurrence of each package even when a nickname comes
-before its canonical name. All fourteen results must match a fresh SBCL
-FASL load.
+before its canonical name. FRESH-PACKAGE-NAME skips BUSY and its alias
+BUSY-1. RENAME-PACKAGE-AWAY forwards keyword arguments through APPLY
+and preserves the home and identity of an interned symbol. All sixteen
+results must match a fresh SBCL FASL load.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

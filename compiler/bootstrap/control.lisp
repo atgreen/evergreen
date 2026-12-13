@@ -57,14 +57,25 @@
       `(let ((,new ,item) ,@(mapcar #'list temps args))
          (,(standard-name s "SETF") ,saved (cons ,new ,saved))))))
 
-(defun expand-list-loop (s form &key host)
+(defun expand-loop (s form &key host)
   ;; Reduce FOR IN/ON to one cursor and the existing polled WHILE loop.
   ;; Bind the iteration variable once so closures see subsequent steps.
   (flet ((word (x names) (and (symbolp x) (member (symbol-name x) names :test #'equal)))
          (op (name) (if host name (standard-name s (symbol-name name)))))
-    (unless (and (word (second form) '("FOR" "AS")) (word (fourth form) '("IN" "ON")))
-      (when host (error "Unsupported cross-host LOOP ~S" form))
-      (return-from expand-list-loop (cons *primitive-loop* (cdr form))))
+    ;; Keep direct polled loops for the two common seed shapes. Only
+    ;; delegate to the counted lowerer when its exact grammar matches.
+    (when (and (not host)
+               (or (and (= (length form) 5) (word (second form) '("WHILE"))
+                        (word (fourth form) '("DO")))
+                   (and (= (length form) 9) (word (second form) '("FOR"))
+                        (word (fourth form) '("BELOW")) (word (sixth form) '("DO"))
+                        (word (eighth form) '("FINALLY")) (consp (ninth form))
+                        (eq (car (ninth form)) (op 'return)))))
+      (return-from expand-loop (cons *primitive-loop* (cdr form))))
+    (unless (and (word (second form) '("FOR" "AS")) (word (fourth form) '("IN" "ON"))
+                 (word (sixth form) '("DO" "DOING")) (every #'consp (nthcdr 6 form)))
+      (let ((expanded (%expand-loop (cdr form) s host)))
+        (return-from expand-loop (if host expanded (target-loop-form s (cdr form) expanded)))))
     (destructuring-bind (loop for var how source action &rest body) form
       (declare (ignore loop for))
       (unless (and (symbolp var) var (not (eq var t)) (not (keywordp var))
@@ -110,7 +121,7 @@
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))
   (setf (gethash (standard-name s "LOOP") (session-macros s))
-        (lambda (form env) (declare (ignore env)) (expand-list-loop s form)))
+        (lambda (form env) (declare (ignore env)) (expand-loop s form)))
   (setf (gethash (standard-name s "PUSH") (session-macros s))
         (lambda (form env) (expand-push s form env)))
   (dolist (name '("COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))

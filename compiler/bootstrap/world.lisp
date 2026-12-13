@@ -11,7 +11,7 @@
   (symbols (make-hash-table))
   (plists (make-hash-table :test #'eq))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current vector-package hash-package sequence-package condition-package condition-plans stream-package
+  evaluator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package
   package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
 
@@ -91,8 +91,8 @@
                     "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
                     "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
                     "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE"
-                    "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
-                    "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
+                    "ERROR" "HANDLER-CASE" "LOOP" "LOOP-FINISH" "DESTRUCTURING-BIND" "INCF"
+                    "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "PLUSP" "RANDOM" "RENAME-PACKAGE" "FUNCALL" "VECTOR"
                     "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P" "FILL-POINTER"
                     "MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH" "HASH-TABLE-P"
                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"

@@ -265,7 +265,7 @@
 
 (defun parse-format-plan (control)
   ;; NIL is a valid empty plan. The second value distinguishes a decline.
-  (let ((ops nil) (start 0))
+  (let ((ops nil) (start 0) (depth 0))
     (flet ((literal (end)
              (when (< start end) (push (subseq control start end) ops))))
       (loop for i from 0 below (length control)
@@ -275,10 +275,16 @@
               (push (case (char control i)
                       ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d)
                       (#\~ "~") (#\% (string #\Newline))
+                      (#\@ (unless (and (< (incf i) (length control))
+                                         (char= #\[ (char control i)))
+                             (return-from parse-format-plan nil))
+                           (incf depth) :optional)
+                      (#\] (when (minusp (decf depth)) (return-from parse-format-plan nil))
+                           :end)
                       (otherwise (return-from parse-format-plan nil))) ops)
               (setf start (1+ i)))
       (literal (length control)))
-    (values (nreverse ops) t)))
+    (when (zerop depth) (values (nreverse ops) t))))
 
 (defun transform-format (form env)
   (let* ((s (environment-session env))
