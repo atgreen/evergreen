@@ -107,12 +107,13 @@
            (source (lower-seed s (if named (second forms) (third forms)) slots))
            (core (if (equal workload "SIDE") (sentinel-exit source) source))
            (id (if named 101 102))
-           (callee (baseline inc 100))
+           (auto (equal tier "AUTO"))
+           (callee (let ((egcl.abi::*profile-t1* auto)) (baseline inc 100)))
            (hot-leaf (when (member tier '("TOP-T2" "BOTTOM-T2") :test #'equal)
                        (emit-assigned-x64 (build-assigned-machine inc 100 1 :guard-fixnums t))))
-           (base (let ((egcl.abi::*profile-t1* (equal tier "TRAIN")))
+           (base (let ((egcl.abi::*profile-t1* (or auto (equal tier "TRAIN"))))
                    (baseline core id)))
-           (object (cond ((member tier '("BASE" "TRAIN") :test #'equal) base)
+           (object (cond ((member tier '("BASE" "TRAIN" "AUTO") :test #'equal) base)
                          ((or (enabled "DIRECT4")
                               (member tier '("PGO" "PGO4" "HOMES" "ENTRY" "ENTRY4") :test #'equal))
                           (let ((*select-data-moves* (not (equal tier "HOMES")))
@@ -145,7 +146,18 @@
       (save-body path "BENCH-INC-BASE" callee)
       (when hot-leaf (save-body path "BENCH-INC-HOT" hot-leaf))
       (save-body path (format nil "BENCH-~A-BASE" workload) base)
-      (save-body path (format nil "BENCH-~A-~A" workload tier) object)
+      (unless auto (save-body path (format nil "BENCH-~A-~A" workload tier) object))
+      (when auto
+        ;; The native owner supplies one immutable batch only if T1 gets hot.
+        (write-line "BASELINE")
+        (finish-output)
+        (let* ((*read-eval* nil) (batch (read *standard-input* nil)) (then (now)))
+          (when batch
+            (flet ((resolve (def rev)
+                     (and (= rev 1) (cond ((= def id) core) ((= def 100) inc)))))
+              (multiple-value-bind (hot decision) (compile-hot-entry core id 1 batch #'resolve)
+                (when hot (save-body path (format nil "BENCH-~A-AUTO" workload) hot))
+                (format t "~A ~A ~D~%" (if hot "COMPILED" "DECLINED") decision (- (now) then)))))))
       (when named
         (with-input-from-string (in "(defun replacement (x delta) (- x delta))")
           (save-body path "REPLACEMENT-BASE"

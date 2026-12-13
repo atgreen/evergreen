@@ -1,6 +1,12 @@
 //! Linux x86-64 measurement adapter for trusted, locally generated kernels.
 use egcl_runtime::{code::Window, data::rational_parts, object::verify};
-use std::{env, fs, path::Path, time::Instant};
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::Instant,
+};
 
 mod common;
 use common::{cpu_ns, sync};
@@ -13,9 +19,35 @@ fn main() {
     let named = name == "NAMED";
     let load = |s: &str| fs::read(dir.join(s)).unwrap();
     let prefix = format!("BENCH-{name}");
+    let auto = tier == "AUTO";
+    let mut compiler = auto.then(|| {
+        let dir = dir.canonicalize().unwrap();
+        let mut child = Command::new("sbcl")
+            .current_dir("runtime")
+            .args(["--script", "../bench/driver.lisp"])
+            .arg(dir.join("abi.lisp"))
+            .arg(format!("{}/", dir.display()))
+            .args([name, tier])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let compile = lines.next().unwrap().unwrap();
+        assert!(compile.starts_with("COMPILE "));
+        assert_eq!(lines.next().unwrap().unwrap(), "BASELINE");
+        println!("{compile}");
+        (child, lines)
+    });
     let inc = load("BENCH-INC-BASE");
     let base = load(&format!("{prefix}-BASE"));
-    let variant = load(&format!("{prefix}-{tier}"));
+    let mut variant = if auto {
+        Vec::new()
+    } else {
+        load(&format!("{prefix}-{tier}"))
+    };
+    let offset: usize = env::var("EGCL_STUDY_OFFSET").map_or(0, |v| v.parse().unwrap());
+    assert!(offset == 0 || auto || tier == "SPEC");
     let placement = match &params[4..] {
         [] => None,
         [caller, leaf] if named => Some((
@@ -24,7 +56,7 @@ fn main() {
         )),
         _ => panic!("placement requires a named caller offset and a leaf offset"),
     };
-    let mut w = Window::reserve(1).unwrap();
+    let mut w = Window::reserve(2).unwrap();
     let start = Instant::now();
     let callee = w.install(verify(&inc).unwrap()).unwrap();
     w.bind(0, callee).unwrap();
@@ -59,7 +91,10 @@ fn main() {
             assert_eq!(w.entry(body).unwrap(), first_entry + 3 * 4096 + offset);
             body
         }
-        "BASE" | "TRAIN" => original,
+        "BASE" | "TRAIN" | "AUTO" => original,
+        "SPEC" if offset != 0 => w
+            .install_at_offset(verify(&variant).unwrap(), Some(original), &[callee], offset)
+            .unwrap(),
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
         "DIRECT4" | "TEST4" | "POLL4" | "RANGE4" | "PHI4" | "BOUNDS4" | "TIES4" | "MATCH4"
         | "ENTRY" | "ENTRY4" | "PGO" | "PGO4" | "HOMES" | "SPEC" | "REG" | "EGCL" | "FOUR"
@@ -69,8 +104,7 @@ fn main() {
         _ => panic!("unknown tier"),
     };
     let install = start.elapsed().as_nanos();
-    let text = w.text(id).unwrap();
-    fs::write(dir.join(format!("{prefix}-{tier}.bin")), text).unwrap();
+
     let v = w.conses.vector(8192, 0).unwrap();
     let mut seed = 42u32;
     let mut total = 0;
@@ -90,6 +124,54 @@ fn main() {
     let expected = total * (n / 8192);
     let args = [n << 1, v, 0];
     let inputs = &args[..if named { 2 } else { 3 }];
+    let mut installed = id;
+    if let Some((mut child, mut lines)) = compiler.take() {
+        w.bind(1, original).unwrap();
+        let initial = w.entry(original).unwrap();
+        let deps: &[(u32, usize)] = if named { &[(0, callee)] } else { &[] };
+        let warm = [8192 << 1, v, 0];
+        let training = Instant::now();
+        let mut calls = 0;
+        let (job, site, heat, batch) = loop {
+            assert!(calls < 8, "T1 never reached the heat threshold");
+            assert_eq!(w.entry(original), Some(initial));
+            let out = unsafe { w.invoke(original, &warm[..inputs.len()]) }.unwrap();
+            assert_eq!(out[1], total << 1);
+            calls += 1;
+            if let Some(request) = w.hot_compilation(1, original, deps).unwrap() {
+                break request;
+            }
+        };
+        let warm_ns = training.elapsed().as_nanos();
+        assert_eq!((calls, heat), (2, 16384));
+        let promote = Instant::now();
+        writeln!(child.stdin.take().unwrap(), "{batch}").unwrap();
+        let response = lines.next().unwrap().unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(response.starts_with("COMPILED "), "{response}");
+        variant = load(&format!("{prefix}-{tier}"));
+        installed = w
+            .install_compilation_at_offset(&job, verify(&variant).unwrap(), offset)
+            .unwrap();
+        w.promote(job, installed).unwrap();
+        let promote_ns = promote.elapsed().as_nanos();
+        assert_eq!(w.entry(original), w.entry(installed));
+        assert_ne!(w.entry(original), Some(initial));
+        assert!(w.hot_compilation(1, original, deps).unwrap().is_none());
+        fs::write(
+            dir.join("promotion"),
+            format!(
+                "{} {heat} {calls} {warm_ns} {promote_ns} {response}",
+                site.operation
+            ),
+        )
+        .unwrap();
+    }
+    let text = w.text(installed).unwrap();
+    fs::write(dir.join(format!("{prefix}-{tier}.bin")), text).unwrap();
+    if auto || tier == "SPEC" {
+        assert_eq!(w.entry(id).unwrap() % 4096, offset);
+    }
     // Caller and callee are trusted outputs of the local cross-compiler.
     // The managed vector stays live in a run without collection.
     let run = |w: &mut Window| unsafe { w.invoke(id, inputs) }.unwrap()[1];
@@ -123,7 +205,7 @@ fn main() {
     assert_eq!(sum, expected * runs);
     assert_eq!(w.last_deopts, 0);
     let allocated = bytes(&w) - previous;
-    let text = w.text(id).unwrap().len();
+    let text = w.text(installed).unwrap().len();
     println!(
         "RESULT {} {sum} {elapsed} {cpu} {allocated} {text} {} {install} {first_ns}",
         runs * n,
@@ -150,6 +232,7 @@ fn main() {
     if matches!(
         tier.as_str(),
         "SPEC"
+            | "AUTO"
             | "DIRECT4"
             | "TEST4"
             | "POLL4"
@@ -179,7 +262,7 @@ fn main() {
             (-(2 * total as i128 + 1), 2)
         };
         assert_eq!(unsafe { rational_parts(result) }, Some(expected));
-        if tier == "SPEC" || declared {
+        if tier == "SPEC" || auto || declared {
             assert_eq!(w.last_deopts, 1);
         }
     }

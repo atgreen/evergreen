@@ -365,7 +365,10 @@ of any caller/callee opcode match.
 
 Removal of the preview paths (eg2-dik.14) requires inlining, OSR,
 multi-bank allocation and the broader call matrix (eg2-dik.9). Keep
-the canonical-home oracle isolated from production selection. Automatic
+the canonical-home oracle isolated from production selection. Before
+removal, exercise opt-in heat-triggered promotion (eg2-pcr), require
+[preview performance parity](validation.md#preview-t2-retirement) and
+resolve the independent transition review findings. Default automatic
 promotion (eg2-dik.5) remains downstream of removal.
 
 ### Local transfer edges
