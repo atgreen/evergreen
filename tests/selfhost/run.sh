@@ -81,6 +81,7 @@ cat "$out/codecs.lisp" tests/selfhost/complex.lisp >"$out/complex.lisp"
 } >"$out/literals.lisp"
 cat "$out/abi.lisp" tests/selfhost/cold-library.lisp >"$out/cold-library.lisp"
 cat "$out/abi.lisp" tests/selfhost/maphash.lisp >"$out/maphash.lisp"
+cat "$out/abi.lisp" tests/selfhost/getf.lisp >"$out/getf.lisp"
 cat "$out/abi.lisp" tests/selfhost/progv.lisp >"$out/progv.lisp"
 cat "$out/abi.lisp" tests/selfhost/ratios.lisp >"$out/ratios.lisp"
 cat "$out/abi.lisp" tests/selfhost/bits.lisp >"$out/bits.lisp"
@@ -88,7 +89,7 @@ for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex bits ratios literals progv maphash cold-library; do
+for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex bits ratios literals progv maphash getf cold-library; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do

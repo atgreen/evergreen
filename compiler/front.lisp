@@ -78,7 +78,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SYMBOL-NAME" "KEYWORDP"
                                     "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
                                     "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
-                                    "GET" "REMPROP" "SYMBOL-PLIST"
+                                    "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))

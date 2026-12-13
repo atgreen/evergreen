@@ -161,6 +161,7 @@
       (helper "APPLY" (lambda (fn &rest args)
                         (apply #'apply (or (gethash fn (session-helpers s)) fn) args)))
       (helper "FORMAT" #'format)
+      (helper "GETF" #'getf)
       (helper "ACONS" #'acons)
       (helper "COPY-TREE" #'copy-tree)
       (helper "MAKE-LIST" #'make-list)

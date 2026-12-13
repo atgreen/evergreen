@@ -112,7 +112,26 @@
   (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
         (lambda (place &optional env) (target-place s place (checked-environment s env)))))
 
+(defun getf-expansion (s form env putf)
+  (destructuring-bind (op place indicator &optional default) form
+    (multiple-value-bind (vars forms stores writer reader) (target-place s place env)
+      ;; Save the place subforms, indicator and default before the RHS.
+      ;; Fetch the plist at store time so RHS changes to the place survive.
+      (let ((key (gensym "KEY")) (fallback (gensym "DEFAULT")) (new (gensym "NEW")))
+        (values (append vars (list key fallback)) (append forms (list indicator default))
+                (list new)
+                `(progn ,(store-form s stores `(,putf ,reader ,key ,new) writer) ,new)
+                `(,op ,reader ,key ,fallback))))))
+
 (defun install-place-macros (s)
+  (let ((pkg (world-package-library (session-world s))))
+    (when pkg
+      (let ((putf (intern "%PUTF" pkg)))
+        #+sbcl
+        (setf (gethash putf (session-helpers s))
+              (lambda (plist key value) (setf (getf plist key) value) plist))
+        (setf (gethash (standard-name s "GETF") (session-place-expanders s))
+              (lambda (form env) (getf-expansion s form env putf))))))
   (dolist (op '("PUSH" "PUSHNEW" "POP"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (expand-stack-place s form env))))

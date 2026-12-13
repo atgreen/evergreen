@@ -175,9 +175,18 @@
       (setf plist (cdr (cdr plist)))))
   nil)
 
-(defun %get (symbol key &optional default)
-  (let ((cell (%property-cell (symbol-plist symbol) key)))
+(defun %getf (plist key &optional default)
+  (let ((cell (%property-cell plist key)))
     (if cell (car cell) default)))
+
+(defun %putf (plist key value)
+  (let ((cell (%property-cell plist key)))
+    (if cell
+        (progn (%write-car cell value) plist)
+        (cons key (cons value plist)))))
+
+(defun %get (symbol key &optional default)
+  (%getf (symbol-plist symbol) key default))
 
 (defun %putprop (symbol key default value)
   (declare (ignore default))
