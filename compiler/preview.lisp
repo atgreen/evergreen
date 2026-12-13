@@ -60,6 +60,10 @@
     (remhash "EGCL-PACKAGES" (world-packages w))
     (setf (world-number-package w) numbers)
     (remhash "EGCL-NUMBERS" (world-packages w))
+    ;; The trusted source driver replaces S between providers. Resolve it
+    ;; at read time so #. sees exactly the current compile-time bindings.
+    (setf (world-evaluator w)
+          (lambda (form) (funcall (compile-helper s nil (list form)))))
     (install-preview-helpers s)
     (install-conditionals s)
     (import (intern "%TABLE-VALUES" hashes) packages)
@@ -100,20 +104,16 @@
                (unless (member (symbol-home w (if (consp name) (second name) name)) '(nil "COMMON-LISP" "KEYWORD")
                                :test #'equal)
                  (allocate-slot name)))
-             (initializer (form ordinal id)
+             (initializer (body ordinal id)
                ;; Lower the initform now. A later macro definition must not
                ;; affect it. Bind the package that was current at this site.
                (let ((fn (intern (format nil "INIT-~D-~D" ordinal id) lambdas))
-                     (name (second form))
                      (home (public-package-name w (world-current w))))
                  (push fn initializers)
                  `(,(standard-name s "DEFUN") ,fn ()
                     (let ((,(standard-name s "*PACKAGE*")
                             (,(standard-name s "FIND-PACKAGE") ,home)))
-                      (if ,(when (eq (first form) (standard-name s "DEFVAR"))
-                             `(,(standard-name s "BOUNDP") ',name))
-                          nil
-                          (,(standard-name s "SETF") ,name ,(third form)))))))
+                      ,body))))
 
              (source (input ordinal expression &optional package)
                (if package (setf (world-current w) package) (select-package w "CL-USER"))
@@ -124,10 +124,19 @@
                              for observation = (import-inline s export (cdr (slot name)) 1
                                                               (gethash name definitions))
                              when observation collect observation)))
-                 (setf (session-on-action s)
+                 (setf (session-load-initializer s)
+                       (lambda (body id) (initializer body ordinal id))
+                       (session-on-action s)
                        (lambda (form id)
                          (when (and (special-definition-p s (first form)) (cddr form))
-                           (setf form (initializer form ordinal id)))
+                           (let* ((name (second form))
+                                  (store `(,(standard-name s "SETF") ,name ,(third form))))
+                             (setf form
+                                   (initializer
+                                    (if (eq (first form) (standard-name s "DEFVAR"))
+                                        `(if (,(standard-name s "BOUNDP") ',name) nil ,store)
+                                        store)
+                                    ordinal id))))
                          (when (eq (first form) (standard-name s "DEFUN"))
                            (let* ((name (second form))
                                   (index (cdr (slot name))))

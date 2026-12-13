@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world on-action seed-definitions source-macros root compile-conditions
+  world on-action load-initializer seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (functions (make-hash-table :test #'equal))
@@ -49,7 +49,8 @@
     (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
           #'target-implementation-type)
     (setf (gethash (standard-name s "VALUES") (session-helpers s)) #'values
-          (gethash (standard-name s "FUNCALL") (session-helpers s)) #'funcall
+          (gethash (standard-name s "FUNCALL") (session-helpers s))
+          (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
           (gethash (standard-name s "APPLY") (session-helpers s)) #'apply
           (gethash (standard-name s "ERROR") (session-helpers s)) #'error)
     (setf (session-root s) (environment s))
@@ -341,7 +342,7 @@
                             input *source-form*))
          (*source-environment* env)
          (form (expand-for-core input env :compiler-macros nil))
-         (op (car form)) (w (session-world s)))
+         (op (and (consp form) (car form))) (w (session-world s)))
     (cond
       ((eq op 'progn)
        (process-top-forms s (cdr form) mode loadp env))
@@ -414,7 +415,16 @@
       ((eq op (standard-name s "IN-PACKAGE"))
        (select-package w (string (second form)))
        (when loadp (record-action s form)))
-      (t (install-definition s form mode loadp)))))
+      ((member op (mapcar (lambda (name) (standard-name s name))
+                          '("DEFUN" "DEFMACRO" "DEFTYPE" "DEFCONSTANT" "DEFINE-COMPILER-MACRO")))
+       (install-definition s form mode loadp))
+      (t
+       (when mode (funcall (compile-helper s nil (list form) env)))
+       (when loadp
+         (unless (session-load-initializer s)
+           (error "No load initializer for ~S" form))
+         (record-action s (funcall (session-load-initializer s) form
+                                   (1+ (length (session-actions s))))))))))
 
 (defun process-source (s stream)
   (loop with end = (gensym)

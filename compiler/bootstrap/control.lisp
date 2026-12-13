@@ -16,6 +16,11 @@
                         `(let ((,value ,(car args)))
                            (if ,value ,value ,(short (cdr args) nil))))))))
     (case (car form)
+      (prog1
+       (destructuring-bind (op first &rest forms) form
+         (declare (ignore op))
+         (let ((value (gensym)))
+           `(let ((,value ,first)) ,@forms ,value))))
       (cond (clauses (cdr form)))
       ((and or) (short (cdr form) (eq (car form) 'and)))
       (otherwise
@@ -163,6 +168,6 @@
         (lambda (form env) (declare (ignore env)) (expand-loop s form)))
   (setf (gethash (standard-name s "PUSH") (session-macros s))
         (lambda (form env) (expand-push s form env)))
-  (dolist (name '("COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))
+  (dolist (name '("PROG1" "COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-conditional s form)))))

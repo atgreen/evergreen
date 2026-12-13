@@ -2142,6 +2142,20 @@ fn sequence_sort_and_copy() {
 }
 
 #[test]
+fn top_level_actions_and_read_time_values() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/top-forms.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok("(:READ :COMPILE :BOTH)\n:FIRST\n(:LAST :SECOND :FIRST :LOAD :BOTH)\n(1)\n"),
+        );
+    }
+}
+
+#[test]
 fn asdf_package_definition() {
     let source = include_str!("../../lisp/asdf.lisp");
     let (prefix, _) = source
@@ -2214,6 +2228,10 @@ fn asdf_package_lookup() {
         .unwrap();
     let checks = include_str!("../../tests/asdf/imports.lisp");
     std::fs::write(&imports, format!("{through_exports})\n{checks}")).unwrap();
+    let reexport = dir.join("reexport.lisp");
+    let (through_reexport, _) = source.split_once(";;;; compatfmt:").unwrap();
+    let checks = include_str!("../../tests/asdf/reexport.lisp");
+    std::fs::write(&reexport, format!("{through_reexport}\n{checks}")).unwrap();
     let parser = dir.join("parser.lisp");
     let (through_parser, _) = source.split_once("(defmacro define-package ").unwrap();
     let checks = include_str!("../../tests/asdf/parser.lisp");
@@ -2229,6 +2247,10 @@ fn asdf_package_lookup() {
     let checks = include_str!("../../tests/asdf/reify.lisp");
     std::fs::write(&reify, format!("{prefix}\n{checks}")).unwrap();
     for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", reexport.to_str().unwrap()],
+            Ok("T\nT\nT\n:EXTERNAL\n:EXTERNAL\n"),
+        );
         run(
             &["--tier", tier, "--script", parser.to_str().unwrap()],
             Ok(&include_str!("../../tests/asdf/parser.expected").repeat(2)),
@@ -2336,6 +2358,7 @@ fn asdf_package_lookup() {
             ),
         );
     }
+    std::fs::remove_file(reexport).unwrap();
     std::fs::remove_file(parser).unwrap();
     std::fs::remove_file(ensure).unwrap();
     std::fs::remove_file(imports).unwrap();

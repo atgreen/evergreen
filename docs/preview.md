@@ -118,8 +118,16 @@ The reader and bootstrap expander handle a subset of Common Lisp,
 including packages, feature conditionals, compile-time macro definitions
 and compiler macros. MACROLET, SYMBOL-MACROLET and LOCALLY carry lexical
 scope into DEFUN bodies. A local NOTINLINE declaration suppresses both
-compiler macros and speculative inlining for the named calls. Scripts contain definitions, with one DEFUN per
-function name. There is no general top-level evaluator or REPL. Functions
+compiler macros and speculative inlining for the named calls.
+
+The trusted preview reader runs `#.` in the active compile-time session.
+The standalone reader still requires an explicit evaluator. Both respect
+read suppression and the host's *READ-EVAL* switch. Top-level expressions
+run at compile time when requested by EVAL-WHEN. Load-time expressions
+compile to native initializers interleaved with DEFVAR and DEFPARAMETER
+in source order and run before the script entry. All function definitions
+are linked before those initializers run. Only one DEFUN per function
+name is supported. There is no interactive REPL. Functions
 share a budget of 1024 tagged homes among parameters, the optional
 argument count when needed, and temporaries. The first six arguments travel in registers. Through 256
 arguments the caller places the rest directly on the native stack.

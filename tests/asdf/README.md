@@ -31,7 +31,13 @@ macro. Compare both phase results with [SBCL output](parser.expected)
 from printing MAIN's primary value with *PRINT-PRETTY* disabled. Repeated
 and empty clauses exercise LOOP APPEND, COLLECT and independent accumulators.
 The parser distinguishes omitted USE and RECYCLE from explicitly empty
-lists. The full provider next stops at the first DEFINE-PACKAGE on line 947.
+lists.
+
+The [reexport probe](reexport.lisp) continues through UIOP/PACKAGE* and
+UIOP/COMMON-LISP. The original DEFINE-PACKAGE expansion runs at compile
+time and in native load initializers. The probe checks the UIOP/CL nickname,
+symbol identity and external status in each package. The next helper in
+the full provider is FROB-SUBSTRINGS on line 1128.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native

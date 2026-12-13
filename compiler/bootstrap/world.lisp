@@ -62,7 +62,7 @@
     (dolist (key (append '(:internal :external :inherited) features))
       (when (keywordp key) (setf (gethash (symbol-name key) (world-keywords w)) key)))
     ;; Only syntax and operations with compatible expansion-time semantics.
-    (dolist (s '(nil t quote function lambda let let* if progn declare ignore special type the simple-vector
+    (dolist (s '(nil t quote function lambda let let* if progn prog1 declare ignore special type the simple-vector
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
                  list list* append nconc cons car cdr atom eq eql equal
                  + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
