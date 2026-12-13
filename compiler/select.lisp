@@ -87,7 +87,29 @@
                                   #xd0)))))
     (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)))
 
-(defun emit-selected-stack (machine)
+(defun x64-loop-layout (machine &key (origin 0) (boundary 16) (budget 15))
+  "Request alignment for innermost natural headers at a known entry offset."
+  (assert (eq :x64 (machine-function-target machine)))
+  (check-type origin (integer 0 *))
+  (check-type boundary (member 1 4 8 16 32 64))
+  (check-type budget (integer 0 63))
+  (let ((layout (make-hash-table)) (outer (make-hash-table)))
+    (dolist (region (machine-function-regions machine))
+      (setf (gethash (natural-loop-parent region) outer) t))
+    (dolist (region (machine-function-regions machine))
+      (unless (gethash region outer)
+        (let* ((index (bb-index (natural-loop-header region)))
+               (header (first (aref (machine-function-blocks machine) index)))
+               (source (machine-op-source header)))
+          (assert (eq :label (instruction-op source)))
+          (setf (gethash (instruction-id source) layout) (list origin boundary budget)))))
+    layout))
+
+(defun x64-entry-layout (machine &optional (origin 0))
+  ;; A single NOP can keep a multi-byte header instruction together.
+  (x64-loop-layout machine :origin origin :boundary 64 :budget 1))
+
+(defun emit-selected-stack (machine &key (layout (x64-entry-layout machine)))
   (assert (eq :x64 (machine-function-target machine)))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
     ;; Identity home assignment makes all phi shuffles and synthetic
@@ -96,4 +118,4 @@
      (cfg-definition cfg) (cfg-revision cfg)
      (core-function-arity core) (core-function-homes core)
      (core-function-operations core) (core-function-minimum core) (core-function-rest-p core)
-     (machine-function-sites machine) #'encode-stack-operation)))
+     (machine-function-sites machine) #'encode-stack-operation layout)))

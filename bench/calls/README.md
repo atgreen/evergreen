@@ -283,3 +283,47 @@ mkdir -p build
 python3 bench/calls/run.py --profiles --cpu 0 build/heat.csv
 python3 bench/calls/summarize.py --profiles build/heat.csv
 ```
+
+## Loop header alignment
+
+The [placement sweep](alignment-x64.csv) uses nine randomized blocks on
+Linux x86-64, Core Ultra 7 255H, CPU 0. Each caller runs with T1 (T)
+and register T2 (O) leaves. O and G callers are the register preview
+and general SSA stack path. A and L request 16-byte alignment for those
+callers respectively. The leaf stays at offset zero. Entries at offsets
+0, 1, 8, 16, 32, 48 and 64 exercise different instruction boundaries.
+The placement harness holds the window and recovery page arrangement
+constant. It checks the result, counts calls separately and requires
+zero warm allocation and deoptimizations. The summarizer checks code
+size growth against the expected padding at every offset.
+
+At page-aligned entry O's header is at +63 in 209 bytes. One byte of
+padding reduced cycles with a T leaf from 5.260 to 4.806. G starts its
+loop at +35 in 158 bytes. Aligning it to +48 costs 13 bytes and **raises**
+cycles with a T leaf from 4.593 to 4.747, a paired ratio of 1.0329
+[1.0260, 1.0577]. With an O leaf the ratio was 1.0364 [1.0336, 1.0372].
+
+The [boundary experiment](boundary-x64.csv) tests a narrower policy in
+11 randomized blocks. D and E add one NOP before the corresponding O
+and G headers only at byte 63 modulo 64. Entry offsets 0 and 28 put
+both original headers there. The branch target and label resume PC
+move together. Ratios are medians of paired cycles per iteration with
+95% bootstrap intervals. Each side reports its own median cycles.
+
+| Caller | Leaf | Plain | Padded | Ratio [95% CI] | Front-end bubbles per iteration |
+|---|---|---:|---:|---:|---:|
+| O | T | 5.301 | 4.893 | 0.9287 [0.9098, 0.9451] | 4.197 → 0.957 |
+| O | O | 4.084 | 3.841 | 0.9443 [0.9278, 0.9469] | 2.899 → 0.341 |
+| G | T | 5.118 | 4.624 | 0.9018 [0.8974, 0.9105] | 4.751 → 0.766 |
+| G | O | 4.029 | 3.766 | 0.9354 [0.9339, 0.9357] | 2.973 → 0.006 |
+
+Padding shifts the rest of the body as well. These results support a
+one-byte budget for this x86-64 layout. They cannot isolate the first
+instruction from the remainder of the loop or predict application speed.
+
+```sh
+python3 bench/calls/placement.py build/alignment.csv 9 --alignment
+python3 bench/calls/attribution.py build/alignment.csv --alignment
+python3 bench/calls/placement.py build/boundary.csv 11 --boundary
+python3 bench/calls/attribution.py build/boundary.csv --boundary
+```

@@ -306,6 +306,15 @@ fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
             assert_eq!((result[0], result[1]), (1, (expected * 2) as usize));
         }
     }
+    for key in ["LOOP-PLAIN", "LOOP-PADDED"] {
+        let body = w.install(verify(&files[key]).unwrap()).unwrap();
+        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+        for n in [-1isize, 0, 1, 127] {
+            // The loop polls before each signed comparison with the tagged limit.
+            let result = unsafe { w.invoke(body, &[0, (2 * n) as usize]) }.unwrap();
+            assert_eq!((result[0], result[1]), (1, (2 * n.max(0)) as usize));
+        }
+    }
     for case in ["DIAMOND", "IRREDUCIBLE", "PREHEADER"] {
         let mut window = Window::reserve(1).unwrap();
         for suffix in ["-T1", "-ORACLE", ""] {
