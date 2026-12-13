@@ -126,8 +126,11 @@ pub fn entry_guards(w: &mut Window, bodies: [usize; 3]) {
         assert_eq!(unsafe { w.invoke(body, &[half, owner, 0, 0]) }, Err(4));
         assert_eq!(w.last_deopts, usize::from(tier != 0));
         let max = isize::MAX as usize - 1;
-        assert_eq!(unsafe { w.invoke(body, &[8, owner, max, 10]) }, Err(4));
-        assert_eq!(w.last_deopts, usize::from(tier != 0));
+        for position in 0..4 {
+            let seed = max - 2 * position;
+            assert_eq!(unsafe { w.invoke(body, &[8, owner, seed, 10]) }, Err(4));
+            assert_eq!(w.last_deopts, usize::from(tier != 0));
+        }
     }
 }
 

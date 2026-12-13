@@ -135,6 +135,37 @@ lets the overflow edge invert an in-place operation modulo word size."
                                          (< (1- p) (live-segment-end part)))))))
       (list :immediate (ash (instruction-immediate origin) 1) (instruction-id origin)))))
 
+(defvar *prefer-ties* nil "Try a common register for copies and two-address chains.")
+
+(defun tie-preferences (machine allocation groups)
+  ;; Keep the original coloring units and priorities for fallback. A chain
+  ;; is only a preference, and must never make overlapping fragments alias.
+  (let ((owner (make-hash-table))
+        (positions (live-plan-positions (machine-function-liveness machine))))
+    (dolist (group groups)
+      (let ((chain (cons (length (rest group)) (copy-list (rest group)))))
+        (dolist (f (rest group)) (setf (gethash f owner) chain))))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (when (or (eq :copy (machine-op-opcode op))
+                  (machine-op-tie op)
+                  (and (eq :x64 (machine-function-target machine))
+                       (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                       (not (eq (first (machine-op-inputs op)) (second (machine-op-inputs op))))))
+          (let* ((p (gethash op positions))
+                 (input (fragment-at allocation (first (machine-op-inputs op)) p))
+                 (result (fragment-at allocation (first (machine-op-outputs op)) (+ p 2)))
+                 (a (gethash input owner)) (b (gethash result owner)))
+            (when (and a b (not (eq a b))
+                       (not (loop for x in (rest a) thereis
+                              (some (lambda (y) (fragments-conflict-p x y)) (rest b)))))
+              ;; Relabel only the smaller chain, even for long reductions.
+              (when (< (car a) (car b)) (rotatef a b))
+              (dolist (f (rest b)) (setf (gethash f owner) a))
+              (incf (car a) (car b))
+              (setf (cdr a) (nconc (rest b) (rest a))))))))
+    owner))
+
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
   ;; phis. Split at existing cuts when no one register covers them.
@@ -180,11 +211,18 @@ lets the overflow edge invert an in-place operation modulo word size."
                            (loop for f in active sum (- (fragment-end f) (fragment-start f))))
                         active)
                   groups))))
-      (loop for (priority . pieces) in (stable-sort (nreverse groups) #'> :key #'car)
-            for common = (choose pieces) do
-              (dolist (piece pieces)
-                (let ((loc (or common (choose (list piece)))))
-                  (if loc (place loc piece) (push piece spills)))))
+      (let ((ties (when *prefer-ties* (tie-preferences machine allocation groups))))
+        (loop for (priority . pieces) in (stable-sort (nreverse groups) #'> :key #'car)
+              unless (fragment-location (first pieces)) do
+                (let* ((chain (and ties (gethash (first pieces) ties)))
+                       (try (and chain (> (car chain) (length pieces))))
+                       (shared (and try (choose (rest chain))))
+                       (common (or shared (choose pieces))))
+                  ;; Occupancy only grows. A failed chain cannot fit later.
+                  (when try (setf (car chain) 0))
+                  (dolist (piece (if shared (rest chain) pieces))
+                    (let ((loc (or common (choose (list piece)))))
+                      (if loc (place loc piece) (push piece spills)))))))
       ;; Color the spill pool independently of the canonical root slots.
       ;; Spill slots are traced in place across slow polls.
       ;; Keep a carried name in its incoming slot before new spills

@@ -4,6 +4,7 @@ import csv
 import os
 from pathlib import Path
 import random
+import re
 import select
 import subprocess as sp
 import tempfile
@@ -31,7 +32,9 @@ PHIS = {k: ("RANGE4", "PHI4") for k in TRAINED}
 PHIS["ARITHMETIC"] += ("SPEED", "TYPED")
 BOUNDS = {k: ("PHI4", "BOUNDS4") for k in TRAINED}
 BOUNDS["ARITHMETIC"] += ("SPEED", "TYPED")
-STUDIES = {"bounds": BOUNDS, "phis": PHIS, "ranges": RANGES, "polls": POLLS, "direct": DIRECT, "entry": ENTRY, "moves": MOVES, "trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+TIES = {k: ("BOUNDS4", "TIES4") for k in TRAINED}
+MATCHED = {k: ("BOUNDS4", "MATCH4") for k in TRAINED}
+STUDIES = {"matched": MATCHED, "ties": TIES, "bounds": BOUNDS, "phis": PHIS, "ranges": RANGES, "polls": POLLS, "direct": DIRECT, "entry": ENTRY, "moves": MOVES, "trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
            "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
@@ -124,6 +127,14 @@ def train(directory, kernel):
     return batch
 
 
+def check_header(kernel, asm):
+    # Observe the actual latch target. Padding requests alone prove nothing.
+    expected = {"ARITHMETIC": 0xf2, "SIDE": 0x106}[kernel]
+    jumps = re.findall(r"^\s*([0-9a-f]+):.*\bjmp\s+0x([0-9a-f]+)$", asm, re.M)
+    if not any(int(src, 16) > int(dst, 16) == expected for src, dst in jumps):
+        raise ValueError(f"{kernel} has no backedge to {expected:#x}")
+
+
 def run(args):
     os.chdir(ROOT)
     sp.run(["cargo", "build", "--release", "--offline", "--example", "thesis"], check=True)
@@ -132,7 +143,7 @@ def run(args):
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x") as file:
         directory = Path(tmp)
         sp.run(["sbcl", "--script", "abi/generate.lisp", directory], check=True)
-        if args.study in ("trained", "moves", "entry", "direct", "polls", "ranges", "phis", "bounds"):
+        if args.study in ("trained", "moves", "entry", "direct", "polls", "ranges", "phis", "bounds", "ties", "matched"):
             with args.output.with_suffix(".profiles").open("x") as profiles:
                 for kernel in TRAINED:
                     profiles.write(f"({kernel} {train(directory, kernel).strip()})\n")
@@ -153,6 +164,8 @@ def run(args):
         for binary in directory.glob("*.bin"):
             disasm = sp.check_output(["objdump", "-D", "-b", "binary", "-mi386:x86-64",
                                       binary.name], cwd=directory, text=True)
+            if args.study == "matched" and binary.stem.endswith(("-BOUNDS4", "-MATCH4")):
+                check_header(binary.stem.split("-")[1], disasm)
             (ROOT / "build").mkdir(exist_ok=True)
             (ROOT / "build" / (binary.stem + ".asm")).write_text(disasm)
 
