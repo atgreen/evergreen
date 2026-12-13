@@ -354,9 +354,28 @@ and STRINGP as needed. Sequence and hash library symbols share the
 linkage slots used by their direct calls. The arithmetic adapters use the
 preview numeric subset. VALUES publishes the saved arguments as a
 result packet, including the packed suffix above 256 arguments.
-The native [closure protocol](abi.md#moving-closures) runs in T1 and
-allocated T2 on both ISAs. Source-level lexical capture and general
-access to function cells remain outside this subset. See the [designator tests](../tests/preview/designators.lisp).
+General access to function cells remains outside this subset.
+See the [designator tests](../tests/preview/designators.lisp).
+
+[Source closures](../tests/preview/closures.lisp) use the native
+[closure protocol](abi.md#moving-closures) in T1 and allocated T2.
+The compiler lifts each LAMBDA to a private body in the same unit.
+A function without free references returns that body's callable.
+For captured bindings, both the defining function and escaped siblings
+access a shared cons cell. A separate list holds the cells and control
+tokens needed by each function, including references from deeper lambdas.
+Special bindings resolve dynamically at invocation. FLET and LABELS
+remain outside this subset.
+
+```sh
+target/release/egcl --tier allocated --entry callbacks --script tests/preview/closures.lisp
+```
+
+MAP calls the closure on 1, 2 and 3. The result list is `(1 3 6)` and
+the enclosing function and a second predicate both observe the sum 6.
+Explicit blocks, implicit DEFUN blocks and TAGBODY tags can be captured.
+An invalid transfer after the target has expired still uses a preview
+error exit.
 
 ```sh
 target/release/egcl --tier allocated --entry through-vector --script tests/preview/callable.lisp

@@ -1224,6 +1224,37 @@ fn mutable_strings() {
 }
 
 #[test]
+fn lexical_closures() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/closures.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        for (entry, expected) in [
+            (
+                "main",
+                Ok(concat!(
+                    "T\n6\n6\n10\n21\n10\n(11 1 10)\n(12 2 4)\n",
+                    "(13 1 12)\n37\n30\n17\n17\n107\n10\n23\n"
+                )),
+            ),
+            ("control", Ok("(42 5)\n1\n3\n45\n")),
+            ("implicit", Ok("(1 2)\n(8 9)\n")),
+            ("expired", Err("invalid control transfer")),
+            ("lexical", Ok("17\n")),
+            ("callbacks", Ok("(1 3 6)\n6\n6\n")),
+            ("iteration", Ok("(3 2 1 0)\n")),
+            ("pressure", Ok("11\n19\n")),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                expected,
+            );
+        }
+    }
+}
+
+#[test]
 fn generic_sequences() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

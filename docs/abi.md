@@ -247,9 +247,16 @@ poll and before a rest helper can destroy the callable register.
 [Mixed-tier probes](../tests/closures.lisp) exercise fixed and rest
 entries with [moving roots and rebinding](../tests/targets/closures.rs).
 
+Primitive version 15 adds a two-word cons write to the noncollecting
+slot-store helper. Core `:cell-store cell value` passes a tagged cons
+and a tagged value with index zero. Publish the inline allocation frontier
+before testing the new edge. Update the CAR and dirty the owning card
+on old-to-young writes. Instance stores still select by instance tag.
+The helper returns a success flag. Lisp retains the assigned value.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 14.
+Rebuild older native objects for call version 5 and primitive version 15.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at
@@ -316,6 +323,7 @@ BLOCK and TAGBODY use opaque, process-unique immediate tokens in hidden
 tagged homes. Lookup requires a matching live record in this execution.
 The issuing counter fails on exhaustion. GO carries a checked tag index,
 retains its target record across reentry and polls at the label. RETURN-FROM
-consumes its record and delivers a packet. The native fixtures pass hidden
-tokens explicitly between bodies. General closure conversion still needs
-to capture the correct token for each lexical extent.
+consumes its record and delivers a packet. The compiler captures the selected
+token in the closure environment and keeps the GO index in Core. Nested
+lambdas forward tokens across intermediate bodies. An expired target
+takes the invalid-control-transfer exit.

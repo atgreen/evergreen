@@ -31,6 +31,29 @@ fn reject_corruption(w: &mut Window, id: usize) {
 }
 
 pub fn check() {
+    for (factory, closure) in [(560, 570), (570, 560)] {
+        let mut w = Window::reserve(2).unwrap();
+        for i in 0..2 {
+            let body = install(&mut w, closure + i);
+            w.bind(i as u32, body).unwrap();
+        }
+        let make = install(&mut w, factory + 2);
+        let read = install(&mut w, factory + 3);
+        let write = install(&mut w, if factory == 560 { 542 } else { 552 });
+        let mut roots = unsafe { w.invoke_values(make, &[42], None) }.unwrap();
+        assert_eq!(roots.len(), 2);
+        for _ in 0..2 {
+            w.conses.collect(&mut roots, false).unwrap();
+        }
+        let young = w.conses.cons(10, 22).unwrap();
+        unsafe { w.invoke_values(write, &[roots[0], young], None) }.unwrap();
+        let gc = w.conses.collect(&mut roots, false).unwrap();
+        assert!(gc.scanned_cards > 0);
+        let item = unsafe { w.invoke_values(read, &[roots[1]], Some(&mut roots)) }.unwrap()[0];
+        assert_ne!(item, young);
+        assert_eq!(w.conses.fields(item), Some((10, 22)));
+    }
+    println!("AArch64 source closures shared a remembered binding across tiers");
     for (caller, callee) in [(500, 520), (520, 500)] {
         let mut w = Window::with_symbols(14, 6).unwrap();
         let [truth, a, b] = [0, 1, 2].map(|i| w.symbol(i).unwrap());

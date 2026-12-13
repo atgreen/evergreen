@@ -274,6 +274,9 @@ unsafe extern "C" fn store_slot(
     heap.advance(exec.cons_next);
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     let stored = match *args {
+        [cell, value] if index == 0 && cell & TAG_MASK as usize == LIST_TAG as usize => {
+            heap.store(cell, false, value)
+        }
         [object, value] => heap.store_slot(object, index as usize, value),
         [vector, subscript, value] => heap.store_element(vector, subscript >> 1, value),
         _ => false,

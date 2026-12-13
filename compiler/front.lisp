@@ -66,7 +66,8 @@ slots. Assign each ID before following either edge, including backedges."
                        (world-hash-package w)))))
       (when pkg (intern (concatenate 'string "%" op) pkg)))))
 
-(defun lower-seed (s definition slots &key primitive-slot)
+(defun lower-seed (s definition slots &key primitive-slot lift nested
+                                      outer-vars outer-blocks outer-tags)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
@@ -82,6 +83,8 @@ slots. Assign each ID before following either edge, including backedges."
            ;; A ranged entry adds a tagged count after the positional homes.
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
+           (environment-home (when nested (prog1 next (incf next))))
+           (captures nil) (cells nil)
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -107,6 +110,75 @@ slots. Assign each ID before following either edge, including backedges."
                (incf next)
                (apply #'emit op dst operands)
                dst))
+           ;; An inherited place is a thunk. Force it only for a free
+           ;; reference, including one discovered in a grandchild.
+           (resolve (place) (if (functionp place) (funcall place) place))
+           (import-home (parent)
+             (let ((source (resolve parent)))
+               (or (cdr (assoc source captures))
+                   (let ((dst (prog1 next (incf next))))
+                     (push (cons source dst) captures)
+                     dst))))
+           (cell (home)
+             (or (cdr (assoc home cells))
+                 (let ((dst (prog1 next (incf next))))
+                   (push (cons home dst) cells)
+                   dst)))
+           (inherit (place)
+             (if (integerp place) (lambda () (cell place)) place))
+           (lift-lambda (form vars)
+             (unless lift (error "This compilation unit cannot register nested functions"))
+             (let* ((*source-environment* env)
+                    (bindings (loop for (var . place) in vars collect (cons var (inherit place))))
+                    (slot nil) (sources nil))
+               (setf slot
+                     (funcall lift
+                              (lambda (private-name)
+                                (multiple-value-bind (core free)
+                                    (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
+                                                slots :primitive-slot primitive-slot :lift lift :nested t
+                                                :outer-vars bindings :outer-blocks blocks :outer-tags tags)
+                                  (setf sources free)
+                                  core))))
+               (let ((fn (new :function slot)))
+                 (if sources
+                     (let ((data (constant nil)))
+                       (dolist (home (reverse sources))
+                         (setf data (new :cons home data)))
+                       (emit :poll)
+                       (new :closure fn data))
+                     fn))))
+           ;; Delay the choice between home and cell until all uses have
+           ;; been expanded. A read stays at its original evaluation point,
+           ;; even if a later argument calls a writer through an alias.
+           (lexical-value (home)
+             (if (null lift) home
+                 (let ((ref (cons :lexical home)))
+                   (push (list nil :fetch ref) ops)
+                   ref)))
+           (operand (x) (if (and (consp x) (eq (car x) :lexical)) (cdr x) x))
+           (finish-lexicals ()
+             (let ((body (nreverse ops)))
+               (setf ops nil captures (nreverse captures))
+               (when captures
+                 (emit :environment environment-home)
+                 (loop for ((nil . dst) . more) on captures do
+                   (emit :car dst environment-home)
+                   (when more (emit :cdr environment-home environment-home))))
+               (loop for op in body for (nil kind arg) = op do
+                 (case kind
+                   (:bind-cell
+                    (let ((slot (cdr (assoc arg cells))))
+                      (when slot (emit :cons slot arg (constant nil)))))
+                   (:fetch
+                    (let ((slot (cdr (assoc (cdr arg) cells))))
+                      (when slot (setf (cdr arg) (new :car slot)))))
+                   (:update-cell
+                    (let ((slot (cdr (assoc arg cells))))
+                      (when slot (emit :cell-store slot arg))))
+                   (otherwise
+                    (loop for tail on (cddr op) do (setf (car tail) (operand (car tail))))
+                    (push op ops))))))
            (format-call (index args vars)
              (let ((homes (inputs args vars)))
                ;; The previous allocation may have requested evacuation.
@@ -263,7 +335,34 @@ slots. Assign each ID before following either edge, including backedges."
                                         (binding-body (list* 'let names body) vars
                                                       (if cleanup :save context) homes)))
                    (when cleanup (emit :return-saved))))))
-           (binding-body (form vars save &optional homes)
+           (named-body (xs scope context)
+             ;; Create DEFUN's implicit block only if a RETURN-FROM needs
+             ;; it. Parameter initializers are outside the block. Preserve
+             ;; the ordinary tail path when the token is never requested.
+             (let ((token nil) (before ops)
+                   (block-name (if (consp name) (second name) name)))
+               (push (cons block-name (lambda () (or token (setf token (prog1 next (incf next))))))
+                     blocks)
+               (in-context xs scope context)
+               (pop blocks)
+               (when token
+                 (let ((body (nreverse (ldiff ops before)))
+                       (landing (gensym)) (normal (gensym)))
+                   (setf ops before)
+                   (emit :push-block token landing)
+                   (dolist (op body)
+                     (case (second op)
+                       (:return
+                        (setf (second op) :save-values)
+                        (push op ops)
+                        (emit :jump normal))
+                       (:return-saved (emit :jump normal))
+                       (otherwise (push op ops))))
+                   (emit :label normal)
+                   (emit :pop-target)
+                   (emit :label landing)
+                   (when (eq context :return) (emit :return-saved))))))
+           (binding-body (form vars save &optional homes named)
              (destructuring-bind (op bindings &rest body) form
                (let ((extended vars) (raw nil) (bound 0) (specials (binding-specials body bindings)))
                  (flet ((install (pair)
@@ -275,7 +374,9 @@ slots. Assign each ID before following either edge, including backedges."
                                 (emit :bind-special (cdr pair) (symbol-index s (car pair)))
                                 (incf bound)
                                 (setf extended (dynamic-vars (list (car pair)) extended)))
-                              (push pair extended))))
+                              (progn
+                                (when lift (push (list nil :bind-cell (cdr pair)) ops))
+                                (push pair extended)))))
                    (dolist (binding bindings)
                      (destructuring-bind (name &optional init)
                          (if (symbolp binding) (list binding) binding)
@@ -291,7 +392,7 @@ slots. Assign each ID before following either edge, including backedges."
                  (setf env (apply-declarations env (declaration-specs body)))
                  (let ((xs (declarations body raw))
                        (scope (dynamic-vars specials extended)))
-                   (prog1 (in-context xs scope save)
+                   (prog1 (if named (named-body xs scope save) (in-context xs scope save))
                      (loop repeat bound do (emit :unbind-special)))))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form
@@ -311,17 +412,20 @@ slots. Assign each ID before following either edge, including backedges."
                     (i (constant 0))
                     (bindings (acons var i vars))
                     (head (gensym)) (end (gensym)))
+               (when lift (push (list nil :bind-cell i) ops))
                (emit :label head)
                (emit :poll)
-               (emit :exit-ge i limit end)
+               (emit :exit-ge (lexical-value i) limit end)
                ;; The induction home counts completed iterations exactly
                ;; unless the body writes it, including from a nested loop.
                (let ((counter (cons i id)))
                  (push counter active-counters)
                  (in-scope (bind-variable env var :lexical) (lambda () (forms body bindings)))
                  (pop active-counters)
-                 (when (cdr counter) (push (cdr counter) trip-tests)))
-               (emit :add i i (constant 1))
+                 (when (and (cdr counter) (not (assoc i cells)))
+                   (push (cdr counter) trip-tests)))
+               (emit :add i (lexical-value i) (constant 1))
+               (when lift (push (list nil :update-cell i) ops))
                (emit :jump head)
                (emit :label end)
                (in-scope (bind-variable env var :lexical)
@@ -364,13 +468,19 @@ slots. Assign each ID before following either edge, including backedges."
              (cond
                ((assoc x vars)
                 (let ((place (cdr (assoc x vars))))
-                  (if (consp place) (new :read-special (second place)) place)))
+                  (cond ((consp place) (new :read-special (second place)))
+                        ((functionp place) (new :car (resolve place)))
+                        (t (lexical-value place)))))
                ((and (symbolp x) (globally-special-p s x)) (new :read-special (symbol-index s x)))
                ((or (eq x t) (keywordp x) (stringp x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
+               ((eq (car x) 'lambda) (lift-lambda x vars))
+               ((and (eq (car x) 'function) (consp (second x)) (eq (car (second x)) 'lambda))
+                (unless (= 2 (length x)) (error "Invalid FUNCTION form"))
+                (lift-lambda (second x) vars))
                ((eq (car x) 'function)
                 (destructuring-bind (name) (cdr x)
                   (let ((slot (or (slot-for (list name))
@@ -509,12 +619,14 @@ slots. Assign each ID before following either edge, including backedges."
                                       (list place :special (symbol-index s place))))))
                     (unless dst (error "Unsupported seed place ~S" place))
                     (let ((src (expr rhs vars)))
-                      (if (consp (cdr dst))
-                          (progn (emit :write-special src (third dst)) src)
-                          (let ((counter (assoc (cdr dst) active-counters)))
-                            (when counter (setf (cdr counter) nil))
-                            (emit :copy (cdr dst) src)
-                            (cdr dst)))))))
+                      (cond ((consp (cdr dst)) (emit :write-special src (third dst)) src)
+                            ((functionp (cdr dst)) (emit :cell-store (resolve (cdr dst)) src) src)
+                            (t
+                             (let ((counter (assoc (cdr dst) active-counters)))
+                               (when counter (setf (cdr counter) nil)))
+                             (emit :copy (cdr dst) src)
+                             (when lift (push (list nil :update-cell (cdr dst)) ops))
+                             (lexical-value (cdr dst))))))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
                   (new :char-code (expr arg vars))))
@@ -532,7 +644,7 @@ slots. Assign each ID before following either edge, including backedges."
                     (when (and *elide-snapshots*
                                (loop for tail on ops until (eq tail prior)
                                      thereis (and (eq :copy (second (car tail)))
-                                                  (eql lhs (third (car tail))))))
+                                                  (eql (operand lhs) (third (car tail))))))
                       (let ((later (ldiff ops prior)))
                         (setf ops prior save (new :copy lhs) ops (nconc later ops))))
                     (new (cond ((eq (car x) '+) :add)
@@ -569,12 +681,15 @@ slots. Assign each ID before following either edge, including backedges."
                      (and primitive-slot (eq (car x) (standard-name s "FUNCALL"))
                           (funcall primitive-slot name))))))
            (computed-call-p (x)
-             (and (consp x) (eq (car x) (standard-name s "FUNCALL"))
-                  (cdr x) (not (call-name s x))))
+             (and (consp x)
+                  (or (and (consp (car x)) (eq (caar x) 'lambda))
+                      (and (eq (car x) (standard-name s "FUNCALL"))
+                           (cdr x) (not (call-name s x))))))
            (computed-call (x vars save)
              ;; Snapshot the designator before any argument can rebind it.
-             (let* ((target (new :copy (expr (second x) vars)))
-                    (args (inputs (cddr x) vars)))
+             (let* ((call (if (consp (car x)) x (cdr x)))
+                    (target (new :copy (expr (first call) vars)))
+                    (args (inputs (rest call) vars)))
                (cond ((> (length args) egcl.abi::+stack-argument-limit+)
                       (apply #'emit :save-values args)
                       (dispatch-packets 1 nil target)
@@ -711,13 +826,13 @@ slots. Assign each ID before following either edge, including backedges."
                     (let ((target (assoc name blocks)))
                       (unless target (error "Unknown block ~S" name))
                       (save-expanded (expand-for-core result env) vars)
-                      (emit :return-from (cdr target)))))
+                      (emit :return-from (resolve (cdr target))))))
                  ((eq op (standard-name s "TAGBODY")) (save-tagbody (cdr x) vars))
                  ((eq op (standard-name s "GO"))
                   (destructuring-bind (name) (cdr x)
                     (let ((target (assoc name tags)))
                       (unless target (error "Unknown tag ~S" name))
-                      (emit :go (second target) (third target)))))
+                      (emit :go (resolve (second target)) (third target)))))
                  ((eq op (standard-name s "CATCH"))
                   (destructuring-bind (tag &rest forms) (cdr x)
                     (let ((landing (gensym)))
@@ -888,8 +1003,8 @@ slots. Assign each ID before following either edge, including backedges."
                      (cleanup (binding-specials body bindings)))
                  (unless (= (length names) (length (remove-duplicates names)))
                    (error "Duplicate parameter in ~S" args))
-                 (binding-body (list* 'let* bindings body) nil
-                               (if cleanup :save :return) (nreverse sources))
+                 (binding-body (list* 'let* bindings body) outer-vars
+                               (if cleanup :save :return) (nreverse sources) (not nested))
                  (when cleanup (emit :return-saved)))))
            (finish-forms (body vars)
              ;; Keep the result context through nested tail forms. Each IF
@@ -944,9 +1059,16 @@ slots. Assign each ID before following either edge, including backedges."
                    (setf env (bind-variable env (car pair) :lexical)))
                  (setf env (apply-declarations env (declaration-specs body)))
                  (finish-forms body bindings)))))
+        (flet ((importer (place) (lambda () (import-home place))))
+          (dolist (pair outer-vars)
+            (when (functionp (cdr pair)) (setf (cdr pair) (importer (cdr pair)))))
+          (setf blocks (loop for (name . token) in outer-blocks collect (cons name (importer token)))
+                tags (loop for (name token index) in outer-tags collect (list name (importer token) index))))
         (if macro-p (macro-body) (function-body))
-        (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
-                            :operations (nreverse ops) :trip-tests trip-tests :types types :notinline notinline :recovery nil)))))
+        (when lift (finish-lexicals))
+        (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
+                                    :operations (nreverse ops) :trip-tests trip-tests :types types :notinline notinline :recovery nil)
+                (mapcar #'car captures))))))
 
 (defun primitive-adapter (s name)
   ;; Only address-taken primitives need callable bodies. Keep the same

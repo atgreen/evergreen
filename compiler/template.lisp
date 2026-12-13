@@ -1107,6 +1107,7 @@
                                  plan inputs homes transfer)
                (store-home dst 0)))
             (:environment (assert (eql id (caar operations))))
+            (:cell-store (emit-buffer-call c +exec-store-slot+ 0 operands homes transfer))
             (:closure
              (destructuring-bind (dst body env) operands
                (emit-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)

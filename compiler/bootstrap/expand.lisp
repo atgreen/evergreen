@@ -129,7 +129,8 @@
   (cond ((not (consp form)) nil)
         ((eq (car form) (standard-name s "FUNCALL"))
          (let ((fn (second form)))
-           (when (and (consp fn) (eq (car fn) 'function))
+           (when (and (consp fn) (eq (car fn) 'function)
+                      (not (and (consp (second fn)) (eq (car (second fn)) 'lambda))))
              (second fn))))
         ((symbolp (car form)) (car form))))
 

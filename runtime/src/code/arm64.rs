@@ -510,6 +510,7 @@ impl Unit {
                 EXEC_PREPARE,
                 EXEC_RESTORE,
                 EXEC_INSTANCE,
+                EXEC_STORE_SLOT,
                 EXEC_POP_VALUE,
                 EXEC_PACK,
                 EXEC_EXTEND_VALUES,
