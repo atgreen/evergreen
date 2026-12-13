@@ -16,15 +16,15 @@
   (let ((pool (session-string-pool s)))
     (or (position value pool :test #'equal) (vector-push-extend value pool))))
 
-(defun cons-root (s value)
-  (let ((indices (session-cons-indices s)))
+(defun literal-root (s value)
+  (let ((indices (session-literal-indices s)))
     (or (gethash value indices)
-        (setf (gethash value indices) (vector-push-extend value (session-cons-roots s))))))
+        (setf (gethash value indices) (vector-push-extend value (session-literal-roots s))))))
 
-(defun encode-cons-graph (s)
-  "All directly loaded cells come first. Interior cells need no root
-slots. Assign each ID before following either edge, including backedges."
-  (let* ((roots (session-cons-roots s))
+(defun encode-literal-graph (s)
+  "All directly loaded nodes come first. Interior nodes need no root
+slots. Assign each ID before following any edge, including backedges."
+  (let* ((roots (session-literal-roots s))
          (queue (make-array (length roots) :initial-contents roots
                             :fill-pointer t :adjustable t))
          (ids (make-hash-table :test #'eq))
@@ -37,17 +37,25 @@ slots. Assign each ID before following either edge, including backedges."
              (edge (item)
                (typecase item
                  (null egcl.abi::+edge-nil+)
-                 (cons (reference egcl.abi::+edge-cons+
-                                  (or (gethash item ids)
-                                      (setf (gethash item ids) (vector-push-extend item queue)))))
+                 ((or cons simple-vector)
+                  (reference egcl.abi::+edge-node+
+                             (or (gethash item ids)
+                                 (setf (gethash item ids) (vector-push-extend item queue)))))
                  (symbol (reference egcl.abi::+edge-symbol+ (symbol-index s item)))
                  (string (reference egcl.abi::+edge-string+ (string-index s item)))
                  (character (reference egcl.abi::+character-tag+ (char-code item)))
                  ((signed-byte 63) (ldb (byte 64 0) (ash item 1)))
-                 (t (error "Unsupported quoted list element ~S" item)))))
-      (loop for i from 0 while (< i (length queue)) for cell = (aref queue i)
-            do (vector-push-extend (edge (car cell)) words)
-               (vector-push-extend (edge (cdr cell)) words)))
+                 (t (error "Unsupported literal graph element ~S" item)))))
+      ;; Zero introduces a pair. A vector stores length + 1 so a
+      ;; two-element vector cannot be mistaken for a pair.
+      (loop for i from 0 while (< i (length queue)) for node = (aref queue i) do
+        (etypecase node
+          (cons (vector-push-extend 0 words)
+                (vector-push-extend (edge (car node)) words)
+                (vector-push-extend (edge (cdr node)) words))
+          (simple-vector
+           (vector-push-extend (1+ (length node)) words)
+           (loop for item across node do (vector-push-extend (edge item) words))))))
     words))
 
 (defun standard-function-name-p (s name)
@@ -301,7 +309,7 @@ slots. Assign each ID before following either edge, including backedges."
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
                    ((stringp value) (new :string (string-index s value)))
-                   ((consp value) (new :literal (cons-root s value)))
+                   ((or (consp value) (simple-vector-p value)) (new :literal (literal-root s value)))
                    ((symbolp value) (new :symbol (symbol-index s value)))
                    ((typep value '(signed-byte 63)) (new :constant value))
                    (t (error "Unsupported seed literal ~S" value))))
@@ -520,7 +528,7 @@ slots. Assign each ID before following either edge, including backedges."
                         ((functionp place) (new :car (resolve place)))
                         (t (lexical-value place)))))
                ((and (symbolp x) (globally-special-p s x)) (new :read-special (symbol-index s x)))
-               ((or (eq x t) (keywordp x) (stringp x) (characterp x)) (constant x))
+               ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x)) (constant x))

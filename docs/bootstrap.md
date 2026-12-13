@@ -263,20 +263,22 @@ the mapping by target symbol identity after discovering literals inside
 quoted graphs. Compound SETF names do not occupy the base symbol's
 function binding. The runtime checks the indices before invocation.
 
-### Native quoted lists
+### Native literal graphs
 
 The [Lisp front end](../compiler/front.lisp) assigns a root index by EQ
-to each directly loaded cons. Provider files share that pool. After the
+to each directly loaded cons or simple vector. Provider files share that pool. After the
 last input form, the encoder starts with all those roots and appends
-previously unseen children in CAR then CDR order. Assigning indices
+previously unseen children in CAR then CDR order or ascending vector index. Assigning indices
 before traversing children preserves cycles and sharing. The encoder
 interns leaves in the same symbol and string pools as scalar literals
 before emitting the pool directories.
 
 The private preview stream carries two little-endian u32 counts after
-the strings, first the root count and then the total cell count. Each
-cell contributes two little-endian u64 edges. Even words are tagged
-fixnums. For odd words the low nibble identifies a cell index (1),
+the strings, first the root count and then the total count of little-endian
+u64 words. Each node starts with a descriptor. Zero denotes a cons with
+two edges. Any other descriptor is one plus the number of vector elements,
+each represented by one edge. Even edges are tagged fixnums.
+For odd edges the low nibble identifies a node index (1),
 symbol index (3), string index (5), NIL (7) or character (9). The
 remaining bits encode the index or Unicode scalar and must be zero
 for NIL. These edge codes are serialized references, never addresses.
@@ -284,7 +286,7 @@ for NIL. These edge codes are serialized references, never addresses.
 The loader reserves the whole graph before installing edges and rejects
 bad references before publication. EGC1 relocation 10 loads a writable
 root slot after the symbol and string tables. The collector rewrites
-that prefix at mapped polls. Interior conses are traced through their
+that prefix at mapped polls. Interior conses and vectors are traced through their
 parents. The native fixture checks two moves and a later stationary
 collection with an alias and a cycle. The signed fixnum endpoints,
 Unicode leaves and EQ behavior run in [both tiers](../tests/preview/literals.lisp).

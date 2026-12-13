@@ -366,16 +366,11 @@ fn execute(
         .map(|_| input.string())
         .collect::<Result<Vec<_>, _>>()?;
     let root_count = input.word()?;
-    let cell_count = input.word()?;
-    let cells = input
-        .take(cell_count * 16)?
-        .chunks_exact(16)
-        .map(|pair| {
-            [
-                u64::from_le_bytes(pair[..8].try_into().unwrap()),
-                u64::from_le_bytes(pair[8..].try_into().unwrap()),
-            ]
-        })
+    let graph_words = input.word()?;
+    let graph = input
+        .take(graph_words * 8)?
+        .chunks_exact(8)
+        .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
         .collect::<Vec<_>>();
     let mut plans = Vec::new();
     for _ in 0..input.word()? {
@@ -422,7 +417,7 @@ fn execute(
     if !input.0.is_empty() {
         return Err("trailing compiler output".into());
     }
-    let mut w = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &cells)
+    let mut w = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &graph)
         .map_err(load_error)?;
     for (symbol, slot) in links {
         w.link_symbol(symbol, slot).map_err(load_error)?;

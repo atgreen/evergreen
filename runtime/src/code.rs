@@ -528,6 +528,30 @@ pub struct Window {
     inline_data: Vec<usize>,
 }
 
+struct LiteralNode<'a> {
+    pair: bool,
+    edges: &'a [u64],
+}
+
+// Decode the private preview stream before sizing the nursery. A zero
+// descriptor reserves a cons, all other descriptors encode vector length + 1.
+fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
+    let mut nodes = Vec::new();
+    while let Some((&descriptor, rest)) = graph.split_first() {
+        let pair = descriptor == 0;
+        let size = if pair { 2 } else { descriptor - 1 };
+        if size > u64::from(u32::MAX - 2) {
+            return Err(LoadError::Bounds);
+        }
+        let (edges, remaining) = rest
+            .split_at_checked(size as usize)
+            .ok_or(LoadError::Format)?;
+        nodes.push(LiteralNode { pair, edges });
+        graph = remaining;
+    }
+    Ok(nodes)
+}
+
 impl Window {
     pub fn reserve(slots: usize) -> Result<Self, LoadError> {
         Self::with_symbols(slots, 0)
@@ -542,9 +566,10 @@ impl Window {
         symbols: usize,
         strings: &[&str],
         root_count: usize,
-        cells: &[[u64; 2]],
+        graph: &[u64],
     ) -> Result<Self, LoadError> {
-        if root_count > cells.len() || (root_count == 0 && !cells.is_empty()) {
+        let nodes = literal_nodes(graph)?;
+        if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
             return Err(LoadError::Bounds);
         }
         let size = slots
@@ -576,7 +601,7 @@ impl Window {
             unsafe { base.as_ptr().cast::<usize>().add(first) },
             root_count,
         );
-        let conses = ConsSpace::new(4096 + cells.len());
+        let conses = ConsSpace::new(4096 + nodes.iter().filter(|node| node.pair).count());
         let mut window = Self {
             identity: Default::default(),
             epochs: (0..slots).map(|_| std::cell::Cell::new(0)).collect(),
@@ -620,26 +645,31 @@ impl Window {
                     .write(value)
             };
         }
-        window.install_cells(cells)?;
+        window.install_literals(&nodes)?;
         Ok(window)
     }
 
-    fn install_cells(&mut self, cells: &[[u64; 2]]) -> Result<(), LoadError> {
-        // Allocate the complete graph in the unpublished nursery before
-        // resolving forward references. No poll can occur during linking.
-        let mut addresses = Vec::with_capacity(cells.len());
-        for _ in cells {
-            addresses.push(self.conses.cons(0, 0).ok_or(LoadError::Memory)?);
+    fn install_literals(&mut self, nodes: &[LiteralNode<'_>]) -> Result<(), LoadError> {
+        // Reserve every address before following even one edge. No
+        // collection or publication can occur while the graph is partial.
+        let mut addresses = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let address = if node.pair {
+                self.conses.cons(0, 0)
+            } else {
+                self.conses.vector(node.edges.len(), 0)
+            };
+            addresses.push(address.ok_or(LoadError::Memory)?);
         }
-        for (&address, pair) in addresses.iter().zip(cells) {
-            for (i, &edge) in pair.iter().enumerate() {
+        for (&address, node) in addresses.iter().zip(nodes) {
+            for (i, &edge) in node.edges.iter().enumerate() {
                 let index = (edge >> 4) as usize;
                 let value = if edge & 1 == 0 {
                     edge as usize
                 } else {
                     match (edge as u32) & TAG_MASK {
                         EDGE_NIL if index == 0 => self.conses.nil(),
-                        EDGE_CONS => *addresses.get(index).ok_or(LoadError::Bounds)?,
+                        EDGE_NODE => *addresses.get(index).ok_or(LoadError::Bounds)?,
                         EDGE_SYMBOL => self.symbol(index).ok_or(LoadError::Bounds)?,
                         EDGE_STRING => self.strings.get(index).ok_or(LoadError::Bounds)?.tagged(),
                         CHARACTER_TAG
@@ -650,7 +680,12 @@ impl Window {
                         _ => return Err(LoadError::Format),
                     }
                 };
-                if !self.conses.store(address, i == 1, value) {
+                let stored = if node.pair {
+                    self.conses.store(address, i == 1, value)
+                } else {
+                    self.conses.store_element(address, i, value)
+                };
+                if !stored {
                     return Err(LoadError::Bounds);
                 }
             }
@@ -818,12 +853,12 @@ impl Window {
         symbols: usize,
         strings: &[&str],
         root_count: usize,
-        cells: &[[u64; 2]],
+        graph: &[u64],
     ) -> Result<Self, LoadError> {
         if objects.is_empty() {
             return Err(LoadError::Format);
         }
-        let mut w = Self::with_literals(objects.len(), symbols, strings, root_count, cells)?;
+        let mut w = Self::with_literals(objects.len(), symbols, strings, root_count, graph)?;
         for (slot, obj) in objects.into_iter().enumerate() {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);

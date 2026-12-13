@@ -197,8 +197,8 @@
                  (setf (session-layouts next) (session-layouts s)
                        (session-layout-order next) (session-layout-order s)
                        (session-symbol-pool next) (session-symbol-pool s)
-                       (session-cons-roots next) (session-cons-roots s)
-                       (session-cons-indices next) (session-cons-indices s)
+                       (session-literal-roots next) (session-literal-roots s)
+                       (session-literal-indices next) (session-literal-indices s)
                        (session-string-pool next) (session-string-pool s)
                        (session-format-plans next) (session-format-plans s)
                        s next))))
@@ -212,8 +212,8 @@
         ;; Quoted designators can be nested inside literal lists. Resolve
         ;; their libraries before deciding which private sources to load.
         (when (invokes-p)
-          (setf literal-edges (encode-cons-graph s)
-                root-count (length (session-cons-roots s)))
+          (setf literal-edges (encode-literal-graph s)
+                root-count (length (session-literal-roots s)))
           (loop for symbol across (session-symbol-pool s)
                 for binding = (library-binding s symbol)
                 when binding do (allocate-slot binding)))
@@ -235,10 +235,10 @@
       ;; A listing names the requested body, even when execution would
       ;; enter through a private package or condition initializer.
       (let* ((index (gethash (if inspect requested entry) slots))
-             ;; Graph encoding interns symbols nested in quoted lists.
-             ;; New library roots precede all interior cells in the stream.
-             (edges (if (and literal-edges (= root-count (length (session-cons-roots s))))
-                        literal-edges (encode-cons-graph s))))
+             ;; Graph encoding interns symbols nested in literal graphs.
+             ;; New library roots precede all interior nodes in the stream.
+             (edges (if (and literal-edges (= root-count (length (session-literal-roots s))))
+                        literal-edges (encode-literal-graph s))))
         (when (invokes-p)
           (map nil #'primitive-slot (session-symbol-pool s)))
         (values s (cdr index)
@@ -365,8 +365,8 @@
       (map nil #'word keywords)
       (word (length strings))
       (map nil #'string-field strings)
-      (word (length (session-cons-roots session)))
-      (word (/ (length edges) 2))
+      (word (length (session-literal-roots session)))
+      (word (length edges))
       (loop for edge across edges do
         (word (ldb (byte 32 0) edge))
         (word (ash edge -32)))

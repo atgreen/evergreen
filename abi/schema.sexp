@@ -7,7 +7,7 @@
  (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
  (layout-mask #xffffffff) (size-shift 32)
  ;; Serialized literal edges use pool indices, never machine addresses.
- (edge-cons 1) (edge-symbol 3) (edge-string 5) (edge-nil 7)
+ (edge-node 1) (edge-symbol 3) (edge-string 5) (edge-nil 7)
  (car-offset 0) (cdr-offset 8) (entry-offset 8) (environment-offset 16)
  (callable-version-offset 24) (closure-body-offset 32)
  ;; Optional T1 profiling relocations. One cache line per instrumented site.

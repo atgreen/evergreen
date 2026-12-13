@@ -369,8 +369,8 @@ also includes the cleanup count 3. The third tag visit enters T2,
 where the ratio addition triggers one deoptimization.
 
 Both compilers support symbol and Unicode string literals,
-[quoted cons graphs](bootstrap.md#native-quoted-lists) and EQ. Dotted
-pairs and shared or circular lists retain their identity across GC.
+[graphs of conses and simple vectors](bootstrap.md#native-literal-graphs)
+and EQ. Dotted pairs, sharing and mixed cycles retain their identity across GC.
 Inspect cycles with CAR, CDR and EQ. The preview printer rejects
 circular lists.
 

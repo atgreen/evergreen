@@ -1206,6 +1206,21 @@ fn quoted_cons_graphs() {
 }
 
 #[test]
+fn mixed_literal_graphs() {
+    let source = "(let ((v #1=#(#2=(42 . #1#) #2# #1# #() #(:x 99))) (cell '#2#))
+                    (values (eq cell (aref v 0)) (eq cell (aref v 1))
+                            (eq (cdr cell) v) (eq v (aref v 2))
+                            (length (aref v 3)) (aref (aref v 4) 0)
+                            (car cell) (aref (car '(#(3 4))) 1)))";
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--eval", source],
+            Ok("T\nT\nT\nT\n0\n:X\n42\n4\n"),
+        );
+    }
+}
+
+#[test]
 fn managed_simple_vectors() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/vectors.lisp");
     for tier in ["T1", "T2"] {
