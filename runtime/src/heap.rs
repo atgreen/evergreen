@@ -72,6 +72,13 @@ pub struct ConsSpace {
 }
 
 impl ConsSpace {
+    pub(crate) fn compiler(minimum: usize) -> Self {
+        let cells = minimum.max((4 << 20) / STRIDE);
+        let mut heap = Self::with_old_capacity(cells, (1 << 20).max(2 * cells));
+        heap.objects.budget = Some(8 << 20);
+        heap
+    }
+
     pub fn new(capacity: usize) -> Self {
         Self::with_old_capacity(capacity, capacity.saturating_mul(2))
     }

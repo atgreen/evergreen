@@ -108,6 +108,7 @@ pub(crate) struct Objects {
     pub(super) old: HashMap<usize, Object>,
     pub(super) sizes: HashMap<u32, u32>,
     pub(super) dirty: HashSet<(usize, usize)>,
+    pub(super) budget: Option<usize>,
     allocated: usize,
     promoted: usize,
     pub string_moves: usize,
@@ -259,11 +260,11 @@ impl Objects {
     }
 
     pub fn due(&self) -> bool {
-        self.allocated >= BUDGET || self.major_due()
+        self.allocated >= self.budget.unwrap_or(BUDGET) || self.major_due()
     }
 
     pub(super) fn major_due(&self) -> bool {
-        self.promoted >= BUDGET
+        self.promoted >= self.budget.unwrap_or(BUDGET)
     }
 
     pub(super) fn string_bytes(&self) -> usize {

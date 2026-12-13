@@ -596,8 +596,12 @@ fn execute(
             .map_err(load_error)?;
         (w, ids)
     } else {
-        local = Window::link_with_graph(baseline, symbols.len(), &strings, root_count, &graph)
-            .map_err(load_error)?;
+        let link = if cold {
+            Window::link_compiler
+        } else {
+            Window::link_with_graph
+        };
+        local = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
         (&mut local, (0..count).collect())
     };
     for (symbol, slot, writer) in links {

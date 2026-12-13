@@ -198,6 +198,7 @@ impl ConsSpace {
             .to_vec();
         let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
         let mut heap = Self::with_old_capacity(self.young.len(), self.old.len());
+        heap.objects.budget = self.objects.budget;
         heap.serial = words[8] as u32;
         drop(words);
         // The first external is NIL, which belongs to the replacement heap.

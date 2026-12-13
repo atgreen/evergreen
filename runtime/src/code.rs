@@ -664,7 +664,7 @@ impl Window {
     }
 
     pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
-        Self::with_literals(slots, symbols, &[], 0, &[], 0)
+        Self::with_literals(slots, symbols, &[], 0, &[], 0, false)
     }
 
     fn with_literals(
@@ -674,6 +674,7 @@ impl Window {
         root_count: usize,
         graph: &[u64],
         pool_capacity: usize,
+        compiler: bool,
     ) -> Result<Self, LoadError> {
         let nodes = literal_nodes(graph)?;
         if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
@@ -708,8 +709,14 @@ impl Window {
             unsafe { base.as_ptr().cast::<usize>().add(first) },
             root_count,
         );
-        let conses =
-            ConsSpace::new(4096 + pool_capacity + nodes.iter().filter(|node| node.pair).count());
+        // Choose space before constructing literals. Their tagged addresses
+        // cannot be invalidated by resizing the nursery after linking.
+        let cells = 4096 + pool_capacity + nodes.iter().filter(|node| node.pair).count();
+        let conses = if compiler {
+            ConsSpace::compiler(cells)
+        } else {
+            ConsSpace::new(cells)
+        };
         let mut window = Self {
             helpers: None,
             identity: Default::default(),
@@ -818,7 +825,7 @@ impl Window {
 
     /// Reserve stable PC-relative slots for a single-mutator interactive image.
     pub fn interactive() -> Result<Self, LoadError> {
-        Self::with_literals(16384, 16384, &[], 0, &[], 16384)
+        Self::with_literals(16384, 16384, &[], 0, &[], 16384, false)
     }
 
     /// Install a trusted T1 batch between invocations. Existing closures retain
@@ -1073,10 +1080,40 @@ impl Window {
         root_count: usize,
         graph: &[u64],
     ) -> Result<Self, LoadError> {
+        Self::link_graph(objects, symbols, strings, root_count, graph, false)
+    }
+
+    /// Link a compiler image with space for transient IR and native output.
+    pub fn link_compiler(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+    ) -> Result<Self, LoadError> {
+        Self::link_graph(objects, symbols, strings, root_count, graph, true)
+    }
+
+    fn link_graph(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+        compiler: bool,
+    ) -> Result<Self, LoadError> {
         if objects.is_empty() {
             return Err(LoadError::Format);
         }
-        let mut w = Self::with_literals(objects.len(), symbols, strings, root_count, graph, 0)?;
+        let mut w = Self::with_literals(
+            objects.len(),
+            symbols,
+            strings,
+            root_count,
+            graph,
+            0,
+            compiler,
+        )?;
         for (slot, obj) in objects.into_iter().enumerate() {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);

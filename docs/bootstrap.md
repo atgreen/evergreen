@@ -750,9 +750,19 @@ covers every field of this native compiler image. Future FASL sections
 for retained Core, expansion origins and debug information will need
 their own checks.
 
-The compiler reserves space for at least 1048576 old cons cells when
-enabled on a fresh window. The nursery stays the same size. This fixed
-budget can still be exhausted by larger units.
+The CLI links compiler images with at least 4 MiB per cons semispace
+and 16 MiB for old cons cells. Large literal graphs can raise these
+minima. A compiler window also triggers collection after 8 MiB of
+variable-sized allocations or promotions. These thresholds survive
+core restoration. Ordinary program windows retain their smaller
+allocation budgets. Old cons capacity can still limit larger units.
+
+On Linux x86-64, three runs per configuration of `--trace --cold-file`
+on `tests/selfhost/generic-keys.lisp` with the same compiler image
+gave median user CPU times of 15.67 s with the original 271 KiB
+semispace and 64 KiB object threshold, and 5.95 s with the larger
+spaces. Median peak RSS rose from 79,008 to 97,856 KiB. The machine
+was under concurrent load. All six runs matched SBCL output.
 
 File mode executes in memory and does not write a persistent FASL.
 
