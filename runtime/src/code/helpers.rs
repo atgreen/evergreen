@@ -38,6 +38,7 @@ impl Window {
     /// The arena and all its callables live until this window is dropped.
     pub fn enable_compiler(&mut self) -> Result<(), LoadError> {
         if self.helpers.is_none() {
+            self.conses.reserve_old(262144);
             self.helpers = Some(Box::new(Arena {
                 code: Window::reserve(65536)?,
                 used: 0,

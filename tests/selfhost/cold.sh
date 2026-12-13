@@ -20,6 +20,16 @@ cat "$out/abi.lisp" >"$out/constants.lisp"
 echo '(defun main () (values +object-magic+ +primitive-version+))' >>"$out/constants.lisp"
 sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/constants.lisp" \
     --eval '(format t "~{~D~%~}" (multiple-value-list (egcl.abi::main)))' >"$out/constants.expected"
+cat "$out/abi.lisp" compiler/core.lisp >"$out/core.lisp"
+cat >>"$out/core.lisp" <<'LISP'
+(defun main ()
+  (let ((contract (core-contract :cons)))
+    (multiple-value-bind (reads dst) (decode-operands contract '(2 0 1) 3)
+      (values (core-contract-result contract) (core-contract-effect contract)
+              (first reads) (second reads) dst))))
+LISP
+sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/core.lisp" \
+    --eval '(format t "~{~S~%~}" (multiple-value-list (egcl.abi::main)))' >"$out/core.expected"
 cd "$out"
 file() {
     env -i PATH=/nonexistent "$bin" --cold-file image "$@"
@@ -30,6 +40,8 @@ file load.lisp 31 >actual
 diff -u load.expected actual
 file constants.lisp >actual
 diff -u constants.expected actual
+file core.lisp >actual
+diff -u core.expected actual
 bad_file() {
     echo "$1" >bad.lisp
     if file bad.lisp >actual 2>error; then

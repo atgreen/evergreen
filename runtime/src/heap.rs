@@ -92,6 +92,17 @@ impl ConsSpace {
         }
     }
 
+    /// Reserve compiler working space before any old address escapes.
+    pub(crate) fn reserve_old(&mut self, cells: usize) {
+        if self.old.len() < cells && self.free.len() == self.old.len() {
+            self.old = vec![Pair::default(); cells].into_boxed_slice();
+            self.occupied.resize(cells, false);
+            self.cards
+                .resize_with(cells.div_ceil(PER_CARD), || AtomicU8::new(0));
+            self.free = (0..cells).rev().collect();
+        }
+    }
+
     pub fn nursery_bytes(&self) -> usize {
         self.next * STRIDE
     }

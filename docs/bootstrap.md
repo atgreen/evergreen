@@ -555,8 +555,23 @@ Both modes return six values in cold image version 2. They carry the
 body vector, symbol and string pools, literal root count, graph edges
 and entry index. Rust copies these across the window boundary, verifies
 every object and links the complete unit before invoking its entry.
-Rebuild version 1 images with the matching driver. The new window
-cannot yet call the compiler's library.
+Rebuild version 1 images with the matching driver.
+
+Stage zero embeds the numeric, sequence, condition, output stream, hash
+and vector sources in the image. File mode reserves private package
+identities for them and follows references in dependency order. Each
+needed library runs through the native reader and T1 in a fresh session
+sharing layout IDs, linkage slots and literal pools with the unit. Its
+definitions run in the new window, with no raw pointers into the compiler.
+This recompiles whole libraries per file. The test compiles the actual
+ABI constants and compiler/core.lisp, initializes the contract table and
+compares CONS operand decoding with SBCL. Files requiring package setup
+or arbitrary function designators still need more linker support.
+
+The compiler reserves space for at least 262144 old cons cells when
+enabled on a fresh window. The nursery stays the same size. This fixed
+budget can still be exhausted by larger units.
+
 File mode executes in memory and does not write a persistent FASL.
 
 Run `tests/selfhost/cold.sh` to build once and exercise new inputs from

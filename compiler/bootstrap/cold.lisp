@@ -49,6 +49,7 @@
           (gethash "KEYWORD" (world-packages world)) keywords
           (gethash "CL-USER" (world-packages world)) user
           (gethash "COMMON-LISP-USER" (world-packages world)) user
+          (gethash (find-package "EGCL-PRIM") (world-names world)) "EGCL-PRIM"
           (gethash keywords (world-names world)) "KEYWORD"
           (gethash user (world-names world)) "COMMON-LISP-USER"
           (gethash cl (world-names world)) "COMMON-LISP"
@@ -62,6 +63,48 @@
       (install-conditionals session)
       session)))
 
+(defun cold-libraries (s)
+  (let ((w (session-world s)))
+    (flet ((private (name)
+             (let ((pkg (define-package w name :use '("CL"))))
+               (remhash name (world-packages w))
+               pkg)))
+      (setf (world-package-library w) (private "EGCL-PACKAGES")
+            (world-number-package w) (private "EGCL-NUMBERS")
+            (world-vector-package w) (private "EGCL-ARRAY")
+            (world-hash-package w) (private "EGCL-HASH")
+            (world-sequence-package w) (private "EGCL-SEQUENCE")
+            (world-stream-package w) (private "EGCL-STREAMS")
+            (world-condition-package w) (private "EGCL-CONDITIONS"))
+      (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
+      ;; Destructuring checks in native expanders signal in the compiler.
+      (setf (gethash (library-binding s 'error) (session-helpers s)) #'error)
+      (install-condition-macros s)
+      (seed-conditions s)
+      (list (cons (world-number-package w) #'cold-number-source)
+            (cons (world-sequence-package w) #'cold-sequence-source)
+            (cons (world-condition-package w) #'cold-condition-source)
+            (cons (world-stream-package w) #'cold-stream-source)
+            (cons (world-hash-package w) #'cold-hash-source)
+            (cons (world-vector-package w) #'cold-vector-source)))))
+
+(defun cold-library-session (source)
+  ;; Libraries use the same output indices but cannot inherit source
+  ;; macros, compiler macros or local declarations.
+  (let ((s (new-session (session-world source))))
+    (setf (session-layouts s) (session-layouts source)
+          (session-layout-order s) (session-layout-order source)
+          (session-symbol-pool s) (session-symbol-pool source)
+          (session-string-pool s) (session-string-pool source)
+          (session-literal-roots s) (session-literal-roots source)
+          (session-literal-indices s) (session-literal-indices source)
+          (session-helper-installer s) #'install-cold-helper
+          (gethash (library-binding s 'error) (session-helpers s)) #'error)
+    (remhash 'format (session-compiler-macros s))
+    (install-conditionals s)
+    (install-condition-macros s)
+    s))
+
 (defun cold-objects (s stream)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
@@ -70,9 +113,6 @@
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil)
         (world (session-world s)))
-    ;; Use the ordinary cell reader for DEFVAR, with a private sentinel.
-    (setf (world-package-library world) (define-package world "EGCL-PACKAGES" :use '("CL")))
-    (remhash "EGCL-PACKAGES" (world-packages world))
     (labels ((slot (name)
                (or (gethash name slots)
                    (let ((base (if (consp name) (second name) name)))
@@ -81,6 +121,10 @@
                        (vector-push-extend nil bodies)
                        (setf (gethash name slots)
                              (cons name (vector-push-extend name names)))))))
+             (needed (pkg)
+               (some (lambda (name)
+                       (eq pkg (symbol-package (if (consp name) (second name) name))))
+                     names))
              (lift (compile-body)
                (let* ((name (gensym "LAMBDA")) (index (cdr (slot name))))
                  (setf (aref bodies index) (funcall compile-body name))
@@ -115,7 +159,20 @@
       (unwind-protect
            (progn (setf (session-on-action s) #'accept
                         (session-load-initializer s) #'initializer)
-                  (process-source s stream))
+                  (let ((libraries (cold-libraries s)))
+                    (process-source s stream)
+                    (let ((current (world-current world)) (source s))
+                      (unwind-protect
+                           (dolist (library libraries)
+                             (when (needed (car library))
+                               (setf s (cold-library-session source)
+                                     (session-on-action s) #'accept
+                                     (world-current world) (car library))
+                               (with-input-from-string (input (funcall (cdr library)))
+                                 (process-source s input))
+                               (when (eq (car library) (world-condition-package world))
+                                 (emit-condition-constructors s))))
+                        (setf (world-current world) current s source)))))
         (setf (session-on-action s) nil (session-load-initializer s) nil))
       (let* ((entry (find-symbol "MAIN" (world-current (session-world s))))
              (pair (gethash entry slots))

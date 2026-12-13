@@ -59,8 +59,10 @@ Only load trusted images and source. Both execute native code.
 This first [cold compiler](docs/bootstrap.md#cold-lambda-compiler)
 accepts a standalone lambda or a file defining MAIN, with numeric
 command-line arguments. File mode supports direct calls within the
-unit, compile-time helpers, macros, structures, closures and load actions. It cannot
-yet rebuild the compiler or load arbitrary Lisp libraries.
+unit, compile-time helpers, macros, structures, closures and load actions.
+It can compile and run the generated ABI constants and `compiler/core.lisp`
+using embedded Lisp libraries. It cannot yet rebuild the entire compiler
+or load arbitrary Lisp libraries.
 
 ## ASDF compatibility
 

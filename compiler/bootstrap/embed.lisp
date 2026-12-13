@@ -1,0 +1,10 @@
+;;; Stage zero embeds the target sources for on-demand cold linking.
+(format t "(in-package #:egcl.xc)~%")
+(dolist (group '((number "numbers" "characters")
+                 (sequence "case-table" "case" "sequences")
+                 (condition "conditions") (stream "streams") (hash "hash-tables") (vector "vectors")))
+  (format t "(defun cold-~A-source () ~S)~%" (first group)
+          (with-output-to-string (out)
+            (dolist (file (rest group))
+              (with-open-file (in (format nil "lisp/~A.lisp" file) :external-format :utf-8)
+                (loop for line = (read-line in nil) while line do (write-line line out)))))))
