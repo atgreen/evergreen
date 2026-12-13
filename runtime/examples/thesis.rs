@@ -250,6 +250,13 @@ fn main() {
         assert_eq!(w.last_deopts, 1);
     }
     if named {
+        if auto {
+            // The hoisted length proof fails, but two reads are legal.
+            // Resume the original caller with both arguments intact.
+            let short = w.conses.vector(2, 14).unwrap();
+            assert_eq!(unsafe { w.invoke(id, &[4, short]) }.unwrap()[1], 28);
+            assert_eq!(w.last_deopts, 1);
+        }
         let sub = w
             .install(verify(&load("REPLACEMENT-BASE")).unwrap())
             .unwrap();

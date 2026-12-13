@@ -414,7 +414,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                    path target (register-bank target)
                    (lambda (core sites)
                      (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
-                                             :target target :hoist nil))))
+                                             :target target :hoist (eq target :x64)))))
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
              (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))

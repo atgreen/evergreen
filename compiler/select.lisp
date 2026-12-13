@@ -40,6 +40,11 @@
       ;; and no continuation. The fixed shuffle consumes allocated inputs.
       ((and (eq op :return) (<= (length inputs) 3))
        (make-machine-op :source inst :opcode :template :inputs inputs))
+      ;; The x64 guard compares through reserved R11. Only its exit
+      ;; consumes the frame recipe, so live values can span the hit.
+      ((and (eq target :x64) (eq op :inline-guard))
+       (make-machine-op :source inst :opcode :template :inputs inputs
+                        :clobbers '(:flags :r11)))
       ((and analysis (member op '(:single-add :single-mul)))
        (make-machine-op :source inst :opcode :template :inputs inputs :outputs outputs
                         :clobbers '(:flags :single-scratch)))

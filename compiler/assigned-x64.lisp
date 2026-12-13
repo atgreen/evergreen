@@ -232,7 +232,7 @@
     (emit-recipe-exit c core recipe id phase load store)
     (egcl.abi::mark-label c valid)))
 
-(defun x64-entry-checks (c core checks load id)
+(defun x64-entry-checks (c core checks load id inline-encoder)
   ;; The first :before PC owns this exit. All arguments still occupy
   ;; their canonical homes and the body has performed no effects.
   (let ((fail (gensym)) (pass (gensym)))
@@ -254,7 +254,9 @@
     (egcl.abi::octets c #xe9)
     (egcl.abi::reference c 0 pass)
     (egcl.abi::mark-label c fail)
-    (emit-frame-exit c (core-function-homes core) nil id :before)
+    (if inline-encoder
+        (funcall inline-encoder :entry id c load nil)
+        (emit-frame-exit c (core-function-homes core) nil id :before))
     (egcl.abi::mark-label c pass)))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
@@ -274,7 +276,7 @@
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (append (butlast form) (list target)) form))))
     (when (or checks (cfg-origins cfg))
-      (assert (not (or inline-encoder osr-entries force-exit))))
+      (assert (not (or (and inline-encoder (cfg-origins cfg)) osr-entries force-exit))))
     (when (cfg-origins cfg)
       (maphash (lambda (id op)
                  (let ((source (gethash id (cfg-origins cfg))))
@@ -321,7 +323,7 @@
                  (:entry (unless checks (moves (move-schedule-entry schedule))))
                  (:before
                   (when (and checks (= id (caar ops)))
-                    (x64-entry-checks c core checks load id)
+                    (x64-entry-checks c core checks load id inline-encoder)
                     (moves (move-schedule-entry schedule)))
                   (let ((exit (gethash id exits))
                         (op (gethash id (machine-function-sites machine))))

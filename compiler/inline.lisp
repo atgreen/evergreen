@@ -179,6 +179,13 @@
          (guards (inline-job-guards job))
          (recipes (assignment-recipes (machine-function-assignment machine))))
     (flet ((encode (kind id c load store)
+             ;; Entry dominates every clone. Only the root exists and
+             ;; its original arguments still occupy their T1 homes.
+             (when (eq kind :entry)
+               (let ((root (first (gethash id sites))))
+                 (assert (and root (zerop (inline-frame-base root))))
+                 (emit-inline-exit c (core-function-homes core) (list root)))
+               (return-from encode))
              (let ((fail (gensym)) (done (gensym))
                    (recipe (gethash (list definition 1 id :before) recipes)))
                (when (eq kind :guard)
