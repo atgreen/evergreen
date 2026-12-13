@@ -152,6 +152,7 @@
                         (apply #'apply (or (gethash fn (session-helpers s)) fn) args)))
       (helper "FORMAT" #'format)
       (helper "COPY-LIST" #'copy-list)
+      (helper "LDIFF" #'ldiff)
       (helper "LAST" #'last)
       (helper "ZEROP" #'zerop)
       (helper "SEARCH" #'search)

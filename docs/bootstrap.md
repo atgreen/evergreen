@@ -485,7 +485,13 @@ preserve every payload without bignum arithmetic. Metadata still writes
 eight little-endian bytes. The [binary64 probe](../tests/selfhost/binary64.lisp)
 checks the same adapters against SBCL in both tiers. The next unsupported
 type in the combined LITERAL-GRAPH probe is COMPLEX.
-bootstrap/expand.lisp uses host COMPILE to install expanders. The
+
+The [expander probe](../tests/selfhost/expander.lisp) builds a session
+and runs EXPANDER-LAMBDA and CALL-NAME in T1 and T2. It checks the
+bindings of &WHOLE and &ENVIRONMENT, argument extraction for compiler
+macros, SETF function names and exclusion of anonymous lambdas.
+Building the lambda expression and installing its code are separate
+steps. COMPILE-HELPER still uses host COMPILE for installation. The
 preview driver uses SBCL command-line, encoding and stream interfaces.
 Those interfaces belong on the stage-zero side of the cold image.
 

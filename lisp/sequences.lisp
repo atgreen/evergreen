@@ -291,13 +291,17 @@
 ;;; Use Evergreen's iterative tail-copy algorithm. Preserve a dotted
 ;;; terminator for COPY-LIST and share only APPEND's final argument.
 (defun %copy-list (xs)
-  (%require (listp xs))
+  (%ldiff xs nil))
+
+;;; Evergreen lib/boot.lisp preserves an unmatched dotted terminator.
+(defun %ldiff (xs object)
+  (unless (listp xs) (error 'type-error :datum xs :expected-type 'list))
   (let* ((head (cons nil nil)) (tail head))
-    (loop while (consp xs) do
+    (loop while (and (consp xs) (not (eql xs object))) do
       (progn
         (setf tail (%write-cdr tail (list (car xs))))
         (setf xs (cdr xs))))
-    (%write-cdr tail xs)
+    (unless (eql xs object) (%write-cdr tail xs))
     (cdr head)))
 
 ;;; Evergreen's lead pointer stops at the terminator even for large N.

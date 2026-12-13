@@ -44,6 +44,18 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
     printf '")\n'
     cat tests/selfhost/reader.lisp
 } >"$out/reader.lisp"
+# Exercise the actual session and expander builder before COMPILE is live.
+{
+    cat "$out/abi.lisp"
+    sed '/^(defparameter \*composed-accessors\*/,$d' compiler/bootstrap/world.lisp
+    sed -n '
+        1,/^(defstruct (environment /{ /^(defstruct (environment /!p; }
+        /^(defun standard-name /,/^$/p
+        /^(defun expander-lambda /,/^$/p
+        /^(defun call-name /,/^$/p
+    ' compiler/bootstrap/expand.lisp
+    cat tests/selfhost/expander.lisp
+} >"$out/expander.lisp"
 cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
 # Run the compiler's actual stage-zero and target bit adapters.
 {
@@ -55,7 +67,7 @@ for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream integer reader typecase binary32 binary64; do
+for module in core emitter destructure library output strings input-stream integer reader expander typecase binary32 binary64; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do
