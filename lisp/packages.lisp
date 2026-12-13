@@ -528,6 +528,8 @@
 (defun %type-of (x)
   (cond ((null x) 'null)
         ((%path-p x) 'pathname)
+        ((%concatenated-stream-p x) 'concatenated-stream)
+        ((%broadcast-stream-p x) 'broadcast-stream)
         ((%two-way-stream-p x) 'two-way-stream)
         ((%synonym-stream-p x) 'synonym-stream)
         ((%readtable-p x) 'readtable)
@@ -555,7 +557,28 @@
   (%home-path (%getenv "HOME") host))
 
 (defun %streamp (x)
-  (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x)))
+  (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x)
+      (%concatenated-stream-p x) (%broadcast-stream-p x)))
+
+(defstruct (%concatenated-stream (:constructor %join-inputs (streams)) (:copier nil))
+  streams closed)
+
+(defstruct (%broadcast-stream (:constructor %join-outputs (streams)) (:copier nil))
+  streams closed)
+
+(defun %make-concatenated-stream (&rest streams)
+  (dolist (input streams)
+    (unless (input-stream-p input) (error 'stream-error :stream input)))
+  (%join-inputs (copy-list streams)))
+
+(defun %make-broadcast-stream (&rest streams)
+  (dolist (output streams)
+    (unless (output-stream-p output) (error 'stream-error :stream output)))
+  (%join-outputs (copy-list streams)))
+
+(defun %advance-input (stream)
+  (setf (%concatenated-stream-streams stream) (cdr (%concatenated-stream-streams stream))))
+
 
 (defstruct (%two-way-stream (:constructor %pair-streams (input-stream output-stream)) (:copier nil))
   input-stream output-stream closed)
@@ -566,6 +589,15 @@
 (defun %make-synonym-stream (symbol)
   (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
   (%alias-stream symbol))
+
+(defun %open-stream-p (stream)
+  (not (cond ((%input-p stream) (%input-closed stream))
+             ((%output-p stream) (%output-closed stream))
+             ((%synonym-stream-p stream) (%synonym-stream-closed stream))
+             ((%two-way-stream-p stream) (%two-way-stream-closed stream))
+             ((%concatenated-stream-p stream) (%concatenated-stream-closed stream))
+             ((%broadcast-stream-p stream) (%broadcast-stream-closed stream))
+             (t (error 'type-error :datum stream :expected-type 'stream)))))
 
 (defun %stream-endpoint (stream input &optional probe)
   ;; Resolve synonyms on each operation, including dynamic rebinding.
@@ -581,7 +613,10 @@
              (push stream seen)
              (setf stream (if input (%two-way-stream-input-stream stream)
                               (%two-way-stream-output-stream stream))))
-            ((if input (%input-p stream) (%output-p stream)) (return stream))
+            ((if input (or (%input-p stream) (%concatenated-stream-p stream))
+                 (or (%output-p stream) (%broadcast-stream-p stream)))
+             (unless (or probe (%open-stream-p stream)) (error 'stream-error :stream stream))
+             (return stream))
             ((not (%streamp stream)) (error 'type-error :datum stream :expected-type 'stream))
             (probe (return nil))
             (t (error 'stream-error :stream stream))))))
@@ -598,9 +633,21 @@
   ;; Composite streams do not own their constituents.
   (cond ((%two-way-stream-p stream) (setf (%two-way-stream-closed stream) t))
         ((%synonym-stream-p stream) (setf (%synonym-stream-closed stream) t))
+        ((%broadcast-stream-p stream) (setf (%broadcast-stream-closed stream) t))
+        ((%concatenated-stream-p stream) (setf (%concatenated-stream-closed stream) t))
         ((%output-p stream) (%close-output stream))
         (t (error 'type-error :datum stream :expected-type 'stream)))
   t)
+
+;; Native output transfers are synchronous and flush before returning.
+;; Resolve each destination so closed and rebound streams still signal.
+(defun %finish-output (&optional stream)
+  (let ((out (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-output*)) nil)))
+    (when (%broadcast-stream-p out)
+      (dolist (child (%broadcast-stream-streams out)) (%finish-output child))))
+  nil)
+
+(defun %force-output (&optional stream) (%finish-output stream))
 
 (defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
   (mode :upcase))

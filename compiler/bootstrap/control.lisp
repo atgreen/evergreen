@@ -330,18 +330,22 @@
                   (,(intern "%CLOSE-OUTPUT" package) ,stream)))))))
   ;; Preserve the original stream for cleanup even when VAR is reassigned.
   ;; As in Evergreen lib/boot.lisp, abort only on non-local departure.
-  (setf (gethash (standard-name s "WITH-OPEN-FILE") (session-macros s))
-        (lambda (form env)
-          (declare (ignore env))
-          (destructuring-bind (op (var file &rest options) &body body) form
-            (declare (ignore op))
-            (let ((stream (gensym)) (abort (gensym)))
-              `(let ((,stream (,(standard-name s "OPEN") ,file ,@options)) (,abort t))
-                 (,(standard-name s "UNWIND-PROTECT")
-                  (,(standard-name s "MULTIPLE-VALUE-PROG1")
-                   (let ((,var ,stream)) ,@body)
-                   (,(standard-name s "SETF") ,abort nil))
-                  (if ,stream (,(standard-name s "CLOSE") ,stream :abort ,abort))))))))
+  (dolist (name '("WITH-OPEN-FILE" "WITH-OPEN-STREAM"))
+    (setf (gethash (standard-name s name) (session-macros s))
+          (lambda (form env)
+            (declare (ignore env))
+            (destructuring-bind (op (var source &rest options) &body body) form
+              (let ((stream (gensym)) (abort (gensym))
+                    (init (if (eq op (standard-name s "WITH-OPEN-FILE"))
+                              `(,(standard-name s "OPEN") ,source ,@options)
+                              (progn (when options (error "Invalid WITH-OPEN-STREAM binding"))
+                                     source))))
+                `(let ((,stream ,init) (,abort t))
+                   (,(standard-name s "UNWIND-PROTECT")
+                    (,(standard-name s "MULTIPLE-VALUE-PROG1")
+                     (let ((,var ,stream)) ,@body)
+                     (,(standard-name s "SETF") ,abort nil))
+                    (if ,stream (,(standard-name s "CLOSE") ,stream :abort ,abort)))))))))
   ;; Evergreen's WITH-INPUT-FROM-STRING evaluates source, start and
   ;; end once and updates the caller's place only on normal return.
   (setf (gethash (standard-name s "WITH-INPUT-FROM-STRING") (session-macros s))

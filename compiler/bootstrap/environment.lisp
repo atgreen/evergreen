@@ -299,13 +299,13 @@
                  ;; The physical library has no logical hosts yet.
                  ((eq type (named "LOGICAL-PATHNAME"))
                   (list 'progn value nil))
-                 ((member type (list (named "TWO-WAY-STREAM") (named "SYNONYM-STREAM")))
-                  (if host
-                      (list 'typep value (list 'quote (if (eq type (named "TWO-WAY-STREAM"))
-                                                        'two-way-stream 'synonym-stream)))
-                      (list (intern (if (eq type (named "TWO-WAY-STREAM"))
-                                        "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P")
-                                    (world-package-library (session-world s))) value)))
+                 ((member type (list (named "TWO-WAY-STREAM") (named "SYNONYM-STREAM")
+                                     (named "CONCATENATED-STREAM") (named "BROADCAST-STREAM")))
+                  (let ((name (symbol-name type)))
+                    (if host
+                        (list 'typep value (list 'quote (find-symbol name "CL")))
+                        (list (intern (concatenate 'string "%" name "-P")
+                                      (world-package-library (session-world s))) value))))
                  ((eq type (named "STREAM"))
                   (list (named "STREAMP") value))
                  ((eq type (named "READTABLE"))

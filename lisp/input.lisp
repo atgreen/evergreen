@@ -57,10 +57,35 @@
             (%input-end stream) (length line))))
   (not (eq (%input-cursor stream) (%input-end stream))))
 
+(defun %joined-element (stream operation kind errorp value)
+  ;; EOF on a constituent advances the wrapper. NIL cannot be a character
+  ;; or octet, so it remains distinct from the caller's EOF value.
+  (loop for inputs = (concatenated-stream-streams stream)
+        while inputs do
+          (let* ((first (car inputs))
+                 (x (case operation
+                      (:peek (%peek-char kind first nil))
+                      (:byte (%read-byte first nil))
+                      (otherwise (%read-char first nil)))))
+            (when x (return-from %joined-element x)))
+          (%advance-input stream))
+  (%eof stream errorp value))
+
+(defun %joined-line (stream errorp value)
+  (let ((out (make-string-output-stream)) (empty t))
+    (loop for ch = (%read-char stream nil) do
+      (cond ((null ch)
+             (return (values (if empty (%eof stream errorp value)
+                                 (get-output-stream-string out)) t)))
+            ((eql ch #\Newline) (return (values (get-output-stream-string out) nil)))
+            (t (write-char ch out) (setf empty nil))))))
+
 (defun %read-char (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+  (unless (%input-p stream)
+    (return-from %read-char (%joined-element stream :char nil errorp value)))
   (%check-character-input stream)
   (unless (%available stream) (return-from %read-char (%eof stream errorp value)))
   (let* ((i (%input-cursor stream)) (ch (char (%input-source stream) i)))
@@ -71,6 +96,8 @@
   (declare (ignore recursive))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+  (unless (%input-p stream)
+    (return-from %peek-char (%joined-element stream :peek kind errorp value)))
   (%check-character-input stream)
   (%require (or (null kind) (eq kind t) (characterp kind)))
   (loop while (%available stream) do
@@ -85,6 +112,8 @@
   (declare (ignore recursive))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+  (unless (%input-p stream)
+    (return-from %read-line (%joined-line stream errorp value)))
   (%check-character-input stream)
   (unless (%available stream) (return-from %read-line (values (%eof stream errorp value) t)))
   (let* ((start (%input-cursor stream)) (end (%input-end stream))
@@ -120,6 +149,8 @@
 
 (defun %read-byte (stream &optional (errorp t) value)
   (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
+  (unless (%input-p stream)
+    (return-from %read-byte (%joined-element stream :byte nil errorp value)))
   (%check-open stream)
   (let* ((source (%input-source stream))
          (octet (and (integerp source) (%next-octet source))))
@@ -129,11 +160,17 @@
 
 (defun %read-sequence (seq stream &key (start 0) end)
   (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
-  (%check-open stream)
+  (when (%input-p stream) (%check-open stream))
   (let* ((n (length seq)) (limit (or end n)) (i start)
-         (octets (integerp (%input-source stream)))
+         (octets (and (%input-p stream) (integerp (%input-source stream))))
          (tail nil))
     (%require (and (integerp start) (integerp limit) (<= 0 start) (<= start limit) (<= limit n)))
+    (unless (%input-p stream)
+      (loop while (< i limit) for inputs = (concatenated-stream-streams stream)
+            while inputs do
+              (setf i (%read-sequence seq (car inputs) :start i :end limit))
+              (when (< i limit) (%advance-input stream)))
+      (return-from %read-sequence i))
     (when (listp seq) (setf tail (nthcdr start seq)))
     (loop while (< i limit) do
       (let ((x (if octets (%read-byte stream nil) (%read-char stream nil))))

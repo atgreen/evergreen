@@ -239,7 +239,7 @@
                 (check-type symbol symbol)
                 (setf (getf (gethash symbol ,table) key) value)) bindings))
       (let ((aliases
-              (loop for op in '(when unless dolist dotimes do do* destructuring-bind with-input-from-string with-output-to-string assert block return return-from ecase multiple-value-bind multiple-value-list tagbody go)
+              (loop for op in '(when unless dolist dotimes do do* destructuring-bind with-input-from-string with-output-to-string with-open-stream catch throw unwind-protect assert block return return-from ecase multiple-value-bind multiple-value-list tagbody go)
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))
@@ -298,6 +298,15 @@
         (let ((fn (funcall factory)))
           (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))))
 
+(defun definition-body (body)
+  ;; Declarations may precede or follow the docstring. A final string
+  ;; is executable, and a second string starts the executable body.
+  (let ((rest body))
+    (loop while (and (consp (car rest)) (eq (caar rest) 'declare)) do (pop rest))
+    (if (and (stringp (car rest)) (cdr rest))
+        (append (ldiff body rest) (cdr rest))
+        body)))
+
 (defun expander-lambda (s lambda-list body compiler-p)
   ;; DESTRUCTURING-BIND here belongs to the driver. The original target
   ;; lambda list is retained for the target compiler in the load action.
@@ -319,7 +328,7 @@
                   `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
                        (cddr ,whole) (cdr ,whole))
                   `(cdr ,whole))
-           ,@body)))))
+           ,@(definition-body body))))))
 
 (defun build-expander (s lambda-list body compiler-p &optional env)
   (let ((form (expander-lambda s lambda-list body compiler-p)))
@@ -342,7 +351,7 @@
 (defun host-function-body (name body)
   ;; Keep declarations in lambda scope and parameter initializers
   ;; outside the implicit function block.
-  (when (and (stringp (car body)) (cdr body)) (pop body))
+  (setf body (definition-body body))
   (let ((decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
                      collect (pop body))))
     (append decls (list (list* 'block (if (consp name) (second name) name) body)))))

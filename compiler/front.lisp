@@ -102,7 +102,11 @@ slots. Assign each ID before following any edge, including backedges."
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((equal op "READ-FROM-STRING") (world-reader-package w))
-                      ((member op '("MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
+                      ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
+                                    "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
+                                    "OPEN-STREAM-P" "FINISH-OUTPUT"
+                                    "FORCE-OUTPUT"
+                                    "MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
                                     "TWO-WAY-STREAM-OUTPUT-STREAM" "MAKE-SYNONYM-STREAM" "SYNONYM-STREAM-SYMBOL"
                                     "INPUT-STREAM-P" "OUTPUT-STREAM-P"
                                     "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
@@ -156,8 +160,7 @@ slots. Assign each ID before following any edge, including backedges."
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
-    ;; A lone string is a result, not a documentation prefix.
-    (when (and (stringp (car body)) (cdr body)) (pop body))
+    (setf body (definition-body body))
     (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
            (aux (unless macro-p (member '&aux args)))
            (before-aux (if aux (ldiff args aux) args))

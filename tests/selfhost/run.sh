@@ -51,6 +51,7 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
     sed -n '
         1,/^(defstruct (environment /{ /^(defstruct (environment /!p; }
         /^(defun standard-name /,/^$/p
+        /^(defun definition-body /,/^$/p
         /^(defun expander-lambda /,/^$/p
         /^(defun call-name /,/^$/p
     ' compiler/bootstrap/expand.lisp
