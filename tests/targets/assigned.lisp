@@ -3,7 +3,7 @@
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
                 "front" "optimize" "regalloc" "facts" "cfg" "pruned" "loops"
-                "ranges" "select" "live" "assign" "inline" "assigned-arm64"))
+                "ranges" "select" "live" "assign" "inline" "osr" "assigned-arm64"))
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
@@ -125,3 +125,13 @@
             do (save-unit id (arm64-inline-assembly path :bank bank)))
       (save-unit 37 (arm64-t1-assembly (test-core 2 2 '((1 :return 1 0))) 32 2))
       (save-unit 38 (arm64-t1-assembly (test-core 1 1 '((1 :constant 0 42) (2 :return 0))) 33 2)))))
+
+(load "../osr.lisp")
+(when (fourth sb-ext:*posix-argv*)
+  (flet ((emit-loop (core id bank)
+           (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                                :direction :output :if-exists :supersede)
+             (write-string (arm64-osr-assembly core id 1 :bank bank) out))))
+    (loop for bank in '(nil (10) (10 11 19)) for id from 41
+          do (emit-loop (packet-loop-core) id bank))
+    (emit-loop (nested-loop-core) 44 '(10 11 19))))

@@ -9,6 +9,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn main() {
+    osr();
     inline_recovery();
     transfers();
     packets();
@@ -345,4 +346,100 @@ fn inline_recovery() {
         w.bind(0, middle).unwrap();
     }
     println!("AArch64 three-frame inline recovery and guard misses passed");
+}
+
+fn osr() {
+    let mut w = Window::with_symbols(1, 1).unwrap();
+    for id in 41..=43 {
+        let (text, maps) = unit(id);
+        let record = |kind| {
+            (44..maps.len())
+                .step_by(12)
+                .find(|&i| maps[i + 4] == kind)
+                .unwrap()
+        };
+        let pc = |kind| {
+            let i = record(kind);
+            u32::from_le_bytes(maps[i..i + 4].try_into().unwrap()) as usize
+        };
+        let branch = (pc(14)..text.len())
+            .step_by(4)
+            .find(|&at| text[at + 3] >> 2 == 5)
+            .unwrap();
+        for at in [pc(14), pc(14) + 4, pc(14) + 8, branch, pc(15), pc(15) + 16] {
+            let mut bad = text.clone();
+            bad[at] ^= 1;
+            assert!(w.install_arm64(&bad, &maps).is_err(), "byte {at}");
+        }
+        for kind in [13, 14, 15] {
+            let mut bad = maps.clone();
+            bad[record(kind) + 8] ^= 1;
+            assert!(w.install_arm64(&text, &bad).is_err());
+        }
+        let mut bad = text.clone();
+        bad[pc(15) + 16] ^= 32; // valid MOVZ, wrong packet depth
+        assert!(w.install_arm64(&bad, &maps).is_err());
+        let hot = install(&mut w, id);
+        let base = w.arm64_osr_baseline(hot).unwrap();
+        assert!(w.metadata(hot).unwrap().osr_entries[0].imports > 0);
+        if id == 41 {
+            assert!(w.metadata(hot).unwrap().frame.size > w.metadata(base).unwrap().frame.size);
+        }
+        let cell = w.conses.cons(22, 44).unwrap();
+        let (out, stats) = unsafe { w.invoke_osr(base, &[40, 6, cell], hot, 7, 4) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, stats.visits, w.last_deopts), (1, 4, 0));
+        let values = out.unwrap();
+        assert_eq!(values, [40, 120, values[2], 2]);
+        assert_eq!(w.conses.fields(values[2]), Some((22, 44)));
+        let half = w.numbers.rational(1, 2).unwrap();
+        let cell = w.conses.cons(12, 16).unwrap();
+        let (out, stats) = unsafe { w.invoke_osr(base, &[256, half, cell], hot, 7, 1) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!(
+            (stats.entries, stats.visits, w.last_deopts),
+            (128, 128, 128)
+        );
+        assert!(stats.packet_moves > 0);
+        let values = out.unwrap();
+        assert_eq!(unsafe { rational_parts(values[1]) }, Some((64, 1)));
+        assert_eq!(w.conses.fields(values[2]), Some((12, 16)));
+        assert_eq!(values, [256, values[1], values[2], 2]);
+    }
+    let hot = install(&mut w, 44);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    let other = install(&mut w, 44);
+    let sites: Vec<_> = w
+        .metadata(base)
+        .unwrap()
+        .osr_sources
+        .iter()
+        .map(|s| s.operation)
+        .collect();
+    assert_eq!(sites.len(), 2);
+    for site in sites {
+        let (out, stats) = unsafe { w.invoke_osr(base, &[10, 6, 22], hot, site, 3) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, stats.visits), (1, 3));
+        assert_eq!(out.unwrap(), [10, 22]);
+        let (out, stats) = unsafe { w.invoke_osr(base, &[0, 6, 22], hot, site, 3) }.unwrap();
+        assert_eq!(stats.entries, 0);
+        assert_eq!(out.unwrap(), [0, 22]);
+        let (out, stats) = unsafe { w.invoke_osr(base, &[10, 6, 22], other, site, 1) }.unwrap();
+        assert_eq!(
+            stats.refused,
+            Some(egcl_runtime::code::recovery::Refusal::WrongBaseline)
+        );
+        assert_eq!(stats.entries, 0);
+        assert_eq!(out.unwrap(), [10, 22]);
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for body in [base, hot] {
+        assert!(unsafe { w.invoke_values(body, &[half, 6, 22], Some(&mut [])) }.is_err());
+        assert_eq!(
+            unsafe { w.invoke_values(body, &[(-2isize) as usize, 6, 22], Some(&mut [])) }.unwrap(),
+            [0, 22]
+        );
+    }
+    println!("AArch64 loop imports, moving packets and 128 OSR/deopt round trips passed");
 }

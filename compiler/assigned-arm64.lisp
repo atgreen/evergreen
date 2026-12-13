@@ -14,7 +14,7 @@
          :tail (loop for src in (nthcdr (length regs) reads) collect (list :slot src))
          :result (when (eq op :call) (list (list :slot dst) '(:reg 0))))))))
 
-(defun arm64-assembly (machine &key baseline return-barriers installable
+(defun arm64-assembly (machine &key baseline return-barriers installable osr-edges
                                     (exits (make-hash-table :test #'equal))
                                     template definition revision inline-path inline-sites inline-guards)
   (if machine
@@ -37,7 +37,7 @@
          (transfer (gensym))
          (labels (make-hash-table))
          (storage-error-label (gensym)) (arity-error (gensym)) (number-error (gensym)) (leave (gensym))
-         (reachable (make-hash-table)) (needs-baseline nil))
+         (reachable (make-hash-table)) (needs-baseline (and osr-edges (not baseline))))
     (when baseline
       (assert (and (= total homes) (zerop (hash-table-count sites))))
       (maphash (lambda (key depth)
@@ -161,6 +161,31 @@
                                   do (assert (equal loc (list :slot home)))))
                           (recover key recipe))
                         (line "~A:" done))))))
+           (checkpoint (edge)
+             (let ((done (label (gensym))) (pc (label (gensym))))
+               (line "ldr x9,[x28,#~D]" egcl.abi::+exec-checkpoint+)
+               (line "cbz x9,~A" done)
+               (line "mov x0,x28")
+               (line "mov x1,x29")
+               (line "adr x2,~A" pc)
+               (line "blr x9")
+               (line "~A:" pc)
+               (record 15 (osr-edge-site edge))
+               (line "cbz x0,~A" done)
+               (line "cmp x0,#1")
+               (line "b.eq ~A" (label transfer))
+               (line "br x0")
+               (line "~A:" done)
+               (literal 9 (osr-edge-depth edge))))
+           (import-loop (edge)
+             (record 14 (osr-edge-site edge))
+             (literal 9 (osr-edge-depth edge))
+             (line "sub sp,x29,#~D" (* 16 (ceiling total 2)))
+             (loop for i from homes below total do
+               (line "stur xzr,[x29,#~D]" (* -8 (1+ i))))
+             (loop for (dst home) in (osr-edge-imports edge)
+                   do (move dst (list :slot home)))
+             (line "b ~A" (label (osr-edge-label edge))))
            (poll (id)
              (assert installable)
              (let ((done (label (gensym))) (pc (label (gensym))))
@@ -368,7 +393,11 @@
                   (:selected (if (member (machine-op-opcode selected) '(:guard-add :guard-sub))
                                  (guarded selected) (arithmetic selected)))
                   ((:add :sub) (generic-arithmetic id kind args))
-                  (:label (line "~A:" (label (first args))))
+                  (:label
+                   (line "~A:" (label (first args)))
+                   (let ((edge (find id osr-edges :key #'osr-edge-site)))
+                     (when edge
+                       (if baseline (checkpoint edge) (record 13 id)))))
                   (:jump (line "b ~A" (label (or target (first args)))))
                   (:nil
                    (line "ldr x0,[x28,#~D]" egcl.abi::+exec-nil+)
@@ -378,11 +407,15 @@
                    (line "ldr x9,[x28,#~D]" egcl.abi::+exec-nil+)
                    (line "cmp x0,x9")
                    (line "b.eq ~A" (label (or target (second args)))))
-                  (:branch-eq
+                  ((:branch-eq :exit-ge)
                    (load-into 0 (list :slot (first args)))
                    (load-into 9 (list :slot (second args)))
+                   (when (eq kind :exit-ge)
+                     (line "tbnz x0,#0,~A" (label number-error))
+                     (line "tbnz x9,#0,~A" (label number-error)))
                    (line "cmp x0,x9")
-                   (line "b.eq ~A" (label (or target (third args)))))
+                   (line "~A ~A" (if (eq kind :exit-ge) "b.ge" "b.eq")
+                         (label (or target (third args)))))
                   (:constant
                    (literal 0 (ash (second args) 1))
                    (move (list :slot (first args)) '(:reg 0)))
@@ -443,6 +476,7 @@
                 (moves (gethash id (move-schedule-after schedule))))
         (loop for (stub pairs destination) in (move-schedule-stubs schedule) do
           (line "~A:" (label stub)) (moves pairs) (line "b ~A" (label destination)))
+        (unless baseline (map nil #'import-loop osr-edges))
         (failure arity-error egcl.abi::+exec-arity-error+)
         (when (gethash storage-error-label labels)
           (failure storage-error-label egcl.abi::+exec-storage-error+))
@@ -466,7 +500,7 @@
           (write-string
            (arm64-assembly (build-assigned-machine core def rev
                                                    :target :arm64 :optimize nil :bank nil)
-                           :baseline t :installable installable :exits exits)
+                           :baseline t :installable installable :exits exits :osr-edges osr-edges)
            out))))))
 
 (defun arm64-t1-assembly (core definition revision)
@@ -480,3 +514,11 @@
                                            :bank bank :guard-fixnums t)))
       (arm64-assembly machine :installable t :inline-path path
                               :inline-sites sites :inline-guards guards))))
+
+(defun arm64-osr-assembly (core definition revision &key (bank (register-bank :arm64)))
+  (let* ((machine (build-assigned-machine core definition revision :target :arm64
+                                          :optimize nil :guard-fixnums t :bank bank))
+         (edges (loop for region in (machine-function-regions machine)
+                      collect (osr-entry-edge machine region))))
+    (unless edges (error "OSR requires a natural loop in the selected entry"))
+    (arm64-assembly machine :osr-edges edges :installable t :return-barriers t)))
