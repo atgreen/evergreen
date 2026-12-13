@@ -763,6 +763,18 @@
     (s390-named-dispatch c slot transfer frame site)
     (s390-capture c)))
 
+;; The count is checked before the first load. Beyond the stack argument
+;; limit the single incoming word is the tagged packed vector. Every
+;; register argument is already in its home, so R2 is free.
+(defun s390-incoming (c arity store)
+  (let ((packed (> arity +stack-argument-limit+)))
+    (when packed (s390-lg c 8 +incoming+ +s390-fp+))
+    (loop for i from 6 below arity do
+      (if packed
+          (s390-lg c 2 (+ (- (* 2 +word+) +heap-tag+) (* +word+ (- i 6))) 8)
+          (s390-lg c 2 (+ +incoming+ (* +word+ (- i 6))) +s390-fp+))
+      (funcall store i 2))))
+
 (defun emit-ranged-entry-s390x (c minimum maximum homes registers store failure rest-p transfer)
   ;; Keep the raw count at the frame bottom for the walker. The tagged
   ;; copy is an ordinary input and may die before the first poll.
@@ -821,8 +833,6 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (> arity +stack-argument-limit+)
-    (error "The s390x T1 emitter does not support packed arguments yet"))
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
@@ -907,9 +917,7 @@
                 (s390-ril c #xc2c 0 arity))             ; CGFI R0
             (s390-branch c 7 bad-arity)
             (dotimes (i (min 6 arity)) (store-home i (aref args i)))
-            (loop for i from 6 below arity do
-              (s390-lg c 2 (+ +incoming+ (* +word+ (- i 6))) +s390-fp+)
-              (store-home i 2))
+            (s390-incoming c arity #'store-home)
             (when (< arity homes)
               (s390-lghi c 2 0)
               (loop for i from arity below homes do (store-home i 2)))))
@@ -1094,6 +1102,53 @@
              (load-home 2 value)
              (s390-char-code c bad-list)
              (store-home dst 2)))
+          (:cons-ref
+           ;; Only materialize a derived address inside the final load.
+           ;; The byte offset is a tagged fixnum, either 0 or 8.
+           (destructuring-bind (dst owner offset) operands
+             (load-home 2 owner)
+             (s390-check-tag c +list-tag+ bad-list)
+             (load-home 8 offset)
+             (s390-ril c #xc2e 8 (* 2 +cdr-offset+))       ; CLGFI R8,16
+             (s390-branch c 2 bad-list)
+             (s390-ri c #xa71 8 (1- (* 2 +cdr-offset+)))   ; TMLL R8,15
+             (s390-branch c 7 bad-list)
+             (octets c #xeb #x88 0 1 0 #x0c)               ; SRLG R8,R8,1
+             (s390-rxy c #xe304 2 (- +list-tag+) 2 8)      ; LG R2,-1(R8,R2)
+             (store-home dst 2)))
+          (:fixnum-add
+           ;; Both tag failures and overflow branch before committing DST.
+           (destructuring-bind (dst lhs rhs slow) operands
+             (load-home 2 lhs)
+             (load-home 3 rhs)
+             (s390-ri c #xa71 2 +fixnum-mask+)
+             (s390-branch c 7 slow)
+             (s390-ri c #xa71 3 +fixnum-mask+)
+             (s390-branch c 7 slow)
+             (s390-rre c #xb908 2 3)                       ; AGR
+             (s390-branch c 1 slow)
+             (store-home dst 2)))
+          ((:single-add :single-mul)
+           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+             (destructuring-bind (dst lhs rhs) operands
+               (load-home 2 lhs)
+               (load-home 3 rhs)
+               ;; The entire low word is the immediate single tag.
+               (s390-ril c #xc2f 2 +single-tag+)            ; CLFI
+               (s390-branch c 7 bad-number)
+               (s390-ril c #xc2f 3 +single-tag+)
+               (s390-branch c 7 bad-number)
+               ;; A short BFP operand is the high word of its FPR, which
+               ;; is where the tagged word keeps the float bits.
+               (s390-rre c #xb3c1 0 2)                      ; LDGR F0,R2
+               (s390-rre c #xb3c1 2 3)                      ; LDGR F2,R3
+               (s390-rre c (if (eq op :single-add) #xb30a #xb317) 0 2) ; AEBR/MEEBR
+               (s390-rre c #xb302 0 0)                      ; LTEBR: CC3 for NaN
+               (s390-rre c #xb3cd 2 0)                      ; LGDR R2,F0
+               (s390-ri c #xa74 14 5)                       ; BRC over the NaN
+               (s390-ril c #xc08 2 #x7fc00000)              ; IIHF: canonical NaN
+               (s390-ril c #xc09 2 +single-tag+)            ; IILF: retag
+               (store-home dst 2))))
           ((:add :sub)
            (destructuring-bind (dst lhs rhs) operands
              (let ((slow (gensym)) (done (gensym)))
@@ -1137,7 +1192,8 @@
                  (:call
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +s390x-results-0+)))))))
-          ((:return :save-values)
+          ((:return :save-values :inline-publish)
+           (when (eq op :inline-publish) (assert shuffle))
            (assert (< (length operands) +count-limit+))
            (when (eq op :save-values) (prepare 0))
            (unless operands (s390-lg c 2 +exec-nil+ 13))

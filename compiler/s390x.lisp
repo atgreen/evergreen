@@ -188,9 +188,7 @@
                 (egcl.abi::s390-ril c #xc2c 0 arity))     ; CGFI R0
             (branch 7 arity-error)
             (dotimes (i (min 6 arity)) (store-home i (nth i argument-registers)))
-            (loop for i from 6 below arity do
-              (egcl.abi::s390-lg c 8 (+ egcl.abi::+incoming+ (* 8 (- i 6))) egcl.abi::+s390-fp+)
-              (store-home i 8))
+            (egcl.abi::s390-incoming c arity #'store-home)
             (when (< arity homes)
               (egcl.abi::s390-lghi c 8 0)
               (loop for i from arity below homes do (store-home i 8)))))

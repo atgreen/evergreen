@@ -448,10 +448,13 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             Some([0xc2, 0x0c, a, b, c, d, 0xc0, 0x74, ..]) => u32::from_be_bytes([*a, *b, *c, *d]),
             _ => return Err(LoadError::Format),
         };
-        if arity > homes
-            || arity > STACK_ARGUMENT_LIMIT
-            || arity.saturating_sub(6) != incoming_words
-        {
+        // Beyond the stack argument limit one word holds the packed vector.
+        let expected = if arity > STACK_ARGUMENT_LIMIT {
+            1
+        } else {
+            arity.saturating_sub(6)
+        };
+        if arity > homes || expected != incoming_words {
             return Err(LoadError::Format);
         }
         arity..=arity
