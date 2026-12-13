@@ -33,6 +33,9 @@
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (setf (gethash (target-symbol (session-world s) "EGCL-EXT" "RAW-COMMAND-LINE-ARGUMENTS" t)
+                 (session-helpers s))
+        (lambda () (mapcar #'copy-seq *target-argv*)))
   (setf (gethash (target-symbol (session-world s) "EGCL" "%EXIT" t) (session-helpers s))
         (lambda (&optional (code 0))
           (throw 'target-exit (if (typep code '(signed-byte 63)) (ldb (byte 8 0) code) 0))))

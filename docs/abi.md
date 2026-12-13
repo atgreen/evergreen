@@ -406,10 +406,20 @@ Ordinary character I/O interprets T as the terminal. FORMAT treats
 T as standard output. The Lisp input cursor currently retains unread
 characters within its window until the line is exhausted.
 
+## Process arguments
+
+Primitive version 32 adds process mode 15 with no operands. It returns
+one fresh string containing the process arguments, each terminated by
+a NUL, including the program name and any empty arguments. Lisp splits
+it into fresh strings and conses for EGCL-EXT:RAW-COMMAND-LINE-ARGUMENTS.
+The CLI passes numeric operands before `--` to MAIN. The delimiter and
+subsequent arguments remain visible through this function at compile
+time and execution. No arguments are cached in a saved core.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 31. Layout 12 identifies packed bit vectors.
+primitive version 32. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

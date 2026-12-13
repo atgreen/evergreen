@@ -75,6 +75,7 @@ Usage: egcl [--repl [IMAGE [CORE]]]
        egcl [--trace] --cold IMAGE LAMBDA [NUMBER ...]
        egcl [--trace] --cold-file IMAGE SOURCE [NUMBER ...]
        egcl --version
+Use -- after script or cold-file operands to supply application arguments.
 --profile collects a T1 sample batch on stderr.
 --disassemble prints installed code for the requested entry without invoking it.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
@@ -212,6 +213,13 @@ fn cross_compile(
                     env!("CARGO_PKG_VERSION")
                 )?;
             }
+            // Preserve the invoking CLI's argv during host macro expansion.
+            input.write_all(b"(defparameter egcl.xc::*target-argv* '(")?;
+            for arg in env::args() {
+                let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
+                writeln!(input, "\"{escaped}\"")?;
+            }
+            input.write_all(b"))\n")?;
             input.write_all(PREVIEW.as_bytes())
         }
     })();
@@ -981,6 +989,9 @@ pub(super) fn run() -> Completion {
                         }
                         "rebuild-cold"
                     } else {
+                        if let Some(index) = inputs.iter().skip(1).position(|arg| arg == "--") {
+                            inputs.truncate(index + 1);
+                        }
                         "cold-file"
                     }
                 } else {
@@ -1006,7 +1017,9 @@ pub(super) fn run() -> Completion {
             "--entry" => entry = Some(args.next().ok_or("missing entry name")?),
             "--eval" | "--script" => {
                 let source = args.next().ok_or("missing source")?;
-                let argv = args.collect::<Vec<_>>();
+                let argv = args
+                    .take_while(|arg| flag != "--script" || arg != "--")
+                    .collect::<Vec<_>>();
                 if flag == "--eval" && (!argv.is_empty() || entry.is_some()) {
                     return Err("--eval takes one form and no entry name".into());
                 }

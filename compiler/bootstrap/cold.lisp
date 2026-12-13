@@ -147,6 +147,7 @@
                      (gethash (library-binding s sym) (session-helpers s)) fn)))
         (extension 'egcl::%exit #'egcl::%exit)
         (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
+        (extension 'egcl-ext:raw-command-line-arguments #'egcl-ext:raw-command-line-arguments)
         (extension 'egcl-ext:getcwd #'egcl-ext:getcwd)
         (extension 'egcl-ext:chdir #'egcl-ext:chdir)
         (extension 'egcl-ext:delete-directory #'egcl-ext:delete-directory)

@@ -12,6 +12,15 @@
 
 (defun %unsetenv (name) (%env-remove name))
 
+(defun %raw-command-line-arguments ()
+  ;; Scan backwards so PUSH builds the list in process order.
+  (let* ((text (%process-argv)) (end (1- (length text))) (args nil))
+    (loop for i downfrom (1- end) to -1 do
+      (when (or (= i -1) (= (char-code (char text i)) 0))
+        (push (subseq text (1+ i) end) args)
+        (setf end i)))
+    args))
+
 (defun %getcwd () (%current-directory))
 
 (defun %chdir (namestring)

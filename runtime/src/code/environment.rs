@@ -65,6 +65,14 @@ pub(super) unsafe extern "C" fn access(
         let value = match mode {
             3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
             4 => heap.string(env!("CARGO_PKG_VERSION")),
+            15 => {
+                let mut raw = String::new();
+                for arg in std::env::args_os() {
+                    raw.push_str(&arg.to_string_lossy());
+                    raw.push('\0');
+                }
+                heap.string(&raw)
+            }
             12 => {
                 // Share Rust's buffered stdin with the interactive reader.
                 let mut line = String::new();
