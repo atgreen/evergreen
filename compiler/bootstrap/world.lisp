@@ -6,7 +6,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (world (:constructor %world))
-  (private-package-index 0)
+  resident (private-package-index 0)
   (packages (make-hash-table :test #'equal))
   (names (make-hash-table))
   (symbols (make-hash-table))
@@ -43,7 +43,8 @@
     (when (gethash alias (world-packages world))
       (error "Duplicate target package name ~A" alias)))
   (let ((packages (mapcar (lambda (n) (lookup-package world n)) use))
-        (pkg (make-private-package world)))
+        (pkg (if (world-resident world) (make-package name :nicknames nicknames :use nil)
+                 (make-private-package world))))
     ;; Resolve conflicts before importing any inherited names. SHADOW
     ;; must create local symbols even for the names T and NIL.
     (shadow shadows pkg)
@@ -148,7 +149,7 @@
                     "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT" "LAMBDA-LIST-KEYWORDS"
                     "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*" "*STANDARD-INPUT*" "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*" "*TERMINAL-IO*"
                     "*DEBUG-IO*" "*QUERY-IO*" "*TRACE-OUTPUT*" "**" "***"
-                    "LISP-IMPLEMENTATION-TYPE" "LISP-IMPLEMENTATION-VERSION" "PROVIDE"
+                    "LISP-IMPLEMENTATION-TYPE" "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "LOAD"
                     "CLASS" "CLASS-NAME" "FIND-CLASS" "CLASS-OF" "STANDARD-CLASS" "BUILT-IN-CLASS"
                     "STANDARD-OBJECT" "SEQUENCE" "ARRAY" "FLOAT" "RATIONAL"
                     "DEFGENERIC" "DEFMETHOD" "CALL-NEXT-METHOD" "NEXT-METHOD-P"

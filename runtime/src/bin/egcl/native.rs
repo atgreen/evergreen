@@ -202,6 +202,9 @@ fn cross_compile(
             }
         }
         if save.is_some() {
+            input.write_all(include_bytes!(
+                "../../../../compiler/bootstrap/helpers.lisp"
+            ))?;
             input.write_all(include_bytes!("../../../../compiler/bootstrap/cold.lisp"))?;
             input.write_all(include_bytes!("../../../../compiler/bootstrap/cross.lisp"))
         } else {
@@ -688,6 +691,9 @@ fn execute(
             return Err("trailing core contents".into());
         }
         return Ok(None);
+    }
+    if can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE") {
+        w.enable_compiler().map_err(load_error)?;
     }
     let argv = if cold {
         w.enable_compiler().map_err(load_error)?;

@@ -8,3 +8,11 @@
             (dolist (file (rest group))
               (with-open-file (in (format nil "lisp/~A.lisp" file) :external-format :utf-8)
                 (loop for line = (read-line in nil) while line do (write-line line out)))))))
+
+;; The resident compiler shares the native helper installer. Exclude the
+;; standalone linker so the source bundle never includes itself.
+(when (second sb-ext:*posix-argv*)
+  (format t "(defun cold-resident-source () ~S)~%"
+          (with-open-file (in (second sb-ext:*posix-argv*) :external-format :utf-8)
+            (with-output-to-string (out)
+              (loop for line = (read-line in nil) while line do (write-line line out))))))

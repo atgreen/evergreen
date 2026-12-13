@@ -104,6 +104,8 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
+    (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
+      (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((equal op "READ-FROM-STRING") (world-reader-package w))
                       ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"

@@ -699,6 +699,27 @@ WITH-STANDARD-IO-SYNTAX leaves their bindings intact. Hosted scripts
 and providers supply their own source paths. Compiler image rebuilds
 omit this metadata to keep the output independent of build locations.
 
+A native file unit referencing CL:LOAD includes the T1 front end,
+emitter and helper installer. The linker compiles these from an embedded
+source bundle in a fresh lexical environment sharing the unit's output
+pools. This adds substantial compilation time to units using LOAD.
+The compiler's initializers run before user actions. Source DEFMACRO
+actions register their definitions in order for expansion on first use.
+
+LOAD accepts UTF-8 source paths and string input streams. It processes
+forms in :EXECUTE mode in the running window. The resident session
+shares package and symbol identities with the application, resolves
+calls to its prelinked functions, and retains new definitions for
+later loaded forms. Nested loads dynamically bind the load pathnames,
+package and readtable and restore the reader's current package on exit.
+Compile-time LOAD uses the compilation session instead. The native
+regression in `tests/selfhost/load.py` runs with no host tools on PATH.
+
+This path does not yet load binary FASLs or publish new functions to
+all prelinked callers. It inherits the helper compiler's restrictions
+on definitions such as DEFSTRUCT. Full external format support, printing
+each form's results and general file stream input remain incomplete.
+
 WITH-COMPILATION-UNIT evaluates its option forms before binding a
 dynamic unit with PROGV. Nested units share the enclosing object unless
 the first :OVERRIDE value is true. Expansion and execution both use
