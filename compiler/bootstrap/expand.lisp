@@ -45,13 +45,29 @@
 #+sbcl
 (defvar *target-runtime* nil)
 
-;; Expansion sees the current target function itself, not the forwarding
-;; closure used by direct calls to a possibly redefined source function.
-(defun target-fdefinition (s name)
+(defun check-target-function-name (s name)
   (unless (or (symbolp name)
               (and (consp name) (eq (car name) (standard-name s "SETF"))
                    (consp (cdr name)) (symbolp (second name)) (null (cddr name))))
     (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
+  name)
+
+(defun target-fmakunbound (s name)
+  (check-target-function-name s name)
+  ;; Keep forwarding cells alive for callers compiled before a later
+  ;; redefinition. Previously captured function objects remain callable.
+  (let ((link (gethash name (session-helper-links s))))
+    (when link (setf (car link) nil)))
+  (remhash name (session-helpers s))
+  (when (remhash name (session-macros s))
+    (setf (session-source-macros s)
+          (remove name (session-source-macros s) :key #'car)))
+  name)
+
+;; Expansion sees the current target function itself, not the forwarding
+;; closure used by direct calls to a possibly redefined source function.
+(defun target-fdefinition (s name)
+  (check-target-function-name s name)
   (or (gethash name (session-helpers s))
       ;; Shared primitives compile directly and need no helper binding.
       (case name
@@ -85,6 +101,8 @@
     ;; target macros and specials, without inheriting the caller's lexicals.
     (setf (gethash (standard-name s "FDEFINITION") (session-helpers s))
           (lambda (name) (target-fdefinition s name))
+          (gethash (standard-name s "FMAKUNBOUND") (session-helpers s))
+          (lambda (name) (target-fmakunbound s name))
           (gethash (standard-name s "SYMBOL-FUNCTION") (session-helpers s))
           (lambda (name)
             (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
