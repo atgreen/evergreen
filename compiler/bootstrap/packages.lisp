@@ -82,7 +82,7 @@
         (names (mapcar (lambda (key) (copy-seq (string key))) (cons name nicknames))))
     (dolist (key names)
       (when (target-find-package w key) (error 'package-error :package key)))
-    (let ((pkg (make-package (symbol-name (gensym "EGCL.XC.")) :use nil)) (done nil))
+    (let ((pkg (make-private-package w)) (done nil))
       (unwind-protect
            (progn
              (use-package parents pkg)

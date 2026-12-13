@@ -215,32 +215,32 @@
             (setf remaining (remove next remaining)))))
       (nreverse result))))
 
-(defun condition-accessor (s field name writer)
+(defun condition-accessor (s field name writer now loadp)
   (let ((object (gensym)) (value (gensym)))
     (install-definition s
       `(,(standard-name s "DEFUN") ,name ,(if writer (list value object) (list object))
          ,(if writer
               `(,(condition-symbol s "%SET-SLOT") ,object ',field ,value)
-              `(,(condition-symbol s "%SLOT-VALUE") ,object ',field))) nil t)))
+              `(,(condition-symbol s "%SLOT-VALUE") ,object ',field))) now loadp)))
 
-(defun condition-slot (s slot loadp)
+(defun condition-slot (s slot now loadp)
   (destructuring-bind (field &rest attrs) (if (symbolp slot) (list slot) slot)
     (unless (and (symbolp field) (evenp (length attrs)))
       (error "Malformed condition slot ~S" slot))
     (loop for (key value) on attrs by #'cddr do
       (case key
         ((:reader :writer :accessor)
-         (when loadp
-           (condition-accessor s field value (eq key :writer))
+         (when (or now loadp)
+           (condition-accessor s field value (eq key :writer) now loadp)
            (when (eq key :accessor)
-             (condition-accessor s field (list (standard-name s "SETF") value) t))))
+             (condition-accessor s field (list (standard-name s "SETF") value) t now loadp))))
         (:allocation
          (unless (eq value :instance) (error "Unsupported condition slot allocation ~S" value)))
         ((:initarg :initform :documentation :type))
         (otherwise (error "Unsupported condition slot option ~S" key))))
     (cons field (copy-list attrs))))
 
-(defun compile-condition-forms (s plan ordinal)
+(defun compile-condition-forms (s plan ordinal now loadp)
   ;; Compile nonliteral defaults and report bodies while the declaring
   ;; file's macros, specials and constants are still in scope. A subclass
   ;; in another file inherits the call, never the source expression.
@@ -248,7 +248,7 @@
     (labels ((helper (args body)
                (let ((name (condition-symbol s (format nil "%FORM-~D-~D" ordinal (incf index)))))
                  (install-definition s
-                   (list* (standard-name s "DEFUN") name args body) nil t)
+                   (list* (standard-name s "DEFUN") name args body) now loadp)
                  name))
              (initial (form)
                (if (or (keywordp form) (eq form t) (null form)
@@ -266,7 +266,7 @@
           (unless (eq (first report) 'lambda) (error "Invalid condition report ~S" report))
           (setf (condition-plan-report plan) (helper (second report) (cddr report))))))))
 
-(defun register-condition (s form loadp)
+(defun register-condition (s form loadp &optional now)
   (destructuring-bind (op name parents slots &rest options) form
     (declare (ignore op))
     (let* ((w (session-world s))
@@ -293,12 +293,19 @@
              (plan (make-condition-plan
                     :parents bases :precedence order :defaults (copy-list defaults)
                     :report (second (assoc :report options))
-                    :slots (loop for slot in slots collect (condition-slot s slot loadp)))))
+                    :slots (loop for slot in slots collect (condition-slot s slot now loadp)))))
         (if loadp
-            (progn
-              (push (cons name plan) (world-condition-plans w))
-              (compile-condition-forms s plan (length plans)))
-            (push (cons name plan) (session-compile-conditions s)))))))
+            (push (cons name plan) (world-condition-plans w))
+            (push (cons name plan) (session-compile-conditions s)))
+        (when (or loadp now)
+          ;; Keep compile-only default/report names disjoint from file ordinals.
+          (compile-condition-forms s plan (if loadp (length plans) (- -1 (length plans)))
+                                   now loadp))
+        (when now
+          (let ((ctor (condition-constructor s (cons (cons name plan) plans)
+                                             name (gensym "CONDITION"))))
+            (setf (gethash name (session-condition-constructors s))
+                  (compile-helper s (third ctor) (cdddr ctor)))))))))
 
 (defun seed-conditions (s)
   (dolist (spec '(("CONDITION") ("SERIOUS-CONDITION" "CONDITION")
@@ -374,4 +381,7 @@
                                  (,(standard-name s "APPLY") (function ,ctor) ,args)
                                  ,dispatch)))
     (install-definition s `(,def ,(condition-symbol s "%MAKE-CONDITION") (,type &rest ,args)
-                             ,dispatch) nil t)))
+                             ,dispatch) nil t)
+    (install-definition s
+      `(,def ,(condition-symbol s "%CONDITION-NAMES") () ',(mapcar #'car plans))
+      nil t)))

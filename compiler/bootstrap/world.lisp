@@ -6,6 +6,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (world (:constructor %world))
+  (private-package-index 0)
   (packages (make-hash-table :test #'equal))
   (names (make-hash-table))
   (symbols (make-hash-table))
@@ -23,12 +24,18 @@
 (defun select-package (world name)
   (setf (world-current world) (lookup-package world name)))
 
+(defun make-private-package (world)
+  ;; A session may rebind *GENSYM-COUNTER*. Other worlds can still
+  ;; own physical packages in the same host registry.
+  (loop for name = (format nil "EGCL.XC.~D" (incf (world-private-package-index world)))
+        unless (find-package name) return (make-package name :use nil)))
+
 (defun define-package (world name &key nicknames use exports shadows shadowing-imports imports interns)
   (dolist (alias (cons name nicknames))
     (when (gethash alias (world-packages world))
       (error "Duplicate target package name ~A" alias)))
   (let ((packages (mapcar (lambda (n) (lookup-package world n)) use))
-        (pkg (make-package (symbol-name (gensym "EGCL.XC.")) :use nil)))
+        (pkg (make-private-package world)))
     ;; Resolve conflicts before importing any inherited names. SHADOW
     ;; must create local symbols even for the names T and NIL.
     (shadow shadows pkg)

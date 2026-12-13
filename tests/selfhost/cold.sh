@@ -185,6 +185,25 @@ cat >undefined.lisp <<'LISP'
   (handler-case (missing 1 2)
     (undefined-function (c) (cell-error-name c))))
 LISP
+cat >custom.lisp <<'LISP'
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (define-condition sample (simple-condition style-warning)
+    ((a :reader sample-a :initarg :a) (b))
+    (:default-initargs :a (+ 40 2))
+    (:report (lambda (c stream) (format stream "id=~D" (sample-a c)))))
+  (defun inspect-sample ()
+    (let ((c (make-condition 'sample :format-control "sample")))
+      (list (sample-a c) (slot-boundp c 'b)
+            (simple-condition-format-control c)
+            (typep c 'style-warning)
+            (handler-case (signal c) (sample () :caught))
+            (handler-case (signal 'sample :a 43) (sample (obj) (sample-a obj)))))))
+(defmacro host-condition () (list 'quote (inspect-sample)))
+(defun main () (values (host-condition) (inspect-sample)))
+LISP
+file custom.lisp >actual
+expected='(42 NIL "sample" T :CAUGHT 43)'
+printf '%s\n' "$expected" "$expected" | diff -u - actual
 file undefined.lisp >actual
 diff -u <(echo MISSING) actual
 bad_file '(defun main () (missing))' 'Undefined function MISSING'

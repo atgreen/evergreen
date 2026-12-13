@@ -14,6 +14,25 @@
             nil)
           nil)))
 
+(defun %condition-name-p (type)
+  (dolist (name (%condition-names))
+    (when (eq name type) (return t))))
+
+;;; A computed type is resolved at the point of the call. Unknown
+;;; type specifiers must not silently fail a handler's match.
+(defun %typep (object type &optional environment)
+  (%require (null environment))
+  (cond ((eq type t) t)
+        ((null type) nil)
+        ((%condition-name-p type) (%match object type))
+        ((eq type 'symbol) (symbolp object))
+        ((eq type 'character) (characterp object))
+        ((eq type 'string) (stringp object))
+        ((eq type 'list) (listp object))
+        ((eq type 'cons) (consp object))
+        ((eq type 'function) (functionp object))
+        (t (error "Unsupported runtime type specifier ~S" type))))
+
 (defun %argument (args keys)
   (loop while args do
     (let ((names keys))

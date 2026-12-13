@@ -527,6 +527,17 @@ own Lisp library bodies for private operations such as CHECK-TYPE
 failure and hash table writes. Relocating the private handler,
 restart and association stacks to the running compiler lets an
 expander invoke STORE-VALUE and resume in the same dynamic context.
+
+DEFINE-CONDITION installs constructors and accessors in the active
+session for compile-time definitions. Generated calls share the
+condition library's slot protocol and unbound marker. A computed
+TYPEP can match a session condition by its symbol or a built-in
+condition from the image. Unsupported computed types signal an error.
+
+Private package names use a per-world index and skip occupied names
+in the host registry. Resetting *GENSYM-COUNTER* during compilation
+cannot reuse a live package name.
+
 Source function calls in native helpers share a session-local cell
 per name. The cell holds a variadic forwarding closure and the current
 definition. Publication follows successful compilation, allowing

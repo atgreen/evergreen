@@ -4,13 +4,35 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == conditions ]]; then
+            sed '/^(in-package :uiop\/version)/q' "$root/lisp/asdf.lisp" >"$work/conditions.lisp"
+            cat >>"$work/conditions.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun match-probe ()
+    (let ((c (make-condition 'uiop/utility::simple-style-warning :format-control "sample")))
+      (list (uiop/utility:match-condition-p 'warning c)
+            (uiop/utility:match-condition-p 'uiop/utility::simple-style-warning c)
+            (uiop/utility:match-condition-p 'type-error c)
+            (uiop/utility:match-condition-p "sample" c)
+            (uiop/utility:match-condition-p "other" c)
+            (uiop/utility:match-condition-p (vector "WARNING" "CL") c)
+            (uiop/utility:call-with-muffled-conditions
+             (lambda () (warn c) :done) '(style-warning))))))
+(defmacro host-match () (list 'quote (match-probe)))
+(defun main () (values (host-match) (match-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/conditions.lisp" >"$work/result"
+            printf '(T T NIL T NIL T :DONE)\n(T T NIL T NIL T :DONE)\n' | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == classes ]]; then
             sed '/^;;; Hash-tables/,$d' "$root/lisp/asdf.lisp" >"$work/classes.lisp"
@@ -189,7 +211,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
