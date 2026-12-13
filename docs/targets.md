@@ -32,7 +32,9 @@ five ABI versions, definition, revision, arity and canonical home count.
 Each following triple gives a unit-relative byte offset, kind and payload.
 Kind 0 starts a body with its tagged word count. Kind 1 names a linkage
 slot. Kind 2 requests a revocation word. Kinds 3 and 4 mark managed return
-and poll PCs. Only kinds 0 and 1 have nonzero payloads.
+and poll PCs. Kind 5 marks a return that captures a result packet.
+The loader checks the transfer branch and distinguishes capture from
+a primary or forwarded result. Only kinds 0 and 1 have nonzero payloads.
 
 The runtime checks the frame prologue and initialization, derives expected
 records from instruction sequences, verifies maps, patches ADRP/LDR pairs,

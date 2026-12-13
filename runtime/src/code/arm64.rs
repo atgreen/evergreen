@@ -34,6 +34,21 @@ fn words(bytes: &[u8]) -> Result<Vec<u32>, LoadError> {
         .collect())
 }
 
+const fn helper_load(offset: u32) -> u32 {
+    0xf9400389 | ((offset / 8) << 10) // LDR X9,[X28,#offset]
+}
+
+// Move the three results and count to the C ABI without losing X0-X2.
+const CAPTURE: [u32; 7] = [
+    0xaa0203e4,
+    0xaa0603e3,
+    0xaa0103e2,
+    0xaa0003e1,
+    0xaa1c03e0,
+    helper_load(EXEC_CAPTURE),
+    0xd63f0120,
+];
+
 struct Unit {
     definition: u32,
     revision: u32,
@@ -110,11 +125,34 @@ impl Unit {
             }
             let before = &code[..i];
             let (site, kind) = if before.ends_with(&[0x90000009, 0xf9400127, 0xf84050e9]) {
-                (Site::Return, 3)
+                // A transfer must escape before either result consumer runs.
+                let Some((&status, mut after)) = code[i + 1..].split_first() else {
+                    return Err(LoadError::Format);
+                };
+                if status & 0xff00001f != 0xb5000008 {
+                    return Err(LoadError::Format);
+                }
+                if after
+                    .first()
+                    .is_some_and(|op| op & 0xffc003ff == 0x910003ff)
+                {
+                    after = &after[1..]; // reclaim stack arguments
+                }
+                (
+                    Site::Return,
+                    if after.starts_with(&CAPTURE) { 5 } else { 3 },
+                )
             } else if before
                 .ends_with(&[0xf9402b89, 0xb40000e9, 0xaa1c03e0, 0xaa1d03e1, 0x10000042])
             {
                 (Site::Poll, 4)
+            } else if code[..=i].ends_with(&CAPTURE) {
+                continue;
+            } else if [EXEC_PREPARE, EXEC_RESTORE]
+                .into_iter()
+                .any(|offset| before.ends_with(&[0xaa1c03e0, helper_load(offset)]))
+            {
+                continue; // packet helpers cannot poll
             } else if before.ends_with(&[0xf9403389]) {
                 continue; // noncollecting arithmetic helper
             } else {

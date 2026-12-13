@@ -406,8 +406,16 @@ a ratio miss and collects across the recovered frame. A poll barrier
 uses the incoming canonical homes after GC rewrites them and resumes
 after the successful poll. The tests exercise replacement in a child
 and at an active poll with aliased register and stack arguments.
-Only fixed-arity frames with empty packet stacks are covered. Inline
-recovery remains open under eg2-n1l.
+Fixed-arity callers may reserve a traced packet before a call. On
+normal return they capture X0–X2, X6 and the scratch tail before the
+revocation test. A transfer skips capture. A forwarding call leaves
+the count and result locations intact. A consumer either restores
+the complete packet or binds selected positions with NIL padding.
+The compiler compares packet depth at each exit with the corresponding
+canonical snapshot. Recovery preserves the execution's packet stack.
+The installed probes include 130 results, a guard failure with a live
+packet, nested packets and a moving object rooted only in a saved tail.
+Inline recovery and dynamic transfers remain open under eg2-n1l.
 
 ### Assigned x86-64 frame exits
 
