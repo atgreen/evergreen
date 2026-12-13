@@ -253,3 +253,72 @@ fn promotion_preflight_traces_instance_slots_before_moving() {
     assert_eq!(heap.identity_hash(roots[0]), Some(hash));
     assert_eq!(heap.fields(heap.slot(roots[0], 0).unwrap()), Some((2, 4)));
 }
+
+#[test]
+fn vector_cycles_and_card_boundaries() {
+    let mut heap = ConsSpace::new(4);
+    let vector = heap.vector(65, heap.nil()).unwrap();
+    let hash = heap.identity_hash(vector).unwrap();
+    let obj = heap.instance(8, &[vector]).unwrap();
+    assert!(heap.store_element(vector, 0, obj));
+    assert!(heap.store_element(vector, 64, vector));
+    let mut roots = [vector];
+    for i in 0..2 {
+        let before = roots[0];
+        let report = heap.collect(&mut roots, false).unwrap();
+        assert_eq!((report.instance_moves, report.vector_moves), (1, 1));
+        let v = roots[0];
+        assert_ne!(v, before);
+        assert_eq!(heap.element(v, 64), Some(v));
+        assert_eq!(heap.identity_hash(v), Some(hash));
+        let slot = heap.element(v, 0).unwrap();
+        assert_eq!(heap.slot(slot, 0), Some(v));
+        if i == 0 {
+            let text = heap.string("young").unwrap();
+            assert!(heap.store_element(v, 61, text));
+        }
+    }
+    let old = roots[0];
+    let pair = heap.cons(42, old).unwrap();
+    assert!(heap.store_element(old, 62, pair));
+    assert!(heap.store_element(old, 63, pair));
+    for n in [2, 1, 0] {
+        let report = heap.collect(&mut roots, false).unwrap();
+        assert_eq!(report.scanned_cards, n);
+        let text = heap.element(old, 61).unwrap();
+        assert_eq!(heap.string_value(text).as_deref(), Some("young"));
+        let link = heap.element(old, 62).unwrap();
+        assert_eq!(heap.element(old, 63), Some(link));
+        assert_eq!(heap.fields(link), Some((42, old)));
+    }
+    heap.collect(&mut [], true).unwrap();
+    assert_eq!(heap.identity_hash(old), None);
+    assert_eq!(heap.element(old, 64), None);
+}
+
+#[test]
+fn vector_shape_and_storage_domains() {
+    let mut heap = ConsSpace::new(1);
+    assert!(heap.vector(usize::MAX, 0).is_none());
+    for n in [0, 1, 2, 3] {
+        let v = heap.vector(n, 42).unwrap();
+        assert_eq!(heap.instance_layout(v), None);
+        assert_eq!(heap.slot(v, 0), None);
+        assert!(!heap.store_slot(v, 0, 20));
+        for index in 0..n {
+            assert_eq!(heap.element(v, index), Some(42));
+        }
+        for index in [n, usize::MAX] {
+            assert!(!heap.store_element(v, index, 22));
+            assert_eq!(heap.element(v, index), None);
+        }
+    }
+    for value in [
+        heap.instance(8, &[0]).unwrap(),
+        heap.string("s").unwrap(),
+        heap.nil(),
+    ] {
+        assert_eq!(heap.element(value, 0), None);
+        assert!(!heap.store_element(value, 0, 42));
+    }
+}

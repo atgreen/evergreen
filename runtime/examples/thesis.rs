@@ -1,9 +1,5 @@
 //! Linux x86-64 measurement adapter for trusted, locally generated kernels.
-use egcl_runtime::{
-    code::Window,
-    data::{SimpleVector, rational_parts},
-    object::verify,
-};
+use egcl_runtime::{code::Window, data::rational_parts, object::verify};
 use std::{env, fs, path::Path, time::Instant};
 
 mod common;
@@ -36,14 +32,14 @@ fn main() {
     let install = start.elapsed().as_nanos();
     let text = w.text(id).unwrap();
     fs::write(dir.join(format!("{prefix}-{tier}.bin")), text).unwrap();
-    let mut v = SimpleVector::new(8192);
+    let v = w.conses.vector(8192, 0).unwrap();
     let mut seed = 42u32;
     let mut total = 0;
     let mut delta = 0;
     for i in 0..8192 {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let x = (seed >> 24) as usize;
-        v.set(i, x << 1);
+        assert!(w.conses.store_element(v, i, x << 1));
         total += x;
         if i == 777 {
             delta = x;
@@ -51,10 +47,10 @@ fn main() {
     }
     let n = 8388608usize;
     let expected = total * (n / 8192);
-    let args = [n << 1, v.tagged(), 0];
+    let args = [n << 1, v, 0];
     let inputs = &args[..if named { 2 } else { 3 }];
     // Caller and callee are trusted outputs of the local cross-compiler.
-    // The simple vector is pinned throughout and contains only numbers.
+    // The managed vector stays live in a run without collection.
     let run = |w: &mut Window| unsafe { w.invoke(id, inputs) }.unwrap()[1];
     let first = Instant::now();
     assert_eq!(run(&mut w), expected << 1);
@@ -92,10 +88,11 @@ fn main() {
     // Declared kernels must keep each element a fixnum.
     let declared = tier == "EGCL";
     let change = if declared { 2 } else { 1 };
-    v.set(
+    assert!(w.conses.store_element(
+        v,
         777,
         w.numbers.rational((2 * delta + change) as i128, 2).unwrap(),
-    );
+    ));
     assert_eq!(run(&mut w), (expected + change * n / 16384) << 1);
     if declared {
         assert_eq!(w.last_deopts, 0);
@@ -108,9 +105,8 @@ fn main() {
             .install(verify(&load("REPLACEMENT-BASE")).unwrap())
             .unwrap();
         w.bind(0, sub).unwrap();
-        // Re-read the vector tag after the mutation. The generic result may
-        // be a pinned ratio, so the arena must outlive result decoding.
-        let result = unsafe { w.invoke(id, &[8192 << 1, v.tagged()]) }.unwrap()[1];
+        // Keep the ratio arena alive through result decoding.
+        let result = unsafe { w.invoke(id, &[8192 << 1, v]) }.unwrap()[1];
         let expected = if declared {
             (-(total as i128 + 1), 1)
         } else {
