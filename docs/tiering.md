@@ -541,8 +541,10 @@ Select a tagged literal, proven arithmetic or a shared template. The
 x86-64 arithmetic result is tied to the first operand and clobbers flags.
 Use sign-extended immediates when the tagged value fits. AArch64 selects
 independent results and unshifted 12-bit unsigned add/sub immediates.
-Only x86-64 has an executable encoder here. Template operations currently
+Both backends consume the assigned graph. By default shared templates
 require canonical homes and conservatively clobber all registers.
+Selected comparisons, standalone polls and short returns have narrower
+contracts.
 
 The stack assignment coalesces all versions of a home, so synthetic
 preheaders and edge moves emit no bytes. Original site IDs, polls and
@@ -715,6 +717,17 @@ At equal starts, give incoming values first choice of their previous
 slots. The verifier still sorts all assigned intervals by physical
 location and start and checks for overlap independently. See the
 [assignment measurements](../bench/allocator/README.md#register-occupancy-and-spill-reuse).
+
+A terminal RETURN of up to three values consumes allocated locations
+directly. Its parallel move may read the same value more than once.
+A return alone contributes no ordinary register demand. After coloring,
+try spare secondary and tertiary result registers for computed values
+with no other demand or forced homes, then any free register for the
+whole range. Keep the primary register reserved for legalization. If
+no register fits, load from the existing home. The verifier replays the
+shuffle from the assigned sources. A longer return can call a helper to
+grow the tail, so all sources must still occupy canonical homes there.
+Saved packets and inline publication keep their own full clobbers.
 
 The optional `*prefer-ties*` policy considers register-demanding copies,
 two-address operands and guarded x86-64 arithmetic with distinct inputs.

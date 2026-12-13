@@ -116,6 +116,11 @@ fn native_pipeline() {
         .install_specialized(verify(&files["SPILL-CHAIN-T2"]).unwrap(), base, &[])
         .unwrap();
     pressure::check(&mut loops, [base, hot]);
+    let base = loops.install(verify(&files["PREFIX-T1"]).unwrap()).unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["PREFIX-T2"]).unwrap(), base, &[])
+        .unwrap();
+    pressure::prefix(&mut loops, [base, hot]);
     let base = loops.install(verify(&files["ROTATE-T1"]).unwrap()).unwrap();
     let [off, on] = ["ROTATE-OFF", "ROTATE-ON"].map(|key| {
         loops
