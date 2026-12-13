@@ -12,6 +12,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
 tests/selfhost/readtable.sh "$out/image"
+python3 tests/selfhost/exit.py "$out/image"
 cp -f tests/selfhost/stdio.lisp "$out/stdio.lisp"
 cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
 "$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"

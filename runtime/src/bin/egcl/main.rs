@@ -6,9 +6,10 @@ fn main() -> std::process::ExitCode {
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     let result = native::run();
     #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-    let result: Result<(), String> = Err("the preview requires Linux x86-64".into());
+    let result: Result<Option<u8>, String> = Err("the preview requires Linux x86-64".into());
     match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        Ok(None) => std::process::ExitCode::SUCCESS,
+        Ok(Some(status)) => std::process::ExitCode::from(status),
         Err(message) => {
             if !message.is_empty() {
                 eprintln!("egcl: {message}");

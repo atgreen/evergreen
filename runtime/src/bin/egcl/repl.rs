@@ -38,7 +38,10 @@ fn initialize(
             transcript: None,
             restore,
         }),
-    )
+    )?
+    .map_or(Ok(()), |code| {
+        Err(format!("unexpected exit {code} during core initialization"))
+    })
 }
 
 pub(super) fn run(
@@ -47,7 +50,7 @@ pub(super) fn run(
     unhandled: Option<usize>,
     path: &str,
     optional: bool,
-) -> Result<(), String> {
+) -> Completion {
     let tty = std::io::stdin().is_terminal();
     let mut image = Window::interactive().map_err(load_error)?;
     let mut initialized = false;
@@ -92,11 +95,11 @@ pub(super) fn run(
                 return if continuation {
                     Err("incomplete form at EOF".into())
                 } else {
-                    Ok(())
+                    Ok(None)
                 };
             }
             if !continuation && source.trim() == ":quit" {
-                return Ok(());
+                return Ok(None);
             }
         }
         let text = compiler
@@ -124,6 +127,9 @@ pub(super) fn run(
                 continue;
             }
         };
+        if let Some(status) = exit_status(compiler, unhandled, &values) {
+            return Ok(Some(status));
+        }
         if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
             && compiler.symbol(index) == Some(*tag)
         {
@@ -165,7 +171,7 @@ pub(super) fn run(
                         restore: None,
                     }),
                 );
-                if !installed {
+                if !installed || matches!(result, Ok(Some(_))) {
                     return result;
                 }
                 initialized = true;

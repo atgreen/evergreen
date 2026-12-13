@@ -33,6 +33,9 @@
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (setf (gethash (target-symbol (session-world s) "EGCL" "%EXIT" t) (session-helpers s))
+        (lambda (&optional (code 0))
+          (throw 'target-exit (if (typep code '(signed-byte 63)) (ldb (byte 8 0) code) 0))))
   (setf (world-pathname-reader (session-world s)) #'%pathname)
   (let ((table (%make-class-table (lambda (x) (standard-name s (symbol-name x))))))
     (setf (gethash (standard-name s "CLASS-OF") (session-helpers s))
@@ -456,4 +459,11 @@
         (format *error-output* "egcl: ~A~%" e)
         (sb-ext:exit :code 1)))))
 
-(preview)
+;; A target compile-time exit must leave the SBCL host via its driver.
+;; This short reply is distinct from the native unit stream.
+(let ((status (catch 'target-exit (preview) nil)))
+  (when status
+    (let ((out (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))))
+      (write-sequence #(69 88 73 84) out) ; EXIT
+      (write-byte status out)
+      (finish-output out))))

@@ -82,13 +82,26 @@ Use --tier osr to enter assigned T2 on the third visit to a loop header.
 Default entry MAIN, default tier T1. Both cold modes run Lisp without SBCL.
 Use trusted sources and images only.";
 
+// None means normal completion. An explicit zero must also stop a REPL.
+type Completion = Result<Option<u8>, String>;
+
+fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Option<u8> {
+    if let [tag, code] = values
+        && window.symbol(boundary?) == Some(*tag)
+        && code & 1 == 0
+    {
+        return Some((code >> 1) as u8);
+    }
+    None
+}
+
 fn compile_and_run(
     args: [&str; 4],
     providers: &[String],
     argv: &[String],
     trace: bool,
     profile: bool,
-) -> Result<(), String> {
+) -> Completion {
     cross_compile(args, providers, argv, trace, profile, None)
 }
 
@@ -101,7 +114,7 @@ fn cross_compile(
     trace: bool,
     profile: bool,
     save: Option<&str>,
-) -> Result<(), String> {
+) -> Completion {
     let mut child = Command::new("sbcl")
         .args(["--script", "/dev/stdin"])
         .args(args)
@@ -205,6 +218,10 @@ fn cross_compile(
     // In profile mode the compiler closes its output after the unit and
     // waits for a single batch on stdin. Closing input on every error path
     // also releases the child when verification or entry fails.
+    let compile_exit = |bytes: &[u8]| match bytes {
+        [b'E', b'X', b'I', b'T', status] => Some(*status),
+        _ => None,
+    };
     let run = if profile && written.is_ok() {
         let mut bytes = Vec::new();
         Some(
@@ -214,7 +231,10 @@ fn cross_compile(
                 .unwrap()
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())
-                .and_then(|_| execute(&bytes, args[3], argv, trace, Some(&mut input), false, None)),
+                .and_then(|_| match compile_exit(&bytes) {
+                    Some(status) => Ok(Some(status)),
+                    None => execute(&bytes, args[3], argv, trace, Some(&mut input), false, None),
+                }),
         )
     } else {
         None
@@ -229,8 +249,11 @@ fn cross_compile(
         });
     }
     written.map_err(|e| e.to_string())?;
+    if let Some(status) = compile_exit(&output.stdout) {
+        return Ok(Some(status));
+    }
     if let Some(path) = save {
-        return save_cold(path, &output.stdout);
+        return save_cold(path, &output.stdout).map(|_| None);
     }
     run.unwrap_or_else(|| {
         execute(
@@ -423,7 +446,7 @@ fn execute(
     profile: Option<&mut dyn Write>,
     listing: bool,
     image: Option<Interactive<'_>>,
-) -> Result<(), String> {
+) -> Completion {
     // One compiler per CLI process. The nested file execution and REPL
     // windows inherit the image identity, never a hash of the user's file.
     static COMPILER_ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -586,7 +609,7 @@ fn execute(
     }
     let selected = bodies[entry];
     if listing {
-        return disassemble(w, selected, &names[entry], tier);
+        return disassemble(w, selected, &names[entry], tier).map(|_| None);
     }
     if trace {
         let tier = if tier == "T2-stack" {
@@ -607,7 +630,7 @@ fn execute(
     if repl {
         w.enable_compiler().map_err(load_error)?;
         if dump {
-            return repl::dump(w, entry, &args[0]);
+            return repl::dump(w, entry, &args[0]).map(|_| None);
         }
         return repl::run(w, entry, unhandled, &args[0], implicit);
     }
@@ -620,7 +643,7 @@ fn execute(
         {
             return Err("trailing core contents".into());
         }
-        return Ok(());
+        return Ok(None);
     }
     let argv = if cold {
         w.enable_compiler().map_err(load_error)?;
@@ -711,6 +734,9 @@ fn execute(
         }
         .to_string()
     })?;
+    if let Some(status) = exit_status(w, unhandled, &values) {
+        return Ok(Some(status));
+    }
     if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
         && w.symbol(index) == Some(*tag)
     {
@@ -726,20 +752,20 @@ fn execute(
         };
         let unit = cold_unit(w, *fields)?;
         if rebuild {
-            return save_cold(&args[1], &unit);
+            return save_cold(&args[1], &unit).map(|_| None);
         }
         return execute(&unit, "T1", &args[1..], trace, None, false, None);
     }
     if cold {
-        return run_cold(w, &values, &args[1..], trace);
+        return run_cold(w, &values, &args[1..], trace).map(|_| None);
     }
     if interactive && feedback_silent {
-        return Ok(());
+        return Ok(None);
     }
     for v in values {
         println!("{}", display(w, v, 0)?);
     }
-    Ok(())
+    Ok(None)
 }
 
 fn save_cold(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -866,7 +892,7 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
 #[path = "repl.rs"]
 mod repl;
 
-pub(super) fn run() -> Result<(), String> {
+pub(super) fn run() -> Completion {
     let mut args = env::args().skip(1);
     if args.len() == 0
         || matches!(
@@ -915,14 +941,14 @@ pub(super) fn run() -> Result<(), String> {
         match flag.as_str() {
             "--help" | "-h" => {
                 println!("{HELP}");
-                return Ok(());
+                return Ok(None);
             }
             "--version" => {
                 println!(
                     "Evergreen Common Lisp {} (R1 preview)",
                     env!("CARGO_PKG_VERSION")
                 );
-                return Ok(());
+                return Ok(None);
             }
             "--build-cold" | "--cold" | "--cold-file" | "--rebuild-cold" => {
                 if profile || listing || tier != "T1" || entry.is_some() || !providers.is_empty() {

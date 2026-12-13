@@ -125,6 +125,11 @@
     (%write-diagnostic (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
     nil))
 
+;; Return to the embedding boundary through normal Lisp cleanup. Two
+;; values distinguish an exit request from a three-value condition.
+(defun %exit (&optional (code 0))
+  (throw '%unhandled (values '%unhandled (if (typep code 'fixnum) code 0))))
+
 (defun %error (datum &rest args)
   (let ((condition (%coerce-condition datum args 'simple-error)))
     (%dispatch condition)

@@ -435,6 +435,13 @@ empty input stream so they cannot consume SBCL’s compiler script.
 Native expanders can read the process input. Terminal designators,
 Gray dispatch and nonblocking I/O remain separate work.
 
+`EGCL::%EXIT` unwinds to the outer condition boundary. Its two values
+(the boundary symbol and a fixnum) distinguish it from a three-value
+unhandled condition. The CLI flushes captured output and returns the low
+byte of the status, defaulting to zero. Even zero ends the REPL. A host
+expander sends an EXIT reply to the driver. Embedded Lisp code never
+calls the operating system's process termination function directly.
+
 The Linux compiler and preview advertise both :UNIX and :LINUX.
 Printer controls *PRINT-READABLY* and *PRINT-ESCAPE* start at NIL
 and T. PRINT-UNREADABLE-OBJECT uses an identity hash for :IDENTITY,

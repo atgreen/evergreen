@@ -19,7 +19,7 @@
          (home (and pkg (public-package-name (session-world s) pkg)))
          (fn (gethash name (session-helpers s))))
     (if (or (null home)
-            (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL-EXT" "EGCL-CLTL2") :test #'equal))
+            (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-CLTL2") :test #'equal))
         fn
         (let* ((links (session-helper-links s))
                (cell (or (gethash name links)
@@ -99,6 +99,8 @@
           (gethash keywords (world-names world)) "KEYWORD"
           (gethash user (world-names world)) "COMMON-LISP-USER"
           (gethash cl (world-names world)) "COMMON-LISP"
+          (gethash "EGCL" (world-packages world)) (find-package "EGCL")
+          (gethash (find-package "EGCL") (world-names world)) "EGCL"
           (gethash "EGCL-EXT" (world-packages world)) (find-package "EGCL-EXT")
           (gethash (find-package "EGCL-EXT") (world-names world)) "EGCL-EXT"
           (gethash "EGCL-CLTL2" (world-packages world)) cltl2
@@ -143,6 +145,7 @@
       (flet ((extension (sym fn)
                (setf (gethash sym (session-helpers s)) fn
                      (gethash (library-binding s sym) (session-helpers s)) fn)))
+        (extension 'egcl::%exit #'egcl::%exit)
         (extension 'egcl-ext::%build-fingerprint #'egcl-ext::%build-fingerprint)
         (extension 'egcl-ext:getcwd #'egcl-ext:getcwd)
         (extension 'egcl-ext:chdir #'egcl-ext:chdir)
