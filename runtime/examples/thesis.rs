@@ -29,9 +29,10 @@ fn main() {
     }
     let original = w.install(verify(&base).unwrap()).unwrap();
     let id = match tier.as_str() {
-        "BASE" => original,
+        "BASE" | "TRAIN" => original,
         "SSA" => w.install(verify(&variant).unwrap()).unwrap(),
-        "SPEC" | "REG" | "EGCL" | "FOUR" | "TOP" | "BOTTOM" | "TOP-T2" | "BOTTOM-T2" => w
+        "PGO" | "PGO4" | "SPEC" | "REG" | "EGCL" | "FOUR" | "TOP" | "BOTTOM" | "TOP-T2"
+        | "BOTTOM-T2" => w
             .install_specialized(verify(&variant).unwrap(), original, &[callee])
             .unwrap(),
         _ => panic!("unknown tier"),
@@ -65,6 +66,10 @@ fn main() {
     assert_eq!(run(&mut w), expected << 1);
     let first_ns = first.elapsed().as_nanos();
     assert_eq!(w.last_deopts, 0);
+    if tier == "TRAIN" {
+        println!("{}", w.drain_profile_batch());
+        return;
+    }
     println!("READY");
     sync();
     // No GC is enabled for the timed kernels. Both allocation cursors
@@ -111,7 +116,7 @@ fn main() {
     if declared {
         assert_eq!(w.last_deopts, 0);
     }
-    if tier == "SPEC" {
+    if matches!(tier.as_str(), "SPEC" | "PGO" | "PGO4") {
         assert_eq!(w.last_deopts, 1);
     }
     if named {

@@ -20,7 +20,9 @@ GROUPS = {"ARITHMETIC": ("ORIGINAL", "U8", "GROUP2", "GROUP4", "GROUP8", "SBCL3"
 ROTATION = {k: ("BASE", "REG", "TOP", "BOTTOM") for k in ("ARITHMETIC", "SIDE", "NAMED")}
 ROTATION["NAMED"] += ("TOP-T2", "BOTTOM-T2")
 GROUPING = {k: ("BASE", "REG", "TOP", "FOUR") for k in ("ARITHMETIC", "SIDE")}
-STUDIES = {"grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+TRAINED = {k: ("TOP", "FOUR", "PGO", "PGO4", "REG") for k in ("ARITHMETIC", "SIDE")}
+TRAINED["ARITHMETIC"] += ("SPEED", "TYPED")
+STUDIES = {"trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
            "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
@@ -101,6 +103,18 @@ def timed_process(directory, cmd, counters, sbcl=False, compile_ns=None, events=
     return [*row, compile_ns, *(values.get(e, "NA") for e in events)]
 
 
+def train(directory, kernel):
+    sp.run(["sbcl", "--script", "../bench/driver.lisp", directory / "abi.lisp",
+            str(directory) + "/", kernel, "TRAIN"], cwd="runtime", check=True,
+           stdout=sp.DEVNULL)
+    batch = sp.check_output(["target/release/examples/thesis", directory, kernel, "TRAIN"],
+                            text=True)
+    if not batch.startswith("(:egcl-profile 1 "):
+        raise ValueError("Missing T1 observations")
+    (directory / f"{kernel}.profile").write_text(batch)
+    return batch
+
+
 def run(args):
     os.chdir(ROOT)
     sp.run(["cargo", "build", "--release", "--offline", "--example", "thesis"], check=True)
@@ -109,6 +123,10 @@ def run(args):
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x") as file:
         directory = Path(tmp)
         sp.run(["sbcl", "--script", "abi/generate.lisp", directory], check=True)
+        if args.study == "trained":
+            with args.output.with_suffix(".profiles").open("x") as profiles:
+                for kernel in TRAINED:
+                    profiles.write(f"({kernel} {train(directory, kernel).strip()})\n")
         output = csv.writer(file, lineterminator="\n")
         output.writerow(COLUMNS)
         for block in range(args.blocks):

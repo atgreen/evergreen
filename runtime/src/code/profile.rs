@@ -46,6 +46,30 @@ impl Site {
 }
 
 impl Window {
+    /// Serialize one owner-drained epoch for the Lisp optimizer.
+    pub fn drain_profile_batch(&mut self) -> String {
+        let mut batch = String::from("(:egcl-profile 1");
+        for (site, counts) in self.drain_profiles() {
+            batch.push_str(&format!(
+                " ({} {} {} {} {} {}",
+                site.definition,
+                site.revision,
+                site.operation,
+                site.kind,
+                counts.heat,
+                counts.other
+            ));
+            for (key, hits) in counts.keys.into_iter().zip(counts.hits) {
+                if hits != 0 {
+                    batch.push_str(&format!(" ({key} {hits})"));
+                }
+            }
+            batch.push(')');
+        }
+        batch.push(')');
+        batch
+    }
+
     /// Freeze one batch in stable site order. Reopen the four buckets for
     /// new targets each epoch. Never retain a pointer into the code window.
     pub fn drain_profiles(&mut self) -> Vec<(Site, Counts)> {
