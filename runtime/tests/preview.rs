@@ -1204,6 +1204,12 @@ fn native_profile_feedback() {
     assert!(!log.contains("WARNING"), "{log}");
     let cold = run(&["--profile", "--script", SUM, "3"], Ok("3\n"));
     assert!(cold.contains(":REASON :COLD"), "{cold}");
+    assert!(log.contains(":GUARDS ((1 :GUARD-ADD))"), "{log}");
+    assert!(
+        log.contains(":GUARDS NIL :ARITHMETIC ((12 :FIXNUM NIL))"),
+        "{log}"
+    );
+    assert!(!cold.contains(":GUARD-ADD"), "{cold}");
     run(
         &["--profile", "--tier", "T2", "--script", SUM, "3"],
         Err("requires T1"),

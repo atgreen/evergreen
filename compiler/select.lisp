@@ -41,7 +41,11 @@
                           :outputs outputs :immediate imm
                           :tie (when (eq target :x64) 0)
                           :clobbers (when (eq target :x64) '(:flags)))))
-      ((and guard-fixnums (member op '(:add :sub)))
+      ((and (member op '(:add :sub))
+            (ecase guard-fixnums
+              ((nil) nil)
+              ((t) t)
+              (:profile (equal (instruction-tag-hint inst) '((0 0))))))
        ;; Retain both original inputs through the overflow test. The
        ;; guarded path uses reserved temporaries until result commit.
        (assert (instruction-before inst))
