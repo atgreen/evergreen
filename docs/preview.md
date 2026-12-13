@@ -49,7 +49,9 @@ optional trace output go to stderr. Errors have nonzero exit status.
 
 Tier names accept either case. Older scripts can still use `template`
 for T1 and `optimized` for T2. The diagnostic option `--tier ssa` runs
-T2 with fixed stack homes and template selection. It reports
+the general T2 graph with fixed stack homes. It folds proven arithmetic
+and emits unchecked fixnum operations when both tags and bounds are
+known. Other operations use the shared templates. It reports
 `tier=T2 mode=stack` in traces.
 
 ## Compiling several files

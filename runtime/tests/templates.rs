@@ -276,18 +276,34 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
 
 fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
-    let [base, off, on] = ["RANGES-T1", "RANGES-OFF", "RANGES-ON"].map(|key| {
-        let body = w.install(verify(&files[key]).unwrap()).unwrap();
-        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
-        body
-    });
+    let [base, off, on, folded] =
+        ["RANGES-T1", "RANGES-OFF", "RANGES-ON", "SELECT-FOLD"].map(|key| {
+            let body = w.install(verify(&files[key]).unwrap()).unwrap();
+            assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+            body
+        });
     for x in [isize::MIN, -2, 0, 2, isize::MAX - 3, isize::MAX - 1] {
         // Each body takes one tagged fixnum and increments it after a poll.
         let args = [x as usize];
         let expected = unsafe { w.invoke_values(base, &args, None) };
         assert_eq!(expected.is_err(), x == isize::MAX - 1);
-        for body in [off, on] {
+        for body in [off, on, folded] {
             assert_eq!(unsafe { w.invoke_values(body, &args, None) }, expected);
+        }
+    }
+    assert_eq!(files["SELECT-T1"], files["SELECT-OFF"]);
+    let [checked, selected] = ["SELECT-OFF", "SELECT-ON"].map(|key| {
+        let body = w.install(verify(&files[key]).unwrap()).unwrap();
+        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+        body
+    });
+    assert!(w.text(selected).unwrap().len() < w.text(checked).unwrap().len());
+    for x in -256isize..256 {
+        let expected = (1 << 30) - ((((x & 255) - 65) * 2) & 127) + 3;
+        for body in [checked, selected] {
+            // Each function masks one tagged input before the bounded arithmetic.
+            let result = unsafe { w.invoke(body, &[(x * 2) as usize]) }.unwrap();
+            assert_eq!((result[0], result[1]), (1, (expected * 2) as usize));
         }
     }
     for case in ["DIAMOND", "IRREDUCIBLE", "PREHEADER"] {

@@ -620,7 +620,7 @@
       (assert (= pos start))
       (replace obj (body-code-bytes c) :start1 start))))
 
-(defun emit-baseline (definition revision arity homes operations &optional minimum rest-p)
+(defun emit-baseline (definition revision arity homes operations &optional minimum rest-p selected encoder)
   "Return an installable object. Each operation starts with its stable ID."
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
@@ -703,12 +703,16 @@
         (when *profile-t1* (emit-profile c +profile-entry+ 0))
         (loop for (id op . operands) in operations
               for contract = (core-contract op)
+              for replacement = (and selected (gethash id selected))
               for prior-maps = (body-code-calls c) do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
           (resume id 0)
-          (ecase op
+          (ecase (if replacement :selected op)
+            (:selected
+             (assert (and (not *profile-t1*) (member op '(:add :sub :logand))))
+             (funcall encoder replacement c #'load-home #'store-home))
             (:label (destructuring-bind (name) operands (mark-label c name)))
             (:jump
              (destructuring-bind (name) operands
