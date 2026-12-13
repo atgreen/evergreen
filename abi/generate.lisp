@@ -1,4 +1,5 @@
 ;;; sbcl --script abi/generate.lisp OUTPUT-DIRECTORY
+;;; $EGCL_HOST_LISP abi/generate.lisp -- OUTPUT-DIRECTORY
 (in-package #:cl-user)
 
 (defun constants (schema)
@@ -59,4 +60,6 @@
                         (format out ".equ EGCL_~A, ~D~%" id value))
                        (t (format out "#define EGCL_~A ~D~%" id value))))))))
 
-(generate (second sb-ext:*posix-argv*))
+;; EGCL binds its script arguments in the top-level environment only.
+(generate #+sbcl (second sb-ext:*posix-argv*)
+          #+(and egcl (not sbcl)) (first cl-user::*command-line-args*))

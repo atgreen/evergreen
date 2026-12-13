@@ -37,6 +37,11 @@ core::arch::global_asm!(
     include_str!("entry-x86_64.S"),
     options(att_syntax)
 );
+#[cfg(target_arch = "s390x")]
+core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
+    include_str!("entry-s390x.S")
+);
 
 const WINDOW: usize = 7 << 28;
 const PAGE: usize = 4096;
@@ -50,7 +55,7 @@ fn protection_granule() -> usize {
         // Linux may use 4, 16 or 64 KiB pages. ADRP always uses 4 KiB.
         unsafe { getpagesize() as usize }
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "s390x"))]
     {
         PAGE
     }

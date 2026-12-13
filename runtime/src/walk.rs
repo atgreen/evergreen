@@ -72,9 +72,9 @@ pub(crate) unsafe fn visit<'a>(
         };
         let incoming = (words as usize * 8).next_multiple_of(16);
         if next == host_fp {
-            // Arm saves nonvolatiles above FP. x86 reserves six words
-            // and the 16-byte MXCSR save area below FP.
-            let below_fp = if cfg!(target_arch = "aarch64") { 0 } else { 64 };
+            // Arm and s390x save nonvolatiles above FP. x86 reserves six
+            // words and the 16-byte MXCSR save area below FP.
+            let below_fp = if cfg!(target_arch = "x86_64") { 64 } else { 0 };
             if host_fp - fp != 16 + below_fp + incoming {
                 return Err(());
             }

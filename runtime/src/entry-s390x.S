@@ -1,4 +1,3 @@
-#include "abi.h"
 // zSeries ELF ABI counterpart of entry-x86_64.S, same preconditions.
 // egcl_enter(exec r2, callable r3, count r4, args r5, prefix r6) -> r2.
 // r6-r15 go to the caller's register save area. The adapter frame,
