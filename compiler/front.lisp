@@ -687,6 +687,14 @@ slots. Assign each ID before following any edge, including backedges."
                                (if (eq op (standard-name s "LENGTH"))
                                    (sequence-length src)
                                    (new :array-size src))))))))
+               ((eq (car x) 'setq)
+                ;; Keep SETQ a special operator. Lower through the same
+                ;; symbol-macro and lexical places as SETF, in source order.
+                (let ((args (cdr x)))
+                  (when (oddp (length args)) (error "Unpaired SETQ variable"))
+                  (loop for (name value) on args by #'cddr do
+                    (unless (symbolp name) (error "Invalid SETQ variable ~S" name)))
+                  (expr (cons (standard-name s "SETF") args) vars)))
                ((eq (car x) (standard-name s "SETF"))
                 (destructuring-bind (place rhs) (cdr x)
                   (when (and (consp place) (member (car place) *composed-accessors*))

@@ -116,6 +116,8 @@
         (remhash key (world-documentation w))))
   value)
 
+;;; Stage zero builds host closures around target package state.
+#+sbcl
 (defun install-package-helpers (s)
   (let ((w (session-world s)))
     ;; This special belongs to the target CL package. Bind it through

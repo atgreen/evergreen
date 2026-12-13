@@ -69,7 +69,7 @@
     (dolist (key (append '(:internal :external :inherited) features))
       (when (keywordp key) (setf (gethash (symbol-name key) (world-keywords w)) key)))
     ;; Only syntax and operations with compatible expansion-time semantics.
-    (dolist (s (append *composed-accessors* '(nil t quote function lambda let let* if progn prog1 declare ignore special type the simple-vector
+    (dolist (s (append *composed-accessors* '(nil t quote function lambda let let* setq if progn prog1 declare ignore special type the simple-vector
                  &optional &rest &body &key &whole &environment &aux &allow-other-keys
                  list list* append nconc cons car cdr atom eq eql equal
                  + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
@@ -122,7 +122,7 @@
                     "INTEGERP" "INTEGER-LENGTH" "MINUSP" "CHAR=" "STRING="
                     "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "SVREF" "ARRAY-TOTAL-SIZE"
                     "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"
-                    "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "DOLIST" "CHAR" "SCHAR" "CHAR-CODE" "CODE-CHAR" "AREF" "LOGAND" "BYTE" "LDB" "RETURN"
+                    "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "DOLIST" "DO" "DO*" "CHAR" "SCHAR" "CHAR-CODE" "CODE-CHAR" "AREF" "LOGAND" "BYTE" "LDB" "RETURN"
                     "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "ELT" "REVERSE" "MAPC" "REPLACE"
                     "NUMERATOR" "DENOMINATOR" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART"
                     "RATIO" "SINGLE-FLOAT" "DOUBLE-FLOAT" "TYPECASE" "ETYPECASE" "KEYWORD" "SATISFIES" "MEMBER" "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"

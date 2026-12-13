@@ -222,7 +222,39 @@
         (unpack pattern (temp value))
         `(let* ,(nreverse bindings) ,@body)))))
 
+;;; Adapt Evergreen lib/boot.lisp's DO and DO* expansion. The target
+;;; has no PSETQ yet, so capture parallel steps in fresh lexical homes.
+(defun expand-do (s form)
+  (destructuring-bind (op bindings (test &rest results) &body body) form
+    (let ((sequential (eq op (standard-name s "DO*")))
+          (top (gensym "TOP")) (end (gensym "END"))
+          (initial nil) (temps nil) (stores nil)
+          (decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                       collect (pop body))))
+      (dolist (binding bindings)
+        (destructuring-bind (var &optional init (step nil given))
+            (if (symbolp binding) (list binding) binding)
+          (unless (symbolp var) (error "Invalid DO variable ~S" var))
+          (push (list var init) initial)
+          (when given
+            (let ((value (if sequential step (gensym "STEP"))))
+              (unless sequential (push (list value step) temps))
+              (push (list (standard-name s "SETF") var value) stores)))))
+      `(,(standard-name s "BLOCK") nil
+        (,(if sequential 'let* 'let) ,(nreverse initial)
+          ,@decls
+          (,(standard-name s "TAGBODY")
+           ,top (if ,test (,(standard-name s "GO") ,end))
+           ,@body
+           ,@(if temps `((let ,(nreverse temps) ,@(nreverse stores))) (nreverse stores))
+           (,(standard-name s "GO") ,top)
+           ,end)
+          (progn ,@results))))))
+
 (defun install-conditionals (s)
+  (dolist (op '("DO" "DO*"))
+    (setf (gethash (standard-name s op) (session-macros s))
+          (lambda (form env) (declare (ignore env)) (expand-do s form))))
   (setf (gethash (standard-name s "DESTRUCTURING-BIND") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-destructuring-bind s form)))
   ;; As in Evergreen lib/boot.lisp, distinguish the two result protocols
