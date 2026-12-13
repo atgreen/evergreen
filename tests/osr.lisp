@@ -1,5 +1,6 @@
 ;;; Exercise the same header state and Lisp source on both targets.
 (in-package #:egcl.xc)
+(defparameter *osr-test-path* *load-truename*)
 
 (defun packet-loop-core ()
   (make-core-function :arity 3 :homes 8 :operations
@@ -40,3 +41,8 @@
       (7 :label ready) (8 :label head) (9 :add 2 2 3)
       (10 :branch-eq 2 1 done) (11 :jump head) (12 :label done)
       (13 :return 0 2))))
+
+(defun local-loop-core ()
+  (let ((session (new-session)))
+    (with-open-file (in (merge-pathnames "preview/protected.lisp" *osr-test-path*))
+      (lower-seed session (read-target (session-world session) in) nil))))

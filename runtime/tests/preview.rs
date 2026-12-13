@@ -1308,3 +1308,31 @@ fn forced_loop_entry() {
         Err("OSR requires a natural loop"),
     );
 }
+
+#[test]
+fn local_dynamic_landings() {
+    for tier in ["ssa", "allocated"] {
+        run(
+            &["--tier", tier, "--entry", "catch-wide", "--script", CONTROL],
+            Ok("9\n7\n1\n:RAN\n"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                r#"(catch 'done (unwind-protect (format nil "~A") (throw 'done 42)))"#,
+            ],
+            Ok("42\n"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--eval",
+                "(catch 11 (catch 12 (throw 11 (values 7 8))))",
+            ],
+            Ok("7\n8\n"),
+        );
+    }
+}

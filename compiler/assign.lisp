@@ -429,7 +429,7 @@
               (let ((moves (edge-moves edge)))
                 (ecase (arc-kind edge)
                   (:entry (setf (move-schedule-entry schedule) moves))
-                  (:transfer (assert (null moves)))
+                  ((:transfer :attempt :unwind :landing) (assert (null moves)))
                   ((:next :success :after-call) (after id moves))
                   ((:eq :nil :exit :jump :miss)
                    (when moves

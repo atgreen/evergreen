@@ -72,16 +72,27 @@ impl Packets {
         self.depth = 0;
     }
 
+    pub(super) fn reserve_packet(&mut self) -> Result<(), std::collections::TryReserveError> {
+        if self.depth == self.slots.len() {
+            self.slots.try_reserve(1)?;
+            self.slots.push(Packet::default());
+        }
+        Ok(())
+    }
+
+    pub(super) fn push_empty(&mut self) {
+        // The owning protect record reserved this slot before it was armed.
+        assert!(self.depth < self.slots.len());
+        self.slots[self.depth].prefix[0] = 0;
+        self.slots[self.depth].cycle_anchor = None;
+        self.slots[self.depth].rest = None;
+        self.depth += 1;
+    }
+
     fn prepare(&mut self, tail: usize) -> Result<(), std::collections::TryReserveError> {
         if tail == 0 {
-            if self.depth == self.slots.len() {
-                self.slots.try_reserve(1)?;
-                self.slots.push(Packet::default());
-            }
-            self.slots[self.depth].prefix[0] = 0;
-            self.slots[self.depth].cycle_anchor = None;
-            self.slots[self.depth].rest = None;
-            self.depth += 1;
+            self.reserve_packet()?;
+            self.push_empty();
         } else if tail > self.scratch.len() {
             self.scratch.try_reserve(tail - self.scratch.len())?;
             self.scratch.resize(tail, 0);

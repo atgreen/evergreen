@@ -80,7 +80,7 @@ Unknown operations are malformed Core and must remain compiler errors."
         (let* ((contract (egcl.abi::core-contract op))
                (control (egcl.abi::core-contract-control contract))
                (kind (egcl.abi::core-contract-effect contract)))
-          (when (eq :t1 (egcl.abi::core-contract-support contract))
+          (when (member (egcl.abi::core-contract-support contract) '(:t1 :general))
             (error "No SSA lowering for ~S at ~D" op id))
           (multiple-value-bind (inputs dst outputs immediate)
               (egcl.abi::decode-operands contract args size)

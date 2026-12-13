@@ -294,3 +294,32 @@
                             (test-core 1 1 '((1 :branch-nil 0 b)
                                              (2 :label a) (3 :jump b)
                                              (4 :label b) (5 :jump a))) 11 1))))
+
+;; A failed primary call must present the pre-call value of home 1 to
+;; CATCH. The successful path overwrites it. Both deliver above an older
+;; saved packet, even if a different tag escapes this activation.
+(let* ((cfg (test-ssa
+             (test-core 2 3 '((1 :save-values 0) (2 :push-catch 0 done)
+                              (3 :call 1 0 0) (4 :save-values 1)
+                              (5 :pop-catch) (6 :label done)
+                              (7 :bind-values 2) (8 :bind-values 0)
+                              (9 :return 0 1 2)))))
+       (call (at-site cfg 3))
+       (dispatch (arc-from (first (bb-incoming call))))
+       (miss (find :unwind (bb-outgoing dispatch) :key #'arc-kind))
+       (delivery (arc-to miss))
+       (dest (at-site cfg 6))
+       (old (find 1 (arc-arguments miss) :key #'ssa-name-variable)))
+  (assert (eq :entry (ssa-name-origin old)))
+  (assert (eq :deliver (instruction-op (first (bb-instructions delivery)))))
+  (assert (and (logbitp 1 (bb-phis dest)) (= 2 (bb-depth dest))))
+  (assert (every #'bb-canonical (list dispatch call delivery dest)))
+  (decf (bb-depth dest))
+  (assert (handler-case (progn (verify-cfg-ssa cfg) nil) (error () t))))
+
+(dolist (ops '(((1 :push-catch 0 unknown) (2 :return 0))
+               ((1 :begin-cleanup) (2 :return 0))
+               ((1 :push-cleanup done) (2 :pop-catch) (3 :label done) (4 :return 0))
+               ((1 :branch-nil 0 skip) (2 :push-catch 0 done) (3 :label skip)
+                (4 :save-values 0) (5 :pop-catch) (6 :label done) (7 :return-saved))))
+  (assert (handler-case (progn (test-ssa (test-core 1 1 ops)) nil) (error () t))))

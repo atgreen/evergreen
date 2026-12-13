@@ -137,7 +137,7 @@
     (map nil #'forward-result-calls cores)
     ;; Forced T2 is all-or-nothing. Decline before the first output byte.
     (when all-hot
-      (map nil #'check-t2-support cores)
+      (unless machines (map nil #'check-t2-support cores))
       (when *graph-check*
         (loop for core across cores for id from 1
               for machine = (funcall *graph-check* core id 1 :guard-fixnums (equal tier "T2-assigned"))

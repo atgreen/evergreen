@@ -75,7 +75,10 @@ Every T1 operation has a before PC. A returning call also has an
 after-call PC once the primary or packet has been published. Forwarding
 has a call map only. COMBINE-VALUES with a NIL slot combines packets
 locally. Slot zero invokes a callee. CONS has a slow allocation poll.
-Dynamic landing operations stay T1-only pending recovery support.
+The general graph accepts CATCH, THROW and UNWIND-PROTECT via the
+[exceptional successors](tiering.md#local-transfer-edges). Lexical
+BLOCK and TAGBODY landings still require T1. The older preview T2
+declines both categories.
 The preview checks the entire forced T2 unit before writing any output.
 A known unsupported site signals T2-DECLINE with function, ID and opcode.
 An unknown opcode is a compiler error. See the [contract checks](../tests/core.lisp).
