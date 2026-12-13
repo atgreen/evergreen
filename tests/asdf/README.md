@@ -18,13 +18,14 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh characters` | Check the target character hierarchy and feature changes across reading, compilation and loading. |
 | `tests/asdf/run.sh strings` | Exercise STRCAT and bounded SPLIT-STRING with narrow and wide characters at compile and load time. |
 | `tests/asdf/run.sh timestamps` | Check fixnum ordering and sentinel values with UIOP's timestamp reducers in both phases. |
+| `tests/asdf/run.sh hooks` | Check duplicate registration, immediate and deferred invocation, constant functions, partial application and ACCESS-AT. Symbol lookup via FDEFINITION and evaluated designators remain open. |
 | `tests/asdf/run.sh native` | Compile the unchanged supplied source followed by the driver as one file using EGCL without SBCL. An open milestone, separate from ordinary LOAD. |
 | `tests/asdf/run.sh reader` | EGCL's target reader recognizes the package declarations, SYMBOL-CALL and DEFINE-PACKAGE through the first use of that macro. Only DEFPACKAGE and IN-PACKAGE are executed. |
 | `tests/asdf/run.sh sbcl` | A clean SBCL without preloaded ASDF loads the same source and exercises the fixture. This is the reference run. |
 | `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=allocated` for the general T2 compiler. This is an open milestone and failures propagate. |
 
 Build the native image with `compiler/bootstrap/build-cold.sh` before the
-method, lookup, definition, reexport, frob, lists, characters, strings, timestamps and native probes. Set `EGCL_IMAGE` to select another image.
+method, lookup, definition, reexport, frob, lists, characters, strings, timestamps, hooks and native probes. Set `EGCL_IMAGE` to select another image.
 
 The native, sbcl and egcl commands each create a private tree and cache. The cold
 process checks the version and advertised feature, exercises UIOP lookup,

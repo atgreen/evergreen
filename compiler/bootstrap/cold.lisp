@@ -7,6 +7,10 @@
   (vector 1 symbol value))
 
 #+egcl
+(defun helper-designator (s fn)
+  (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn))
+
+#+egcl
 (defun helper-callable (s name)
   ;; Only source definitions have late binding. Library operations and
   ;; primitives must still go through the compiler's ordinary resolution.
@@ -72,10 +76,7 @@
                    (when fn (cons name (link fn)))))
                (special-slot (kind)
                  (link (ecase kind
-                         (:resolve (lambda (fn)
-                                     (if (symbolp fn)
-                                         (or (gethash fn (session-helpers s)) fn)
-                                         fn)))
+                         (:resolve (lambda (fn) (helper-designator s fn)))
                          (:read #'symbol-value)
                          (:bind #'helper-binding)))))
         (install (lower-seed unit definition #'slot :lift #'lift
@@ -138,7 +139,13 @@
       (helper "TYPE-OF" #'type-of)
       (helper "COPY-SEQ" #'copy-seq)
       (helper "ELT" #'elt)
-      (helper "MAP" #'map)
+      (helper "MAP" (lambda (kind fn seq &rest more)
+                      (apply #'map kind (helper-designator s fn)
+                             seq more)))
+      (helper "SYMBOL-VALUE" #'symbol-value)
+      (helper "SET" #'set)
+      (helper "BOUNDP" #'boundp)
+      (helper "MAKUNBOUND" #'makunbound)
       (helper "INTEGERP" #'integerp)
       (helper "COPY-SYMBOL" #'copy-symbol)
       (helper "STRING" #'string)
@@ -199,7 +206,7 @@
       (helper "SUBTYPEP" #'subtypep)
       (helper "REDUCE"
               (lambda (fn sequence &rest options)
-                (apply #'reduce (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn)
+                (apply #'reduce (helper-designator s fn)
                        sequence options)))
       (helper "CAR" #'car)
       (helper "CDDR" #'cddr)
@@ -212,6 +219,7 @@
       (helper "=" #'=)
       (helper "RANDOM" #'random)
       (helper "PLUSP" #'plusp)
+      (helper "+" #'+)
       (helper "1+" #'1+)
       (helper "1-" #'1-)
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)

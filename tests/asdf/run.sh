@@ -4,13 +4,37 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
-  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps)
+  native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
         bin="$root/target/release/egcl"
         if [[ $1 != native ]]; then
             work=$(mktemp -d)
             trap 'rm -rf -- "$work"' EXIT
+        fi
+        if [[ $1 == hooks ]]; then
+            sed '/^;;; CLOS/,$d' "$root/lisp/asdf.lisp" >"$work/hooks.lisp"
+            cat >>"$work/hooks.lisp" <<'LISP'
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defvar *hooks* nil)
+  (defvar *runs* 0)
+  (defun hook-probe ()
+    (let ((*hooks* nil) (*runs* 0))
+      (let ((fn (lambda () (incf *runs*))))
+        (uiop/utility:register-hook-function '*hooks* fn t)
+        (uiop/utility:register-hook-function '*hooks* fn)
+        (uiop/utility:call-functions *hooks*)
+        (list *runs* (length *hooks*)
+              (uiop/utility:call-function :constant)
+              (uiop/utility:access-at '((:a 42)) '(0 :a))
+              (uiop/utility:call-function (list #'+ 10) 3))))))
+(defmacro host-hooks () (list 'quote (hook-probe)))
+(defun main () (values (host-hooks) (hook-probe)))
+LISP
+            env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/hooks.lisp" >"$work/result"
+            printf '(2 1 :CONSTANT 42 13)\n(2 1 :CONSTANT 42 13)\n' | diff -u - "$work/result"
+            exit 0
         fi
         if [[ $1 == timestamps ]]; then
             sed '/^;;; Function designators/,$d' "$root/lisp/asdf.lisp" >"$work/timestamps.lisp"
@@ -144,7 +168,7 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
