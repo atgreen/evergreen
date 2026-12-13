@@ -240,6 +240,20 @@
   (defun %minusp (x)
     (%less (if (typep x 'ratio) (%numerator x) x) 0))
 
+  (defun %abs (x)
+    (if (%minusp x) (- 0 x) x))
+
+  (defun %gcd (&rest integers)
+    ;; Keep the divisor signed until the last step. MIN-FIXNUM can
+    ;; occur even when the final positive answer fits in a fixnum.
+    (let ((a 0))
+      (dolist (b integers)
+        (%require (typep b 'fixnum))
+        (loop while (not (eq b 0)) do
+          (let ((r (%mod a b)))
+            (setf a b b r))))
+      (%abs a)))
+
   (defun %integer-length (x)
     (%require (typep x 'fixnum))
     (let ((n (if (%minusp x) (%lognot x) x)) (bits 0))

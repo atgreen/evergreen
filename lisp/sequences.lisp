@@ -286,7 +286,7 @@
 
 ;;; Evergreen indexes the second list for default EQL. An arbitrary
 ;;; test must receive the left key first, even when it is asymmetric.
-(defun %set-difference (a b &key key (test #'eql supplied) (test-not nil negate))
+(defun %set-filter (a b key test supplied test-not negate keep)
   (%require (not (and supplied negate)))
   (let* ((seen (if (and a b (not supplied) (not negate))
                    (make-hash-table :test 'eql :size (length b))))
@@ -296,10 +296,53 @@
         (setf (gethash (if key (funcall key y) y) seen) t)))
     (dolist (x a (cdr head))
       (let ((value (if key (funcall key x) x)))
-        (unless (cond (seen (gethash value seen))
-                      (negate (%member value b :key key :test-not test-not))
-                      (t (%member value b :key key :test test)))
-          (setf tail (%write-cdr tail (list x))))))))
+        (let ((present (cond (seen (gethash value seen))
+                             (negate (%member value b :key key :test-not test-not))
+                             (t (%member value b :key key :test test)))))
+          (when (if keep present (not present))
+            (setf tail (%write-cdr tail (list x)))))))))
+
+(defun %set-difference (a b &key key (test #'eql supplied) (test-not nil negate))
+  (%set-filter a b key test supplied test-not negate nil))
+
+(defun %intersection (a b &key key (test #'eql supplied) (test-not nil negate))
+  (%set-filter a b key test supplied test-not negate t))
+
+(defun %set-exclusive-or (a b &key key (test #'eql supplied) (test-not nil negate))
+  ;; Evergreen's second pass reverses the scan but keeps the predicate's
+  ;; arguments in original left-to-right order.
+  (let ((left (%set-filter a b key test supplied test-not negate nil)))
+    (%nconc left
+            (cond (negate (%set-difference b a :key key :test-not
+                                           (lambda (y x) (funcall test-not x y))))
+                  (supplied (%set-difference b a :key key :test
+                                             (lambda (y x) (funcall test x y))))
+                  (t (%set-difference b a :key key))))))
+
+(defun %delete-duplicates (seq &rest options)
+  (apply #'%remove-duplicates seq options))
+
+(defun %make-sequence (type size &key (initial-element nil supplied))
+  (multiple-value-bind (kind dimension) (%result-type type)
+    (%size size)
+    (if (eq kind :list)
+        (%make-list size :initial-element initial-element)
+        (let ((out (%allocate kind dimension size)))
+          (when supplied
+            (dotimes (i size) (setf (aref out i) initial-element)))
+          out))))
+
+;;; Evergreen lib/boot.lisp LIST-LENGTH uses Floyd's cycle test.
+(defun %list-length (list)
+  (do ((n 0 (+ n 2)) (fast list (cddr fast)) (slow list (cdr slow)))
+      (nil)
+    (unless (consp fast)
+      (%require (null fast))
+      (return n))
+    (unless (consp (cdr fast))
+      (%require (null (cdr fast)))
+      (return (+ n 1)))
+    (when (and (eq fast slow) (not (eq n 0))) (return nil))))
 
 (defun %remove-duplicates (seq &key key (test 'eql supplied) (test-not nil negate)
                                    (start 0) end from-end)
