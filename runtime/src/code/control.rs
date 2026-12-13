@@ -63,6 +63,12 @@ impl<'a> Chain<'a> {
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
     }
 
+    pub(super) fn suspended_transfer(&self) -> bool {
+        self.records
+            .iter()
+            .any(|r| matches!(r.kind,Kind::Running{ token, .. } if token != 0))
+    }
+
     pub fn empty(&self) -> bool {
         self.records.is_empty() && self.bindings.empty()
     }

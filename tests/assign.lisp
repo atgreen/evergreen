@@ -306,3 +306,11 @@
     (assert (= 2 (length edges)))
     (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-COUNTED-BASE" base)
     (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-COUNTED-HOT" hot)))
+
+(loop for suspended in '(nil t :retry) for id in '(45 46 48)
+      for core = (protected-loop-caller suspended)
+      do (egcl.abi::save-test (format nil "OSR-CALLER-~D" id) id 1 3 10
+                              (core-function-operations core)))
+(multiple-value-bind (base hot) (compile-osr-pair (recursive-loop-core) 47 1)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REC-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REC-HOT" hot))

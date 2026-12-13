@@ -8,6 +8,7 @@ pub(crate) struct CodeRange<'a> {
 
 /// Walk from the polling body to the bottom adapter. Collect all locations
 /// before invoking the mutator so bad metadata cannot cause a partial update.
+/// Return the number of managed callers above the polling frame.
 ///
 /// # Safety
 /// FP and host_fp must delimit a live, uncorrupted frame chain on the
@@ -19,7 +20,8 @@ pub(crate) unsafe fn visit(
     host_fp: usize,
     registry: &[CodeRange<'_>],
     visitor: &mut dyn FnMut(&mut [usize]),
-) -> Result<(), ()> {
+) -> Result<usize, ()> {
+    let mut callers = 0;
     let mut locations = Vec::new();
     let mut parent_size = None;
     loop {
@@ -77,6 +79,7 @@ pub(crate) unsafe fn visit(
             }
             break;
         }
+        callers += 1;
         parent_size = Some(
             next.checked_sub(fp)
                 .and_then(|n| n.checked_sub(16 + incoming))
@@ -94,5 +97,5 @@ pub(crate) unsafe fn visit(
             p.write(v);
         }
     }
-    Ok(())
+    Ok(callers)
 }

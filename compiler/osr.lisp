@@ -64,10 +64,15 @@
     (values
      (egcl.abi::emit-baseline
       definition revision (core-function-arity core) homes
-      (loop for op in (core-function-operations core)
-            for edge = (find (first op) edges :key #'osr-edge-site)
-            collect (if edge (list (first op) :osr-header (osr-edge-label edge)
-                                   (osr-edge-depth edge)) op)))
+      ;; Observe caller-owned packets before any local effect. Operation
+      ;; zero is the synthetic entry site, as in T1 profiling.
+      (cons '(0 :checkpoint :before)
+            (loop for op in (core-function-operations core)
+                  for edge = (find (first op) edges :key #'osr-edge-site)
+                  collect (if edge
+                              (list (first op) :osr-header (osr-edge-label edge)
+                                    (osr-edge-depth edge))
+                              op))))
      (emit-assigned-x64 machine :osr-entries
                         (lambda (c load store)
                           (dolist (edge edges) (emit-osr-entry c load store edge homes spills))))

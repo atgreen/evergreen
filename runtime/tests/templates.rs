@@ -2112,6 +2112,8 @@ fn check_profile(files: &HashMap<String, Vec<u8>>) {
     }
 }
 
+#[path = "../../tests/osr.rs"]
+mod osr;
 fn check_osr(files: &HashMap<String, Vec<u8>>) {
     use egcl_runtime::{code::recovery::Refusal, data::rational_parts};
     let mut w = Window::with_symbols(1, 1).unwrap();
@@ -2173,6 +2175,21 @@ fn check_osr(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(stats.entries, 0);
         assert_eq!(result.unwrap(), [16, 32, 8, 2]);
     }
+
+    let base = w.install(verify(&files["OSR-BASE-1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-HOT-1"]).unwrap(), base, &[])
+        .unwrap();
+    w.bind(0, base).unwrap();
+    let callers = ["OSR-CALLER-45", "OSR-CALLER-46", "OSR-CALLER-48"]
+        .map(|name| w.install(verify(&files[name]).unwrap()).unwrap());
+    osr::protected(&mut w, base, hot, callers);
+    let rec = w.install(verify(&files["OSR-REC-BASE"]).unwrap()).unwrap();
+    w.bind(0, rec).unwrap();
+    let target = w
+        .install_specialized(verify(&files["OSR-REC-HOT"]).unwrap(), rec, &[])
+        .unwrap();
+    osr::recursive(&mut w, rec, target);
 
     let base = w
         .install(verify(&files["OSR-COUNTED-BASE"]).unwrap())

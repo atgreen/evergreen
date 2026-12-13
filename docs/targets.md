@@ -49,7 +49,11 @@ and final stack adjustment before publishing the unit.
 
 Paired OSR units use kinds 13, 14 and 15 for the assigned loop header,
 its import stub and the canonical checkpoint return PC. Each payload
-names the same Core operation. The loader verifies the checkpoint as a
+names the same Core operation. The initial kind 15 checkpoint uses
+operation zero to record caller packet depth. For a recursive pair,
+the loader can resolve one explicitly selected empty linkage slot to
+the canonical body after both bodies are ready. Later changes to the
+slot follow ordinary invalidation. The loader verifies each checkpoint as a
 poll, compares packet depths, decodes the SP adjustment and checks every
 import from a canonical home to an allowed register or fresh spill. The
 final branch must return to the matching header. The harness imports
