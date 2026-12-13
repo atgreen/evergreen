@@ -3,17 +3,21 @@ import argparse
 import csv
 from statistics import median
 
-from placement import alignment_cases, banks, boundary_cases, cases, sweep
+from placement import allocated_cases, alignment_cases, banks, boundary_cases, cases, sweep
 from report import confidence
 
 
-def read(path, pressure, bank, alignment=False):
+def read(path, pressure, bank, alignment=False, allocation=None):
     with open(path) as stream:
         rows = csv.DictReader(stream)
         frontend = "idq_bubbles.core" in rows.fieldnames
         matrix = banks if bank else sweep if frontend else cases
         if alignment:
             matrix = boundary_cases if alignment == "boundary" else alignment_cases
+        if allocation:
+            if alignment or bank:
+                raise ValueError("incompatible matrices")
+            matrix = lambda: allocated_cases(allocation == "mixed")
         trials = {key for key in matrix()
                   if not pressure or "R" not in key[1]}
         data = {}
@@ -32,6 +36,11 @@ def read(path, pressure, bank, alignment=False):
             if int(row["allocated"]) or int(row["wall_ns"]) < 200_000_000:
                 raise ValueError("invalid timed region")
             data[i, key] = {k: int(row[k])/n for k in rows.fieldnames[14:]}
+            if allocation:
+                for event in ("cycles", "instructions", "mem_inst_retired.all_loads",
+                              "mem_inst_retired.all_stores"):
+                    if data[i, key][event] <= 0:
+                        raise ValueError("missing allocation counters")
             if alignment:
                 data[i, key]["text"] = int(row["text"])
     count = len({i for i, _ in positions})
@@ -40,8 +49,8 @@ def read(path, pressure, bank, alignment=False):
     return data, count, trials
 
 
-def report(path, pressure, bank, alignment=False):
-    data, count, trials = read(path, pressure, bank, alignment)
+def report(path, pressure, bank, alignment=False, allocation=None):
+    data, count, trials = read(path, pressure, bank, alignment, allocation)
     if alignment:
         return report_alignment(data, count, trials)
     fields = list(next(iter(data.values())))
@@ -57,6 +66,15 @@ def report(path, pressure, bank, alignment=False):
             values.append(fn(cycles))
         print(label, "%.4f [%.4f, %.4f]" % confidence(values))
 
+    if allocation:
+        callers = "FVJ" if allocation == "mixed" else "NOH"
+        for layout, pair in sorted(trials):
+            if pair[0] == callers[0]:
+                for base in callers[1:]:
+                    control = base + pair[1]
+                    contrast(f"{pair}/{control} at {layout}",
+                             lambda c: c(pair, layout)/c(control, layout))
+        return
     if bank:
         for layout, pair in sorted(trials):
             if pair in ("HT", "HO"):
@@ -105,6 +123,8 @@ if __name__ == "__main__":
     parser.add_argument("--pressure", action="store_true")
     parser.add_argument("--bank", action="store_true")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--allocated", dest="allocation", action="store_const", const="allocated")
+    group.add_argument("--mixed", dest="allocation", action="store_const", const="mixed")
     group.add_argument("--alignment", action="store_true")
     group.add_argument("--boundary", dest="alignment", action="store_const", const="boundary")
     report(**vars(parser.parse_args()))

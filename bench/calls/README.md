@@ -327,3 +327,45 @@ python3 bench/calls/attribution.py build/alignment.csv --alignment
 python3 bench/calls/placement.py build/boundary.csv 11 --boundary
 python3 bench/calls/attribution.py build/boundary.csv --boundary
 ```
+
+## Global allocation under pressure
+
+Each matrix has nine randomized blocks on CPU 0 of the same Core Ultra
+host, at caller offsets 0, 16 and 32 with a page-aligned leaf. The leaf
+is T1 (T) or preview T2 (O). The table shows page-aligned medians per
+iteration and paired cycle ratios with 95% bootstrap intervals. Counts
+include the leaf. These are Core microbenchmarks with no speculative
+exits or timed allocation.
+
+| Loop and caller comparison | Leaf | Control cycles | New cycles | Ratio [95% CI] | Loads | Stores |
+|---|---|---:|---:|---:|---:|---:|
+| Unchanged values, N/O | T | 6.573 | 4.603 | 0.6998 [0.6918, 0.7078] | 13 → 10 | 12 → 7 |
+| Unchanged values, N/O | O | 5.293 | 3.772 | 0.7127 [0.6980, 0.7174] | 10 → 7 | 10 → 5 |
+| Arithmetic, F/V | T | 13.497 | 11.024 | 0.8157 [0.8009, 0.8216] | 36 → 25 | 21 → 17 |
+| Arithmetic, F/V | O | 12.330 | 10.250 | 0.8360 [0.8301, 0.8415] | 33 → 22 | 19 → 15 |
+
+[Unchanged inputs](allocated-x64.csv) compares preview O, two-register
+preview H and globally assigned N. N keeps the limit and four extra
+values in their homes through the call. The x86-64 loop at +64
+reloads the limit and only writes the primary result. O writes all
+five extra homes before every call. The branch and comparison code
+also differ, so these ratios measure the whole caller change.
+
+[Arithmetic](mixed-x64.csv) compares stack selection V with two-register
+J and full-bank F allocation of the same selected SSA. After each call
+the loop masks each lane and the counter to 16 bits, adds each pair of
+cyclic neighbors and adds the counter to each sum. An independent Rust
+recurrence checks all five returned values after 257 and 2²² calls.
+Mixed callers install without a recovery target because J needs extra
+spill slots and the direct resume path requires equal frame shapes.
+J took 21.858 cycles with T at offset zero. Its first-fit spill coloring
+rotated values between slots on successive edges.
+
+Run from the root with user perf access and fresh output paths.
+
+```sh
+python3 bench/calls/placement.py build/allocated.csv 9 --allocated
+python3 bench/calls/attribution.py build/allocated.csv --allocated
+python3 bench/calls/placement.py build/mixed.csv 9 --mixed
+python3 bench/calls/attribution.py build/mixed.csv --mixed
+```
