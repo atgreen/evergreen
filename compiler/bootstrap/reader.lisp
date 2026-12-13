@@ -37,7 +37,7 @@
                                  ("Rubout" . #\Rubout)) :test #'string-equal))
               (error "Unknown character name ~A" name))))))
 
-(defun token (w stream &optional fresh)
+(defun token (w stream &optional fresh radix)
   (let ((bars nil) (escaped nil) (colons nil)
         (buffer (make-array 12 :element-type 'character :adjustable t :fill-pointer 0)))
     (loop for c = (peek-char nil stream nil nil)
@@ -53,7 +53,12 @@
                       (vector-push-extend (char-upcase c) buffer))))
     (when bars (error "Unclosed symbol escape"))
     (let ((s (coerce buffer 'simple-string)))
-      (cond ((and (not escaped) (equal s ".")) +dot+)
+      (cond (radix
+             (unless *suppress*
+               (unless (and (<= 2 radix 36) (not escaped))
+                 (error "Invalid radix integer ~A in base ~D" s radix))
+               (parse-integer s :radix radix)))
+            ((and (not escaped) (equal s ".")) +dot+)
             (*suppress* nil)
             ((and (zerop (length s)) (not escaped)) (error "Empty token"))
             (fresh (when colons (error "Package marker on uninterned symbol"))
@@ -118,6 +123,9 @@
          (dispatch ()
            (let ((ch (read-char stream)))
              (case ch
+               ((#\x #\X) (token w stream nil 16))
+               ((#\o #\O) (token w stream nil 8))
+               ((#\b #\B) (token w stream nil 2))
                (#\\ (character-token stream))
                (#\' (list 'function (required)))
                (#\( (coerce (sequence-form) 'simple-vector))
@@ -141,6 +149,7 @@
                   (loop while (digit-char-p (peek-char nil stream))
                         do (setf n (+ (* 10 n) (digit-char-p (read-char stream)))))
                   (ecase (read-char stream)
+                    ((#\r #\R) (token w stream nil n))
                     (#\= (cond (*suppress* (required))
                                (t (when (nth-value 1 (gethash n *labels*))
                                     (error "Duplicate label ~D" n))

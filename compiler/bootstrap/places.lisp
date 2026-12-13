@@ -99,14 +99,18 @@
        ,(store-form s stores (list* function reader args) writer))))
 
 (defun install-place-helpers (s)
-  (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
-        (lambda (place &optional env) (target-place s place (checked-environment s env)))
-        (gethash (standard-name s "GENSYM") (session-helpers s))
-        ;; Do not let host compiler activity change observable target names.
-        (let ((counter 0))
+  (let ((counter (standard-name s "*GENSYM-COUNTER*")))
+    ;; Bind the target symbol under the session's PROGV. Host compiler
+    ;; gensyms must neither consume nor reset this counter.
+    (proclaim `(special ,counter))
+    (pushnew counter (session-special-names s))
+    (setf (gethash counter (session-compile-values s)) 0
+          (gethash (standard-name s "GENSYM") (session-helpers s))
           (lambda (&optional (prefix "G"))
-            (let ((*gensym-counter* counter))
-              (prog1 (gensym prefix) (setf counter *gensym-counter*)))))))
+            (let ((*gensym-counter* (symbol-value counter)))
+              (prog1 (gensym prefix) (setf (symbol-value counter) *gensym-counter*))))))
+  (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
+        (lambda (place &optional env) (target-place s place (checked-environment s env)))))
 
 (defun install-place-macros (s)
   (dolist (op '("PUSH" "PUSHNEW" "POP"))

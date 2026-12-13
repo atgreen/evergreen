@@ -465,3 +465,12 @@
           (incf i)
           (decf j))
         seq)))
+
+(defun %assoc (item alist &key key (test #'eql supplied) (test-not nil negate))
+  (%require (not (and supplied negate)))
+  (dolist (pair alist)
+    (when pair
+      (let ((value (if key (funcall key (car pair)) (car pair))))
+        (when (if negate (not (funcall test-not item value)) (funcall test item value))
+          (return-from %assoc pair)))))
+  nil)

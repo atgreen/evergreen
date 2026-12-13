@@ -412,10 +412,17 @@ operation and compare their results with SBCL. Extra cases cover packet
 depth, conditional calls, overlapping destinations and invalid operands.
 The preview implements /= for fixnums and NREVERSE for lists and vectors.
 
-The cross-compiler still runs on SBCL. The next module, the x86-64 T1
-emitter, needs integer multiplication and byte extraction in LITTLE,
-radix literals for instruction bytes, and full-width arithmetic for
-tagged constants. The reader and expander have separate host dependencies.
+The [emitter probe](../tests/selfhost/emitter.lisp) runs the unchanged
+prefix of compiler/template.lisp through EMIT-PROFILE-STUBS. It grows
+the octet buffer, writes positive and negative fields, and emits two
+sites sharing a sampling stub. Compare every byte and fixup against the
+host, resolving uninterned labels to offsets. These bytes have pending
+relocations. The probe does not install or execute the resulting stub.
+The target currently supports fixnum products, BYTE and LDB. Full-width
+tagged immediates still need arithmetic beyond the fixnum range.
+
+The cross-compiler still runs on SBCL. The reader and expander have
+separate host dependencies.
 In particular, bootstrap/literals.lisp uses SB-KERNEL for raw float bits
 and bootstrap/expand.lisp uses host COMPILE to install expanders. The
 preview driver uses SBCL command-line, encoding and stream interfaces.

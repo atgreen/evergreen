@@ -8,7 +8,7 @@
 (defun variable-information (name env)
   (let* ((s (environment-session env)) (entry (variable-entry env name)))
     (values (cond ((known-constant-p s name) :constant)
-                  ((eq name (standard-name s "*FEATURES*")) :special)
+                  ((globally-special-p s name) :special)
                   (t (second entry)))
             (fifth entry) (copy-tree (fourth entry)))))
 

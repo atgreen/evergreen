@@ -9,11 +9,18 @@ cat "$out/abi.lisp" compiler/core.lisp >"$out/module.lisp"
 "${host[@]}" --non-interactive --load "$out/module.lisp" --load tests/selfhost/cases.lisp \
     --eval '(egcl.abi::contract-inputs)' >"$out/input.lisp"
 cat "$out/module.lisp" "$out/input.lisp" tests/selfhost/core.lisp >"$out/core.lisp"
-"${host[@]}" --non-interactive --load "$out/core.lisp" \
-    --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
+# The prefix ends at a definition boundary. Keep the byte writer, labels,
+# relocations and profile stubs exactly as they appear in the compiler.
+cat "$out/abi.lisp" >"$out/emitter.lisp"
+sed '/^(defun emit-character /,$d' compiler/template.lisp >>"$out/emitter.lisp"
+cat tests/selfhost/emitter.lisp >>"$out/emitter.lisp"
 cargo build --release --locked --offline --bin egcl
-for tier in T1 allocated; do
-    target/release/egcl --tier "$tier" --script "$out/core.lisp" >"$out/actual"
-    diff -u "$out/reference" "$out/actual"
+for module in core emitter; do
+    "${host[@]}" --non-interactive --load "$out/$module.lisp" \
+        --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
+    for tier in T1 allocated; do
+        target/release/egcl --tier "$tier" --script "$out/$module.lisp" >"$out/actual"
+        diff -u "$out/reference" "$out/actual"
+    done
+    echo "$module matched SBCL in T1 and allocated T2 ($(head -1 "$out/reference") $([[ $module == core ]] && echo operations || echo bytes))."
 done
-echo "Core contracts matched SBCL in T1 and allocated T2 ($(head -1 "$out/reference") operations)."

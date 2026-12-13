@@ -20,6 +20,7 @@
 
 (defun globally-special-p (s name)
   (or (eq name (standard-name s "*FEATURES*"))
+      (eq name (standard-name s "*GENSYM-COUNTER*"))
       (eq name (standard-name s "*PACKAGE*"))
       (eq (second (variable-entry (session-root s) name)) :special)))
 
@@ -113,7 +114,7 @@
                 (push (cons name (build-expander s args forms nil))
                       (environment-macros next)))
               (destructuring-bind (name expansion) binding
-                (when (or (eq name (standard-name s "*FEATURES*"))
+                (when (or (globally-special-p s name)
                           (eq :special (second (variable-entry env name))))
                   (error "Cannot bind special ~S as a symbol macro" name))
                 (setf next (bind-variable next name :symbol-macro expansion)))))))

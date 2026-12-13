@@ -9,6 +9,8 @@
     (assert (equal (parse "(#\\a #\\A #\\é #\\😀 #\\sPaCe #\\; #\\))")
                    '(#\a #\A #\é #\😀 #\Space #\; #\))))
     (assert (equal (parse "(#+missing #\\Unknown #\\Tab)") '(#\Tab)))
+    (assert (equal (parse "(#xB8 #X-ff #o17 #B+11 #36rZ #2R101)") '(184 -255 15 3 35 5)))
+    (assert (equal (parse "(#+missing #xBADTOKEN 1)") '(1)))
     (assert (eq (parse "CL:TYPEP") (parse "typep")))
     (assert (eq (parse "common-lisp:quote") 'quote))
     (assert (not (eq (parse "typep") 'typep)))
@@ -23,7 +25,7 @@
     (let ((x (parse "#1=(foo . #1#)")))
       (assert (eq x (cdr x))))
     (dolist (s '("#\\Unknown" "cl:sxhash" "sb-ext:exit" "(a . b c)" "#.1" "#1=#1#" "#2#"
-                 "cl::host-only" ",a" "`,@x" "`(a . ,@b)" "(a" "a:b:c"))
+                 "cl::host-only" "#x" "#b2" "#o9" "#x|f|" "#1r1" "#37r0" ",a" "`,@x" "`(a . ,@b)" "(a" "a:b:c"))
       (assert (handler-case (progn (parse s) nil) (error () t)) () "Accepted ~A" s))
     (let ((form (parse "`(1 ,(+ 1 1) ,@'(3 4) . 5)")))
       (assert (equal (eval form) '(1 2 3 4 . 5))))

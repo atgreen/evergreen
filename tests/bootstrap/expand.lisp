@@ -10,6 +10,11 @@
 (let* ((s (new-session)) (w (session-world s)) (env (environment s)))
   (flet ((parse (string) (with-input-from-string (in string) (read-target w in)))
          (source (text) (with-input-from-string (in text) (process-source s in))))
+    (let ((generate (compile-helper s nil (list (parse "(gensym)"))))
+          (inner (compile-helper s nil (list (parse "(let ((*gensym-counter* 42)) (gensym))")))))
+      (assert (equal "G0" (symbol-name (funcall generate))))
+      (assert (equal "G42" (symbol-name (funcall inner))))
+      (assert (equal "G1" (symbol-name (funcall generate)))))
     ;; Use actual corpus definitions rather than the host's macro functions.
     (with-open-file (in "corpus.lisp")
       (loop for form = (read-target w in)

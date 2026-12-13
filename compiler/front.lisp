@@ -68,14 +68,14 @@ slots. Assign each ID before following any edge, including backedges."
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((member op '("DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
                                     "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
-                                    "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL"
+                                    "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL" "GENSYM"
                                     "SYMBOL-NAME" "KEYWORDP"
                                     "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
                                     "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("RANDOM" "SUBTYPEP" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("*" "BYTE" "LDB" "RANDOM" "SUBTYPEP" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
                                     "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
@@ -90,7 +90,7 @@ slots. Assign each ID before following any edge, including backedges."
                       ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
                            (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
-                           (member op '("NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
+                           (member op '("ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING<" "COPY-LIST" "LAST" "APPEND" "SEARCH") :test #'equal))
@@ -737,6 +737,16 @@ slots. Assign each ID before following any edge, including backedges."
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
                   (new :char-code (expr arg vars))))
+               ((and (member (car x) '(+ -)) (/= (length x) 3))
+                ;; Evaluate every argument before arithmetic, preserving
+                ;; earlier reads when a later argument writes their homes.
+                (let ((args (inputs (cdr x) vars))
+                      (op (if (eq (car x) '+) :add :sub)))
+                  (cond ((null args)
+                         (unless (eq op :add) (error "Missing operand to -"))
+                         (constant 0))
+                        ((null (cdr args)) (new op (constant 0) (first args)))
+                        (t (reduce (lambda (a b) (new op a b)) args)))))
                ((member (car x) (list '+ '- (standard-name s "AREF")
                                       (standard-name s "CHAR") (standard-name s "SCHAR")
                                       (standard-name s "LOGAND")))

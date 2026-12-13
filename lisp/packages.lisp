@@ -461,3 +461,10 @@
     (let ((result (car runs)))
       (loop for tail on result do (%write-car tail (cdr (car tail))))
       result)))
+
+(defun %gensym (&optional (prefix "G"))
+  (let* ((explicit (typep prefix '(integer 0 4611686018427387903)))
+         (number (if explicit prefix *gensym-counter*)))
+    (%require (or explicit (stringp prefix)))
+    (unless explicit (incf *gensym-counter*))
+    (make-symbol (format nil "~A~D" (if explicit "G" prefix) number))))

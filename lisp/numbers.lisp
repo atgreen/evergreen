@@ -90,3 +90,47 @@
       (when (eq first next) (return-from %/= nil)))
     (setf first (car more) more (cdr more)))
   t)
+
+;;; Double and add using the magnitude of the multiplier. Negate the
+;;; multiplicand first so the most negative product stays representable.
+(defun %product (x y)
+  (%require (and (typep x 'fixnum) (typep y 'fixnum)))
+  (when (eq y -4611686018427387904)
+    (%require (or (eq x 0) (eq x 1)))
+    (return-from %product (if (eq x 0) 0 y)))
+  (when (%less y 0)
+    (setf x (- 0 x) y (- 0 y)))
+  (let ((bit 1) (result 0))
+    (loop while (not (eq y 0)) do
+      (unless (eq (logand y bit) 0)
+        (setf result (+ result x) y (- y bit)))
+      (unless (eq y 0) (setf x (+ x x) bit (+ bit bit))))
+    result))
+
+(defun %* (&optional (x 1) (y 1) &rest more)
+  (let ((product (%product x y)))
+    (dolist (factor more) (setf product (%product product factor)))
+    product))
+
+(defun %byte (size position)
+  (%require (and (typep size '(integer 0 4611686018427387903))
+                 (typep position '(integer 0 4611686018427387903))))
+  (cons size position))
+
+(defun %ldb (spec number)
+  (%require (typep number 'fixnum))
+  (let ((size (car spec)) (position (cdr spec))
+        (mask 1) (result 0) (weight 1))
+    ;; Sign extension repeats bit 62. Avoid constructing positive 2^62.
+    (when (%less 62 position) (setf position 62))
+    (dotimes (i position)
+      (setf mask (if (eq i 61) -4611686018427387904 (+ mask mask))))
+    (when (%less 62 size)
+      (%require (not (%less number 0)))
+      (setf size 62))
+    (dotimes (i size)
+      (unless (eq (logand number mask) 0) (setf result (+ result weight)))
+      (unless (eq i 61) (setf weight (+ weight weight)))
+      (unless (eq mask -4611686018427387904)
+        (setf mask (if (eq mask 2305843009213693952) -4611686018427387904 (+ mask mask)))))
+    result))
