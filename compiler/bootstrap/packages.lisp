@@ -89,7 +89,8 @@
           (done nil))
       (unwind-protect
            (progn
-             (use-package parents pkg)
+             ;; Legacy EGCL hosts read an empty list as the package NIL.
+             (when parents (use-package parents pkg))
              (setf (gethash pkg (world-names w)) (car names))
              (dolist (key names) (setf (gethash key (world-packages w)) pkg))
              (setf done t)
@@ -104,6 +105,12 @@
     (when (or (member pkg (list (lookup-package w "CL") (find-package :keyword)))
               (package-used-by-list pkg))
       (error 'package-error :package pkg))
+    ;; Legacy EGCL hosts keep a deleted home package, so unintern owned
+    ;; symbols first. Packages that imported them keep them.
+    #-sbcl
+    (let ((owned nil))
+      (do-symbols (s pkg) (when (eq (symbol-package s) pkg) (pushnew s owned)))
+      (dolist (s owned) (unintern s pkg)))
     (delete-package pkg)
     (dolist (key (cons name aliases)) (remhash key (world-packages w)))
     (setf (gethash pkg (world-names w)) nil)
@@ -496,7 +503,10 @@
                                       do (when (eq parent (find-package :keyword))
                                            (error "Cannot use the host keyword package"))
                                       collect parent)))
-                    (funcall fn arg pkg))))))
+                    ;; Except for UNINTERN, NIL designates the empty
+                    ;; list and changes nothing. Legacy EGCL hosts
+                    ;; read it as a name.
+                    (if (or arg (eq fn 'unintern)) (funcall fn arg pkg) t))))))
     (helper "MAKE-SYMBOL" #'make-symbol)
     (helper "SYMBOL-NAME" #'symbol-name)
     (helper "KEYWORDP" #'keywordp)
