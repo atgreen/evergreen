@@ -514,16 +514,19 @@ first cold session cannot yet install new macro expanders.
 ## Cold lambda compiler
 
 On Linux x86-64, `compiler/bootstrap/build-cold.sh` generates ABI
-definitions and selects complete top-level forms from the compiler
-sources. Its source boundaries exclude the file processor and structure
-linker. Stage zero uses SBCL to cross-compile the unit to T1. The
+definitions and combines whole source modules for Core, templates,
+bootstrap and the front end. The image includes the file processor and
+structure linker. Their presence does not yet enable file compilation.
+Stage zero uses SBCL to cross-compile the unit to T1. The
 `--build-cold` mode saves the preview unit with a versioned EGCL-COLD
 prefix. This is a trusted executable snapshot tied to the matching
 runtime, separate from the portable compiler IR and native FASL design.
 
 `egcl --cold IMAGE LAMBDA [NUMBER ...]` installs the unit and passes
 the source string to native Lisp MAIN. COLD-SESSION reuses the loaded
-package identities for CL, CL-USER, KEYWORD and EGCL-PRIM. READ-TARGET
+package identities for CL, CL-USER, KEYWORD and EGCL-PRIM and registers
+the native control and place macros through INSTALL-CONDITIONALS.
+The cold tests exercise WHEN, INCF, DO and ROTATEF. READ-TARGET
 requires one form at this entry. MAIN wraps the lambda as a definition,
 runs LOWER-SEED with the lexical expansion machinery and calls EMIT-SEED.
 It returns code, symbol and string pools, a literal root count and graph

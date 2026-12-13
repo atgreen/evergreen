@@ -27,6 +27,9 @@ reject() {
     grep -Fq "$expected" error || { cat error >&2; exit 1; }
 }
 check 42 '(lambda (x) (+ x 1))' 41
+check 42 '(lambda (x) (when x (incf x)))' 41
+check 5 '(lambda (x) (do ((i 0 (+ i 1))) ((eq i x) i)))' 5
+check $'2\n3' '(lambda (x) (let ((b 2)) (rotatef x b) (values x b)))' 3
 check 17 '(lambda (u v) (- (+ u 7) v))' 15 5
 check $'8\n5' '(lambda (n) (let ((v (+ n 2))) (values v (- n 1))))' 6
 check 5/2 '(lambda (x) (+ x 1))' 3/2

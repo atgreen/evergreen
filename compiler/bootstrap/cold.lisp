@@ -16,6 +16,7 @@
           (gethash cl (world-names world)) "COMMON-LISP"
           (world-current world) user
           (session-root session) (environment session))
+    (install-conditionals session)
     session))
 
 (defun main (source)
