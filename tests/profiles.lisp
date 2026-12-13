@@ -1,5 +1,12 @@
 (in-package #:egcl.xc)
 
+;; Standalone eligibility belongs to the general decoder. A T1-only
+;; checkpoint still declines with the operation and source site intact.
+(let* ((cores (vector (test-core 1 1 '((1 :checkpoint 0) (2 :return 0)))))
+       (row (first (profile-decisions cores '(:egcl-profile 1)))))
+  (assert (eq :checkpoint (getf row :declined)))
+  (assert (= 1 (getf row :site))))
+
 (defun test-batch (operation other bins &optional (revision 1))
   (list :egcl-profile 1 (list* 1 revision operation egcl.abi::+profile-call+
                                (+ other (reduce #'+ bins :key #'second :initial-value 0))

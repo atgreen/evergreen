@@ -170,7 +170,11 @@ apply a batch to a different unit just because those numbers match.
 
 The host retains that unit until it receives the sample batch. It builds
 the pruned SSA graph directly from the retained Core, without reading
-the source again. Only compiler-produced numeric data passes back over
+the source again. The general T2 decoder decides which bodies it can
+compile, including computed calls and dynamic control. Inlining has
+separate restrictions on the caller and callee. A T1-only operation
+still yields a decline with its Core site and operation name.
+Only compiler-produced numeric data passes back over
 the pipe. No Lisp object or machine address crosses it. This diagnostic
 mode builds an assigned general T2 machine function after the invocation.
 It reports selected guards under `:GUARDS`. It leaves the installed code

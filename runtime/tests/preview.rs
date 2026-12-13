@@ -1451,7 +1451,7 @@ fn native_profile_feedback() {
         &["--profile", "--entry", "catch-wide", "--script", CONTROL],
         Ok("9\n7\n1\n:RAN\n"),
     );
-    assert!(control.contains(":DECLINED :PUSH-CATCH"), "{control}");
+    assert!(!control.contains(":DECLINED"), "{control}");
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/stack-arguments.lisp"
@@ -1646,12 +1646,23 @@ fn lexical_control() {
     assert!(log.contains("deoptimizations=1 "), "{log}");
 }
 
+const CALLABLE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/preview/callable.lisp"
+);
+
+#[test]
+fn profile_computed_calls() {
+    let log = run(
+        &["--profile", "--entry", "changing", "--script", CALLABLE],
+        Ok("10\n20\n40\nT\n"),
+    );
+    assert!(log.contains("(:EGCL-DECISIONS "), "{log}");
+    assert!(!log.contains(":DECLINED"), "{log}");
+}
+
 #[test]
 fn computed_calls() {
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../tests/preview/callable.lisp"
-    );
     for tier in ["T1", "allocated"] {
         for (entry, expected) in [
             ("predicates", Ok("T\nT\nNIL\nNIL\nNIL\n")),
@@ -1664,7 +1675,7 @@ fn computed_calls() {
         ] {
             run(
                 &[
-                    "--tier", tier, "--trace", "--entry", entry, "--script", script,
+                    "--tier", tier, "--trace", "--entry", entry, "--script", CALLABLE,
                 ],
                 expected,
             );
