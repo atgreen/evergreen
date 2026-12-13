@@ -330,8 +330,29 @@ use and definition of every segment, and checks clobber positions.
 Observed edge counts weight operand and phi uses when available. Loop
 depth supplies a fallback. Zero samples leave the edge live. Values
 carried unchanged through a loop with a call and used only for recovery
-or exit are marked to stay in their homes. These are allocator inputs.
-The diagnostic path still assigns fixed homes to all values.
+or exit are marked to stay in their homes.
+
+### General T2 tagged assignment
+
+[The global allocator](../compiler/assign.lisp) cuts live segments at
+shared template boundaries. A template with a full clobber mask needs
+all live names in their canonical slots from its first input through
+result commit. A selected arithmetic input creates register demand.
+Extend demand backward across incoming edges carrying the same SSA name
+until a definition or home constraint intervenes. Rank groups of pieces
+by weighted uses per live position. Prefer one register across the
+group, then try each piece separately. Color remaining spills by first
+available nonoverlapping slot in a separate tagged pool.
+
+Each split and CFG edge has a parallel move schedule. Replay assignments
+symbolically from each block entry, dropping stale copies at clobbers.
+Check all operand and recovery reads, require complete disjoint coverage
+of every segment, and prove outgoing moves establish the successor's
+parameter locations. The checks run with graph verification and in
+`--tier ssa`. The latter still emits the fixed-home reference path.
+Physical assignment currently models storage between operations. Tied
+arithmetic operands, fixed ABI operands and native spill instructions
+still need legalization before executing these assignments.
 
 ### Preview register allocator
 

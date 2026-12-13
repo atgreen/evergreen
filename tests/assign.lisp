@@ -1,0 +1,65 @@
+(in-package #:egcl.xc)
+
+(defun allocation-must-fail (machine plan)
+  (assert (handler-case (progn (verify-assignment machine plan) nil) (error () t))))
+
+(defun allocated-inputs (machine plan site)
+  (let* ((op (live-site machine site))
+         (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
+    (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
+
+(dolist (target '(:x64 :arm64))
+  ;; Two bounded inputs, both needed twice, separated by a moving poll.
+  ;; A one-register bank must spill. Both sides can use the same slot.
+  (let* ((core (test-core 2 5 '((1 :constant 2 63) (2 :logand 0 0 2)
+                                (3 :logand 1 1 2) (8 :copy 2 1) (4 :add 3 0 1)
+                                (5 :poll) (6 :sub 4 0 1) (7 :return 3 4))))
+         (m (build-live-machine core 1 1 :target target))
+         (bank (register-bank target))
+         (one (assign-machine m :bank (subseq bank 0 1)))
+         (full (assign-machine m))
+         (empty (assign-machine m :bank nil)))
+    (let* ((bad (assign-machine m))
+           (point (gethash (live-site m 5) (live-plan-positions (machine-function-liveness m))))
+           (name (first (machine-op-inputs (live-site m 6)))))
+      ;; A live pointer in a caller-saved register at a poll is unsafe
+      ;; even when that register has no interference from other ranges.
+      (setf (fragment-location (fragment-at bad name point)) (list :reg (first bank)))
+      (allocation-must-fail m bad))
+    (assert (= 1 (assignment-spill-count one)))
+    (assert (= 2 (assignment-spill-count empty)))
+    (assert (zerop (assignment-spill-count full)))
+    (dolist (id '(4 6))
+      (let ((inputs (allocated-inputs m one id)))
+        (assert (member '(:spill 0) inputs :test #'equal))
+        (assert (member (list :reg (first bank)) inputs :test #'equal)))
+      (assert (every (lambda (loc) (eq :reg (first loc))) (allocated-inputs m full id))))
+    ;; The incoming edge has to reload both values. Unchanged symbolic
+    ;; names alone cannot make either value available in the register.
+    (let ((edge (first (bb-incoming (at-site (machine-function-cfg m) 6)))))
+      (assert (gethash edge (assignment-edges full)))
+      (setf (gethash edge (assignment-edges full)) nil)
+      (allocation-must-fail m full))
+    (let* ((add (live-site m 4))
+           (point (gethash add (live-plan-positions (machine-function-liveness m)))))
+      (assert (gethash point (assignment-splits one)))
+      (setf (gethash point (assignment-splits one)) nil)
+      (allocation-must-fail m one))
+    (let* ((op (live-site m 4))
+           (point (gethash op (live-plan-positions (machine-function-liveness m))))
+           (args (machine-op-inputs op)))
+      (setf (fragment-location (fragment-at empty (second args) point))
+            (assigned-location empty (first args) point))
+      (allocation-must-fail m empty)))
+
+  ;; Coalesce through a block boundary, reusing the dying operand's
+  ;; register for the next arithmetic result.
+  (let* ((core (test-core 1 2 '((1 :constant 1 63) (2 :logand 0 0 1)
+                                (3 :add 0 0 0) (4 :add 0 0 0) (5 :return 0))))
+         (m (build-live-machine core 1 1 :target target))
+         (plan (assign-machine m :bank (list (first (register-bank target)))))
+         (edge (first (bb-incoming (at-site (machine-function-cfg m) 4)))))
+    (assert (null (gethash edge (assignment-edges plan))))
+    (assert (equal (allocated-inputs m plan 3) (allocated-inputs m plan 4)))
+    (assert (zerop (assignment-spill-count plan)))))
+(format t "Global register assignments, split moves and spill reuse passed.~%")

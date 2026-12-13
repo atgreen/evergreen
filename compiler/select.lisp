@@ -3,7 +3,7 @@
 (in-package #:egcl.xc)
 
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers)
-(defstruct machine-function cfg target regions blocks sites liveness)
+(defstruct machine-function cfg target regions blocks sites liveness assignment)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))
@@ -46,7 +46,7 @@
        ;; produce canonical homes and can destroy every managed register.
        (make-machine-op :source inst :opcode :template :inputs inputs
                         :outputs outputs
-                        :clobbers (unless (member op '(:label :jump :commit))
+                        :clobbers (unless (member op '(:label :jump))
                                     '(:all)))))))
 
 (defun select-machine-function (cfg regions analysis target)
