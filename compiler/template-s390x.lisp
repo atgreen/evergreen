@@ -822,6 +822,35 @@
              (octets c #xc4 (logior (ash 2 4) 8))
              (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
              (store-home dst 2)))
+          ((:checkpoint :osr-header)
+           ;; A probe can request an in-frame transition at a canonical
+           ;; loop header or just after packet publication. No scratch
+           ;; values or register-only roots may cross this call.
+           (let ((phase (if (eq op :osr-header) :before (first operands)))
+                 (done (gensym)) (return (gensym)))
+             (when (eq op :osr-header)
+               (mark-label c (first operands))
+               (resume id 3))
+             (s390-lg c 1 +exec-checkpoint+ 13)
+             (s390-rre c #xb902 1 1)                      ; LTGR
+             (s390-branch c 8 done)
+             (s390-lgr c 2 13)
+             (s390-lgr c 3 +s390-fp+)
+             (octets c #xc0 (logior (ash 4 4) 0))         ; LARL R4,return
+             (reference c (ecase phase (:before 7) (:after-call 8)) return)
+             (s390-aghi c +s390-sp+ -160)
+             (s390-rr c #x0d +s390-link+ 1)               ; BASR R14,R1
+             (mark-label c return)
+             (push (logior #x80000000 (pc c)) (body-code-calls c))
+             (s390-aghi c +s390-sp+ 160)
+             ;; Zero stays, one transfers, anything else is a landing.
+             (s390-ril c #xc2e 2 1)                       ; CLGFI R2,1
+             (s390-branch c 8 transfer)
+             (s390-branch c 4 done)
+             (s390-rr c #x07 15 2)                        ; BR R2
+             (mark-label c done)
+             (when (eq op :osr-header)
+               (s390-ril c #xc01 8 (second operands)))))  ; LGFI R8,depth
           (:numeric-failure (s390-branch c 15 bad-number))
           (:poll
            (let ((resume (gensym)))

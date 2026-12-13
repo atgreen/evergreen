@@ -129,6 +129,10 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     }
     if tier == "T2-osr" {
         program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
+        if cfg!(target_arch = "s390x") {
+            program.push(b'\n');
+            program.extend_from_slice(include_bytes!("../../../../compiler/osr-s390x.lisp"));
+        }
     }
     if profile {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
@@ -311,9 +315,9 @@ fn cross_compile(
     save: Option<&str>,
 ) -> Completion {
     if cfg!(target_arch = "s390x")
-        && (!matches!(args[3], "T1" | "T2-stack" | "T2" | "T2-assigned") || profile)
+        && (!matches!(args[3], "T1" | "T2-stack" | "T2" | "T2-assigned" | "T2-osr") || profile)
     {
-        return Err("tier osr and profiling are not available on s390x yet".into());
+        return Err("profiling is not available on s390x yet".into());
     }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
