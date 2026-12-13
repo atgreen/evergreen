@@ -9,6 +9,41 @@
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
 
 (dolist (target '(:x64 :arm64))
+  ;; Reconstruct the old operands before committing into home zero.
+  ;; Poison cached copies so that a stale stack read cannot pass.
+  (let* ((core (test-core 2 3 '((1 :constant 2 63) (2 :logand 0 0 2)
+                                (3 :logand 1 1 2) (4 :add 0 0 1) (5 :return 0))))
+         (m (build-live-machine core 8 3 :target target))
+         (plan (assign-machine m :bank (subseq (register-bank target) 0 1)))
+         (recipes (assignment-recipes plan))
+         (recipe (gethash '(8 3 4 :before) recipes))
+         (inputs (allocated-inputs m plan 4))
+         (state (make-hash-table :test #'equal)))
+    (assert (and (assoc :reg inputs) (assoc :spill inputs)))
+    (setf (gethash '(:slot 0) state) 999
+          (gethash (first inputs) state) 14
+          (gethash (second inputs) state) 22)
+    (assert (equal (stage-tagged-frame recipe state) '((0 14) (1 22))))
+    (setf (second (first (frame-recipe-sources recipe))) '(:slot 0))
+    (allocation-must-fail m plan))
+
+  ;; Before and after a call share a site but differ in packet depth.
+  (let* ((core (test-core 1 2 '((1 :save-call nil 0) (2 :nth-value 1 0) (3 :return 1))))
+         (m (build-live-machine core 9 2 :target target)))
+    (dolist (fault '(:depth :phase :missing :extra))
+      (let* ((plan (assign-machine m))
+             (recipes (assignment-recipes plan))
+             (before (gethash '(9 2 1 :before) recipes))
+             (after (gethash '(9 2 1 :after-call) recipes)))
+        (assert (zerop (frame-recipe-depth before)))
+        (assert (= 1 (frame-recipe-depth after)))
+        (ecase fault
+          (:depth (decf (frame-recipe-depth after)))
+          (:phase (setf (gethash '(9 2 1 :after-call) recipes) before))
+          (:missing (remhash '(9 2 1 :before) recipes))
+          (:extra (setf (gethash '(9 3 1 :before) recipes) before)))
+        (allocation-must-fail m plan))))
+
   ;; Six register arguments, a stack word and a fourth return value.
   (let* ((core (test-core 7 8 '((1 :call 7 0 1 0 0 1 1 1 6) (2 :return 7 2 1 6))))
          (m (build-assigned-machine core 1 1 :target target)))
