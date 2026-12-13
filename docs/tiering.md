@@ -414,6 +414,17 @@ eight. Even across the full signed fixnum range that difference fits.
 A short remainder jumps directly to the scalar body. Each cycle still
 polls, and each copy retains the side exits in source order.
 
+After rebuilding SSA, refine the fallthrough of the four-way distance
+test only if its sole predecessor falls through a signed I ≥ N exit
+on the identical pair of SSA inputs. Without that ordering, unsigned
+subtraction can wrap. On the full-group path, intersect the upper
+bound of I with max(N) − 4 and the lower bound of N with min(I) + 4.
+The first three unit increments leave at least one step available.
+The short path reaches the scalar join with the original I < N fact.
+Both incoming intervals therefore justify the final unit increment.
+Use normal range propagation for the actual arithmetic in each copy,
+so the proof leaves unrelated accumulator checks intact.
+
 Rebuild SSA with fresh IDs and check each cloned snapshot against the
 original live mask and packet depth. On x86-64 each failed guard moves
 its values to T1 homes and jumps locally to the original operation's
