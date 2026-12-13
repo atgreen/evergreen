@@ -431,6 +431,30 @@ impl Window {
         section: &[u8],
         originals: &[usize],
     ) -> Result<usize, LoadError> {
+        self.install_arm64_unit(text, section, originals, None)
+    }
+
+    /// Resolve an initial self reference to the paired canonical body.
+    /// The slot must be empty until both bodies have been published.
+    pub fn install_arm64_recursive(
+        &mut self,
+        text: &[u8],
+        section: &[u8],
+        slot: u32,
+    ) -> Result<usize, LoadError> {
+        if self.slot(slot)?.load(Ordering::Acquire) != 0 {
+            return Err(LoadError::Fixup);
+        }
+        self.install_arm64_unit(text, section, &[], Some(slot))
+    }
+
+    fn install_arm64_unit(
+        &mut self,
+        text: &[u8],
+        section: &[u8],
+        originals: &[usize],
+        initial: Option<u32>,
+    ) -> Result<usize, LoadError> {
         let table = words(section)?;
         let &[
             OBJECT_MAGIC,
@@ -548,7 +572,7 @@ impl Window {
                 let offset = match r[1] {
                     1 | 8 => {
                         let slot = self.slot(r[2])?;
-                        if slot.load(Ordering::Acquire) == 0 {
+                        if slot.load(Ordering::Acquire) == 0 && initial != Some(r[2]) {
                             return Err(LoadError::Undefined(r[2]));
                         }
                         slots.insert(r[2]);
@@ -600,6 +624,9 @@ impl Window {
             return Err(LoadError::Resume);
         }
         let osr = !entries.is_empty();
+        if initial.is_some_and(|slot| !osr || !slots.contains(&slot)) {
+            return Err(LoadError::Fixup);
+        }
         self.protect(start, extent, RW)?;
         let entry = unsafe { self.base.as_ptr().add(start) };
         for (i, &id) in originals.iter().enumerate() {
@@ -650,6 +677,12 @@ impl Window {
                 callable,
                 metadata,
             });
+        }
+        if let Some(slot) = initial {
+            // This is the first binding. Subsequent redefinitions must
+            // revoke the optimized version through the usual dependency.
+            self.slot(slot)?
+                .store(self.callable(id + 1)?, Ordering::Release);
         }
         self.next += extent;
         Ok(id)
@@ -752,13 +785,22 @@ fn arm_osr(
                     return Err(LoadError::Resume);
                 }
                 let depth = arm_depth(*marker).ok_or(LoadError::Resume)?;
-                meta.osr_sources.push(Entry {
-                    operation,
-                    pc,
-                    depth,
-                    homes,
-                    imports: 0,
-                });
+                if operation == 0 {
+                    if depth != 0 || !meta.checkpoints.is_empty() {
+                        return Err(LoadError::Resume);
+                    }
+                } else {
+                    if meta.checkpoints.first().is_none_or(|p| p.operation != 0) {
+                        return Err(LoadError::Resume);
+                    }
+                    meta.osr_sources.push(Entry {
+                        operation,
+                        pc,
+                        depth,
+                        homes,
+                        imports: 0,
+                    });
+                }
                 meta.checkpoints.push(crate::object::Checkpoint {
                     operation,
                     phase: Phase::Before,

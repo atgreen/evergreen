@@ -134,4 +134,11 @@
              (write-string (arm64-osr-assembly core id 1 :bank bank) out))))
     (loop for bank in '(nil (10) (10 11 19)) for id from 41
           do (emit-loop (packet-loop-core) id bank))
-    (emit-loop (nested-loop-core) 44 '(10 11 19))))
+    (emit-loop (nested-loop-core) 44 '(10 11 19))
+    (emit-loop (recursive-loop-core) 47 '(10 11 19))))
+
+(when (fourth sb-ext:*posix-argv*)
+  (loop for suspended in '(nil t :retry) for id in '(45 46 48) do
+    (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                         :direction :output :if-exists :supersede)
+      (write-string (arm64-t1-assembly (protected-loop-caller suspended) id 1) out))))

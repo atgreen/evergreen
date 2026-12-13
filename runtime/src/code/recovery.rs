@@ -187,7 +187,6 @@ pub enum Refusal {
     StackSpace,
     Revoked,
     Pending,
-    DifferentFrame,
 }
 
 #[derive(Default, Debug)]
@@ -196,10 +195,25 @@ pub struct OsrStats {
     pub entries: usize,
     pub moved: usize,
     pub packet_moves: usize,
+    /// Last refusal across all selected activations, even after a retry.
     pub refused: Option<Refusal>,
 }
 
+/// Select one activation depth, including recursive calls to the same body.
+#[derive(Clone, Copy, Debug)]
+pub struct LoopSite {
+    pub baseline: usize,
+    pub target: usize,
+    pub operation: u32,
+    pub callers: usize,
+    pub first_visit: usize,
+}
+
 struct Osr {
+    entry_pc: usize,
+    callers: usize,
+    inherited: usize,
+    visits: usize,
     pc: usize,
     target: usize,
     landing: usize,
@@ -224,6 +238,39 @@ impl Window {
         operation: u32,
         first_visit: usize,
     ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
+        unsafe {
+            self.invoke_loop(
+                base,
+                args,
+                LoopSite {
+                    baseline: base,
+                    target,
+                    operation,
+                    callers: 0,
+                    first_visit,
+                },
+            )
+        }
+    }
+
+    /// Force a transition in a callee at a selected managed stack depth.
+    ///
+    /// # Safety
+    /// The trusted graph must meet the requirements of [Window::invoke_osr].
+    pub unsafe fn invoke_loop(
+        &mut self,
+        root: usize,
+        args: &[usize],
+        site: LoopSite,
+    ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
+        self.callable(root)?;
+        let LoopSite {
+            baseline: base,
+            target,
+            operation,
+            callers,
+            first_visit,
+        } = site;
         let original = self.bodies.get(base).ok_or(LoadError::Bounds)?;
         let candidate = self.bodies.get(target).ok_or(LoadError::Bounds)?;
         let start = self.base.as_ptr().addr();
@@ -239,7 +286,17 @@ impl Window {
             .iter()
             .find(|p| p.operation == operation && p.phase == Phase::Before)
             .ok_or(LoadError::Resume)?;
+        let entry = original
+            .metadata
+            .checkpoints
+            .first()
+            .filter(|p| p.operation == 0 && p.phase == Phase::Before)
+            .ok_or(LoadError::Resume)?;
         let mut state = Osr {
+            entry_pc: start + original.start + entry.return_pc as usize,
+            callers,
+            inherited: 0,
+            visits: 0,
             pc: start + original.start + checkpoint.return_pc as usize,
             target,
             landing: 0,
@@ -264,7 +321,7 @@ impl Window {
             osr: Some(state),
             ..Default::default()
         };
-        let result = unsafe { self.enter(base, args, Some(&mut []), Some(&mut route), true) }
+        let result = unsafe { self.enter(root, args, Some(&mut []), Some(&mut route), true) }
             .map(|prefix| self.copy_values(prefix));
         Ok((result, route.osr.unwrap().stats))
     }
@@ -286,22 +343,34 @@ unsafe fn admit(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let exec = unsafe { &*exec };
     let ctx = unsafe { &mut *exec.context.cast::<PollContext>() };
     let osr = ctx.route.as_deref_mut().unwrap().osr.as_mut().unwrap();
-    // The poll validated the frame chain. Ignore recursive invocations
-    // of the same header while forcing the outer activation.
-    if pc != osr.pc || unsafe { (fp as *const usize).read() } != exec.host_fp {
+    // Use the validated walk for both observations. Frame addresses
+    // can be reused by later calls at a different stack depth.
+    if ctx.callers != osr.callers {
+        return 0;
+    }
+    if pc == osr.entry_pc {
+        osr.fp = Some(fp);
+        osr.visits = 0;
+        osr.inherited = unsafe { (*exec.packets.cast::<super::Packets>()).depth() };
+        return 0;
+    }
+    if pc != osr.pc || osr.fp != Some(fp) {
         return 0;
     }
     osr.stats.visits += 1;
-    if osr.stats.refused.is_some() || osr.stats.visits < osr.first_visit {
+    osr.visits += 1;
+    // Only an unpaired target is permanently ineligible. Cleanup and
+    // packet state may have changed by the next admission attempt.
+    if osr.landing == 0 || osr.visits < osr.first_visit {
         return 0;
     }
     let target = &ctx.bodies[osr.target];
     let depth = unsafe { (*exec.packets.cast::<super::Packets>()).depth() };
-    osr.stats.refused = if exec.pending != 0 {
+    let refused = if exec.pending != 0
+        || unsafe { (*exec.chain.cast::<super::control::Chain>()).suspended_transfer() }
+    {
         Some(Refusal::Pending)
-    } else if *osr.fp.get_or_insert(fp) != fp {
-        Some(Refusal::DifferentFrame)
-    } else if depth != osr.depth {
+    } else if depth.checked_sub(osr.inherited) != Some(osr.depth) {
         Some(Refusal::PacketDepth)
     } else if target.revocation.is_some_and(|(word, _)| {
         unsafe { word.as_ref() }.load(std::sync::atomic::Ordering::Acquire) != 0
@@ -312,7 +381,8 @@ unsafe fn admit(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     } else {
         None
     };
-    if osr.stats.refused.is_some() {
+    if refused.is_some() {
+        osr.stats.refused = refused;
         return 0;
     }
     osr.stats.entries += 1;

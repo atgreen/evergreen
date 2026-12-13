@@ -16,3 +16,27 @@
                  (dotimes (i n (values i x))
                    (dotimes (j m) (+ x j))))")
       (lower-seed session (read-target (session-world session) in) nil))))
+
+(defun protected-loop-caller (suspended)
+  ;; Keep a caller packet across CATCH. THROW delivers either the loop
+  ;; result or the original arguments while cleanup runs the loop.
+  (make-core-function :arity 3 :homes 10 :operations
+    `((1 :constant 3 0) (2 :bind-special 3 0) (3 :save-values 2)
+      (4 :push-catch 2 done) (5 :push-cleanup cleanup)
+      ,(if suspended '(6 :save-values 0 1 2) '(6 :save-call nil 0 0 1 2))
+      (7 :throw 2)
+      (8 :label cleanup)
+      ,@(when suspended '((9 :call 4 0 0 1 2)))
+      (10 :read-special 4 0) (11 :constant 5 1) (12 :add 4 4 5)
+      (13 :write-special 4 0) (14 :end-cleanup)
+      (15 :label done) (16 :bind-values 6 7 8) (17 :bind-values 9)
+      ,@(when (eq suspended :retry) '((21 :call 4 0 0 1 2)))
+      (18 :read-special 4 0) (19 :unbind-special) (20 :return 6 7 8 9 4))))
+
+(defun recursive-loop-core ()
+  (make-core-function :arity 2 :homes 6 :operations
+    '((1 :constant 2 0) (2 :constant 3 1) (3 :branch-eq 0 2 ready)
+      (4 :sub 4 0 3) (14 :sub 5 1 3) (5 :save-call nil 0 4 5) (6 :bind-values 5)
+      (7 :label ready) (8 :label head) (9 :add 2 2 3)
+      (10 :branch-eq 2 1 done) (11 :jump head) (12 :label done)
+      (13 :return 0 2))))

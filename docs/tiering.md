@@ -52,9 +52,23 @@ home count and saved packet depth. The loader checks the frame adjustment,
 spill initialization, disjoint import destinations and final jump to the
 same operation's before-state. The compiler owns the SSA value mapping.
 
-The forced route collects before reading imports and only selects the
-outer activation. It checks transfer state, packet depth, revocation and
-the stack extent already touched by the callback. After the callback
+The forced route collects before reading imports. The CLI selects the
+outer invocation. The runtime can also select a callee by its managed
+caller count. The validated stack walk provides this count at the T1
+entry checkpoint (operation zero) and again at the loop. Entry captures
+the frame pointer and the inherited packet depth before local effects.
+Admission requires the same frame at the selected depth and compares
+only the local packet suffix with the SSA recipe. Visits restart on each
+selected activation, including reuse of the same native stack address.
+
+A T1 caller may own catches, saved results and cleanup records. An
+active transfer or one suspended in a cleanup defers entry. A later
+call can still enter T2 after the transfer finishes. The diagnostic
+retains the last refusal across retries. Local catch and cleanup
+landings inside the optimized body still require exceptional CFG edges.
+
+Admission also checks revocation and the stack extent already touched
+by the callback. After the callback
 returns, the stub extends the frame below the same FP, initializes the
 spill suffix and copies the relocated values without polling. The
 existing guard exit shrinks the frame on recovery. No suspended Rust

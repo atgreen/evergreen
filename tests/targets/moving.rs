@@ -348,6 +348,9 @@ fn inline_recovery() {
     println!("AArch64 three-frame inline recovery and guard misses passed");
 }
 
+#[path = "../osr.rs"]
+mod activation;
+
 fn osr() {
     let mut w = Window::with_symbols(1, 1).unwrap();
     for id in 41..=43 {
@@ -441,5 +444,19 @@ fn osr() {
             [0, 22]
         );
     }
+    let hot = install(&mut w, 42);
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    w.bind(0, base).unwrap();
+    let callers = [45, 46, 48].map(|id| install(&mut w, id));
+    activation::protected(&mut w, base, hot, callers);
+
+    let (text, maps) = unit(47);
+    assert!(w.install_arm64_recursive(&text, &maps, 0).is_err());
+    let mut w = Window::reserve(1).unwrap();
+    assert!(w.install_arm64(&text, &maps).is_err());
+    let hot = w.install_arm64_recursive(&text, &maps, 0).unwrap();
+    let base = w.arm64_osr_baseline(hot).unwrap();
+    activation::recursive(&mut w, base, hot);
+    println!("AArch64 recursive activation selection and protected OSR passed");
     println!("AArch64 loop imports, moving packets and 128 OSR/deopt round trips passed");
 }
