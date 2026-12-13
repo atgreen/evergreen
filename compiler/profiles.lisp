@@ -396,6 +396,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
      (lambda (id frames)
        (let* ((frame (car (last frames)))
               (kind (case (instruction-op (inline-frame-instruction frame))
+                      ((:branch-eq :branch-nil :exit-ge :exit-lt) egcl.abi::+profile-branch+)
                       (:aref egcl.abi::+profile-layout+)
                       ((:add :sub) egcl.abi::+profile-tags+)))
               (key (list (inline-frame-definition frame) 1 (inline-frame-site frame) kind))

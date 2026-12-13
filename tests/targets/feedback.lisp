@@ -41,4 +41,10 @@
              (selected (profiled-inline-job cfg hot #'resolve :target :arm64)))
         (assert (equal (list id 340) (mapcar #'first (inline-job-path selected))))
         (assert (selected-guards (inline-job-machine selected)))
+        ;; Check the caller and both child branches independently.
+        (let* ((cfg (machine-function-cfg (inline-job-machine selected)))
+               (sampled (loop for b in (cfg-blocks cfg)
+                              when (some #'arc-samples (bb-outgoing b))
+                                collect (instruction-op (car (last (bb-instructions b)))))))
+          (assert (equal sampled '(:branch-nil :branch-eq :exit-ge))))
         (save-feedback (+ id 10) selected)))))

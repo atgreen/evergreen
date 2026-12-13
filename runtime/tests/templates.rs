@@ -104,6 +104,10 @@ fn native_pipeline() {
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
     let mut loops = Window::reserve(1).unwrap();
+    // Neither T2 body has an exit to T1.
+    let weighted = ["WEIGHT-T1", "WEIGHT-0", "WEIGHT-1"]
+        .map(|key| loops.install(verify(&files[key]).unwrap()).unwrap());
+    branching::pressure(&mut loops, weighted);
     let base = loops.install(verify(&files["ROTATE-T1"]).unwrap()).unwrap();
     let [off, on] = ["ROTATE-OFF", "ROTATE-ON"].map(|key| {
         loops
