@@ -557,7 +557,7 @@ and entry index. Rust copies these across the window boundary, verifies
 every object and links the complete unit before invoking its entry.
 Rebuild version 1 images with the matching driver.
 
-Stage zero embeds the numeric, sequence, condition, output stream, hash
+Stage zero embeds the package, numeric, sequence, condition, output stream, hash
 and vector sources in the image. File mode reserves private package
 identities for them and follows references in dependency order. Each
 needed library runs through the native reader and T1 in a fresh session
@@ -565,10 +565,19 @@ sharing layout IDs, linkage slots and literal pools with the unit. Its
 definitions run in the new window, with no raw pointers into the compiler.
 This recompiles whole libraries per file. The test compiles the actual
 ABI constants and compiler/core.lisp, initializes the contract table and
-compares CONS operand decoding with SBCL. Files requiring package setup
-or arbitrary function designators still need more linker support.
+compares CONS operand decoding with SBCL. When a file needs the package library, PACKAGE-ENTRY builds its registry
+and binds the current package, read-eval switch and gensym counter before
+load actions. Arbitrary function designators still need linker support.
 
-The compiler reserves space for at least 262144 old cons cells when
+The cold compiler shares the host build's local home packing pass for
+functions exceeding the frame limit. In particular, EMIT-BASELINE itself
+needs this pass. The cold test compiles compiler/template.lisp together
+with Core, runs that freshly built emitter and compares its entire
+increment object with the same sources run by SBCL. This is an emitter
+rebuild on x86-64 Linux. A complete compiler rebuild must also include
+the reader and front end and produce a reusable compiler image.
+
+The compiler reserves space for at least 1048576 old cons cells when
 enabled on a fresh window. The nursery stays the same size. This fixed
 budget can still be exhausted by larger units.
 

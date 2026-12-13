@@ -284,56 +284,6 @@
                changed)))
     (loop while (some #'simplify cores))))
 
-(defun pack-local-homes (core)
-  ;; Labels delimit single-entry regions. Branches can leave a region
-  ;; early, but cannot bypass a definition and resume within the region.
-  ;; Share only temporaries written before any read and confined to one
-  ;; region. Keep arguments, the environment and typed homes distinct.
-  (let* ((n (core-function-homes core))
-         (owner (make-array n :initial-element nil))
-         (index (make-array n :initial-element nil))
-         (last-use (make-array n :initial-element nil))
-         (ops (core-function-operations core))
-         (block 0) (width 0) (free nil))
-    (dotimes (i (min n (1+ (core-function-arity core)))) (setf (aref owner i) :fixed))
-    (dolist (type (core-function-types core)) (setf (aref owner (car type)) :fixed))
-    (loop for instruction in ops for (nil op . args) = instruction
-          for contract = (egcl.abi::core-contract op) do
-      (when (eq op :label) (incf block))
-      (flet ((visit (i write)
-               (let ((prior (aref owner i)))
-                 (unless (eql prior block)
-                   (setf (aref owner i) (if (and write (null prior)) block :fixed)))
-                 (setf (aref last-use i) instruction))))
-        (multiple-value-bind (reads dst outputs) (egcl.abi::decode-operands contract args n)
-          (dolist (i reads) (visit i nil))
-          (when dst (visit dst t))
-          (dolist (i outputs) (visit i t)))))
-    (dotimes (i n)
-      (when (eq :fixed (aref owner i))
-        (setf (aref index i) width)
-        (incf width)))
-    ;; Allocate on first mention. Retire a slot only after the complete
-    ;; instruction, including every packet output and repeated operand.
-    ;; Rebuild argument spines since the source can share tails.
-    (loop for instruction in ops for (nil op . args) = instruction
-          for roles = (egcl.abi::core-contract-roles (egcl.abi::core-contract op))
-          for retire = nil do
-      (flet ((home (i)
-               (let ((slot (or (aref index i)
-                               (setf (aref index i) (if free (pop free) (prog1 width (incf width)))))))
-                 (when (and (integerp (aref owner i)) (eq instruction (aref last-use i)))
-                   (setf (aref last-use i) nil)
-                   (push slot retire))
-                 slot)))
-        (setf (cddr instruction)
-              (loop for arg in args for role = (car roles)
-                    unless (member role '(:inputs :outputs :parameters)) do (pop roles)
-                    collect (if (member role '(:dst :src :out :inputs :outputs))
-                                (home arg) arg))))
-      (setf free (nconc retire free)))
-    (setf (core-function-homes core) width)))
-
 (defun preview-output (session entry cores observations edges tier out)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))

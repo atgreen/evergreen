@@ -30,6 +30,17 @@ cat >>"$out/core.lisp" <<'LISP'
 LISP
 sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/core.lisp" \
     --eval '(format t "~{~S~%~}" (multiple-value-list (egcl.abi::main)))' >"$out/core.expected"
+cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/native.lisp >"$out/emitter.lisp"
+sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/emitter.lisp" \
+    --eval '(let ((*print-pretty* nil)) (prin1 (egcl.abi::main)) (terpri))' >"$out/emitter.expected"
+cat >"$out/package.lisp" <<'LISP'
+(defpackage #:cold-test (:use #:cl) (:nicknames #:ct))
+(in-package #:ct)
+(defparameter *first* (symbol-name (gensym)))
+(defun main ()
+  (values (eq *package* (find-package "CT")) (package-name *package*)
+          *first* (symbol-name (gensym))))
+LISP
 cd "$out"
 file() {
     env -i PATH=/nonexistent "$bin" --cold-file image "$@"
@@ -42,6 +53,10 @@ file constants.lisp >actual
 diff -u constants.expected actual
 file core.lisp >actual
 diff -u core.expected actual
+file package.lisp >actual
+diff -u <(printf 'T\n"COLD-TEST"\n"G0"\n"G1"\n') actual
+file emitter.lisp >actual
+diff -u emitter.expected actual
 bad_file() {
     echo "$1" >bad.lisp
     if file bad.lisp >actual 2>error; then
