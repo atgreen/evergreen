@@ -1,8 +1,4 @@
 ;;; Fallbacks for calls left intact by the shared compiler macros.
-(defun %size (n)
-  (%require (typep n '(integer 0 4294967293)))
-  n)
-
 (defun %scan (kind item seq predicate key test negate start end backwards)
   (let* ((length (length seq))
          (limit (if end (%size end) length))

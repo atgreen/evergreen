@@ -7,6 +7,14 @@
     (list 'quote (list *read-eval* (let ((*read-eval* nil)) *read-eval*)
                        (peek-char nil s) (read-char s) (read-line s)))))
 
+(defun read-character-token (text suppress)
+  (let ((egcl.xc::*suppress* suppress))
+    (with-input-from-string (s text)
+      (list (egcl.xc::character-token s) (peek-char nil s nil nil)))))
+
+(defmacro folded-name ()
+  (list 'quote (list (char-code (char-upcase #\λ)) (string-equal "É" "é"))))
+
 (defun main ()
   (let ((index 99) (events nil))
     (values
@@ -35,4 +43,11 @@
 ; second
    q; final")
        (list (egcl.xc::next-char s) (read-char s) (egcl.xc::next-char s)))
-     (host-input) (read-enabled) (let ((*read-eval* nil)) (read-enabled)) (read-enabled))))
+     (read-character-token "nEwLiNe)" nil)
+     (read-character-token ");" nil)
+     (read-character-token "unknown;" t)
+     (list (string-equal "xλB!" "Λb" :start1 1 :end1 3)
+           (string-equal #\a "A") (string-equal :tab "TaB")
+           (string-equal "xy" "x") (string-equal "ab" "ac")
+           (string-equal "" "") (char-code (char-upcase #\😀)) (char-code (char-upcase #\é)))
+     (folded-name) (host-input) (read-enabled) (let ((*read-eval* nil)) (read-enabled)) (read-enabled))))

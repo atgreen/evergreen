@@ -451,8 +451,14 @@ the list runs once. The bootstrap host uses its own DESTRUCTURING-BIND
 when compiling helper bodies.
 
 The [input probe](../tests/selfhost/input.lisp) compiles the unchanged
-reader through NEXT-CHAR and checks comment skipping, lookahead and
-dynamic *READ-EVAL* bindings. The full reader lowers in the combined
+reader through CHARACTER-TOKEN. It checks comment skipping, lookahead,
+dynamic *READ-EVAL* bindings, named characters and suppressed tokens.
+Both macro helpers and native code use the same [case functions](../lisp/case.lisp).
+The checked-in table contains reciprocal uppercase and lowercase pairs
+from Unicode 18.0.0. Rebuild it with `sbcl --script abi/case-table.lisp
+/path/to/UnicodeData.txt` from the repository root. No Unicode database
+is required at runtime. The next prefix through TOKEN needs PARSE-INTEGER.
+The full reader lowers in the combined
 source probe. Running READ-TARGET still depends on linking the world,
 literal graph and reader utilities.
 

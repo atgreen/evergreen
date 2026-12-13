@@ -168,6 +168,8 @@
       (helper "STREAM-ERROR-STREAM" #'stream-error-stream)
       (helper "WRITE-CHAR" #'write-char)
       (helper "WRITE-STRING" #'write-string)
+      (helper "STRING-EQUAL" #'%string-equal)
+      (helper "CHAR-UPCASE" #'%char-upcase)
       (helper "STRING<" #'string<)
       (helper "STRING" #'string)
       (helper "INTERN" (lambda (name &optional (pkg (world-current w)))

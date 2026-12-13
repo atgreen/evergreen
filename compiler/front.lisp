@@ -96,7 +96,7 @@ slots. Assign each ID before following any edge, including backedges."
                            (member op '("ELT" "REVERSE" "MAPC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
-                                        "SORT" "STRING<" "COPY-LIST" "LAST" "APPEND" "SEARCH") :test #'equal))
+                                        "SORT" "STRING-EQUAL" "CHAR-UPCASE" "STRING<" "COPY-LIST" "LAST" "APPEND" "SEARCH") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"

@@ -59,6 +59,8 @@ const PREVIEW: &str = concat!(
     "(in-package #:egcl.xc)\n(defun %require (ok) (assert ok))\n",
     include_str!("../../../../lisp/numbers.lisp"),
     include_str!("../../../../lisp/characters.lisp"),
+    include_str!("../../../../lisp/case-table.lisp"),
+    include_str!("../../../../lisp/case.lisp"),
     include_str!("../../../../compiler/preview.lisp")
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
@@ -127,7 +129,14 @@ fn compile_and_run(
             ("mop", include_str!("../../../../lisp/mop.lisp")),
             ("input", include_str!("../../../../lisp/input.lisp")),
             ("stream", include_str!("../../../../lisp/streams.lisp")),
-            ("sequence", include_str!("../../../../lisp/sequences.lisp")),
+            (
+                "sequence",
+                concat!(
+                    include_str!("../../../../lisp/case-table.lisp"),
+                    include_str!("../../../../lisp/case.lisp"),
+                    include_str!("../../../../lisp/sequences.lisp")
+                ),
+            ),
             ("vector", include_str!("../../../../lisp/vectors.lisp")),
             ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
         ] {
