@@ -341,6 +341,43 @@ still branches on overflow to preserve T1 recovery. The scalar join
 and latch still store and reload the accumulator and index. The study
 compares these T2 variants only. Arm validation ran under QEMU.
 
+## Register allocation across joins on x86-64
+
+[126 samples](ssa-phis-x64.csv) in 21 randomized blocks on Linux,
+Core Ultra 7 255H, CPU 0. Validation ran on CPUs 6–15 during part of
+the run. RANGE4 and PHI4 replay the same [native T1 profiles](ssa-phis-x64.profiles).
+PHI4 propagates register demand across phi inputs and prefers one
+register for their disjoint ranges. Times are medians per element.
+Ratios use paired wall times with 95% bootstrap intervals.
+
+| Kernel | Variant | ns | Instructions | Cycles | PHI4 / control |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | RANGE4 | 0.3077 | 14.75 | 1.395 | 0.7833 [0.7725, 0.7883] |
+| | PHI4 | 0.2368 | 12 | 1.103 | 1 |
+| | SBCL SPEED | 2.7063 | 71 | 12.06 | 0.0883 [0.0869, 0.0898] |
+| | SBCL TYPED | 0.2258 | 10 | 1.051 | 1.0592 [1.0425, 1.0653] |
+| Side exit | RANGE4 | 0.3395 | 16.75 | 1.546 | 0.9053 [0.9013, 0.9223] |
+| | PHI4 | 0.3072 | 14.5 | 1.425 | 1 |
+
+SBCL 2.6.10 uses speed 3, safety 1 and debug 0 in both controls.
+SPEED uses the same undeclared source as EGCL. TYPED declares the
+trip range, vector length, seed, accumulator and element types. All
+use mutable simple vectors. EGCL trains before timing and checks
+deoptimization on a ratio after timing. TYPED checks a fixnum mutation.
+The comparison measures steady-state execution of this specific loop.
+
+The arithmetic body shrank from 882 to 778 bytes. The scalar join
+at 0x265 and backedge at 0x2ca carry the index in RBX and sum in RDX.
+No stack access remains on the successful full-group path with polling
+disabled. Slow polls and overflow exits still publish roots. Two
+register copies between additions and two header tag tests remain.
+
+Median EGCL compile plus install time changed from 754.9 to 771.3 µs
+on arithmetic (paired ratio 1.0036 [0.9656, 1.0151]) and from 854.5
+to 847.7 µs on side exit (0.9855 [0.9709, 0.9990]). This includes
+the hosted front end, T1 and T2 emission and code installation. It
+excludes training and compiler startup.
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
@@ -348,7 +385,7 @@ writes its installed code disassembly to the build directory.
 
 ```sh
 mkdir -p build
-for experiment in loops alignments unroll groups declared direct polls ranges
+for experiment in loops alignments unroll groups declared direct polls ranges phis
 do
   python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
   python3 bench/report.py --"$experiment" "build/$experiment.csv"

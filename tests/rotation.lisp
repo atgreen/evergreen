@@ -153,6 +153,25 @@
                  (12 :add 4 4 5) (13 :jump head)
                  (14 :label done) (15 :return 2 4 7))))
 
+(defun check-loop-joins (machine)
+  ;; Both the scalar join and the latch carry the running sum and index.
+  ;; Check locations at the edges, including phi inputs with new names.
+  (let* ((loop (first (machine-function-regions machine)))
+         (blocks (live-plan-blocks (machine-function-liveness machine)))
+         (plan (machine-function-assignment machine))
+         (checked 0))
+    (dolist (dst (natural-loop-blocks loop))
+      (dolist (edge (bb-incoming dst))
+        (let ((src (arc-from edge)))
+          (when (member src (natural-loop-blocks loop))
+            (loop for param in (bb-parameters dst) for arg in (arc-arguments edge)
+                  when (and (not (eq param arg)) (member (ssa-name-variable param) '(2 4)))
+                    do (let ((from (assigned-location plan arg (live-block-exit (aref blocks (bb-index src)))))
+                             (to (assigned-location plan param (live-block-start (aref blocks (bb-index dst))))))
+                         (assert (and (eq :reg (first from)) (equal from to)))
+                         (incf checked)))))))
+    (assert (= checked 6))))
+
 (defun entry-machine (target group)
   (let* ((batch `(:egcl-profile 1
                   (227 1 7 ,egcl.abi::+profile-branch+ 8192 0 (1 8180) (2 12))
@@ -166,6 +185,7 @@
       (let* ((machine (job (entry-core))) (blocks (machine-function-blocks machine))
              (copies (if group 4 1)))
         (assert (equal '((1 . 4) (2)) (machine-function-entry-checks machine)))
+        (when group (check-loop-joins machine))
         ;; The moving-collection probe must actually carry the vector
         ;; in a register through the disabled edge of the loop poll.
         (let* ((schedule (schedule-assignment machine))

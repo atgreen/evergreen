@@ -55,6 +55,18 @@ class Gate(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.read(self.path, pairs.POLICIES)
 
+    def test_phis(self):
+        self.make_rows(pairs.PHIS)
+        for row in self.rows:
+            row["install_ns"] = 900 if row["tier"] == "PHI4" else 1900
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report.policies(self.read(), reference="RANGE4")
+        self.assertEqual(output.getvalue().count("PHI4/RANGE4 "), 2)
+        self.assertEqual(output.getvalue().count("Compile + install  2.0 to 1.0 us  ratio 0.5000"), 2)
+        for control in ("SPEED", "TYPED"):
+            self.assertEqual(output.getvalue().count("PHI4/" + control + " "), 1)
+
     def test_ranges(self):
         self.make_rows(pairs.RANGES)
         output = io.StringIO()

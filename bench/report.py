@@ -106,6 +106,17 @@ def policies(data, candidate="SPEC", reference=None):
                     counters.append(f"{per:.4g} {key}/op")
             print(f"{name:11} {elapsed:.4f} ns/op  {a}/{b} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
                   *counters)
+        if "PHI4" in groups:
+            old, new = groups["RANGE4"], groups["PHI4"]
+            ratio, lo, hi = confidence([p["compile"]/r["compile"] for p, r in zip(new, old)])
+            before, after = (median(row["compile"] for row in rows)/1000 for rows in (old, new))
+            print(f"Compile + install  {before:.1f} to {after:.1f} us  "
+                  f"ratio {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
+            for control in ("SPEED", "TYPED"):
+                if control in groups:
+                    ratio, lo, hi = confidence([p["wall"]/t["wall"]
+                                                for p, t in zip(groups["PHI4"], groups[control])])
+                    print(f"SBCL control  PHI4/{control} {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
         if "POLL4" in groups and "TEST4" in groups:
             ratio, lo, hi = confidence([p["wall"]/t["wall"]
                                         for p, t in zip(groups["POLL4"], groups["TEST4"])])
@@ -116,7 +127,7 @@ if __name__ == "__main__":
     if sys.argv[1].startswith("--"):
         from pairs import STUDIES
         study = sys.argv[1][2:]
-        references = {"ranges": "POLL4", "polls": "DIRECT4", "direct": "ENTRY4", "entry": "PGO", "moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
+        references = {"phis": "RANGE4", "ranges": "POLL4", "polls": "DIRECT4", "direct": "ENTRY4", "entry": "PGO", "moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
         policies(read(Path(sys.argv[2]), STUDIES[study]),
                  "EGCL" if study == "declared" else "SPEC", references.get(study))
     elif not summarize(read(Path(sys.argv[1]))):
