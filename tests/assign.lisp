@@ -464,3 +464,13 @@
 
 (egcl.abi::save-test "BOUND-T1" 234 1 3 4 (core-function-operations (changing-bound-core)))
 (save-assigned "BOUND-T2" (changing-bound-machine :x64))
+
+(dolist (packet '(nil t))
+  (let ((path (branching-path packet)))
+    (loop for (id core) in path unless (and packet (= id 340))
+          do (egcl.abi::save-test (format nil "BRANCH-~D" id) id 1
+                                  (core-function-arity core) (core-function-homes core)
+                                  (core-function-operations core)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "BRANCH-HOT-~D" (caar path))
+               (compile-inline-path path))))
+(egcl.abi::save-test "BRANCH-NEW" 340 2 3 3 '((1 :return 2 1)))

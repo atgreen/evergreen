@@ -25,6 +25,7 @@
 
 (defun inline-operation-p (op)
   (member op '(:constant :nil :copy :add :sub :logand :aref :poll
+               :label :jump :branch-nil :branch-eq :exit-ge :exit-lt
                :read-special :write-special :call :save-call
                :save-values :bind-values :return)))
 
@@ -35,9 +36,10 @@
     (labels ((emit (stack op &rest args)
                (setf (gethash (incf next) sites) (reverse stack))
                (push (list* next op args) ops))
-             (expand (tail parents)
+             (expand (tail parents &optional consume)
                (destructuring-bind (definition core site) (first tail)
-                 (let ((base words) (found nil) (originals (make-hash-table)))
+                 (let ((base words) (found nil) (originals (make-hash-table))
+                       (labels (make-hash-table)) (join nil))
                    (assert (and (not (core-function-minimum core))
                                 (not (core-function-rest-p core))
                                 (<= 0 (core-function-arity core) (min 6 (core-function-homes core)))
@@ -51,13 +53,17 @@
                          (setf (gethash (instruction-id inst) originals) inst))))
                    (incf words (inline-frame-words core))
                    (assert (<= words egcl.abi::+home-limit+))
-                   (flet ((home (n) (+ base n)))
-                     (loop for (id op . args) in (core-function-operations core)
+                   (flet ((home (n) (+ base n))
+                          (rename (key)
+                            (or (gethash key labels) (setf (gethash key labels) (gensym)))))
+                     (assert (eq :return (second (car (last (core-function-operations core))))))
+                     (loop for ((id op . args) . remaining) on (core-function-operations core)
                            for contract = (egcl.abi::core-contract op)
                            for frame = (make-inline-frame :definition definition :core core
                                                          :instruction (gethash id originals)
                                                          :base base :site id :packet (eq op :save-call))
-                           for stack = (cons frame parents) do
+                           for stack = (cons frame parents)
+                           when (inline-frame-instruction frame) do
                        ;; A local dynamic record would have a different owner
                        ;; after recovery. Keep such callees out of this path.
                        (assert (inline-operation-p op))
@@ -78,19 +84,36 @@
                                 (when (eq op :save-call) (emit stack :save-values))
                                 (loop for src in inputs for dest from words
                                       do (emit stack :copy dest src))
-                                (let ((results (expand (rest tail) stack)))
-                                  (cond ((eq op :save-call) (apply #'emit stack :inline-publish results))
-                                        (results (emit stack :copy (home dst) (first results)))
-                                        (t (emit stack :nil (home dst)))))))
+                                (expand (rest tail) stack
+                                        (lambda (results)
+                                          ;; A miss still resumes the original child,
+                                          ;; which reads every result at RETURN.
+                                          (when (and (eq op :call) (rest results))
+                                            (apply #'emit stack :inline-keep (rest results)))
+                                          (cond ((eq op :save-call)
+                                                 (apply #'emit stack :inline-publish results))
+                                                (results (emit stack :copy (home dst) (first results)))
+                                                (t (emit stack :nil (home dst))))))))
                              ((eq op :return)
-                              (assert (eq found (not (null site))))
-                              (unless parents (apply #'emit stack :return inputs))
-                              (return-from expand inputs))
+                              (if consume
+                                  (progn
+                                    (funcall consume inputs)
+                                    (when remaining
+                                      (emit stack :jump (or join (setf join (gensym))))))
+                                  (apply #'emit stack :return inputs)))
+                             ((member op '(:label :jump :branch-nil :branch-eq :exit-ge :exit-lt))
+                              (apply #'emit stack op
+                                     (egcl.abi::encode-operands contract inputs nil nil
+                                                                (rename immediate))))
                              (t (apply #'emit stack op
                                        (egcl.abi::encode-operands contract inputs
                                                                   (and dst (home dst))
                                                                   (mapcar #'home outputs) immediate)))))))
-                     (error "Inline path requires a normal return"))))))
+                     (assert (eq found (not (null site))))
+                     ;; All child returns have already published their result
+                     ;; in the parent's convention. Normal SSA construction
+                     ;; merges the result and packet state at this join.
+                     (when join (emit parents :label join)))))))
       (assert (<= 2 (length path) 16))
       (expand path nil)
       (values (make-core-function :arity (core-function-arity (second (first path)))

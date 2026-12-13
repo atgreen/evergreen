@@ -57,8 +57,8 @@ rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
 runner=()
 if [[ $(uname -m) != aarch64 ]]; then runner=(qemu-aarch64); fi
 "${runner[@]}" "$out/moving" "$out" train > "$out/batches"
-sbcl --script feedback.lisp "$out/abi.lisp" "$out/unit132.s" < "$out/batches"
-assemble_unit "$out/unit132.s"
+sbcl --script feedback.lisp "$out/abi.lisp" "$out" < "$out/batches"
+for id in 132 351 352; do assemble_unit "$out/unit$id.s"; done
 "${runner[@]}" "$out/moving" "$out"
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"

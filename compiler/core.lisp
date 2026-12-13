@@ -39,6 +39,7 @@
       (define '(:branch-eq) '(:src :src :imm) :pure :none :control :eq)
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil)
       (define '(:poll) nil :poll :none :safepoint :poll)
+      (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)
       (define '(:call) '(:dst :u32 :inputs) :call :primary :safepoint :call)

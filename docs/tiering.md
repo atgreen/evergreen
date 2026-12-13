@@ -190,8 +190,8 @@ x86-64 object, including metadata. This diagnostic discards the object.
 The native tests install bodies selected by the same planner from
 replayed batches on both architectures.
 
-The planner follows one monomorphic chain of straight-line fixed-arity
-bodies with a single terminal return. It accepts named primary and saved
+The planner follows one monomorphic chain of fixed-arity bodies with
+branches, loops and early returns. It accepts named primary and saved
 packet calls, checks arity, NOTINLINE, ancestry, depth, frame extent and
 a shared growth budget, and requires revision one for the current inline
 descriptors. Each selected call checks the current callable identity at
@@ -199,8 +199,18 @@ the original lookup. A replacement resumes T1 before that lookup. No
 assumption about a global binding survives unguarded across a call or
 poll. After cloning, operand samples come from the innermost original
 definition and operation ID. A cold addition in a hot child still uses
-generic arithmetic. Branching callers, bimorphic sites and newer revisions
-keep ordinary calls in this path.
+generic arithmetic. Bimorphic sites and newer revisions keep ordinary
+calls in this path. Decline jobs whose homes and allocated spills exceed
+the backend frame limit.
+
+Each cloned body gets private labels and homes. A branch that skips the
+call also skips the guard. Each child return publishes the packet or
+copies the primary value (NIL for zero values) before joining the caller
+continuation. Rebuild SSA over that graph. For a primary consumer,
+`inline-keep` records the remaining return operands as uses without
+emitting an instruction. The original T1 child still reads those values
+if a preceding guard fails. They need recovery locations and must remain
+roots at any intervening poll.
 
 For layout feedback run
 
@@ -831,11 +841,13 @@ canonical leaf extent and branches to the failing operation. No helper,
 poll or allocation intervenes. Returning from the leaf now runs each
 original T1 result consumer in turn.
 
-The Linux musl QEMU tests use explicit straight-line paths with distinct
+The Linux musl QEMU tests use explicit and profile-selected paths with distinct
 revision-one bodies, up to six arguments and at most 32 total words
 including spills. They rebind each callee and replace the leaf while
 the reconstructed callers are suspended. Physical Arm validation
-remains open under eg2-n1l. Automatic selection belongs to eg2-dik.7.
+remains open under eg2-n1l. The native feedback test trains T1 callers
+and a looping child, compiles the observed paths, then checks early
+returns, moving collection, prior special writes and redefinition.
 
 ### Assigned x86-64 frame exits
 
@@ -873,8 +885,8 @@ unboxed materialization. Inline expansion uses a separate exit sequence.
 
 ### Forced inline recovery on x86-64
 
-`compile-inline-path` takes an explicit chain of straight-line, fixed
-arity Core bodies. Each body passes independent SSA checks before the
+`compile-inline-path` takes an explicit chain of fixed-arity Core
+bodies. Each body passes independent SSA checks before the
 compiler combines their homes. A named call compares the current slot
 with the observed callable before passing arguments. A mismatch resumes
 T1 before that call. A multiple-value caller reserves its result packet

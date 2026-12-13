@@ -82,7 +82,7 @@
        ;; produce canonical homes and can destroy every managed register.
        (make-machine-op :source inst :opcode :template :inputs inputs
                         :outputs outputs
-                        :clobbers (unless (member op '(:label :jump))
+                        :clobbers (unless (member op '(:label :jump :inline-keep))
                                     '(:all)))))))
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums)

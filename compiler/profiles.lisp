@@ -358,7 +358,6 @@ and recovery uses for precisely the arithmetic guards we actually emit."
          (<= 0 (core-function-arity core) (min 6 (core-function-homes core)))
          (plusp (core-function-homes core))
          (eq :return (second (car (last ops))))
-         (= 1 (count :return ops :key #'second))
          (every (lambda (form) (inline-operation-p (second form))) ops))))
 
 (defun profiled-inline-path (cfg snapshot resolve)
@@ -379,7 +378,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                        (= 1 (ldb (byte 32 0) token)) (<= (getf row :charge) remaining)
                        (member (second form) '(:call :save-call)))
               (let* ((child (ash token -32)) (callee (funcall resolve child 1)))
-                (when (and callee (inline-body-p callee)
+                (when (and (< (length path) 16) callee (inline-body-p callee)
                            (= (length (cddddr form)) (core-function-arity callee))
                            (<= (+ words (inline-frame-words callee)) egcl.abi::+home-limit+))
                   (decf remaining (getf row :charge))
@@ -410,11 +409,16 @@ and recovery uses for precisely the arithmetic guards we actually emit."
   (let ((path (profiled-inline-path cfg snapshot resolve))
         (def (cfg-definition cfg)))
     (when path
-      (prepare-inline-job
-       path target (register-bank target)
-       (lambda (core sites)
-         (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
-                                 :target target :hoist nil))))))
+      (let* ((job (prepare-inline-job
+                   path target (register-bank target)
+                   (lambda (core sites)
+                     (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
+                                             :target target :hoist nil))))
+             (machine (inline-job-machine job))
+             (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
+             (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))
+        (when (<= total (ecase target (:arm64 32) (:x64 egcl.abi::+home-limit+)))
+          job)))))
 
 (defun profile-decisions (cores batch)
   "The host retains this exact unit while native execution collects a batch."
