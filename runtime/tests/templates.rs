@@ -109,6 +109,15 @@ fn native_pipeline() {
             .unwrap()
     });
     rotation::check(&mut loops, [base, off, on]);
+    let base = loops.install(verify(&files["GROUP-T1"]).unwrap()).unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["GROUP-T2"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::grouped(&mut loops, [base, hot], false);
+    let profiled = loops
+        .install_specialized(verify(&files["GROUP-PROFILE"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::grouped(&mut loops, [base, profiled], true);
     check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);

@@ -18,7 +18,11 @@ fn main() {
     let mut loops = Window::reserve(1).unwrap();
     let bodies = [220, 221, 222].map(|id| install(&mut loops, id));
     rotation::check(&mut loops, bodies);
-    println!("AArch64 SSA rotation, side exits and overflow recovery passed");
+    let bodies = [223, 224].map(|id| install(&mut loops, id));
+    rotation::grouped(&mut loops, bodies, false);
+    let profiled = install(&mut loops, 225);
+    rotation::grouped(&mut loops, [bodies[0], profiled], true);
+    println!("AArch64 SSA rotation, grouping, side exits and recovery passed");
     osr();
     inline_recovery();
     transfers();

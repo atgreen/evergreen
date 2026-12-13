@@ -365,6 +365,41 @@ layouts on x86-64 and AArch64 under moving GC. Rotation stays opt-in
 given the [mixed timing results](../bench/arithmetic/README.md#ssa-rotation).
 The preview emitter still handles its own rotation and grouping.
 
+### Four-way grouping in general T2
+
+With `:group t`, assigned T2 tries to put three copies before the
+original scalar body. This experiment takes precedence over rotation.
+Require a single latch, a unit stride, an invariant bound and at most
+16 operations drawn from constants, copies, arithmetic, LOGAND, AREF
+and equality branches to the same exit. No internal labels, calls or
+polls are allowed. The first signed comparison proves both tags and
+I < N. Compare the tagged difference N-I as an unsigned word against
+eight. Even across the full signed fixnum range that difference fits.
+A short remainder jumps directly to the scalar body. Each cycle still
+polls, and each copy retains the side exits in source order.
+
+Rebuild SSA with fresh IDs and check each cloned snapshot against the
+original live mask and packet depth. On x86-64 each failed guard moves
+its values to T1 homes and jumps locally to the original operation's
+frame exit. This keeps one verified resume relocation per original
+guard. AArch64 uses each clone's own move recipe and the corresponding
+landing label in a baseline built from the unmodified Core. Neither
+target needs a new object format. Grouped jobs currently use ordinary
+entry, separate from inline paths and OSR imports.
+
+The profiled builder accepts the same opt-in switch with additional
+filters. Require a current header sample of at least 1,024 observations
+and at least 16 body entries per observed exit, counting at least one
+exit. Each side exit needs at least 256 current samples with 99% or more
+fallthrough. Charge three extra bodies and two control operations to
+an experimental per-job budget of 50 Core operations on x86-64 or 38
+on AArch64. These limits admit at most 16 or 12 operations respectively
+for one body. Copies share operand and layout evidence with their
+source. Branch counts stay attached to the original site. These are
+experimental selection limits pending measurements of trained jobs.
+
+### SSA verification and range analysis
+
 Split blocks at transfers, resumable continuations and handler entries.
 Build a dominator tree and insert phis on iterated dominance frontiers
 for live bindings. Rename along the tree. Captured mutable bindings have

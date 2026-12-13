@@ -262,7 +262,8 @@
                (move (assigned-location plan (first (machine-op-outputs op)) (+ at 2)) '(:reg 0))
                (line "b ~A" done)
                (line "~A:" miss)
-               (recover key recipe)
+               (let ((source (and (cfg-origins cfg) (gethash (third key) (cfg-origins cfg)))))
+                 (recover (if source (list def rev source :before) key) recipe))
                (line "~A:" done)))
            (generic-arithmetic (id kind args)
              (when baseline (line "~A:" (landing (list def rev id :before))))
@@ -428,7 +429,7 @@
               for target = (gethash id (move-schedule-targets schedule))
               when (or template (gethash id reachable)) do
                 (moves (gethash id (move-schedule-before schedule)))
-                (when (and template (or (member kind '(:add :sub :aref))
+                (when (and template (or (member kind '(:add :sub))
                                         (and (member kind '(:call :save-call)) (<= (length args) 8))))
                   (record 6 id))
                 (ecase (if selected :selected kind)
@@ -457,6 +458,12 @@
                    (line "ldr x9,[x28,#~D]" egcl.abi::+exec-nil+)
                    (line "cmp x0,x9")
                    (line "b.eq ~A" (label (or target (second args)))))
+                  (:short-group
+                   (load-into 0 (list :slot (second args)))
+                   (load-into 9 (list :slot (first args)))
+                   (line "sub x0,x0,x9")
+                   (line "cmp x0,#8")
+                   (line "b.lo ~A" (label (or target (third args)))))
                   ((:branch-eq :exit-ge :exit-lt)
                    (load-into 0 (list :slot (first args)))
                    (load-into 9 (list :slot (second args)))
@@ -553,7 +560,7 @@
         (when needs-baseline
           ;; Link only to the canonical version of this exact Core revision.
           (write-string
-           (arm64-assembly (build-assigned-machine core def rev
+           (arm64-assembly (build-assigned-machine (or (cfg-original cfg) core) def rev
                                                    :target :arm64 :optimize nil :bank nil)
                            :baseline t :installable installable :exits exits :osr-edges osr-edges)
            out))))))

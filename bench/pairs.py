@@ -19,7 +19,8 @@ UNROLL = {"ARITHMETIC": ("ORIGINAL", "U1", "U2", "U4", "U8", "EACH2", "EACH4", "
 GROUPS = {"ARITHMETIC": ("ORIGINAL", "U8", "GROUP2", "GROUP4", "GROUP8", "SBCL3")}
 ROTATION = {k: ("BASE", "REG", "TOP", "BOTTOM") for k in ("ARITHMETIC", "SIDE", "NAMED")}
 ROTATION["NAMED"] += ("TOP-T2", "BOTTOM-T2")
-STUDIES = {"rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+GROUPING = {k: ("BASE", "REG", "TOP", "FOUR") for k in ("ARITHMETIC", "SIDE")}
+STUDIES = {"grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
            "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",

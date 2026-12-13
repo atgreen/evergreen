@@ -86,7 +86,7 @@
   (restore-tagged-homes c core recipe load store)
   (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
 
-(defun encode-guarded-operation (machine op c load store inline-encoder)
+(defun encode-guarded-operation (machine op c load store inline-encoder exits)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
@@ -121,9 +121,19 @@
                 (x64-rr c (ecase (machine-op-opcode op) (:guard-add #x01) (:guard-sub #x29)) 0 11)
                 (branch #x81 commit)))))
       (egcl.abi::mark-label c fail)
-      (if inline-encoder
-          (funcall inline-encoder :exit (third key) c load store)
-          (emit-recipe-exit c core recipe (third key) :before load store))
+      (let* ((origins (cfg-origins (machine-function-cfg machine)))
+             (id (third key)) (source (and origins (gethash id origins))))
+        (cond (inline-encoder (funcall inline-encoder :exit id c load store))
+              (source
+               ;; Restore this copy's locations before entering the
+               ;; original operation's single verified frame exit.
+               (restore-tagged-homes c core recipe load store)
+               (egcl.abi::octets c #xe9)
+               (egcl.abi::reference c 0 (gethash source exits)))
+              (t
+               (restore-tagged-homes c core recipe load store)
+               (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
+               (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))
       (egcl.abi::mark-label c commit)
       (move (assigned-location plan (first (machine-op-outputs op)) (+ at 2)) '(:reg 0)))))
 
@@ -146,18 +156,26 @@
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine))
+         (exits (make-hash-table))
          (recipe (when force-exit
                    (or (gethash force-exit (assignment-recipes plan))
                        (error "Unknown assigned exit ~S" force-exit))))
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (append (butlast form) (list target)) form))))
+    (when (cfg-origins cfg)
+      (assert (not (or inline-encoder osr-entries force-exit)))
+      (maphash (lambda (id op)
+                 (let ((source (gethash id (cfg-origins cfg))))
+                   (when (and source (guarded-operation-p op))
+                     (setf (gethash source exits) (gensym)))))
+               (machine-function-sites machine)))
     (when (and recipe (eq (fourth force-exit) :before)
                (not (gethash (third force-exit) (machine-function-sites machine))))
       (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
-                 (encode-guarded-operation machine op c load store inline-encoder)
+                 (encode-guarded-operation machine op c load store inline-encoder exits)
                  (encode-assigned-operation machine op c load store)))
            (shuffle (phase id c load store)
              (flet ((moves (pairs)
@@ -180,7 +198,18 @@
                                  (list (fixed-transfer-result fixed))))
                       t)))
                  (:entry (moves (move-schedule-entry schedule)))
-                 (:before (moves (gethash id (move-schedule-before schedule))))
+                 (:before
+                  (let ((exit (gethash id exits))
+                        (op (gethash id (machine-function-sites machine))))
+                    ;; A stronger scalar proof can remove the last guard.
+                    (when (and exit (not (and op (guarded-operation-p op))))
+                      (let ((skip (gensym)))
+                        (egcl.abi::octets c #xe9)
+                        (egcl.abi::reference c 0 skip)
+                        (egcl.abi::mark-label c exit)
+                        (emit-frame-exit c homes (core-function-minimum core) id :before)
+                        (egcl.abi::mark-label c skip))))
+                  (moves (gethash id (move-schedule-before schedule))))
                  (:after-poll
                   (when return-barriers
                     ;; No Core definition commits inside a poll. In

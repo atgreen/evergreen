@@ -352,3 +352,6 @@
 (egcl.abi::save-test "ROTATE-T1" 220 1 5 7 (core-function-operations (rotation-core)))
 (save-assigned "ROTATE-OFF" (rotation-machine :x64 nil))
 (save-assigned "ROTATE-ON" (rotation-machine :x64 t))
+(egcl.abi::save-test "GROUP-T1" 223 1 5 7 (core-function-operations (group-core)))
+(save-assigned "GROUP-T2" (group-machine :x64))
+(save-assigned "GROUP-PROFILE" (profiled-group :x64))

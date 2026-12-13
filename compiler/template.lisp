@@ -893,6 +893,14 @@
                  (branch #x85 transfer)
                  (mark-label c done)
                  (store-home dst 0))))
+            (:short-group
+             ;; The dominating signed test proved both tags and I < N.
+             ;; Tagged N-I can span the entire unsigned word.
+             (destructuring-bind (i n scalar) operands
+               (load-home 0 n)
+               (load-home 2 i)
+               (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8)
+               (branch #x82 scalar)))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
                (load-home 0 a)

@@ -28,3 +28,51 @@ pub fn check(w: &mut Window, bodies: [usize; 3]) {
         assert_eq!(unsafe { w.invoke(body, &[0, half, 0, 2, 0]) }, Err(4));
     }
 }
+
+pub fn grouped(w: &mut Window, bodies: [usize; 2], profiled: bool) {
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (tier, body) in bodies.into_iter().enumerate() {
+        for position in 0..4 {
+            let owner = w.conses.vector(4, 2).unwrap();
+            let seed = isize::MAX as usize - 1 - 2 * position;
+            assert_eq!(unsafe { w.invoke(body, &[0, 8, 10, owner, seed]) }, Err(4));
+            assert_eq!(w.last_deopts, tier);
+
+            let short = w.conses.vector(position, 2).unwrap();
+            assert_eq!(unsafe { w.invoke(body, &[0, 8, 10, short, 0]) }, Err(2));
+            assert_eq!(w.last_deopts, usize::from(tier == 1 && profiled));
+        }
+        for count in 0..=12 {
+            for (stop, change) in [(20, 20), (count, 20), (20, count)] {
+                let n = if stop == 20 && change == 20 {
+                    count
+                } else {
+                    13
+                };
+                let owner = w.conses.vector(13, 2).unwrap();
+                if change < n {
+                    assert!(w.conses.store_element(owner, change, half));
+                }
+                let mut root = [owner];
+                let result = unsafe {
+                    w.invoke_values(body, &[0, n * 2, stop * 2, owner, 6], Some(&mut root))
+                }
+                .unwrap();
+                let trips = n.min(stop);
+                let sum = (3 + trips) as i128;
+                let expected = if change < trips {
+                    (2 * sum - 1, 2)
+                } else {
+                    (sum, 1)
+                };
+                assert_eq!(unsafe { rational_parts(result[0]) }, Some(expected));
+                assert_eq!(result[1], trips * 2);
+                assert_eq!(result[2], root[0]);
+                if n == 0 {
+                    assert_ne!(result[2], owner);
+                }
+                assert_eq!(w.last_deopts, usize::from(tier == 1 && change < trips));
+            }
+        }
+    }
+}
