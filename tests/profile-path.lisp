@@ -67,3 +67,17 @@
                                (9 :write-special 3 0) (10 :add 5 1 0) (11 :return 5 2)
                                (12 :label done) (13 :return)))))
     (list (list (if packet 342 341) parent 2) (list 340 child nil))))
+
+(defun pressure-core ()
+  (make-core-function :arity 2 :homes 4
+    :operations '((1 :branch-eq 0 1 right)
+                  (2 :poll) (3 :copy 2 0) (10 :constant 3 0) (4 :jump done)
+                  (5 :label right) (6 :poll) (7 :copy 2 1) (11 :constant 3 1)
+                  (8 :label done) (9 :return 2 3))))
+
+(defun pressure-machine (target hot)
+  (let* ((batch `(:egcl-profile 1 (360 1 1 ,egcl.abi::+profile-branch+ 1000 0
+                                       (,(1+ hot) 1000))))
+         (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t)))
+         (m (build-profiled-machine (pressure-core) 360 1 snapshot :target target)))
+    (attach-assignment m (list (first (register-bank target))))))

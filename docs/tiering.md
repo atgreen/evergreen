@@ -647,8 +647,13 @@ outside the tagged register bank.
 
 The reverse verifier starts with outgoing arguments, checks the last
 use and definition of every segment, and checks clobber positions.
-Observed edge counts weight operand and phi uses when available. Loop
-depth supplies a fallback. Zero samples leave the edge live. Values
+Observed edge counts weight operand and phi uses when available.
+Use both outcomes to weight the branch itself. In reverse postorder,
+carry counts through a unique normal continuation, including across
+polls. Sum incoming counts at a join only when all are known. A missing
+backedge or an unmeasured split leaves loop depth as the fallback.
+Keep inferred costs local to allocation. Only measured counts may drive
+speculative policy. A zero count still gets weight one. Values
 carried unchanged through a loop with a call and used only for recovery
 or exit are marked to stay in their homes.
 

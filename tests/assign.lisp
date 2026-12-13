@@ -474,3 +474,21 @@
     (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "BRANCH-HOT-~D" (caar path))
                (compile-inline-path path))))
 (egcl.abi::save-test "BRANCH-NEW" 340 2 3 3 '((1 :return 2 1)))
+
+;; The two operands compete before the branch. Swapping the hot arm
+;; must swap the spill even with identical static use counts.
+(egcl.abi::save-test "WEIGHT-T1" 360 1 2 4 (core-function-operations (pressure-core)))
+(dolist (target '(:x64 :arm64))
+  (dolist (hot '(1 0))
+    (let* ((m (pressure-machine target hot))
+           (inputs (allocated-inputs m (machine-function-assignment m) 1)))
+      (flet ((weight (site)
+               (let ((b (at-site (machine-function-cfg m) site)))
+                 (live-block-weight (aref (live-plan-blocks (machine-function-liveness m))
+                                          (bb-index b))))))
+        (assert (eq :reg (first (nth hot inputs))))
+        (assert (eq :spill (first (nth (- 1 hot) inputs))))
+        (assert (= 1001 (weight 1) (weight 9)))
+        (assert (= (weight 3) (if (zerop hot) 1001 1)))
+        (assert (= (weight 7) (if (zerop hot) 1 1001))))
+      (when (eq target :x64) (save-assigned (format nil "WEIGHT-~D" hot) m)))))
