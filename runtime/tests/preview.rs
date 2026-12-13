@@ -1195,6 +1195,21 @@ fn adjustable_vectors() {
 }
 
 #[test]
+fn sequence_scans() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/scans.lisp");
+    for tier in ["T1", "T2"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(":B\n2\n2\n6\n1\n8\n2\n-2\nNIL\n2\n1\n#\\a\n2\n3\nNIL\n0\n1\n"),
+        );
+        run(
+            &["--tier", tier, "--entry", "stop-on-nil", "--script", script],
+            Ok("NIL\n2\n"),
+        );
+    }
+}
+
+#[test]
 fn bootstrap_hash_tables() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

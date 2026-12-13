@@ -209,6 +209,15 @@ target/release/egcl --tier T2 --script tests/preview/vectors.lisp
 target/release/egcl --tier T2 --trace --entry pressure --script tests/preview/vectors.lisp
 ```
 
+[Forward sequence scans](../tests/preview/scans.lisp) cover COUNT, FIND,
+POSITION and their -IF variants on lists, strings and vectors. The shared
+compiler macros accept named predicates and keys and a named `:test` on
+the item variants. Both traversal paths share one callback site. FIND
+returns the original element even when the key changes it. Vector scans
+use the logical length. ODDP and EVENP lower to fixnum parity checks.
+Dynamic callbacks, additional keywords and NOTINLINE scans still require
+a generic sequence library.
+
 [Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
 with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
 value and presence. Its SETF writer evaluates the optional default before

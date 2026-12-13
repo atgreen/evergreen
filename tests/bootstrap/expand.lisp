@@ -26,7 +26,10 @@
                    '(integer 0 10)))
     (dolist (text '("(how-many #'oddp '(1 2))" "(funcall #'how-many #'oddp '(1 2))"))
       (let ((form (parse text)) (names (list (parse "how-many"))))
-        (assert (equal (expand-for-core form env) (parse "(count-if #'oddp '(1 2))")))
+        (assert (equal (expansion-step form env t) (parse "(count-if #'oddp '(1 2))")))
+        (multiple-value-bind (expanded origins) (expand-for-core form env)
+          (assert (eq (car expanded) 'let*))
+          (assert (equal origins (parse "(how-many count-if)"))))
         (assert (eq form (expand-for-core form (environment s :shadowed names))))
         (assert (eq form (expand-for-core form (environment s :notinline names))))
         (assert (eq form (expand-for-core form env :compiler-macros nil)))))
@@ -141,3 +144,16 @@
   (assert (eq (target-symbol w nil "CONS") 'cons))
   (assert (null (target-symbol w "CL" "NIL")))
   (assert (eq (target-symbol w "CL" "T") t)))
+
+(let* ((s (new-session)) (env (session-root s)))
+  (flet ((parse (str) (with-input-from-string (in str) (read-target (session-world s) in))))
+    (dolist (str '("(count 1 xs :test fn)" "(find x xs :key #'k :key #'k)"
+                   "(position x xs :start 1)" "(count-if #'test xs :test #'eq)"
+                   "(find-if predicate xs)" "(position x xs :key (get-key))"))
+      (let ((form (parse str))) (assert (eq form (expand-for-core form env)))))
+    (let* ((call (parse "(funcall #'find 3 xs :key #'project :test #'eq)"))
+           (name (standard-name s "FIND")))
+      (assert (eq 'let* (car (expand-for-core call env))))
+      (assert (eq call (expand-for-core call (environment s :notinline (list name)))))
+      (assert (eq call (expand-for-core call (environment s :shadowed (list (parse "project")))))))))
+(format t "Target sequence transforms passed.~%")

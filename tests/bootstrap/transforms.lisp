@@ -22,3 +22,19 @@
       (optimize-body core 1 1)
       (specialize core 1 1 nil)
       (assert (= 1 count)))))
+
+;; A single predicate site serves both traversal paths. Neither backend
+;; should expand the callback or the scan again.
+(let* ((s (new-session)) (table (session-compiler-macros s))
+       (calls 0) (key (standard-name s "ODDP")) (parity (gethash key table)))
+  (setf (gethash key table)
+        (lambda (form env) (incf calls) (funcall parity form env)))
+  (with-input-from-string (in "(defun tally (xs) (count-if #'oddp xs))")
+    (let* ((core (lower-seed s (read-target (session-world s) in) nil))
+           (ops (core-function-operations core)))
+      (assert (= 1 calls (count :logand ops :key #'second)))
+      (assert (not (find :call ops :key #'second)))
+      (egcl.abi::emit-baseline 1 1 1 (core-function-homes core) ops)
+      (optimize-body core 1 1)
+      (specialize core 1 1 nil)
+      (assert (= 1 calls)))))
