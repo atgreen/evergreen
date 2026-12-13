@@ -68,9 +68,36 @@ lets the overflow edge invert an in-place operation modulo word size."
   (and (< (fragment-start a) (fragment-end b))
        (< (fragment-start b) (fragment-end a))))
 
+(defvar *coalesce-phis* t "Carry register demand through SSA joins.")
+
+(defun allocation-families (machine)
+  ;; SSA construction guarantees each phi argument is the reaching
+  ;; definition of the same Core variable. Connect only those names,
+  ;; leaving unrelated definitions of a reused home independent.
+  (let ((links (make-hash-table)) (seen (make-hash-table))
+        (live (machine-function-liveness machine)))
+    (when *coalesce-phis*
+      (dolist (b (cfg-blocks (machine-function-cfg machine)))
+        (dolist (edge (bb-incoming b))
+          (loop for name in (bb-parameters b) for arg in (arc-arguments edge)
+                when (and (eq :tagged (ssa-name-kind name)) (not (eq name arg)))
+                  do (assert (= (ssa-name-variable name) (ssa-name-variable arg)))
+                     (push arg (gethash name links))
+                     (push name (gethash arg links))))))
+    ;; Iterate in interval order, independent of host hash iteration.
+    (loop for range in (live-plan-intervals live)
+          for root = (live-interval-name range)
+          unless (gethash root seen)
+            collect (loop with pending = (list root)
+                          while pending for name = (pop pending)
+                          unless (gethash name seen)
+                            do (setf (gethash name seen) t)
+                               (dolist (other (gethash name links)) (push other pending))
+                            and collect (gethash name (live-plan-by-name live))))))
+
 (defun extend-register-demand (parts live)
-  ;; Walk live-through edges backward from a real machine use. Stop at
-  ;; definitions, forced home windows, and changes of SSA identity.
+  ;; Each family has at most one reaching value at a block exit.
+  ;; Walk backward from real uses, stopping at forced home windows.
   (let ((exits (make-hash-table)) work)
     (dolist (f parts)
       (let* ((b (live-segment-block (fragment-segment f)))
@@ -78,6 +105,7 @@ lets the overflow edge invert an in-place operation modulo word size."
         (when (and (bb-incoming b) (not (fragment-location f))
                    (< (fragment-start f) (live-block-exit block))
                    (= (1- (fragment-end f)) (live-block-exit block)))
+          (assert (not (gethash b exits)))
           (setf (gethash b exits) f))
         (when (plusp (fragment-weight f)) (push f work))))
     (loop while work for f = (pop work)
@@ -108,8 +136,8 @@ lets the overflow edge invert an in-place operation modulo word size."
       (list :immediate (ash (instruction-immediate origin) 1) (instruction-id origin)))))
 
 (defun assign-fragments (machine bank)
-  ;; Try a single register across every profitable piece of a name
-  ;; first. Split at existing cuts when no one register covers them.
+  ;; Prefer a single register across profitable pieces connected by
+  ;; phis. Split at existing cuts when no one register covers them.
   (let* ((live (machine-function-liveness machine))
          (occupied (make-hash-table :test #'equal))
          (registers (loop for r in bank collect (list :reg r)))
@@ -128,17 +156,25 @@ lets the overflow edge invert an in-place operation modulo word size."
                (push piece (gethash location occupied)))
              (choose (pieces)
                (find-if (lambda (loc) (available loc pieces)) registers)))
-      (dolist (range (live-plan-intervals live))
-        (let* ((parts (extend-register-demand (split-interval range live) live)) (name (live-interval-name range))
-               (active (remove-if-not #'plusp parts :key #'fragment-weight)))
-          (setf (gethash name table) parts)
+      (dolist (family (allocation-families machine))
+        (let* ((parts (loop for range in family
+                            for pieces = (split-interval range live)
+                            for literal = (recovery-literal machine range)
+                            do (setf (gethash (live-interval-name range) table) pieces)
+                               (when literal
+                                 (assert (and (null (rest pieces))
+                                              (zerop (fragment-weight (first pieces)))))
+                                 (setf (fragment-location (first pieces)) literal))
+                            append pieces))
+               (active (loop for part in (extend-register-demand parts live)
+                             when (plusp (fragment-weight part)) collect part)))
           (dolist (part parts)
-            (when (zerop (fragment-weight part))
-              (setf (fragment-location part) (canonical-location name))))
-          (let ((literal (recovery-literal machine range)))
-            (when literal
-              (assert (and (null active) (= (length parts) 1)))
-              (setf (fragment-location (first parts)) literal)))
+            (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
+              (setf (fragment-location part) (canonical-location (fragment-name part)))))
+          ;; A family shares a register only if all live pieces are disjoint.
+          (when (rest family)
+            (setf active (stable-sort active #'< :key #'fragment-start))
+            (loop for (a b) on active while b do (assert (not (fragments-conflict-p a b)))))
           (when active
             (push (cons (/ (loop for f in active sum (fragment-weight f))
                            (loop for f in active sum (- (fragment-end f) (fragment-start f))))

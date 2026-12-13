@@ -27,6 +27,33 @@
     (setf (second (first (frame-recipe-sources recipe))) '(:slot 0))
     (allocation-must-fail m plan))
 
+  ;; Two arms define a new version of home 2. The earlier definition
+  ;; reaches neither input and must remain outside the phi component.
+  ;; A return consumes canonical homes, so a phi alone creates no demand.
+  (dolist (use '(nil t))
+    (let* ((core (test-core 3 3 `((1 :branch-eq 0 2 right)
+                                  (2 :copy 2 0) (3 :jump join)
+                                  (4 :label right) (5 :copy 2 1)
+                                  (6 :label join)
+                                  ,@(when use '((7 :add 2 2 2)))
+                                  (8 :return 2))))
+           (m (build-live-machine core 1 1 :target target :guard-fixnums t))
+           (plan (assign-machine m))
+           (families (allocation-families m))
+           (left (first (machine-op-outputs (live-site m 2))))
+           (right (first (machine-op-outputs (live-site m 5))))
+           (family (find-if (lambda (ranges) (find left ranges :key #'live-interval-name))
+                            families)))
+      (assert (= 3 (length family)))
+      (assert (find right family :key #'live-interval-name))
+      (assert (find :phi family :key (lambda (r) (ssa-name-origin (live-interval-name r)))))
+      (dolist (arg (list left right))
+        (let ((loc (fragment-location (first (gethash arg (assignment-fragments plan))))))
+          (if use
+              (assert (and (eq :reg (first loc))
+                           (equal loc (first (allocated-inputs m plan 7)))))
+              (assert (equal loc '(:slot 2))))))))
+
   ;; Before and after a call share a site but differ in packet depth.
   (let* ((core (test-core 1 2 '((1 :save-call nil 0) (2 :nth-value 1 0) (3 :return 1))))
          (m (build-live-machine core 9 2 :target target)))
