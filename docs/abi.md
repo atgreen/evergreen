@@ -433,10 +433,20 @@ failure or a disabled window returns NIL. The Lisp wrapper handles shell
 strings, file errors and multiple values. This bootstrap operation blocks
 the calling thread pending scheduler integration.
 
+Primitive version 35 adds symbol-cell modes 10 and 11 for a linked
+symbol and its ordinary or SETF slot. Mode 10 publishes a Lisp closure
+that signals UNDEFINED-FUNCTION with the original name. Mode 9 reports
+NIL while the closure owns the slot. Collection traces the closure
+through the slot and rewrites its address without changing the epoch.
+Mode 11 publishes a supplied pinned body or restores the original
+pinned body if the preceding removal still owns the current epoch.
+Both changes use the same invalidation protocol as ordinary publication.
+Repeated removal of an unbound name has no effect.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 34. Layout 12 identifies packed bit vectors.
+primitive version 35. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

@@ -681,7 +681,7 @@ File mode (`egcl --cold-file IMAGE SOURCE [NUMBER ...]`) reads UTF-8
 source and runs PROCESS-SOURCE. The session lowers DEFUN actions as
 they arrive so later macro definitions cannot change earlier bodies.
 The first reference reserves a slot, including forward references.
-After checking for duplicate or missing definitions, the compiler
+After checking for missing private definitions, the compiler
 resolves structure layouts and emits each body with its slot-based ID.
 MAIN is looked up in the final source package. The unit includes lifted
 local functions and closures. DEFVAR, DEFPARAMETER and load-time
@@ -711,6 +711,16 @@ unbound name or one plus the slot index. The compiler omits signaling
 stubs from these bindings. At expansion time FDEFINITION and
 SYMBOL-FUNCTION consult the target session's helper definitions.
 A fetched function keeps its identity across later redefinitions.
+
+FMAKUNBOUND clears the compile-time helper cell or, during execution,
+publishes a signaling closure through the named call slot. A later
+DEFUN in the same source session gets a private body and a load action
+that publishes it at the definition site. Its implicit BLOCK retains
+the source name. This lets earlier initializers save the old function
+and subsequent direct calls receive the replacement's multiple values.
+First definitions are still prelinked. When source code references
+FMAKUNBOUND, subsequent first definitions also get a load action to
+restore any binding removed by an earlier initializer.
 
 This version keeps the six-value lambda result. File mode
 returns one vector of fields in the same order as PREVIEW-OUTPUT.

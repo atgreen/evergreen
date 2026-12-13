@@ -17,7 +17,7 @@
   pathname-reader
   (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
-  mop-package class-plans generics (method-count 0))
+  mop-package class-plans generics (method-count 0) (replacement-count 0))
 
 (defun read-physical-path (world text)
   (let* ((reader (world-pathname-reader world))

@@ -28,7 +28,7 @@ printf '%s\n' '(T T 41 3 (10) NIL T NIL)' '(T T 41 3 (10) NIL T NIL)' 42 '(:LEFT
 "$bin" --script tests/selfhost/instances.lisp | diff -u "$out/instances.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/instances.lisp |
     diff -u "$out/instances.expected" -
-for probe in generic-keys format-case substitute-if trim clear-cache unbind-helper; do
+for probe in generic-keys format-case substitute-if trim clear-cache unbind-helper unbind-runtime redefine; do
     source="tests/selfhost/$probe.lisp"
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
         --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/$probe.expected"
@@ -316,7 +316,8 @@ printf '%s\n' "$expected" "$expected" | diff -u - actual
 file undefined.lisp >actual
 diff -u <(echo MISSING) actual
 bad_file '(defun main () (missing))' 'Undefined function MISSING'
-bad_file '(defun main () 1) (defun main () 2)' 'Duplicate definition MAIN'
+echo '(defun main () 1) (defun main () 2)' >redefined-entry.lisp
+file redefined-entry.lisp | diff -u <(echo 2) -
 env -i PATH=/nonexistent "$bin" --trace --cold roots fixture >actual 2>trace
 diff -u <(echo 42) actual
 grep -Eq 'helpers=1 .*helper-root-moves=[1-9]' trace || { cat trace >&2; exit 1; }

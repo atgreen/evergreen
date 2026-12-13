@@ -192,7 +192,7 @@
       (helper "MAP" (lambda (kind fn seq &rest more)
                       (apply #'map kind (helper-designator s fn)
                              seq more)))
-      (dolist (name '("FDEFINITION" "SYMBOL-FUNCTION"))
+      (dolist (name '("FDEFINITION" "FMAKUNBOUND" "SYMBOL-FUNCTION"))
         (helper name (gethash (standard-name s name) (session-helpers s))))
       (helper "SYMBOL-VALUE" #'symbol-value)
       (helper "SET" #'set)

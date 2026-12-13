@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world helper-installer on-action load-initializer seed-definitions source-macros root compile-conditions
+  world helper-installer on-action load-initializer function-removal-p seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (place-expanders (make-hash-table))
@@ -390,13 +390,13 @@
     (when (session-on-action s)
       (funcall (session-on-action s) form (1+ index)))))
 
-(defun host-function-body (name body)
+(defun named-function-body (name body block-operator)
   ;; Keep declarations in lambda scope and parameter initializers
   ;; outside the implicit function block.
   (setf body (definition-body body))
   (let ((decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
                      collect (pop body))))
-    (append decls (list (list* 'block (if (consp name) (second name) name) body)))))
+    (append decls (list (list* block-operator (if (consp name) (second name) name) body)))))
 
 (defun install-definition (s form now loadp)
   (destructuring-bind (op name &rest tail) form
@@ -418,9 +418,25 @@
              (error "Incompatible redefinition of ~S" name)))
          (setf (gethash name (session-constants s)) value)))
       ((eq op (standard-name s "DEFUN"))
-       (when loadp (setf (gethash name (session-functions s)) t))
+       (when loadp
+         (let ((known (session-functions s)))
+           (when (and (eq (gethash name known) :loaded) (session-load-initializer s))
+             ;; Retain the first body for earlier load forms and saved
+             ;; function objects. The new body has its own immutable slot.
+             (let* ((w (session-world s))
+                    (pkg (world-package-library w))
+                    (private (intern (format nil "%REPLACEMENT-~D"
+                                             (incf (world-replacement-count w))) pkg))
+                    (base (if (consp name) (second name) name)))
+               (record-action s (list* op private (first tail)
+                                       (named-function-body name (rest tail) (standard-name s "BLOCK"))))
+               (setf form (funcall (session-load-initializer s)
+                                   (list (intern "%RESTORE-FUNCTION" pkg)
+                                         (list 'quote base) (consp name) (list 'function private))
+                                   (1+ (length (session-actions s)))))))
+           (setf (gethash name known) :loaded)))
        (when now
-         (let* ((fn (compile-helper s (first tail) (host-function-body name (rest tail))))
+         (let* ((fn (compile-helper s (first tail) (named-function-body name (rest tail) 'block)))
                 (link (gethash name (session-helper-links s))))
            (setf (gethash name (session-helpers s)) fn)
            (when link (setf (car link) fn)))))
@@ -438,6 +454,18 @@
            (let ((old (assoc name (session-source-macros s))))
              (if old (setf (cdr old) (gethash name table))
                  (push (cons name (gethash name table)) (session-source-macros s))))))))
+    ;; File bodies are linked before load actions run. After an earlier
+    ;; action can remove a binding, make DEFUN visible again at its own
+    ;; place in the load sequence. Private library definitions are static.
+    (when (and loadp (eq op (standard-name s "DEFUN"))
+               (eq name (second form)) (session-function-removal-p s) (session-load-initializer s)
+               (public-package-name (session-world s)
+                                    (symbol-package (if (consp name) (second name) name))))
+      (let ((restore (intern "%RESTORE-FUNCTION" (world-package-library (session-world s)))))
+        (record-action s (funcall (session-load-initializer s)
+                                  (list restore (list 'quote (if (consp name) (second name) name))
+                                        (consp name))
+                                  (1+ (length (session-actions s)))))))
     (when loadp (record-action s form))))
 
 (defun process-top-forms (s forms mode loadp env)

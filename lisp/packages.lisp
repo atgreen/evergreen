@@ -202,14 +202,26 @@
 (defun %boundp (symbol)
   (if (eq (%current-value symbol) '%unbound) nil t))
 
-(defun %fdefinition (name)
+(defun %function-base (name)
   (let ((writer (consp name)))
     (unless (or (symbolp name)
                 (and writer (eq (car name) 'setf) (consp (cdr name))
                      (symbolp (second name)) (null (cddr name))))
       (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
-    (or (%read-function (if writer (second name) name) writer)
-        (error 'undefined-function :name name))))
+    (if writer (second name) name)))
+
+(defun %fdefinition (name)
+  (or (%read-function (%function-base name) (consp name))
+      (error 'undefined-function :name name)))
+
+(defun %fmakunbound (name)
+  (let ((base (%function-base name)) (writer (consp name)))
+    (when (%read-function base writer)
+      (%clear-function base writer
+                       (lambda (&rest args)
+                         (declare (ignore args))
+                         (error 'undefined-function :name name))))
+    name))
 
 (defun %symbol-function (name)
   (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))

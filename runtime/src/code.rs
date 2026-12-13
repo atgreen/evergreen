@@ -408,7 +408,15 @@ enum PollMode {
     Strings,
 }
 
+// A removed definition retains its pinned body for ordered DEFUN load
+// actions. The signaling closure in its slot is a moving heap root.
+struct RemovedFunction {
+    original: usize,
+    epoch: u64,
+}
+
 struct PollContext<'a> {
+    removed: &'a mut std::collections::BTreeMap<u32, RemovedFunction>,
     bodies: &'a [Body],
     bindings: &'a [AtomicUsize],
     epochs: &'a [std::cell::Cell<u64>],
@@ -458,6 +466,18 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             if let Some(arena) = helpers {
                 roots.extend(arena.roots().map(|r| r.load(Ordering::Relaxed)));
             }
+            let removed_start = roots.len();
+            // A newer publication supersedes the closure, including a
+            // definition installed between interactive invocations.
+            context
+                .removed
+                .retain(|&slot, record| context.epochs[slot as usize].get() == record.epoch);
+            roots.extend(
+                context
+                    .removed
+                    .keys()
+                    .map(|&slot| context.bindings[slot as usize].load(Ordering::Acquire)),
+            );
             let packet_start = roots.len();
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
@@ -479,7 +499,15 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                     .copy_from_slice(&roots[slots.len()..literal_start]);
                 literals.copy_from_slice(&roots[literal_start..helper_start]);
                 if let Some(arena) = helpers {
-                    arena.update_roots(pc, &roots[helper_start..packet_start]);
+                    arena.update_roots(pc, &roots[helper_start..removed_start]);
+                }
+                for (&slot, &value) in context
+                    .removed
+                    .keys()
+                    .zip(&roots[removed_start..packet_start])
+                {
+                    // Relocation preserves identity and the publication epoch.
+                    context.bindings[slot as usize].store(value, Ordering::Release);
                 }
                 let mut rewritten = roots[packet_start..].iter();
                 context.packet_moves = 0;
@@ -613,6 +641,7 @@ fn publish(
 }
 
 pub struct Window {
+    removed: std::collections::BTreeMap<u32, RemovedFunction>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
     epochs: Box<[std::cell::Cell<u64>]>,
@@ -737,6 +766,7 @@ impl Window {
             slots,
             bodies: Vec::new(),
             profiles: Default::default(),
+            removed: Default::default(),
             dependents: Default::default(),
             strings,
             formats: format::Formats::default(),
@@ -1511,6 +1541,7 @@ impl Window {
                 || self.helpers.is_some()
                 || self.pool_capacity != 0,
             helpers: self.helpers.as_deref_mut(),
+            removed: &mut self.removed,
             dependents: &self.dependents,
             // The aligned linkage prefix is pinned for the whole invocation.
             epochs: &self.epochs,

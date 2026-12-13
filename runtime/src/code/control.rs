@@ -193,7 +193,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
-    if let (9, &[symbol, writer]) = (mode, args) {
+    if let (9 | 11, &[symbol, writer]) | (10 | 11, &[symbol, writer, _]) = (mode, args) {
         let Some(index) = chain.index(symbol) else {
             return exec.nil;
         };
@@ -209,7 +209,73 @@ pub(super) unsafe extern "C" fn symbol_cell(
         // owned by the invoking window. They outlive this chain.
         let slot = unsafe { &*std::ptr::with_exposed_provenance::<AtomicUsize>(address) };
         let callable = slot.load(Ordering::Acquire);
-        return if callable == 0 { exec.nil } else { callable };
+        if callable == 0 {
+            return exec.nil;
+        }
+        // The context and linkage slice belong to this synchronous entry.
+        let Some(context) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
+            if mode != 9 {
+                exec.pending = exec.storage_error;
+            }
+            return callable;
+        };
+        let index = (address - context.bindings.as_ptr().addr()) / size_of::<AtomicUsize>();
+        let key = index as u32;
+        let epoch = &context.epochs[index];
+        let removed = context.removed.get(&key).filter(|r| r.epoch == epoch.get());
+        if mode == 9 {
+            return if removed.is_some() {
+                exec.nil
+            } else {
+                callable
+            };
+        }
+        let replacement =
+            if mode == 10 {
+                if removed.is_some() {
+                    return exec.nil;
+                }
+                let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+                if heap.objects.layout(args[2]) != Some(CALLABLE_LAYOUT) {
+                    exec.pending = exec.type_error;
+                    return exec.nil;
+                }
+                args[2]
+            } else if let Some(&body) = args.get(2) {
+                // Replacement DEFUNs are immutable compiled bodies, never
+                // movable closures or values supplied by Lisp programs.
+                if !context.bodies.iter().any(|b| {
+                    std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == body
+                }) {
+                    exec.pending = exec.type_error;
+                    return exec.nil;
+                }
+                body
+            } else {
+                let Some(record) = removed else {
+                    return exec.nil;
+                };
+                record.original
+            };
+        super::publish(
+            slot,
+            epoch,
+            replacement,
+            context.bodies,
+            context.dependents.get(&key),
+        );
+        if mode == 10 {
+            context.removed.insert(
+                key,
+                super::RemovedFunction {
+                    original: callable,
+                    epoch: epoch.get(),
+                },
+            );
+        } else {
+            context.removed.remove(&key);
+        }
+        return exec.nil;
     }
     if mode >= 4 {
         let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };

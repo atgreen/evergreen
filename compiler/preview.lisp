@@ -397,7 +397,9 @@
         (keywords (loop for k in *preview-features* collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
     (link-structures session cores)
-    (when all-hot (lower-closed-returns cores))
+    ;; A replacement can change the number of values returned.
+    (when (and all-hot (zerop (world-replacement-count world)))
+      (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
     (loop for core across cores
           when (> (core-function-homes core) egcl.abi::+home-limit+) do (pack-local-homes core))

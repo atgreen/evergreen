@@ -125,7 +125,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
                                     "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
                                     "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
-                                    "SET" "SYMBOL-VALUE" "FDEFINITION" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
+                                    "SET" "SYMBOL-VALUE" "FDEFINITION" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("PRINT-OBJECT" "SUBTYPEP" "MAKE-INSTANCE" "TYPEP"
@@ -229,7 +229,8 @@ slots. Assign each ID before following any edge, including backedges."
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
                                      collect (intern name packages))
-                               (list pinned-index (intern "%READ-FUNCTION" packages)))))
+                               (list pinned-index (intern "%READ-FUNCTION" packages)
+                                     (intern "%CLEAR-FUNCTION" packages) (intern "%RESTORE-FUNCTION" packages)))))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
@@ -972,6 +973,8 @@ slots. Assign each ID before following any edge, including backedges."
                (when (or (eq name render-list) (eq name diagnostic)
                          (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
                  (return-from slot-for nil))
+               (when (eq name (standard-name s "FMAKUNBOUND"))
+                 (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
                (when (and name (not (eq name pinned-index)) (not (eq name installer)) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
