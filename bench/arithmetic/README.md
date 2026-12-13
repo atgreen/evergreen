@@ -154,6 +154,58 @@ python3 bench/pairs.py build/grouping.csv --grouping --blocks 21 --no-perf
 python3 bench/report.py --grouping build/grouping.csv
 ```
 
+## Trained T2
+
+A separate instrumented T1 process runs each kernel once on 8,388,608
+elements, checks its sum and drains the [profile batches](ssa-trained-x64.profiles).
+Each fresh T2 compile reads its kernel's frozen observations. The training
+process is outside the timing interval. The timed inputs have the same
+distribution and seed. This measures steady state on a familiar workload.
+Both profiled variants must select the expected number of AREF guards
+and must recover once after a ratio replaces a fixnum.
+
+[Raw counters and timings](ssa-trained-x64.csv) cover 21 randomized
+blocks on CPU 0 of the same Linux x86-64 Core Ultra 7 255H. Other
+validation ran on CPU 6 during part of the study. TOP and FOUR use forced
+arithmetic guards with generic array access. PGO and PGO4 use feedback
+for both arithmetic and array access. FOUR and PGO4 group four copies.
+REG is preview T2. SBCL 2.6.10 uses speed 3, safety 1 and debug 0 for
+both SPEED (same untyped source) and TYPED (declared input vector, loop
+bound, accumulator and element type). Both read the same mutable simple
+vector. SIDE has no matching SBCL source in this study.
+
+Medians per element from 252 samples follow. Each time ratio is
+the median of paired wall-time ratios with a 95% bootstrap interval.
+
+| Kernel | Variant | ns | Instructions | Cycles | Variant / PGO |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | TOP | 1.1496 | 52 | 5.567 | 0.9857 [0.9634, 0.9943] |
+| | FOUR | 1.0868 | 49.5 | 5.224 | 0.9193 [0.9092, 0.9350] |
+| | PGO | 1.1771 | 53 | 5.756 | 1 |
+| | PGO4 | 1.0939 | 50.5 | 5.251 | 0.9274 [0.9143, 1.0483] |
+| | REG | 0.2033 | 10 | 1.002 | 0.1718 [0.1708, 0.1729] |
+| | SPEED | 2.5093 | 71 | 12.06 | 2.1324 [2.1207, 2.1400] |
+| | TYPED | 0.2109 | 10 | 1.052 | 0.1789 [0.1783, 0.1806] |
+| Side exit | TOP | 1.1999 | 56 | 5.796 | 0.7899 [0.7679, 0.8473] |
+| | FOUR | 1.1235 | 53.5 | 5.413 | 0.7493 [0.7219, 0.7763] |
+| | PGO | 1.5147 | 58 | 7.381 | 1 |
+| | PGO4 | 1.3159 | 55.5 | 6.362 | 0.8875 [0.8196, 0.9333] |
+| | REG | 0.3408 | 15 | 1.677 | 0.2267 [0.2097, 0.2377] |
+
+The trained fast path still checks array tag, layout, index tag and
+length every iteration. Generic AREF already tries simple vectors first.
+The preview checks owner and minimum length at entry, keeps the running
+sum and counter in registers and takes the slow poll out of line. In
+PGO4 each copy materializes both folded constants, writes the unchanged
+counter back and copies the addition result through a stack temporary.
+Branch misses were below 0.00001 per element throughout (row medians).
+The measurements do not isolate the cost of each instruction sequence.
+
+```sh
+python3 bench/pairs.py build/trained.csv --trained
+python3 bench/report.py --trained build/trained.csv
+```
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
