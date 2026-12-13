@@ -53,6 +53,7 @@
     (remhash "EGCL-PACKAGES" (world-packages w))
     (install-package-helpers s)
     (install-conditionals s)
+    (import (intern "%TABLE-VALUES" hashes) packages)
     (import (list (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)) mop)
     (remhash "EGCL-MOP" (world-packages w))
     (remhash "EGCL-STREAMS" (world-packages w))

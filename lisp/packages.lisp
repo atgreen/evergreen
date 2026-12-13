@@ -9,7 +9,7 @@
 
 (defun %load (descriptors)
   (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq)))
-    (let ((rows descriptors) (packages nil))
+    (let ((packages nil))
       (loop while descriptors do
         (let* ((row (car descriptors)) (name (car row)) (aliases (car (cdr row)))
                (uses (car (cdr (cdr row)))) (entries (car (cdr (cdr (cdr row)))))
@@ -28,14 +28,14 @@
               (setf (gethash (car entry) symbols) (cdr (cdr entry)))
               (setf entries (cdr entries))))
           (setf descriptors (cdr descriptors))))
-      ;; Resolve reverse use edges only after all aliases are registered.
-      (loop while rows do
-        (let* ((pkg (gethash (car (car rows)) table)) (uses (%package-uses pkg)))
-          (loop while uses do
-            (let ((parent (gethash (car uses) table)))
-              (setf (%package-users parent) (cons pkg (%package-users parent)))
-              (setf uses (cdr uses))))
-          (setf rows (cdr rows))))
+      ;; Resolve both directions only after all aliases are registered.
+      (loop for pkg in packages do
+        (let ((parents nil))
+          (loop for name in (%package-uses pkg) do
+            (let ((parent (gethash name table)))
+              (push parent parents)
+              (push pkg (%package-users parent))))
+          (setf (%package-uses pkg) parents)))
       (%new-registry table homes packages))))
 
 (defun %list-all-packages ()
@@ -68,7 +68,7 @@
          (uses (%package-uses pkg)))
     (when entry (return-from %find-symbol (values (cdr entry) (car entry))))
     (loop while uses do
-      (let* ((parent (%resolve (car uses))) (item (gethash name (%package-entries parent))))
+      (let ((item (gethash name (%package-entries (car uses)))))
         (when (eq (car item) :external)
           (return-from %find-symbol (values (cdr item) :inherited)))
         (setf uses (cdr uses))))
@@ -171,6 +171,70 @@
 
 (defun %conflict (pkg) (error 'package-error :package pkg))
 
+;; The registry is in reverse canonical order. Match the host even after
+;; edges have been removed and re-added in a different order.
+(defun %ordered-packages (items)
+  (if (cdr items)
+      (let ((result nil))
+        (loop for pkg in (%registry-packages *registry*) do
+          (when (member pkg items) (push pkg result)))
+        result)
+      (if items (list (car items)) nil)))
+
+(defun %package-use-list (pkg) (%ordered-packages (%package-uses (%resolve pkg))))
+(defun %package-used-by-list (pkg) (%ordered-packages (%package-users (%resolve pkg))))
+
+(defun %parents (names)
+  (let ((parents nil))
+    (loop for name in (if (listp names) names (list names)) do
+      (let ((parent (%resolve name)))
+        (unless (member parent parents) (push parent parents))))
+    parents))
+
+(defun %without (item items)
+  (let ((keep nil))
+    (loop for x in items do (unless (eq item x) (push x keep)))
+    keep))
+
+(defun %unuse-package (names &optional (designator *package*))
+  (let ((pkg (%resolve designator)))
+    (loop for parent in (%parents names) do
+      (when (member parent (%package-uses pkg))
+        (let ((uses (%without parent (%package-uses pkg)))
+              (users (%without pkg (%package-users parent))))
+          (setf (%package-uses pkg) uses)
+          (setf (%package-users parent) users)))))
+  t)
+
+(defun %check-use (pkg parent proposed)
+  (let ((entries (%table-values (%package-entries parent))))
+    (dotimes (i (length entries))
+      (let ((entry (svref entries i)))
+        (when (eq (car entry) :external)
+          (let* ((symbol (cdr entry)) (name (symbol-name symbol)))
+            (multiple-value-bind (visible status) (find-symbol name pkg)
+              (cond
+                (status
+                 (unless (or (eq symbol visible) (member visible (%package-shadows pkg)))
+                   (%conflict pkg)))
+                (t
+                 ;; Store the pair so exported NIL is distinct from absence.
+                 (let ((prior (gethash name proposed)))
+                   (when (and prior (not (eq symbol (cdr prior)))) (%conflict pkg))
+                   (setf (gethash name proposed) entry)))))))))))
+
+(defun %use-package (names &optional (designator *package*))
+  (let ((pkg (%resolve designator)) (proposed (make-hash-table :test 'equal))
+        (additions nil))
+    (loop for parent in (%parents names) do
+      (unless (member parent (%package-uses pkg))
+        (%check-use pkg parent proposed)
+        (push parent additions)))
+    (loop for parent in additions do
+      (push parent (%package-uses pkg))
+      (push pkg (%package-users parent))))
+  t)
+
 (defun %adopt (pkg symbol)
   (unless (symbol-package symbol)
     (%change-home symbol (%package-canonical pkg))
@@ -194,7 +258,7 @@
     (unless (and entry (eq symbol (cdr entry))) (return-from %unintern nil))
     ;; Removing a shadow can expose two distinct inherited symbols.
     (loop while uses do
-      (let ((other (gethash name (%package-entries (%resolve (car uses))))))
+      (let ((other (gethash name (%package-entries (car uses)))))
         (when (eq (car other) :external)
           (when (and prior (not (eq (cdr prior) (cdr other)))) (%conflict pkg))
           (setf prior other))

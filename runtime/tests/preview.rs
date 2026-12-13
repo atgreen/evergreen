@@ -1951,13 +1951,11 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
-    // Close the surrounding EVAL-WHEN after REHOME-SYMBOL.
+    // Close the surrounding EVAL-WHEN after ENSURE-PACKAGE-UNUSED.
     let dummy = dir.join("dummy.lisp");
-    let (through_rehome, _) = source
-        .split_once("  (defun ensure-package-unused ")
-        .unwrap();
+    let (through_unused, _) = source.split_once("  (defun delete-package* ").unwrap();
     let checks = include_str!("../../tests/asdf/dummy.lisp");
-    std::fs::write(&dummy, format!("{through_rehome})\n{checks}")).unwrap();
+    std::fs::write(&dummy, format!("{through_unused})\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -1982,6 +1980,8 @@ fn asdf_package_lookup() {
                 "(T T T T T T)\n(T T T T T T)\n",
                 "(1 NIL NIL NIL NIL NIL T T T T)\n(1 NIL NIL NIL NIL NIL T T T T)\n",
                 "(T :INTERNAL T :EXTERNAL T NIL)\n(T :INTERNAL T :EXTERNAL T NIL)\n",
+                "(:INHERITED T T (NIL NIL NIL NIL) :INHERITED)\n",
+                "(:INHERITED T T (NIL NIL NIL NIL) :INHERITED)\n",
             )),
         );
         // The first list comes from a macro executing the host helpers.
@@ -2160,6 +2160,10 @@ fn target_packages_and_conditionals() {
                 "T\nNIL\nNIL\n1\n1\nNIL\n(4 5)\n(6 7)\n(8 9)\n(1 10)\n",
             ),
             ("absent", ":ABSENT\n"),
+            (
+                "use-conflicts",
+                "\"COMMON-LISP\"\n\"COMMON-LISP\"\nT\nNIL\nNIL\nNIL\nT\nT\nT\nT\nT\n:INTERNAL\nT\nT\nT\nNIL\nNIL\n",
+            ),
             ("export-conflict", "\"TWO-PARENTS\"\n:INTERNAL\nT\n"),
             (
                 "mutate",

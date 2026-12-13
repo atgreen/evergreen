@@ -68,8 +68,21 @@ SHADOWING-IMPORT replaces a conflicting local symbol. UNINTERN checks
 for conflicting inherited names before removing the local entry and
 only detaches a home owned by that package.
 
-The bootstrap registry lasts for one entry invocation. List arguments
-are processed sequentially. Conflict restarts, package-local nicknames
+Resolve use edges to package objects in both directions after loading
+all names. PACKAGE-USE-LIST and PACKAGE-USED-BY-LIST return snapshots in
+canonical name order in both phases. Their spines remain unchanged while
+USE-PACKAGE and UNUSE-PACKAGE replace the current lists. This lets UIOP remove
+each user during enumeration.
+The host filters private compiler packages from both queries and
+resolves designators in the target world before mutating a use list.
+
+The native USE-PACKAGE checks the complete request against existing
+visible names and the other proposed exports before installing any
+edge. Shared symbols and shadowed names are allowed. UNUSE-PACKAGE
+resolves all designators before changing either side of an edge.
+
+The bootstrap registry lasts for one entry invocation. Symbol mutation
+lists are processed sequentially. Conflict restarts, package-local nicknames
 and preserving dynamic symbols across independent FASL loads remain
 open. COPY-SYMBOL currently supports the default fresh copy only.
 

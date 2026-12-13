@@ -57,7 +57,32 @@
 
 (defmacro host-rehome () (list 'quote (check-rehome)))
 
+(defpackage :edge-provider (:use :cl) (:nicknames :edges) (:export :shared))
+(defpackage :edge-left (:use :cl :edges))
+(defpackage :edge-right (:use :cl))
+(in-package :cl-user)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun check-edges ()
+    (let* ((parent (find-package :edges))
+           (left (find-package :edge-left))
+           (right (find-package :edge-right))
+           (before (nth-value 1 (find-symbol "SHARED" left))))
+      (use-package (list :edges parent :edge-provider) right)
+      (let ((users (package-used-by-list :edges))
+            (uses (package-use-list right)))
+        (uiop/package::ensure-package-unused parent)
+        (let ((after (list (find-symbol "SHARED" left) (find-symbol "SHARED" right)
+                           (package-used-by-list parent) (member parent (package-use-list right)))))
+          (use-package parent left)
+          (list before (and (member parent uses) t)
+                (and (member left users) (member right users) t)
+                after (nth-value 1 (find-symbol "SHARED" left))))))))
+
+(defmacro host-edges () (list 'quote (check-edges)))
+
 (defun main ()
   (values (host-dummy) (check-dummy-links)
           (host-removal) (check-removal)
-          (host-rehome) (check-rehome)))
+          (host-rehome) (check-rehome)
+          (host-edges) (check-edges)))
