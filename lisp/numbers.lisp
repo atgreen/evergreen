@@ -134,3 +134,64 @@
       (unless (eq mask -4611686018427387904)
         (setf mask (if (eq mask 2305843009213693952) -4611686018427387904 (+ mask mask)))))
     result))
+
+(defun %min (x &rest more)
+  (%require (typep x 'fixnum))
+  (dolist (y more)
+    (%require (typep y 'fixnum))
+    (when (%less y x) (setf x y)))
+  x)
+
+(defun %max (x &rest more)
+  (%require (typep x 'fixnum))
+  (dolist (y more)
+    (%require (typep y 'fixnum))
+    (when (%less x y) (setf x y)))
+  x)
+
+(defun %lognot (x) (- -1 x))
+
+(defun %logior (&rest numbers)
+  (let ((inverse -1))
+    (dolist (x numbers) (setf inverse (logand inverse (%lognot x))))
+    (%lognot inverse)))
+
+(defun %logbitp (index number)
+  (eq 1 (%ldb (%byte 1 index) number)))
+
+(defun %ash (x count)
+  (%require (and (typep x 'fixnum) (typep count 'fixnum)))
+  (cond ((eq x 0) 0)
+        ((%less count -61) (if (%less x 0) -1 0))
+        ((%less count 0)
+         (let ((spec (%byte (+ 62 count) (- 0 count))))
+           (if (%less x 0) (%lognot (%ldb spec (%lognot x))) (%ldb spec x))))
+        (t (dotimes (i count) (setf x (+ x x))) x)))
+
+;;; Keep magnitudes negative so the most negative fixnum is representable.
+;;; Double the divisor until the next multiple would exceed the dividend,
+;;; then recover quotient bits while unwinding.
+(defun %negative-divide (n d)
+  (cond ((%less d n) (values 0 n))
+        ((not (%less d (- n d)))
+         (multiple-value-bind (q r) (%negative-divide n (+ d d))
+           (if (%less d r) (values (+ q q) r)
+               (values (- (+ q q) 1) (- r d)))))
+        (t (values -1 (- n d)))))
+
+(defun %division (x y)
+  (%require (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0))))
+  (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
+
+(defun %ceiling (x &optional (y 1))
+  (multiple-value-bind (q r) (%division x y)
+    (let ((rem (if (%plusp x) (- 0 r) r)))
+      (cond ((eq (%less x 0) (%less y 0))
+             (if (eq r 0) (values (- 0 q) 0) (values (- 1 q) (- rem y))))
+            (t (values q rem))))))
+
+(defun %mod (x y)
+  (multiple-value-bind (q r) (%division x y)
+    (declare (ignore q))
+    (let ((rem (if (%plusp x) (- 0 r) r)))
+      (if (or (eq r 0) (eq (%less x 0) (%less y 0))) rem (+ rem y)))))

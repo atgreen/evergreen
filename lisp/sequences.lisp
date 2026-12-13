@@ -167,7 +167,7 @@
             (%member value list :key key :test test))
         list (cons item list))))
 
-(defun %mapcar (fn first &rest more)
+(defun %map-lists (collect fn first more)
   (%require (listp first))
   (let* ((width (length more)) (rest (make-array width))
          (head (cons nil nil)) (tail head))
@@ -179,11 +179,11 @@
       (let ((args nil))
         (dotimes (i width)
           (let* ((j (- (- width 1) i)) (xs (aref rest j)))
-            (unless xs (return-from %mapcar (cdr head)))
+            (unless xs (return-from %map-lists (cdr head)))
             (setf args (cons (car xs) args))
             (setf (aref rest j) (cdr xs))))
         (let ((value (if args (apply fn (car first) args) (funcall fn (car first)))))
-          (setf tail (%write-cdr tail (list value))))
+          (when collect (setf tail (%write-cdr tail (list value)))))
         (setf first (cdr first))))
     (cdr head)))
 
@@ -474,3 +474,47 @@
         (when (if negate (not (funcall test-not item value)) (funcall test item value))
           (return-from %assoc pair)))))
   nil)
+
+(defun %mapcar (fn first &rest more)
+  (%map-lists t fn first more))
+
+(defun %mapc (fn first &rest more)
+  (%map-lists nil fn first more)
+  first)
+
+(defun %elt (seq index)
+  (%size (- (length seq) (+ 1 (%size index))))
+  (if (listp seq) (%nth index seq) (aref seq index)))
+
+(defun %reverse (seq)
+  (if (listp seq)
+      (let ((result nil))
+        (dolist (x seq) (push x result))
+        result)
+      (let* ((n (length seq))
+             (kind (if (stringp seq) :string
+                       (if (typep seq '(vector (unsigned-byte 8))) :octets :general)))
+             (out (%allocate kind nil n)))
+        (dotimes (i n out) (setf (aref out i) (aref seq (- (- n 1) i)))))))
+
+(defun %span (seq start end)
+  (let* ((n (length seq)) (stop (if end (%size end) n)))
+    (%size (- n stop))
+    (%size (- stop (%size start)))))
+
+(defun %replace (dest source &key (start1 0) end1 (start2 0) end2)
+  (let* ((n (%limit (%span dest start1 end1) (%span source start2 end2)))
+         (src (if (listp source) (%nthcdr start2 source)))
+         (dst (if (listp dest) (%nthcdr start1 dest)))
+         ;; Preserve overlap, including shared list tails.
+         (snapshot (if (or (eq dest source) (and src dst)) (make-array n))))
+    (when snapshot
+      (dotimes (i n)
+        (setf (aref snapshot i) (if src (car src) (aref source (+ start2 i))))
+        (when src (setf src (cdr src)))))
+    (dotimes (i n)
+      (let ((x (cond (snapshot (aref snapshot i)) (src (car src))
+                     (t (aref source (+ start2 i))))))
+        (if dst (setf (car dst) x dst (cdr dst)) (setf (aref dest (+ start1 i)) x))
+        (when src (setf src (cdr src)))))
+    dest))

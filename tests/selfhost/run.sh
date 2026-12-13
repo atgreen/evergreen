@@ -15,8 +15,9 @@ cat "$out/abi.lisp" >"$out/emitter.lisp"
 sed '/^(defun emit-character /,$d' compiler/template.lisp >>"$out/emitter.lisp"
 cat tests/selfhost/emitter.lisp >>"$out/emitter.lisp"
 cat "$out/abi.lisp" tests/selfhost/destructure.lisp >"$out/destructure.lisp"
+cat "$out/abi.lisp" tests/selfhost/library.lisp >"$out/library.lisp"
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure; do
+for module in core emitter destructure library; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do
