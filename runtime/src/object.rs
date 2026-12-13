@@ -14,6 +14,7 @@ pub enum LoadError {
     Resume,
     Memory,
     Undefined(u32),
+    Stale,
 }
 
 pub(crate) enum Destination {
@@ -25,7 +26,7 @@ pub(crate) enum Destination {
     Resume(u32, Phase, Option<u32>),
     ReturnBarrier(u32),
     Inline(InlineTarget),
-    Expected(u32),
+    Expected(u32, u32),
     Profile { kind: u32, operation: u32 },
 }
 
@@ -100,7 +101,7 @@ impl Verified<'_> {
     /// Definitions whose installed callable identities guard inlined sites.
     pub fn guard_definitions(&self) -> impl Iterator<Item = u32> + '_ {
         self.patches.iter().filter_map(|(_, dest)| match dest {
-            Destination::Expected(id) => Some(*id),
+            Destination::Expected(id, _) => Some(*id),
             _ => None,
         })
     }
@@ -541,12 +542,19 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             5 if before.ends_with(&[0x4c, 0x8b, 0x1d])
                 && text[end as usize..].starts_with(&[0x4c, 0x3b, 0x1d]) =>
             {
+                required_patch = Some((end + 3, 6));
                 Destination::Slot(value)
             }
             6 if before.ends_with(&[0x4c, 0x3b, 0x1d])
                 && text[end as usize..].starts_with(&[0x0f, 0x85]) =>
             {
-                Destination::Expected(value)
+                let Some((_, Destination::Slot(slot))) = patches.last() else {
+                    return Err(LoadError::Fixup);
+                };
+                if expected.is_none() {
+                    return Err(LoadError::Fixup);
+                }
+                Destination::Expected(value, *slot)
             }
             _ => return Err(LoadError::Fixup),
         };

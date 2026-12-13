@@ -8,6 +8,8 @@ use std::{collections::HashMap, fs, process::Command};
 
 #[path = "../../tests/targets/array.rs"]
 mod array;
+#[path = "../../tests/targets/publication.rs"]
+mod publication;
 
 fn fixtures() -> HashMap<String, Vec<u8>> {
     struct FixtureDir(std::path::PathBuf);
@@ -97,6 +99,7 @@ fn native_pipeline() {
     check_osr(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
+    check_publication(&files);
     check_active_poll(&files);
     check_exit_records(&files);
     check_assigned_guards(&files);
@@ -292,7 +295,7 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
 
 fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
     let body = |name: &str| verify(&files[name]).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-    let mut w = Window::with_symbols(2, 1).unwrap();
+    let mut w = Window::with_symbols(3, 1).unwrap();
     let leaf = w.install(body("PATH-33")).unwrap();
     w.bind(1, leaf).unwrap();
     let middle = w.install(body("PATH-32")).unwrap();
@@ -347,6 +350,7 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
     let selected = w
         .install_specialized(body("PROFILE-INLINE"), caller, &[leaf])
         .unwrap();
+    publication::check(&mut w, caller, leaf, new_leaf, selected);
     assert!(w.metadata(selected).unwrap().returns.is_empty());
     for (arg, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
         let result = unsafe { w.invoke_values(selected, &[arg], None) }.unwrap();
@@ -406,6 +410,78 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(w.last_deopts, 1);
         w.bind(0, middle).unwrap();
     }
+}
+
+fn check_publication(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(3).unwrap();
+    let old = w.install(body("add1")).unwrap();
+    let replacement = w.install(body("add2")).unwrap();
+    w.bind(0, old).unwrap();
+    let base = w.install(body("ACTIVE-POLL-T1")).unwrap();
+    w.bind(1, base).unwrap();
+    let original = w.entry(base);
+    let snapshot = |w: &Window| w.begin_compilation(1, base, &[(0, old)]).unwrap();
+    let install = |w: &mut Window| {
+        w.install_specialized(body("ACTIVE-POLL"), base, &[])
+            .unwrap()
+    };
+    // Force the owner to replace and restore a dependency while the
+    // worker holds the job. No code pointer or managed root crosses threads.
+    let job = snapshot(&w);
+    let (send, recv) = std::sync::mpsc::sync_channel(0);
+    let worker = std::thread::spawn(move || {
+        recv.recv().unwrap();
+        job
+    });
+    w.bind(0, replacement).unwrap();
+    w.bind(0, old).unwrap();
+    send.send(()).unwrap();
+    let late = worker.join().unwrap();
+    assert_eq!(
+        w.install_compilation(&late, body("ACTIVE-POLL")),
+        Err(LoadError::Stale)
+    );
+    let first = install(&mut w);
+    assert_eq!(w.promote(late, first), Err(LoadError::Stale));
+    let missing = w.begin_compilation(1, base, &[]).unwrap();
+    assert_eq!(w.promote(missing, first), Err(LoadError::Stale));
+    assert_eq!(w.entry(base), original);
+    let valid = snapshot(&w);
+    w.bind(2, replacement).unwrap(); // unrelated changes do not invalidate
+    w.promote(valid, first).unwrap();
+    let second = install(&mut w);
+    w.promote(snapshot(&w), second).unwrap();
+    assert_eq!(w.entry(base), w.entry(second));
+    let late = snapshot(&w);
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(base, &[4, 4, 6], &mut [], second, 0, replacement) }.unwrap();
+    assert!(changed);
+    assert_eq!(result.unwrap(), [4, 6]);
+    assert_eq!(w.last_deopts, 1);
+    for id in [base, first, second] {
+        assert_eq!(w.entry(id), original);
+    }
+    w.bind(0, old).unwrap();
+    let third = install(&mut w);
+    assert_eq!(w.promote(late, third), Err(LoadError::Stale));
+    assert_eq!(w.promote(snapshot(&w), first), Err(LoadError::Stale));
+    assert_eq!(w.promote(snapshot(&w), second), Err(LoadError::Stale));
+    let mut foreign = Window::reserve(1).unwrap();
+    assert_eq!(foreign.promote(snapshot(&w), third), Err(LoadError::Stale));
+    w.promote(snapshot(&w), third).unwrap();
+    assert_eq!(w.entry(base), w.entry(third));
+    // Replace the revocable body with an independent body. Invalidating
+    // the retired version must leave the newer callable entry intact.
+    let independent = w.begin_compilation(1, base, &[]).unwrap();
+    let newer = w
+        .install_compilation(&independent, body("ACTIVE-POLL-T1"))
+        .unwrap();
+    w.promote(independent, newer).unwrap();
+    w.bind(0, replacement).unwrap();
+    assert_eq!(w.entry(third), original);
+    assert_eq!(w.entry(base), w.entry(newer));
+    assert_ne!(w.entry(newer), original);
 }
 
 fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
