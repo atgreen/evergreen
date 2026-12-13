@@ -43,7 +43,7 @@ if [[ $(uname -m) == aarch64 ]]; then
 else
     qemu-aarch64 "$out/assigned"
 fi
-echo "AArch64 assigned arithmetic and managed call probes passed"
+echo "AArch64 assigned arithmetic, managed call and recovery probes passed"
 clang --target=x86_64-w64-windows-gnu -c win64.S -o "$out/win64.obj"
 llvm-readobj --unwind "$out/win64.obj" > "$out/unwind"
 grep -q "SET_FPREG.*RBP" "$out/unwind"
