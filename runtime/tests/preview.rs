@@ -2142,6 +2142,24 @@ fn sequence_sort_and_copy() {
 }
 
 #[test]
+fn generalized_places() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/places.lisp");
+    let expected = "(10 (:PLACE :ITEM) (11 12) (:RHS :RECEIVER :PLACE :ITEM) 11 12)";
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(&format!(
+                "{expected}\n{expected}\n1\n(30 40)\n(30 . 40)\n5\n0\n"
+            )),
+        );
+        run(
+            &["--tier", tier, "--entry", "writers", "--script", script],
+            Ok("(7 . 5)\n(7 . 5)\n"),
+        );
+    }
+}
+
+#[test]
 fn top_level_actions_and_read_time_values() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

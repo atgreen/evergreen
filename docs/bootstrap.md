@@ -227,7 +227,21 @@ including a later macro redefinition and dynamic rebinding.
 This batch executes the initializer sequence before its single entry
 invocation, after linking the function definitions. A persistent loader
 must interleave definition publication with the other load actions.
-PUSH currently handles variables and ordinary single-store accessors.
+
+[Generalized references](../compiler/bootstrap/places.lisp) use the
+session's SETF expanders and the caller's lexical environment. Resolve
+symbol macros and accessor macros until an explicit writer is found.
+GET-SETF-EXPANSION returns temporaries, initializer forms, store variables,
+a writer and a reader. Ordinary assignments retain direct Core stores.
+VALUES places supply one value per component and bind additional store
+variables to NIL. PUSH evaluates its item before the place. POP reads
+the list once and returns its original first element.
+
+The [place probe](../tests/preview/places.lisp) compares compile-time
+and native writes through DEFSETF, DEFINE-SETF-EXPANDER and compound
+function names. The preview installs these expanders in its source
+session and records load actions. Persistent expander publication and
+runtime environment queries still require the self-hosted loader.
 
 [The first seed library](../lisp/seed.lisp) defines WHEN and UNLESS.
 Only the library driver may install these target COMMON-LISP macros.

@@ -135,6 +135,9 @@
                               (gethash name (session-macros s))))))
          (compiler (and compiler-macros name (not macro) (compiler-expander name env))))
     (cond ((eq (second variable) :symbol-macro) (values (third variable) t form))
+          ((and name (eq name (standard-name s "SETF")) (eq name (car form)))
+           (let ((next (expand-assignment s form env)))
+             (values next (not (eq form next)) name)))
           (macro (values (invoke-expander macro form env) t name))
           (compiler
            (let ((next (invoke-expander compiler form env)))

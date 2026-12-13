@@ -2,7 +2,7 @@
 ;;; or source replay is used to recover the provider's declarations.
 (load (second sb-ext:*posix-argv*))
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals"
-                "bootstrap/reader" "bootstrap/expand" "bootstrap/environment"
+                "bootstrap/reader" "bootstrap/expand" "bootstrap/environment" "bootstrap/places"
                 "bootstrap/cltl2" "bootstrap/structures" "bootstrap/metadata" "front"))
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)

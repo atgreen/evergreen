@@ -645,14 +645,7 @@ slots. Assign each ID before following either edge, including backedges."
                                    (sequence-length src)
                                    (new :array-size src))))))))
                ((eq (car x) (standard-name s "SETF"))
-                (unless (= (length (cdr x)) 2)
-                  (when (oddp (length (cdr x))) (error "Unpaired SETF place ~S" x))
-                  (return-from expanded-expr
-                    (expr `(progn ,@(loop for (place rhs) on (cdr x) by #'cddr
-                                         collect (list (car x) place rhs))) vars)))
                 (destructuring-bind (place rhs) (cdr x)
-                  (when (symbolp place)
-                    (setf place (expand-for-core place env :compiler-macros nil)))
                   (when (and packages (consp place))
                     (cond ((eq (car place) (standard-name s "DOCUMENTATION"))
                            (destructuring-bind (object kind) (cdr place)
@@ -713,9 +706,9 @@ slots. Assign each ID before following either edge, including backedges."
                                           (assoc writer slots :test #'equal)))))
                       (unless slot (error "No writer for ~S" (car place)))
                       ;; Evaluate and save the place before evaluating the new value.
-                      (destructuring-bind (object) (cdr place)
-                        (let ((saved (new :copy (expr object vars))))
-                          (return-from expanded-expr (new :call (cdr slot) (expr rhs vars) saved))))))
+                      (let ((saved (loop for arg in (cdr place) collect (new :copy (expr arg vars)))))
+                        (return-from expanded-expr
+                          (apply #'new :call (cdr slot) (expr rhs vars) saved)))))
                   (let ((dst (or (assoc place vars)
                                  (and (globally-special-p s place)
                                       (list place :special (symbol-index s place))))))

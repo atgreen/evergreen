@@ -317,6 +317,9 @@ The shared front end expands direct FIRST through TENTH and REST calls
 to CAR and CDR. The sequence library provides function objects and an
 iterative NTHCDR for runtime indices. SETF handles these ordinal places,
 NTH, CAR, CDR and REST and evaluates successive pairs in order.
+[Generalized places](../tests/preview/places.lisp) support short and
+long DEFSETF, DEFINE-SETF-EXPANDER, VALUES, PUSH, POP, INCF and DECF.
+Target macros can call GET-SETF-EXPANSION with their lexical environment.
 See [restart support](conditions.md#restart-support-in-the-compiler-preview)
 for CHECK-TYPE correction and ASSERT retry.
 Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)

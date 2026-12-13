@@ -7,6 +7,7 @@
 (load "../compiler/bootstrap/reader.lisp")
 (load "../compiler/bootstrap/expand.lisp")
 (load "../compiler/bootstrap/environment.lisp")
+(load "../compiler/bootstrap/places.lisp")
 (load "../compiler/bootstrap/cltl2.lisp")
 (load "../compiler/front.lisp")
 (load "../compiler/optimize.lisp")

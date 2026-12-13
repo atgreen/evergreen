@@ -74,7 +74,7 @@
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
     (dolist (name '("WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
-                    "EVAL-WHEN" "DEFVAR" "DEFPARAMETER" "PUSH" "DEFCONSTANT" "DEFSTRUCT" "DEFCLASS" "DEFSETF"
+                    "EVAL-WHEN" "DEFVAR" "DEFPARAMETER" "PUSH" "POP" "DECF" "GENSYM" "DEFCONSTANT" "DEFSTRUCT" "DEFCLASS" "DEFSETF"
                     "DEFINE-MODIFY-MACRO" "DEFINE-SETF-EXPANDER" "SETF"
                     "DECLAIM" "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
                     "LISTP" "CONSP" "NULL" "SYMBOL" "SYMBOLP" "CHARACTER" "CHARACTERP"

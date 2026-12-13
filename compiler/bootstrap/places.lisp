@@ -1,0 +1,157 @@
+;;; Generalized references in the target compile-time environment.
+(in-package #:egcl.xc)
+
+(defun resolve-place (s place env)
+  ;; As in Evergreen, stop at an explicit writer even if the reader
+  ;; is itself a macro. Never run a compiler macro on a place.
+  (loop repeat 128 do
+    (when (consp place)
+      (let* ((op (car place)) (writer (list (standard-name s "SETF") op))
+             (expander (gethash op (session-place-expanders s))))
+        (cond ((assoc writer (environment-local-functions env) :test #'equal)
+               (return (values place nil)))
+              (expander (return (values place expander)))
+              ((or (gethash writer (session-functions s)) (gethash writer (session-helpers s)))
+               (return (values place nil))))))
+    (multiple-value-bind (next changed) (expansion-step place env nil)
+      (unless changed (return (values place nil)))
+      (setf place next))
+    finally (error "Circular place expansion for ~S" place)))
+
+(defun place-temps (args)
+  (loop repeat (length args) collect (gensym "ARG")))
+
+(defun values-place (s places env)
+  ;; Each component receives one value. The remaining store variables
+  ;; of a multi-store component are bound to NIL.
+  (let ((temps nil) (inits nil) (stores nil) (writers nil) (readers nil)
+        (values (standard-name s "VALUES")))
+    (dolist (place places)
+      (multiple-value-bind (vars forms news put get) (target-place s place env)
+        (setf temps (append temps vars (cdr news))
+              inits (append inits forms (make-list (length (cdr news)))))
+        (push (or (car news) (gensym "IGNORED")) stores)
+        (push put writers)
+        (push get readers)))
+    (values temps inits (nreverse stores)
+            (cons values (nreverse writers)) (cons values (nreverse readers)))))
+
+(defun resolved-expansion (s place expander env)
+  (cond (expander (invoke-expander expander place env))
+        ((and (consp place) (eq (car place) (standard-name s "VALUES")))
+         (values-place s (cdr place) env))
+        (t
+         (unless (or (symbolp place) (and (consp place) (symbolp (car place))))
+           (error "Invalid place ~S" place))
+         (let* ((args (and (consp place) (cdr place)))
+                (vars (place-temps args)) (store (gensym "STORE"))
+                (saved (if (symbolp place) place (cons (car place) vars))))
+           (values vars args (list store)
+                   (list (standard-name s "SETF") saved store) saved)))))
+
+(defun target-place (s place env)
+  (multiple-value-bind (resolved expander) (resolve-place s place env)
+    (resolved-expansion s resolved expander env)))
+
+(defun store-form (s stores rhs writer)
+  (if (and stores (null (cdr stores)))
+      `(let ((,(car stores) ,rhs)) ,writer)
+      `(,(standard-name s "MULTIPLE-VALUE-BIND") ,stores ,rhs ,writer)))
+
+(defun expand-assignment (s form env)
+  (destructuring-bind (op &rest args) form
+    (unless (= (length args) 2)
+      (when (oddp (length args)) (error "Unpaired SETF place ~S" form))
+      (return-from expand-assignment
+        `(progn ,@(loop for (place value) on args by #'cddr collect (list op place value)))))
+    (multiple-value-bind (place expander) (resolve-place s (first args) env)
+      ;; Ordinary places terminate in Core's specialized stores. Avoid
+      ;; allocating extra homes on every lexical assignment.
+      (if (or expander (and (consp place) (eq (car place) (standard-name s "VALUES"))))
+          (multiple-value-bind (vars inits stores writer)
+              (resolved-expansion s place expander env)
+            `(let* ,(mapcar #'list vars inits)
+               ,(store-form s stores (second args) writer)))
+          (if (eq place (first args)) form (list op place (second args)))))))
+
+(defun expand-stack-place (s form env)
+  ;; Evergreen lib/boot.lisp PUSH and POP. Evaluate the item before
+  ;; the place and return the saved result independently of the writer.
+  (let ((pushp (eq (car form) (standard-name s "PUSH"))))
+    (unless (= (length form) (if pushp 3 2)) (error "Invalid stack operation ~S" form))
+    (multiple-value-bind (vars inits stores writer reader)
+        (target-place s (if pushp (third form) (second form)) env)
+      (let ((item (gensym "ITEM")) (result (gensym "LIST")))
+        `(let* (,@(when pushp `((,item ,(second form))))
+                ,@(mapcar #'list vars inits)
+                (,result ,(if pushp `(cons ,item ,reader) reader)))
+           ,(if pushp
+                `(progn ,(store-form s stores result writer) ,result)
+                `(prog1 (car ,result) ,(store-form s stores `(cdr ,result) writer))))))))
+
+(defun expand-modification (s place env function args)
+  (multiple-value-bind (vars inits stores writer reader) (target-place s place env)
+    `(let* ,(mapcar #'list vars inits)
+       ,(store-form s stores (list* function reader args) writer))))
+
+(defun install-place-helpers (s)
+  (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
+        (lambda (place &optional env) (target-place s place (checked-environment s env)))
+        (gethash (standard-name s "GENSYM") (session-helpers s))
+        ;; Do not let host compiler activity change observable target names.
+        (let ((counter 0))
+          (lambda (&optional (prefix "G"))
+            (let ((*gensym-counter* counter))
+              (prog1 (gensym prefix) (setf counter *gensym-counter*)))))))
+
+(defun install-place-macros (s)
+  (dolist (op '("PUSH" "POP"))
+    (setf (gethash (standard-name s op) (session-macros s))
+          (lambda (form env) (expand-stack-place s form env))))
+  (dolist (name '("INCF" "DECF"))
+    (setf (gethash (standard-name s name) (session-macros s))
+          (lambda (form env)
+            (destructuring-bind (op place &optional (delta 1)) form
+              (expand-modification s place env
+                                   (if (eq op (standard-name s "INCF")) '+ '-)
+                                   (list delta)))))))
+
+(defun host-place-form (s form env)
+  ;; SBCL handles only the terminal store inside a compiled host helper.
+  (let ((next (expansion-step form env nil)))
+    (if (eq next form) (cons 'setf (cdr form)) next)))
+
+(defun make-defsetf-expander (s args)
+  (if (and (symbolp (car args)) (car args))
+      (destructuring-bind (update &optional doc) args
+        (declare (ignore doc))
+        (lambda (place env)
+          (declare (ignore env))
+          (let ((vars (place-temps (cdr place))) (store (gensym "STORE")))
+            (values vars (cdr place) (list store)
+                    `(,update ,@vars ,store) (cons (car place) vars)))))
+      (destructuring-bind (parameters stores &rest body) args
+        (when (stringp (first body)) (pop body))
+        (let ((builder (build-expander s parameters
+                                       `((function (lambda ,stores ,@body))) nil)))
+          (lambda (place env)
+            ;; Leave literal keywords visible to the &KEY parser.
+            (let* ((vars nil) (forms nil) (news (place-temps stores))
+                   (reader (cons (car place)
+                                 (loop for arg in (cdr place) collect
+                                   (if (keywordp arg) arg
+                                       (progn (push arg forms)
+                                              (car (push (gensym "ARG") vars)))))))
+                   (writer (apply (funcall builder reader env) news)))
+              (values (nreverse vars) (nreverse forms) news writer reader)))))))
+
+(defun install-place-definition (s form loadp)
+  (destructuring-bind (op name &rest args) form
+    (unless (and (symbolp name) (symbol-package name)
+                 (not (equal (symbol-home (session-world s) name) "COMMON-LISP")) (not (keywordp name)))
+      (error "Invalid target SETF expander name ~S" name))
+    (setf (gethash name (session-place-expanders s))
+          (if (eq op (standard-name s "DEFSETF"))
+              (make-defsetf-expander s args)
+              (build-expander s (first args) (rest args) nil)))
+    (when loadp (record-action s form))))

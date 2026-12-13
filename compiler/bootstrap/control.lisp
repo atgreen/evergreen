@@ -51,17 +51,6 @@
                        collect `(,(test type) (progn ,@body)))
                (t (error 'type-error :datum ,key :expected-type '(or ,@(mapcar #'car (cddr form))))))))))
 
-(defun expand-push (s form env)
-  (destructuring-bind (op item place) form
-    (declare (ignore op))
-    (let* ((new (gensym))
-           (expanded (expand-for-core place env :compiler-macros nil))
-           (args (when (consp expanded) (cdr expanded)))
-           (temps (loop repeat (length args) collect (gensym)))
-           (saved (if (consp expanded) (cons (car expanded) temps) expanded)))
-      `(let ((,new ,item) ,@(mapcar #'list temps args))
-         (,(standard-name s "SETF") ,saved (cons ,new ,saved))))))
-
 (defun expand-loop (s form &key host)
   ;; Reduce FOR IN/ON to one cursor and the existing polled WHILE loop.
   ;; Bind the iteration variable once so closures see subsequent steps.
@@ -143,6 +132,7 @@
       `(let ((,key ,keyform)) (cond ,@(nreverse branches))))))
 
 (defun install-conditionals (s)
+  (install-place-macros s)
   (dolist (name '("CASE" "ECASE"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (expand-case s form env))))
@@ -171,8 +161,6 @@
                   (let ((,var nil)) ,@decls ,result)))))))
   (setf (gethash (standard-name s "LOOP") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-loop s form)))
-  (setf (gethash (standard-name s "PUSH") (session-macros s))
-        (lambda (form env) (expand-push s form env)))
   (dolist (name '("PROG1" "COND" "AND" "OR" "WHEN" "UNLESS" "RETURN" "ETYPECASE"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-conditional s form)))))
