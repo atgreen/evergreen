@@ -158,6 +158,13 @@
                     (if (and child (inline-frame-packet frame)) #x80000000 0)))
       (word base) (word total))))
 
+(defun emit-assigned-for (machine &rest keys)
+  "Emit an assigned machine through its target's bridge."
+  (apply (ecase (machine-function-target machine)
+           (:x64 'emit-assigned-x64)
+           (:s390x 'emit-assigned-s390x))
+         machine keys))
+
 (defstruct inline-job path sites guards machine)
 
 (defun prepare-inline-job (path target bank &optional builder)
@@ -178,6 +185,7 @@
          (sites (inline-job-sites job))
          (guards (inline-job-guards job))
          (misses nil)
+         (s390x (eq :s390x (machine-function-target machine)))
          (recipes (assignment-recipes (machine-function-assignment machine))))
     ;; Each cloned site has its own allocated recipe, but still names
     ;; the original logical stack and the same guarded definition.
@@ -187,8 +195,11 @@
                (let ((recipe (gethash (list definition 1 id :before) recipes))
                      (frames (gethash (original id) sites)))
                  (check-inline-recipe frames recipe)
-                 (restore-tagged-homes c core recipe load store)
-                 (emit-inline-exit c (core-function-homes core) frames)))
+                 (if s390x
+                     (progn (funcall 'restore-tagged-homes-s390x c core recipe load store)
+                            (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames))
+                     (progn (restore-tagged-homes c core recipe load store)
+                            (emit-inline-exit c (core-function-homes core) frames)))))
              (encode (kind id c load store)
                (ecase kind
                  (:entry
@@ -197,13 +208,22 @@
                   ;; place the old latch jump first in machine order.
                   (let ((root (first (gethash 1 sites))))
                     (assert (and root (zerop (inline-frame-base root))))
-                    (emit-inline-exit c (core-function-homes core) (list root))))
+                    (if s390x
+                        (funcall 'emit-inline-exit-s390x c (core-function-homes core) (list root))
+                        (emit-inline-exit c (core-function-homes core) (list root)))))
                  (:guard
                   (destructuring-bind (slot expected) (gethash (original id) guards)
                     (let ((fail (gensym)))
-                      (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
-                      (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
-                      (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
+                      (if s390x
+                          (progn
+                            ;; LGRL R8,slot; CGRL R8,expected; BRCL 7,fail.
+                            (egcl.abi::octets c #xc4 #x88) (egcl.abi::reference c 5 slot)
+                            (egcl.abi::octets c #xc6 #x88) (egcl.abi::reference c 6 expected)
+                            (egcl.abi::octets c #xc0 #x74) (egcl.abi::reference c 0 fail))
+                          (progn
+                            (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
+                            (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
+                            (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)))
                       (push (cons fail id) misses))))
                  (:exit (exit-at id c load store))
                  (:stubs
@@ -212,7 +232,7 @@
                   (loop for (label . site) in (nreverse misses) do
                     (egcl.abi::mark-label c label)
                     (exit-at site c load store))))))
-      (emit-assigned-x64 machine :inline-encoder #'encode))))
+      (emit-assigned-for machine :inline-encoder #'encode))))
 
 (defun compile-inline-path (path &key (bank (register-bank :x64)))
   (emit-inline-job (prepare-inline-job path :x64 bank)))

@@ -78,6 +78,22 @@ const RETURN: [u8; 26] = [
     0xf0, 0x00, 0x00, 0x04, 0xa7, 0xfb, 0x00, 0x10, 0x07, 0xfe,
 ];
 
+/// After LARL R8,site: L R9,0(R8); CLFI R9,-1; BRC 8 over the update;
+/// AHI R9,1; ST R9,0(R8). A sampled site continues with CL R9,4(R8);
+/// BRC 4 over the call; BRASL R14,stub.
+fn profile_site(tail: &[u8], sampled: bool) -> bool {
+    let skip = if sampled { 13 } else { 6 };
+    tail.starts_with(&[
+        0x58, 0x90, 0x80, 0x00, 0xc2, 0x9f, 0xff, 0xff, 0xff, 0xff, 0xa7, 0x84, 0x00, skip, 0xa7,
+        0x9a, 0x00, 0x01, 0x50, 0x90, 0x80, 0x00,
+    ]) && (!sampled
+        || tail[22..].starts_with(&[0x55, 0x90, 0x80, 0x04, 0xa7, 0x44, 0x00, 0x05, 0xc0, 0xe5]))
+}
+/// From the end of a sampled site's LARL field to its BRASL field.
+const PROFILE_SAMPLE_FIELD: u32 = 32;
+/// A complete sampled site, LARL included.
+const PROFILE_SITE: u32 = 42;
+
 /// STG R2 to a home below FP.
 fn home_store(code: &[u8]) -> bool {
     matches!(code, [0xe3, 0x20, b, _, _, 0x24] if b >> 4 == 0xb)
@@ -463,6 +479,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut checkpoints = Vec::new();
+    let mut profile_sites = Vec::new();
+    let mut profile_keys = HashSet::new();
+    let mut sampled_calls = Vec::new();
     let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
@@ -479,7 +498,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         // An inline guard is a slot load immediately followed by the
         // comparison with the pinned expected callable.
         let expected = required_patch.take();
-        if expected.is_some_and(|pair| pair != (pos, kind)) {
+        if expected.is_some_and(|pair| pair != (pos, kind))
+            || (matches!(kind, PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
+        {
             return Err(LoadError::Fixup);
         }
         let destination = match kind {
@@ -489,6 +510,38 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             2 if root_load(text, pos as usize) => Destination::Symbol(value),
             9 if root_load(text, pos as usize) => Destination::String(value),
             10 if root_load(text, pos as usize) => Destination::Literal(value),
+            // A sampled call profiles the loaded callable, then calls it.
+            PROFILE_SLOT
+                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x18])
+                    && text[(end + PROFILE_SITE) as usize..].starts_with(&CALL)
+                    && result_start((end + PROFILE_SITE) as usize + CALL.len()).is_some() =>
+            {
+                let pc = end + PROFILE_SITE + CALL.len() as u32;
+                sampled_calls.push((pc, end));
+                required_patch = Some((end + 2, PROFILE_CALL));
+                sites.push((pc, Site::Return));
+                Destination::Slot(value)
+            }
+            PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
+            | PROFILE_LAYOUT | PROFILE_TRIPS
+                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc0, 0x80]) =>
+            {
+                let sampled = !matches!(kind, PROFILE_ENTRY | PROFILE_BACKEDGE);
+                if !profile_site(&text[end as usize..], sampled)
+                    || !profile_keys.insert((kind, value))
+                {
+                    return Err(LoadError::Fixup);
+                }
+                if sampled {
+                    required_patch = Some((end + PROFILE_SAMPLE_FIELD, PROFILE_SAMPLE));
+                }
+                profile_sites.push((pos, kind, value));
+                Destination::Profile {
+                    kind,
+                    operation: value,
+                }
+            }
+            PROFILE_SAMPLE if value < len && value.is_multiple_of(2) => Destination::Local(value),
             // A named call loads the callable from its slot into R1 and
             // calls the entry it holds.
             1 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x18])
@@ -682,7 +735,13 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 return Err(LoadError::Resume);
             }
-            let load = call as usize - CALL.len() - 6;
+            // A sampled call has its profile site between the slot load
+            // and the call. Find the count before the slot load.
+            let slot_end = sampled_calls
+                .iter()
+                .find(|&&(pc, _)| pc == call)
+                .map_or(call as usize - CALL.len(), |&(_, end)| end as usize);
+            let load = slot_end - 6;
             if let Some([0xa7, 0x09, a, b]) = text.get(load.wrapping_sub(4)..load) {
                 let count = u16::from_be_bytes([*a, *b]);
                 direct_call = Some((call - CALL.len() as u32, u32::from(count)));
@@ -701,6 +760,21 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     if pending.next().is_some() {
         return Err(LoadError::Resume);
+    }
+    for (pos, kind, operation) in profile_sites {
+        // The entry site precedes every state. Others belong to their
+        // operation's Before interval.
+        let index = resumes.partition_point(|r| r.pc <= pos);
+        if kind == PROFILE_ENTRY {
+            if operation != 0 || index != 0 {
+                return Err(LoadError::Resume);
+            }
+        } else if index == 0
+            || resumes[index - 1].operation != operation
+            || resumes[index - 1].phase != Phase::Before
+        {
+            return Err(LoadError::Resume);
+        }
     }
     for point in &mut checkpoints {
         // The block starts at its resume state. Its local skips reach
@@ -1188,6 +1262,41 @@ mod tests {
         skip[4][2] = landing + 4; // second skip misses the landing
         assert!(verify(&polled_object(&t, &skip, &states, ret)).is_err());
         assert!(verify(&polled_object(&t, &fixups, &[[5, 0, start - 2]], ret)).is_err());
+    }
+
+    #[test]
+    fn sampled_profile_sites_call_their_stub() {
+        let mut t = body();
+        t.truncate(36);
+        t.extend_from_slice(&[0xc0, 0x80, 0, 0, 0, 0]); // LARL R8,site
+        t.extend_from_slice(&[0x58, 0x90, 0x80, 0x00, 0xc2, 0x9f, 0xff, 0xff, 0xff, 0xff]);
+        t.extend_from_slice(&[
+            0xa7, 0x84, 0x00, 13, 0xa7, 0x9a, 0x00, 0x01, 0x50, 0x90, 0x80, 0x00,
+        ]);
+        t.extend_from_slice(&[0x55, 0x90, 0x80, 0x04, 0xa7, 0x44, 0x00, 0x05]);
+        t.extend_from_slice(&[0xc0, 0xe5, 0, 0, 0, 0]); // BRASL R14,stub
+        let stub = t.len() as u32;
+        t.extend_from_slice(&[0x07, 0xfe]);
+        let fixups = vec![
+            [32, 0, stub],
+            [38, PROFILE_BRANCH, 1],
+            [38 + 4 + PROFILE_SAMPLE_FIELD, PROFILE_SAMPLE, stub],
+        ];
+        let states = [[1, 0, 36]];
+        let ok = object(&t, &fixups, &states);
+        let v = verify(&ok).unwrap();
+        assert!(matches!(
+            v.patches[1].1,
+            Destination::Profile {
+                kind: PROFILE_BRANCH,
+                operation: 1
+            }
+        ));
+        let mut bad = t.clone();
+        bad[55] = 6; // the saturation skip of an unsampled site
+        assert!(verify(&object(&bad, &fixups, &states)).is_err());
+        assert!(verify(&object(&t, &fixups[..2], &states)).is_err());
+        assert!(verify(&object(&t, &fixups, &[[2, 0, 36]])).is_err());
     }
 
     #[test]

@@ -420,14 +420,16 @@ and recovery uses for precisely the arithmetic guards we actually emit."
   (let ((path (profiled-inline-path cfg snapshot resolve))
         (def (cfg-definition cfg)))
     (when path
-      (let* ((*prefer-ties* (eq target :x64))
+      ;; Two-operand targets keep loop-carried values in place.
+      (let* ((*prefer-ties* (member target '(:x64 :s390x)))
              (job (prepare-inline-job
                    path target (register-bank target)
                    (lambda (core sites)
                      (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
-                                             :target target :rotate (eq target :x64)
-                                             :group (eq target :x64)
-                                             :hoist (eq target :x64)))))
+                                             :target target
+                                             :rotate (member target '(:x64 :s390x))
+                                             :group (member target '(:x64 :s390x))
+                                             :hoist (member target '(:x64 :s390x))))))
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
              (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))
@@ -448,7 +450,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
               (let* ((*prefer-ties* t)
                      (machine (build-profiled-machine core definition revision snapshot
                                                       :group t :rotate :groups)))
-                (values (emit-assigned-x64 machine)
+                (values (emit-assigned-for machine)
                         (if (cfg-origins (machine-function-cfg machine)) :grouped :assigned))))))
     (t2-decline (c) (values nil (decline-operation c)))))
 
@@ -473,7 +475,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                           :arithmetic (arithmetic-decisions cfg analysis)
                           :entry-checks (machine-function-entry-checks machine)
                           :grouped-loops groups
-                          :grouped-bytes (when (plusp groups) (length (emit-assigned-x64 machine)))
+                          :grouped-bytes (when (plusp groups) (length (emit-assigned-for machine)))
                           :inline-path (when job (mapcar #'first (inline-job-path job)))
                           :inline-bytes (when job (length (emit-inline-job job)))
                           :calls (plan-profiled-calls cfg snapshot #'resolve))))

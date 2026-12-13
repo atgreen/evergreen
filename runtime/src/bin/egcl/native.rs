@@ -136,8 +136,16 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     }
     if profile {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
-        program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+        if cfg!(target_arch = "s390x") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
+        } else {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+        }
         program.extend_from_slice(include_bytes!("../../../../compiler/inline.lisp"));
+        if cfg!(target_arch = "s390x") {
+            program.push(b'\n');
+            program.extend_from_slice(include_bytes!("../../../../compiler/inline-s390x.lisp"));
+        }
         program.extend_from_slice(include_bytes!("../../../../compiler/profiles.lisp"));
         program.extend_from_slice(
             b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",

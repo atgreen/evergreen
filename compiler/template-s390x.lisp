@@ -76,6 +76,124 @@
   (s390-rr c #x0d +s390-link+ 1)                       ; BASR R14,R1
   (s390-aghi c +s390-sp+ 160))
 
+;;; T1 profiling. R8 points into the body's non-executable profile page
+;;; and R9 holds the heat. Aligned load, add and store deliberately
+;;; permit lost increments but never wrap a saturated counter. Sampled
+;;; kinds call a private stub when the heat reaches the next threshold.
+;;; Stubs preserve R0-R7, so operands, arguments and the count survive.
+
+(defun s390-profile (c kind site)
+  (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+)
+                    (= kind +profile-layout+) (= kind +profile-trips+))))
+    (octets c #xc0 #x80)                                 ; LARL R8,site
+    (reference c kind site)
+    (octets c #x58 #x90 #x80 0)                          ; L R9,0(R8)
+    (s390-ril c #xc2f 9 -1)                              ; CLFI R9,X'FFFFFFFF'
+    (s390-ri c #xa74 8 (if sample 13 6))                 ; BRC 8 over the update
+    (s390-ri c #xa7a 9 1)                                ; AHI R9,1
+    (octets c #x50 #x90 #x80 0)                          ; ST R9,0(R8)
+    (when sample
+      (let ((stub (or (assoc kind (body-code-profile-stubs c))
+                      (first (push (cons kind (gensym)) (body-code-profile-stubs c))))))
+        (octets c #x55 #x90 #x80 4)                      ; CL R9,4(R8)
+        (s390-ri c #xa74 4 5)                            ; BRC 4 over the call
+        (octets c #xc0 #xe5)                             ; BRASL R14,stub
+        (reference c +profile-sample+ (cdr stub))))))
+
+(defun s390-profile-stubs (c)
+  ;; Private, non-collecting leaf entries reached with BRASL R14. Keys
+  ;; go in R10. No pointer escapes into the profile page.
+  (when (body-code-profile-stubs c)
+    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
+      (flet ((jump (mask label) (s390-branch c mask label))
+             (advance (warm)
+               ;; The same 32-bit LCG and interval as x86-64.
+               (multiple-value-bind (shift minimum) (sample-spacing warm)
+                 (octets c #x58 #xc0 #x80 +profile-seed+)        ; L R12,seed
+                 (s390-ril c #xc21 12 +sample-multiplier+)        ; MSFI
+                 (s390-ril c #xc29 12 +sample-increment+)         ; AFI
+                 (octets c #x50 #xc0 #x80 +profile-seed+)         ; ST R12,seed
+                 (octets c #x88 #xc0 0 shift)                     ; SRL R12,shift
+                 (octets c #x1a #xc9)                             ; AR R12,R9
+                 (s390-ri c #xa7a 12 minimum)                     ; AHI R12,minimum
+                 (octets c #x50 #xc0 #x80 4)))                    ; ST R12,4(R8)
+             (bump (offset)
+               (octets c #xeb 1 #x80 offset 0 #x6a)))             ; ASI offset(R8),1
+        (loop for (kind . label) in (body-code-profile-stubs c) do
+          (mark-label c label)
+          (cond
+            ((= kind +profile-call+)
+             ;; The callable is in R1 between its slot load and the call.
+             (s390-lg c 10 (- +callable-version-offset+ +callable-tag+) 1))
+            ((= kind +profile-layout+)
+             ;; Token one denotes a non-heap operand. Read only the layout
+             ;; half of the header after checking the tag.
+             (s390-lghi c 10 1)
+             (s390-lghi c 12 +tag-mask+)
+             (s390-rre c #xb980 12 2)                            ; NGR R12,R2
+             (s390-ri c #xa7f 12 +heap-tag+)                     ; CGHI
+             (jump 7 record)
+             (s390-rxy c #xe316 10 (- 4 +heap-tag+) 2)           ; LLGF R10
+             (s390-aghi c 10 1))
+            ((= kind +profile-trips+)
+             ;; R2 is the tagged completed count at the taken exit. Keys
+             ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
+             (s390-lghi c 10 4)
+             (dolist (threshold (trip-thresholds))
+               (let ((reached (gensym)))
+                 (s390-ril c #xc2e 2 (* 2 threshold))            ; CLGFI
+                 (jump 10 reached)
+                 (s390-aghi c 10 -1)
+                 (mark-label c reached))))
+            ((= kind +profile-tags+)
+             ;; Normalize every even low nibble to fixnum tag zero.
+             (flet ((nibble (reg from)
+                      (let ((odd (gensym)))
+                        (s390-lghi c reg +tag-mask+)
+                        (s390-rre c #xb980 reg from)             ; NGR
+                        (s390-ri c #xa71 reg 1)                  ; TMLL
+                        (jump 7 odd)
+                        (s390-lghi c reg 0)
+                        (mark-label c odd))))
+               (nibble 10 2)
+               (nibble 12 3)
+               (octets c #xeb #xaa 0 4 0 #x0d)                   ; SLLG R10,R10,4
+               (s390-rre c #xb981 10 12)                         ; OGR
+               (s390-aghi c 10 1)))
+            (t
+             (assert (= kind +profile-branch+))
+             ;; Only the branch sampler pays for the warmup test.
+             (s390-ril c #xc2f 9 +branch-warm-visits+)           ; CLFI R9
+             (jump 10 record)
+             (advance t)
+             (jump 15 histogram)))
+          (unless (= kind +profile-branch+) (jump 15 record)))
+        (mark-label c record)
+        (advance nil)
+        (mark-label c histogram)
+        (dotimes (i 4)
+          (let ((hit (gensym)) (next (gensym)) (key (+ +profile-keys+ (* i 8))))
+            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
+            (s390-lg c 12 key 8)
+            (s390-rre c #xb920 12 10)                            ; CGR
+            (jump 8 hit)
+            (s390-rre c #xb902 12 12)                            ; LTGR
+            (jump 7 next)
+            ;; Only a first observation competes to claim a zero key.
+            (octets c #xeb #xca #x80 key 0 #x30)                 ; CSG R12,R10,key(R8)
+            (jump 8 hit)
+            (s390-rre c #xb920 12 10)
+            (jump 8 hit)
+            (mark-label c next)))
+        (bump +profile-other+)
+        (jump 15 done)
+        (loop for (label . count) in hits do
+          (mark-label c label)
+          (bump count)
+          (jump 15 done))
+        (mark-label c done)
+        (s390-rr c #x07 15 +s390-link+)))))                     ; BR R14
+
 (defun s390-capture (c)
   ;; capture(exec, a, b, n, c) publishes the results in R2, R3 and R4
   ;; and the count in R0. Move them into C argument order first.
@@ -519,11 +637,13 @@
                (s390-stg c 2 (* +word+ k) +s390-sp+))
       t)))
 
-(defun s390-named-dispatch (c slot transfer frame)
+(defun s390-named-dispatch (c slot transfer frame &optional site)
   ;; The count is in R0 and the arguments in R2-R7. The return map is
   ;; the instruction after BASR, the address the callee saves at 8(FP).
+  ;; A sampled call profiles the callable between its load and the call.
   (octets c #xc4 (logior (ash 1 4) 8))                   ; LGRL R1,slot
-  (reference c 1 slot)
+  (reference c (if site +profile-slot+ 1) slot)
+  (when site (s390-profile c +profile-call+ site))
   (s390-lg c 8 (- +entry-offset+ +callable-tag+) 1)
   (s390-rr c #x0d +s390-link+ 8)                         ; BASR R14,R8
   (push (pc c) (body-code-calls c))
@@ -591,7 +711,7 @@
            (mark-label c ready)
            (funcall store dst 3)))
 
-(defun s390-combine-values (c groups slot transfer frame)
+(defun s390-combine-values (c groups slot transfer frame &optional site)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
   ;; combine(exec, groups, call) returns the spread prefix COUNT,
@@ -640,7 +760,7 @@
           for offset from +word+ by +word+
           do (s390-lg c reg offset 8))
     (s390-lg c 0 0 8)
-    (s390-named-dispatch c slot transfer frame)
+    (s390-named-dispatch c slot transfer frame site)
     (s390-capture c)))
 
 (defun emit-ranged-entry-s390x (c minimum maximum homes registers store failure rest-p transfer)
@@ -701,8 +821,6 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when *profile-t1*
-    (error "The s390x T1 emitter does not support profiles yet"))
   (when (> arity +stack-argument-limit+)
     (error "The s390x T1 emitter does not support packed arguments yet"))
   (let ((c (make-body-code))
@@ -724,6 +842,23 @@
                (s390-control c action (if landing (length (push landing landings)) index)
                              (cond (key (lambda () (load-home 6 key)))
                                    ((plusp literal) (lambda () (s390-load-constant c 6 literal))))))
+             (decision (mask target id)
+               (if (eq t *profile-t1*)
+                   (progn
+                     ;; Encode false/true as nonzero histogram keys 1/2 in R10.
+                     (s390-lghi c 10 2)
+                     (s390-ri c #xa74 mask 4)             ; BRC over the false key
+                     (s390-lghi c 10 1)
+                     (s390-profile c +profile-branch+ id)
+                     (s390-ri c #xa7f 10 2)               ; CGHI R10,2
+                     (if (and *profile-trip-tests* (gethash id *profile-trip-tests*))
+                         (let ((body (gensym)))
+                           (s390-branch c 7 body)
+                           (s390-profile c +profile-trips+ id)
+                           (s390-branch c 15 target)
+                           (mark-label c body))
+                         (s390-branch c 8 target)))
+                   (s390-branch c mask target)))
              (control-status (mask)
                ;; Branch to the transfer exit on the helper's result.
                (s390-rre c #xb902 2 2)                    ; LTGR
@@ -778,6 +913,7 @@
             (when (< arity homes)
               (s390-lghi c 2 0)
               (loop for i from arity below homes do (store-home i 2)))))
+      (when *profile-t1* (s390-profile c +profile-entry+ 0))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
@@ -795,14 +931,18 @@
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
-           (assert (member op '(:add :sub :logand :aref :copy :constant)))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
              (mark-label c name)
              (when (and shuffle (member name landings))
                (funcall shuffle :landing id c #'load-home #'store-home))))
-          (:jump (s390-branch c 15 (first operands)))
+          (:jump
+           (destructuring-bind (name) operands
+             (when (and *profile-t1* (assoc name (body-code-labels c)))
+               (s390-profile c +profile-backedge+ id))
+             (s390-branch c 15 name)))
           (:constant
            (destructuring-bind (dst number) operands
              (check-type number (signed-byte 63))
@@ -875,12 +1015,12 @@
                (load-home 2 a)
                (load-home 3 b)
                (s390-rre c #xb920 2 3))                   ; CGR
-             (s390-branch c 8 target)))
+             (decision 8 target id)))
           (:branch-nil
            (destructuring-bind (src target) operands
              (load-home 2 src)
              (s390-compare-nil c 2)
-             (s390-branch c 8 target)))
+             (decision 8 target id)))
           (:check-end
            (destructuring-bind (src) operands
              (load-home 2 src)
@@ -936,7 +1076,7 @@
                (load-home 3 b)
                (s390-fixnum-pair c bad-number)
                (s390-rre c #xb920 2 3))                   ; CGR
-             (s390-branch c (if (eq op :exit-ge) 10 4) done)))
+             (decision (if (eq op :exit-ge) 10 4) done id)))
           (:logand
            (destructuring-bind (dst a b) operands
              (load-home 2 a)
@@ -959,6 +1099,7 @@
              (let ((slow (gensym)) (done (gensym)))
                (load-home 2 lhs)
                (load-home 3 rhs)
+               (when (eq t *profile-t1*) (s390-profile c +profile-tags+ id))
                ;; Both tags clear in the low bit means two fixnums.
                (s390-lgr c 8 2)
                (s390-rre c #xb981 8 3)                  ; OGR
@@ -988,7 +1129,8 @@
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
                (s390-count c (length inputs))
-               (s390-named-dispatch c slot transfer (and tail frame))
+               (s390-named-dispatch c slot transfer (and tail frame)
+                                    (and (eq t *profile-t1*) id))
                (ecase op
                  (:forward-call (assert (null dst)) (s390-epilogue c +status-normal+))
                  (:save-call (s390-capture c))
@@ -1036,7 +1178,7 @@
              (store-home dst 2)))
           (:combine-values
            (destructuring-bind (groups slot) operands
-             (s390-combine-values c groups slot transfer frame)))
+             (s390-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
           ((:bind-special :write-special :read-special)
            (destructuring-bind (home index) operands
              (s390-special c op index (lambda () (load-home 6 home)) transfer)
@@ -1079,6 +1221,7 @@
           (:aref
            (destructuring-bind (dst array index) operands
              (load-home 2 array)
+             (when (eq t *profile-t1*) (s390-profile c +profile-layout+ id))
              (s390-vector-access c :aref (lambda () (load-home 8 index)) bad-list :strings t)
              (store-home dst 2)))
           (:char
@@ -1135,6 +1278,7 @@
                  (s390-branch c 8 target)))
       (s390-epilogue c +status-transfer+)
       (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
+      (s390-profile-stubs c)
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-s390x+
