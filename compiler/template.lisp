@@ -26,7 +26,8 @@
 (defun emit-profile (c kind site)
   ;; R11 points into a non-executable page. Aligned load/add/store
   ;; deliberately permits lost increments, never wrap a saturated counter.
-  (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+))))
+  (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+)
+                    (= kind +profile-layout+))))
     (octets c #x4c #x8d #x1d)
     (reference c kind site)
     (octets c #x41 #x8b #x1b #x83 #xfb #xff #x74 (if sample 17 6)
@@ -52,6 +53,15 @@
           (cond
             ((= kind +profile-call+)
              (octets c #x4c #x8b #x60 (- +callable-version-offset+ +callable-tag+)))
+            ((= kind +profile-layout+)
+             ;; Token one denotes a non-heap operand. Read only the low
+             ;; layout word after checking the tag. Zero means empty.
+             (octets c #x41 #xbc 1 0 0 0
+                     #x41 #x89 #xc5 #x41 #x83 #xe5 +tag-mask+
+                     #x41 #x83 #xfd +heap-tag+)
+             (jump #x85 record)
+             (octets c #x44 #x8b #x60 (ldb (byte 8 0) (- +heap-tag+))
+                     #x49 #xff #xc4))
             ((= kind +profile-tags+)
              ;; Normalize every even low nibble to fixnum tag zero.
              (octets c #x41 #x89 #xc4 #x41 #x83 #xe4 +tag-mask+
@@ -147,9 +157,29 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
+(defun check-array-index (c load-index failure)
+  (funcall load-index)
+  (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
+  (reference c 0 failure)
+  ;; Unsigned comparison rejects negative fixnums too.
+  (octets c #x4c #x3b #x58 (- 8 +heap-tag+) #x0f #x83)
+  (reference c 0 failure))
+
+(defun emit-array-payload (c layout)
+  ;; RAX is the checked owner and R11 the tagged index. The result
+  ;; replaces RAX before any safepoint can observe an interior address.
+  (cond ((= layout +simple-vector-layout+)
+         (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+)))
+        ((= layout +string-layout+) (octets c #x42 #x8b #x44 #x58 (- 16 +heap-tag+)))
+        ((= layout +bmp-string-layout+) (octets c #x42 #x0f #xb7 #x44 #x18 (- 16 +heap-tag+)))
+        (t (assert (or (= layout +latin1-string-layout+) (= layout +octet-vector-layout+)))
+           (octets c #x49 #xd1 #xeb #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+)))))
+
+(defun emit-array-tag (c layout)
+  (cond ((= layout +octet-vector-layout+) (octets c #x48 #xd1 #xe0))
+        ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
+
 (defun emit-string-ref (c load-index failure)
-  ;; RAX holds the tagged owner and R11 the tagged index. Both are
-  ;; reserved scratch. No derived pointer survives this operation.
   (let ((narrow (gensym)) (medium (gensym)) (tag (gensym)))
     (flet ((branch (cc label)
              (if cc (octets c #x0f cc) (octets c #xe9))
@@ -157,26 +187,20 @@
            (compare-layout (layout)
              (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout)))
       (check-simple-string c failure)
-      (funcall load-index)
-      (octets c #x41 #xf6 #xc3 +fixnum-mask+)
-      (branch #x85 failure)
-      ;; Unsigned comparison rejects negative fixnums as well.
-      (octets c #x4c #x3b #x58 (- 8 +heap-tag+))
-      (branch #x83 failure)
+      (check-array-index c load-index failure)
       (compare-layout +latin1-string-layout+)
       (branch #x84 narrow)
       (compare-layout +bmp-string-layout+)
       (branch #x84 medium)
-      ;; The tagged index is already twice the character position.
-      (octets c #x42 #x8b #x44 #x58 (- 16 +heap-tag+))
+      (emit-array-payload c +string-layout+)
       (branch nil tag)
       (mark-label c medium)
-      (octets c #x42 #x0f #xb7 #x44 #x18 (- 16 +heap-tag+))
+      (emit-array-payload c +bmp-string-layout+)
       (branch nil tag)
       (mark-label c narrow)
-      (octets c #x49 #xd1 #xeb #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+))
+      (emit-array-payload c +latin1-string-layout+)
       (mark-label c tag)
-      (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
+      (emit-array-tag c +string-layout+))))
 
 (defun emit-helper (c offset)
   (octets c #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15 then call [r15+disp32]
@@ -453,13 +477,7 @@
                (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
                (reference c 0 label))
              (jump (label) (octets c #xe9) (reference c 0 label))
-             (index ()
-               (funcall load-index)
-               (octets c #x41 #xf6 #xc3 +fixnum-mask+ #x0f #x85)
-               (reference c 0 failure)
-               ;; Unsigned comparison also rejects a negative tagged index.
-               (octets c #x4c #x3b #x58 (- 8 +heap-tag+) #x0f #x83)
-               (reference c 0 failure)))
+             (index () (check-array-index c load-index failure)))
       (check-rax-tag c +heap-tag+ failure)
       (if-layout +simple-vector-layout+ words)
       (case op
@@ -475,16 +493,18 @@
                (jump failure))
            (mark-label c octets)
            (index)
-           (octets c #x49 #xd1 #xeb) ; R11 = byte offset
            (if load-byte
                (progn
+                 (octets c #x49 #xd1 #xeb) ; R11 = byte offset
                  (funcall load-byte) ; RDX = tagged value
                  (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x85)
                  (reference c 0 failure)
                  (octets c #x48 #x81 #xfa) (little c 510 4)
                  (octets c #x0f #x87) (reference c 0 failure)
                  (octets c #x48 #xd1 #xea #x42 #x88 #x54 #x18 (- 16 +heap-tag+)))
-               (octets c #x42 #x0f #xb6 #x44 #x18 (- 16 +heap-tag+) #x48 #xd1 #xe0))
+               (progn
+                 (emit-array-payload c +octet-vector-layout+)
+                 (emit-array-tag c +octet-vector-layout+)))
            (jump done))))
       (mark-label c words)
       (if (eq op :array-size)
@@ -493,7 +513,7 @@
             (index)
             (if store-word
                 (funcall store-word)
-                (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+)))))
+                (emit-array-payload c +simple-vector-layout+))))
       (mark-label c done))))
 
 (defun emit-vector-call (c mode inputs homes failure transfer)
@@ -730,7 +750,7 @@
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
             (:selected
-             (assert (and (not *profile-t1*) (member op '(:add :sub :logand))))
+             (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref))))
              (funcall encoder replacement c #'load-home #'store-home))
             (:label (destructuring-bind (name) operands (mark-label c name)))
             (:jump
@@ -906,6 +926,7 @@
             (:aref
              (destructuring-bind (dst array index) operands
                (load-home 0 array)
+               (when (eq t *profile-t1*) (emit-profile c +profile-layout+ id))
                (emit-vector-access c :aref (lambda () (load-home 11 index)) bad-list :strings t)
                (store-home dst 0)))
             (:constant

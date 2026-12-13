@@ -4,7 +4,7 @@
 
 (defstruct instruction
   id op args contract reads writes immediate depth next-depth
-  uses defs live-before live-after inputs results before after tag-hint)
+  uses defs live-before live-after inputs results before after tag-hint layout-hint)
 (defstruct (basic-block (:conc-name bb-))
   instructions incoming outgoing canonical index idom children frontier depth parameters start end
   (use 0) (kill 0) (live-in 0) (live-out 0) (phis 0))

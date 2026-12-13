@@ -428,9 +428,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 Destination::Slot(value)
             }
             PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
+            | PROFILE_LAYOUT
                 if before.ends_with(&[0x4c, 0x8d, 0x1d]) =>
             {
-                let sampled = matches!(kind, PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS);
+                let sampled = matches!(
+                    kind,
+                    PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS | PROFILE_LAYOUT
+                );
                 let tail = &text[end as usize..];
                 let skip = if sampled { 17 } else { 6 };
                 if !tail.starts_with(&[

@@ -34,6 +34,7 @@
            (check-type token (unsigned-byte 64))
            (assert (and (plusp (ash token -32)) (plusp (ldb (byte 32 0) token)))))
           ((= kind egcl.abi::+profile-branch+) (check-type token (integer 1 2)))
+          ((= kind egcl.abi::+profile-layout+) (check-type token (integer 1 #x100000000)))
           ((= kind egcl.abi::+profile-tags+) (check-type token (integer 1 256))))))
 
 (defun merge-profile-epoch (previous batches live-p)
@@ -64,7 +65,8 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
             (check-type def (integer 1 #xffffffff))
             (check-type rev (integer 1 #xffffffff))
             (check-type op (unsigned-byte 32))
-            (assert (<= egcl.abi::+profile-entry+ kind egcl.abi::+profile-tags+))
+            (assert (or (<= egcl.abi::+profile-entry+ kind egcl.abi::+profile-tags+)
+                        (= kind egcl.abi::+profile-layout+)))
             (when (= kind egcl.abi::+profile-entry+) (assert (zerop op)))
             (check-profile-row kind heat other bins)
             (assert (not (gethash key seen)))
@@ -168,7 +170,7 @@ An unobserved edge remains possible even when its sample count is zero."
       (dolist (edge (bb-outgoing block)) (setf (arc-samples edge) nil))
       (loop for inst in (bb-instructions block)
             for id = (instruction-id inst) for op = (instruction-op inst)
-            do (setf (instruction-tag-hint inst) nil)
+            do (setf (instruction-tag-hint inst) nil (instruction-layout-hint inst) nil)
                (cond
                  ((member op '(:branch-nil :branch-eq :exit-ge))
                   (let ((site (site-for snapshot cfg id egcl.abi::+profile-branch+)))
@@ -180,6 +182,13 @@ An unobserved edge remains possible even when its sample count is zero."
                             (:next (setf (arc-samples edge) fall))
                             ((:exit :nil :eq) (setf (arc-samples edge) taken))))
                         (push (list :site id :taken taken :fallthrough fall) log)))))
+                 ((eq op :aref)
+                  (let ((site (site-for snapshot cfg id egcl.abi::+profile-layout+)))
+                    (multiple-value-bind (tokens reason) (candidate-tokens site)
+                      (when (eq reason :monomorphic)
+                        (setf (instruction-layout-hint inst) (1- (first tokens))))
+                      (push (list :site id :reason reason :layout
+                                  (instruction-layout-hint inst)) log))))
                  ((member op '(:add :sub))
                   (let ((site (site-for snapshot cfg id egcl.abi::+profile-tags+)))
                     (multiple-value-bind (tokens reason) (candidate-tokens site)
@@ -214,7 +223,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
 (defun selected-guards (machine)
   (sort (loop for block across (machine-function-blocks machine) append
           (loop for op in block
-                when (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                when (guarded-operation-p op)
                   collect (list (instruction-id (machine-op-source op)) (machine-op-opcode op))))
         #'< :key #'first))
 
@@ -255,16 +264,18 @@ and recovery uses for precisely the arithmetic guards we actually emit."
         (unless next (return (when (cdr path) (nreverse path))))
         (setf cfg next)))))
 
-(defun inline-tag-snapshot (snapshot definition sites)
-  ;; Cloning renumbers operations. Look up each arithmetic observation
+(defun inline-operand-snapshot (snapshot definition sites)
+  ;; Cloning renumbers operations. Look up each operand observation
   ;; in the original innermost frame, never by the new caller-local ID.
-  (let ((view (make-profile-snapshot :epoch (profile-snapshot-epoch snapshot)))
-        (kind egcl.abi::+profile-tags+))
+  (let ((view (make-profile-snapshot :epoch (profile-snapshot-epoch snapshot))))
     (maphash
      (lambda (id frames)
        (let* ((frame (car (last frames)))
+              (kind (case (instruction-op (inline-frame-instruction frame))
+                      (:aref egcl.abi::+profile-layout+)
+                      ((:add :sub) egcl.abi::+profile-tags+)))
               (key (list (inline-frame-definition frame) 1 (inline-frame-site frame) kind))
-              (site (gethash key (profile-snapshot-sites snapshot))))
+              (site (and kind (gethash key (profile-snapshot-sites snapshot)))))
          (when site
            (setf (gethash (list definition 1 id kind) (profile-snapshot-sites view)) site))))
      sites)
@@ -277,7 +288,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
       (prepare-inline-job
        path target (register-bank target)
        (lambda (core sites)
-         (build-profiled-machine core def 1 (inline-tag-snapshot snapshot def sites)
+         (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
                                  :target target))))))
 
 (defun profile-decisions (cores batch)

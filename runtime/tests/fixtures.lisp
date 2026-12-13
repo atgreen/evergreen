@@ -214,8 +214,19 @@
 
 (egcl.abi::save-test "OCTET-BUFFER" 304 1 2 3
                      '((1 :vector-call 2 :octets 0 1) (2 :return 2)))
-(egcl.abi::save-test "OCTET-READ" 305 1 2 3
-                     '((1 :aref 2 0 1) (2 :return 2)))
+(let* ((leaf (test-core 2 3 '((1 :aref 2 0 1) (2 :return 2))))
+       (caller (test-core 2 3 '((1 :poll) (2 :call 2 0 0 1) (3 :return 2 0))))
+       (batch `(:egcl-profile 1
+                 (307 1 2 ,egcl.abi::+profile-call+ 9000 0 (,(1+ (ash 305 32)) 300))
+                 (305 1 1 ,egcl.abi::+profile-layout+ 9000 0 (,(1+ egcl.abi::+octet-vector-layout+) 300))))
+       (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t)))
+       (job (profiled-inline-job (build-pruned-ssa caller 307 1) snapshot
+                                 (lambda (def rev) (and (= def 305) (= rev 1) leaf)))))
+  (assert (eq :guard-aref (second (first (selected-guards (inline-job-machine job))))))
+  (egcl.abi::save-test "OCTET-READ" 305 1 2 3 (core-function-operations leaf))
+  (egcl.abi::save-test "ARRAY-CALLER" 307 1 2 3 (core-function-operations caller))
+  (egcl.abi::save-test "ARRAY-WORDS" 308 1 2 3 '((1 :vector-call 2 :fill 0 1) (2 :return 2)))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "ARRAY-INLINE" (emit-inline-job job)))
 (let* ((ops '((1 :vector-call 3 :store 0 1 2) (2 :return 3)))
        (core (test-core 3 4 ops)))
   (egcl.abi::save-test "OCTET-STORE" 306 1 3 4 ops)

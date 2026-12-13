@@ -8,7 +8,11 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
     (load("text"), load("maps"))
 }
 
+mod array;
+
 fn main() {
+    array::check(&mut Window::reserve(1).unwrap(), install);
+    println!("AArch64 profiled array layouts and recovery passed");
     osr();
     inline_recovery();
     transfers();

@@ -86,7 +86,7 @@
   (restore-tagged-homes c core recipe load store)
   (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
 
-(defun encode-guarded-arithmetic (machine op c load store inline-encoder)
+(defun encode-guarded-operation (machine op c load store inline-encoder)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
@@ -100,13 +100,26 @@
              (egcl.abi::reference c 0 target)))
       (destructuring-bind (left right) (machine-op-inputs op)
         (move '(:reg 0) (assigned-location plan left at))
-        (move '(:reg 11) (assigned-location plan right at)))
-      (egcl.abi::octets c #xa8 1) ; test al,1
-      (branch #x85 fail)
-      (egcl.abi::octets c #x41 #xf6 #xc3 1) ; test r11b,1
-      (branch #x85 fail)
-      (x64-rr c (ecase (machine-op-opcode op) (:guard-add #x01) (:guard-sub #x29)) 0 11)
-      (branch #x81 commit) ; jno
+        (flet ((load-right () (move '(:reg 11) (assigned-location plan right at))))
+          (if (eq (machine-op-opcode op) :guard-aref)
+              (let ((layout (machine-op-immediate op)))
+                ;; The tag check uses R11, so load the index afterwards.
+                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+                (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+)) layout)
+                (branch #x85 fail)
+                (egcl.abi::check-array-index c #'load-right fail)
+                (egcl.abi::emit-array-payload c layout)
+                (egcl.abi::emit-array-tag c layout)
+                (egcl.abi::octets c #xe9)
+                (egcl.abi::reference c 0 commit))
+              (progn
+                (load-right)
+                (egcl.abi::octets c #xa8 1)
+                (branch #x85 fail)
+                (egcl.abi::octets c #x41 #xf6 #xc3 1)
+                (branch #x85 fail)
+                (x64-rr c (ecase (machine-op-opcode op) (:guard-add #x01) (:guard-sub #x29)) 0 11)
+                (branch #x81 commit)))))
       (egcl.abi::mark-label c fail)
       (if inline-encoder
           (funcall inline-encoder :exit (third key) c load store)
@@ -143,8 +156,8 @@
                (not (gethash (third force-exit) (machine-function-sites machine))))
       (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store)
-             (if (member (machine-op-opcode op) '(:guard-add :guard-sub))
-                 (encode-guarded-arithmetic machine op c load store inline-encoder)
+             (if (guarded-operation-p op)
+                 (encode-guarded-operation machine op c load store inline-encoder)
                  (encode-assigned-operation machine op c load store)))
            (shuffle (phase id c load store)
              (flet ((moves (pairs)
