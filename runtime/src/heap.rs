@@ -1,6 +1,9 @@
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
+#[cfg(target_os = "linux")]
+pub(crate) mod image;
 mod objects;
+pub(crate) mod storage;
 use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
 use std::{
     collections::{HashMap, HashSet},
@@ -58,6 +61,9 @@ pub struct ConsSpace {
     // Survivors occupy the first part of the nursery, before fresh cells.
     survivors: usize,
     old: Box<[Pair]>,
+    // One logical old-space index covers the allocated span followed by
+    // the file-backed span. Swept cells in either can be reused.
+    mapped: storage::Storage<Pair>,
     occupied: Vec<bool>,
     free: Vec<usize>,
     cards: Vec<AtomicU8>,
@@ -81,6 +87,7 @@ impl ConsSpace {
             spare: vec![Pair::default(); capacity].into_boxed_slice(),
             next: 0,
             survivors: 0,
+            mapped: Vec::new().into_boxed_slice().into(),
             old: vec![Pair::default(); old_size].into_boxed_slice(),
             occupied: vec![false; old_size],
             free: (0..old_size).rev().collect(),
@@ -94,7 +101,7 @@ impl ConsSpace {
 
     /// Reserve compiler working space before any old address escapes.
     pub(crate) fn reserve_old(&mut self, cells: usize) {
-        if self.old.len() < cells && self.free.len() == self.old.len() {
+        if self.old.len() < cells && self.mapped.is_empty() && self.free.len() == self.old.len() {
             self.old = vec![Pair::default(); cells].into_boxed_slice();
             self.occupied.resize(cells, false);
             self.cards
@@ -121,16 +128,32 @@ impl ConsSpace {
         index(&self.young[..self.next], v)
     }
     fn tenured(&self, v: usize) -> Option<usize> {
-        index(&self.old, v).filter(|&i| self.occupied[i])
+        index(&self.old, v)
+            .or_else(|| index(&self.mapped, v).map(|i| self.old.len() + i))
+            .filter(|&i| self.occupied[i])
     }
 
+    fn old_pair(&self, i: usize) -> &Pair {
+        if i < self.old.len() {
+            &self.old[i]
+        } else {
+            &self.mapped[i - self.old.len()]
+        }
+    }
+    fn old_pair_mut(&mut self, i: usize) -> &mut Pair {
+        if i < self.old.len() {
+            &mut self.old[i]
+        } else {
+            &mut self.mapped[i - self.old.len()]
+        }
+    }
     pub fn fields(&self, v: usize) -> Option<(usize, usize)> {
         let Pair(a, d) = if v == self.nil() {
             *self.nil
         } else if let Some(i) = self.nursery(v) {
             self.young[i]
         } else {
-            self.old[self.tenured(v)?]
+            *self.old_pair(self.tenured(v)?)
         };
         Some((a, d))
     }
@@ -219,10 +242,13 @@ impl ConsSpace {
         if self.objects.get(v).is_none() {
             self.fields(v)?;
         }
-        Some(*self.hashes.entry(v).or_insert_with(|| {
+        Some(self.ensure_hash(v))
+    }
+    pub(crate) fn ensure_hash(&mut self, v: usize) -> u32 {
+        *self.hashes.entry(v).or_insert_with(|| {
             self.serial = self.serial.wrapping_add(1).max(1);
             self.serial.wrapping_mul(0x9e3779b9)
-        }))
+        })
     }
 
     /// Both words of an aligned pair lie on the same logical 512-byte card.
@@ -230,7 +256,7 @@ impl ConsSpace {
         let old = self.tenured(v);
         let young = self.young_reference(new);
         let pair = if let Some(i) = old {
-            &mut self.old[i]
+            self.old_pair_mut(i)
         } else if let Some(i) = self.nursery(v) {
             &mut self.young[i]
         } else {
@@ -253,7 +279,7 @@ impl ConsSpace {
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn sweep(&mut self, roots: &[usize]) -> usize {
         let mut objects = HashSet::new();
-        let mut marked = vec![false; self.old.len()];
+        let mut marked = vec![false; self.occupied.len()];
         let mut seen = vec![false; self.next];
         let mut work = roots.to_vec();
         while let Some(v) = work.pop() {
@@ -266,7 +292,7 @@ impl ConsSpace {
                 if std::mem::replace(&mut marked[i], true) {
                     continue;
                 }
-                self.old[i]
+                *self.old_pair(i)
             } else {
                 if let Some(object) = self.objects.get(v)
                     && objects.insert(v)
@@ -283,12 +309,12 @@ impl ConsSpace {
         }
         for (i, live) in marked.into_iter().enumerate() {
             if live {
-                let Pair(a, d) = self.old[i];
+                let Pair(a, d) = *self.old_pair(i);
                 if self.young_reference(a) || self.young_reference(d) {
                     self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
                 }
             } else if self.occupied[i] {
-                self.hashes.remove(&word(&self.old[i]));
+                self.hashes.remove(&word(self.old_pair(i)));
                 self.occupied[i] = false;
                 self.free.push(i);
             }
@@ -332,7 +358,7 @@ impl ConsSpace {
                 continue;
             }
             evacuation.stats.scanned_cards += 1;
-            for j in i * PER_CARD..((i + 1) * PER_CARD).min(self.old.len()) {
+            for j in i * PER_CARD..((i + 1) * PER_CARD).min(self.occupied.len()) {
                 if self.occupied[j] {
                     evacuation.scan_old(self, j);
                 }
@@ -411,11 +437,11 @@ impl Evacuation {
         }
         let target = if i < h.survivors {
             let j = h.free.pop().expect("preflight reserved old space");
-            h.old[j] = h.young[i];
+            *h.old_pair_mut(j) = h.young[i];
             h.occupied[j] = true;
             self.stats.promoted += 1;
             self.work.push(Destination::Old(j));
-            word(&h.old[j])
+            word(h.old_pair(j))
         } else {
             let j = self.stats.copied;
             h.spare[j] = h.young[i];
@@ -438,8 +464,8 @@ impl Evacuation {
     }
 
     fn scan_old(&mut self, h: &mut ConsSpace, i: usize) {
-        let pair = self.scan(h, h.old[i]);
-        h.old[i] = pair;
+        let pair = self.scan(h, *h.old_pair(i));
+        *h.old_pair_mut(i) = pair;
         if self.survived(h, pair.0) || self.survived(h, pair.1) {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }

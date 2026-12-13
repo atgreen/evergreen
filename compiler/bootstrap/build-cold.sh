@@ -3,10 +3,11 @@
 # Stage zero uses SBCL. No source or host Lisp is needed to run the image.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-out=$(mktemp -d)
-trap 'rm -rf -- "$out"' EXIT
 image=${1:-build/compiler.cold}
 mkdir -p "$(dirname "$image")"
+# Same filesystem for atomic replacement of live private mappings.
+out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
+trap 'rm -rf -- "$out"' EXIT
 cargo build --release --locked --offline --bin egcl
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp >"$out/libraries.lisp"
@@ -19,4 +20,6 @@ if [[ -n ${2:-} ]]; then
     (set -C; cat "$out/unit.lisp" >"$2")
 fi
 target/release/egcl --build-cold "$out/unit.lisp" "$out/image"
+env -i PATH=/nonexistent target/release/egcl --dump-core "$out/image" "$out/core"
 mv -f -- "$out/image" "$image"
+mv -f -- "$out/core" "$image.core"

@@ -4,7 +4,7 @@ use crate::{abi::*, verify::header};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
-struct Words([usize; 2]);
+pub(crate) struct Words(pub(crate) [usize; 2]);
 
 /// Pinned, private simple-vector storage for argument seven onward.
 /// Only initialized elements are roots. The tagged pointer becomes
@@ -199,7 +199,7 @@ const fn lane_shift<const BITS: usize>(i: usize) -> usize {
 /// Literal and generated strings contain a tagged length and packed Unicode
 /// scalar values. No scanned references occur in the payload.
 #[derive(Clone)]
-pub(crate) struct PackedString(Box<[Words]>);
+pub(crate) struct PackedString(pub(crate) crate::heap::storage::Storage<Words>);
 
 impl PackedString {
     pub fn bytes(&self) -> usize {
@@ -222,7 +222,7 @@ impl PackedString {
             len << 1,
         ]));
         storage.resize(blocks, Words([pair; 2]));
-        Some(Self(storage.into_boxed_slice()))
+        Some(Self(storage.into_boxed_slice().into()))
     }
 
     pub fn set(&mut self, index: usize, ch: char) -> Option<()> {
@@ -255,7 +255,7 @@ impl PackedString {
             let word = i / per_word;
             storage[1 + word / 2].0[word % 2] |= (ch as usize) << lane_shift::<BITS>(i);
         }
-        Some(Self(storage))
+        Some(Self(storage.into()))
     }
 
     pub fn tagged(&self) -> usize {

@@ -38,9 +38,13 @@ CL-USER> (values (bump 41) (bump 0))
 1
 ```
 
-The default image is `build/compiler.cold`. Use `--repl IMAGE` to
-select a different one. Regenerate images built before REPL support.
-The first form compiles the session libraries. Later forms reuse them.
+The build also writes `build/compiler.cold.core`. The REPL maps the
+initialized compiler and library heaps from this file. Use `--repl IMAGE`
+to select a different cold image, or `--repl IMAGE CORE` to require a
+specific core. Rebuild after changing the runtime. Without a matching
+adjacent core the first form compiles the libraries from scratch.
+See [mapped cores](docs/preview.md#mapped-repl-cores) for details.
+
 Terminal prompts use the shortest package nickname. Piped input has
 no prompts. Use EOF or `:quit` on its own line to exit. The REPL runs
 without SBCL and leaves input editing to your terminal or front end.

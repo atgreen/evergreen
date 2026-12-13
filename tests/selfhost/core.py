@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Exercise explicit and adjacent trusted cores in fresh, host-free processes."""
+from pathlib import Path
+from statistics import median
+import subprocess
+import sys
+import tempfile
+import time
+
+root = Path(__file__).resolve().parents[2]
+binary = root / "target/release/egcl"
+image = Path(sys.argv[1]).resolve()
+core = Path(str(image) + ".core")
+env = {"PATH": "/nonexistent"}
+
+
+def run(*args, text="(+ 2 3)\n", ok=True):
+    result = subprocess.run([binary, *args], env=env, cwd=directory, text=True,
+                            input=text, capture_output=True, timeout=90)
+    if ok:
+        assert result.returncode == 0 and not result.stderr, result
+        return result.stdout
+    assert result.returncode == 1 and not result.stdout, result
+    return result.stderr
+
+
+with tempfile.TemporaryDirectory() as directory:
+    scratch = Path(directory)
+    cold = scratch / "cold"
+    cold.symlink_to(image)
+    saved = scratch / "cold.core"
+    # Rebuild from an existing cold image with no host compiler on PATH.
+    assert run("--dump-core", cold, saved, text="") == ""
+    before = saved.read_bytes()
+    assert run("--repl", cold, saved, text="""(list * ** ***)
+(defparameter *cache* (make-hash-table :test 'eq))
+(setf (gethash 'quote *cache*) 42)
+(dotimes (i 100000) (cons i nil))
+(gethash 'quote *cache*)
+""") == "(NIL NIL NIL)\n*CACHE*\n42\nNIL\n42\nT\n"
+    assert run("--repl", cold, text="(list * ** ***)\n") == "(NIL NIL NIL)\n"
+    assert saved.read_bytes() == before
+    for data in [before[:40], before[:-16], before + b"extra",
+                 before[:-1] + bytes([before[-1] ^ 1])]:
+        saved.write_bytes(data)
+        assert "core" in run("--repl", cold, saved, ok=False)
+    # Mismatched executable/image identity is fatal for an explicit core.
+    bad = bytearray(before)
+    bad[16] ^= 1
+    saved.write_bytes(bad)
+    assert "incompatible core" in run("--repl", cold, saved, ok=False)
+    assert run("--repl", cold) == "5\n"
+    timings = []
+    for _ in range(5):
+        start = time.perf_counter()
+        assert run("--repl", image, core) == "5\n"
+        timings.append((time.perf_counter() - start) * 1000)
+    print(f"Core restore passed. Median process through exit {median(timings):.1f} ms")

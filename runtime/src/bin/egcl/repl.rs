@@ -1,14 +1,68 @@
 use super::*;
 use std::io::IsTerminal;
 
+pub(super) fn dump(compiler: &mut Window, entry: usize, path: &str) -> Result<(), String> {
+    compiler.record_helpers();
+    let nil = compiler.conses.nil();
+    let text = compiler.conses.string("nil").ok_or("allocation failed")?;
+    let result = unsafe { compiler.invoke_compiler(entry, &[text, 4, nil]) }
+        .map_err(|e| format!("core compilation failed ({e})"))?;
+    let [4, _, fields, _, _, _] = result.as_slice() else {
+        return Err("invalid core reply".into());
+    };
+    let data = cold_unit(compiler, *fields)?;
+    let mut image = Window::interactive().map_err(load_error)?;
+    initialize(&mut image, &data, None)?;
+    let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+    compiler.dump_window(&mut file, &data)?;
+    image.dump_window(&mut file, &[])
+}
+
+fn initialize(
+    image: &mut Window,
+    data: &[u8],
+    restore: Option<&mut std::fs::File>,
+) -> Result<(), String> {
+    let mut installed = false;
+    execute(
+        data,
+        "T1",
+        &[],
+        false,
+        None,
+        false,
+        Some(Interactive {
+            window: image,
+            initialized: false,
+            installed: &mut installed,
+            transcript: None,
+            restore,
+        }),
+    )
+}
+
 pub(super) fn run(
     compiler: &mut Window,
     entry: usize,
     unhandled: Option<usize>,
+    path: &str,
+    optional: bool,
 ) -> Result<(), String> {
     let tty = std::io::stdin().is_terminal();
     let mut image = Window::interactive().map_err(load_error)?;
     let mut initialized = false;
+    match std::fs::File::open(path) {
+        Ok(mut file) => match unsafe { compiler.restore_window(&mut file) } {
+            Ok(data) => {
+                initialize(&mut image, &data, Some(&mut file))?;
+                initialized = true
+            }
+            Err(e) if optional && e == "incompatible core" => {}
+            Err(e) => return Err(e),
+        },
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
     let mut source = String::new();
     let mut package = String::new();
     let mut prompt = "CL-USER".to_string();
@@ -107,7 +161,8 @@ pub(super) fn run(
                         window: &mut image,
                         initialized,
                         installed: &mut installed,
-                        transcript: transcript >> 1,
+                        transcript: Some(transcript >> 1),
+                        restore: None,
                     }),
                 );
                 if !installed {

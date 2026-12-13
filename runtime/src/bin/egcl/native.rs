@@ -66,7 +66,8 @@ const PREVIEW: &str = concat!(
     include_str!("../../../../compiler/preview.lisp")
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--repl [IMAGE]]
+Usage: egcl [--repl [IMAGE [CORE]]]
+       egcl --dump-core IMAGE CORE
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
        egcl --build-cold SOURCE IMAGE
@@ -405,7 +406,8 @@ struct Interactive<'a> {
     window: &'a mut Window,
     initialized: bool,
     installed: &'a mut bool,
-    transcript: usize,
+    transcript: Option<usize>,
+    restore: Option<&'a mut std::fs::File>,
 }
 
 fn execute(
@@ -420,7 +422,9 @@ fn execute(
     // One compiler per CLI process. The nested file execution and REPL
     // windows inherit the image identity, never a hash of the user's file.
     static COMPILER_ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let repl = tier == "repl";
+    let implicit = tier == "auto-core";
+    let repl = implicit || matches!(tier, "repl" | "dump-core");
+    let dump = tier == "dump-core";
     let rebuild = tier == "rebuild-cold";
     let file = rebuild || tier == "cold-file";
     let cold = repl || file || tier == "cold";
@@ -517,9 +521,11 @@ fn execute(
     let mut local;
     let interactive = image.is_some();
     let first = image.as_ref().is_none_or(|current| !current.initialized);
+    let mut restore = None;
     let mut feedback = None;
     let (w, mut bodies) = if let Some(current) = image {
         let w = current.window;
+        restore = current.restore;
         feedback = Some((current.installed, current.transcript));
         if w.symbol(symbols.len().saturating_sub(1)).is_none() {
             return Err("interactive symbol limit reached".into());
@@ -593,7 +599,21 @@ fn execute(
     }
     if repl {
         w.enable_compiler().map_err(load_error)?;
-        return repl::run(w, entry, unhandled);
+        if dump {
+            return repl::dump(w, entry, &args[0]);
+        }
+        return repl::run(w, entry, unhandled, &args[0], implicit);
+    }
+    if let Some(file) = restore {
+        use std::io::Seek;
+        let extra = unsafe { w.restore_window(file) }?;
+        if !extra.is_empty()
+            || file.stream_position().map_err(|e| e.to_string())?
+                != file.metadata().map_err(|e| e.to_string())?.len()
+        {
+            return Err("trailing core contents".into());
+        }
+        return Ok(());
     }
     let argv = if cold {
         w.enable_compiler().map_err(load_error)?;
@@ -660,9 +680,11 @@ fn execute(
         eprintln!("{batch}");
         writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
     }
+    let feedback_silent = matches!(feedback, Some((_, None)));
     if let Some((installed, transcript)) = feedback {
         *installed = true;
-        if result.is_ok()
+        if let Some(transcript) = transcript
+            && result.is_ok()
             && let Some(text) = w.global_string(transcript)
         {
             print!("{text}");
@@ -703,6 +725,9 @@ fn execute(
     }
     if cold {
         return run_cold(w, &values, &args[1..], trace);
+    }
+    if interactive && feedback_silent {
+        return Ok(());
     }
     for v in values {
         println!("{}", display(w, v, 0)?);
@@ -836,15 +861,42 @@ mod repl;
 
 pub(super) fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
-    if args.len() == 0 || env::args().nth(1).as_deref() == Some("--repl") {
-        args.next();
+    if args.len() == 0
+        || matches!(
+            env::args().nth(1).as_deref(),
+            Some("--repl" | "--dump-core")
+        )
+    {
+        let dump = args.next().as_deref() == Some("--dump-core");
+        if dump && args.len() != 2 {
+            return Err("usage: egcl --dump-core IMAGE CORE".into());
+        }
         let image = args.next().unwrap_or_else(|| "build/compiler.cold".into());
-        if args.next().is_some() {
-            return Err("usage: egcl --repl [IMAGE]".into());
+        let mut cores: Vec<_> = args.collect();
+        if cores.len() > 1 {
+            return Err("usage: egcl --repl [IMAGE [CORE]]".into());
         }
         let bytes = std::fs::read(&image).map_err(|e| format!("{image}: {e}"))?;
         let unit = bytes.strip_prefix(COLD_MAGIC).ok_or("invalid cold image")?;
-        return execute(unit, "repl", &[], false, None, false, None);
+        let implicit = cores.is_empty();
+        if implicit {
+            cores.push(format!("{image}.core"));
+        }
+        return execute(
+            unit,
+            if dump {
+                "dump-core"
+            } else if implicit {
+                "auto-core"
+            } else {
+                "repl"
+            },
+            &cores,
+            false,
+            None,
+            false,
+            None,
+        );
     }
     let mut tier = "T1";
     let mut providers = Vec::new();

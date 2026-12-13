@@ -16,14 +16,14 @@ const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
 
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
-pub(super) struct Block([usize; 2]);
+pub(super) struct Block(pub(super) [usize; 2]);
 
 #[derive(Clone)]
 pub(super) enum Object {
-    Double(Box<Block>),
+    Double(super::storage::Storage<Block>),
     String(PackedString),
-    PackedVector(Box<[Block]>),
-    Slots(Box<[Block]>),
+    PackedVector(super::storage::Storage<Block>),
+    Slots(super::storage::Storage<Block>),
 }
 
 pub(super) enum Field {
@@ -34,11 +34,9 @@ pub(super) enum Field {
 }
 
 impl Object {
-    fn tagged(&self) -> usize {
+    pub(super) fn tagged(&self) -> usize {
         match self {
-            Self::Double(block) => {
-                std::ptr::from_ref(&**block).expose_provenance() + HEAP_TAG as usize
-            }
+            Self::Double(block) => block.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::String(s) => s.tagged(),
             Self::PackedVector(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::Slots(words) => {
@@ -52,7 +50,7 @@ impl Object {
         }
     }
 
-    fn bytes(&self) -> usize {
+    pub(super) fn bytes(&self) -> usize {
         match self {
             Self::Double(_) => size_of::<Block>(),
             Self::String(s) => s.bytes(),
@@ -60,7 +58,7 @@ impl Object {
         }
     }
 
-    fn header(&self) -> Option<usize> {
+    pub(super) fn header(&self) -> Option<usize> {
         match self {
             Self::Slots(words) => Some(words[0].0[0]),
             Self::Double(_) | Self::String(_) | Self::PackedVector(_) => None,
@@ -69,7 +67,7 @@ impl Object {
 
     // Only the environment is movable in a closure. Its dispatch stub,
     // version and pinned body descriptor are outside the traced interval.
-    fn bounds(&self) -> std::ops::Range<usize> {
+    pub(super) fn bounds(&self) -> std::ops::Range<usize> {
         let header = self.header().unwrap_or(0);
         match header as u32 {
             CALLABLE_LAYOUT => 2..3,
@@ -107,8 +105,8 @@ impl Object {
 pub(crate) struct Objects {
     fresh: HashMap<usize, Object>,
     survivors: HashMap<usize, Object>,
-    old: HashMap<usize, Object>,
-    sizes: HashMap<u32, u32>,
+    pub(super) old: HashMap<usize, Object>,
+    pub(super) sizes: HashMap<u32, u32>,
     pub(super) dirty: HashSet<(usize, usize)>,
     allocated: usize,
     promoted: usize,
@@ -126,18 +124,20 @@ impl Objects {
 
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
         let header = header(crate::abi::DOUBLE_LAYOUT, 2).ok()?;
-        self.insert(Object::Double(Box::new(Block([
-            header as usize,
-            bits as usize,
-        ]))))
+        self.insert(Object::Double(
+            vec![Block([header as usize, bits as usize])]
+                .into_boxed_slice()
+                .into(),
+        ))
     }
 
     pub(crate) fn complex(&mut self, real: usize, imag: usize) -> Option<usize> {
         let h = header(COMPLEX_LAYOUT, 3).ok()? as usize;
-        self.insert(Object::Slots(Box::new([
-            Block([h, real]),
-            Block([imag, 0]),
-        ])))
+        self.insert(Object::Slots(
+            vec![Block([h, real]), Block([imag, 0])]
+                .into_boxed_slice()
+                .into(),
+        ))
     }
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
@@ -187,7 +187,7 @@ impl Objects {
             let last = count as usize - 1;
             blocks[last / 2].0[last % 2] &= (1usize << (bits % 64)) - 1;
         }
-        self.insert(Object::PackedVector(blocks.into_boxed_slice()))
+        self.insert(Object::PackedVector(blocks.into_boxed_slice().into()))
     }
 
     pub(crate) fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
@@ -204,7 +204,7 @@ impl Objects {
         while let Some(first) = values.next() {
             words.push(Block([first, values.next().unwrap_or(0)]));
         }
-        self.insert(Object::Slots(words.into_boxed_slice()))
+        self.insert(Object::Slots(words.into_boxed_slice().into()))
     }
 
     pub(crate) fn symbol(
@@ -219,7 +219,7 @@ impl Objects {
         words.push(Block([header(SYMBOL_LAYOUT, 6).ok()? as usize, linkage]));
         words.push(Block([name, home]));
         words.push(Block([crate::abi::MARKER_TAG as usize, nil]));
-        self.insert(Object::Slots(words.into_boxed_slice()))
+        self.insert(Object::Slots(words.into_boxed_slice().into()))
     }
 
     pub(crate) fn closure(
@@ -234,7 +234,7 @@ impl Objects {
         words.push(Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]));
         words.push(Block([env, version]));
         words.push(Block([body, 0]));
-        self.insert(Object::Slots(words.into_boxed_slice()))
+        self.insert(Object::Slots(words.into_boxed_slice().into()))
     }
 
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
@@ -253,7 +253,7 @@ impl Objects {
             words[i / 2].0[i % 2] = value;
         }
         self.sizes.try_reserve(1).ok()?;
-        let value = self.insert(Object::Slots(words.into_boxed_slice()))?;
+        let value = self.insert(Object::Slots(words.into_boxed_slice().into()))?;
         self.sizes.insert(layout, count);
         Some(value)
     }

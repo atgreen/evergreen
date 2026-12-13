@@ -11,6 +11,8 @@ import time
 
 root = Path(__file__).resolve().parents[2]
 cmd = [root / "target/release/egcl", "--repl", Path(sys.argv[1]).resolve()]
+if len(sys.argv) > 2:
+    cmd.append(Path(sys.argv[2]).resolve())
 env = {"PATH": "/nonexistent"}
 forms = """(+ 1
   2) (* 4 5)

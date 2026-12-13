@@ -3,6 +3,7 @@ mod control;
 mod environment;
 mod format;
 mod helpers;
+mod image;
 pub use format::FormatOp;
 mod packets;
 mod publication;
@@ -263,9 +264,12 @@ unsafe extern "C" fn key_operation(
             } else {
                 let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
                 heap.advance(exec.cons_next);
-                // Only immediates and stationary objects can lack a heap ID.
-                if let Some(id) = heap.identity_hash(key) {
-                    id.hash(&mut hash);
+                // Pinned identities must survive ASLR when restoring a core.
+                if matches!(
+                    (key & 15) as u32,
+                    LIST_TAG | CALLABLE_TAG | INSTANCE_TAG | HEAP_TAG
+                ) {
+                    heap.ensure_hash(key).hash(&mut hash);
                 } else {
                     key.hash(&mut hash);
                 }

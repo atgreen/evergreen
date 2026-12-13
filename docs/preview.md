@@ -579,14 +579,14 @@ allocator overhead and GC tables.
 
 ## Interactive sessions
 
-The x86-64 Linux CLI boots the T1 image for `--repl [IMAGE]` or no
+The x86-64 Linux CLI boots the T1 image for `--repl [IMAGE [CORE]]` or no
 arguments. The compiler retains one native Lisp session. Each form
 updates a second code window containing user functions and data. Both
 use the calling thread's stack. Existing named callers see a new
 definition through a stable binding slot. Old code remains installed
 for live closures. Each batch appends literal roots and publishes
 changed functions after verification. Polls service allocation
-pressure. The first input compiles the private libraries once.
+pressure. The normal build compiles the private libraries ahead of time.
 
 The reader handles multiline forms. A terminal shows the package or
 shortest nickname and a continuation prompt. Redirected input gets
@@ -600,3 +600,63 @@ package changes in effect. Only use trusted programs and images.
 
 Run `python3 tests/selfhost/repl.py build/compiler.cold` after building
 the image to exercise pipes and a pseudo-terminal with SBCL off PATH.
+
+### Mapped REPL cores
+
+The x86-64 Linux bootstrap builds a companion core in a fresh EGCL
+process with SBCL off PATH. To generate a separate file from an
+existing image and require it at launch, run
+
+```sh
+target/release/egcl --dump-core build/compiler.cold build/session.core
+target/release/egcl --repl build/compiler.cold build/session.core
+```
+
+The output must be a new file. Treat both inputs as executable code.
+Keep the files in a trusted directory. Replace a live core by renaming
+a completed file over it. In-place writes or truncation can invalidate
+live mappings. The default looks for `IMAGE.core` and falls back to
+compiling the libraries on the first form when the file is absent or
+the build fingerprint differs. Explicit selection reports mismatches.
+Each section carries a checksum for accidental corruption. This format
+is local to one executable and compiler build.
+
+**Dump boundary.** The compiler compiles a single NIL form to force
+the library batch. The user window installs and runs that batch once.
+Both windows are idle with empty Lisp stacks when captured. The file
+holds the compiler section followed by the user section. The compiler
+section includes the user T1 unit and the native helper objects generated
+during expansion. On startup the runtime verifies and links the cold
+compiler, helpers and user code using the normal W^X loader. It restores
+initialized globals, plists, literal roots and helper pools without
+running the library entry again. The first actual input sees a fresh
+CL-USER session with NIL history.
+
+**Heap placement.** Starting at each window's roots, follow typed fields,
+deduplicate by identity and visit CDR before CAR. Pack headerless pairs
+together, then scanned objects by layout, then strings, packed vectors
+and doubles. Assign ordinals before writing edges so cycles and shared
+structure need no special cases. The ordinal prefix names process-local
+NIL, pinned symbols, literal strings and callable descriptors in link
+order. Preserve the hash serial and assigned IDs, including pinned
+keys. Reject unsupported external references.
+
+**Restore.** Each heap gets a private writable non-executable file
+mapping at an OS-selected address. Replace tagged ordinals in traced
+slots with ordinary tagged addresses. Rebuild closure stubs and versions
+from the freshly linked body. Packed payloads and immediate values need
+no writes. Mapped objects join the nonmoving old generation. Writes into
+mapped objects use the same 512-byte remembered cards as other old
+objects. Major GC traces both spans, recycles dead pairs and removes
+dead variable objects from the address index. The mapping stays alive
+while any range remains in use.
+
+This checkpoint uses layout scans for relocation. It still reads the
+cold image and rebuilds executable mappings and side tables. It does
+not yet support saving arbitrary running applications, foreign resources
+or optimized code. See the [saved image plan](extensions.md#6-saved-images-and-tree-shaking--eg2-a14).
+
+Run `python3 tests/selfhost/core.py build/compiler.cold` for host-free
+dump, restore, file integrity and startup checks. Pass the explicit
+companion path as a second argument to `tests/selfhost/repl.py` to
+require mapped startup during the pipe and terminal checks.

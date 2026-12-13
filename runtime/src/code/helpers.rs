@@ -4,7 +4,8 @@ use super::*;
 use crate::walk::CodeRange;
 
 pub(super) struct Arena {
-    code: Window,
+    pub(super) code: Window,
+    pub(super) recording: Option<Vec<Vec<u8>>>,
     used: u32,
     collections: std::cell::Cell<usize>,
     moves: std::cell::Cell<usize>,
@@ -42,6 +43,7 @@ impl Window {
             self.helpers = Some(Box::new(Arena {
                 code: Window::reserve(65536)?,
                 used: 0,
+                recording: None,
                 collections: Default::default(),
                 moves: Default::default(),
             }));
@@ -85,7 +87,19 @@ impl Arena {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut obj = crate::object::verify(&bytes)?;
+        let result = self.link(&bytes, Some((heap, pools)))?;
+        if let Some(objects) = &mut self.recording {
+            objects.push(bytes)
+        }
+        Ok(result)
+    }
+
+    pub(super) fn link(
+        &mut self,
+        bytes: &[u8],
+        source: Option<(&ConsSpace, usize)>,
+    ) -> Result<usize, LoadError> {
+        let mut obj = crate::object::verify(bytes)?;
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
         // Never reconstruct compiler identities from printed names.
@@ -103,13 +117,20 @@ impl Arena {
             let slot = if let Some(&slot) = indices.get(&key) {
                 slot
             } else {
-                let value = heap
-                    .element(pools, key.0)
-                    .and_then(|v| heap.element(v, key.1 as usize))
-                    .ok_or(LoadError::Bounds)?;
-                if key.0 == 0 && value & TAG_MASK as usize != CALLABLE_TAG as usize {
-                    return Err(LoadError::Format);
-                }
+                // Restore links helpers before their pinned identities can be
+                // resolved. Fill the pool from relocated roots before entry.
+                let value = if let Some((heap, pools)) = source {
+                    let value = heap
+                        .element(pools, key.0)
+                        .and_then(|v| heap.element(v, key.1 as usize))
+                        .ok_or(LoadError::Bounds)?;
+                    if key.0 == 0 && value & TAG_MASK as usize != CALLABLE_TAG as usize {
+                        return Err(LoadError::Format);
+                    }
+                    value
+                } else {
+                    0
+                };
                 self.code.slot(next)?.store(value, Ordering::Relaxed);
                 indices.insert(key, next);
                 next += 1;
