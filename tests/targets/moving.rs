@@ -10,6 +10,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 
 mod array;
 mod branching;
+mod callable;
 mod pressure;
 mod publication;
 mod rotation;
@@ -148,6 +149,7 @@ fn main() {
         return train();
     }
     reject_bad_poll_saves();
+    callable::check();
     reject_bad_recovery();
     allocation_revocation();
     array::check(&mut Window::reserve(1).unwrap(), install);

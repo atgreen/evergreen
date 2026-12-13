@@ -63,6 +63,23 @@ patch ADRP/ADD pairs targeting pinned T1 code through X16. The loader
 checks the original slot, consumer, argument count, child FP stride
 and final stack adjustment before publishing the unit.
 
+Kind 26 resolves a linkage slot for FUNCTION and stores the tagged
+callable from X7 into a mapped home. A computed call reloads X7,
+checks the callable tag and branches to the type error path on failure.
+The loader verifies that sequence, including the home bounds and
+failure destination, before accepting the entry load and BLR X9.
+Both computed and named dispatch use the same kind 3 or 5 return map.
+
+For APPLY and MULTIPLE-VALUE-CALL, packing can poll between batches
+of 256 values while the source packets and initialized vector prefix
+are traced. After the noncollecting combine helper returns, load X6
+with the count, copy stack arguments or place the packed vector at SP,
+then load X0–X5 and dispatch without polling. Restore SP from X29 and
+the frame size after a normal return. Transfer handling discards the
+outgoing area before any local landing. The [callback probes](../tests/targets/callable.rs)
+exercise both tier directions and check that a caller root moves during
+rest binding in the callee.
+
 Direct T2 exits and their paired T1 labels carry matching records.
 Kind 21 means entry after argument setup (operation zero). Kinds 22,
 23 and 24 name a Core operation before execution, after a call and

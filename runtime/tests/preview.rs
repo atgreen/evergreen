@@ -1671,6 +1671,7 @@ fn computed_calls() {
             ("many", Ok(":A\n8\n:B\n")),
             ("packed", Ok(":A\n300\n299\n")),
             ("producers", Ok(":B\n:A\n")),
+            ("named-spread", Ok("42\n8\n8\n1\n")),
             ("bad", Err("type error")),
         ] {
             run(
@@ -1680,5 +1681,17 @@ fn computed_calls() {
                 expected,
             );
         }
+        run(
+            &[
+                "--tier", tier, "--entry", "spread", "--script", CALLABLE, "256",
+            ],
+            Ok("42\n256\n256\n1\n"),
+        );
+        run(
+            &[
+                "--tier", tier, "--entry", "across", "--script", CALLABLE, "17",
+            ],
+            Ok("42\n17\n"),
+        );
     }
 }

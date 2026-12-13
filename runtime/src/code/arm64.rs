@@ -149,6 +149,30 @@ fn frame_size(total: u32, ranged: bool) -> u32 {
     (8 * (total + u32::from(ranged))).next_multiple_of(16)
 }
 
+// LDUR/STUR X7,[X29,#-8*(home+1)]. Only canonical Lisp homes can
+// publish a captured function or supply an indirect call target.
+fn callable_home(op: u32, load: bool, homes: u32) -> bool {
+    let opcode = if load { 0xf84003a7 } else { 0xf80003a7 };
+    let offset = 512 - ((op >> 12) & 511);
+    op & !0x1ff000 == opcode && offset.is_multiple_of(8) && offset <= homes * 8
+}
+
+fn computed_call(code: &[u32], call: usize, homes: u32) -> bool {
+    // AND X9,X7,#15; CMP X9,#3; B.NE type-error; LDUR X9,[X7,#5].
+    let [.., load, 0x92400ce9, 0xf1000d3f, miss, 0xf84050e9] = &code[..call] else {
+        return false;
+    };
+    let failure = call - 2 + ((miss >> 5) & 0x7ffff) as usize;
+    callable_home(*load, true, homes)
+        && miss & 0xff00001f == 0x54000001
+        && code.get(failure..).is_some_and(|tail| {
+            tail.starts_with(&[
+                helper_load(EXEC_TYPE_ERROR),
+                0xf9000389 | ((EXEC_PENDING / 8) << 10),
+            ])
+        })
+}
+
 fn resize_sp(size: u32) -> u32 {
     0xd10003bf | (size << 10)
 }
@@ -353,6 +377,13 @@ impl Unit {
                     {
                         8
                     }
+                    Some(0xf9400127)
+                        if code
+                            .get(i + 2)
+                            .is_some_and(|&op| callable_home(op, false, self.homes)) =>
+                    {
+                        FUNCTION_SLOT
+                    }
                     Some(0xf9400127) => {
                         // X7 holds the resolved callable throughout sampling.
                         let mut entry = i + 2;
@@ -387,7 +418,7 @@ impl Unit {
                 continue;
             }
             let before = &code[..i];
-            let (site, kind) = if managed_call == Some(i) {
+            let (site, kind) = if managed_call == Some(i) || computed_call(code, i, self.homes) {
                 // A transfer must escape before either result consumer runs.
                 let Some((&status, mut after)) = code[i + 1..].split_first() else {
                     return Err(LoadError::Format);
@@ -397,7 +428,7 @@ impl Unit {
                 }
                 if after
                     .first()
-                    .is_some_and(|op| op & 0xffc003ff == 0x910003ff)
+                    .is_some_and(|op| op & 0xffc003ff == 0x910003ff || *op == resize_sp(size))
                 {
                     after = &after[1..]; // reclaim stack arguments
                 }
@@ -450,9 +481,16 @@ impl Unit {
                 continue;
             } else if i < entry_end || code[..=i].ends_with(&CAPTURE) {
                 continue;
-            } else if [EXEC_PREPARE, EXEC_RESTORE, EXEC_POP_VALUE]
-                .into_iter()
-                .any(|offset| before.ends_with(&[0xaa1c03e0, helper_load(offset)]))
+            } else if [
+                EXEC_PREPARE,
+                EXEC_RESTORE,
+                EXEC_POP_VALUE,
+                EXEC_PACK,
+                EXEC_EXTEND_VALUES,
+                EXEC_COMBINE,
+            ]
+            .into_iter()
+            .any(|offset| before.ends_with(&[0xaa1c03e0, helper_load(offset)]))
             {
                 continue; // packet helpers cannot poll
             } else if before.ends_with(&[0xf9403389]) {
@@ -896,7 +934,7 @@ impl Window {
                     return Err(LoadError::Format);
                 }
                 let offset = match r[1] {
-                    1 | 8 => {
+                    1 | 8 | FUNCTION_SLOT => {
                         let slot = self.slot(r[2])?;
                         if slot.load(Ordering::Acquire) == 0 && initial != Some(r[2]) {
                             return Err(LoadError::Undefined(r[2]));

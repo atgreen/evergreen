@@ -236,3 +236,24 @@
             do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                     :direction :output :if-exists :supersede)
                  (write-string (arm64-t1-assembly core id 1) out))))))
+
+;; Exercise the actual source paths in both emitters, with stable linkage
+;; and literal indices across independently installed bodies.
+(when (fourth sb-ext:*posix-argv*)
+  (let* ((s (new-session)) (world (session-world s))
+         (names '("FIRST-PAIR" "REVERSE-PAIR" "DELIVER" "CHANGING" "PRODUCERS"
+                  "INVALID" "BAD" "INSPECT-REST" "SPREAD" "PREDICATES" "ACROSS" "NAMED-SPREAD"))
+         (slots (loop for name in names for i from 0 collect (cons (target-symbol world nil name) i))))
+    (dolist (symbol '(t :a :b)) (symbol-index s symbol))
+    (with-open-file (in "../preview/callable.lisp")
+      (loop for form = (read-target world in nil)
+            for slot = (assoc (second form) slots) while form
+            when slot do
+              (let ((core (lower-seed s form slots)))
+                (loop for offset in '(500 520) for id = (+ offset (cdr slot))
+                      for text = (if (= offset 500) (arm64-t1-assembly core id 1)
+                                     (arm64-assembly (build-assigned-machine core id 1 :target :arm64)
+                                                     :installable t :return-barriers t))
+                      do (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
+                                              :direction :output :if-exists :supersede)
+                           (write-string text out))))))))
