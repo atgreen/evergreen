@@ -83,6 +83,7 @@
 (load "../compiler/facts.lisp")
 (load "../compiler/ranges.lisp")
 (load "../compiler/select.lisp")
+(load "../compiler/live.lisp")
 (load "../compiler/profiles.lisp")
 (load "../compiler/x64.lisp")
 (load "../tests/bootstrap/transforms.lisp")
@@ -93,6 +94,7 @@
 (load "../tests/select.lisp")
 (load "../tests/profiles.lisp")
 (load "../bench/compile.lisp")
+(load "../tests/live.lisp")
 (compile-kernels (pathname (second sb-ext:*posix-argv*)))
 (load "../tests/regalloc.lisp")
 

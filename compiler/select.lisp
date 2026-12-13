@@ -3,7 +3,7 @@
 (in-package #:egcl.xc)
 
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers)
-(defstruct machine-function cfg target regions blocks sites)
+(defstruct machine-function cfg target regions blocks sites liveness)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))
@@ -15,7 +15,7 @@
     (let ((bits (ash (car range) 1)))
       (when (ecase target
               (:x64 (typep bits '(signed-byte 32)))
-              (:aarch64 (and (member op '(:add :sub))
+              (:arm64 (and (member op '(:add :sub))
                              (typep bits '(unsigned-byte 12)))))
         bits))))
 
@@ -45,10 +45,12 @@
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.
        (make-machine-op :source inst :opcode :template :inputs inputs
-                        :outputs outputs :clobbers '(:all))))))
+                        :outputs outputs
+                        :clobbers (unless (member op '(:label :jump :commit))
+                                    '(:all)))))))
 
 (defun select-machine-function (cfg regions analysis target)
-  (check-type target (member :x64 :aarch64))
+  (check-type target (member :x64 :arm64))
   (let* ((sites (make-hash-table))
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
