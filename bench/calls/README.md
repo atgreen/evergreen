@@ -369,3 +369,15 @@ python3 bench/calls/attribution.py build/allocated.csv --allocated
 python3 bench/calls/placement.py build/mixed.csv 9 --mixed
 python3 bench/calls/attribution.py build/mixed.csv --mixed
 ```
+
+### Spill slot reuse across block boundaries
+
+The [repeat run](stable-spills-x64.csv) uses the same mixed commands
+after giving carried names first choice of their incoming spill slots.
+Use revision cb53411 to reproduce the original coloring. With a T1
+leaf at offset zero, J dropped from 46 loads and 36 stores to 34 and
+24 per iteration. Median cycles fell from 21.858 to 15.289 across
+separate runs. V measured 13.535 and F measured 11.053 in the repeat.
+J still loses to stack selection. With all registers, the paired F/V
+cycle ratio was 0.8170 [0.8055, 0.8209]. The two-register restriction
+is an artificial stress test.
