@@ -293,6 +293,14 @@ the actual callable version loaded for dispatch. Conditional branches
 sample taken and fallthrough outcomes. ADD and SUB sample low tag pairs
 with even nibbles normalized to fixnum. The first visit samples, then a
 deterministic per-site generator selects intervals of 16–47 visits.
+For branch outcomes on both ISAs, use 8–15 visits while the site's
+epoch heat is below 16,384. This supplies at least 1,093 observations
+for an uninterrupted 16,384-visit test in the single-owner window.
+Then return to the ordinary interval. Independent trip counts keep
+one long run from justifying grouping in mostly short invocations.
+The compiler still requires 1,024 observed outcomes and all existing
+trip, side-exit and code-size checks. An early drain or an infrequently
+visited branch can still leave the first compilation undersampled.
 Individual samples can miss rare behavior. A zero edge count never
 proves that an edge is unreachable.
 

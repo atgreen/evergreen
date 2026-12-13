@@ -9,6 +9,10 @@
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
+(defconstant +branch-warm-visits+ 16384)
+(defun sample-spacing (warm)
+  ;; Extract high bits from the LCG and add the minimum interval.
+  (if warm (values 29 8) (values 27 16)))
 (defun trip-thresholds () '(1 4 16))
 
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
@@ -47,10 +51,16 @@
   ;; Private, non-collecting leaf entries. Preserve RAX, the argument
   ;; registers and count. No pointer escapes into the profile page.
   (when (body-code-profile-stubs c)
-    (let ((record (gensym)) (done (gensym)) (hits nil))
+    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
       (flet ((jump (cc label)
                (if cc (octets c #x0f cc) (octets c #xe9))
                (reference c 0 label))
+             (advance (warm)
+               (multiple-value-bind (shift minimum) (sample-spacing warm)
+                 (octets c #x45 #x69 #x6b +profile-seed+) (little c +sample-multiplier+ 4)
+                 (octets c #x41 #x81 #xc5) (little c +sample-increment+ 4)
+                 (octets c #x45 #x89 #x6b +profile-seed+ #x41 #xc1 #xed shift
+                         #x42 #x8d #x5c #x2b minimum #x41 #x89 #x5b 4)))
              (bump (offset)
                (octets c #x41 #x83 #x43 offset 1)))
         (loop for (kind . label) in (body-code-profile-stubs c) do
@@ -81,16 +91,18 @@
                      #x41 #x89 #xd5 #x41 #x83 #xe5 +tag-mask+
                      #x41 #xf6 #xc5 1 #x75 3 #x45 #x31 #xed
                      #x41 #xc1 #xe4 4 #x45 #x09 #xec #x41 #xff #xc4))
-            (t (assert (= kind +profile-branch+))))
-          (jump nil record))
+            (t
+             (assert (= kind +profile-branch+))
+             ;; Only the branch sampler pays for the warmup test.
+             (octets c #x81 #xfb) (little c +branch-warm-visits+ 4)
+             (jump #x83 record)
+             (advance t)
+             (jump nil histogram)))
+          (unless (= kind +profile-branch+) (jump nil record)))
         (mark-label c record)
-        ;; Schedule the next sample 16..47 visits later. Vary the interval
-        ;; so periodic branches do not always hit the same phase.
-        (octets c #x45 #x69 #x6b +profile-seed+) (little c +sample-multiplier+ 4)
-        (octets c #x41 #x81 #xc5) (little c +sample-increment+ 4)
-        (octets c #x45 #x89 #x6b +profile-seed+ #x41 #xc1 #xed 27
-                #x42 #x8d #x5c #x2b 16 #x41 #x89 #x5b 4
-                #x49 #x89 #xc6) ; save RAX in R14
+        (advance nil)
+        (mark-label c histogram)
+        (octets c #x49 #x89 #xc6) ; save RAX in R14
         (dotimes (i 4)
           (let ((hit (gensym)) (next (gensym)) (key (+ +profile-keys+ (* i 8))))
             (push (cons hit (+ +profile-counts+ (* i 4))) hits)

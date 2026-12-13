@@ -1267,17 +1267,23 @@ fn native_profile_feedback() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/profile-entry.lisp"
     );
-    let hot = run(&["--profile", "--script", entry, "20000"], Ok("50000\n"));
+    let hot = run(&["--profile", "--script", entry, "10000"], Ok("25000\n"));
     assert!(hot.contains(":ENTRY-CHECKS ((0 . 4) (1) (2))"), "{hot}");
-    // 20,000 iterations give enough samples for entry guards but
+    // 10,000 iterations give enough samples for entry guards but
     // fewer than the 1,024 sampled branches needed for grouping.
     assert!(hot.contains(":GROUPED-LOOPS 0 :GROUPED-BYTES NIL"), "{hot}");
-    let grouped = run(&["--profile", "--script", entry, "65536"], Ok("163840\n"));
+    let grouped = run(&["--profile", "--script", entry, "16384"], Ok("40960\n"));
     let size = grouped
         .split_once(":GROUPED-LOOPS 1 :GROUPED-BYTES ")
         .and_then(|(_, rest)| rest.split_whitespace().next())
         .and_then(|n| n.parse::<usize>().ok());
     assert!(size.is_some_and(|n| n > 0), "{grouped}");
+    let mixed = run(
+        &["--profile", "--entry", "mixed", "--script", entry, "16384"],
+        Ok("41728\n"),
+    );
+    assert!(mixed.contains(":ENTRY-CHECKS ((0 . 4) (1) (2))"), "{mixed}");
+    assert!(!mixed.contains(":GROUPED-LOOPS 1"), "{mixed}");
     let cold = run(&["--profile", "--script", entry, "3"], Ok("6\n"));
     assert!(!cold.contains(":GROUPED-LOOPS 1"), "{cold}");
     assert!(!log.contains(":GROUPED-LOOPS 1"), "{log}");

@@ -559,3 +559,22 @@ Median wall time fell from 0.476 to 0.394 ns per element. SPEC took
 0.397 ns in the second run. The two runs used separate processes and
 system load varied. Two blocks per offset provide pilot evidence only.
 The full timing gate and SBCL comparisons remain open.
+
+## Branch evidence at the first promotion
+
+The [early branch pilot](early-branch-x64.csv) repeats the
+[rotated run](inline-rotated-x64.csv) with 8–15 visits between
+early branch samples and the usual 16–47 for other sites. Both
+used two randomized blocks at four offsets on Linux x86-64,
+Core Ultra 7 255H. All eight AUTO arithmetic processes selected
+grouping after two T1 calls and 16,384 backedges. The earlier run
+selected scalar code in all eight.
+
+ARITHMETIC fell from 14 to 11.75 instructions per element. Median
+cycles fell from 1.382 (1.371–1.386) to 1.184 (1.173–1.192) and
+median wall time from 0.293 to 0.237 ns. Preview SPEC still took
+10 instructions and 1.003 cycles in the second run. Median T1 warmup
+rose from 61 to 71 µs and T2 compilation from 251 to 436 µs. NAMED
+warmup rose from 87 to 94 µs and the inlined loop still retired 15
+instructions per element. These separate runs measure the full policy
+change, including the extra cost of compiling the grouped body.

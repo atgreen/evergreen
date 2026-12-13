@@ -2386,6 +2386,21 @@ fn check_profile(files: &HashMap<String, Vec<u8>>) {
     assert_eq!((trigger.kind, heat), (PROFILE_ENTRY, 1024));
     assert!(w.hot_compilation(1, second, &[]).unwrap().is_none());
 
+    // A hot loop has enough branch evidence for the grouping policy
+    // by admission. Sampling then backs off within the same epoch.
+    w.bind(0, leaves[0]).unwrap();
+    for (visits, min, max) in [(16384, 1093, 2049), (65536, 2138, 5121)] {
+        unsafe { w.invoke(first, &[0, visits * 2]) }.unwrap();
+        let batch = w.drain_profiles();
+        let (_, counts) = batch
+            .iter()
+            .find(|(s, _)| s.kind == PROFILE_BRANCH)
+            .unwrap();
+        assert_eq!(counts.heat as usize, visits + 1);
+        let samples = counts.hits.iter().sum::<u32>();
+        assert!((min..=max).contains(&samples), "{samples} branch samples");
+    }
+
     // A sample must have a real Core site and the dispatch must retain
     // its exact slot/load, profile relocation and slow-call sequence.
     for kind in [PROFILE_CALL, PROFILE_SLOT, PROFILE_SAMPLE] {

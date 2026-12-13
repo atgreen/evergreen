@@ -912,6 +912,8 @@ fn profiles() {
     assert!(trips.hits[1] > 0 && trips.hits[3] > 0);
     let branches = counts(PROFILE_BRANCH);
     assert_eq!(branches.heat, 10240);
+    assert!((683..=1280).contains(&branches.hits.iter().sum::<u32>()));
+    assert!((22..=64).contains(&trips.hits.iter().sum::<u32>()));
     assert_eq!(branches.keys, [1, 2, 0, 0]);
     assert!(branches.hits[0] > 0 && branches.hits[1] > 0);
     assert!(
