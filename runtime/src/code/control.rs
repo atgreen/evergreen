@@ -122,7 +122,7 @@ impl<'a> Chain<'a> {
 
 // Called only with valid tagged values owned by the active execution.
 // Bootstrap ratios are immutable and reduced to canonical numerator pairs.
-unsafe fn eql(a: usize, b: usize) -> bool {
+pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
     if a == b {
         return true;
     }

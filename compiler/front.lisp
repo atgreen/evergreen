@@ -67,7 +67,14 @@ slots. Assign each ID before following either edge, including backedges."
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
-           (require-op (and library (intern "%REQUIRE" library)))
+           (hashes (world-hash-package (session-world s)))
+           (hash-functions (when hashes
+                             (mapcar (lambda (name) (standard-name s name))
+                                     '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
+                                       "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
+                                       "HASH-TABLE-P" "EQL" "EQUAL"))))
+           (require-ops (loop for pkg in (list library hashes) when pkg collect (intern "%REQUIRE" pkg)))
+           (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
                                      '("ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                        "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
@@ -303,6 +310,17 @@ slots. Assign each ID before following either edge, including backedges."
                    (counted i n result body vars context))
                  (loop-form x vars context)))
            (loop-form (x vars context)
+             ;; LOOP WHILE test DO form, with a mapped poll at each header.
+             (when (and (= (length x) 5) (symbolp (second x)) (symbolp (fourth x))
+                        (string= (second x) "WHILE") (string= (fourth x) "DO"))
+               (let ((head (gensym)) (end (gensym)))
+                 (emit :label head)
+                 (emit :poll)
+                 (emit :branch-nil (expr (third x) vars) end)
+                 (expr (fifth x) vars)
+                 (emit :jump head)
+                 (emit :label end)
+                 (return-from loop-form (in-context '(nil) vars context))))
              ;; Counted LOOP subset. Clause names are package-independent.
              (destructuring-bind (op for i below count do action finally return) x
                (declare (ignore op))
@@ -401,7 +419,9 @@ slots. Assign each ID before following either edge, including backedges."
                ((eq (car x) 'progn) (forms (cdr x) vars))
                ((eq (car x) 'if) (conditional x vars))
                ((counted-p (car x)) (counted-form x vars nil))
-               ((and require-op (eq (car x) require-op))
+               ((member (car x) key-ops)
+                (apply #'new :key-call (position (car x) key-ops) (inputs (cdr x) vars)))
+               ((member (car x) require-ops)
                 (new :vector-call :require (expr (second x) vars)))
                ((member (call-name s x) vector-functions)
                 (library-call (concatenate 'string "%" (symbol-name (call-name s x)))
@@ -424,6 +444,10 @@ slots. Assign each ID before following either edge, including backedges."
                 (destructuring-bind (place rhs) (cdr x)
                   (when (symbolp place)
                     (setf place (expand-for-core place env :compiler-macros nil)))
+                  (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
+                    (destructuring-bind (key table &optional default) (cdr place)
+                      (return-from expanded-expr
+                        (named-call (list (intern "%PUT" hashes) key table default rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "FILL-POINTER")))
                     (destructuring-bind (v) (cdr place)
                       (return-from expanded-expr (library-call "%SET-FILL" (inputs (list v rhs) vars)))))
@@ -498,7 +522,9 @@ slots. Assign each ID before following either edge, including backedges."
                    collect (if more (new :copy h) h)))
            (slot-for (x)
              (let ((name (call-name s x)))
-               (when (and name (not (eq name require-op))
+               (when (member name hash-functions)
+                 (setf name (intern (concatenate 'string "%" (symbol-name name)) hashes)))
+               (when (and name (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
                           (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test*))))
@@ -509,6 +535,14 @@ slots. Assign each ID before following either edge, including backedges."
                     (actuals (if (eq (car x) (standard-name s "FUNCALL"))
                                  (cddr x) (cdr x))))
                (unless slot (error "Unknown seed callee in ~S" x))
+               ;; Resolve the three standard function designators without
+               ;; constructing a host function or modifying the source form.
+               (when (eq (call-name s x) (standard-name s "MAKE-HASH-TABLE"))
+                 (setf actuals (copy-list actuals))
+                 (loop for pair on actuals by #'cddr
+                       when (and (eq (first pair) :test)
+                                 (member (second pair) '(#'eq #'eql #'equal) :test #'equal))
+                       do (setf (second pair) (list 'quote (second (second pair))))))
                (prog1 (cond ((> (length actuals) egcl.abi::+stack-argument-limit+)
                              (apply #'emit :save-values (inputs actuals vars))
                              (dispatch-packets 1 (cdr slot))

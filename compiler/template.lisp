@@ -1057,9 +1057,10 @@
              (destructuring-bind (dst descriptor &rest inputs) operands
                (emit-structure c descriptor inputs homes bad-list transfer)
                (store-home dst 0)))
-            (:format
+            ((:format :key-call)
              (destructuring-bind (dst plan &rest inputs) operands
-               (emit-buffer-call c +exec-format+ plan inputs homes transfer)
+               (emit-buffer-call c (if (eq op :format) +exec-format+ +exec-key+)
+                                 plan inputs homes transfer)
                (store-home dst 0)))
             ((:call :save-call :forward-call)
              (destructuring-bind (dst slot &rest inputs) operands

@@ -209,9 +209,19 @@ target/release/egcl --tier T2 --script tests/preview/vectors.lisp
 target/release/egcl --tier T2 --trace --entry pressure --script tests/preview/vectors.lisp
 ```
 
+[Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
+with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
+value and presence. Its SETF writer evaluates the optional default before
+the new value. REMHASH, CLRHASH, HASH-TABLE-P, HASH-TABLE-COUNT,
+HASH-TABLE-SIZE and HASH-TABLE-TEST use the same traced representation.
+The preview compares strings by character and conses recursively for
+EQUAL. Structural hashing bounds cons traversal to six levels. Full
+comparison resolves collisions. EQUALP, user tests and configurable
+rehash policies remain outside this subset.
+
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
-counted DOTIMES and LOOP, named calls, FUNCALL of a named function,
+counted DOTIMES and LOOP, single-form LOOP WHILE DO, named calls, FUNCALL of a named function,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 Both compilers support [constant TYPEP](bootstrap.md#constant-typep-in-the-preview)

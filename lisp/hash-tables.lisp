@@ -1,0 +1,126 @@
+;;; Bootstrap tables use separate chains of traced entries. Keeping the
+;;; cached hash in the entry makes growth independent of key traversal.
+(defstruct (%table (:constructor %new-table (test buckets)) (:copier nil))
+  test buckets (count 0))
+(defstruct (%entry (:constructor %new-entry (hash key value next)) (:copier nil))
+  hash key value next)
+
+(defun %make-hash-table (&key (test 'eql) (size 8))
+  (%require (if (eq test 'eq) t (if (eq test 'eql) t (eq test 'equal))))
+  (%require (typep size '(integer 0 2147483648)))
+  (let ((capacity 8))
+    (loop while (typep (- size capacity) '(integer 1 2147483648))
+          do (setf capacity (+ capacity capacity)))
+    (%new-table test (make-array capacity :initial-element nil))))
+
+(defun %eql (a b)
+  (if (%same-number-or-object a b) t nil))
+
+(defun %equal (a b)
+  (let ((same t))
+    (loop while (if same (if (eq a b) nil (if (consp a) (consp b)))) do
+      (progn
+        (setf same (%equal (car a) (car b)))
+        (setf a (cdr a))
+        (setf b (cdr b))))
+    (if same
+        (if (%eql a b) t
+            (if (stringp a)
+                (if (stringp b)
+                    (if (eq (length a) (length b))
+                        (let ((i 0))
+                          (loop while (if same (not (eq i (length a)))) do
+                            (progn
+                              (setf same (eq (char a i) (char b i)))
+                              (setf i (+ i 1))))
+                          same))))))))
+
+(defun %mix (a b)
+  (let* ((x (+ a a)) (y (+ x x)) (z (+ y y)))
+    (logand (+ (+ z a) b) 4294967295)))
+
+(defun %equal-hash (key depth)
+  (if (consp key)
+      (if (eq depth 0) 17
+          (%mix (%equal-hash (car key) (- depth 1))
+                (%equal-hash (cdr key) (- depth 1))))
+      (if (stringp key)
+          (let ((hash (length key)))
+            (dotimes (i (length key) hash)
+              (setf hash (%mix hash (char-code (char key i))))))
+          (%key-hash key))))
+
+(defun %hash (table key)
+  (if (eq (%table-test table) 'equal) (%equal-hash key 6) (%key-hash key)))
+
+(defun %matches (test a b)
+  (if (eq test 'eq) (eq a b)
+      (if (eq test 'eql) (%eql a b) (%equal a b))))
+
+(defun %bucket (buckets hash)
+  (logand hash (- (length buckets) 1)))
+
+(defun %find-entry (table key hash)
+  (let* ((buckets (%table-buckets table))
+         (entry (aref buckets (%bucket buckets hash))))
+    (let ((previous nil) (found nil))
+      (loop while (if found nil entry) do
+        (progn
+          (if (eq hash (%entry-hash entry))
+              (setf found (%matches (%table-test table) key (%entry-key entry))))
+          (if (not found)
+              (progn (setf previous entry) (setf entry (%entry-next entry))))))
+      (values entry previous))))
+
+(defun %gethash (key table &optional default)
+  (let ((entry (%find-entry table key (%hash table key))))
+    (if entry (values (%entry-value entry) t) (values default nil))))
+
+(defun %grow (table)
+  (let* ((old (%table-buckets table))
+         (size (length old))
+         (new (make-array (+ size size) :initial-element nil)))
+    (dotimes (i size)
+      (let ((entry (aref old i)))
+        (loop while entry do
+          (let ((index (%bucket new (%entry-hash entry)))
+                (rest (%entry-next entry)))
+            (setf (%entry-next entry) (aref new index))
+            (setf (aref new index) entry)
+            (setf entry rest)))))
+    (setf (%table-buckets table) new)))
+
+(defun %put (key table default value)
+  (declare (ignore default))
+  (let* ((hash (%hash table key))
+         (entry (%find-entry table key hash)))
+    (if entry
+        (setf (%entry-value entry) value)
+        (let* ((count (%table-count table))
+               (old (%table-buckets table))
+               (buckets (if (eq count (length old)) (%grow table) old))
+               (index (%bucket buckets hash)))
+          (setf (aref buckets index) (%new-entry hash key value (aref buckets index)))
+          (setf (%table-count table) (+ count 1))))
+    value))
+
+(defun %remhash (key table)
+  (let ((hash (%hash table key)) (buckets (%table-buckets table)))
+    (multiple-value-bind (entry previous) (%find-entry table key hash)
+      (if entry
+          (progn
+            (if previous
+                (setf (%entry-next previous) (%entry-next entry))
+                (setf (aref buckets (%bucket buckets hash)) (%entry-next entry)))
+            (setf (%table-count table) (- (%table-count table) 1))
+            t)))))
+
+(defun %hash-table-count (table) (%table-count table))
+(defun %hash-table-size (table) (length (%table-buckets table)))
+(defun %hash-table-test (table) (%table-test table))
+(defun %hash-table-p (obj) (%table-p obj))
+(defun %clrhash (table)
+  (let ((buckets (%table-buckets table)))
+    (dotimes (i (length buckets)) (setf (aref buckets i) nil))
+    (setf (%table-count table) 0)
+    table))

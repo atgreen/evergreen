@@ -26,7 +26,7 @@
       (define '(:cons) '(:dst :src :src) :allocate :one :safepoint :poll)
       (define '(:check-end) '(:src) :checked :none)
       (define '(:format) '(:dst :u32 :inputs) :runtime :one)
-      (define '(:structure :vector-call) '(:dst :imm :inputs) :runtime :one)
+      (define '(:structure :key-call :vector-call) '(:dst :imm :inputs) :runtime :one)
       (define '(:bind-special :write-special) '(:src :u32) :dynamic :none)
       (define '(:read-special) '(:dst :u32) :dynamic :one)
       (define '(:unbind-special) nil :dynamic :none)

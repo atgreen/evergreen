@@ -106,12 +106,14 @@ struct Execution {
     vector: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
     inline_entry: usize,
     inline_data: *mut usize,
+    key: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
 }
 
 const _: () = {
     use std::mem::offset_of;
     assert!(offset_of!(Execution, inline_entry) == EXEC_INLINE_ENTRY as usize);
     assert!(offset_of!(Execution, inline_data) == EXEC_INLINE_DATA as usize);
+    assert!(offset_of!(Execution, key) == EXEC_KEY as usize);
     assert!(offset_of!(Execution, vector) == EXEC_VECTOR as usize);
     assert!(offset_of!(Execution, instance) == EXEC_INSTANCE as usize);
     assert!(offset_of!(Execution, store_slot) == EXEC_STORE_SLOT as usize);
@@ -156,6 +158,48 @@ unsafe extern "C" fn instance(
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
     let result = objects.instance(layout, slots);
     allocation_result(exec, result, objects.due())
+}
+
+// Only tagged operands from native frames. No collection or Lisp calls.
+// The buffer ABI reserves zero for a pending transfer.
+unsafe extern "C" fn key_operation(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    match (mode, args) {
+        (0, &[key]) => {
+            let mut hash = DefaultHasher::new();
+            if let Some(pair) = unsafe { rational_parts(key) } {
+                pair.hash(&mut hash);
+            } else {
+                let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+                heap.advance(exec.cons_next);
+                // Only immediates and stationary objects can lack a heap ID.
+                if let Some(id) = heap.identity_hash(key) {
+                    id.hash(&mut hash);
+                } else {
+                    key.hash(&mut hash);
+                }
+            }
+            (hash.finish() as u32 as usize + 1) << 1
+        }
+        (1, &[a, b]) => {
+            if unsafe { control::eql(a, b) } {
+                2
+            } else {
+                exec.nil
+            }
+        }
+        _ => {
+            exec.pending = exec.type_error;
+            0
+        }
+    }
 }
 
 unsafe extern "C" fn allocate_vector(
@@ -1138,6 +1182,7 @@ impl Window {
             instance,
             store_slot,
             vector: allocate_vector,
+            key: key_operation,
             inline_entry: 0,
             inline_data: self.inline_data.as_mut_ptr(),
             pending: 0,

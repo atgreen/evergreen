@@ -181,9 +181,18 @@ layout, index and value before a byte store. Raw bytes create no heap
 edges, so the store needs no card mark. Layout IDs 8 and 9 are reserved
 for packed bytes and adjustable vector descriptors respectively.
 
+Primitive version 11 adds a noncollecting key helper at execution offset
+296. It receives the same mapped buffer of tagged inputs as allocation.
+Mode 0 returns a positive tagged hash of one key. Movable objects receive
+an identity hash after publishing the inline cons frontier. Rationals
+hash by reduced value. Mode 1 compares two keys with the EQL predicate
+used by CATCH and returns tagged one or NIL. Zero signals a pending
+transfer. The Lisp library owns structural hashing and table storage.
+Recompute hashes when restoring an image or deserializing a table.
+
 ## Linux x86-64 stack arguments
 
-Rebuild older native objects for call version 5 and primitive version 10.
+Rebuild older native objects for call version 5 and primitive version 11.
 Through 256 arguments, direct calls push overflow arguments in reverse
 order before the register shuffle. Packet calls copy them in order
 into an aligned reservation. In both cases argument seven is at

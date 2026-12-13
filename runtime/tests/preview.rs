@@ -1195,6 +1195,39 @@ fn adjustable_vectors() {
 }
 
 #[test]
+fn bootstrap_hash_tables() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/hash-tables.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let call = |entry: &str, args: &[&str], expected| {
+            let mut flags = vec![
+                "--tier", tier, "--trace", "--entry", entry, "--script", script,
+            ];
+            flags.extend_from_slice(args);
+            run(&flags, expected)
+        };
+        call(
+            "main",
+            &[],
+            Ok(concat!(
+                "7\nT\n15\n1\nNIL\nT\n:ABSENT\n:ORIGINAL\n",
+                "T\nNIL\n0\nT\n0\nT\nNIL\nT\n"
+            )),
+        );
+        call("pressure", &[], Ok("44850\n300\n0\n512\n"));
+        call("collisions", &[], Ok("T\n:MISSING\n14\n0\n19\n"));
+        call("numeric", &["1/2", "2/4"], Ok(":RATIO\nT\n"));
+        call("numeric", &["1/2", "2/3"], Ok(":MISSING\nNIL\n"));
+        call("strings", &[], Ok("NIL\nT\n:UNICODE\n:MISSING\n"));
+        for entry in ["bad-test", "bad-size"] {
+            call(entry, &[], Err("type error"));
+        }
+    }
+}
+
+#[test]
 fn packed_octets() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/octets.lisp");
     for tier in ["T1", "T2"] {

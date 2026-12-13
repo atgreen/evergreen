@@ -392,9 +392,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
              (egcl.abi::emit-structure c imm (mapcar #'second args) homes (guard-target p) transfer)
              (move-one dst '(:reg 0)))
-            (:format
+            ((:format :key-call)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::emit-buffer-call c egcl.abi::+exec-format+ imm (mapcar #'second args) homes transfer)
+             (egcl.abi::emit-buffer-call c (if (eq op :format) egcl.abi::+exec-format+ egcl.abi::+exec-key+)
+                                         imm (mapcar #'second args) homes transfer)
              (move-one dst '(:reg 0)))
             (:return-saved (egcl.abi::emit-saved-results c) (leave-body #xf8))
             ((:bind-special :write-special :read-special)

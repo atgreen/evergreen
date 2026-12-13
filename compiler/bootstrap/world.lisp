@@ -10,7 +10,7 @@
   (names (make-hash-table))
   (symbols (make-hash-table))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current vector-package)
+  evaluator current vector-package hash-package)
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))
@@ -77,6 +77,8 @@
                     "ERROR" "HANDLER-CASE" "LOOP" "DESTRUCTURING-BIND" "INCF"
                     "ASSERT" "MAKE-INSTANCE" "ODDP" "EVENP" "FUNCALL" "VECTOR"
                     "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P" "FILL-POINTER"
+                    "MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH" "HASH-TABLE-P"
+                    "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
                     "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP"
                     "MAKE-ARRAY" "LENGTH" "SVREF" "ARRAY-TOTAL-SIZE"
                     "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"

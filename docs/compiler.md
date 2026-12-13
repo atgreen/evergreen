@@ -68,7 +68,7 @@ The canonical-home oracle encodes the result through the same roles.
 |---|---|
 | APPLY, MULTIPLE-VALUE-CALL | Save and extend packets, pack arguments, combine with an optional dispatch slot |
 | &KEY and &REST | Entry packet, POP-VALUE for the value and presence flag, BIND-VALUES to consume |
-| DEFSTRUCT and vectors | STRUCTURE and VECTOR-CALL descriptors, checked AREF, SVREF and ARRAY-SIZE |
+| DEFSTRUCT, vectors and hash tables | STRUCTURE, KEY-CALL and VECTOR-CALL descriptors, checked AREF, SVREF and ARRAY-SIZE |
 | Multiple values | SAVE-VALUES, SAVE-CALL, BIND-VALUES, NTH-VALUE, RETURN-SAVED, FORWARD-CALL |
 
 Every T1 operation has a before PC. A returning call also has an
