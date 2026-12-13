@@ -1,30 +1,39 @@
 ;;; Copy complete declarations from the compiler into one target unit.
 ;;; The host reader only finds their boundaries. Never evaluate the
 ;;; compiler or use a host DEFSTRUCT expansion to generate target code.
-(let ((*read-eval* nil) (names nil))
-  (dolist (path '("compiler/front.lisp" "compiler/optimize.lisp"
-                  "compiler/regalloc.lisp" "compiler/interface.lisp" "compiler/template.lisp"
-                  "compiler/bootstrap/reader.lisp" "compiler/bootstrap/expand.lisp"))
+(let ((*read-eval* nil) (heads nil))
+  (dolist (path (sort (append (directory "compiler/*.lisp")
+                              (directory "compiler/bootstrap/*.lisp"))
+                      #'string< :key #'namestring))
     (with-open-file (input path)
       (loop for start = (file-position input) for line = (read-line input nil nil)
             while line when (eql 0 (search "(defstruct " line)) do
               (file-position input start)
-              (let* ((head (second (read input)))
-                     (end (file-position input)))
-                (let ((name (if (consp head) (first head) head)))
-                  ;; SESSION still needs hash tables.
-                  (unless (eq name 'session)
-                    (push name names)
-                    (file-position input start)
-                    (loop while (< (file-position input) end) do (write-char (read-char input)))
-                    (terpri)))))))
-  (assert (equal (reverse names)
-                 '(core-function ssa-value ssa-node join edge frame-state graph
-                   allocation placement register-plan inline-export body-code comma link environment))))
+              (push (second (read input)) heads)
+              (let ((end (file-position input)))
+                (file-position input start)
+                (loop while (< (file-position input) end) do (write-char (read-char input)))
+                (terpri)))))
+  ;; Exercise every constructor and predicate, including positional
+  ;; constructors. Fail if the source inventory unexpectedly shrinks.
+  (assert (>= (length heads) 47))
+  (write-line "(defun inventory () (let ((count 0))")
+  (dolist (head (reverse heads))
+    (let* ((name (if (consp head) (car head) head))
+           (spec (and (consp head) (assoc :constructor (cdr head))))
+           (constructor (or (second spec) (format nil "MAKE-~A" name)))
+           (args (loop for arg in (third spec) until (member arg lambda-list-keywords)
+                       collect nil)))
+      (format t "  (if (~A-P (~A~{ ~S~})) (setf count (+ count 1)))~%"
+              name constructor args)))
+  (format t "  (eq count ~D)))~%" (length heads)))
 
 (write-line "
 (defun main ()
-  (let* ((code (make-body-code))
+  (let* ((world (%world))
+         (session (%session world))
+         (other (%session (%world)))
+         (code (make-body-code))
          (bytes (body-code-bytes code))
          (core (make-core-function :name :inc :homes 3))
          (value (value 7 :tagged nil))
@@ -36,7 +45,16 @@
     (setf (ssa-node-before node) state)
     (setf (ssa-node-output node) value)
     (dotimes (i 130) (vector-push-extend i bytes))
-    (values (length (body-code-bytes code)) (aref bytes 129)
+    (setf (gethash :user (world-packages world)) :present)
+    (setf (gethash code (session-cons-indices session)) 17)
+    (vector-push-extend code (session-cons-roots session))
+    (values (inventory) (gethash :user (world-packages (session-world session)))
+            (hash-table-count (world-packages (session-world other)))
+            (gethash (aref (session-cons-roots session) 0) (session-cons-indices session))
+            (hash-table-count (session-cons-indices other))
+            (length (session-cons-roots other))
+            (length (body-code-bytes (make-body-code)))
+            (length (body-code-bytes code)) (aref bytes 129)
             (environment-policy (environment nil :shadowed t))
             (core-function-name (graph-core graph))
             (core-function-recovery core)
@@ -48,3 +66,18 @@
             (allocation-locations (allocation 12 13))
             (inline-export-revision (make-inline-export :body core :revision 14))
             (link-number (comma-value (make-comma :value (make-link :number 15)))))))")
+
+(write-line "
+(defun pressure ()
+  (let* ((world (%world)) (session (%session world)) (buffer (make-body-code)))
+    (vector-push-extend 231 (body-code-bytes buffer))
+    (vector-push-extend buffer (session-actions session))
+    (setf (gethash buffer (world-names world)) :code)
+    (setf (gethash :compiler (session-functions session)) buffer)
+    (make-array 8192)
+    (make-array 8192)
+    (make-array 8192)
+    (let ((item (aref (session-actions session) 0)))
+      (values (gethash item (world-names (session-world session)))
+              (eq item (gethash :compiler (session-functions session)))
+              (aref (body-code-bytes item) 0)))))")

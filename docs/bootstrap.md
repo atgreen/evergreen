@@ -235,14 +235,18 @@ The copier uses the actual layout and copies every tagged slot shallowly.
 The normal argument binder handles positional and keyword constructors.
 
 After a release build, run `tests/bootstrap/native-structures.sh`. It
-extracts 15 declarations directly from the compiler, builds one unit
-and compares its results under T1 and T2 with SBCL. The test exercises
-the records used for SSA, register allocation, inline definitions, the
-reader and core functions. It does not run the compiler itself on EGCL.
-ENVIRONMENT runs with the compiler's quoted optimization policy. The
-BODY-CODE test grows the compiler's actual byte buffer past its initial
-128 entries. The planner also reads WORLD and SESSION. Their hash-table
-defaults still need native support.
+extracts all 47 current top-level DEFSTRUCT declarations from the
+compiler and bootstrap sources, builds one unit and compares T1 and T2
+with SBCL. The inventory calls every constructor and predicate. The
+ordinary run requires zero deoptimizations. It checks independent WORLD
+and SESSION defaults, ENVIRONMENT's quoted optimization policy and a
+BODY-CODE byte buffer grown beyond its initial 128 entries.
+
+A separate pressure run keeps the same buffer reachable through a
+SESSION action vector and function table. It also uses the buffer as a
+WORLD identity key. The T2 run transfers to a mapped T1 poll to collect.
+These tests execute the records and their operations. SBCL still hosts
+the compiler that produces the test unit.
 
 List and vector representations (eg2-25i) are a separate branch. Their
 objects obey sequence layout and indexing rules, including name markers
