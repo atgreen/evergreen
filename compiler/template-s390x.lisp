@@ -84,6 +84,36 @@
   (s390-aghi c +s390-sp+ 16)
   (s390-rr c #x07 15 +s390-link+))                     ; BR R14
 
+(defun s390-check-tag (c tag failure)
+  ;; R8 = R2 & tag mask. Branch to FAILURE unless it equals TAG.
+  (s390-lghi c 8 +tag-mask+)
+  (s390-rre c #xb980 8 2)                                ; NGR
+  (s390-ri c #xa7f 8 tag)                                ; CGHI
+  (s390-branch c 7 failure))
+
+(defun s390-layout (c reg tag)
+  ;; Headers are WORDS<<32 | LAYOUT. On big-endian the layout half is
+  ;; the second word of the header, four bytes in.
+  (s390-rxy c #xe316 8 (- 4 tag) reg))                   ; LLGF R8
+
+(defun s390-compare-nil (c reg)
+  (s390-rxy c #xe321 reg +exec-nil+ 13))                 ; CLG
+
+(defun s390-check-simple-string (c failure)
+  (s390-check-tag c +heap-tag+ failure)
+  (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
+  (s390-layout c 2 +heap-tag+)
+  (s390-ril c #xc2b 8 (- +string-layout+))               ; ALFI
+  (s390-ril c #xc2f 8 3)                                 ; CLFI
+  (s390-branch c 10 failure))                            ; not low
+
+(defun s390-fixnum-pair (c failure)
+  ;; Both R2 and R3 are fixnums when neither low tag bit is set.
+  (s390-lgr c 8 2)
+  (s390-rre c #xb981 8 3)                                ; OGR
+  (s390-ri c #xa71 8 +fixnum-mask+)                      ; TMLL
+  (s390-branch c 7 failure))
+
 (defun emit-baseline-s390x (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle)
   "Return an installable s390x object for the supported T1 subset."
@@ -99,6 +129,7 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
+        (bad-list (gensym)) (exhausted (gensym))
         (seen (make-hash-table))
         (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                       +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
@@ -108,7 +139,26 @@
              (load-home (reg index) (s390-lg c reg (home index) +s390-fp+))
              (store-home (index reg) (s390-stg c reg (home index) +s390-fp+))
              (resume (id phase)
-               (push (list id phase (pc c)) (body-code-resumes c))))
+               (push (list id phase (pc c)) (body-code-resumes c)))
+             (poll (disabled id)
+               ;; poll(exec, fp, pc) with the exact return address. The
+               ;; map covers the homes, which are the only roots here.
+               (let ((return (gensym)))
+                 (s390-sil c #xe558 +exec-poll+ 13 0)     ; CGHSI
+                 (s390-branch c 8 disabled)
+                 (s390-lg c 1 +exec-poll+ 13)
+                 (s390-lgr c 2 13)
+                 (s390-lgr c 3 +s390-fp+)
+                 (octets c #xc0 (logior (ash 4 4) 0))     ; LARL R4
+                 (reference c 3 return)
+                 (s390-aghi c +s390-sp+ -160)
+                 (s390-rr c #x0d +s390-link+ 1)           ; BASR R14,R1
+                 (mark-label c return)
+                 (push (logior #x80000000 (pc c)) (body-code-calls c))
+                 (s390-aghi c +s390-sp+ 160)
+                 (s390-rre c #xb902 2 2)                  ; LTGR
+                 (s390-branch c 7 transfer)
+                 (resume id 2))))
       ;; Prologue: link the frame, then reserve the homes.
       (s390-aghi c +s390-sp+ -16)
       (s390-stg c +s390-fp+ 0 +s390-sp+)
@@ -145,7 +195,158 @@
            (destructuring-bind (dst src) operands
              (load-home 2 src)
              (store-home dst 2)))
+          (:nil
+           (destructuring-bind (dst) operands
+             (s390-lg c 2 +exec-nil+ 13)
+             (store-home dst 2)))
+          ((:symbol :string :literal)
+           ;; LGRL from the window's pinned roots, then the home store.
+           (destructuring-bind (dst index) operands
+             (octets c #xc4 (logior (ash 2 4) 8))
+             (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
+             (store-home dst 2)))
           (:numeric-failure (s390-branch c 15 bad-number))
+          (:poll
+           (let ((resume (gensym)))
+             (poll resume id)
+             (mark-label c resume)))
+          (:fixnum-test
+           (destructuring-bind (dst src truth low high) operands
+             (check-type low (signed-byte 63))
+             (check-type high (signed-byte 63))
+             (assert (<= low high))
+             (let ((miss (gensym)) (done (gensym)))
+               (load-home 2 src)
+               (s390-ri c #xa71 2 +fixnum-mask+)          ; TMLL
+               (s390-branch c 7 miss)
+               (unless (and (= low (- (ash 1 62))) (= high (1- (ash 1 62))))
+                 ;; After the tag check, an unsigned range test of the
+                 ;; offset value also rejects values below LOW.
+                 (unless (zerop low)
+                   (s390-load-constant c 8 (ldb (byte 64 0) (* low 2)))
+                   (s390-rre c #xb909 2 8))               ; SGR
+                 (s390-load-constant c 8 (ldb (byte 64 0) (* (- high low) 2)))
+                 (s390-rre c #xb921 8 2)                  ; CLGR
+                 (s390-branch c 4 miss))                  ; R8 < R2
+               (load-home 2 truth)
+               (s390-branch c 15 done)
+               (mark-label c miss)
+               (s390-lg c 2 +exec-nil+ 13)
+               (mark-label c done)
+               (store-home dst 2))))
+          (:tag-test
+           (destructuring-bind (dst src truth kind) operands
+             (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
+               (load-home 2 src)
+               (flet ((if-nil (label)
+                        (s390-compare-nil c 2)
+                        (s390-branch c 8 label)))
+                 (ecase kind
+                   (:null (if-nil hit) (s390-branch c 15 miss))
+                   (:list (s390-check-tag c +list-tag+ miss))
+                   (:cons (if-nil miss) (s390-check-tag c +list-tag+ miss))
+                   (:atom (if-nil hit)
+                          (s390-check-tag c +list-tag+ hit)
+                          (s390-branch c 15 miss))
+                   (:character (s390-check-tag c +character-tag+ miss))
+                   ((:string :simple-string) (s390-check-simple-string c miss))
+                   ((:symbol :simple-vector)
+                    (when (eq kind :symbol) (if-nil hit))
+                    (s390-check-tag c +heap-tag+ miss)
+                    (s390-layout c 2 +heap-tag+)
+                    (s390-ril c #xc2f 8 (if (eq kind :symbol) +symbol-layout+ +simple-vector-layout+))
+                    (s390-branch c 7 miss))))
+               (mark-label c hit)
+               (load-home 2 truth)
+               (s390-branch c 15 done)
+               (mark-label c miss)
+               (s390-lg c 2 +exec-nil+ 13)
+               (mark-label c done)
+               (store-home dst 2))))
+          (:branch-eq
+           (destructuring-bind (a b target) operands
+             (load-home 2 a)
+             (load-home 3 b)
+             (s390-rre c #xb920 2 3)                      ; CGR
+             (s390-branch c 8 target)))
+          (:branch-nil
+           (destructuring-bind (src target) operands
+             (load-home 2 src)
+             (s390-compare-nil c 2)
+             (s390-branch c 8 target)))
+          (:check-end
+           (destructuring-bind (src) operands
+             (load-home 2 src)
+             (s390-compare-nil c 2)
+             (s390-branch c 7 bad-arity)))
+          ((:car :cdr :require-cons)
+           (destructuring-bind (dst src) (if (eq op :require-cons) (cons nil operands) operands)
+             (load-home 2 src)
+             (s390-check-tag c +list-tag+ bad-list)
+             (cond ((eq op :require-cons)
+                    (s390-compare-nil c 2)
+                    (s390-branch c 8 bad-arity))
+                   (t
+                    (s390-lg c 2 (- (if (eq op :car) +car-offset+ +cdr-offset+) +list-tag+) 2)
+                    (store-home dst 2)))))
+          (:cons
+           (destructuring-bind (dst car cdr) operands
+             ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+             (let ((ready (gensym)))
+               (s390-lg c 2 +exec-cons-next+ 13)
+               (s390-rxy c #xe321 2 +exec-cons-end+ 13)   ; CLG
+               (s390-branch c 7 ready)
+               (poll exhausted id)
+               ;; Reload the new semispace and all operands after collection.
+               (s390-lg c 2 +exec-cons-next+ 13)
+               (s390-rxy c #xe321 2 +exec-cons-end+ 13)
+               (s390-branch c 8 exhausted)
+               (mark-label c ready))
+             (load-home 3 car)
+             (s390-stg c 3 +car-offset+ 2)
+             (load-home 3 cdr)
+             (s390-stg c 3 +cdr-offset+ 2)
+             ;; AGSI advances the cursor in place.
+             (octets c #xeb +alignment+ (logior (ash 13 4) (ldb (byte 4 8) +exec-cons-next+))
+                     (ldb (byte 8 0) +exec-cons-next+) 0 #x7a)
+             (s390-aghi c 2 +list-tag+)
+             (store-home dst 2)))
+          ((:short-group :full-group)
+           ;; The dominating signed test proved both tags and I < N.
+           ;; Tagged N-I can span the entire unsigned word.
+           (destructuring-bind (i n target) operands
+             (load-home 2 n)
+             (load-home 3 i)
+             (s390-rre c #xb909 2 3)                      ; SGR
+             (s390-ril c #xc2e 2 8)                       ; CLGFI
+             (s390-branch c (if (eq op :short-group) 4 10) target)))
+          ((:exit-ge :exit-lt)
+           (destructuring-bind (a b done) operands
+             (load-home 2 a)
+             (load-home 3 b)
+             (s390-fixnum-pair c bad-number)
+             (s390-rre c #xb920 2 3)                      ; CGR
+             (s390-branch c (if (eq op :exit-ge) 10 4) done)))
+          (:logand
+           (destructuring-bind (dst a b) operands
+             (load-home 2 a)
+             (load-home 3 b)
+             (s390-fixnum-pair c bad-number)
+             (s390-rre c #xb980 2 3)                      ; NGR
+             (store-home dst 2)))
+          (:character
+           (destructuring-bind (dst code) operands
+             (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
+             (s390-load-constant c 2 (logior (ash code 4) +character-tag+))
+             (store-home dst 2)))
+          (:char-code
+           (destructuring-bind (dst value) operands
+             (load-home 2 value)
+             (s390-check-tag c +character-tag+ bad-list)
+             ;; Remove the low tag and leave the scalar shifted once.
+             (s390-ril c #xc07 2 +character-tag+)         ; XILF
+             (octets c #xeb #x22 0 3 0 #x0c)              ; SRLG R2,R2,3
+             (store-home dst 2)))
           ((:add :sub)
            (destructuring-bind (dst lhs rhs) operands
              (let ((slow (gensym)) (done (gensym)))
@@ -181,11 +382,14 @@
            (s390-epilogue c +status-normal+))
           (t (error "The s390x T1 emitter does not support ~S yet" op)))
         (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
-          (unless (eq point (unless (eq maps prior-maps) :call))
+          (unless (eq point (unless (eq maps prior-maps)
+                              (assert (eq (rest maps) prior-maps))
+                              (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))))
       (assert (member (second (car (last operations))) '(:return :numeric-failure)))
-      (loop for label in (list bad-number bad-arity)
-            for offset in (list +exec-number-error+ +exec-arity-error+)
+      (loop for label in (list bad-number bad-list exhausted bad-arity)
+            for offset in (list +exec-number-error+ +exec-type-error+
+                                +exec-storage-error+ +exec-arity-error+)
             when (find label (body-code-fixups c) :key #'third)
               do (mark-label c label)
                  (s390-lg c 2 offset 13)
