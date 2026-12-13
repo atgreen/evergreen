@@ -1936,6 +1936,32 @@ fn list_iteration() {
 }
 
 #[test]
+fn symbol_iteration() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/symbol-loop.lisp"
+    );
+    let visit = r#"(NIL 1 ("Λ" "MASKED" "B" "AB" "AA" "A") ("B" "AA") T :FOUND)"#;
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(&format!("{visit}\n{visit}\nT\nT\n2\nNIL\nT\nT\nNIL\n")),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "remove-current",
+                "--script",
+                script,
+            ],
+            Ok("90\nNIL\nT\n"),
+        );
+    }
+}
+
+#[test]
 fn asdf_package_lookup() {
     // Link the complete EVAL-WHEN ending with NOTE-PACKAGE-FISHINESS.
     let source =
@@ -1951,11 +1977,11 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
-    // Close the surrounding EVAL-WHEN after ENSURE-PACKAGE-UNUSED.
+    // Close the surrounding EVAL-WHEN after PACKAGE-NAMES.
     let dummy = dir.join("dummy.lisp");
-    let (through_unused, _) = source.split_once("  (defun delete-package* ").unwrap();
+    let (through_names, _) = source.split_once("  (defun packages-from-names ").unwrap();
     let checks = include_str!("../../tests/asdf/dummy.lisp");
-    std::fs::write(&dummy, format!("{through_unused})\n{checks}")).unwrap();
+    std::fs::write(&dummy, format!("{through_names})\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
     let checks = include_str!("../../tests/asdf/fishiness.lisp");
     std::fs::write(&fish, format!("{prefix}\n{checks}")).unwrap();
@@ -1982,6 +2008,10 @@ fn asdf_package_lookup() {
                 "(T :INTERNAL T :EXTERNAL T NIL)\n(T :INTERNAL T :EXTERNAL T NIL)\n",
                 "(:INHERITED T T (NIL NIL NIL NIL) :INHERITED)\n",
                 "(:INHERITED T T (NIL NIL NIL NIL) :INHERITED)\n",
+                "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL T T T)\n",
+                "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL T T T)\n",
+                "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL NIL NIL T)\n",
+                "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL NIL NIL T)\n",
             )),
         );
         // The first list comes from a macro executing the host helpers.

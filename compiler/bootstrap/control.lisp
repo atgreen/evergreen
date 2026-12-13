@@ -79,7 +79,36 @@
                  ,@body
                  (,set ,tail (cdr ,tail))))))))))
 
+(defun expand-do-symbols (s form &key host)
+  (destructuring-bind (op (var &optional (pkg (standard-name s "*PACKAGE*")) result) &rest body) form
+    (unless (and (symbolp var) var (not (eq var t)) (not (keywordp var)))
+      (error "Invalid symbol iteration variable ~S" var))
+    (let* ((w (session-world s)) (tail (gensym "SYMBOLS")) (step (gensym "NEXT"))
+           (external (eq op (standard-name s "DO-EXTERNAL-SYMBOLS")))
+           (decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                        collect (pop body)))
+           (snapshot (if host `(target-package-symbols ',w ,pkg ,external)
+                         `(,(intern "%PACKAGE-SYMBOLS" (world-package-library w)) ,pkg ,external))))
+      (flet ((name (sym) (if host sym (standard-name s (symbol-name sym)))))
+        `(,(name 'block) nil
+           (let ((,tail ,snapshot) (,var nil))
+             ,@decls
+             ;; A nested LOOP would catch RETURN before the result form.
+             (,(name 'tagbody)
+                ,step
+                (if ,tail
+                    (progn
+                      (,(name 'setf) ,var (car ,tail))
+                      (,(name 'setf) ,tail (cdr ,tail))
+                      (,(name 'tagbody) ,@body)
+                      (,(name 'go) ,step))))
+             (,(name 'setf) ,var nil)
+             ,result))))))
+
 (defun install-conditionals (s)
+  (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
+    (setf (gethash (standard-name s op) (session-macros s))
+          (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))
   (setf (gethash (standard-name s "LOOP") (session-macros s))
         (lambda (form env) (declare (ignore env)) (expand-list-loop s form)))
   (setf (gethash (standard-name s "PUSH") (session-macros s))

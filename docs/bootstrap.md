@@ -81,6 +81,23 @@ visible names and the other proposed exports before installing any
 edge. Shared symbols and shadowed names are allowed. UNUSE-PACKAGE
 resolves all designators before changing either side of an edge.
 
+DO-SYMBOLS and DO-EXTERNAL-SYMBOLS evaluate the package once and take a
+snapshot before running the body. Both phases visit distinct symbols in
+symbol-name order. The native snapshot includes local bindings first and
+admits inherited external symbols only if FIND-SYMBOL returns that exact
+symbol. The bootstrap host enumerates only target keywords. The shared
+expansion provides a NIL block, a tagged body and a result form with the
+iteration variable bound to NIL. Removing the current symbol leaves the
+remaining traversal intact.
+
+DELETE-PACKAGE rejects a package with users before changing the registry.
+It removes use relationships, nicknames and the canonical name, and clears
+the home of symbols owned by that package. Imports in other packages keep
+their identity. A retained package object still satisfies PACKAGEP, has
+a NIL name and returns NIL on repeat deletion. The host driver limits
+deletion to private packages of the current target world. The supplied
+UIOP DELETE-PACKAGE* uses NUKE-SYMBOL before deletion when requested.
+
 The bootstrap registry lasts for one entry invocation. Symbol mutation
 lists are processed sequentially. Conflict restarts, package-local nicknames
 and preserving dynamic symbols across independent FASL loads remain

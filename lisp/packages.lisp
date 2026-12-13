@@ -57,9 +57,10 @@
 
 (defun %resolve (designator)
   (let ((pkg (find-package designator)))
-    (if pkg pkg (error 'package-error :package designator))))
+    (if (and pkg (%package-canonical pkg)) pkg (error 'package-error :package designator))))
 
-(defun %package-name (designator) (%package-canonical (%resolve designator)))
+(defun %package-name (designator)
+  (%package-canonical (if (packagep designator) designator (%resolve designator))))
 (defun %package-nicknames (designator) (%package-aliases (%resolve designator)))
 
 (defun %find-symbol (name &optional (designator *package*))
@@ -192,9 +193,13 @@
     parents))
 
 (defun %without (item items)
-  (let ((keep nil))
-    (loop for x in items do (unless (eq item x) (push x keep)))
-    keep))
+  ;; Keep canonical registry order without mutating a published spine.
+  (let* ((head (cons nil nil)) (tail head))
+    (loop for x in items do
+      (unless (eq item x)
+        (%write-cdr tail (list x))
+        (setf tail (cdr tail))))
+    (cdr head)))
 
 (defun %unuse-package (names &optional (designator *package*))
   (let ((pkg (%resolve designator)))
@@ -314,3 +319,80 @@
 (defun %shadow (names &optional (pkg *package*)) (%mutate :shadow names pkg))
 (defun %shadowing-import (symbols &optional (pkg *package*))
   (%mutate :shadowing-import symbols pkg))
+
+(defun %delete-package (designator)
+  (when (and (packagep designator) (not (%package-canonical designator)))
+    (return-from %delete-package nil))
+  (let* ((pkg (%resolve designator)) (names (%registry-names *registry*))
+         (entries (%package-entries pkg)))
+    (when (or (%package-users pkg) (eq pkg (find-package "COMMON-LISP"))
+              (eq pkg (find-package "KEYWORD")))
+      (%conflict pkg))
+    (let ((items (%table-values entries)))
+      (unuse-package (%package-uses pkg) pkg)
+      ;; Removing an import never detaches the symbol from its actual home.
+      (dotimes (i (length items))
+        (let ((symbol (cdr (svref items i))))
+          (when (eq pkg (symbol-package symbol))
+            (%change-home symbol nil)
+            (remhash symbol (%registry-homes *registry*))))))
+    (clrhash entries)
+    (loop for alias in (%package-aliases pkg) do (remhash alias names))
+    (remhash (%package-canonical pkg) names)
+    (setf (%registry-packages *registry*) (%without pkg (%registry-packages *registry*)))
+    (setf (%package-shadows pkg) nil)
+    (setf (%package-aliases pkg) nil)
+    (setf (%package-canonical pkg) nil)
+    t))
+
+(defun %name-before (a b)
+  (let ((i 0))
+    (loop while (not (eq i (length a))) do
+      (progn
+        (when (eq i (length b)) (return-from %name-before nil))
+        (let ((x (char-code (char a i))) (y (char-code (char b i))))
+          (unless (eq x y)
+            (return-from %name-before (typep (- y x) '(integer 1 1114111)))))
+        (setf i (+ i 1))))
+    (not (eq i (length b)))))
+
+(defun %merge-symbols (a b)
+  ;; Only the temporary list cells are rewired. The package entries and
+  ;; the hash chains remain intact, even if the body later uninterns a name.
+  (let* ((head (cons nil nil)) (tail head))
+    (loop while (and a b) do
+      (progn
+        (if (%name-before (car (car a)) (car (car b)))
+            (progn (%write-cdr tail a) (setf a (cdr a)))
+            (progn (%write-cdr tail b) (setf b (cdr b))))
+        (setf tail (cdr tail))))
+    (%write-cdr tail (or a b))
+    (cdr head)))
+
+(defun %package-symbols (designator external)
+  (let* ((pkg (%resolve designator)) (seen (make-hash-table :test 'eq))
+         (runs nil))
+    ;; Record local names first. A local binding masks every inherited
+    ;; symbol of that name, including a distinct symbol with the same name.
+    (loop for source in (cons pkg (unless external (%package-uses pkg))) do
+      (let ((items (%table-values (%package-entries source))))
+        (dotimes (i (length items))
+          (let* ((entry (svref items i)) (symbol (cdr entry)))
+            (when (and (or (and (eq source pkg) (not external)) (eq (car entry) :external))
+                       (not (gethash symbol seen)))
+              (let ((name (symbol-name symbol)))
+                (when (or (eq source pkg) (eq symbol (find-symbol name pkg)))
+                  (setf (gethash symbol seen) t)
+                  (push (list (cons name symbol)) runs))))))))
+    ;; Merge pairs of sorted runs until one remains. Cache the names above
+    ;; so the sort never needs to format a symbol twice.
+    (loop while (cdr runs) do
+      (let ((next nil))
+        (loop while runs do
+          (progn
+            (push (%merge-symbols (car runs) (car (cdr runs))) next)
+            (setf runs (cdr (cdr runs)))))
+        (setf runs next)))
+    (let ((result (car runs)))
+      (loop for tail on result do (%write-car tail (cdr (car tail))))
+      result)))
