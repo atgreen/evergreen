@@ -389,25 +389,7 @@ fn execute(
         );
     }
     if let Some(sink) = profile {
-        let mut batch = String::from("(:egcl-profile 1");
-        for (site, counts) in w.drain_profiles() {
-            batch.push_str(&format!(
-                " ({} {} {} {} {} {}",
-                site.definition,
-                site.revision,
-                site.operation,
-                site.kind,
-                counts.heat,
-                counts.other
-            ));
-            for (key, hits) in counts.keys.into_iter().zip(counts.hits) {
-                if hits != 0 {
-                    batch.push_str(&format!(" ({key} {hits})"));
-                }
-            }
-            batch.push(')');
-        }
-        batch.push(')');
+        let batch = w.drain_profile_batch();
         eprintln!("{batch}");
         writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
     }
