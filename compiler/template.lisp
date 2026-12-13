@@ -772,7 +772,11 @@
             (:selected
              (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
              (funcall encoder replacement c #'load-home #'store-home))
-            (:label (destructuring-bind (name) operands (mark-label c name)))
+            (:label
+             (destructuring-bind (name) operands
+               (mark-label c name)
+               (when (and shuffle (member name landings))
+                 (funcall shuffle :landing id c #'load-home #'store-home))))
             (:jump
              (destructuring-bind (name) operands
                (when (and *profile-t1* (assoc name (body-code-labels c)))

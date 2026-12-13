@@ -331,6 +331,19 @@
   (egcl.abi::save-test "EXIT-SHADOW-T1" 22 1 1 3 ops)
   (save-assigned "EXIT-SHADOW" (build-assigned-machine (test-core 1 3 ops) 22 1) nil t))
 
+(egcl.abi::save-test "REBIND-THROW" 401 1 1 1
+  '((1 :poll) (2 :save-values 0 0) (3 :throw 0) (4 :return)))
+(let ((ops '((1 :push-catch 0 done) (2 :save-call nil 1 0) (3 :pop-catch)
+             (4 :label done) (5 :bind-values 1 2) (6 :return 1 2))))
+  (egcl.abi::save-test "REBIND-CATCH-T1" 402 1 1 3 ops)
+  (save-assigned "REBIND-CATCH-T2" (build-assigned-machine (test-core 1 3 ops) 402 1) nil t))
+
+(let ((ops '((1 :push-catch 0 done) (2 :push-cleanup cleanup) (3 :save-call nil 1 0)
+             (4 :begin-cleanup) (5 :label cleanup) (6 :end-cleanup) (7 :pop-catch)
+             (8 :label done) (9 :bind-values 1 2) (10 :return 1 2))))
+  (egcl.abi::save-test "REBIND-CLEANUP-T1" 403 1 1 3 ops)
+  (save-assigned "REBIND-CLEANUP-T2" (build-assigned-machine (test-core 1 3 ops) 403 1) nil t))
+
 (load "../tests/profile-path.lisp")
 
 ;; The leaf's second addition may miss after an observable increment.

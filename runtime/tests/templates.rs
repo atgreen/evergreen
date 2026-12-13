@@ -107,6 +107,7 @@ fn native_pipeline() {
     check_osr(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
+    check_revoked_catch(&files);
     let mut loops = Window::reserve(1).unwrap();
     check_spill_publication(&files);
     let base = loops
@@ -687,6 +688,26 @@ fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(values[1], moved);
             assert_eq!(w.conses.nursery_bytes(), 16);
         }
+    }
+}
+
+fn check_revoked_catch(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(2).unwrap();
+    let thrower = w.install(body("REBIND-THROW")).unwrap();
+    let replacement = w.install(body("add2")).unwrap();
+    for (t1, t2) in [
+        ("REBIND-CATCH-T1", "REBIND-CATCH-T2"),
+        ("REBIND-CLEANUP-T1", "REBIND-CLEANUP-T2"),
+    ] {
+        w.bind(1, thrower).unwrap();
+        let base = w.install(body(t1)).unwrap();
+        let hot = w.install_specialized(body(t2), base, &[]).unwrap();
+        let (values, changed) =
+            unsafe { w.invoke_rebinding(hot, &[4], &mut [], thrower, 1, replacement) }.unwrap();
+        assert!(changed);
+        assert_eq!(values.unwrap(), [4, 4]);
+        assert_eq!(w.last_deopts, 1, "exceptional return bypassed revocation");
     }
 }
 

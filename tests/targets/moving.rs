@@ -280,7 +280,7 @@ fn main() {
 
 fn install(w: &mut Window, id: usize) -> usize {
     let (text, maps) = unit(id);
-    w.install_arm64(&text, &maps).unwrap()
+    w.install_arm64(&text, &maps).unwrap_or_else(|err| panic!("unit {id}: {err:?}"))
 }
 
 fn check_order(values: &[usize]) {
@@ -417,6 +417,15 @@ fn transfers() {
     assert_eq!(values[0], values[1]);
     assert_ne!(tag, values[0]);
     assert_eq!(w.conses.fields(values[0]), Some((4, 6)));
+    for id in [381, 382] {
+        w.bind(1, thrower).unwrap();
+        let hot = install(&mut w, id);
+        let (values, changed) =
+            unsafe { w.invoke_rebinding(hot, &[4], &mut [], thrower, 1, middle) }.unwrap();
+        assert!(changed);
+        assert_eq!(values.unwrap(), [4, 4]);
+        assert_eq!(w.last_deopts, 1, "exceptional return bypassed revocation");
+    }
     let sparse = install(&mut w, 51);
     let cell = w.conses.cons(10, 18).unwrap();
     let out = unsafe { w.invoke_values(sparse, &[cell], Some(&mut [])) }.unwrap();

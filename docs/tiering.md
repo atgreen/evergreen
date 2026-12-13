@@ -971,11 +971,17 @@ records and uses explicitly selected sites. Profile-driven selection
 and general control flow remain separate work under eg2-dik.7.
 
 The optional `:return-barriers` mode adds EGC1 relocation 20 at each
-normal after-call and after-poll continuation. Its R11 load checks one aligned RW
-invalidation word per installed version. The loader checks complete
-coverage, operation, phase, placement immediately after publication
-and the branch over the corresponding exit. Exceptional returns
-bypass both publication and the check. Forwarding has no continuation.
+normal after-call and after-poll continuation and at labels reached
+by local unwind dispatch. Its R11 load checks one aligned writable
+invalidation word per installed version. The loader checks coverage,
+operation, phase, placement and the branch over the corresponding exit.
+For a local catch, GO or cleanup, the unwinder first installs the
+destination's dynamic state and packet. A revoked frame then resumes
+at the corresponding T1 label, preserving both and consuming the
+transfer only once. AArch64 also guards those labels and keeps the OSR
+import address at the start of the guard when a loop header shares one.
+A transfer to an outer frame continues unwinding. Forwarding has no
+normal continuation.
 
 Phase 2 labels the instruction after the poll status check. EGC1
 relocation 21 resumes there. The loader requires a mapped return PC
