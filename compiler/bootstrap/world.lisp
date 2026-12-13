@@ -12,7 +12,7 @@
   (plists (make-hash-table :test #'eq))
   (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package
+  evaluator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
   package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
 
@@ -90,6 +90,9 @@
                     "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                     "NREVERSE" "/=" "MAP" "CONCATENATE" "COERCE" "IDENTITY"
                     "COUNT" "COUNT-IF" "FIND" "FIND-IF" "POSITION" "POSITION-IF"
+                    "WITH-INPUT-FROM-STRING" "MAKE-STRING-INPUT-STREAM" "FILE-POSITION"
+                    "READ-CHAR" "PEEK-CHAR" "READ-LINE" "*READ-EVAL*"
+                    "STREAM-ERROR" "STREAM-ERROR-STREAM" "END-OF-FILE"
                     "WITH-OUTPUT-TO-STRING" "MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING" "WRITE-CHAR" "WRITE-STRING"
                     "FORMAT" "TYPEP" "SUBTYPEP" "UPGRADED-ARRAY-ELEMENT-TYPE"
                     "MAKE-LOAD-FORM" "MACROEXPAND" "MACROEXPAND-1" "MACROLET" "SYMBOL-MACROLET"

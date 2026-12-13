@@ -125,6 +125,7 @@ fn compile_and_run(
             ),
             ("package", include_str!("../../../../lisp/packages.lisp")),
             ("mop", include_str!("../../../../lisp/mop.lisp")),
+            ("input", include_str!("../../../../lisp/input.lisp")),
             ("stream", include_str!("../../../../lisp/streams.lisp")),
             ("sequence", include_str!("../../../../lisp/sequences.lisp")),
             ("vector", include_str!("../../../../lisp/vectors.lisp")),

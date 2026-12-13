@@ -1,0 +1,67 @@
+;;; A source cursor holds the string itself, never an address into its
+;;; character data. The public file position is relative to START.
+(defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))
+  source start cursor end closed)
+
+(defun %make-string-input-stream (source &optional (start 0) end)
+  (%require (stringp source))
+  (let ((stop (or end (length source))))
+    (%require (and (typep start '(integer 0 4294967293))
+                   (typep stop '(integer 0 4294967293))
+                   (typep (- stop start) '(integer 0 4294967293))
+                   (typep (- (length source) stop) '(integer 0 4294967293))))
+    (%input source start start stop)))
+
+(defun %close-input (stream)
+  (setf (%input-closed stream) t))
+
+(defun %check-open (stream)
+  (when (%input-closed stream) (error 'stream-error :stream stream)))
+
+(defun %file-position (stream &optional position)
+  (%check-open stream)
+  (let ((start (%input-start stream)))
+    (if position
+        (let ((limit (- (%input-end stream) start)))
+          (let ((offset (case position (:start 0) (:end limit) (otherwise position))))
+            (%require (typep offset '(integer 0 4294967293)))
+            (when (typep (- limit offset) '(integer 0 4294967293))
+              (setf (%input-cursor stream) (+ start offset))
+              t)))
+        (- (%input-cursor stream) start))))
+
+(defun %eof (stream errorp value)
+  (if errorp (error 'end-of-file :stream stream) value))
+
+(defun %read-char (stream &optional (errorp t) value recursive)
+  (declare (ignore recursive))
+  (%check-open stream)
+  (let ((i (%input-cursor stream)))
+    (if (eq i (%input-end stream)) (%eof stream errorp value)
+        (let ((ch (char (%input-source stream) i)))
+          (setf (%input-cursor stream) (+ i 1))
+          ch))))
+
+(defun %peek-char (kind stream &optional (errorp t) value recursive)
+  (declare (ignore recursive))
+  (%check-open stream)
+  (%require (or (null kind) (eq kind t) (characterp kind)))
+  (loop while (not (eq (%input-cursor stream) (%input-end stream))) do
+    (let* ((i (%input-cursor stream)) (ch (char (%input-source stream) i)))
+      (when (or (null kind) (eq kind ch)
+                (and (eq kind t) (not (member ch '(#\Space #\Tab #\Newline #\Return #\Page)))))
+        (return-from %peek-char ch))
+      (setf (%input-cursor stream) (+ i 1))))
+  (%eof stream errorp value))
+
+(defun %read-line (stream &optional (errorp t) value recursive)
+  (declare (ignore recursive))
+  (%check-open stream)
+  (let* ((start (%input-cursor stream)) (end (%input-end stream))
+         (source (%input-source stream)) (i start))
+    (when (eq i end) (return-from %read-line (values (%eof stream errorp value) t)))
+    (loop while (and (not (eq i end)) (not (eq (char source i) #\Newline))) do (incf i))
+    (let ((line (make-string (- i start))))
+      (replace line source :start2 start :end2 i)
+      (setf (%input-cursor stream) (if (eq i end) i (+ i 1)))
+      (values line (eq i end)))))

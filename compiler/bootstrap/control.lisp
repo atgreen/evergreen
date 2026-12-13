@@ -241,6 +241,24 @@
                   ,(if string-form run
                        `(progn ,run (,(standard-name s "GET-OUTPUT-STREAM-STRING") ,stream)))
                   (,(intern "%CLOSE-OUTPUT" package) ,stream)))))))
+  ;; Evergreen's WITH-INPUT-FROM-STRING evaluates source, start and
+  ;; end once and updates the caller's place only on normal return.
+  (setf (gethash (standard-name s "WITH-INPUT-FROM-STRING") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op (var string &key (start 0) end index) &body body) form
+            (declare (ignore op))
+            (let* ((stream (gensym))
+                   (package (world-input-package (session-world s)))
+                   (run `(let ((,var ,stream)) ,@body)))
+              `(let ((,stream (,(standard-name s "MAKE-STRING-INPUT-STREAM") ,string ,start ,end)))
+                 (,(standard-name s "UNWIND-PROTECT")
+                  ,(if index
+                       `(,(standard-name s "MULTIPLE-VALUE-PROG1") ,run
+                         (,(standard-name s "SETF") ,index
+                          (,(intern "%INPUT-CURSOR" package) ,stream)))
+                       run)
+                  (,(intern "%CLOSE-INPUT" package) ,stream)))))))
   (install-place-macros s)
   (dolist (name '("CASE" "ECASE"))
     (setf (gethash (standard-name s name) (session-macros s))

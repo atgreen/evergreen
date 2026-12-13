@@ -52,6 +52,7 @@
          (numbers (define-package w "EGCL-NUMBERS" :use '("CL")))
          (lambdas (define-package w "EGCL-LAMBDA"))
          (library (define-package w "EGCL-ARRAY" :use '("CL")))
+         (inputs (define-package w "EGCL-INPUT" :use '("CL")))
          (streams (define-package w "EGCL-STREAMS" :use '("CL")))
          (packages (define-package w "EGCL-PACKAGES" :use '("CL")))
          (requested nil) (descriptors nil) (current-package nil) (initializers nil)
@@ -64,6 +65,8 @@
          (slots (make-hash-table :test #'equal)) (definitions (make-hash-table :test #'equal))
          (names (make-array 16 :adjustable t :fill-pointer 0)))
     ;; Keep private constructors outside the source reader's package map.
+    (setf (world-input-package w) inputs)
+    (remhash "EGCL-INPUT" (world-packages w))
     (setf (world-vector-package w) library (world-hash-package w) hashes)
     (setf (world-sequence-package w) sequences)
     (setf (world-condition-package w) conditions (world-stream-package w) streams)
@@ -229,6 +232,7 @@
                 for binding = (library-binding s symbol)
                 when binding do (allocate-slot binding)))
         (when (or (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+                  (position (standard-name s "*READ-EVAL*") (session-symbol-pool s))
                   (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
           (allocate-slot (intern "%FIND-PACKAGE" packages)))
         (when (some (lambda (n) (and (symbolp n) (eq (symbol-package n) packages))) names)
@@ -236,8 +240,8 @@
                 current-package (public-package-name w (world-current w))))
         ;; NTHCDR can signal TYPE-ERROR. Resolve its condition calls
         ;; before deciding whether to load the condition library.
-        (loop for package in (list packages mop numbers sequences conditions streams hashes library)
-              for text in (list *package-source* *mop-source* *number-source* *sequence-source* *condition-source* *stream-source* *hash-source* *vector-source*)
+        (loop for package in (list packages mop inputs numbers sequences conditions streams hashes library)
+              for text in (list *package-source* *mop-source* *input-source* *number-source* *sequence-source* *condition-source* *stream-source* *hash-source* *vector-source*)
               for ordinal from (1+ (length providers))
               when (some (lambda (n) (and (symbolp n) (eq (symbol-package n) package))) names)
               do (let ((current (world-current w)))
