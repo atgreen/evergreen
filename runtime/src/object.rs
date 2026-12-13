@@ -223,6 +223,23 @@ fn inline_target(
     Ok(t)
 }
 
+// Both OSR and recovery preserve the raw count at [rsp], even when
+// alignment leaves the frame size unchanged. Return the verified length.
+pub(super) fn frame_adjustment(code: &[u8], ranged: bool, homes: u32) -> Option<usize> {
+    let (adj, len) = if ranged {
+        if code.get(..4)? != [0x48, 0x8b, 0x04, 0x24]
+            || code.get(11..15)? != [0x48, 0x89, 0x04, 0x24]
+        {
+            return None;
+        }
+        (&code[4..11], 15)
+    } else {
+        (code.get(..7)?, 7)
+    };
+    let size = ((homes + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    (adj[..3] == [0x48, 0x8d, 0xa5] && adj[3..] == size.wrapping_neg().to_le_bytes()).then_some(len)
+}
+
 // Check the complete no-poll stack adjustment ending at a resume fixup.
 // The immediate home count distinguishes equally padded frame sizes.
 fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError> {
@@ -244,19 +261,7 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
         return Err(LoadError::Resume);
     }
     let count = u32::from_le_bytes(code[n - 5..n - 1].try_into().unwrap());
-    let adj = if ranged {
-        if code[..4] != [0x48, 0x8b, 0x04, 0x24] || code[11..15] != [0x48, 0x89, 0x04, 0x24] {
-            return Err(LoadError::Resume);
-        }
-        &code[4..11]
-    } else {
-        &code[..7]
-    };
-    if count > homes || adj[..3] != [0x48, 0x8d, 0xa5] {
-        return Err(LoadError::Resume);
-    }
-    let size = ((count + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
-    if adj[3..] != size.wrapping_neg().to_le_bytes() {
+    if count > homes || frame_adjustment(code, ranged, count).is_none() {
         return Err(LoadError::Resume);
     }
     Ok(count * WORD)
@@ -610,7 +615,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let operation = r.word()?;
         let kind = r.word()?;
         let pc = r.word()?;
-        if matches!(kind, 3 | 4) && !ranged {
+        if matches!(kind, 3 | 4) {
             if kind == 3 {
                 if prev != Some((operation, pc))
                     || !osr_entries.is_empty()
@@ -629,7 +634,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                     return Err(LoadError::Resume);
                 }
                 osr_entries.push(
-                    crate::osr::target(operation, pc, homes, text, &patches, &resumes)
+                    crate::osr::target(operation, pc, homes, ranged, text, &patches, &resumes)
                         .ok_or(LoadError::Resume)?,
                 );
             }
