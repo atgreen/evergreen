@@ -235,6 +235,20 @@
 
 #+egcl
 (progn
+  (defun %integerp (x) (typep x 'fixnum))
+
+  (defun %minusp (x)
+    (%less (if (typep x 'ratio) (%numerator x) x) 0))
+
+  (defun %integer-length (x)
+    (%require (typep x 'fixnum))
+    (let ((n (if (%minusp x) (%lognot x) x)) (bits 0))
+      (dolist (shift '(32 16 8 4 2 1))
+        (let ((upper (%ash n (- 0 shift))))
+          (unless (eq upper 0)
+            (setf n upper bits (+ bits shift)))))
+      (+ bits n)))
+
   (defun %/ (x &optional (y nil supplied) &rest more)
     (if supplied
         (let ((result (%rational-divide x y)))

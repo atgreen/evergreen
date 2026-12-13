@@ -170,6 +170,13 @@
               ((eq mode :every) t)
               (t (%finish kind out n)))))))
 
+;;; Keep callback operations with the other mapping functions. LOOP takes
+;;; a stable key snapshot so callbacks may delete the current entry.
+(defun %maphash (function table)
+  (loop for key being the hash-keys of table using (hash-value value)
+        do (funcall function key value))
+  nil)
+
 (defun %map-into (dest fn &rest sources)
   (%map-sequences nil fn sources :into dest))
 
@@ -236,7 +243,7 @@
 
 ;;; Snapshot the active elements. A fresh marker cannot collide with NIL
 ;;; or any element supplied by the caller.
-(defun %filter (seq start end backwards count drop)
+(defun %filter (seq start end backwards count drop &optional (replacement nil replacep))
   (let* ((n (length seq)) (limit (if end (%size end) n))
          (width (%size (- limit (%size start))))
          (index (if backwards (- limit 1) start))
@@ -248,8 +255,8 @@
     (dotimes (i width)
       (when (eq count 0) (return-from %filter (%compact seq data skip n)))
       (when (funcall drop (aref data index))
-        (setf (aref data index) skip)
-        (setf n (- n 1))
+        (setf (aref data index) (if replacep replacement skip))
+        (unless replacep (setf n (- n 1)))
         (if count (setf count (- count 1))))
       (setf index (if backwards (- index 1) (+ index 1))))
     (%compact seq data skip n)))
@@ -595,3 +602,85 @@
             (setf tail last)))
         (setf parts (cdr parts))))
     (if tail (progn (%write-cdr tail (car parts)) head) (car parts))))
+
+;;; Adapted from Evergreen lib/boot.lisp. Reuse the target bounds and
+;;; snapshot machinery for specialized vectors and list traversal.
+(defun %substitute (new old seq &key key (test #'eql supplied) (test-not nil negate)
+                                    (start 0) end count from-end)
+  (%require (not (and supplied negate)))
+  (%filter seq start end from-end count
+           (lambda (x)
+             (let ((value (if key (funcall key x) x)))
+               (if negate (not (funcall test-not old value)) (funcall test old value))))
+           new))
+
+(defun %acons (key datum alist) (cons (cons key datum) alist))
+
+(defun %pairlis (keys data &optional alist)
+  (dolist (key keys)
+    (%require (consp data))
+    (setf alist (%acons key (car data) alist) data (cdr data)))
+  (%require (null data))
+  alist)
+
+(defun %copy-tree (tree)
+  (let* ((head (list nil)) (tail head))
+    (loop while (consp tree) do
+      (setf tail (%write-cdr tail (list (%copy-tree (car tree)))) tree (cdr tree)))
+    (%write-cdr tail tree)
+    (cdr head)))
+
+(defun %make-list (n &key initial-element)
+  (let ((out nil))
+    (dotimes (i (%size n) out) (push initial-element out))))
+
+(defun %butlast (xs &optional (n 1))
+  (%require (and (listp xs) (typep n '(unsigned-byte 62))))
+  (let ((lead xs) (result nil))
+    (loop while (not (eq n 0)) do
+      (progn (unless (consp lead) (return-from %butlast nil))
+             (setf lead (cdr lead) n (- n 1))))
+    (loop while (consp lead) do
+      (progn (push (car xs) result) (setf xs (cdr xs) lead (cdr lead))))
+    (nreverse result)))
+
+(defun %member-if (predicate xs &key key)
+  (loop while xs do
+    (let ((x (car xs)))
+      (when (funcall predicate (if key (funcall key x) x)) (return-from %member-if xs))
+      (setf xs (cdr xs))))
+  nil)
+
+(defun %reduce (fn seq &key key from-end (start 0) end (initial-value nil supplied))
+  (let* ((n (%span seq start end)) (cells (listp seq))
+         (cursor (if cells (nthcdr start seq)))
+         (index (if from-end (+ start n) start))
+         (result initial-value))
+    (when (and cells from-end)
+      (let ((back nil))
+        (dotimes (i n) (push (car cursor) back) (setf cursor (cdr cursor)))
+        (setf cursor back)))
+    (dotimes (i n)
+      (when from-end (decf index))
+      (let* ((item (if cells (car cursor) (aref seq index)))
+             (value (if key (funcall key item) item)))
+        (setf result (cond ((not supplied) value)
+                           (from-end (funcall fn value result))
+                           (t (funcall fn result value)))
+              supplied t))
+      (when cells (setf cursor (cdr cursor)))
+      (unless from-end (incf index)))
+    (if supplied result (funcall fn))))
+
+(defun %char= (first &rest chars)
+  (%require (characterp first))
+  (dolist (ch chars t)
+    (%require (characterp ch))
+    (unless (eq first ch) (return-from %char= nil))))
+
+(defun %string= (left right &key (start1 0) end1 (start2 0) end2)
+  (let* ((a (string left)) (b (string right)) (n (%span a start1 end1)))
+    (unless (eq n (%span b start2 end2)) (return-from %string= nil))
+    (dotimes (i n t)
+      (unless (eq (char a (+ start1 i)) (char b (+ start2 i)))
+        (return-from %string= nil)))))

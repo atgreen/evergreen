@@ -81,7 +81,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("INTEGERP" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "SUBTYPEP" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "PEEK-CHAR" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
@@ -99,12 +99,13 @@ slots. Assign each ID before following any edge, including backedges."
                       ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
                            (member name '(rest nth nthcdr))
                            (assoc op *sequence-scans* :test #'equal)
-                           (member op '("ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "MAP-INTO" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
+                           (member op '("ACONS" "COPY-TREE" "MAKE-LIST" "PAIRLIS" "BUTLAST" "MEMBER-IF"
+                                        "REDUCE" "SUBSTITUTE" "STRING=" "CHAR=" "ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "MAPHASH" "MAP-INTO" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
                                         "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
                                         "SET-DIFFERENCE" "REMOVE-DUPLICATES"
                                         "SORT" "STRING-EQUAL" "CHAR-UPCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
                        (world-sequence-package w))
-                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "MAPHASH" "REMHASH" "CLRHASH"
+                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
                                     "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
                        (world-hash-package w)))))
