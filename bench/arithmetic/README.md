@@ -432,6 +432,55 @@ were 1.0063 [0.9600, 1.0983] and 1.0151 [0.9737, 1.0423].
 Only BOUNDS4 timed an extra schedule assertion, so these measurements
 cannot isolate the cost of the pass.
 
+## Register preferences and loop placement on x86-64
+
+TIES4 enables copy and two-address preferences on top of BOUNDS4.
+The arithmetic loop now holds its sum in RDX through all four additions.
+Two copies to R8 at 0x1b4 and 0x208 disappeared, as did one preheader
+copy. This shifts the poll from 0xf2 to 0xef. On SIDE the header shifts
+from 0x106 to 0x100. Reassigning the trained graphs with each prefix of
+the ten-register bank produced the same spill slot counts under either
+policy. Arithmetic used five slots with zero registers and one fewer
+per added register down to zero. SIDE started at six slots.
+
+Both studies used the same Core Ultra 7 255H, Linux CPU 0, seed 771,
+21 randomized blocks and T1 training protocol as the bounds study.
+Each sample runs for at least 200 ms. Other verification ran on the
+same machine during portions of the studies. Ratios below use paired
+samples and 95% bootstrap intervals.
+
+[Unpadded results](ssa-ties-x64.csv) and [profiles](ssa-ties-x64.profiles)
+show a regression despite fewer instructions. Arithmetic shrank from
+760 to 751 bytes and from 11 to 10.5 instructions per element. Median
+time rose from 0.2311 to 0.2428 ns per element, paired ratio 1.0665
+[1.0306, 1.0793]. Cycles rose from 1.010 to 1.077, ratio 1.0667
+[1.0645, 1.0679]. SIDE shrank from 912 to 894 bytes and from 13.5 to
+12.5 instructions. Its wall ratio was 1.0057 [0.9532, 1.0177] and its
+cycle ratio was 1.0022 [1.0012, 1.0030]. Host compilation plus installation
+took 737.3 to 829.0 µs on arithmetic (1.0584 [0.9917, 1.0945]) and
+913.8 to 902.6 µs on SIDE (0.9994 [0.9776, 1.0464]).
+
+[Matched results](ssa-matched-x64.csv) and [profiles](ssa-matched-x64.profiles)
+use MATCH4, which requests padding before binding the header label.
+The experiment checks the installed backedge targets against BOUNDS4.
+The padding executes only on initial entry. These offsets are controls
+specific to the measured kernels and stay in the benchmark driver.
+
+Three bytes of padding on arithmetic and six on SIDE restore the
+original header offsets. Arithmetic took 0.2125 to 0.2135 ns per element
+(1.0013 [0.9528, 1.0383]) and 1.012 to 1.009 cycles (0.9970 [0.9943,
+0.9980]). SIDE took 0.2647 to 0.2563 ns (0.9736 [0.9489, 1.0044])
+and 1.263 to 1.262 cycles (0.9989 [0.9982, 0.9995]). Compile and
+install ratios were 1.0240 [0.9507, 1.0660] and 0.9857 [0.9000, 1.0165].
+The matched run emitted a host warning while loading an unrelated
+rotation variant before timing. After fixing that variant, replay
+checked all six installed disassemblies and both training profiles.
+
+Both matched wall intervals include parity. The results show placement
+sensitivity and leave the exact microarchitectural cause open. The
+two studies ran separately. Keep the preference experimental until a
+general placement policy works across kernels and caller layouts.
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
@@ -439,7 +488,7 @@ writes its installed code disassembly to the build directory.
 
 ```sh
 mkdir -p build
-for experiment in loops alignments unroll groups declared direct polls ranges phis bounds
+for experiment in loops alignments unroll groups declared direct polls ranges phis bounds ties matched
 do
   python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
   python3 bench/report.py --"$experiment" "build/$experiment.csv"

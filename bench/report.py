@@ -106,8 +106,8 @@ def policies(data, candidate="SPEC", reference=None):
                     counters.append(f"{per:.4g} {key}/op")
             print(f"{name:11} {elapsed:.4f} ns/op  {a}/{b} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
                   *counters)
-        if "PHI4" in groups:
-            latest = "BOUNDS4" if "BOUNDS4" in groups else "PHI4"
+        if "PHI4" in groups or "BOUNDS4" in groups:
+            latest = next(t for t in ("MATCH4", "TIES4", "BOUNDS4", "PHI4") if t in groups)
             old, new = groups[reference], groups[latest]
             ratio, lo, hi = confidence([p["compile"]/r["compile"] for p, r in zip(new, old)])
             before, after = (median(row["compile"] for row in rows)/1000 for rows in (old, new))
@@ -134,7 +134,7 @@ if __name__ == "__main__":
     if sys.argv[1].startswith("--"):
         from pairs import STUDIES
         study = sys.argv[1][2:]
-        references = {"bounds": "PHI4", "phis": "RANGE4", "ranges": "POLL4", "polls": "DIRECT4", "direct": "ENTRY4", "entry": "PGO", "moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
+        references = {"matched": "BOUNDS4", "ties": "BOUNDS4", "bounds": "PHI4", "phis": "RANGE4", "ranges": "POLL4", "polls": "DIRECT4", "direct": "ENTRY4", "entry": "PGO", "moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
         policies(read(Path(sys.argv[2]), STUDIES[study]),
                  "EGCL" if study == "declared" else "SPEC", references.get(study))
     elif not summarize(read(Path(sys.argv[1]))):

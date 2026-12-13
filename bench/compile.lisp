@@ -1,7 +1,7 @@
 ;;; Loaded after the cross-compiler and generated ABI definitions.
 (in-package #:egcl.xc)
 ;; Training loads the T1 compiler alone. T2 defines these dynamic switches.
-(declaim (special *group-distance-proof* *hoist-loop-tests*))
+(declaim (special *prefer-ties* *group-distance-proof* *hoist-loop-tests*))
 
 (defun benchmark-cores ()
   (let* ((s (new-session))
@@ -53,7 +53,7 @@
                         collect (list (incf id) :branch-eq (third op) slot limit))))
     core))
 
-(defun trained-body (path workload core id group hoist)
+(defun trained-body (path workload core id group hoist match-header)
   (let* ((*read-eval* nil)
          (batch (with-open-file (in (merge-pathnames (format nil "~A.profile" workload) path))
                   (prog1 (read in) (assert (eq :end (read in nil :end))))))
@@ -79,14 +79,19 @@
       (assert (= copies (count :guard-add guards :key #'second)))
       (assert (= copies (loop for block across (machine-function-blocks machine)
                               sum (count :add block :key #'machine-op-opcode)))))
-    (emit-assigned-x64 machine)))
+    ;; Match the recorded BOUNDS4 header offsets modulo a cache line.
+    (if match-header
+        (let ((offset (if (equal workload "SIDE") #x106 #xf2)))
+          (emit-assigned-x64 machine :layout
+            (x64-loop-layout machine :origin (mod (- offset) 64) :boundary 64 :budget 63)))
+        (emit-assigned-x64 machine))))
 
 (defun compile-pair (path workload tier)
   ;; The host compiler is already loaded. Include target reading, lowering,
   ;; the required baseline bodies and any second-tier emission in this clock.
   (flet ((enabled (first-tier)
            ;; Each successive study enables one more general optimizer pass.
-           (let ((order '("DIRECT4" "TEST4" "POLL4" "RANGE4" "PHI4" "BOUNDS4")))
+           (let ((order '("DIRECT4" "TEST4" "POLL4" "RANGE4" "PHI4" "BOUNDS4" "TIES4" "MATCH4")))
              (member tier (member first-tier order :test #'equal) :test #'equal)))
          (now () (multiple-value-bind (s n) (sb-unix:clock-gettime sb-unix:clock-monotonic)
                    (+ (* s 1000000000) n)))
@@ -118,10 +123,12 @@
                                 (*split-polls* (enabled "POLL4"))
                                 (*group-distance-proof* (enabled "RANGE4"))
                                 (*coalesce-phis* (enabled "PHI4"))
-                                (*hoist-loop-tests* (enabled "BOUNDS4")))
+                                (*hoist-loop-tests* (enabled "BOUNDS4"))
+                                (*prefer-ties* (enabled "TIES4")))
                             (trained-body path workload core id
                                           (not (member tier '("PGO" "ENTRY") :test #'equal))
-                                          (or *direct-operands* (eql 0 (search "ENTRY" tier))))))
+                                          (or *direct-operands* (eql 0 (search "ENTRY" tier)))
+                                          (equal tier "MATCH4"))))
                          ((member tier '("FOUR" "TOP" "BOTTOM" "TOP-T2" "BOTTOM-T2") :test #'equal)
                           (let* ((rotate (eql 0 (search "BOTTOM" tier)))
                                  (group (equal tier "FOUR"))
