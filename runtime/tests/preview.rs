@@ -1175,6 +1175,8 @@ fn adjustable_vectors() {
             )),
         );
         assert!(trace.contains("deoptimizations=0"), "{trace}");
+        let trace = call("hidden-child", Ok("0\n64\n\"live7\"\n63\n"));
+        assert!(trace.contains("string-moves=2 "), "{trace}");
         call("pressure", Ok("T\n:LIVE\nT\n8194\nT\n254\n255\n2\n65537\n"));
         for entry in [
             "bad-fill",

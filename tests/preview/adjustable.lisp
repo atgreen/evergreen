@@ -50,3 +50,20 @@
 (defun bad-byte ()
   (vector-push-extend 256 (make-array 0 :adjustable t :fill-pointer 0
                                        :element-type '(unsigned-byte 8))))
+
+(defun hide-child (v)
+  ;; Return before collecting so only the slot on the second card keeps
+  ;; the freshly formatted string and its enclosing vector reachable.
+  (setf (aref v 63) (vector (format nil "live~D" 7)))
+  nil)
+
+(defun hidden-child ()
+  (let ((v (make-array 64 :adjustable t :fill-pointer 0)))
+    (make-array 8192)
+    (make-array 8192)
+    (hide-child v)
+    (make-array 8192)
+    (make-array 8192)
+    (make-array 8192)
+    (values (length v) (setf (fill-pointer v) 64)
+            (svref (vector-pop v) 0) (length v))))

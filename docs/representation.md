@@ -101,7 +101,10 @@ payload word. Allocation rounds up to 16 bytes. The collector copies
 the entire allocation as a leaf and transfers identity hashes. Layout
 9 uses instance tag 5 and three traced slots in order. They hold a simple
 backing vector, the tagged fill pointer or NIL, and the adjustability flag.
-Only the private vector library constructs these descriptors. Growth
+Only the private vector library constructs these descriptors. All general
+element slots up to capacity are traced, including those past the fill
+pointer. VECTOR-POP and shrinking the fill pointer leave references in
+place because AREF can still observe them. Packed bytes remain untraced. Growth
 publishes a new backing through the descriptor's slot barrier. AREF
 stores into general vectors mark the backing object's card, including
 when a descriptor and its backing belong to different generations.
