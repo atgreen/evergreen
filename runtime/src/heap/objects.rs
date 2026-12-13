@@ -295,8 +295,17 @@ impl Objects {
             blocks[size - 1].0[1] = 0;
         }
         if !bits.is_multiple_of(64) {
+            // Keep the first BITS % 64 bits in memory order: whole bytes,
+            // then the low bits of the next byte. On a little-endian host
+            // this is the low end of the word; on big-endian the high end.
+            let keep = bits % 64;
+            let mask = std::array::from_fn(|byte| match keep.saturating_sub(byte * 8) {
+                0 => 0,
+                n if n >= 8 => 0xff,
+                n => (1u8 << n) - 1,
+            });
             let last = count as usize - 1;
-            blocks[last / 2].0[last % 2] &= (1usize << (bits % 64)) - 1;
+            blocks[last / 2].0[last % 2] &= usize::from_ne_bytes(mask);
         }
         self.insert(Object::PackedVector(blocks.into_boxed_slice().into()))
     }
@@ -936,7 +945,9 @@ mod tests {
                     panic!()
                 };
                 assert_eq!(data[1].0, [dead, usize::MAX]);
-                assert_eq!(data[2].0, [if bits { 1 } else { 255 }, 0]);
+                // Only the first payload byte of the final word survives.
+                let first = usize::from_ne_bytes([if bits { 1 } else { 255 }, 0, 0, 0, 0, 0, 0, 0]);
+                assert_eq!(data[2].0, [first, 0]);
                 assert!(!heap.store_element(roots[0], 0, 2));
             }
             heap.collect(&mut [], true).unwrap();
