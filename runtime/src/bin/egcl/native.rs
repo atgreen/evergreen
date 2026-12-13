@@ -325,11 +325,6 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "s390x")
-        && (!matches!(args[3], "T1" | "T2-stack" | "T2" | "T2-assigned" | "T2-osr") || profile)
-    {
-        return Err("profiling is not available on s390x yet".into());
-    }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
     // In profile mode the compiler closes its output after the unit and
