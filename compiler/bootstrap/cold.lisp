@@ -173,6 +173,15 @@
       (helper "STORE-VALUE" #'store-value)
       (helper "COERCE" #'coerce)
       (helper "GETHASH" #'gethash)
+      (helper "<" #'<)
+      (helper ">" #'>)
+      (helper "<=" #'<=)
+      (helper ">=" #'>=)
+      (helper "ZEROP" #'zerop)
+      (helper "SEARCH" #'search)
+      (helper "MAKE-STRING-OUTPUT-STREAM" #'make-string-output-stream)
+      (helper "GET-OUTPUT-STREAM-STRING" #'get-output-stream-string)
+      (helper "WRITE-STRING" #'write-string)
       (helper "=" #'=)
       (helper "RANDOM" #'random)
       (helper "PLUSP" #'plusp)
@@ -364,8 +373,10 @@
                               (position (standard-name s "*READ-EVAL*") (session-symbol-pool s))
                               (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
                       (slot (library-binding s (standard-name s "FIND-PACKAGE"))))
-                    (let ((current (world-current world)) (source s))
+                    (let ((current (world-current world)) (source s)
+                          (package-session nil) (package-target nil))
                       (unwind-protect
+                          (progn
                            (dolist (library libraries)
                              (when (needed (car library))
                                (setf s (cold-library-session source)
@@ -374,10 +385,11 @@
                                (with-input-from-string (input (funcall (cdr library)))
                                  (process-source s input))
                                (when (eq (car library) (world-package-library world))
-                                 (setf entry (cold-package-entry s entry (package-descriptors world)
-                                                                 (public-package-name world current)
-                                                                 (reverse initializers))
-                                       initializers nil))
+                                 ;; Reserve the wrapper now so outer dynamic
+                                 ;; bindings still surround package setup.
+                                 (setf package-session s package-target entry
+                                       entry (intern "%RUN" (car library)))
+                                 (slot entry))
                                (when (eq (car library) (world-number-package world))
                                  (let ((args (gensym)) (run (intern "%RUN" (car library))))
                                    (install-definition s
@@ -395,6 +407,15 @@
                                           (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
                                             (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
                                    (setf entry run)))))
+                           ;; Later libraries can introduce &KEY names.
+                           ;; Publish their exact identities in KEYWORD.
+                           (when package-session
+                             (setf s package-session
+                                   (world-current world) (world-package-library world))
+                             (cold-package-entry s package-target (package-descriptors world)
+                                                 (public-package-name world current)
+                                                 (reverse initializers))
+                             (setf initializers nil)))
                         (setf (world-current world) current s source)))))
         (setf (session-on-action s) nil (session-load-initializer s) nil))
       (let* ((pair (gethash entry slots))

@@ -534,6 +534,11 @@ mutual recursion. Calling an empty cell signals an error. Computed
 symbol calls consult the active helper table. Ordinary file bodies
 continue to use native linkage slots.
 
+The cold linker reserves the package entry before wrapping it with
+number and condition bindings. It snapshots the registry after reading
+all selected libraries so their keyword parameters and the reader's
+interned keywords share symbol identity.
+
 Trusted cold files enable #. through COMPILE-HELPER and validate
 the result with LITERAL-GRAPH. The standalone lambda reader leaves
 the evaluator disabled. The reader still checks *READ-EVAL* and skips

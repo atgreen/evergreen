@@ -117,6 +117,13 @@ cat >disabled.lisp <<'LISP'
 LISP
 if file disabled.lisp >actual 2>trace; then exit 1; fi
 grep -Fq 'Target read-time evaluation disabled' trace || { cat trace >&2; exit 1; }
+# :START2 and :END2 first occur in the linked sequence library.
+cat >bounds.lisp <<'LISP'
+(defmacro bounded () (search "bc" "abcabc" :start2 2 :end2 6))
+(defun main () (bounded))
+LISP
+file bounds.lisp >actual
+diff -u <(echo 4) actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual
