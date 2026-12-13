@@ -47,7 +47,7 @@ const GRAPH_CHECK: &str = concat!(
     include_str!("../../../../compiler/live.lisp"),
     "\n",
     include_str!("../../../../compiler/assign.lisp"),
-    "\n(setf *graph-check* #'build-assigned-machine *stack-emitter* #'emit-selected-stack)\n"
+    "\n(setf *graph-check* #'build-assigned-machine *graph-emitter* #'emit-selected-stack)\n"
 );
 const PREVIEW: &str = include_str!("../../../../compiler/preview.lisp");
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
@@ -55,6 +55,7 @@ Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2] [--trace] [--entry N
        egcl [--profile] [--provider FILE]... [--tier T1|T2] [--trace] --eval FORM
        egcl --version
 --profile collects a T1 sample batch on stderr.
+Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Default entry MAIN, default tier T1. Requires SBCL. Use trusted sources only.";
 
 fn compile_and_run(
@@ -75,10 +76,14 @@ fn compile_and_run(
     let mut input = child.stdin.take().unwrap();
     let written = (|| {
         input.write_all(COMPILER.as_bytes())?;
-        if args[3] == "T2-stack"
+        if matches!(args[3], "T2-stack" | "T2-assigned")
             || (args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1"))
         {
             input.write_all(GRAPH_CHECK.as_bytes())?;
+        }
+        if args[3] == "T2-assigned" {
+            input.write_all(include_bytes!("../../../../compiler/assigned-x64.lisp"))?;
+            input.write_all(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n")?;
         }
         if profile {
             input.write_all(GRAPH_CHECK.as_bytes())?;
@@ -322,6 +327,8 @@ fn execute(
     if trace {
         let tier = if tier == "T2-stack" {
             "T2 mode=stack"
+        } else if tier == "T2-assigned" {
+            "T2 mode=assigned"
         } else {
             tier
         };
@@ -426,6 +433,7 @@ pub(super) fn run() -> Result<(), String> {
                     "t1" | "template" => "T1",
                     "t2" | "optimized" => "T2",
                     "ssa" => "T2-stack",
+                    "allocated" => "T2-assigned",
                     _ => return Err(format!("unknown tier {name}")),
                 };
             }

@@ -54,6 +54,16 @@ and emits unchecked fixnum operations when both tags and bounds are
 known. Other operations use the shared templates. It reports
 `tier=T2 mode=stack` in traces.
 
+On Linux x86-64, `--tier allocated` executes the same general T2 graph
+with physical registers, spill slots and edge moves. It reports
+`tier=T2 mode=assigned`. Both diagnostics use the shared templates for
+calls and polls. Neither diagnostic performs speculative inlining or
+OSR. The usual `--tier T2` still uses the preview optimizer.
+
+```sh
+target/release/egcl --tier allocated --trace --script tests/preview/sum.lisp 100
+```
+
 ## Compiling several files
 
 ```sh
