@@ -239,6 +239,36 @@
 (defun s390-compare-nil (c reg)
   (s390-rxy c #xe321 reg +exec-nil+ 13))                 ; CLG
 
+;; RISBG R1,R2,I3,I4|zero,I5: rotate R2 left I5 and insert bits I3..I4,
+;; clearing the rest. It keeps every other register intact.
+(defun s390-risbg (c r1 r2 start end rotate)
+  (octets c #xec (logior (ash r1 4) r2) start (logior #x80 end) rotate #x55))
+
+(defun s390-single-cast (c op failure)
+  ;; R2 holds the operand. A tagged unsigned word is in [0, 2^33) and
+  ;; even. Integer shifts preserve every NaN payload, signaling ones too.
+  (ecase op
+    (:bits-single
+     (s390-ri c #xa71 2 +fixnum-mask+)                   ; TMLL
+     (s390-branch c 7 failure)
+     (octets c #xeb #x82 0 33 0 #x0c)                    ; SRLG R8,R2,33
+     (s390-rre c #xb902 8 8)                             ; LTGR
+     (s390-branch c 7 failure)
+     (octets c #xeb #x22 0 31 0 #x0d)                    ; SLLG R2,R2,31
+     (s390-ril c #xc09 2 +single-tag+))                  ; IILF
+    (:single-bits
+     (s390-ril c #xc2f 2 +single-tag+)                   ; CLFI low word
+     (s390-branch c 7 failure)
+     (octets c #xeb #x22 0 31 0 #x0c))))                 ; SRLG R2,R2,31
+
+(defun s390-bit-address (c)
+  ;; R8 holds the tagged index 2I. Leave the byte offset I/8 in R8 and
+  ;; the bit number I mod 8 in R0. Bit I is bit I mod 8 of byte I/8,
+  ;; counting from the least significant bit, as on x86-64.
+  (octets c #xeb #x88 0 1 0 #x0c)                        ; SRLG R8,R8,1
+  (s390-risbg c 0 8 61 63 0)                             ; R0 = I & 7
+  (octets c #xeb #x88 0 3 0 #x0c))                       ; SRLG R8,R8,3
+
 (defun s390-check-simple-string (c failure)
   (s390-check-tag c +heap-tag+ failure)
   (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
@@ -324,12 +354,18 @@
            (s390-rxy c #xe316 2 disp 2 8))                ; LLGF
           ((= layout +bmp-string-layout+)
            (s390-rxy c #xe391 2 disp 2 8))                ; LLGH
+          ((= layout +bit-vector-layout+)
+           (s390-bit-address c)
+           (s390-rxy c #xe390 2 disp 2 8)                 ; LLGC
+           (s390-lgr c 8 0)
+           (octets c #xeb #x22 #x80 0 0 #x0c)             ; SRLG R2,R2,0(R8)
+           (s390-risbg c 2 2 63 63 0))                    ; R2 &= 1
           (t (assert (or (= layout +latin1-string-layout+) (= layout +octet-vector-layout+)))
              (octets c #xeb #x88 0 1 0 #x0c)              ; SRLG R8,R8,1
              (s390-rxy c #xe390 2 disp 2 8)))))           ; LLGC
 
 (defun s390-array-tag (c layout)
-  (cond ((= layout +octet-vector-layout+)
+  (cond ((or (= layout +octet-vector-layout+) (= layout +bit-vector-layout+))
          (octets c #xeb #x22 0 1 0 #x0d))                 ; SLLG R2,R2,1
         ((/= layout +simple-vector-layout+)
          (octets c #xeb #x22 0 4 0 #x0d)                  ; SLLG R2,R2,4
@@ -400,11 +436,13 @@
       (if-layout +simple-vector-layout+ words)
       (case op
         (:array-size
+         (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
          (s390-check-simple-string c failure))
         ((:svref :svstore) (s390-branch c 15 failure))
         (otherwise
-         (let ((octets (gensym)))
+         (let ((octets (gensym)) (bits (gensym)))
+           (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (s390-string-ref c load-index failure t) (s390-branch c 15 done))
                  (store-character
@@ -413,6 +451,36 @@
                   (funcall store-character)
                   (s390-branch c 15 done))
                  (t (s390-branch c 15 failure)))
+           (mark-label c bits)
+           (index)
+           (if load-byte
+               (let ((clear (gensym)) (write (gensym)))
+                 ;; Store only tagged 0 or 1. R0, R1 and R3-R5 are free:
+                 ;; stores happen only in templates, with values in homes.
+                 (funcall load-byte)                      ; R3 = tagged value
+                 (s390-ri c #xa7f 3 2)                    ; CGHI R3,2
+                 (s390-branch c 8 write)
+                 (s390-rre c #xb902 3 3)                  ; LTGR
+                 (s390-branch c 7 failure)
+                 (mark-label c write)
+                 (s390-bit-address c)
+                 (s390-rxy c #xe390 5 (- 16 +heap-tag+) 2 8) ; LLGC R5
+                 (s390-lgr c 4 0)
+                 (s390-lghi c 1 1)
+                 (octets c #xeb #x11 #x40 0 0 #x0d)       ; SLLG R1,R1,0(R4)
+                 (s390-rre c #xb902 3 3)                  ; LTGR R3
+                 (s390-branch c 8 clear)
+                 (s390-rre c #xb981 5 1)                  ; OGR R5,R1
+                 (s390-rxy c #xe372 5 (- 16 +heap-tag+) 2 8) ; STCY
+                 (s390-branch c 15 done)
+                 (mark-label c clear)
+                 (s390-ril c #xc07 1 -1)                  ; XILF: invert low word
+                 (s390-rre c #xb980 5 1)                  ; NGR R5,R1
+                 (s390-rxy c #xe372 5 (- 16 +heap-tag+) 2 8)) ; STCY
+               (progn
+                 (s390-array-payload c +bit-vector-layout+)
+                 (s390-array-tag c +bit-vector-layout+)))
+           (s390-branch c 15 done)
            (mark-label c octets)
            (index)
            (if load-byte
@@ -450,17 +518,17 @@
        (s390-compare-nil c 2)
        (s390-branch c 8 failure))
       (:elements (s390-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :string)
+      ((:fill :octets :bits :string)
        (assert (= 2 (length inputs)))
        (load-input 2 (first inputs))
        (s390-fixnum-guard c 0 (- #xffffffff 2) failure)
-       (when (eq mode :octets)
+       (when (member mode '(:octets :bits))
          (load-input 2 (second inputs))
-         (s390-fixnum-guard c 0 255 failure))
+         (s390-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
        (when (eq mode :string)
          (load-input 2 (second inputs))
          (s390-check-tag c +character-tag+ failure))
-       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3))
+       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
                          inputs homes transfer))
       ((:store :svstore :char-store)
        (destructuring-bind (owner index value) inputs
@@ -594,14 +662,23 @@
                (s390-branch c 15 miss))
         (:character (s390-check-tag c +character-tag+ miss))
         (:function (s390-check-tag c +callable-tag+ miss))
+        (:single-float (s390-ril c #xc2f 2 +single-tag+) ; CLFI low word
+                       (s390-branch c 7 miss))
         (:octet-vector (s390-check-octet-vector c miss))
         (:string (s390-unwrap-vector c) (s390-check-simple-string c miss))
         (:simple-string (s390-check-simple-string c miss))
-        ((:symbol :simple-vector)
+        ((:symbol :simple-vector :ratio :double-float :complex :bit-vector :simple-bit-vector)
+         (when (eq kind :bit-vector) (s390-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (s390-check-tag c +heap-tag+ miss)
          (s390-layout c 2 +heap-tag+)
-         (s390-ril c #xc2f 8 (if (eq kind :symbol) +symbol-layout+ +simple-vector-layout+))
+         (s390-ril c #xc2f 8 (ecase kind
+                               (:symbol +symbol-layout+)
+                               ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
+                               (:complex +complex-layout+)
+                               (:double-float +double-layout+)
+                               (:ratio +ratio-layout+)
+                               (:simple-vector +simple-vector-layout+)))
          (s390-branch c 7 miss))))
     (mark-label c hit)
     (funcall load-truth)
@@ -1307,6 +1384,11 @@
            (destructuring-bind (home index) operands
              (s390-special c op index (lambda () (load-home 6 home)) transfer)
              (when (eq op :read-special) (store-home home 2))))
+          (:bind-progv
+           (control +ctrl-progv+ (first operands))
+           (s390-sil c #xe558 +exec-pending+ 13 0)        ; CGHSI
+           (s390-branch c 7 transfer))
+          (:end-progv (control +ctrl-end-progv+))
           (:unbind-special (control +ctrl-unbind+))
           ((:push-block :push-tags)
            (destructuring-bind (dst &rest targets) operands
@@ -1366,13 +1448,70 @@
            (destructuring-bind (dst descriptor &rest inputs) operands
              (s390-structure c descriptor inputs homes bad-list transfer)
              (store-home dst 2)))
-          ((:format :key-call :symbol-cell)
+          ((:format :key-call :process-env :install-code :symbol-cell)
            (destructuring-bind (dst plan &rest inputs) operands
              (s390-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                                   (:process-env +exec-process-env+)
+                                   (:install-code +exec-install-code+)
                                    (:symbol-cell +exec-symbol-cell+))
                                plan inputs homes transfer)
              (store-home dst 2)))
           (:environment (assert (eql id (caar operations))))
+          ((:rational-divide :rational-numerator :rational-denominator)
+           (destructuring-bind (dst lhs &optional rhs) operands
+             ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+             (load-home 3 lhs)
+             (if rhs (load-home 4 rhs) (s390-lghi c 4 0))
+             (s390-lgr c 2 13)
+             (s390-lghi c 5 (ecase op (:rational-divide 2) (:rational-numerator 3)
+                              (:rational-denominator 4)))
+             (s390-call-helper c +exec-arithmetic+)
+             (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI
+             (s390-branch c 7 transfer)
+             (store-home dst 2)))
+          ((:words-double :make-complex)
+           (destructuring-bind (dst a b) operands
+             (s390-buffer-call c +exec-instance+
+                               (if (eq op :words-double) +double-layout+ +complex-layout+)
+                               (list a b) homes transfer)
+             (store-home dst 2)))
+          ((:complex-real :complex-imag :double-low :double-high)
+           (destructuring-bind (dst value) operands
+             (load-home 2 value)
+             (s390-check-tag c +heap-tag+ bad-list)
+             (s390-layout c 2 +heap-tag+)
+             (s390-ril c #xc2f 8 (if (member op '(:complex-real :complex-imag))
+                                    +complex-layout+ +double-layout+))
+             (s390-branch c 7 bad-list)
+             (ecase op
+               (:complex-real (s390-lg c 2 (- 8 +heap-tag+) 2))
+               (:complex-imag (s390-lg c 2 (- 16 +heap-tag+) 2))
+               ;; The binary64 word is big-endian: high half first.
+               ((:double-low :double-high)
+                (s390-rxy c #xe316 2 (- (if (eq op :double-low) 12 8) +heap-tag+) 2) ; LLGF
+                (octets c #xeb #x22 0 1 0 #x0d)))            ; SLLG R2,R2,1
+             (store-home dst 2)))
+          ((:bits-single :single-bits)
+           (destructuring-bind (dst value) operands
+             (load-home 2 value)
+             (s390-single-cast c op bad-list)
+             (store-home dst 2)))
+          (:code-char
+           (destructuring-bind (dst value) operands
+             (let ((scalar (gensym)) (done (gensym)))
+               (load-home 2 value)
+               (s390-fixnum-guard c 0 #x10ffff bad-list)
+               ;; All surrogate code points share the same high bits.
+               (octets c #xeb #x82 0 12 0 #x0c)             ; SRLG R8,R2,12
+               (s390-ri c #xa7f 8 27)                       ; CGHI R8,27
+               (s390-branch c 7 scalar)
+               (s390-lg c 2 +exec-nil+ 13)
+               (s390-branch c 15 done)
+               (mark-label c scalar)
+               (octets c #xeb #x22 0 3 0 #x0d)              ; SLLG R2,R2,3
+               (s390-ri c #xa5b 2 +character-tag+)          ; OILL
+               (mark-label c done)
+               (store-home dst 2))))
           (:cell-store (s390-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
            (destructuring-bind (dst body env) operands
@@ -1431,7 +1570,8 @@
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. The unwinder has installed the target's dynamic
       ;; state and packet before it returns a landing number.
-      (when (or landings (find :bind-special operations :key #'second))
+      (when (or landings (find :bind-special operations :key #'second)
+                (find :bind-progv operations :key #'second))
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (s390-ril c #xc2c 2 i)                   ; CGFI R2,I

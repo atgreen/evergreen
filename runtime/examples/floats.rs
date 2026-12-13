@@ -35,5 +35,22 @@ fn main() {
     .map(|key| install(&mut w, key));
     single::reuse(&mut w, &reuse);
     single::pressure(&mut w, &pressure);
-    println!("single-float checks passed");
+    // The same checks as templates.rs for the newer scalar operations.
+    let mut bindings = Window::with_symbols(1, 1).unwrap();
+    let scopes = ["PROGV-T1", "PROGV-T2"].map(|key| install(&mut bindings, key));
+    single::progv(&mut bindings, &scopes);
+    let pair = |w: &mut Window, name: &str| {
+        [format!("{name}-T1"), format!("{name}-T2")].map(|key| install(w, &key))
+    };
+    let chars = pair(&mut w, "CHARACTER");
+    single::characters(&mut w, &chars);
+    let ratios = pair(&mut w, "RATIONAL");
+    single::rationals(&mut w, &ratios);
+    let complexes = pair(&mut w, "COMPLEX");
+    single::complexes(&mut w, &complexes);
+    let doubles = pair(&mut w, "F64-CAST");
+    single::doubles(&mut w, &doubles);
+    let casts = pair(&mut w, "F32-CAST");
+    single::casts(&mut w, &casts);
+    println!("scalar checks passed");
 }
