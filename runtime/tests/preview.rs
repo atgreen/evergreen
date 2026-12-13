@@ -1081,3 +1081,25 @@ fn ordinary_structures() {
         );
     }
 }
+
+#[test]
+fn quoted_cons_graphs() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/literals.lisp"
+    );
+    for tier in ["T1", "T2"] {
+        let trace = run(
+            &["--tier", tier, "--trace", "--script", script],
+            Ok(concat!(
+                "T\nT\nT\nT\nT\nT\n:START\n((A . B) (A . B))\n",
+                "(-4611686018427387904 4611686018427387903 #\\Z \"λ\" NIL :OK (A B . C))\n"
+            )),
+        );
+        assert!(trace.contains("deoptimizations=0"), "{trace}");
+        run(
+            &["--tier", tier, "--eval", "'#1=(42 . #1#)"],
+            Err("circular list"),
+        );
+    }
+}

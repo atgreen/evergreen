@@ -4,20 +4,23 @@
 (let ((*read-eval* nil) (names nil))
   (dolist (path '("compiler/front.lisp" "compiler/optimize.lisp"
                   "compiler/regalloc.lisp" "compiler/interface.lisp"
-                  "compiler/bootstrap/reader.lisp"))
+                  "compiler/bootstrap/reader.lisp" "compiler/bootstrap/expand.lisp"))
     (with-open-file (input path)
       (loop for start = (file-position input) for line = (read-line input nil nil)
             while line when (eql 0 (search "(defstruct " line)) do
               (file-position input start)
               (let* ((head (second (read input)))
                      (end (file-position input)))
-                (push (if (consp head) (first head) head) names)
-                (file-position input start)
-                (loop while (< (file-position input) end) do (write-char (read-char input)))
-                (terpri)))))
+                (let ((name (if (consp head) (first head) head)))
+                  ;; SESSION also needs adjustable vectors and hash tables.
+                  (unless (eq name 'session)
+                    (push name names)
+                    (file-position input start)
+                    (loop while (< (file-position input) end) do (write-char (read-char input)))
+                    (terpri)))))))
   (assert (equal (reverse names)
                  '(core-function ssa-value ssa-node join edge frame-state graph
-                   allocation placement register-plan inline-export comma link))))
+                   allocation placement register-plan inline-export comma link environment))))
 
 (write-line "
 (defun main ()
@@ -30,7 +33,8 @@
          (plan (make-register-plan :target :x64 :placements place)))
     (setf (ssa-node-before node) state)
     (setf (ssa-node-output node) value)
-    (values (core-function-name (graph-core graph))
+    (values (environment-policy (environment nil :shadowed t))
+            (core-function-name (graph-core graph))
             (core-function-recovery core)
             (ssa-value-home (ssa-node-output (graph-entry graph)))
             (frame-state-depth (ssa-node-before (placement-node
