@@ -137,6 +137,16 @@ cat >element.lisp <<'LISP'
 LISP
 file element.lisp >actual
 diff -u <(printf '(3 2 1)\n"xx"\nCHARACTER\nCHARACTER\nBIT\n(UNSIGNED-BYTE 8)\nT\n') actual
+cat >numeric-types.lisp <<'LISP'
+(defun main ()
+  (let ((n 0))
+    (values (typep (progn (incf n) (/ 3 2)) 'real) n
+            (typep (complex 1 2) 'real) (typep (complex 1 2) 'number)
+            (typep :a 'number) (typep nil 'boolean)
+            (typep t 'boolean) (typep 1 'boolean))))
+LISP
+file numeric-types.lisp >actual
+diff -u <(printf 'T\n1\nNIL\nT\nNIL\nT\nT\nNIL\n') actual
 file unit.lisp 39 >actual
 diff -u <(printf '42\n40\n') actual
 file load.lisp 31 >actual

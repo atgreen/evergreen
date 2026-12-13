@@ -187,7 +187,10 @@
       (helper "REPLACE" #'replace)
       (helper "POSITION-IF" #'position-if)
       (helper "SUBTYPEP" #'subtypep)
-      (helper "REDUCE" #'reduce)
+      (helper "REDUCE"
+              (lambda (fn sequence &rest options)
+                (apply #'reduce (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn)
+                       sequence options)))
       (helper "CAR" #'car)
       (helper "CDDR" #'cddr)
       (helper "CDR" #'cdr)
