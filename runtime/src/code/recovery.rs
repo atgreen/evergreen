@@ -213,6 +213,7 @@ struct Osr {
     entry_pc: usize,
     callers: usize,
     inherited: usize,
+    entry_packets: usize,
     visits: usize,
     pc: usize,
     target: usize,
@@ -296,6 +297,7 @@ impl Window {
             entry_pc: start + original.start + entry.return_pc as usize,
             callers,
             inherited: 0,
+            entry_packets: usize::from(original.metadata.rest_start.is_some()),
             visits: 0,
             pc: start + original.start + checkpoint.return_pc as usize,
             target,
@@ -349,9 +351,17 @@ unsafe fn admit(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         return 0;
     }
     if pc == osr.entry_pc {
+        // The ranged prologue has already captured &rest. That packet
+        // belongs to this activation and may be consumed before the loop.
+        let depth = unsafe { (*exec.packets.cast::<super::Packets>()).depth() };
+        let Some(inherited) = depth.checked_sub(osr.entry_packets) else {
+            osr.fp = None;
+            osr.stats.refused = Some(Refusal::PacketDepth);
+            return 0;
+        };
         osr.fp = Some(fp);
         osr.visits = 0;
-        osr.inherited = unsafe { (*exec.packets.cast::<super::Packets>()).depth() };
+        osr.inherited = inherited;
         return 0;
     }
     if pc != osr.pc || osr.fp != Some(fp) {

@@ -34,23 +34,23 @@ pub(super) fn target(
     operation: u32,
     pc: u32,
     total: u32,
+    ranged: bool,
     text: &[u8],
     patches: &[(u32, Destination)],
     states: &[Resume],
 ) -> Option<Entry> {
-    let header = text.get(pc as usize..pc as usize + 20)?;
+    let header = text.get(pc as usize..pc as usize + 11)?;
     let homes = word(&header[1..]);
     let depth = word(&header[7..]);
-    if homes > total
-        || header[0] != 0xb8
-        || header[5..7] != [0x41, 0xbb]
-        || header[11..14] != [0x48, 0x8d, 0xa5]
-        || word(&header[14..]) != (total * WORD).next_multiple_of(ALIGNMENT).wrapping_neg()
-        || header[18..] != [0x31, 0xc0]
-    {
+    if homes > total || header[0] != 0xb8 || header[5..7] != [0x41, 0xbb] {
         return None;
     }
-    let mut at = pc as usize + 20;
+    let mut at = pc as usize + 11;
+    at += crate::object::frame_adjustment(text.get(at..)?, ranged, total)?;
+    if text.get(at..at + 2)? != [0x31, 0xc0] {
+        return None;
+    }
+    at += 2;
     let slot = |at: usize| -> Option<u32> {
         let disp = word(text.get(at + 3..at + 7)?).wrapping_neg();
         if !disp.is_multiple_of(WORD) {

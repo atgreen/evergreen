@@ -1326,6 +1326,29 @@ fn assigned_arithmetic_guard() {
 
 #[test]
 fn forced_loop_entry() {
+    let ranged = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/osr-ranged.lisp"
+    );
+    for (args, result, exits) in [(vec!["10"], "20\n", 0), (vec!["10", "1/2"], "5\n", 8)] {
+        let mut cmd = vec![
+            "--tier",
+            "osr",
+            "--trace",
+            "--entry",
+            "optional-loop",
+            "--script",
+            ranged,
+        ];
+        cmd.extend(args);
+        let log = run(&cmd, Ok(result));
+        assert!(log.contains("osr-refusal=None"), "{log}");
+        assert!(log.contains(&format!("deoptimizations={exits} ")), "{log}");
+        assert!(
+            log.contains(&format!("osr-entries={} ", exits + 1)),
+            "{log}"
+        );
+    }
     let log = run(
         &["--tier", "osr", "--trace", "--script", SUM, "100"],
         Ok("4950\n"),
