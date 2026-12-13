@@ -137,16 +137,22 @@ target/release/egcl --tier T2 --entry spread --script tests/preview/stack-argume
 
 [Simple vectors](../tests/preview/vectors.lisp) can hold arbitrary tagged
 values. VECTOR evaluates its elements left to right. MAKE-ARRAY takes a
-single fixnum dimension, an optional literal element type T and an
-optional `:initial-element`. An omitted initializer currently yields
-NIL. Adjustable arrays, fill pointers, specialized element types,
-displacement and `:initial-contents` are outside this path.
+single fixnum dimension, an optional literal element type T or
+`'(unsigned-byte 8)` and an optional `:initial-element`. The preview
+initializes general elements to NIL and octets to zero by default.
+Adjustable arrays, fill pointers, displacement and `:initial-contents`
+are outside this path.
 
 Both tiers support AREF, SVREF and their two-argument SETF places on
 simple vectors. The place operands are saved before evaluating the
 value. Type and bounds guards run before mutation. ARRAY-TOTAL-SIZE
-reads the size of a simple vector or string. LENGTH also walks proper
-lists. Return elements or lengths to the diagnostic printer.
+reads the size of a simple vector, octet vector or string. LENGTH also
+walks proper lists. Return elements or lengths to the diagnostic printer.
+
+[Packed octet vectors](../tests/preview/octets.lisp) support AREF and
+its SETF writer. SVREF requires a simple vector of general elements.
+A constant `(vector (unsigned-byte 8))` type works in TYPEP and
+structure slots. Values outside 0 through 255 fail before the store.
 
 ```sh
 target/release/egcl --tier T2 --script tests/preview/vectors.lisp
@@ -284,8 +290,8 @@ target/release/egcl --tier T2 --eval '(char-code (char "aλ😀" 2))'
 This returns 128512. CHAR and SCHAR index Unicode scalars in all three
 [literal widths](representation.md#headers-layout-lifetime-and-identity-hashes)
 and in generated strings. Both use the same bounds-checked operation
-because all preview strings are simple. The optimized AREF path assumes
-a simple vector and transfers to baseline on a string. Destructive string
+because all preview strings are simple. T2 can read packed bytes directly.
+An AREF specialized for simple vectors transfers to T1 on a layout miss. Destructive string
 updates and displaced arrays are still unsupported.
 
 The reader accepts a single literal character such as `#\a` or `#\😀`,

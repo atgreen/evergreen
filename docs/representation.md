@@ -94,7 +94,14 @@ padding. An old vector's elements 61 and 62 occupy different 512-byte
 cards. The private packed argument buffer remains separately owned by
 the calling convention.
 
-The bootstrap heap accepts ordinary instance layout IDs from 8 through
+Packed octet vectors use heap tag 7 and layout 8. The second word holds
+the tagged byte count. Payload bytes follow contiguously. The header
+counts whole words including the two-word prefix and the last partial
+payload word. Allocation rounds up to 16 bytes. The collector copies
+the entire allocation as a leaf and transfers identity hashes. Layout
+9 is reserved for adjustable vectors.
+
+The bootstrap heap accepts ordinary instance layout IDs from 10 through
 #xffffffff. Each heap records the logical width on first allocation and
 rejects conflicting widths for its lifetime. The low 32 bits of the header
 hold the ID. The high 32 count the header and tagged slots in words,
