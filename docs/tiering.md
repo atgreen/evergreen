@@ -426,7 +426,30 @@ return through a recovered caller that shadows a special binding.
 The T1 owner then runs cleanup and delivers the saved values. Separate
 source tests exercise a cleanup that replaces the original throw,
 normal cleanup, RETURN-FROM and GO. T2 still declines local landing
-blocks. Inline reconstruction remains open under eg2-n1l.
+blocks.
+
+### Forced inline recovery on AArch64
+
+Both backends check the flattened recovery recipe against the original
+SSA snapshots. Each parent contributes its after-call live values
+except the result that T1 will commit. The leaf contributes its
+before-state. Packet depths add across these logical frames.
+
+On Arm the reserved gaps between consecutive slices of tagged homes
+become the saved X29 and X30 pairs. Restore live homes in parallel,
+keeping SP below the entire flattened frame. For each parent, ADR sets
+X9 to a local child stub. Branch to the original T1 BLR X9 instruction
+so X30 gets the existing mapped return PC. The stub writes the saved
+pair in the gap and advances X29. Only the last stub sets SP to the
+canonical leaf extent and branches to the failing operation. No helper,
+poll or allocation intervenes. Returning from the leaf now runs each
+original T1 result consumer in turn.
+
+The Linux musl QEMU tests use explicit straight-line paths with distinct
+revision-one bodies, up to six arguments and at most 32 total words
+including spills. They rebind each callee and replace the leaf while
+the reconstructed callers are suspended. Physical Arm validation
+remains open under eg2-n1l. Automatic selection belongs to eg2-dik.7.
 
 ### Assigned x86-64 frame exits
 
