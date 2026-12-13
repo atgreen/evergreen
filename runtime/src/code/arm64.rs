@@ -40,7 +40,7 @@ const fn helper_load(offset: u32) -> u32 {
 
 // Verify a BLR X9 poll independently of its map. The disabled branch
 // must skip both halves of the same register-to-root transfer.
-fn poll_sequence(before: &[u32], after: &[u32], homes: u32) -> bool {
+fn poll_sequence(before: &[u32], after: &[u32], homes: u32, revocable: bool) -> bool {
     let [prefix @ .., 0xaa1c03e0, 0xaa1d03e1, 0x10000042] = before else {
         return false;
     };
@@ -56,6 +56,10 @@ fn poll_sequence(before: &[u32], after: &[u32], homes: u32) -> bool {
         if store == 0xb40000e9 + ((n as u32) << 6) {
             return prefix[..prefix.len() - n - 1].ends_with(&[helper_load(EXEC_POLL)])
                 && reloads.len() >= n
+                // Enabled and disabled paths join after the last reload.
+                // The ordinary relocation pass checks LDR, CBZ and the
+                // matching kind-2 record at this exact ADRP.
+                && (!revocable || reloads[n..].starts_with(&[0x90000009, 0xf9400129]))
                 && prefix[prefix.len() - n..]
                     .iter()
                     .zip(reloads)
@@ -279,6 +283,7 @@ impl Unit {
         let scalar_end = if ranged { size } else { total * 8 };
         let mut sites = Vec::new();
         let mut required = Vec::new();
+        let revocable = records.chunks_exact(3).any(|r| r[1] == 2);
         let mut managed_call = None;
         for (i, &insn) in code.iter().enumerate() {
             let pc = i as u32 * 4;
@@ -366,7 +371,7 @@ impl Unit {
                     Site::Return,
                     if after.starts_with(&CAPTURE) { 5 } else { 3 },
                 )
-            } else if poll_sequence(before, &code[i + 1..], self.homes) {
+            } else if poll_sequence(before, &code[i + 1..], self.homes, revocable) {
                 (Site::Poll, 4)
             } else if before.ends_with(&[
                 helper_load(EXEC_CHECKPOINT),

@@ -359,7 +359,7 @@
              (loop for (dst home) in (osr-edge-imports edge)
                    do (move dst (list :slot home)))
              (line "b ~A" (label (osr-edge-label edge))))
-           (poll (id &optional allocation)
+           (poll (id)
              (assert installable)
              (let ((done (label (gensym))) (pc (label (gensym))))
                (line "ldr x9,[x28,#~D]" egcl.abi::+exec-poll+)
@@ -376,7 +376,7 @@
                (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
                      do (move reg slot))
                (line "~A:" done)
-               (unless allocation (continuation id t))))
+               (continuation id t)))
            (cons-space ()
              (line "ldr x0,[x28,#~D]" egcl.abi::+exec-cons-next+)
              (line "ldr x9,[x28,#~D]" egcl.abi::+exec-cons-end+)
@@ -701,7 +701,9 @@
                    (let ((ready (label (gensym))))
                      (cons-space)
                      (line "b.ne ~A" ready)
-                     (poll id t)
+                     ;; Recovery lands after the poll and before reading
+                     ;; the new nursery cursor or updating any Lisp home.
+                     (poll id)
                      (cons-space)
                      (line "b.eq ~A" (label storage-error-label))
                      (line "~A:" ready))
