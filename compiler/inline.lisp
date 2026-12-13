@@ -177,28 +177,37 @@
          (definition (cfg-definition cfg))
          (sites (inline-job-sites job))
          (guards (inline-job-guards job))
+         (misses nil)
          (recipes (assignment-recipes (machine-function-assignment machine))))
-    (flet ((encode (kind id c load store)
-             ;; Entry dominates every clone. Only the root exists and
-             ;; its original arguments still occupy their T1 homes.
-             (when (eq kind :entry)
-               (let ((root (first (gethash id sites))))
-                 (assert (and root (zerop (inline-frame-base root))))
-                 (emit-inline-exit c (core-function-homes core) (list root)))
-               (return-from encode))
-             (let ((fail (gensym)) (done (gensym))
-                   (recipe (gethash (list definition 1 id :before) recipes)))
-               (when (eq kind :guard)
-                 (destructuring-bind (slot expected) (gethash id guards)
-                   (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
-                   (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
-                   (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
-                   (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 done)
-                   (egcl.abi::mark-label c fail)))
-               (check-inline-recipe (gethash id sites) recipe)
-               (restore-tagged-homes c core recipe load store)
-               (emit-inline-exit c (core-function-homes core) (gethash id sites))
-               (egcl.abi::mark-label c done))))
+    (labels ((exit-at (id c load store)
+               (let ((recipe (gethash (list definition 1 id :before) recipes))
+                     (frames (gethash id sites)))
+                 (check-inline-recipe frames recipe)
+                 (restore-tagged-homes c core recipe load store)
+                 (emit-inline-exit c (core-function-homes core) frames)))
+             (encode (kind id c load store)
+               (ecase kind
+                 (:entry
+                  ;; Only the root exists before the first operation.
+                  ;; Flattening numbers sites from one. Rotation may
+                  ;; place the old latch jump first in machine order.
+                  (let ((root (first (gethash 1 sites))))
+                    (assert (and root (zerop (inline-frame-base root))))
+                    (emit-inline-exit c (core-function-homes core) (list root))))
+                 (:guard
+                  (destructuring-bind (slot expected) (gethash id guards)
+                    (let ((fail (gensym)))
+                      (egcl.abi::octets c #x4c #x8b #x1d) (egcl.abi::reference c 5 slot)
+                      (egcl.abi::octets c #x4c #x3b #x1d) (egcl.abi::reference c 6 expected)
+                      (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
+                      (push (cons fail id) misses))))
+                 (:exit (exit-at id c load store))
+                 (:stubs
+                  ;; A hit falls through. The miss edge still reads the
+                  ;; allocation at the guard, before any child moves.
+                  (loop for (label . site) in (nreverse misses) do
+                    (egcl.abi::mark-label c label)
+                    (exit-at site c load store))))))
       (emit-assigned-x64 machine :inline-encoder #'encode))))
 
 (defun compile-inline-path (path &key (bank (register-bank :x64)))

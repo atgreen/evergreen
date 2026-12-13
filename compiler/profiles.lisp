@@ -248,9 +248,13 @@ All incoming values of a phi must qualify, including every backedge."
         (dolist (exit (natural-loop-exits region))
           (let* ((block (arc-from exit))
                  (test (car (last (bb-instructions block))))
-                 (body (find :next (bb-outgoing block) :key #'arc-kind)))
-            (when (and (eq :exit (arc-kind exit)) test
-                       (member (instruction-op test) '(:exit-ge :exit-lt))
+                 (op (and test (instruction-op test)))
+                 ;; Rotation reverses the branch. Counts still describe
+                 ;; the original comparison's body and exit edges.
+                 (body (find :next (bb-outgoing block)
+                             :key (lambda (edge) (comparison-edge op (arc-kind edge))))))
+            (when (and (member op '(:exit-ge :exit-lt))
+                       (eq :exit (comparison-edge op (arc-kind exit)))
                        body (>= (or (arc-samples body) 0) 256))
               (setf (gethash test tests) t))))))
     tests))
@@ -341,7 +345,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                           :group (and group (grouping-policy snapshot target)))
     (let* ((weights (apply-profile-weights cfg snapshot))
            (machine (select-machine-function cfg regions analysis target :profile)))
-      (when (and hoist (not rotate)) (hoist-loop-guards machine analysis))
+      (when hoist (hoist-loop-guards machine analysis))
       (values (attach-assignment (attach-liveness machine) (register-bank target))
               weights analysis))))
 
@@ -410,11 +414,13 @@ and recovery uses for precisely the arithmetic guards we actually emit."
   (let ((path (profiled-inline-path cfg snapshot resolve))
         (def (cfg-definition cfg)))
     (when path
-      (let* ((job (prepare-inline-job
+      (let* ((*prefer-ties* (eq target :x64))
+             (job (prepare-inline-job
                    path target (register-bank target)
                    (lambda (core sites)
                      (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
-                                             :target target :hoist (eq target :x64)))))
+                                             :target target :rotate (eq target :x64)
+                                             :hoist (eq target :x64)))))
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
              (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))

@@ -709,8 +709,11 @@
              (poll (disabled id)
                ;; Assigned T2 publishes register roots only on the slow edge.
                (let ((return (gensym)))
-                 (emit #x49 #x8b #x47 +exec-poll+ #x48 #x85 #xc0)
+                 ;; The execution owns this helper slot. Load the call
+                 ;; address only when the poll requests service.
+                 (emit #x49 #x83 #x7f +exec-poll+ 0)
                  (branch #x84 disabled)
+                 (emit #x49 #x8b #x47 +exec-poll+)
                  (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
                  (emit #x4c #x89 #xff #x48 #x89 #xee ; exec and FP
                        #x48 #x8d #x15)               ; exact return PC

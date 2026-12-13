@@ -22,6 +22,19 @@
     (verify-cfg-ssa cfg)
     machine))
 
+;; Rotation swaps the taken and fallthrough paths. Only actual body
+;; visits count toward the threshold for hoisting the signed test.
+(flet ((hot-p (body exit)
+         (let* ((batch `(:egcl-profile 1 (220 1 5 ,egcl.abi::+profile-branch+
+                                               ,(+ body exit) 0 (1 ,body) (2 ,exit))))
+                (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t)))
+                (machine (build-profiled-machine (rotation-core) 220 1 snapshot :rotate t))
+                (ops (core-function-operations (cfg-core (machine-function-cfg machine)))))
+           (assert (eq :exit-lt (second (assoc 5 ops))))
+           (assoc 1 (machine-function-entry-checks machine)))))
+  (assert (hot-p 256 1))
+  (assert (not (hot-p 255 300))))
+
 ;; The recurrence can use either operand of ADD and pass through copies.
 ;; A changing bound, unrelated producer or counter on the right of SUB
 ;; cannot justify the same induction.
