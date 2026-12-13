@@ -24,8 +24,7 @@ impl Window {
         args: &[usize],
     ) -> Result<Vec<usize>, usize> {
         assert!(self.helpers.is_some());
-        let prefix = unsafe { self.enter(id, args, Some(&mut []), None, false) }?;
-        Ok(self.copy_values(prefix))
+        unsafe { self.invoke_allocating(id, args) }
     }
 
     /// Installed bodies, collections at helper PCs and rewritten pool slots.

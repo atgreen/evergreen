@@ -4,7 +4,7 @@
   (defun path-values ()
     (let* ((p (literal-path)) (g (path-graph)) (q (aref g 0))
            (direct #3=#p"shared") (nested '(#3#)))
-      (dotimes (i 30000) (cons i nil))
+      (dotimes (i 300000) (cons i nil))
       (list (eq direct (car nested)) (pathnamep p) (namestring p) (eq p (literal-path))
             (namestring q) (eq q (car (aref g 1))) (eq q (cdr (aref g 1)))
             (eq g (aref g 2)) (eq g (path-graph))

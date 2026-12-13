@@ -67,8 +67,16 @@ impl Window {
             rebind: Some((pc, slot, self.callable(replacement)?)),
             ..Default::default()
         };
-        let result = unsafe { self.enter(id, args, Some(external), Some(&mut route), true) }
-            .map(|prefix| self.copy_values(prefix));
+        let result = unsafe {
+            self.enter(
+                id,
+                args,
+                Some(external),
+                Some(&mut route),
+                super::PollMode::Forced,
+            )
+        }
+        .map(|prefix| self.copy_values(prefix));
         Ok((result, route.rebind.is_none()))
     }
 
@@ -129,8 +137,16 @@ impl Window {
             });
             from = step.to;
         }
-        let result = unsafe { self.enter(id, args, Some(external), Some(&mut route), true) }
-            .map(|prefix| self.copy_values(prefix));
+        let result = unsafe {
+            self.enter(
+                id,
+                args,
+                Some(external),
+                Some(&mut route),
+                super::PollMode::Forced,
+            )
+        }
+        .map(|prefix| self.copy_values(prefix));
         Ok(Run {
             result,
             events: route.events,
@@ -323,8 +339,16 @@ impl Window {
             osr: Some(state),
             ..Default::default()
         };
-        let result = unsafe { self.enter(root, args, Some(&mut []), Some(&mut route), true) }
-            .map(|prefix| self.copy_values(prefix));
+        let result = unsafe {
+            self.enter(
+                root,
+                args,
+                Some(&mut []),
+                Some(&mut route),
+                super::PollMode::Forced,
+            )
+        }
+        .map(|prefix| self.copy_values(prefix));
         Ok((result, route.osr.unwrap().stats))
     }
 }

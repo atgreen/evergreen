@@ -737,7 +737,7 @@ fn execute(
             match allocation {
                 0 => w.invoke_values(entry, &argv, None),
                 2 => w.invoke_with_strings(entry, &argv, &mut []),
-                _ => w.invoke_values(entry, &argv, Some(&mut [])),
+                _ => w.invoke_allocating(entry, &argv),
             }
         }
     };
@@ -958,7 +958,7 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
     }
     // SAFETY: The trusted T1 output uses the same verified ABI. The input
     // values are immediate integers or pinned ratios in this window.
-    let values = unsafe { target.invoke_values(entry, &arguments, Some(&mut [])) }
+    let values = unsafe { target.invoke_allocating(entry, &arguments) }
         .map_err(|code| format!("entry invocation failed ({code})"))?;
     for value in values {
         println!("{}", display(&target, value, 0)?);

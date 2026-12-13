@@ -2,7 +2,7 @@
   (defun path-probe ()
     (let* ((s (copy-seq "lib/λ.lisp")) (p (pathname s)) (text (namestring p)))
       (setf (char s 0) #\x (char text 0) #\y)
-      (dotimes (i 30000) (cons i nil))
+      (dotimes (i 300000) (cons i nil))
       (list (eq p (pathname p)) (pathnamep p) (pathnamep s) (typep p 'pathname)
             (namestring p) (directory-namestring p) (file-namestring p)
             (directory-namestring "a") (file-namestring "/tmp/")))))

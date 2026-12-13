@@ -401,6 +401,13 @@ unsafe extern "C" fn arithmetic(
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PollMode {
+    Forced,
+    Allocating,
+    Strings,
+}
+
 struct PollContext<'a> {
     bodies: &'a [Body],
     bindings: &'a [AtomicUsize],
@@ -1448,7 +1455,22 @@ impl Window {
         args: &[usize],
         external: Option<&mut [usize]>,
     ) -> Result<[usize; 4], usize> {
-        unsafe { self.enter(id, args, external, None, true) }
+        unsafe { self.enter(id, args, external, None, PollMode::Forced) }
+    }
+
+    /// Keep the poll callback armed for inline cons allocation, but
+    /// evacuate only when the nursery or object budget is exhausted.
+    ///
+    /// # Safety
+    /// See [Self::invoke_with_gc]. No external managed references may
+    /// survive outside the live roots in this invocation.
+    pub unsafe fn invoke_allocating(
+        &mut self,
+        id: usize,
+        args: &[usize],
+    ) -> Result<Vec<usize>, usize> {
+        let prefix = unsafe { self.enter(id, args, Some(&mut []), None, PollMode::Allocating) }?;
+        Ok(self.copy_values(prefix))
     }
 
     /// Run a string-allocating unit. Service allocation pressure at mapped
@@ -1464,7 +1486,7 @@ impl Window {
         args: &[usize],
         external: &mut [usize],
     ) -> Result<Vec<usize>, usize> {
-        let prefix = unsafe { self.enter(id, args, Some(external), None, false) }?;
+        let prefix = unsafe { self.enter(id, args, Some(external), None, PollMode::Strings) }?;
         Ok(self.copy_values(prefix))
     }
 
@@ -1474,8 +1496,9 @@ impl Window {
         args: &[usize],
         external: Option<&mut [usize]>,
         route: Option<&mut recovery::Route>,
-        force: bool,
+        mode: PollMode,
     ) -> Result<[usize; 4], usize> {
+        let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
             return Err(1);
         }
@@ -1484,7 +1507,9 @@ impl Window {
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
             bodies: &self.bodies,
-            keep_armed: self.helpers.is_some() || self.pool_capacity != 0,
+            keep_armed: mode == PollMode::Allocating
+                || self.helpers.is_some()
+                || self.pool_capacity != 0,
             helpers: self.helpers.as_deref_mut(),
             dependents: &self.dependents,
             // The aligned linkage prefix is pinned for the whole invocation.
