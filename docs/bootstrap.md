@@ -551,31 +551,40 @@ entry wrapper runs them once in order before forwarding the arguments
 to MAIN. DEFVAR reads its cell with a private sentinel so a previous
 binding to NIL suppresses the initializer.
 
-Both modes return six values in cold image version 2. They carry the
-body vector, symbol and string pools, literal root count, graph edges
-and entry index. Rust copies these across the window boundary, verifies
-every object and links the complete unit before invoking its entry.
-Rebuild version 1 images with the matching driver.
+Cold image version 3 keeps the six-value lambda result. File mode
+returns one vector of fields in the same order as PREVIEW-OUTPUT.
+The Lisp compiler assigns IDs for symbols, linked functions, dynamic
+bindings, literals and code. It discovers function designators in
+quoted graphs before importing libraries. The driver encodes 32-bit
+words, UTF-8 strings and verified byte vectors. It then loads the unit
+through the existing T1 loader or saves it to a new image. Regenerate
+older images with the matching driver.
 
-Stage zero embeds the package, numeric, sequence, condition, output stream, hash
-and vector sources in the image. File mode reserves private package
+Stage zero embeds the package, input, numeric, sequence, condition,
+output stream, hash and vector sources in the image. File mode reserves private package
 identities for them and follows references in dependency order. Each
 needed library runs through the native reader and T1 in a fresh session
 sharing layout IDs, linkage slots and literal pools with the unit. Its
 definitions run in the new window, with no raw pointers into the compiler.
 This recompiles whole libraries per file. The test compiles the actual
 ABI constants and compiler/core.lisp, initializes the contract table and
-compares CONS operand decoding with SBCL. When a file needs the package library, PACKAGE-ENTRY builds its registry
+compares CONS operand decoding with SBCL. When a file needs the
+package library, PACKAGE-ENTRY builds its registry
 and binds the current package, read-eval switch and gensym counter before
-load actions. Arbitrary function designators still need linker support.
+load actions. Address-taken primitives use the same adapters as stage zero.
 
 The cold compiler shares the host build's local home packing pass for
 functions exceeding the frame limit. In particular, EMIT-BASELINE itself
 needs this pass. The cold test compiles compiler/template.lisp together
 with Core, runs that freshly built emitter and compares its entire
-increment object with the same sources run by SBCL. This is an emitter
-rebuild on x86-64 Linux. A complete compiler rebuild must also include
-the reader and front end and produce a reusable compiler image.
+increment object with the same sources run by SBCL. The separate
+`tests/selfhost/rebuild.sh` test keeps the complete combined source
+from stage zero and runs `--rebuild-cold IMAGE SOURCE NEW-IMAGE` twice.
+Each process boots the preceding image with an empty environment and
+an unusable PATH. The test checks byte equality of both self-builds and
+compiles fresh lambdas and a file. The cross-compiled image still uses
+a distinct stage-zero driver with different compiler policies. Its
+comparison remains open under eg2-5kys.
 
 The compiler reserves space for at least 1048576 old cons cells when
 enabled on a fresh window. The nursery stays the same size. This fixed

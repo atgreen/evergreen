@@ -63,8 +63,20 @@ unit, compile-time helpers, macros, structures, closures and load actions.
 It can rebuild the x86-64 T1 emitter from the generated ABI constants,
 `compiler/core.lisp` and `compiler/template.lisp`. The cold test compares
 the resulting increment object byte for byte with SBCL's reference.
-It cannot yet rebuild the entire compiler
-or load arbitrary Lisp libraries.
+The compiler can rebuild itself from the combined Lisp source. Use
+fresh output paths. Only the first command below requires SBCL.
+
+```sh
+compiler/bootstrap/build-cold.sh build/cross.cold build/compiler.lisp
+PATH=/nonexistent target/release/egcl --rebuild-cold build/cross.cold build/compiler.lisp build/self.cold
+PATH=/nonexistent target/release/egcl --cold build/self.cold '(lambda (x) (+ x 1))' 41
+# 42
+```
+
+`tests/selfhost/rebuild.sh` checks that two successive EGCL builds
+produce identical images. The SBCL-built image still differs. This
+checkpoint covers x86-64 Linux and the T1 compiler. It does not yet
+cover T2, arbitrary Lisp libraries or a persistent REPL.
 
 ## ASDF compatibility
 

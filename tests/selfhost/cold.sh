@@ -41,6 +41,7 @@ cat >"$out/package.lisp" <<'LISP'
   (values (eq *package* (find-package "CT")) (package-name *package*)
           *first* (symbol-name (gensym))))
 LISP
+cp -f tests/selfhost/cold-links.lisp "$out/links.lisp"
 cd "$out"
 file() {
     env -i PATH=/nonexistent "$bin" --cold-file image "$@"
@@ -55,6 +56,8 @@ file core.lisp >actual
 diff -u core.expected actual
 file package.lisp >actual
 diff -u <(printf 'T\n"COLD-TEST"\n"G0"\n"G1"\n') actual
+file links.lisp >actual
+diff -u <(printf '42\n3\n(2 1)\n97\n97\n') actual
 file emitter.lisp >actual
 diff -u emitter.expected actual
 bad_file() {

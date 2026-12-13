@@ -67,6 +67,7 @@ const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
 Usage: egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
        egcl --build-cold SOURCE IMAGE
+       egcl [--trace] --rebuild-cold IMAGE SOURCE NEW-IMAGE
        egcl [--trace] --cold IMAGE LAMBDA [NUMBER ...]
        egcl [--trace] --cold-file IMAGE SOURCE [NUMBER ...]
        egcl --version
@@ -87,7 +88,7 @@ fn compile_and_run(
     cross_compile(args, providers, argv, trace, profile, None)
 }
 
-const COLD_MAGIC: &[u8] = b"EGCL-COLD\x02";
+const COLD_MAGIC: &[u8] = b"EGCL-COLD\x03";
 
 fn cross_compile(
     args: [&str; 4],
@@ -193,11 +194,7 @@ fn cross_compile(
     }
     written.map_err(|e| e.to_string())?;
     if let Some(path) = save {
-        let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
-        return file
-            .write_all(COLD_MAGIC)
-            .and_then(|_| file.write_all(&output.stdout))
-            .map_err(|e| e.to_string());
+        return save_cold(path, &output.stdout);
     }
     run.unwrap_or_else(|| {
         execute(
@@ -381,7 +378,8 @@ fn execute(
     profile: Option<&mut dyn Write>,
     listing: bool,
 ) -> Result<(), String> {
-    let file = tier == "cold-file";
+    let rebuild = tier == "rebuild-cold";
+    let file = rebuild || tier == "cold-file";
     let cold = file || tier == "cold";
     let tier = if cold { "T1" } else { tier };
     let mut input = Reader(bytes);
@@ -605,6 +603,17 @@ fn execute(
             .map_or(String::new(), |s| format!(": {s}"));
         return Err(format!("unhandled {class}{message}"));
     }
+    if file {
+        let [fields] = values.as_slice() else {
+            return Err("invalid cold unit".into());
+        };
+        let unit = cold_unit(&w, *fields)?;
+        drop(w);
+        if rebuild {
+            return save_cold(&args[1], &unit);
+        }
+        return execute(&unit, "T1", &args[1..], trace, None, false);
+    }
     if cold {
         return run_cold(&w, &values, &args[1..], trace);
     }
@@ -612,6 +621,49 @@ fn execute(
         println!("{}", display(&w, v, 0)?);
     }
     Ok(())
+}
+
+fn save_cold(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+    file.write_all(COLD_MAGIC)
+        .and_then(|_| file.write_all(bytes))
+        .map_err(|e| e.to_string())
+}
+
+// The compiler owns the unit schema. Keep strings and code in their
+// original pools until the final transfer to the byte stream.
+fn cold_unit(w: &Window, fields: usize) -> Result<Vec<u8>, String> {
+    let elements = |v| (0..).map_while(move |i| w.conses.element(v, i));
+    let mut out = Vec::new();
+    let mut bodies = 0;
+    for field in elements(fields) {
+        if field & 1 == 0 {
+            let word = u32::try_from(field >> 1).map_err(|_| "invalid cold word")?;
+            out.extend(word.to_le_bytes());
+        } else if let Some(text) = w.string_value(field) {
+            let len = u32::try_from(text.len()).map_err(|_| "cold string too long")?;
+            out.extend(len.to_le_bytes());
+            out.extend(text.as_bytes());
+        } else {
+            let start = out.len();
+            out.extend([0; 4]);
+            for byte in elements(field) {
+                if byte & 1 != 0 || byte > 510 {
+                    return Err("invalid emitted octet".into());
+                }
+                out.push((byte >> 1) as u8);
+            }
+            let bytes = &out[start + 4..];
+            let len = u32::try_from(bytes.len()).map_err(|_| "cold object too long")?;
+            bodies += 1;
+            verify(bytes).map_err(load_error)?;
+            out[start..start + 4].copy_from_slice(&len.to_le_bytes());
+        }
+    }
+    if bodies == 0 {
+        return Err("empty cold unit".into());
+    }
+    Ok(out)
 }
 
 // Both stages execute trusted native code. The verifier checks the object
@@ -713,7 +765,7 @@ pub(super) fn run() -> Result<(), String> {
                 );
                 return Ok(());
             }
-            "--build-cold" | "--cold" | "--cold-file" => {
+            "--build-cold" | "--cold" | "--cold-file" | "--rebuild-cold" => {
                 if profile || listing || tier != "T1" || entry.is_some() || !providers.is_empty() {
                     return Err("cold mode supports only --trace".into());
                 }
@@ -735,10 +787,17 @@ pub(super) fn run() -> Result<(), String> {
                 let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
                 let unit = bytes.strip_prefix(COLD_MAGIC).ok_or("invalid cold image")?;
                 let mut inputs = args.collect::<Vec<_>>();
-                let mode = if flag == "--cold-file" {
+                let mode = if flag == "--cold-file" || flag == "--rebuild-cold" {
                     let source = inputs.first_mut().ok_or("missing input file")?;
                     *source = std::fs::read_to_string(&*source).map_err(|e| e.to_string())?;
-                    "cold-file"
+                    if flag == "--rebuild-cold" {
+                        if inputs.len() != 2 {
+                            return Err("expected source and output image".into());
+                        }
+                        "rebuild-cold"
+                    } else {
+                        "cold-file"
+                    }
                 } else {
                     "cold"
                 };
