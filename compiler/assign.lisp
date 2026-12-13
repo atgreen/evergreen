@@ -6,6 +6,21 @@
 (defstruct assignment bank fragments splits edges (fixed (make-hash-table))
   (recipes (make-hash-table :test #'equal)) (spill-count 0))
 
+(defvar *direct-operands* t "Use allocated inputs for vector reads and guarded arithmetic.")
+
+(defun guard-result-register (target kind dst lhs rhs recipe)
+  "Return a result register and the input to restore on overflow.
+A tag miss always sees both inputs untouched. A distinct second input
+lets the overflow edge invert an in-place operation modulo word size."
+  (cond ((or (not *direct-operands*) (not (eq :reg (first dst)))) 0)
+        ((and (equal lhs rhs) (equal dst lhs)) 0)
+        ((equal dst lhs) (values (second dst) :left))
+        ((equal dst rhs)
+         (if (and (eq target :x64) (eq kind :guard-sub)) 0
+             (values (second dst) :right)))
+        ((find dst (frame-recipe-sources recipe) :key #'second :test #'equal) 0)
+        (t (second dst))))
+
 (defun canonical-location (name)
   (list :slot (ssa-name-variable name)))
 

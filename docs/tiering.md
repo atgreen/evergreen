@@ -639,6 +639,12 @@ checks the count register and tail homes, and checks the primary store
 on normal return. Shared x86-64 templates still emit overflow words,
 counts, dispatch, transfer checks and polls.
 
+After the entry guard proves a simple vector access safe, read directly
+into the assigned destination. On x86-64 use the tagged index at scale
+four and a displacement of 16 minus the heap tag. On AArch64 use a
+shifted ADD into X0 followed by LDUR. Neither path carries a derived
+address through a poll. Unproven accesses retain the full guard.
+
 Fallthrough copies follow the normal continuation, including any
 after-call resume point. A taken branch with moves targets a separate
 stub which copies its arguments before jumping to the destination.
@@ -649,8 +655,13 @@ freestanding harness and the Linux runtime under QEMU.
 
 ### Assigned AArch64 frame exits
 
-For guarded addition and subtraction X0 and X9 hold temporary copies
-until both tag checks and the signed overflow check succeed. A miss
+Guarded arithmetic uses the assigned inputs directly, reserving X0 and
+X9 for spills and scratch. Test any unproven tags before arithmetic.
+If ADDS or SUBS reuses a dying operand, branch on no overflow. On
+overflow, undo the operation modulo word size before recovery. For a
+right-hand destination in A − B, reconstruct B as A − (A − B). Use
+scratch if both inputs alias the destination or the destination holds
+an unrelated snapshot value. A tag miss skips the undo. A miss
 restores the before-state using the shared parallel move scheduler
 and drops spill space by setting SP relative to X29. The static linker
 resolves a local landing by definition, revision, site and phase in
@@ -717,11 +728,12 @@ remains open under eg2-n1l. Automatic selection belongs to eg2-dik.7.
 ### Assigned x86-64 frame exits
 
 For unproven addition and subtraction the allocated CLI selects
-guarded machine operations before live interval construction. RAX and
-R11 hold temporary input copies. Both tags must be fixnums and the
-tagged result must fit before writing the assigned destination. Even
-when it reuses a dying operand, a failed guard can still recover the
-original inputs. A successful guard has no call clobbers. This is a
+guarded machine operations before live interval construction. As on
+AArch64, check unproven tags before any destructive update and undo
+aliased arithmetic only on overflow. Commute ADD when reusing the right
+input. Use RAX for SUB when the destination aliases the right input.
+R11 handles a spilled right input. Byte tests use REX to address SIL
+and DIL correctly. A successful guard has no call clobbers. This is a
 forced specialization policy for exercising recovery. The pressure
 benchmarks continue to use their explicit non-speculative graphs.
 

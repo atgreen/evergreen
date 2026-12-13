@@ -266,6 +266,28 @@ python3 bench/pairs.py build/entry.csv --entry
 python3 bench/report.py --entry build/entry.csv
 ```
 
+## Assigned operands on x86-64
+
+[84 samples](ssa-direct-x64.csv) in 21 randomized blocks on Linux,
+Core Ultra 7 255H, CPU 0. Both variants replay the same [native T1
+profiles](ssa-direct-x64.profiles) from one 8,388,608-element training
+pass per kernel. Both group four iterations and hoist vector guards.
+ENTRY4 uses scratch registers. DIRECT4 uses the assigned operands.
+Each sample runs in a fresh process for at least 200 ms. Times are
+medians per element. Ratios use paired blocks with 95% bootstrap intervals.
+
+| Kernel | ns (ENTRY4 → DIRECT4) | Retired instructions | Cycles | DIRECT4 / ENTRY4 |
+|---|---:|---:|---:|---:|
+| Arithmetic | 0.5045 → 0.3843 | 24.5 → 17.25 | 2.516 → 1.900 | 0.7613 [0.7502, 0.7669] |
+| Side exit | 0.7307 → 0.6616 | 33.5 → 27.25 | 3.568 → 3.234 | 0.9051 [0.8966, 0.9146] |
+
+In the first arithmetic iteration, the vector load and guarded ADD
+lose six register copies on the success path. The load reads directly
+from `0x9(%rdi,%rdx,4)` into RDX. ADD consumes RSI and updates RDX.
+JNO skips a recovery SUB that restores the element for T1. The copy
+count comes from disassembly. Hardware counters measure total retired
+instructions. This experiment has no SBCL or native Arm timing rows.
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
@@ -273,7 +295,7 @@ writes its installed code disassembly to the build directory.
 
 ```sh
 mkdir -p build
-for experiment in loops alignments unroll groups declared
+for experiment in loops alignments unroll groups declared direct
 do
   python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
   python3 bench/report.py --"$experiment" "build/$experiment.csv"
