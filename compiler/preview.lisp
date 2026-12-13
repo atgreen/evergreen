@@ -106,8 +106,9 @@
   ;; loadable function must still forward the actual count after rebinding.
   (labels ((single-p (core)
              (loop for (id op . operands) in (core-function-operations core)
-                   never (or (eq op :return-saved)
-                             (and (eq op :return) (/= 1 (length operands))))))
+                   for contract = (egcl.abi::core-contract op)
+                   never (and (eq :multiple (egcl.abi::core-contract-result contract))
+                              (not (and (eq op :return) (= 1 (length operands)))))))
            (simplify (core)
              (let ((dst (core-function-homes core)) (changed nil))
                (loop for (call ret) on (core-function-operations core)
@@ -121,14 +122,6 @@
     (loop while (some #'simplify cores))))
 
 (defun preview-variant (core id tier observations)
-  (dolist (op (core-function-operations core))
-    (unless (member (second op)
-                    '(:label :constant :copy :nil :jump :exit-ge :branch-nil :branch-eq :check-end :fixnum-test :tag-test :format :structure :vector-call
-                       :poll :add :sub :logand :aref :svref :array-size :cons-ref :call :forward-call :return
-                       :bind-special :read-special :write-special :unbind-special
-                       :return-saved :pack-arguments :combine-values :nth-value :bind-values :pop-value :extend-values :save-values :save-call
-                       :symbol :string :literal :character :char :char-code :cons :car :cdr))
-      (error "cannot lower ~S. Use --tier T1." (second op))))
   (if (equal tier "T2-stack") (optimize-body core id 1)
       (specialize core id 1 observations)))
 
@@ -142,6 +135,8 @@
     (link-structures session cores)
     (unless (equal tier "T1") (lower-closed-returns cores))
     (map nil #'forward-result-calls cores)
+    ;; Forced T2 is all-or-nothing. Decline before the first output byte.
+    (unless (equal tier "T1") (map nil #'check-t2-support cores))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
                (dotimes (i 4) (write-byte (ldb (byte 8 (* i 8)) n) out)))

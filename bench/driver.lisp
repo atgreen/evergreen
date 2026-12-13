@@ -1,5 +1,6 @@
 ;;; From runtime/, pass the generated ABI path and destination directory.
 (load (second sb-ext:*posix-argv*))
+(load "../compiler/core.lisp")
 (load "../compiler/template.lisp")
 (load "../compiler/bootstrap/world.lisp")
 (load "../compiler/bootstrap/literals.lisp")

@@ -1,4 +1,5 @@
 (load (second sb-ext:*posix-argv*))
+(load "compiler/core.lisp")
 (load "compiler/template.lisp")
 (in-package #:egcl.abi)
 

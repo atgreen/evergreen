@@ -1,6 +1,6 @@
 ;;; Run from runtime/. Keep the caller's loop identical to emit.lisp.
 (load (second sb-ext:*posix-argv*))
-(dolist (file '("template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
+(dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
                 "front" "optimize" "regalloc" "facts" "x64"))
   (load (format nil "../compiler/~A.lisp" file)))
