@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import attribution
 import summarize
 from run import CHAINS, COLUMNS, REGISTER_CHAINS
 
@@ -66,6 +67,23 @@ class Gate(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.read()
                 self.rows[0][k] = old
+
+
+class Placement(unittest.TestCase):
+    def test_complete_diagnostics(self):
+        for name in ("placement", "frontend", "pressure", "bank"):
+            path = Path(__file__).with_name(f"{name}-x64.csv")
+            with self.subTest(name=name):
+                attribution.read(path, name == "pressure", name == "bank")
+
+    def test_missing_or_repeated_row(self):
+        rows = Path(__file__).with_name("placement-x64.csv").read_text().splitlines()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.csv"
+            for broken in (rows[:-1], rows[:-1] + [rows[1]]):
+                path.write_text("\n".join(broken))
+                with self.assertRaises(ValueError):
+                    attribution.read(path, False, False)
 
 
 if __name__ == "__main__":

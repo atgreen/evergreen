@@ -7,7 +7,20 @@ use std::{env, fs, path::Path, time::Instant};
 fn install(w: &mut Window, dir: &Path, name: &str, bytes: &[u8]) -> usize {
     let obj = verify(bytes).unwrap();
     let (tier, part) = name.split_once('-').unwrap();
-    if matches!(tier, "O" | "B") {
+    if let Ok(layout) = env::var("EGCL_CALL_LAYOUT") {
+        let (caller, leaf) = layout.split_once(',').unwrap();
+        let offset = if part == "step1" { leaf } else { caller }.parse().unwrap();
+        // Equalize page allocation, callable allocation and linkage distances.
+        let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
+        let original = w.install(verify(&base).unwrap()).unwrap();
+        let recovery = (tier != "T").then_some(original);
+        let id = w.install_at_offset(obj, recovery, &[], offset).unwrap();
+        assert_eq!(
+            w.entry(id).unwrap() - w.entry(original).unwrap(),
+            4096 + offset
+        );
+        id
+    } else if matches!(tier, "O" | "B") {
         let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
         let original = w.install(verify(&base).unwrap()).unwrap();
         w.install_specialized(obj, original, &[]).unwrap()
