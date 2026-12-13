@@ -45,9 +45,25 @@
                    (every (lambda (key) (member key (third method))) (third generic))))
     (error "Incongruent method lambda list for ~S" name)))
 
-(defun ensure-generic-plan (s name args signature explicit)
+;; The compiler and the loaded file may see different definitions. Keep
+;; one mutable plan per compile-time generic so saved function objects
+;; and recursive calls observe subsequent method replacements.
+(defun install-helper-generic (s plan)
+  (let* ((name (generic-plan-name plan))
+         (dispatch (gethash (mop-symbol s "%DISPATCH") (session-helpers s)))
+         (link (gethash name (session-helper-links s)))
+         (fn (lambda (&rest args)
+               (funcall dispatch name (generic-plan-methods plan)
+                        (cons (generic-plan-signature plan) (generic-plan-order plan))
+                        args))))
+    (setf (gethash name (session-helper-generics s)) plan
+          (gethash name (session-helpers s)) fn)
+    (when link (setf (car link) fn))))
+
+(defun ensure-generic-plan (s name args signature explicit early)
   (let* ((w (session-world s))
-         (plan (find name (world-generics w) :key #'generic-plan-name :test #'equal)))
+         (plan (if early (gethash name (session-helper-generics s))
+                   (find name (world-generics w) :key #'generic-plan-name :test #'equal))))
     (unless plan
       ;; An implicit generic inherits arity but no method-specific keys.
       (setf plan (make-generic-plan :name name :arity (length args)
@@ -55,7 +71,7 @@
                                                     (if (eq (second signature) :allow)
                                                         :key (second signature)) nil)
                                    :order (loop for i below (length args) collect i)))
-      (push plan (world-generics w)))
+      (if early (install-helper-generic s plan) (push plan (world-generics w))))
     (unless (= (generic-plan-arity plan) (length args))
       (error "Incongruent method lambda list for ~S" name))
     (if explicit
@@ -64,7 +80,7 @@
             (check-method-signature name signature (fourth row)))
           (setf (generic-plan-signature plan) signature))
         (check-method-signature name (generic-plan-signature plan) signature))
-    (setf (gethash name (session-functions s)) t)
+    (unless early (setf (gethash name (session-functions s)) t))
     plan))
 
 (defun method-specializer (s spec)
@@ -100,7 +116,7 @@
           (environment-macros env))
     env))
 
-(defun register-method (s name tail)
+(defun register-method (s name tail early)
   (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
          (lambda-list (pop tail))
          (parameters (required-parameters lambda-list))
@@ -113,7 +129,7 @@
                          (append (ldiff extra aux) '(&allow-other-keys) aux))
                        extra))
          (args (loop for p in parameters collect (if (consp p) (first p) p)))
-         (plan (ensure-generic-plan s name args signature nil))
+         (plan (ensure-generic-plan s name args signature nil early))
          (specs (loop for p in parameters
                       collect (if (consp p)
                                   (destructuring-bind (var type) p
@@ -121,7 +137,7 @@
                                     (method-specializer s type))
                                   t)))
          (w (session-world s))
-         (body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
+         (body nil)
          (next (gensym))
          (*source-environment* (method-environment s next)))
     (unless (member qualifier '(:primary :before :after :around))
@@ -129,10 +145,15 @@
     (when (and (stringp (first tail)) (rest tail)) (pop tail))
     (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                        collect (pop tail))))
-      (install-definition s
-        `(,(standard-name s "DEFUN") ,body (,next ,@args ,@bindings)
-          ,@decls
-          (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail)) nil t))
+      (let ((params (list* next (append args bindings)))
+            (forms (append decls
+                           (list (list* (standard-name s "BLOCK")
+                                        (if (consp name) (second name) name) tail)))))
+        (if early
+            (setf body (compile-helper s params forms *source-environment*))
+            (progn
+              (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
+              (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
     ;; Qualifiers and ordered specializers identify a method. Keep the
     ;; private body identity distinct even when replacing a prior method.
     (setf (generic-plan-methods plan)
@@ -141,12 +162,12 @@
                                               (equal specs (third row))))
                            (generic-plan-methods plan))))))
 
-(defun register-generic (s form)
+(defun register-generic (s form early)
   (destructuring-bind (op name parameters &rest options) form
     (declare (ignore op))
     (let* ((args (required-parameters parameters))
            (signature (generic-signature (nthcdr (length args) parameters)))
-           (plan (ensure-generic-plan s name args signature t))
+           (plan (ensure-generic-plan s name args signature t early))
            (order (or (cdr (assoc :argument-precedence-order options)) args)))
       (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
                    (= (length order) (length args)) (null (set-exclusive-or args order)))
@@ -155,7 +176,7 @@
             (mapcar (lambda (arg) (position arg args)) order))
       (dolist (option options)
         (case (car option)
-          (:method (register-method s name (cdr option)))
+          (:method (register-method s name (cdr option) early))
           ((:documentation :argument-precedence-order))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
@@ -227,6 +248,7 @@
                         (list ,@(nreverse rows)))))
         (push (cons name bases) (world-class-plans w))
         (process-top-level s install now loadp env)
-        (when loadp
-          (dolist (method (nreverse methods))
-            (register-method s (first method) (second method))))))))
+        (dolist (method (nreverse methods))
+          (when (and now (session-helper-installer s))
+            (register-method s (first method) (second method) t))
+          (when loadp (register-method s (first method) (second method) nil)))))))

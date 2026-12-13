@@ -28,6 +28,13 @@ printf '%s\n' '(T T 41 3 (10) NIL T NIL)' '(T T 41 3 (10) NIL T NIL)' 42 '(:LEFT
 "$bin" --script tests/selfhost/instances.lisp | diff -u "$out/instances.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/instances.lisp |
     diff -u "$out/instances.expected" -
+# A fresh FASL load keeps compile-only methods out of the runtime.
+sbcl --noinform --no-sysinit --no-userinit --non-interactive \
+    --eval "(compile-file \"tests/selfhost/early-generic.lisp\" :output-file \"$out/early.fasl\")" >/dev/null
+sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$out/early.fasl" \
+    --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/early.expected"
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/early-generic.lisp |
+    diff -u "$out/early.expected" -
 for probe in generic-keys format-case substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings shared-slots bit-flags numeric-helpers list-helpers predicate-functions format-lists; do
     source="tests/selfhost/$probe.lisp"
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \

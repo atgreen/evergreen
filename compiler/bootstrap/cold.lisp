@@ -112,7 +112,7 @@
 (defun private-helper-groups (w)
   (list (cons (world-package-library w) '("%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"))
-        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%WRITE-SLOT"))
+        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE"))
