@@ -589,6 +589,7 @@ mod tests {
         let a = heap.objects.double(0x8000000000000000).unwrap();
         let b = heap.objects.double(0x7ff0000000000011).unwrap();
         let mut roots = [heap.objects.complex(a, b).unwrap()];
+        let mut previous = [a, b];
         let expected = unsafe { crate::data::complex_key(roots[0]) }.unwrap();
         let hash = heap.identity_hash(roots[0]).unwrap();
         for pass in 0..3 {
@@ -600,8 +601,15 @@ mod tests {
             assert_eq!(heap.identity_hash(roots[0]), Some(hash));
             let fields: Vec<_> = heap.objects.get(roots[0]).unwrap().fields().collect();
             assert_eq!(fields.len(), 2);
-            assert_ne!(fields[0], a);
-            assert_ne!(fields[1], b);
+            // Older allocations can be reused after a collection. Compare
+            // only against the source of this particular evacuation.
+            if pass < 2 {
+                assert_ne!(fields[0], previous[0]);
+                assert_ne!(fields[1], previous[1]);
+            } else {
+                assert_eq!(fields, previous);
+            }
+            previous.copy_from_slice(&fields);
             assert!(fields.iter().all(|&v| heap.objects.get(v).is_some()));
             assert!(unsafe { crate::data::complex_key(roots[0]) } == Some(expected));
             assert_eq!(heap.element(roots[0], 0), None);
