@@ -320,6 +320,12 @@
 
 (defun host-exit (code)
   #+sbcl (sb-ext:exit :code code)
-  ;; Hosts without an exit primitive report failure through an
-  ;; unhandled error, which they turn into a nonzero process status.
-  #-sbcl (if (zerop code) (throw 'host-exit nil) (error "egcl: exit ~D" code)))
+  ;; EGCL has no exit primitive, but its FFI reaches the C library.
+  #+(and egcl (not sbcl))
+  (progn (finish-output *standard-output*)
+         (finish-output *error-output*)
+         (egcl-ffi:foreign-call (egcl-ffi:foreign-symbol-pointer "exit" nil)
+                                :void '(:int) (list code)))
+  ;; Other hosts report failure through an unhandled error, which they
+  ;; turn into a nonzero process status.
+  #-(or sbcl egcl) (if (zerop code) (throw 'host-exit nil) (error "egcl: exit ~D" code)))
