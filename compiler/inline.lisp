@@ -1,7 +1,22 @@
 ;;; Fixed-arity inline paths on the general SSA pipeline.
 (in-package #:egcl.xc)
 
-(defstruct inline-frame definition core base site packet)
+(defstruct inline-frame definition core base site packet instruction)
+
+(defun check-inline-recipe (frames recipe)
+  ;; A parent has completed the call only from the perspective of
+  ;; liveness. The result home will be written by its T1 consumer.
+  (let ((depth 0))
+    (loop for (frame child) on frames
+          for inst = (inline-frame-instruction frame)
+          for state = (if child (instruction-after inst) (instruction-before inst)) do
+            (incf depth (resume-state-depth state))
+            (dolist (name (recovery-names state))
+              (let ((home (ssa-name-variable name)))
+                (unless (and child (member home (instruction-writes inst)))
+                  (assert (assoc (+ (inline-frame-base frame) home)
+                                 (frame-recipe-sources recipe)))))))
+    (assert (= depth (frame-recipe-depth recipe)))))
 
 (defun inline-frame-words (core)
   ;; Budget the complete T1 frame plus the real return PC and saved FP
@@ -17,7 +32,7 @@
                (push (list* next op args) ops))
              (expand (tail parents)
                (destructuring-bind (definition core site) (first tail)
-                 (let ((base words) (found nil))
+                 (let ((base words) (found nil) (originals (make-hash-table)))
                    (assert (and (not (core-function-minimum core))
                                 (not (core-function-rest-p core))
                                 (<= 0 (core-function-arity core) (min 6 (core-function-homes core)))
@@ -25,13 +40,17 @@
                                 (eq (not site) (null (rest tail)))))
                    ;; Check packet ownership before the parent's pending
                    ;; result could mask a child underflow.
-                   (build-analyzed-ssa core definition 1)
+                   (dolist (block (cfg-blocks (build-analyzed-ssa core definition 1)))
+                     (dolist (inst (bb-instructions block))
+                       (unless (eq (instruction-op inst) :commit)
+                         (setf (gethash (instruction-id inst) originals) inst))))
                    (incf words (inline-frame-words core))
                    (assert (<= words egcl.abi::+home-limit+))
                    (flet ((home (n) (+ base n)))
                      (loop for (id op . args) in (core-function-operations core)
                            for contract = (egcl.abi::core-contract op)
                            for frame = (make-inline-frame :definition definition :core core
+                                                         :instruction (gethash id originals)
                                                          :base base :site id :packet (eq op :save-call))
                            for stack = (cons frame parents) do
                        ;; A local dynamic record would have a different owner
@@ -128,6 +147,7 @@
                      (egcl.abi::octets c #x0f #x85) (egcl.abi::reference c 0 fail)
                      (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 done)
                      (egcl.abi::mark-label c fail)))
+                 (check-inline-recipe (gethash id sites) recipe)
                  (restore-tagged-homes c core recipe load store)
                  (emit-inline-exit c (core-function-homes core) (gethash id sites))
                  (egcl.abi::mark-label c done))))

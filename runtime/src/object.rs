@@ -42,6 +42,8 @@ pub struct Resume {
     pub phase: Phase,
     pub pc: u32,
     pub(crate) packet: bool,
+    #[cfg(target_arch = "aarch64")]
+    pub(crate) slot: Option<u32>,
     pub(crate) direct_call: Option<(u32, u32)>,
 }
 
@@ -666,6 +668,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             phase,
             pc,
             direct_call,
+            #[cfg(target_arch = "aarch64")]
+            slot: None,
             packet: phase == Phase::AfterCall && packet_returns.contains(&pc),
         });
         prev = Some((operation, pc));

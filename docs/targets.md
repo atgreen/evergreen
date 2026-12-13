@@ -29,12 +29,23 @@ for `aarch64-unknown-linux-musl` and requires that additional Rust target.
 Clang resolves local branches. LLVM objcopy extracts text and a separate
 `.egcl` section per unit. Its little-endian words give magic, target,
 five ABI versions, definition, revision, arity and canonical home count.
-Each following triple gives a unit-relative byte offset, kind and payload.
+Inline units follow the header with one kind 7 triple per pinned T1
+body, outermost first. The first word packs the arity in the high 16
+bits and canonical home count in the low 16 bits. The last word gives
+the definition ID. Each subsequent triple gives a unit-relative byte
+offset, kind and payload.
 Kind 0 starts a body with its tagged word count. Kind 1 names a linkage
 slot. Kind 2 requests a revocation word. Kinds 3 and 4 mark managed return
 and poll PCs. Kind 5 marks a return that captures a result packet.
 The loader checks the transfer branch and distinguishes capture from
-a primary or forwarded result. Only kinds 0 and 1 have nonzero payloads.
+a primary or forwarded result. Kind 6 records the original Core site
+before a T1 arithmetic operation or register-only named call. Kinds
+8 and 9 load a guard slot and its expected callable by definition ID.
+Kinds 10 and 11 specify the parent call site for a primary or packet
+consumer. Kind 12 names the innermost before-site. These last three
+patch ADRP/ADD pairs targeting pinned T1 code through X16. The loader
+checks the original slot, consumer, argument count, child FP stride
+and final stack adjustment before publishing the unit.
 
 The runtime checks the frame prologue and initialization, derives expected
 records from instruction sequences, verifies maps, patches ADRP/LDR pairs,
