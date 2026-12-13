@@ -13,3 +13,23 @@
                   (2 :add 3 3 3)
                   (3 :single-add 5 4 2)
                   (4 :return 5 4 0))))
+
+(defun single-pressure-core ()
+  ;; The first product survives two uses of another result and a poll.
+  (make-core-function :arity 4 :homes 8
+    :operations '((1 :single-mul 4 0 1)
+                  (2 :single-add 5 2 3)
+                  (3 :single-mul 6 5 5)
+                  (4 :single-add 7 4 6)
+                  (5 :single-add 5 7 4)
+                  (6 :poll)
+                  (7 :single-add 6 5 4)
+                  (8 :return 6 7 4))))
+
+(defun single-pressure-machine (target n)
+  (let* ((machine (build-live-machine (single-pressure-core) 366 1 :target target))
+         (bank (subseq (reverse (single-register-bank target)) 0 n))
+         (plan (assign-machine machine :bank (subseq (register-bank target) 0 n)
+                                      :single-bank bank)))
+    (setf (machine-function-assignment machine) plan)
+    machine))

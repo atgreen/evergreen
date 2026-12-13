@@ -1,9 +1,10 @@
 use egcl_runtime::code::Window;
 
+fn single(f: f32) -> usize {
+    ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize
+}
+
 pub fn check(w: &mut Window, bodies: &[usize], exit: usize) {
-    fn single(f: f32) -> usize {
-        ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize
-    }
     let epsilon = 1.0f32 / 8192.0;
     let tiny = f32::from_bits(1);
     let payload = f32::from_bits(0xffc0abcd);
@@ -22,6 +23,12 @@ pub fn check(w: &mut Window, bodies: &[usize], exit: usize) {
             let actual = unsafe { w.invoke(id, &args[..count]) }.unwrap();
             assert_eq!(w.last_deopts, usize::from(id == exit));
             assert_eq!(actual, [3, single(sum), single(product), single(a)]);
+            if id == exit {
+                // The successful integer guard keeps the raw product live.
+                let fast = unsafe { w.invoke(id, &[args[0], args[1], args[2], 2]) }.unwrap();
+                assert_eq!(w.last_deopts, 0);
+                assert_eq!(fast, actual);
+            }
         }
         if id == exit {
             continue;
@@ -33,6 +40,22 @@ pub fn check(w: &mut Window, bodies: &[usize], exit: usize) {
                 args[i] = bad;
                 assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
             }
+        }
+    }
+}
+
+pub fn pressure(w: &mut Window, bodies: &[usize]) {
+    for &body in bodies {
+        let args = [2.0, 3.0, 4.0, 1.0].map(single);
+        let out = unsafe { w.invoke(body, &args) }.unwrap();
+        assert_eq!(out, [3, single(43.0), single(31.0), single(6.0)]);
+        let out = unsafe { w.invoke_values(body, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(out, [43.0, 31.0, 6.0].map(single));
+        // Matching only the low tag bits must not pass a tag check.
+        for i in 0..args.len() {
+            let mut invalid = args;
+            invalid[i] |= 0x100;
+            assert_eq!(unsafe { w.invoke(body, &invalid) }, Err(4));
         }
     }
 }

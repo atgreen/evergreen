@@ -128,6 +128,9 @@
     (save-unit 365 (arm64-assembly (build-assigned-machine (single-exit-core) 365 1
                                                          :target :arm64 :guard-fixnums t)
                                   :installable t))
+    (save-unit 366 (arm64-t1-assembly (single-pressure-core) 366 1))
+    (dotimes (n 3)
+      (save-unit (+ 367 n) (arm64-assembly (single-pressure-machine :arm64 n) :installable t)))
     (save-unit 360 (arm64-t1-assembly (pressure-core) 360 1))
     (dotimes (hot 2)
       (save-unit (+ 361 hot) (arm64-assembly (pressure-machine :arm64 hot) :installable t)))

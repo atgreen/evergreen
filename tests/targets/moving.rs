@@ -50,6 +50,8 @@ fn main() {
     let floats = [363, 364].map(|id| install(&mut loops, id));
     let exit = install(&mut loops, 365);
     single::check(&mut loops, &floats, exit);
+    let pressure = [366, 367, 368, 369].map(|id| install(&mut loops, id));
+    single::pressure(&mut loops, &pressure);
     let weighted = [360, 361, 362].map(|id| install(&mut loops, id));
     branching::pressure(&mut loops, weighted);
     let bodies = [220, 221, 222].map(|id| install(&mut loops, id));

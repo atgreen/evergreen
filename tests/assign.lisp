@@ -497,3 +497,37 @@
 (let ((core (single-exit-core)))
   (egcl.abi::save-test "F32-EXIT-T1" 365 1 4 6 (core-function-operations core))
   (save-assigned "F32-EXIT-T2" (build-assigned-machine core 365 1 :guard-fixnums t)))
+
+(egcl.abi::save-test "F32-PRESSURE-T1" 366 1 4 8 (core-function-operations (single-pressure-core)))
+(dolist (target '(:x64 :arm64))
+  (dotimes (n 3)
+    (let* ((m (single-pressure-machine target n))
+           (plan (machine-function-assignment m))
+           (bank (assignment-single-bank plan))
+           (hi (first bank)))
+      (flet ((choice (id) (gethash id (assignment-singles plan))))
+        (assert (equal (single-placement-inputs (choice 3))
+                       (list (car (last bank)) (car (last bank)))))
+        ;; With one register the nearer second result evicts the first.
+        (assert (equal (single-placement-inputs (choice 4))
+                       (list (when (= n 2) hi) (car (last bank)))))
+        (assert (equal (single-placement-inputs (choice 7)) '(nil nil)))
+        (when (eq target :x64) (save-assigned (format nil "F32-PRESSURE-~D" n) m))
+        ;; An old physical copy is invalid after a poll or eviction.
+        (when hi
+          (setf (first (single-placement-inputs (choice (if (= n 1) 4 7)))) hi)
+          (allocation-must-fail m plan)))))
+  (let ((m (single-pressure-machine target 1)))
+    (assert (handler-case (progn (assign-machine m :single-bank '(1)) nil)
+              (error () t)))))
+
+;; Even if the same SSA name reaches both uses, a call can destroy its
+;; raw copy and a join can have multiple incoming register states.
+(dolist (middle '(((2 :call 3 0 0))
+                  ((2 :branch-nil 1 join) (3 :copy 3 1) (4 :label join))))
+  (let* ((core (test-core 2 4 `((1 :single-add 2 0 1) ,@middle
+                                (5 :single-mul 3 2 2) (6 :return 3))))
+         (m (build-assigned-machine core 367 1))
+         (table (assignment-singles (machine-function-assignment m))))
+    (assert (null (single-placement-result (gethash 1 table))))
+    (assert (equal '(nil nil) (single-placement-inputs (gethash 5 table))))))
