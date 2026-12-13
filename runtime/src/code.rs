@@ -24,10 +24,14 @@ use std::{
 #[cfg(target_arch = "aarch64")]
 mod arm64;
 #[cfg(target_arch = "aarch64")]
-core::arch::global_asm!(include_str!(concat!(env!("OUT_DIR"), "/entry.S")));
+core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
+    include_str!("entry-aarch64.S")
+);
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
-    include_str!(concat!(env!("OUT_DIR"), "/entry.S")),
+    include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
+    include_str!("entry-x86_64.S"),
     options(att_syntax)
 );
 

@@ -1,4 +1,4 @@
-//! Linux AArch64 bootstrap transport. Clang resolves local branches.
+//! Linux AArch64 bootstrap transport. The Lisp encoder resolves local branches.
 //! The window owns named linkage, revocation and executable publication.
 use super::*;
 use crate::verify::{Frame, Location, Map, Site, Target, maps};
@@ -1134,7 +1134,7 @@ impl Window {
     }
 }
 
-// The assembler resolves intra-unit branches. Decode the import path
+// The encoder resolves intra-unit branches. Decode the import path
 // before making the pair executable. No helper or poll may interrupt it.
 fn arm_import(
     code: &[u32],

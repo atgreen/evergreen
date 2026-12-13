@@ -8,7 +8,7 @@
 (load "../profile-path.lisp")
 
 (load "../../lisp/disasm-a64.lisp")
-(setf *a64-listing* t)
+(setf *a64-listing* (not (member "--arm-direct" sb-ext:*posix-argv* :test #'string=)))
 
 ;; Production emission needs neither an assembly listing nor a decoder.
 (let* ((*a64-listing* nil)
@@ -32,7 +32,9 @@
         (assert (= mask (egcl-disasm::a64-logical (a64-mask mask))))))))
 
 (defun write-arm-unit (unit stream)
-  (write-string (a64-unit-listing unit) stream)
+  (if *a64-listing*
+      (write-string (a64-unit-listing unit) stream)
+      (assert (null (a64-unit-listing unit))))
   (with-open-file (out (make-pathname :type "decoded" :defaults (pathname stream))
                        :direction :output :if-exists :supersede)
     (assert (zerop (egcl-disasm:list-a64 (a64-unit-text unit) (a64-unit-maps unit) out))))

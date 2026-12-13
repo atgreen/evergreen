@@ -1,4 +1,3 @@
-#include "abi.h"
 // AAPCS64 counterpart of entry-x86_64.S, same preconditions.
 .text
 .global egcl_enter

@@ -22,7 +22,7 @@ debugger metadata. Automatic tiering and additional platforms are later
 
 ## Run the compiler preview
 
-On Linux x86-64 with Rust, Clang and SBCL, try
+On Linux x86-64 with Rust and SBCL, try
 
 ```sh
 cargo fetch --locked  # once for the x86-64 disassembler dependencies

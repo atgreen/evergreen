@@ -1,4 +1,3 @@
-#include "abi.h"
 // System V: exec, tagged callable, argc, argv, prefix (count + three words).
 // Noncollecting bootstrap entry. Host has checked argc and stack budget.
 .text

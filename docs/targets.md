@@ -37,6 +37,13 @@ give magic, target, five ABI versions, definition, revision, arity
 and canonical home count. The runtime loader still owns external
 relocations and publication.
 
+Run `tests/targets/run.sh --arm-direct` to exercise only the moving
+runtime, including feedback compilation and disassembly of installed
+code. This path disables compiler listings for both tiers and needs
+no external assembler, Clang or objcopy. Rust embeds the handwritten
+entry adapter with constants from the generated `abi.inc`. The probe
+uses rust-lld to link the runtime and runs on Arm or under QEMU.
+
 The freestanding harness uses Clang for static linkage. For installable
 units the tests enable *A64-LISTING*, assemble that optional listing
 with Clang and compare both sections to the direct output. The loader

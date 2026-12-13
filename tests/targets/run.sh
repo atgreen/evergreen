@@ -73,18 +73,22 @@ run_s390x() {
     fi
 }
 targets=(x86_64 aarch64)
+direct=()
 if [[ ${1:-} == --linux-x64-only ]]; then
     targets=(x86_64)
 elif [[ ${1:-} == --s390x ]]; then
     # Big-endian bring-up: only the register and stack probe exists yet.
     targets=(s390x)
+elif [[ ${1:-} == --arm-direct ]]; then
+    targets=()
+    direct=(--arm-direct)
 elif (( $# )); then
-    echo "usage: $0 [--linux-x64-only | --s390x]" >&2
+    echo "usage: $0 [--linux-x64-only | --s390x | --arm-direct]" >&2
     exit 2
 fi
 for target in "${targets[@]}"; do
     for unit in "$target" "callee-$target" "../../runtime/src/entry-$target"; do
-        clang --target="$target-linux-gnu" -I"$out" -gdwarf-5 -c "$unit.S" -o "$out/${unit##*/}.o"
+        clang --target="$target-linux-gnu" -I"$out" -include abi.h -gdwarf-5 -c "$unit.S" -o "$out/${unit##*/}.o"
     done
     clang --target="$target-linux-gnu" -c names.S -o "$out/names.o"
     rustc --crate-type lib --emit=obj --target "$target-unknown-linux-gnu" \
@@ -107,22 +111,24 @@ for target in "${targets[@]}"; do
     echo "$target register and stack probe passed"
 done
 if [[ ${1:-} == --linux-x64-only || ${1:-} == --s390x ]]; then exit 0; fi
-sbcl --script assigned.lisp "$out/abi.lisp" "$out/bodies.s" "$out"
-clang --target=aarch64-linux-gnu -c "$out/bodies.s" -o "$out/bodies.o"
-clang --target=aarch64-linux-gnu -I"$out" -c assigned-aarch64.S -o "$out/assigned.o"
-"$linker" -flavor gnu -static -e _start "$out/assigned.o" "$out/bodies.o" -o "$out/assigned"
-run_arm assigned
-echo "AArch64 assigned arithmetic, managed call and recovery probes passed"
-# The moving runtime consumes Lisp-produced bytes. Clang only supplies
-# an independent reference, including offsets in the recovery records.
-check_unit() {
-    local unit=$1
-    clang --target=aarch64-linux-gnu -c "$unit" -o "$unit.o"
-    llvm-objcopy --dump-section .text="$unit.ref-text" --dump-section .egcl="$unit.ref-maps" "$unit.o"
-    cmp "${unit%.s}.text" "$unit.ref-text"
-    cmp "${unit%.s}.maps" "$unit.ref-maps"
-}
-for unit in "$out"/unit*.s; do check_unit "$unit"; done
+sbcl --script assigned.lisp "$out/abi.lisp" "$out/bodies.s" "$out" "${direct[@]}"
+if (( ! ${#direct[@]} )); then
+    clang --target=aarch64-linux-gnu -c "$out/bodies.s" -o "$out/bodies.o"
+    clang --target=aarch64-linux-gnu -I"$out" -c assigned-aarch64.S -o "$out/assigned.o"
+    "$linker" -flavor gnu -static -e _start "$out/assigned.o" "$out/bodies.o" -o "$out/assigned"
+    run_arm assigned
+    echo "AArch64 assigned arithmetic, managed call and recovery probes passed"
+    # The moving runtime consumes Lisp-produced bytes. Clang only supplies
+    # an independent reference, including offsets in the recovery records.
+    check_unit() {
+        local unit=$1
+        clang --target=aarch64-linux-gnu -c "$unit" -o "$unit.o"
+        llvm-objcopy --dump-section .text="$unit.ref-text" --dump-section .egcl="$unit.ref-maps" "$unit.o"
+        cmp "${unit%.s}.text" "$unit.ref-text"
+        cmp "${unit%.s}.maps" "$unit.ref-maps"
+    }
+    for unit in "$out"/unit*.s; do check_unit "$unit"; done
+fi
 target=aarch64-unknown-linux-musl
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
@@ -132,7 +138,12 @@ sbcl --script ../../compiler/disassemble-a64.lisp "$out/installed.text" "$out/un
 grep -q '^adrp .*link=0' "$out/installed.s"
 grep -q 'poll=' "$out/installed.s"
 run_arm moving . train > "$out/batches"
-sbcl --script feedback.lisp "$out/abi.lisp" "$out" < "$out/batches"
+sbcl --script feedback.lisp "$out/abi.lisp" "$out" "${direct[@]}" < "$out/batches"
+if (( ${#direct[@]} )); then
+    run_arm moving .
+    echo "AArch64 direct T1 and T2 execution and installed disassembly passed"
+    exit 0
+fi
 for id in 132 351 352; do check_unit "$out/unit$id.s"; done
 # Decode actual words, reassemble the complete listing and compare all
 # branch displacements. The decoder rejects unrecognized words above.

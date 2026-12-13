@@ -1,6 +1,6 @@
 # EGCL native compiler preview
 
-On Linux x86-64 install Rust with Cargo, Clang and SBCL. From the repository root run
+On Linux x86-64 install Rust with Cargo and SBCL. From the repository root run
 
 ```sh
 cargo fetch --locked  # once for the x86-64 disassembler dependencies

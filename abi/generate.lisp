@@ -44,7 +44,7 @@
   (let* ((*read-eval* nil)
          (items (with-open-file (in (merge-pathnames "schema.sexp" *load-truename*))
                   (prog1 (constants (read in)) (assert (eq :end (read in nil :end)))))))
-    (dolist (file '("abi.rs" "abi.lisp" "abi.h"))
+    (dolist (file '("abi.rs" "abi.lisp" "abi.h" "abi.inc"))
       (with-open-file (out (format nil "~A/~A" dir file)
                            :direction :output :if-exists :supersede)
         (when (string= file "abi.lisp")
@@ -55,6 +55,8 @@
                         (format out "(defconstant +~A+ ~D)~%" name value))
                        ((string= file "abi.rs")
                         (format out "pub const ~A: u32 = ~D;~%" id value))
+                       ((string= file "abi.inc")
+                        (format out ".equ EGCL_~A, ~D~%" id value))
                        (t (format out "#define EGCL_~A ~D~%" id value))))))))
 
 (generate (second sb-ext:*posix-argv*))
