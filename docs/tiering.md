@@ -175,6 +175,15 @@ preview T2 emitter. Set `EGCL_VERIFY_SSA=1` on a forced T2 preview
 invocation to build and verify the graph before the preview backend
 runs. Ordinary startup omits those sources from the host script.
 
+[Loop normalization](../compiler/loops.lisp) runs for profile jobs and
+graph verification. A backedge has a target that dominates its source.
+Group latches by target and route outside entries through a dedicated
+preheader before placing phis. Recompute dominance after splitting.
+Reverse traversal stops at the header and includes every latch. Record
+nested regions and all outgoing edges, including exceptional transfers.
+A cycle with no dominating header receives no natural-loop transforms.
+The preview emitter still uses its original loop recognizer.
+
 Split blocks at transfers, resumable continuations and handler entries.
 Build a dominator tree and insert phis on iterated dominance frontiers
 for live bindings. Rename along the tree. Captured mutable bindings have
