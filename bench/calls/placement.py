@@ -57,6 +57,13 @@ def banks():
             yield f"{offset},0", pair
 
 
+def allocated_cases(mixed=False):
+    for offset in (0, 16, 32):
+        for caller in ("VJF" if mixed else "OHN"):
+            for leaf in "TO":
+                yield f"{offset},0", caller + leaf
+
+
 def alignment_cases():
     for offset in (0, 1, 8, 16, 32, 48, 64):
         for caller in "OAGL":
@@ -93,7 +100,12 @@ def check_layout(d, matrix):
             raise ValueError(f"unexpected loop targets for {pair} at {origin}")
 
 
-def main(output, blocks, frontend, pressure, bank, alignment, boundary):
+def main(output, blocks, frontend, pressure, bank, alignment, boundary, allocated, mixed):
+    allocated = allocated or mixed
+    if allocated:
+        if bank or alignment or boundary:
+            raise ValueError("allocated has its own pressure matrix")
+        pressure = True
     if boundary:
         alignment = True
     if alignment:
@@ -103,6 +115,8 @@ def main(output, blocks, frontend, pressure, bank, alignment, boundary):
     if bank:
         frontend = pressure = True
     kernel, body = ("pressure", "pressure") if pressure else ("one", "loop")
+    if mixed:
+        kernel = body = "mix"
     os.chdir(ROOT)
     sp.run(["cargo", "build", "--release", "--offline", "--example", "calls"], check=True)
     os.sched_setaffinity(0, [0])
@@ -112,9 +126,14 @@ def main(output, blocks, frontend, pressure, bank, alignment, boundary):
         prepare(d)
         writer = csv.writer(out, lineterminator="\n")
         events = FRONT if frontend else COLUMNS[14:]
+        if allocated:
+            events = ["cycles", "instructions", "mem_inst_retired.all_loads",
+                      "mem_inst_retired.all_stores", "idq_bubbles.core"]
         writer.writerow(COLUMNS[:14] + events)
         installed = {}
         matrix = banks if bank else sweep if frontend else cases
+        if allocated:
+            matrix = lambda: allocated_cases(mixed)
         if alignment:
             matrix = boundary_cases if boundary else alignment_cases
             check_layout(d, matrix)
@@ -151,4 +170,7 @@ if __name__ == "__main__":
     parser.add_argument("--bank", action="store_true")
     parser.add_argument("--alignment", action="store_true")
     parser.add_argument("--boundary", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--allocated", action="store_true")
+    group.add_argument("--mixed", action="store_true")
     main(**vars(parser.parse_args()))
