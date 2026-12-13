@@ -10,6 +10,8 @@ use std::{collections::HashMap, fs, process::Command};
 mod array;
 #[path = "../../tests/targets/branching.rs"]
 mod branching;
+#[path = "../../tests/targets/pressure.rs"]
+mod pressure;
 #[path = "../../tests/targets/publication.rs"]
 mod publication;
 #[path = "../../tests/targets/rotation.rs"]
@@ -107,6 +109,13 @@ fn native_pipeline() {
     check_dynamic_exit(&files);
     let mut loops = Window::reserve(1).unwrap();
     check_spill_publication(&files);
+    let base = loops
+        .install(verify(&files["SPILL-CHAIN-T1"]).unwrap())
+        .unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["SPILL-CHAIN-T2"]).unwrap(), base, &[])
+        .unwrap();
+    pressure::check(&mut loops, [base, hot]);
     let base = loops.install(verify(&files["ROTATE-T1"]).unwrap()).unwrap();
     let [off, on] = ["ROTATE-OFF", "ROTATE-ON"].map(|key| {
         loops

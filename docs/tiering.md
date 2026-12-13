@@ -706,6 +706,16 @@ requires splitting. Each SSA name still owns its recovery locations
 and each edge keeps its parallel copies. OSR imports the final header
 assignment.
 
+Coloring processes register requests by priority, so the allocator
+indexes each used register with a bit per live position. A request
+checks the half-open range of each fragment, leaving gaps available to
+other values. The spill pass processes requests by increasing start
+position. Its latest end per slot suffices to decide availability.
+At equal starts, give incoming values first choice of their previous
+slots. The verifier still sorts all assigned intervals by physical
+location and start and checks for overlap independently. See the
+[assignment measurements](../bench/allocator/README.md#register-occupancy-and-spill-reuse).
+
 The optional `*prefer-ties*` policy considers register-demanding copies,
 two-address operands and guarded x86-64 arithmetic with distinct inputs.
 Connect the left input and result components only if every pair of active

@@ -14,11 +14,13 @@ def measure(args):
         writer = csv.writer(output, lineterminator="\n")
         writer.writerow(FIELDS)
         for pair in range(12):
-            builds = [("base", args.base), ("current", ".")]
+            builds = [("base", args.base), ("current", args.current)]
             if pair % 2:
                 builds.reverse()
             for revision, root in builds:
                 command = ["sbcl", "--script", "bench/allocator/measure.lisp", args.abi, root]
+                if args.chain:
+                    command.append("chain")
                 lines = subprocess.check_output(command, text=True).splitlines()
                 assert len(lines) == 4
                 for line in lines:
@@ -50,6 +52,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=Path)
     parser.add_argument("--base", help="compiler tree for the previous revision")
+    parser.add_argument("--current", default=".", help="candidate compiler tree")
+    parser.add_argument("--chain", action="store_true", help="measure long and short integer graphs")
     parser.add_argument("--abi", help="generated abi.lisp")
     options = parser.parse_args()
     if options.base:

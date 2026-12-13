@@ -10,6 +10,7 @@ fn unit(id: usize) -> (Vec<u8>, Vec<u8>) {
 
 mod array;
 mod branching;
+mod pressure;
 mod publication;
 mod rotation;
 mod single;
@@ -52,6 +53,8 @@ fn main() {
     single::check(&mut loops, &floats, exit);
     let pressure = [366, 367, 368, 369].map(|id| install(&mut loops, id));
     single::pressure(&mut loops, &pressure);
+    let chain = [370, 371].map(|id| install(&mut loops, id));
+    pressure::check(&mut loops, chain);
     let weighted = [360, 361, 362].map(|id| install(&mut loops, id));
     branching::pressure(&mut loops, weighted);
     let bodies = [220, 221, 222].map(|id| install(&mut loops, id));
