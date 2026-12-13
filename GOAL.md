@@ -105,6 +105,17 @@ Preserve the following fundamental design decisions.
 
    Generate the cold image on the bootstrap host.
 
+   Generate reusable cross-compilers that run on the host and emit
+   native code and FASLs for an explicitly selected target. Support
+   this workflow first from SBCL and then from self-hosted EGCL.
+
+   By R3, provide a documented, reproducible command on x86-64 Linux
+   that builds a complete AArch64 Linux egcl executable and its cold
+   image. Cross-build and link the target runtime. Run all build-time
+   Lisp on the host using the target ABI, features and object layout.
+   The build must work without an emulator or access to target hardware.
+   By R4, cover both glibc and fully static musl distributions.
+
    Achieve self-hosting and compare normalized cross-compiled and
    self-compiled output. Investigate every unexplained difference.
 
@@ -422,6 +433,11 @@ The goal is complete when Evergreen Common Lisp is a working,
 self-hosting, independently usable Common Lisp implementation that:
 
 - Builds reproducibly from documented bootstrap prerequisites.
+- Generates a cross-compiler on x86-64 Linux that produces a runnable
+  AArch64 Linux EGCL. Verify the executable architecture and runtime
+  dependencies. Boot under QEMU and on physical AArch64, load a
+  cross-compiled FASL, compile and run fresh Lisp with T1 and T2,
+  and compare normalized cross-build and target self-build output.
 - Executes Lisp using its own native compiler and runtime.
 - Supports both native compilation tiers and verified transitions.
 - Passes the documented correctness and conformance gates.
