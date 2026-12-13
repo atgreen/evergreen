@@ -378,6 +378,60 @@ to 847.7 µs on side exit (0.9855 [0.9709, 0.9990]). This includes
 the hosted front end, T1 and T2 emission and code installation. It
 excludes training and compiler startup.
 
+## Loop comparison proofs on x86-64
+
+BOUNDS4 changes PHI4 by applying fixnum proofs to hot signed loop
+exits. Check the limit at entry and prove the index through all its
+incoming values. The x86-64 header goes directly from the poll skip
+to CMP and JGE at 0x14e. Individual element tags, accumulation overflow,
+the remainder path and recovery remain checked. Arithmetic dropped from
+12 to 11 retired instructions and from 3.5 to 3 branches per element.
+Its text shrank from 778 to 760 bytes.
+
+Two studies on Linux, Core Ultra 7 255H, CPU 0 used 21 randomized
+blocks each. Each process executes a fresh variant. Both use SBCL
+2.6.10 at speed 3, safety 1 and debug 0 with the same SPEED and TYPED
+controls as the phi study. SPEED and EGCL use undeclared arithmetic.
+Only TYPED receives explicit type information. No SBCL comparison
+was made for the extra side exit. EGCL replays a separate T1 training
+pass. Each EGCL variant checks the result after a ratio mutation
+outside the timed region.
+
+[First run](ssa-bounds-x64.csv) with [profiles](ssa-bounds-x64.profiles)
+overlapped validation on CPUs 6–15. Paired wall ratios with 95%
+bootstrap intervals were 0.9236 [0.9099, 0.9362] for BOUNDS4/PHI4 on
+arithmetic and 0.8784 [0.8727, 0.8948] for the side exit. BOUNDS4/TYPED
+was 0.9577 [0.9504, 0.9855] by elapsed time and 0.9579 [0.9568, 0.9591]
+by cycles per element. The small margin prompted a repeat without
+concurrent validation.
+
+The [repeat](ssa-bounds-repeat-x64.csv) used the same randomization
+seed and [training profiles](ssa-bounds-repeat-x64.profiles) without
+concurrent validation. Medians per element were
+
+| Kernel | Variant | ns | Cycles | Instructions | Branches |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | PHI4 | 0.2341 | 1.112 | 12 | 3.5 |
+| Arithmetic | BOUNDS4 | 0.2133 | 1.012 | 11 | 3 |
+| Arithmetic | SPEED | 2.5870 | 12.05 | 71 | 20 |
+| Arithmetic | TYPED | 0.2162 | 1.052 | 10 | 3 |
+| Side exit | PHI4 | 0.2997 | 1.433 | 14.5 | 4.5 |
+| Side exit | BOUNDS4 | 0.2610 | 1.263 | 13.5 | 4 |
+
+Paired BOUNDS4/PHI4 wall ratios were 0.9127 [0.8923, 0.9436] on
+arithmetic and 0.8707 [0.8465, 0.8946] on the side exit. Cycle ratios
+were 0.9096 [0.9074, 0.9106] and 0.8801 [0.8795, 0.8824].
+BOUNDS4/SPEED took 0.0822 [0.0807, 0.0833] of the time. Against
+TYPED, the wall ratio of 0.9749 [0.9489, 1.0037] includes parity
+even though cycles fell to 0.9628 [0.9603, 0.9640]. This comparison
+covers one trained kernel with narrower EGCL language support.
+
+Host compilation and installation medians rose from 668.8 to 684.8 µs
+on arithmetic and 754.5 to 767.9 µs on the side exit. Paired ratios
+were 1.0063 [0.9600, 1.0983] and 1.0151 [0.9737, 1.0423].
+Only BOUNDS4 timed an extra schedule assertion, so these measurements
+cannot isolate the cost of the pass.
+
 ## Reproduce
 
 From the repository root, choose unused output names. Each runner also
@@ -385,7 +439,7 @@ writes its installed code disassembly to the build directory.
 
 ```sh
 mkdir -p build
-for experiment in loops alignments unroll groups declared direct polls ranges phis
+for experiment in loops alignments unroll groups declared direct polls ranges phis bounds
 do
   python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
   python3 bench/report.py --"$experiment" "build/$experiment.csv"

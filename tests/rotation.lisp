@@ -184,14 +184,15 @@
              (build-profiled-machine core 227 1 snapshot :target target :group group)))
       (let* ((machine (job (entry-core))) (blocks (machine-function-blocks machine))
              (copies (if group 4 1)))
-        (assert (equal '((1 . 4) (2)) (machine-function-entry-checks machine)))
+        (assert (equal '((0) (1 . 4) (2)) (machine-function-entry-checks machine)))
         (when group (check-loop-joins machine))
         ;; The moving-collection probe must actually carry the vector
         ;; in a register through the disabled edge of the loop poll.
         (let* ((schedule (schedule-assignment machine))
                (saves (gethash 6 (move-schedule-poll-saves schedule))))
           (assert (assoc '(:slot 7) saves :test #'equal))
-          (assert (gethash 7 (move-schedule-comparisons schedule))))
+          (assert (= 3 (assigned-comparison-fixnum-mask
+                        (gethash 7 (move-schedule-comparisons schedule))))))
         (assert (= copies (loop for block across blocks
                                 sum (count :vector-read block :key #'machine-op-opcode))))
         (assert (= copies (loop for block across blocks sum
@@ -254,3 +255,32 @@
                             (7 :label done) (8 :return 0))))
        (machine (build-selected-ssa core 232 1 :guard-fixnums t)))
   (assert (equal '((6 :guard-add)) (selected-guards machine))))
+
+(defun changing-bound-core ()
+  (make-core-function
+   :arity 3 :homes 4
+   :operations '((1 :constant 3 1) (2 :label head) (3 :poll)
+                 (4 :exit-ge 0 1 done) (5 :aref 1 2 0)
+                 (6 :add 0 0 3) (7 :jump head)
+                 (8 :label done) (9 :return 0))))
+
+(defun changing-bound-machine (target)
+  (let ((core (changing-bound-core)))
+    (flet ((job (count)
+             (let* ((batch `(:egcl-profile 1 (234 1 4 ,egcl.abi::+profile-branch+
+                                               ,count 0 (1 ,count))))
+                    (snapshot (merge-profile-epoch (make-profile-snapshot)
+                                                   (list batch) (constantly t))))
+               (build-profiled-machine core 234 1 snapshot :target target)))
+           (mask (m)
+             (assigned-comparison-fixnum-mask
+              (gethash 4 (move-schedule-comparisons (schedule-assignment m))))))
+      (let ((hot (job 256)) (cold (job 255))
+            (osr (build-assigned-machine core 234 1 :target target
+                                          :optimize nil :guard-fixnums t)))
+        (assert (= 1 (mask hot)))
+        (assert (equal '((0)) (machine-function-entry-checks hot)))
+        (dolist (other (list cold osr))
+          (assert (zerop (mask other)))
+          (assert (null (machine-function-entry-checks other))))
+        hot))))

@@ -107,16 +107,23 @@ def policies(data, candidate="SPEC", reference=None):
             print(f"{name:11} {elapsed:.4f} ns/op  {a}/{b} {ratio:.4f} [{lo:.4f}, {hi:.4f}]",
                   *counters)
         if "PHI4" in groups:
-            old, new = groups["RANGE4"], groups["PHI4"]
+            latest = "BOUNDS4" if "BOUNDS4" in groups else "PHI4"
+            old, new = groups[reference], groups[latest]
             ratio, lo, hi = confidence([p["compile"]/r["compile"] for p, r in zip(new, old)])
             before, after = (median(row["compile"] for row in rows)/1000 for rows in (old, new))
             print(f"Compile + install  {before:.1f} to {after:.1f} us  "
                   f"ratio {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
-            for control in ("SPEED", "TYPED"):
-                if control in groups:
-                    ratio, lo, hi = confidence([p["wall"]/t["wall"]
-                                                for p, t in zip(groups["PHI4"], groups[control])])
-                    print(f"SBCL control  PHI4/{control} {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
+            for control in (reference, "SPEED", "TYPED"):
+                if control not in groups:
+                    continue
+                baseline = groups[control]
+                if control != reference:
+                    ratio, lo, hi = confidence([p["wall"]/t["wall"] for p, t in zip(new, baseline)])
+                    print(f"SBCL control  {latest}/{control} {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
+                if all(r["cycles"] for r in new + baseline):
+                    ratio, lo, hi = confidence([(p["cycles"]/p["ops"])/(t["cycles"]/t["ops"])
+                                                for p, t in zip(new, baseline)])
+                    print(f"Cycles per element  {latest}/{control} {ratio:.4f} [{lo:.4f}, {hi:.4f}]")
         if "POLL4" in groups and "TEST4" in groups:
             ratio, lo, hi = confidence([p["wall"]/t["wall"]
                                         for p, t in zip(groups["POLL4"], groups["TEST4"])])
@@ -127,7 +134,7 @@ if __name__ == "__main__":
     if sys.argv[1].startswith("--"):
         from pairs import STUDIES
         study = sys.argv[1][2:]
-        references = {"phis": "RANGE4", "ranges": "POLL4", "polls": "DIRECT4", "direct": "ENTRY4", "entry": "PGO", "moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
+        references = {"bounds": "PHI4", "phis": "RANGE4", "ranges": "POLL4", "polls": "DIRECT4", "direct": "ENTRY4", "entry": "PGO", "moves": "HOMES", "trained": "PGO", "grouping": "TOP", "rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
         policies(read(Path(sys.argv[2]), STUDIES[study]),
                  "EGCL" if study == "declared" else "SPEC", references.get(study))
     elif not summarize(read(Path(sys.argv[1]))):

@@ -125,6 +125,8 @@
     (save-unit 223 (arm64-t1-assembly (group-core) 223 1))
     (save-unit 224 (arm64-assembly (group-machine :arm64) :installable t))
     (save-unit 225 (arm64-assembly (profiled-group :arm64) :installable t))
+    (save-unit 234 (arm64-t1-assembly (changing-bound-core) 234 1))
+    (save-unit 235 (arm64-assembly (changing-bound-machine :arm64) :installable t))
     (save-unit 232 (arm64-t1-assembly (extreme-core) 232 1))
     (save-unit 233 (arm64-assembly (extreme-machine :arm64) :installable t))
     (save-unit 227 (arm64-t1-assembly (entry-core) 227 1))
