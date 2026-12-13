@@ -9,6 +9,7 @@
 (load "../profile-path.lisp")
 (load "../profile-array.lisp")
 (load "../rotation.lisp")
+(load "../osr.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
   (let ((core (make-core-function :arity arity :homes homes :operations ops)))
@@ -45,6 +46,7 @@
                (write-string (if t1 (arm64-t1-assembly core id 1)
                                  (arm64-assembly machine :installable t :return-barriers t))
                              out)))))
+    (emit 304 2 6 (rest-caller-operations) t)
     (emit 1 1 1 '((1 :poll) (2 :return 0)))
     (emit 2 3 4 '((1 :call 3 0 0) (2 :add 1 1 2) (3 :poll) (4 :return 3 0 1)))
     (emit 3 1 1 '((1 :constant 0 17) (2 :return 0)))
@@ -157,7 +159,6 @@
       (save-unit 37 (arm64-t1-assembly (test-core 2 2 '((1 :return 1 0))) 32 2))
       (save-unit 38 (arm64-t1-assembly (test-core 1 1 '((1 :constant 0 42) (2 :return 0))) 33 2)))))
 
-(load "../osr.lisp")
 (when (fourth sb-ext:*posix-argv*)
   (flet ((emit-loop (core id bank)
            (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
@@ -170,6 +171,8 @@
     (emit-loop (local-loop-core "preview/lexical.lisp") 50 '(10 11 19))
     (emit-loop (local-loop-core "preview/osr-ranged.lisp") 301 nil)
     (emit-loop (local-loop-core "preview/osr-optional-stack.lisp") 302 '(10 11))
+    (emit-loop (local-loop-core "preview/osr-ranged.lisp" 1) 303 nil)
+    (emit-loop (local-loop-core "preview/osr-optional-stack.lisp" 1) 305 '(10 11))
     (emit-loop (recursive-loop-core) 47 '(10 11 19))))
 
 (when (fourth sb-ext:*posix-argv*)

@@ -2,6 +2,11 @@
 (in-package #:egcl.xc)
 (defparameter *osr-test-path* *load-truename*)
 
+(defun rest-caller-operations ()
+  '((1 :save-values 1) (2 :constant 2 10)
+    (3 :save-call nil 0 2 0 1 2 2 2 2 2)
+    (4 :bind-values 3 4) (5 :bind-values 5) (6 :return 3 4 5)))
+
 (defun packet-loop-core ()
   (make-core-function :arity 3 :homes 8 :operations
     '((1 :save-values 2) (2 :constant 2 0) (3 :constant 3 0)
@@ -42,9 +47,10 @@
       (10 :branch-eq 2 1 done) (11 :jump head) (12 :label done)
       (13 :return 0 2))))
 
-(defun local-loop-core (&optional (source "preview/protected.lisp"))
+(defun local-loop-core (&optional (source "preview/protected.lisp") (skip 0))
   (let ((session (new-session)))
     (with-open-file (in (merge-pathnames source *osr-test-path*))
+      (loop repeat skip do (read-target (session-world session) in))
       (lower-seed session (read-target (session-world session) in) nil))))
 
 ;; A proven-dead ordinary edge must not suppress an alternate entry.
