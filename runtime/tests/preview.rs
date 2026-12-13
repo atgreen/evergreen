@@ -1860,11 +1860,11 @@ fn string_output_streams() {
 }
 
 #[test]
-fn asdf_condition_report() {
-    // Close the surrounding EVAL-WHEN immediately before the first method.
+fn asdf_condition_report_and_method() {
+    // Close the surrounding EVAL-WHEN just after the first method.
     let source =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
-    let (prefix, _) = source.split_once("(defmethod package-designator ").unwrap();
+    let (prefix, _) = source.split_once("(defun find-package* ").unwrap();
     let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let provider = dir.join("provider.lisp");
@@ -1880,6 +1880,17 @@ fn asdf_condition_report() {
                 "(error 'uiop/package::no-such-package-error :datum :missing)",
             ],
             Err("unhandled UIOP/PACKAGE::NO-SUCH-PACKAGE-ERROR: No package named MISSING"),
+        );
+        run(
+            &[
+                "--tier",
+                tier,
+                "--provider",
+                provider.to_str().unwrap(),
+                "--eval",
+                "(uiop/package::package-designator (make-condition 'uiop/package::no-such-package-error :datum :missing))",
+            ],
+            Ok(":MISSING\n"),
         );
     }
     std::fs::remove_file(provider).unwrap();
@@ -1920,4 +1931,47 @@ fn condition_precedence_and_slots() {
         ],
         Err("Inconsistent class precedence"),
     );
+}
+
+#[test]
+fn standard_method_combination() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/generic.lisp");
+    for tier in ["T1", "allocated"] {
+        for (entry, expected) in [
+            ("main", Ok("11\n12\n0\n4\n5\n2\n1\n3\n")),
+            ("combination", Ok("(42 NIL)\n(8 4 3 5 6 1 2 7)\n")),
+            ("continuations", Ok("41\n(14 99)\n(14 99)\n")),
+            ("changed", Err("Changed applicable methods")),
+            ("missing", Err("No applicable method for REDIRECT")),
+        ] {
+            run(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                expected,
+            );
+        }
+    }
+}
+
+#[test]
+fn replace_method_across_files() {
+    let provider = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/generic.lisp");
+    let user = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/generic-user.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "consumer",
+                "--provider",
+                provider,
+                "--script",
+                user,
+            ],
+            Ok("100\n12\n"),
+        );
+    }
 }

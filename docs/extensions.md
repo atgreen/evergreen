@@ -25,6 +25,30 @@ Run early unit fixtures without external libraries. Then use Evergreen's pinned 
 
 **Pass when** closer-mop can inspect a custom metaclass, a virtual slot intercepts reads and writes, a callable instance changes behavior without changing identity, and a parked optimized caller observes a replaced method. Force GC during migration and test two workers racing to update one instance.
 
+### Bootstrap generic functions
+
+[The cross-compiler](../compiler/bootstrap/generics.lisp) compiles each
+method in its defining source session. The final unit gets one ordinary
+native entry per generic function with a quoted method table. A later
+definition with the same qualifier and specializers replaces the earlier
+row, including across provider files. The table is immutable during
+execution. The entry and methods use the normal function linkage slots.
+
+[Target Lisp](../lisp/mop.lisp) orders applicable methods against actual
+class precedence lists, comparing required arguments in the declared
+order. EQL matches take precedence over applicable class specializers.
+Around methods wrap the before, primary and after sequence. After
+methods run least specific first on normal return and preserve every
+primary value. A lexical continuation holds the remaining methods and
+the original argument list. Replacement arguments must preserve the
+ordered applicable methods. The continuation may escape in a closure.
+
+This path handles fixed required parameters, condition classes, a subset
+of built-in classes and constant EQL specializers. It computes the order
+on each invocation. Live method mutation, cache invalidation, class
+metaobjects and user method combinations still require the MOP above.
+See eg2-9ts.2 for method lambda lists and expansion-time availability.
+
 ## 2. Weak pointers, tables and finalizers — eg2-bvg
 
 **Build.** In runtime/src/weak.rs give weak fields dedicated layout descriptors. Expose MAKE-WEAK-POINTER, WEAK-POINTER-VALUE returning value and alive-p, FINALIZE and CANCEL-FINALIZATION. A live NIL is distinct from a cleared pointer. Register weak tables with the collector without retaining unreachable tables. Use the stable identity side table from the [representation contract](representation.md).

@@ -10,7 +10,8 @@
   (names (make-hash-table))
   (symbols (make-hash-table))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current vector-package hash-package sequence-package condition-package condition-plans stream-package)
+  evaluator current vector-package hash-package sequence-package condition-package condition-plans stream-package
+  mop-package generics (method-count 0))
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))
@@ -77,6 +78,7 @@
                     "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT"
                     "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*"
                     "LISP-IMPLEMENTATION-TYPE"
+                    "DEFGENERIC" "DEFMETHOD" "CALL-NEXT-METHOD" "NEXT-METHOD-P"
                     "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
                     "DEFINE-CONDITION" "MAKE-CONDITION" "SIGNAL" "HANDLER-BIND" "IGNORE-ERRORS"
                     "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR"

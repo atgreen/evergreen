@@ -20,10 +20,10 @@ dependency order. The consumer uses the first file's macro. A call through
 UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
-The preview registers NO-SUCH-PACKAGE-ERROR inside EVAL-WHEN and stops
-at DEFMETHOD PACKAGE-DESIGNATOR (line 158). This checks compile-time
-registration only. The separate `asdf_condition_report` regression closes
-the surrounding EVAL-WHEN just before that method, links the source prefix
-and exercises the supplied report on a missing package in T1 and T2.
+The preview processes NO-SUCH-PACKAGE-ERROR and its PACKAGE-DESIGNATOR
+method inside EVAL-WHEN. The full provider stops compiling FIND-PACKAGE*
+(line 161). The separate `asdf_condition_report_and_method` regression
+closes EVAL-WHEN just before FIND-PACKAGE*, links that source prefix and
+checks both the missing-package report and method result in T1 and T2.
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.
