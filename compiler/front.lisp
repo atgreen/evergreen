@@ -75,7 +75,8 @@ slots. Assign each ID before following either edge, including backedges."
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
                       ((or (assoc op *sequence-scans* :test #'equal)
-                           (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER") :test #'equal))
+                           (member op '("MAP" "COERCE" "CONCATENATE" "MEMBER"
+                                        "MAPCAR" "REMOVE" "REMOVE-DUPLICATES") :test #'equal))
                        (world-sequence-package w))
                       ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"

@@ -158,3 +158,83 @@
         (return-from %member list))
       (setf list (cdr list))))
   nil)
+
+(defun %mapcar (fn first &rest more)
+  (%require (listp first))
+  (let* ((width (length more)) (rest (make-array width))
+         (head (cons nil nil)) (tail head))
+    (dotimes (i width)
+      (%require (listp (car more)))
+      (setf (aref rest i) (car more))
+      (setf more (cdr more)))
+    (loop while first do
+      (let ((args nil))
+        (dotimes (i width)
+          (let* ((j (- (- width 1) i)) (xs (aref rest j)))
+            (unless xs (return-from %mapcar (cdr head)))
+            (setf args (cons (car xs) args))
+            (setf (aref rest j) (cdr xs))))
+        (let ((value (if args (apply fn (car first) args) (funcall fn (car first)))))
+          (setf tail (%write-cdr tail (list value))))
+        (setf first (cdr first))))
+    (cdr head)))
+
+(defun %compact (seq data skip n)
+  (if (listp seq)
+      (let ((out nil))
+        (dotimes (i (length data) out)
+          (let ((x (aref data (- (- (length data) 1) i))))
+            (unless (eq x skip) (setf out (cons x out))))))
+      (let* ((kind (if (stringp seq) :string
+                       (if (typep seq '(vector (unsigned-byte 8))) :octets :general)))
+             (out (%allocate kind nil n)) (j 0))
+        (dotimes (i (length data) out)
+          (let ((x (aref data i)))
+            (unless (eq x skip)
+              (setf (aref out j) x)
+              (setf j (+ j 1))))))))
+
+;;; Snapshot the active elements. A fresh marker cannot collide with NIL
+;;; or any element supplied by the caller.
+(defun %filter (seq start end backwards count drop)
+  (let* ((n (length seq)) (limit (if end (%size end) n))
+         (width (%size (- limit (%size start))))
+         (index (if backwards (- limit 1) start))
+         (skip (cons nil nil)) (data (%join :general nil (list seq))))
+    (%size (- n limit))
+    (when count
+      (%require (typep count 'fixnum))
+      (unless (typep count '(unsigned-byte 62)) (setf count 0)))
+    (dotimes (i width)
+      (when (eq count 0) (return-from %filter (%compact seq data skip n)))
+      (when (funcall drop (aref data index))
+        (setf (aref data index) skip)
+        (setf n (- n 1))
+        (if count (setf count (- count 1))))
+      (setf index (if backwards (- index 1) (+ index 1))))
+    (%compact seq data skip n)))
+
+(defun %remove (item seq &key key (test #'eql supplied) (test-not nil negate)
+                          (start 0) end from-end count)
+  (%require (not (and supplied negate)))
+  (%filter seq start end from-end count
+           (lambda (x)
+             (let ((value (if key (funcall key x) x)))
+               (if negate (not (funcall test-not item value)) (funcall test item value))))))
+
+(defun %remove-duplicates (seq &key key (test 'eql supplied) (test-not nil negate)
+                                   (start 0) end from-end)
+  (%require (not (and supplied negate)))
+  ;; Visit the survivor first. Arbitrary predicates have no compatible hash.
+  (let ((table (if (and (not negate) (or (eq test 'eq) (eq test 'eql) (eq test 'equal)))
+                   (make-hash-table :test test)))
+        (seen nil))
+    (%filter seq start end (not from-end) nil
+             (lambda (x)
+               (let ((value (if key (funcall key x) x)))
+                 (if table
+                     (if (gethash value table) t
+                         (progn (setf (gethash value table) t) nil))
+                     (if (if negate (%member value seen :test-not test-not)
+                             (%member value seen :test test))
+                         t (progn (setf seen (cons value seen)) nil))))))))

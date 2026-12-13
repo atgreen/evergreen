@@ -46,3 +46,22 @@
 (defun bad-range () (count 2 '(1 2) :start 2 :end 1))
 (defun past-end () (find 2 '(1 2) :end 3))
 (defun bad-dimension () (let ((spec '(vector t 3))) (map spec #'identity '(1 2))))
+
+(defun removals ()
+  (let* ((*seen* nil) (fn #'combine-items)
+         (xs '((1 . :a) (2 . :b) (1 . :c) (1 . :d)))
+         (v (make-array 5 :fill-pointer 3 :initial-element 2))
+         (bytes (coerce '(0 0 255 0) '(vector (unsigned-byte 8)))))
+    (values (mapcar #'combine-items '(1 2 3) '(10 20)) *seen*
+            (mapcar fn '(3) '(10 20)) *seen*
+            (mapcar (lambda (x) (+ x 1)) '(1 2))
+            (remove 1 xs :key #'record-key :count 1 :from-end t :end 3)
+            *seen*
+            (remove 1 '(1 2 1) :test-not #'eql)
+            (remove nil '(nil 1 nil) :count -1)
+            (remove-duplicates xs :key #'car)
+            (remove-duplicates xs :key #'car :from-end t :test #'eql)
+            (remove-duplicates "λaλa😀" :start 1)
+            (coerce (remove 2 v :count 1) 'list)
+            (let ((out (remove-duplicates bytes)))
+              (list (typep out '(vector (unsigned-byte 8))) (coerce out 'list))))))

@@ -98,6 +98,18 @@
       (helper "VECTOR" #'vector)
       (helper "SVREF" #'svref)
       (helper "MEMBER" #'member)
+      ;; Quoted target names bypass the lexical wrappers in COMPILE-HELPER.
+      (labels ((callback (fn) (or (gethash fn (session-helpers s)) fn))
+               (options (args)
+                 (loop for (key value) on args by #'cddr
+                       append (list key (if (member key '(:test :test-not :key))
+                                            (callback value) value)))))
+        (helper "MAPCAR" (lambda (fn first &rest more)
+                           (apply #'mapcar (callback fn) first more)))
+        (helper "REMOVE" (lambda (item seq &rest args)
+                           (apply #'remove item seq (options args))))
+        (helper "REMOVE-DUPLICATES" (lambda (seq &rest args)
+                                      (apply #'remove-duplicates seq (options args)))))
       (helper "COPY-SYMBOL" (lambda (symbol &optional properties)
                               (when properties (error "Cannot copy host symbol bindings"))
                               (copy-symbol symbol)))

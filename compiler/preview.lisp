@@ -54,6 +54,7 @@
     (install-package-helpers s)
     (install-conditionals s)
     (import (intern "%TABLE-VALUES" hashes) packages)
+    (import (intern "%WRITE-CDR" packages) sequences)
     (import (list (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)) mop)
     (remhash "EGCL-MOP" (world-packages w))
     (remhash "EGCL-STREAMS" (world-packages w))

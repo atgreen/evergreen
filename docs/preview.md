@@ -190,6 +190,10 @@ also implements VECTOR-PUSH, VECTOR-POP, FILL-POINTER and its SETF writer,
 ADJUSTABLE-ARRAY-P and ARRAY-HAS-FILL-POINTER-P. A fill pointer of T
 starts at capacity. LENGTH follows the fill pointer while AREF and
 ARRAY-TOTAL-SIZE use the full capacity. SVREF rejects these descriptors.
+The collector traces the full backing vector of tagged values, including
+slots beyond the fill pointer. VECTOR-POP leaves its old slot reachable.
+The hidden-child regression keeps a young vector alive solely via slot
+63 while LENGTH is zero. Packed octets and string data have no references.
 The preview links the library on demand and reports failed checks through
 its existing type error path.
 
@@ -235,6 +239,15 @@ classes. Generic MAP keeps a cursor per input and builds an APPLY list
 per iteration. [Fallback tests](../tests/preview/generic-sequences.lisp)
 compare callback effects, NOTINLINE calls and dimension checks. Invalid
 bounds and result dimensions currently use the preview type error exit.
+
+MAPCAR walks lists in parallel until the shortest ends. Named callbacks
+expand to direct calls. Computed callbacks use the same list traversal
+in Lisp with APPLY for multiple inputs. REMOVE and REMOVE-DUPLICATES
+snapshot the active sequence and compact survivors in input order,
+preserving string and octet storage. REMOVE accepts a fixnum count or
+NIL. REMOVE-DUPLICATES keeps the last occurrence by default and the
+first with :from-end T. Symbol tests EQ, EQL and EQUAL use a hash table.
+Other predicates search a list of retained keys.
 
 [Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
 with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both

@@ -118,10 +118,19 @@
 
 (defmacro host-delete (alias nuke) (list 'quote (check-delete alias nuke)))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun check-package-names ()
+    (mapcar 'package-name
+            (uiop/package::packages-from-names
+             '(:edges :missing :edge-left :edge-provider :edge-right :edge-left)))))
+
+(defmacro host-package-names () (list 'quote (check-package-names)))
+
 (defun main ()
   (values (host-dummy) (check-dummy-links)
           (host-removal) (check-removal)
           (host-rehome) (check-rehome)
           (host-edges) (check-edges)
           (host-delete :hp nil) (check-delete :np nil)
-          (host-delete :hn t) (check-delete :nn t)))
+          (host-delete :hn t) (check-delete :nn t)
+          (host-package-names) (check-package-names)))

@@ -471,12 +471,34 @@
                   `(if ,(already-matches (first seqs) (first lists)) ,(first seqs) ,(build))
                   (build))))))))
 
+(defun transform-mapcar (form env)
+  (let* ((s (environment-session env))
+         (pkg (world-package-library (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (fn (named-designator (first args) env)))
+    (unless (and pkg fn (cdr args)) (return-from transform-mapcar form))
+    ;; Bind every input before testing the shortest cursor. Never prewalk
+    ;; a longer list or construct an APPLY packet for a known callback.
+    (let ((cursors (loop for source in (cdr args) collect (make-symbol "CURSOR")))
+          (head (make-symbol "HEAD")) (last (make-symbol "LAST"))
+          (set (standard-name s "SETF")) (listp (standard-name s "LISTP")))
+      `(let* (,@(mapcar #'list cursors (cdr args))
+              (,head (cons nil nil)) (,last ,head))
+         ,@(loop for x in cursors collect `(,*require-result* (,listp ,x)))
+         (,(standard-name s "LOOP") :while (and ,@cursors) :do
+           (progn
+             (,set ,last (,(intern "%WRITE-CDR" pkg) ,last
+                          (list (,fn ,@(loop for x in cursors collect `(car ,x))))))
+             ,@(loop for x in cursors collect `(,set ,x (cdr ,x)))))
+         (cdr ,head)))))
+
 (defun transform-identity (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
 (defun install-environment-helpers (s)
+  (setf (gethash (standard-name s "MAPCAR") (session-compiler-macros s)) #'transform-mapcar)
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))

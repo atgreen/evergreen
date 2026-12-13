@@ -1299,6 +1299,15 @@ fn generic_sequences() {
                 "(21 42)\n\"aλ😀\"\n255\nT\n2\n(7 7)\nNIL\n"
             )),
         );
+        call(
+            "removals",
+            Ok(concat!(
+                "(11 22)\n(2 1)\n(13)\n(3 2 1)\n(2 3)\n",
+                "((1 . :A) (2 . :B) (1 . :D))\n(:C 3 2 1)\n(1 1)\n(NIL 1 NIL)\n",
+                "((2 . :B) (1 . :D))\n((1 . :A) (2 . :B))\n",
+                "\"λλa😀\"\n(2 2)\n(T (255 0))\n"
+            )),
+        );
         // No static reference to COUNT can pull in the library here.
         run(
             &[
@@ -1977,9 +1986,9 @@ fn asdf_package_lookup() {
     // Reading the probe interns its local variable names in CL-USER.
     // Keep it out of the provider used for first-INTERN assertions.
     std::fs::write(&provider, prefix).unwrap();
-    // Close the surrounding EVAL-WHEN after PACKAGE-NAMES.
+    // Close the surrounding EVAL-WHEN after PACKAGES-FROM-NAMES.
     let dummy = dir.join("dummy.lisp");
-    let (through_names, _) = source.split_once("  (defun packages-from-names ").unwrap();
+    let (through_names, _) = source.split_once("  (defun fresh-package-name ").unwrap();
     let checks = include_str!("../../tests/asdf/dummy.lisp");
     std::fs::write(&dummy, format!("{through_names})\n{checks}")).unwrap();
     let fish = dir.join("fishiness.lisp");
@@ -2012,6 +2021,8 @@ fn asdf_package_lookup() {
                 "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL T T T)\n",
                 "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL NIL NIL T)\n",
                 "(:INHERITED T NIL NIL T NIL NIL NIL NIL NIL NIL NIL NIL T)\n",
+                "(\"EDGE-PROVIDER\" \"EDGE-LEFT\" \"EDGE-RIGHT\")\n",
+                "(\"EDGE-PROVIDER\" \"EDGE-LEFT\" \"EDGE-RIGHT\")\n",
             )),
         );
         // The first list comes from a macro executing the host helpers.

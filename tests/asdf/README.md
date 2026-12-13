@@ -21,8 +21,7 @@ UIOP must return 42. A fresh warm process must obtain the same answer
 without either compile-time log entry recurring.
 
 The full provider stops during host expansion of LOOP in
-FRESH-PACKAGE-NAME (line 396). The preceding PACKAGES-FROM-NAMES
-still needs MAPCAR, REMOVE and REMOVE-DUPLICATES to run.
+FRESH-PACKAGE-NAME (line 396).
 The `asdf_package_lookup` regression links the complete source prefix
 through NOTE-PACKAGE-FISHINESS in T1 and T2. It exercises the
 missing-package report, generic dispatch, FIND-PACKAGE*, FIND-SYMBOL*,
@@ -42,7 +41,7 @@ and runs NOTE-PACKAGE-FISHINESS both enabled and dynamically disabled.
 This checks DEFVAR, PUSH and the two supplied macro expanders.
 
 The [dummy symbol probe](dummy.lisp) closes the next EVAL-WHEN after
-PACKAGE-NAMES. Both the macro and native code start with an empty
+PACKAGES-FROM-NAMES. Both the macro and native code start with an empty
 property list, create a fresh replacement and verify the reciprocal links
 and the reason returned on a second lookup. NUKE-SYMBOL removes ordinary
 imports from all packages and replaces shadowing entries with dummies.
@@ -56,7 +55,10 @@ The same unit exercises DELETE-PACKAGE* on separate compile-time and
 native packages. Ordinary deletion leaves imported references in another
 package. With `:nuke t`, UIOP removes both internal and external symbols
 from the importer. Symbols borrowed from the importer survive both paths.
-All twelve results must match a fresh SBCL FASL load.
+PACKAGES-FROM-NAMES maps names to packages, drops missing names and
+keeps the first occurrence of each package even when a nickname comes
+before its canonical name. All fourteen results must match a fresh SBCL
+FASL load.
 
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.
