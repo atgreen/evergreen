@@ -12,6 +12,10 @@ with inheritance, constructors and checked accessors. SBCL hosts the
 cross-compiler. The [general SSA builder](docs/tiering.md#graph-and-inference)
 can verify the preview workload. Opt-in [T1 profiling](docs/tiering.md#native-profile-collection)
 collects runtime feedback and reports proposed optimizations.
+The CLI uses explicit tier selection. T2 can decline unsupported Core.
+The [automatic entry pilot](bench/arithmetic/README.md#automatic-entry-pilot)
+runs on Linux x86-64 with one mutator and the SBCL cross-compiler.
+AArch64 QEMU probes are separate from physical hardware acceptance.
 The next milestone covers self-hosting, conditions, native FASLs and
 debugger metadata. Automatic tiering and additional platforms are later
 [release milestones](docs/compiler.md#milestones-and-exit-criteria).

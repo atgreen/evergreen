@@ -19,6 +19,36 @@ A profile-guided compiler should beat SBCL when unannotated code repeatedly uses
 
 **First measurement.** The [x86-64 paired experiment](../bench/early.md) passed the two early thresholds at revision `62251a6`. This covers manually selected SPEC bodies and the documented seed subset. BASE is an internal reference for promotion costs. General SBCL comparisons require equivalent numeric overflow, array and condition semantics.
 
+### Preview T2 retirement
+
+Block eg2-dik.14 until eg2-6ey demonstrates performance parity on
+**each** of NAMED and ARITHMETIC. Keep preview SPEC runnable at the
+same revision until the comparison passes. Archive the last preview
+revision, binaries or reproducible build inputs, disassembly, profile
+batches and raw samples. The full Core differential, recovery, review
+and mixed-call gates still apply.
+
+* Start AUTO in instrumented T1. Require actual threshold admission,
+  a successful generation-checked publication and entry through the
+  original callable. Verify guard misses, exact checksums, T1 recovery
+  and NAMED redefinition. Count declines, entries by tier and exits.
+  A forced T2 body, hand-selected transform or T1 fallback cannot pass.
+* Use the early mutable-vector workload and fresh randomized processes.
+  Pair AUTO and SPEC at each entry offset 0, 16, 32 and 48 modulo 64.
+  Require at least 21 complete blocks per offset. Record installed loop
+  addresses, PMU counts, CPU and wall time, compile and publish latency,
+  training work and break-even. Report each placement separately.
+* For each kernel and offset require the upper 95% paired bootstrap
+  bound for AUTO/SPEC at most 1.00 on steady wall and CPU time. Record
+  and explain any excess retired instructions. Repeat the original
+  AUTO versus SBCL win criterion and include speed-3 and typed SBCL
+  controls. Missing or inconclusive results keep the gate closed.
+
+The [heat-triggered pilot](../bench/arithmetic/README.md#automatic-entry-pilot)
+fails parity. It covers one placement sweep without the SBCL controls.
+Automatic promotion in the shipping runtime retains its additional
+worker, migration, invalidation, loaded-code and OSR requirements.
+
 **Broader performance claims, eg2-yp6.** Keep the five untyped probes and the typed control diagnostic. Before making an overall performance claim run independent cohorts with identical inputs, compiler safety, memory budgets and correctness checks. Pin versions and corpus digests in the result manifest.
 
 * cl-bench revision 81c6b475d48b5c43d8a5d10d662e20e78baa0575 in the sibling checkout. Include TAK, TAKL, BOYER, CLOS-INSTANTIATE, CLOS-DEFMETHOD, STRING-CONCAT, HASH-STRINGS, HASH-INTEGERS and BIGNUM/ELEM-1000-100. Report unsupported tests.
