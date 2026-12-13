@@ -108,8 +108,21 @@
       (egcl.abi::mark-label c commit)
       (move (assigned-location plan (first (machine-op-outputs op)) (+ at 2)) '(:reg 0)))))
 
-(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit)
+(defun emit-return-barrier (c core recipe id load store)
+  ;; The callee may have invalidated this body while it was suspended.
+  ;; Both primary and packet publication have already completed here.
+  (let ((valid (gensym)))
+    (egcl.abi::octets c #x4c #x8b #x1d)
+    (egcl.abi::reference c egcl.abi::+return-barrier+ id)
+    (egcl.abi::octets c #x4d #x85 #xdb #x0f #x84)
+    (egcl.abi::reference c 0 valid)
+    (emit-recipe-exit c core recipe id :after-call load store)
+    (egcl.abi::mark-label c valid)))
+
+(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
+                                    return-barriers)
   (assert (eq :x64 (machine-function-target machine)))
+  (assert (not (and force-exit return-barriers)))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
@@ -148,7 +161,12 @@
                       t)))
                  (:entry (moves (move-schedule-entry schedule)))
                  (:before (moves (gethash id (move-schedule-before schedule))))
-                 (:after (moves (gethash id (move-schedule-after schedule))))
+                 (:after
+                  (when return-barriers
+                    (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
+                           (after (gethash key (assignment-recipes plan))))
+                      (when after (emit-return-barrier c core after id load store))))
+                  (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (loop for (label pairs target) in (move-schedule-stubs schedule) do
                     (egcl.abi::mark-label c label)

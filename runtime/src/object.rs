@@ -23,6 +23,7 @@ pub(crate) enum Destination {
     String(u32),
     Literal(u32),
     Resume(u32, Phase, Option<u32>),
+    ReturnBarrier(u32),
     Expected(u32),
     Profile { kind: u32, operation: u32 },
 }
@@ -401,6 +402,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             4 if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
                 Destination::Resume(value, Phase::Before, None)
             }
+            RETURN_BARRIER
+                if before.ends_with(&[0x4c, 0x8b, 0x1d])
+                    && text[end as usize..].starts_with(&[0x4d, 0x85, 0xdb, 0x0f, 0x84]) =>
+            {
+                Destination::ReturnBarrier(value)
+            }
             EXIT_BEFORE | EXIT_AFTER_CALL => {
                 let phase = if kind == EXIT_BEFORE {
                     Phase::Before
@@ -507,7 +514,28 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if required_patch.is_some() {
         return Err(LoadError::Fixup);
     }
-    for (pos, dest) in &patches {
+    // A revocable caller must check every normal continuation immediately
+    // after publishing the result. The valid edge skips exactly one exit.
+    let mut barriers = HashSet::new();
+    for (index, (pos, dest)) in patches.iter().enumerate() {
+        if let Destination::ReturnBarrier(op) = dest {
+            let Some(
+                [
+                    (skip, Destination::Local(valid)),
+                    (jump, Destination::Resume(site, Phase::AfterCall, Some(_))),
+                ],
+            ) = patches.get(index + 1..index + 3)
+            else {
+                return Err(LoadError::Resume);
+            };
+            if *skip != pos + 9
+                || *valid != jump + 4
+                || site != op
+                || !barriers.insert((*op, pos - 3))
+            {
+                return Err(LoadError::Resume);
+            }
+        }
         if let Destination::Resume(op, phase, Some(_)) = dest {
             let i = resumes.partition_point(|r| r.pc <= *pos);
             let span = if ranged { 29 } else { 21 };
@@ -519,6 +547,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 return Err(LoadError::Resume);
             }
+        }
+    }
+    if !barriers.is_empty() {
+        for r in resumes.iter().filter(|r| r.phase == Phase::AfterCall) {
+            if !barriers.remove(&(r.operation, r.pc)) {
+                return Err(LoadError::Resume);
+            }
+        }
+        if !barriers.is_empty() {
+            return Err(LoadError::Resume);
         }
     }
     for (pos, kind, operation) in profile_sites {

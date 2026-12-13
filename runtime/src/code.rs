@@ -215,6 +215,9 @@ unsafe extern "C" fn arithmetic(
 }
 
 struct PollContext<'a> {
+    bodies: &'a [Body],
+    bindings: &'a [AtomicUsize],
+    dependents: &'a std::collections::BTreeMap<u32, Vec<usize>>,
     route: Option<&'a mut recovery::Route>,
     moved: usize,
     packet_moves: usize,
@@ -281,6 +284,19 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         };
         // The trusted generated frame chain ends at the current host adapter.
         unsafe { crate::walk::visit(fp, pc, exec.host_fp, &context.registry, &mut collect) }?;
+        if failure == 0
+            && let Some(route) = context.route.as_deref_mut()
+            && let Some((at, slot, value)) = route.rebind
+            && at == pc
+        {
+            publish(
+                &context.bindings[slot as usize],
+                value,
+                context.bodies,
+                context.dependents.get(&slot),
+            );
+            route.rebind = None;
+        }
         Ok::<_, ()>(failure)
     }));
     match outcome {
@@ -311,6 +327,9 @@ struct Body {
     start: usize,
     len: usize,
     specialized: bool,
+    // A per-version invalidation word in the pinned RW guard suffix
+    // and the same-revision T1 entry for future invocations.
+    revocation: Option<(NonNull<AtomicUsize>, usize)>,
     callable: Box<Callable>,
     metadata: Metadata,
 }
@@ -323,7 +342,26 @@ struct Symbol {
     index: usize,
 }
 
+// All publication occurs on the single mutator, including cooperative
+// redefinition during a poll. A revoked version never becomes valid again.
+fn publish(cell: &AtomicUsize, value: usize, bodies: &[Body], dependents: Option<&Vec<usize>>) {
+    if cell.load(Ordering::Acquire) == value {
+        return;
+    }
+    if let Some(ids) = dependents {
+        for &id in ids {
+            let body = &bodies[id];
+            let (word, fallback) = body.revocation.unwrap();
+            // The guard suffix and both bodies live for the whole window.
+            unsafe { word.as_ref() }.store(1, Ordering::Release);
+            body.callable.entry.store(fallback, Ordering::Release);
+        }
+    }
+    cell.store(value, Ordering::Release);
+}
+
 pub struct Window {
+    dependents: std::collections::BTreeMap<u32, Vec<usize>>,
     base: NonNull<u8>,
     next: usize,
     slots: usize,
@@ -395,6 +433,7 @@ impl Window {
             slots,
             bodies: Vec::new(),
             profiles: Default::default(),
+            dependents: Default::default(),
             strings,
             formats: format::Formats::default(),
             globals: (0..symbols)
@@ -617,8 +656,18 @@ impl Window {
         let page = self.next;
         let start = page + offset;
         let n = (offset + obj.text.len()).next_multiple_of(PAGE);
+        let revocable = obj
+            .patches
+            .iter()
+            .any(|(_, d)| matches!(d, Destination::ReturnBarrier(_)));
+        if revocable && baseline.is_none() {
+            return Err(LoadError::Resume);
+        }
+        let mut dependencies = std::collections::BTreeSet::new();
         let guard_bytes = observed
             .len()
+            .checked_add(usize::from(revocable))
+            .ok_or(LoadError::Bounds)?
             .checked_mul(8)
             .and_then(|n| n.checked_next_multiple_of(PAGE))
             .ok_or(LoadError::Bounds)?;
@@ -650,6 +699,7 @@ impl Window {
                     }
                 }
                 Destination::Local(off) => start + off as usize,
+                Destination::ReturnBarrier(_) => page + n + observed.len() * 8,
                 Destination::Resume(op, phase, _) => {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
                     let label = body
@@ -694,6 +744,9 @@ impl Window {
                 }
                 Destination::Slot(i) => {
                     let slot = self.slot(i)?;
+                    if revocable {
+                        dependencies.insert(i);
+                    }
                     if !linking && slot.load(Ordering::Acquire) == 0 {
                         return Err(LoadError::Undefined(i));
                     }
@@ -730,6 +783,18 @@ impl Window {
                     .copy_from_nonoverlapping(guards.as_ptr(), guards.len());
             }
         }
+        let revocation = if revocable {
+            // Guard words are naturally aligned and disjoint from identities.
+            let ptr = unsafe {
+                self.base
+                    .add(page + n + observed.len() * 8)
+                    .cast::<AtomicUsize>()
+            };
+            unsafe { ptr.write(AtomicUsize::new(0)) };
+            Some((ptr, self.entry(baseline.unwrap()).unwrap()))
+        } else {
+            None
+        };
         // This unshared range is writable only until the RX transition.
         let entry = unsafe {
             let dest = self.base.as_ptr().add(start);
@@ -749,7 +814,11 @@ impl Window {
         self.next = data_start + data_size;
         self.profiles.extend(new_sites);
         let id = self.bodies.len();
+        for slot in dependencies {
+            self.dependents.entry(slot).or_default().push(id);
+        }
         self.bodies.push(Body {
+            revocation,
             start,
             len: text.len(),
             specialized: baseline.is_some(),
@@ -765,8 +834,12 @@ impl Window {
     }
 
     pub fn bind(&self, slot: u32, id: usize) -> Result<(), LoadError> {
-        self.slot(slot)?
-            .store(self.callable(id)?, Ordering::Release);
+        publish(
+            self.slot(slot)?,
+            self.callable(id)?,
+            &self.bodies,
+            self.dependents.get(&slot),
+        );
         Ok(())
     }
 
@@ -867,6 +940,10 @@ impl Window {
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            bodies: &self.bodies,
+            dependents: &self.dependents,
+            // The aligned linkage prefix is pinned for the whole invocation.
+            bindings: unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast(), self.slots) },
             literal_roots: self.literal_roots,
             route,
             moved: 0,
@@ -877,7 +954,7 @@ impl Window {
                 .bodies
                 .iter()
                 .map(|b| crate::walk::CodeRange {
-                    start: b.callable.entry.load(Ordering::Acquire),
+                    start: self.base.as_ptr().addr() + b.start,
                     metadata: &b.metadata,
                 })
                 .collect(),
