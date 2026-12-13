@@ -14,6 +14,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 tests/selfhost/readtable.sh "$out/image"
 python3 tests/selfhost/exit.py "$out/image"
 python3 tests/selfhost/argv.py "$out/image"
+python3 tests/selfhost/source-paths.py "$out/image"
 python3 tests/selfhost/application.py "$out/image"
 printf '%s\n' '(42 43 44 T)' '(42 43 44 T)' 45 T :INVALID :FRESH >"$out/functions.expected"
 "$bin" --script tests/selfhost/fdefinition.lisp | diff -u "$out/functions.expected" -

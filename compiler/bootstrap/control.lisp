@@ -283,6 +283,11 @@
            (,fmt ,out ">")
            nil)))))
 
+(defun source-load-bindings (s path truename)
+  (when path
+    (list (list (standard-name s "*LOAD-PATHNAME*") (list (standard-name s "PATHNAME") path))
+          (list (standard-name s "*LOAD-TRUENAME*") (list (standard-name s "PATHNAME") truename)))))
+
 (defun io-bindings (s standard)
   (flet ((cl-name (name) (standard-name s name)))
     (append
@@ -290,7 +295,7 @@
            (list (cl-name "*READ-DEFAULT-FLOAT-FORMAT*")
                  (list 'quote (cl-name "SINGLE-FLOAT")))
            (list (cl-name "*PRINT-PPRINT-DISPATCH*") (list (cl-name "MAKE-HASH-TABLE"))))
-     (loop for (name value) in *io-defaults*
+     (loop for (name value) in (if standard *io-defaults* (append *io-defaults* *file-defaults*))
            collect (list (cl-name name)
                          (if (and (not standard) (equal name "*PRINT-READABLY*")) nil value))))))
 

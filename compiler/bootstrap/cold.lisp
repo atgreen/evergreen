@@ -428,7 +428,7 @@
     (install-condition-macros s)
     s))
 
-(defun cold-package-entry (s entry descriptors current initializers)
+(defun cold-package-entry (s entry descriptors current initializers path truename)
   ;; A compiler image can be entered repeatedly. Publish its registry
   ;; and run the load thunks only on the first entry.
   (let* ((pkg (world-package-library (session-world s)))
@@ -448,11 +448,13 @@
                (,store ,(target-symbol (session-world s) "EGCL-EXT" "*INIT-HOOKS*") nil)
                (,store ,(standard-name s "*GENSYM-COUNTER*") 0)
                ,@(loop for binding in (io-bindings s nil) collect (cons store binding))
-               ,@initializers))
+               ,@(if (and path initializers)
+                     (list `(let ,(source-load-bindings s path truename) ,@initializers))
+                     initializers)))
          (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
     run))
 
-(defun cold-objects (s stream)
+(defun cold-objects (s stream &optional path truename)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
@@ -620,7 +622,7 @@
                                    (world-current world) (world-package-library world))
                              (cold-package-entry s package-target (package-descriptors world)
                                                  (public-package-name world current)
-                                                 (reverse initializers))
+                                                 (reverse initializers) path truename)
                              (setf initializers nil)))
                         (setf (world-current world) current s source)))))
         (setf (session-on-action s) nil (session-load-initializer s) nil))
@@ -719,9 +721,14 @@
     (with-input-from-string (input source)
       (if filep
           (let* ((world (session-world session))
+                 ;; File mode carries the absolute input spelling and
+                 ;; resolved filename. Genesis rebuilds stay path-free.
+                 (path (and (stringp filep) filep))
+                 (*compile-file-pathname* (and path (read-physical-path world path)))
+                 (*compile-file-truename* (and path (read-physical-path world package)))
                  (*features* (copy-list (world-features world))))
             (setf (world-feature-reader world) (lambda () *features*))
-            (multiple-value-bind (objects entry names slots) (cold-objects session input)
+            (multiple-value-bind (objects entry names slots) (cold-objects session input path package)
               (cold-unit-fields session objects entry names slots)))
           (multiple-value-bind (objects entry) (cold-lambda session input)
             (let ((edges (encode-literal-graph session)))

@@ -554,7 +554,11 @@ fn execute(
         let body = verify(input.blob()?).map_err(load_error)?;
         let counts = body.argument_counts();
         let argc = if cold {
-            if repl { 3 } else { 1 + usize::from(file) }
+            if repl || (file && !rebuild) {
+                3
+            } else {
+                1 + usize::from(file)
+            }
         } else {
             args.len()
         };
@@ -683,8 +687,16 @@ fn execute(
         w.enable_compiler().map_err(load_error)?;
         let source = args.first().ok_or("missing lambda expression")?;
         let mut input = vec![w.conses.string(source).ok_or("source allocation failed")?];
-        if file {
-            input.push(1 << 1); // tagged non-NIL argument selects file processing
+        if rebuild {
+            input.push(1 << 1);
+        } else if file {
+            for name in &args[1..3] {
+                input.push(
+                    w.conses
+                        .string(name)
+                        .ok_or("source pathname allocation failed")?,
+                );
+            }
         }
         input
     } else {
@@ -809,7 +821,7 @@ fn execute(
         return execute(
             &unit,
             "T1",
-            &args[1..],
+            &args[3..],
             trace,
             None,
             false,
@@ -1042,7 +1054,8 @@ pub(super) fn run() -> Completion {
                 let mut inputs = args.collect::<Vec<_>>();
                 let mode = if flag == "--cold-file" || flag == "--rebuild-cold" {
                     let source = inputs.first_mut().ok_or("missing input file")?;
-                    *source = std::fs::read_to_string(&*source).map_err(|e| e.to_string())?;
+                    let filename = std::mem::take(source);
+                    *source = std::fs::read_to_string(&filename).map_err(|e| e.to_string())?;
                     if flag == "--rebuild-cold" {
                         if inputs.len() != 2 {
                             return Err("expected source and output image".into());
@@ -1052,6 +1065,10 @@ pub(super) fn run() -> Completion {
                         if let Some(index) = inputs.iter().skip(1).position(|arg| arg == "--") {
                             inputs.truncate(index + 1);
                         }
+                        let path = std::path::absolute(&filename).map_err(|e| e.to_string())?;
+                        let resolved = path.canonicalize().map_err(|e| e.to_string())?;
+                        inputs.insert(1, path.to_str().ok_or("non-UTF-8 pathname")?.to_owned());
+                        inputs.insert(2, resolved.to_str().ok_or("non-UTF-8 truename")?.to_owned());
                         "cold-file"
                     }
                 } else {

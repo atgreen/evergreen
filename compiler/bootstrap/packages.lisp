@@ -127,7 +127,7 @@
     (let* ((input (make-string-input-stream ""))
            (terminal (make-two-way-stream input *standard-output*))
            (terminal-name (standard-name s "*TERMINAL-IO*")))
-      (dolist (setting (append *io-defaults*
+      (dolist (setting (append *io-defaults* *file-defaults*
                         (list (list "*READTABLE*" (copy-readtable nil))
                            (list "*READ-DEFAULT-FLOAT-FORMAT*" (standard-name s "SINGLE-FLOAT"))
                            (list "*PRINT-PPRINT-DISPATCH*" (make-hash-table))

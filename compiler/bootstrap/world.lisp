@@ -75,6 +75,12 @@
     caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
     cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
 
+(defparameter *file-defaults*
+  '(("*COMPILE-FILE-PATHNAME*" nil) ("*COMPILE-FILE-TRUENAME*" nil)
+    ("*LOAD-PATHNAME*" nil) ("*LOAD-TRUENAME*" nil)
+    ("*COMPILE-PRINT*" nil) ("*COMPILE-VERBOSE*" nil)
+    ("*LOAD-PRINT*" nil) ("*LOAD-VERBOSE*" nil)))
+
 ;; Defaults from Evergreen lib/boot.lisp WITH-STANDARD-IO-SYNTAX.
 ;; READTABLE, PACKAGE and dispatch tables need per-image objects.
 (defparameter *io-defaults*
@@ -105,7 +111,7 @@
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
-    (dolist (setting *io-defaults*) (export (intern (car setting) cl) cl))
+    (dolist (setting (append *io-defaults* *file-defaults*)) (export (intern (car setting) cl) cl))
     (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
                     "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING"
                     "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"

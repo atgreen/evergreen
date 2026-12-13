@@ -96,7 +96,7 @@
         (gethash (standard-name s "DIGIT-CHAR-P") (session-helpers s)) #'%digit-char-p
         (gethash (standard-name s "PLUSP") (session-helpers s)) #'%plusp))
 
-(defun preview-unit (stream entry evalp providers &optional inspect)
+(defun preview-unit (stream entry evalp providers &optional inspect filename)
   (let* ((w (make-world :features *preview-features*))
          (*generator* nil)
          (s (new-session w))
@@ -107,6 +107,7 @@
          (inputs (define-package w "EGCL-INPUT" :use '("CL")))
          (streams (define-package w "EGCL-STREAMS" :use '("CL")))
          (packages (define-package w "EGCL-PACKAGES" :use '("CL")))
+         (source-path nil) (source-true nil)
          (requested nil) (descriptors nil) (current-package nil) (initializers nil)
          (mop (define-package w "EGCL-MOP" :use '("CL")))
          (conditions (define-package w "EGCL-CONDITIONS" :use '("CL")))
@@ -185,10 +186,18 @@
                  (push fn initializers)
                  `(,(standard-name s "DEFUN") ,fn ()
                     (let ((,(standard-name s "*PACKAGE*")
-                            (,(standard-name s "FIND-PACKAGE") ,home)))
+                            (,(standard-name s "FIND-PACKAGE") ,home))
+                          ,@(source-load-bindings s source-path source-true))
                       ,body))))
 
-             (source (input ordinal expression &optional package)
+             (source (input ordinal expression &optional package path)
+               (setf source-path (when path (namestring (merge-pathnames path)))
+                     source-true (when path (namestring (truename input))))
+               (when path
+                 (setf (gethash (standard-name s "*COMPILE-FILE-PATHNAME*") (session-compile-values s))
+                       (read-physical-path w source-path)
+                       (gethash (standard-name s "*COMPILE-FILE-TRUENAME*") (session-compile-values s))
+                       (read-physical-path w source-true)))
                (if package (setf (world-current w) package) (select-package w "CL-USER"))
                (let ((local nil) (pending nil)
                      (imports
@@ -276,9 +285,9 @@
                        (session-format-plans next) (session-format-plans s)
                        s next))))
         (loop for path in providers for i from 0 do
-          (with-open-file (input path :external-format :utf-8) (source input i nil))
+          (with-open-file (input path :external-format :utf-8) (source input i nil nil path))
           (fresh-session))
-        (source stream (length providers) evalp)
+        (source stream (length providers) evalp nil (unless evalp filename))
         (let ((target (target-symbol w nil (string-upcase entry))))
           (unless (gethash target definitions) (error "Missing entry function ~A" entry))
           (setf entry target requested target))
@@ -451,7 +460,7 @@
           (flet ((compile-input (stream)
                    (multiple-value-bind (s index cores observations edges)
                        (preview-unit stream entry (member mode '("--eval" "--list-eval") :test #'equal)
-                                     providers (member mode '("--list-eval" "--list-script") :test #'equal))
+                                     providers (member mode '("--list-eval" "--list-script") :test #'equal) input)
                      (preview-output s index cores observations edges tier out)
                      (finish-output out)
                      (when *profile-receiver*

@@ -685,6 +685,15 @@ entry wrapper runs them once in order before forwarding the arguments
 to MAIN. DEFVAR reads its cell with a private sentinel so a previous
 binding to NIL suppresses the initializer.
 
+The native file driver passes the source text, absolute pathname and
+resolved truename to compiler MAIN. Expansion sees target pathnames in
+`*COMPILE-FILE-PATHNAME*` and `*COMPILE-FILE-TRUENAME*`. The load
+wrapper binds `*LOAD-PATHNAME*` and `*LOAD-TRUENAME*` while executing
+the initializers. All four default to NIL outside these phases.
+WITH-STANDARD-IO-SYNTAX leaves their bindings intact. Hosted scripts
+and providers supply their own source paths. Compiler image rebuilds
+omit this metadata to keep the output independent of build locations.
+
 WITH-COMPILATION-UNIT evaluates its option forms before binding a
 dynamic unit with PROGV. Nested units share the enclosing object unless
 the first :OVERRIDE value is true. Expansion and execution both use
