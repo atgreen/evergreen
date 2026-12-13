@@ -11,6 +11,9 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 "$bin" --build-cold "$out/roots.lisp" "$out/roots"
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
+cp -f tests/selfhost/eval.lisp "$out/eval.lisp"
+"$bin" --tier T1 --script "$out/eval.lisp" >"$out/eval.host"
+diff -u <(echo '(42 43 40)') "$out/eval.host"
 cp -f tests/selfhost/classes.lisp "$out/classes.lisp"
 cp -f tests/selfhost/pathnames.lisp "$out/pathnames.lisp"
 cp -f tests/selfhost/cold-unit.lisp "$out/unit.lisp"
@@ -59,6 +62,8 @@ cat >dynamic.lisp <<'LISP'
   (advance))
 (defun main () (values (sample) (sample)))
 LISP
+file eval.lisp >actual
+diff -u eval.host actual
 file dynamic.lisp >actual
 diff -u <(printf '41\n42\n') actual
 cat >nested.lisp <<'LISP'

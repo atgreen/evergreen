@@ -409,8 +409,11 @@
              (slot (name)
                (or (gethash name slots)
                    (let ((base (if (consp name) (second name) name)))
-                     (unless (member (symbol-home (session-world s) base)
-                                     '("COMMON-LISP" "KEYWORD") :test #'equal)
+                     ;; EVAL is supplied by a resident compiler. A file can
+                     ;; refer to it even in a standalone load-only unit.
+                     (when (or (eq name (standard-name s "EVAL"))
+                               (not (member (symbol-home (session-world s) base)
+                                            '("COMMON-LISP" "KEYWORD") :test #'equal)))
                        (vector-push-extend nil bodies)
                        (setf (gethash name slots)
                              (cons name (vector-push-extend name names)))))))

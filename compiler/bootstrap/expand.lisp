@@ -67,7 +67,11 @@
           '(&optional &rest &body &key &whole &environment &aux &allow-other-keys))
     (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
           #'target-implementation-type)
-    (setf (gethash (standard-name s "VALUES") (session-helpers s)) #'values
+    ;; EVAL sees the global environment of this compilation, including
+    ;; target macros and specials, without inheriting the caller's lexicals.
+    (setf (gethash (standard-name s "EVAL") (session-helpers s))
+          (lambda (form) (funcall (compile-helper s nil (list form) (session-root s))))
+          (gethash (standard-name s "VALUES") (session-helpers s)) #'values
           (gethash (standard-name s "FUNCALL") (session-helpers s))
           (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
           (gethash (standard-name s "APPLY") (session-helpers s)) #'apply

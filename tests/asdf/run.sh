@@ -180,12 +180,15 @@ LISP
   (defun os-probe ()
     (list (uiop/os:detect-os)
           (uiop/os:featurep '(:and :egcl :linux :unix :os-unix (:not :os-windows)))
-          (uiop/os:os-unix-p) (uiop/os:os-windows-p))))
+          (uiop/os:os-unix-p) (uiop/os:os-windows-p)
+          (uiop/os:os-cond ((uiop/os:os-windows-p) :windows)
+                           ((uiop/os:os-unix-p) :unix)
+                           (t :unknown)))))
 (defmacro host-os () (list 'quote (os-probe)))
 (defun main () (values (host-os) (os-probe)))
 LISP
             env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/os.lisp" >"$work/result"
-            printf '(:OS-UNIX T T NIL)\n(:OS-UNIX T T NIL)\n' | diff -u - "$work/result"
+            printf '(:OS-UNIX T T NIL :UNIX)\n(:OS-UNIX T T NIL :UNIX)\n' | diff -u - "$work/result"
             exit 0
         fi
         if [[ $1 == version ]]; then

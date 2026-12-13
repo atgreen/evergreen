@@ -25,7 +25,7 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh directory` | Run UIOP GETCWD and CHDIR during macro expansion and at runtime in a temporary tree. Check root, Unicode, missing directory conditions, cleanup and bounded Unix namestring parsing. |
 | `tests/asdf/run.sh identity` | Check UIOP’s implementation, OS, architecture and version string across both phases. |
 | `tests/asdf/run.sh environment` | Exercise UIOP GETENV, GETENVP and SETF with missing, empty and Unicode values in an isolated process. |
-| `tests/asdf/run.sh os` | Check UIOP operating system detection and nested feature tests during compilation and execution on Linux. |
+| `tests/asdf/run.sh os` | Check UIOP operating system detection, OS-COND expansion and nested feature tests during compilation and execution on Linux. |
 | `tests/asdf/run.sh version` | Parse UIOP’s version, reject malformed input, increment and compare versions. VERSION= runs only at load time. |
 | `tests/asdf/run.sh conditions` | Match warnings by type, package and format string and muffle them during expansion and execution. |
 | `tests/asdf/run.sh classes` | Check COERCE-CLASS with keywords, class objects, superclass constraints and missing names. |

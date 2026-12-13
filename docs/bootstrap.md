@@ -24,6 +24,13 @@ earlier DEFMACRO expanders locally, giving lexical macros precedence.
 Capture the expander visible at definition time. Later redefinitions
 affect newly compiled helpers.
 
+During macro expansion, CL:EVAL compiles a zero-argument helper in
+the session’s global environment. Target macros and dynamic bindings
+remain visible. Local functions and lexical variables of the caller
+stay private. *READ-EVAL* controls reader syntax independently. This
+supports UIOP’s OS-COND. A standalone file may reference EVAL, but a
+runtime call still signals UNDEFINED-FUNCTION pending eg2-nqn.58.
+
 Host DEFUN helpers bind the implicit function block inside parameter
 initialization and declarations. The host translates local SETF function
 names and FUNCTION designators to SBCL syntax while retaining quoted
