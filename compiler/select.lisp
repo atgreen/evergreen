@@ -26,12 +26,19 @@
   (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+
         egcl.abi::+latin1-string-layout+ egcl.abi::+bmp-string-layout+ egcl.abi::+string-layout+))
 
+(defvar *select-data-moves* t "Enable allocated copies and constants in optimized jobs.")
+
 (defun select-operation (inst target analysis &optional guard-fixnums)
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis)))))
     (cond
+      ((and analysis *select-data-moves* (eq op :copy))
+       (make-machine-op :source inst :opcode :copy :inputs inputs :outputs outputs))
+      ((and analysis *select-data-moves* (eq op :constant))
+       (make-machine-op :source inst :opcode :literal :outputs outputs
+                        :immediate (ash (instruction-immediate inst) 1)))
       (fold
        (make-machine-op :source inst :opcode :literal :outputs outputs
                         :immediate (ash fold 1)))
@@ -94,6 +101,10 @@
   (let ((op (machine-op-opcode selected))
         (inputs (machine-op-inputs selected))
         (imm (machine-op-immediate selected)))
+    (when (eq op :copy)
+      (funcall load-home 0 (ssa-name-variable (first inputs)))
+      (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)
+      (return-from encode-stack-operation))
     (if (eq op :literal)
         (progn (egcl.abi::octets c #x48 #xb8)
                (egcl.abi::little c imm 8))

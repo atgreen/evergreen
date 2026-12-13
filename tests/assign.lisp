@@ -62,7 +62,7 @@
   ;; Two bounded inputs, both needed twice, separated by a moving poll.
   ;; A one-register bank must spill. Both sides can use the same slot.
   (let* ((core (test-core 2 5 '((1 :constant 2 63) (2 :logand 0 0 2)
-                                (3 :logand 1 1 2) (8 :copy 2 1) (4 :add 3 0 1)
+                                (3 :logand 1 1 2) (8 :nil 2) (4 :add 3 0 1)
                                 (5 :poll) (6 :sub 4 0 1) (7 :return 3 4))))
          (m (build-live-machine core 1 1 :target target))
          (bank (register-bank target))
@@ -355,3 +355,19 @@
 (egcl.abi::save-test "GROUP-T1" 223 1 5 7 (core-function-operations (group-core)))
 (save-assigned "GROUP-T2" (group-machine :x64))
 (save-assigned "GROUP-PROFILE" (profiled-group :x64))
+
+;; Both operands disappear from the folded addition. The pre-commit
+;; exit still needs both tagged values, including a negative literal.
+(let* ((ops '((1 :constant 0 17) (2 :constant 1 -18) (3 :add 0 0 1) (4 :return 0)))
+       (core (test-core 0 2 ops)))
+  (egcl.abi::save-test "REMAT-T1" 226 1 0 2 ops)
+  (dolist (target '(:x64 :arm64))
+    (let* ((machine (build-assigned-machine core 226 1 :target target))
+           (plan (machine-function-assignment machine))
+           (key '(226 1 3 :before))
+           (recipe (gethash key (assignment-recipes plan))))
+      (assert (equal (frame-recipe-sources recipe)
+                     '((0 (:immediate 34 1)) (1 (:immediate -36 2)))))
+      (when (eq target :x64) (save-assigned "REMAT-EXIT" machine key))
+      (incf (second (second (first (frame-recipe-sources recipe)))))
+      (allocation-must-fail machine plan))))

@@ -564,6 +564,17 @@ participate. Assign remaining pieces the first nonoverlapping slot.
 This avoids rotating live values through the stack when a new result
 takes the slot of a dying operand.
 
+Optimized jobs select Core copies and fixnum constants directly.
+Neither consumes the full template clobber window. A constant used
+only by recovery in one segment can use an `(:immediate bits site)`
+location. Bits contain the tagged fixnum. The site distinguishes
+equal constants with separate SSA definitions. Reject this location
+for any real operand, edge, home constraint or overlapping template
+barrier. Verify the literal against its defining instruction and emit
+it only on an exit where T1 needs the value. Forced recovery tests
+cover an addition with both inputs folded away. Unoptimized and OSR
+entry jobs keep their canonical template behavior.
+
 Each split and CFG edge has a parallel move schedule. Replay assignments
 symbolically from each block entry, dropping stale copies at clobbers.
 Check all operand and recovery reads, require complete disjoint coverage
