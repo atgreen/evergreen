@@ -42,8 +42,17 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh sbcl` | A clean SBCL without preloaded ASDF loads the same source and exercises the fixture. This is the reference run. |
 | `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=allocated` for the general T2 compiler. This is an open milestone and failures propagate. |
 
-Build the native image with `compiler/bootstrap/build-cold.sh` before the
-method, lookup, definition, reexport, frob, lists, characters, strings, timestamps, hooks, classes, conditions, version, os, environment, identity, directory, shortcut, paths, unix, filesystem, rmdir, stdio, syntax and native probes. Set `EGCL_IMAGE` to select another image.
+Build the native image with `compiler/bootstrap/build-cold.sh` for
+`native` and the UIOP prefix probes. Set `EGCL_IMAGE` to select another
+image. The `reader`, `sbcl` and hosted `egcl` commands run independently.
+
+A successful prefix probe establishes only the behavior it exercises.
+In particular, advancing through source forms during expansion does
+not establish that the corresponding load actions have run. The hosted
+provider requires EVAL while lowering LOAD-UIOP-DEBUG-UTILITY. The
+standalone compiler can defer unresolved calls to execution and has
+reached the ASDF source registry. Use `native` for the full standalone
+test and check both process launches.
 
 The native, sbcl and egcl commands each create a private tree and cache. The cold
 process checks the version and advertised feature, exercises UIOP lookup,
@@ -77,8 +86,7 @@ no match and a callback that writes twice through the local emitter.
 The [upgrade probe](upgrade.lisp) continues through WITH-UPGRADABILITY.
 The original macro installs definitions for both phases. CASE in the
 helper checks target key identity, a single evaluation, empty clauses
-and defaults. Extending this prefix through LOAD-UIOP-DEBUG-UTILITY
-fails to link READ-FROM-STRING.
+and defaults. The prefix ends before LOAD-UIOP-DEBUG-UTILITY.
 
 The [APPENDF probe](appendf.lisp) uses that same prefix and extracts the
 original DEFINE-MODIFY-MACRO form from the later list utilities. It uses
@@ -95,9 +103,8 @@ The [character probe](characters.lisp) adds the original Characters
 section to the upgrade prefix. Both expansion and native execution
 classify Latin-1 and extended characters, check the two SUBTYPEP values
 and observe UIOP's feature update. A compile-only feature affects later
-reader conditionals without entering the runtime feature list. The full
-provider currently fails in REDUCE/STRCAT at the computed MAKE-STRING
-element type. The debug utility still needs a native reader.
+reader conditionals without entering the runtime feature list. The
+separate `strings` probe exercises STRCAT with computed string storage.
 
 The [import probe](imports.lisp) includes the source through ENSURE-EXPORT
 and closes its surrounding EVAL-WHEN. A compile-time macro and a native
