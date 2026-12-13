@@ -197,13 +197,49 @@ sample thresholds selects `:GUARD-AREF` for a simple vector, packed
 octet vector or one of the three packed string widths. Other sites retain
 the generic read. Writes keep the existing store and barrier protocol.
 
-Both native backends check the heap tag before dereferencing, require
+For a local guard both native backends check the heap tag, require
 the exact layout and compare the tagged fixnum index against the current
 tagged length as unsigned. A mismatch resumes before AREF with the original
 operands, including when the destination aliases the owner. Each read
 checks again after any poll or call. The payload address exists only
 during the load. AArch64 tests replay layout samples and exercise the
 generic recovery path under QEMU. Native sampling is currently x86-64 only.
+
+For the entry guard diagnostic run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-entry.lisp 20000
+```
+
+The result is 50000. ACCUMULATE reports `:ENTRY-CHECKS ((0 . 4) (2))`.
+Argument zero must be a simple vector of length at least four. Argument
+two must be a fixnum. The decision log describes a proposed compilation.
+The [native fixtures](../tests/targets/rotation.rs) actually run scalar
+and grouped profiled code with these kinds of assumptions.
+
+Only ordinary fixed-arity entry supports this optimization. Inline paths,
+rotated jobs and OSR imports keep their previous checks. Before moving
+arguments to allocated locations, test the original homes. A miss enters
+T1 before its first operation, including when that operation has no
+snapshot. No Lisp effects have run. This preserves zero-trip behavior,
+early exits and the order of type and bounds errors. The x86-64 object
+uses its existing first-operation resume relocation. AArch64 jumps into
+the paired T1 body just past initialization with the canonical frame size.
+
+A profiled simple vector read in a natural loop qualifies if its owner
+is an entry argument through copies and its index has a proven nonnegative
+fixnum range. Require the maximum of all necessary lengths for that owner.
+Cap the tagged length at a positive signed 32-bit immediate. The layout
+and length of a simple vector are immutable. Its contents and address
+can change. Load each element through the current tagged owner, leaving
+no payload pointer live across a poll.
+
+For each guarded addition or subtraction, follow copies and all incoming
+phi arguments. Every reachable source must be an entry fixnum check,
+a proved fixnum result or the successful result of guarded arithmetic.
+Otherwise retain the operand test. Overflow still exits at the exact
+arithmetic operation. A mutable vector element always needs its own
+type check. Profile frequency alone cannot justify removing a test.
 
 Native entry and backward jump sites count visits. Named calls observe
 the actual callable version loaded for dispatch. Conditional branches
