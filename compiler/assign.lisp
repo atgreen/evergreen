@@ -387,10 +387,10 @@
   (setf (machine-function-assignment machine) (assign-machine machine :bank bank))
   machine)
 
-(defun build-assigned-machine (core definition revision &key (target :x64) (optimize t) guard-fixnums
+(defun build-assigned-machine (core definition revision &key (target :x64) (optimize t) guard-fixnums rotate
                                                          (bank (register-bank target)))
   (attach-assignment (build-live-machine core definition revision :target target :optimize optimize
-                                         :guard-fixnums guard-fixnums)
+                                         :guard-fixnums guard-fixnums :rotate rotate)
                      bank))
 
 (defstruct move-schedule entry (before (make-hash-table)) (after (make-hash-table))

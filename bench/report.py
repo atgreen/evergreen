@@ -94,6 +94,8 @@ def policies(data, candidate="SPEC", reference=None):
         for name, rows in groups.items():
             elapsed = median(r["wall"] for r in rows)
             a, b = (name, reference) if reference else (candidate, name)
+            if reference == "TOP" and name.endswith("-T2"):
+                b = "TOP-T2"
             ratio, lo, hi = confidence([s["wall"]/r["wall"] for s, r in zip(groups[a], groups[b])])
             counters = []
             for key in ("instructions", "branches", "cycles", "branch-misses"):
@@ -108,7 +110,7 @@ if __name__ == "__main__":
     if sys.argv[1].startswith("--"):
         from pairs import STUDIES
         study = sys.argv[1][2:]
-        references = {"loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
+        references = {"rotation": "TOP", "loops": "ORIGINAL", "alignments": "ALIGN1", "unroll": "SBCL3", "groups": "SBCL3"}
         policies(read(Path(sys.argv[2]), STUDIES[study]),
                  "EGCL" if study == "declared" else "SPEC", references.get(study))
     elif not summarize(read(Path(sys.argv[1]))):

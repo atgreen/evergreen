@@ -77,9 +77,9 @@
               (setf (gethash dst env) result)))))
       (dolist (edge (bb-outgoing block))
         (let ((kind (arc-kind edge)) (args (arc-arguments edge)))
-          (if (and last (eq :exit-ge (instruction-op last)) (member kind '(:next :exit)))
+          (if (and last (member (instruction-op last) '(:exit-ge :exit-lt)) (member kind '(:next :exit)))
               (let ((x (first (instruction-inputs last))) (y (second (instruction-inputs last))))
-                (multiple-value-bind (a b) (comparison-ranges kind (fact x) (fact y) (eq x y))
+                (multiple-value-bind (a b) (comparison-ranges (comparison-edge (instruction-op last) kind) (fact x) (fact y) (eq x y))
                   (when a
                     (funcall emit edge
                              (loop for name in args
@@ -125,6 +125,10 @@
                analysis)))
     analysis))
 
-(defun build-analyzed-ssa (core definition revision)
+(defun build-analyzed-ssa (core definition revision &key rotate)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
+    (when rotate
+      (let ((ordered (rotated-core cfg regions)))
+        (unless (eq core ordered)
+          (multiple-value-setq (cfg regions) (build-loop-ssa ordered definition revision)))))
     (values cfg regions (analyze-ranges cfg))))

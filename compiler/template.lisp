@@ -893,14 +893,14 @@
                  (branch #x85 transfer)
                  (mark-label c done)
                  (store-home dst 0))))
-            (:exit-ge
+            ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
                (load-home 0 a)
                (load-home 2 b)
                (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                (branch #x85 bad-number)
                (emit #x48 #x39 #xd0)
-               (decision #x8d done id)))
+               (decision (if (eq op :exit-ge) #x8d #x8c) done id)))
             (:logand
              (destructuring-bind (dst a b) operands
                (load-home 0 a)

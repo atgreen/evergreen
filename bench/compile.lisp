@@ -36,6 +36,21 @@
              (save-body path (concatenate 'string name "-SPEC")
                         (specialize core definition 1 (list (list 0 100 (first cores))))))))
 
+(defun sentinel-exit (core)
+  ;; Exit before adding -1. Timed vectors contain only octets. The
+  ;; adapter also forces this exit outside the timed interval.
+  (let* ((ops (core-function-operations core))
+         (limit (fifth (find :exit-ge ops :key #'second)))
+         (id (reduce #'max ops :key #'first))
+         (slot (core-function-homes core)))
+    (incf (core-function-homes core))
+    (setf (core-function-operations core)
+          (cons (list (incf id) :constant slot -1)
+                (loop for op in ops collect op
+                      when (eq :aref (second op))
+                        collect (list (incf id) :branch-eq (third op) slot limit))))
+    core))
+
 (defun compile-pair (path workload tier)
   ;; The host compiler is already loaded. Include target reading, lowering,
   ;; the required baseline bodies and any second-tier emission in this clock.
@@ -52,11 +67,19 @@
                                          "../bench/kernels.lisp"))
                     (loop repeat 3 collect (read-target w in))))
            (inc (lower-seed s (first forms) slots))
-           (core (lower-seed s (if named (second forms) (third forms)) slots))
+           (source (lower-seed s (if named (second forms) (third forms)) slots))
+           (core (if (equal workload "SIDE") (sentinel-exit source) source))
            (id (if named 101 102))
            (callee (baseline inc 100))
+           (hot-leaf (when (member tier '("TOP-T2" "BOTTOM-T2") :test #'equal)
+                       (emit-assigned-x64 (build-assigned-machine inc 100 1 :guard-fixnums t))))
            (base (baseline core id))
            (object (cond ((equal tier "BASE") base)
+                         ((member tier '("TOP" "BOTTOM" "TOP-T2" "BOTTOM-T2") :test #'equal)
+                          (let* ((rotate (eql 0 (search "BOTTOM" tier)))
+                                 (machine (build-assigned-machine core id 1 :rotate rotate :guard-fixnums t)))
+                            (assert (eq rotate (not (eq core (cfg-core (machine-function-cfg machine))))))
+                            (emit-assigned-x64 machine)))
                          ((equal tier "SSA") (optimize-body core id 1))
                          ((equal tier "REG") (specialize core id 1 nil))
                          ((member tier '("SPEC" "EGCL") :test #'equal)
@@ -64,6 +87,7 @@
                          (t (error "Unknown tier ~S" tier)))))
       (format t "COMPILE ~D~%" (- (now) start))
       (save-body path "BENCH-INC-BASE" callee)
+      (when hot-leaf (save-body path "BENCH-INC-HOT" hot-leaf))
       (save-body path (format nil "BENCH-~A-BASE" workload) base)
       (save-body path (format nil "BENCH-~A-~A" workload tier) object)
       (when named
