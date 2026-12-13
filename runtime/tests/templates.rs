@@ -6,6 +6,9 @@ use egcl_runtime::{
 };
 use std::{collections::HashMap, fs, process::Command};
 
+#[path = "../../tests/targets/array.rs"]
+mod array;
+
 fn fixtures() -> HashMap<String, Vec<u8>> {
     struct FixtureDir(std::path::PathBuf);
     impl Drop for FixtureDir {
@@ -73,6 +76,11 @@ fn native_pipeline() {
     check_argument_ranges(&files);
     check_structure_guard(&files);
     check_octet_guard(&files);
+    array::check(&mut Window::reserve(1).unwrap(), |w, id| {
+        let body = |tier| verify(&files[&format!("ARRAY-{tier}-{id}")]).unwrap();
+        let base = w.install(body("BASE")).unwrap();
+        w.install_specialized(body("HOT"), base, &[]).unwrap()
+    });
     check_literal_roots(&files);
     let mut w = Window::reserve(2).unwrap();
     let read = w.install(verify(&files["PARENT-X"]).unwrap()).unwrap();
@@ -2036,6 +2044,20 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(3).unwrap();
     let make = w.install(verify(&files["OCTET-BUFFER"]).unwrap()).unwrap();
     let read = w.install(verify(&files["OCTET-READ"]).unwrap()).unwrap();
+    let words = w.install(verify(&files["ARRAY-WORDS"]).unwrap()).unwrap();
+    w.bind(0, read).unwrap();
+    let caller = w.install(verify(&files["ARRAY-CALLER"]).unwrap()).unwrap();
+    let selected = w
+        .install_specialized(verify(&files["ARRAY-INLINE"]).unwrap(), caller, &[read])
+        .unwrap();
+    for (constructor, exits) in [(make, 0), (words, 1)] {
+        let old = unsafe { w.invoke(constructor, &[4, 510]) }.unwrap()[1];
+        let result = unsafe { w.invoke_values(selected, &[old, 2], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, exits);
+        assert_ne!(result[1], old);
+        assert_eq!(result[0], 510);
+        assert_eq!(unsafe { w.invoke(read, &[result[1], 0]) }.unwrap()[1], 510);
+    }
     let base = w.install(verify(&files["OCTET-STORE"]).unwrap()).unwrap();
     let hot = w
         .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])

@@ -7,6 +7,7 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 (load "../profile-path.lisp")
+(load "../profile-array.lisp")
 
 (defun arm-test-body (id arity homes ops &optional (bank (register-bank :arm64)))
   (let ((core (make-core-function :arity arity :homes homes :operations ops)))
@@ -117,6 +118,9 @@
            (with-open-file (out (format nil "~A/unit~D.s" (fourth sb-ext:*posix-argv*) id)
                                 :direction :output :if-exists :supersede)
              (write-string text out))))
+    (test-array-jobs :arm64 (lambda (id core machine)
+                              (declare (ignore core))
+                              (save-unit id (arm64-assembly machine :installable t))))
     (let* ((root (test-core 2 5 '((1 :constant 2 0) (2 :write-special 2 0)
                                   (3 :save-call nil 0 0 1) (4 :poll)
                                   (5 :bind-values 2 3) (6 :read-special 4 0)

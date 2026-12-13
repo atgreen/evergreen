@@ -340,3 +340,10 @@
 (multiple-value-bind (base hot) (compile-osr-pair (local-loop-core "preview/lexical.lisp") 50 1)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LEXICAL-BASE" base)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LEXICAL-HOT" hot))
+
+(load "../tests/profile-array.lisp")
+(test-array-jobs
+ :x64 (lambda (id core machine)
+        (egcl.abi::save-test (format nil "ARRAY-BASE-~D" id) id 1 2 2
+                             (core-function-operations core))
+        (save-assigned (format nil "ARRAY-HOT-~D" id) machine)))
