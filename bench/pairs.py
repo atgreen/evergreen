@@ -27,7 +27,9 @@ ENTRY = {k: ("PGO", "ENTRY", "PGO4", "ENTRY4") for k in TRAINED}
 DIRECT = {k: ("ENTRY4", "DIRECT4") for k in TRAINED}
 POLLS = {k: ("DIRECT4", "TEST4", "POLL4") for k in TRAINED}
 RANGES = {k: ("POLL4", "RANGE4") for k in TRAINED}
-STUDIES = {"ranges": RANGES, "polls": POLLS, "direct": DIRECT, "entry": ENTRY, "moves": MOVES, "trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
+PHIS = {k: ("RANGE4", "PHI4") for k in TRAINED}
+PHIS["ARITHMETIC"] += ("SPEED", "TYPED")
+STUDIES = {"phis": PHIS, "ranges": RANGES, "polls": POLLS, "direct": DIRECT, "entry": ENTRY, "moves": MOVES, "trained": TRAINED, "grouping": GROUPING, "rotation": ROTATION, "policies": POLICIES, "declared": DECLARED, "loops": LOOPS,
            "alignments": ALIGNMENTS, "unroll": UNROLL, "groups": GROUPS}
 EVENTS = ["cycles", "instructions", "branches", "branch-misses", "L1-icache-load-misses"]
 COLUMNS = ["block", "order", "kernel", "tier", "ops", "sum", "wall_ns", "cpu_ns",
@@ -128,7 +130,7 @@ def run(args):
     with tempfile.TemporaryDirectory() as tmp, args.output.open("x") as file:
         directory = Path(tmp)
         sp.run(["sbcl", "--script", "abi/generate.lisp", directory], check=True)
-        if args.study in ("trained", "moves", "entry", "direct", "polls", "ranges"):
+        if args.study in ("trained", "moves", "entry", "direct", "polls", "ranges", "phis"):
             with args.output.with_suffix(".profiles").open("x") as profiles:
                 for kernel in TRAINED:
                     profiles.write(f"({kernel} {train(directory, kernel).strip()})\n")

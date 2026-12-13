@@ -601,10 +601,22 @@ or exit are marked to stay in their homes.
 shared template boundaries. A template with a full clobber mask needs
 all live names in their canonical slots from its first input through
 result commit. A selected arithmetic input creates register demand.
-Extend demand backward across incoming edges carrying the same SSA name
-until a definition or home constraint intervenes. Rank groups of pieces
-by weighted uses per live position. Prefer one register across the
-group, then try each piece separately. Color spills in a separate tagged pool.
+Build connected components of tagged SSA names by linking each phi
+to its reaching arguments. The pruned SSA verifier requires these to
+represent the same Core variable. Separate definitions of a reused
+home remain independent unless connected by a phi. Traverse components
+in interval order to keep allocation deterministic across builds.
+
+Walk register demand backward through each component. A live block
+parameter can request the unique reaching piece at each predecessor
+exit. Stop at a definition or a forced home window. A phi used only
+for recovery or by a full-clobber template creates no demand. Check
+that active pieces in a component have disjoint half-open intervals.
+Rank components by weighted uses per live position. Prefer one register
+for all active pieces, then try each piece separately if pressure
+requires splitting. Each SSA name still owns its recovery locations
+and each edge keeps its parallel copies. OSR imports the final header
+assignment. Color spills in a separate tagged pool.
 At each block entry, first give carried names their incoming slots
 when those slots are available. Only already colored predecessors
 participate. Assign remaining pieces the first nonoverlapping slot.
