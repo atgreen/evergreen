@@ -126,7 +126,7 @@
             (if dimension (eq dimension (array-total-size seq)) t))
         seq (%join kind dimension (list seq)))))
 
-(defun %map-sequences (spec fn first more every-p)
+(defun %map-sequences (spec fn first more mode)
   (multiple-value-bind (kind dimension) (if spec (%result-type spec) (values nil nil))
     (let* ((n (length first)) (width (+ 1 (length more)))
            (cursors (make-array width)) (sources (cons first more)))
@@ -144,15 +144,19 @@
                 (setf args (cons (if (listp seq) (car seq) (aref seq i)) args))
                 (if (listp seq) (setf (aref cursors p) (cdr seq)))))
             (let ((value (apply fn args)))
-              (when (and every-p (not value)) (return-from %map-sequences nil))
+              (when (and (eq mode :every) (not value)) (return-from %map-sequences nil))
+              (when (and (eq mode :some) value) (return-from %map-sequences value))
               (if kind (setf (aref out i) value)))))
-        (if every-p t (%finish kind out n))))))
+        (if (eq mode :every) t (%finish kind out n))))))
 
 (defun %map (spec fn first &rest more)
   (%map-sequences spec fn first more nil))
 
 (defun %every (fn first &rest more)
-  (%map-sequences nil fn first more t))
+  (%map-sequences nil fn first more :every))
+
+(defun %some (fn first &rest more)
+  (%map-sequences nil fn first more :some))
 
 (defun %member (item list &key key (test #'eql supplied) (test-not nil negate))
   (%require (not (and supplied negate)))
@@ -455,13 +459,15 @@
 (defun %cdddar (x) (cdr (cddar x)))
 (defun %cddddr (x) (cdr (cdddr x)))
 
+(defun %nreconc (seq result)
+  (loop while seq do
+    (let ((next (cdr seq)))
+      (setf (cdr seq) result result seq seq next)))
+  result)
+
 (defun %nreverse (seq)
   (if (listp seq)
-      (let ((result nil))
-        (loop while seq do
-          (let ((next (cdr seq)))
-            (setf (cdr seq) result result seq seq next)))
-        result)
+      (%nreconc seq nil)
       ;; Evergreen lib/boot.lisp swaps vector elements inside the active prefix.
       (let ((i 0) (j (- (length seq) 1)))
         (loop while (typep (- j i) '(integer 1 4611686018427387903)) do

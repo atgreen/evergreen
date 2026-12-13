@@ -12,7 +12,7 @@
   (plists (make-hash-table :test #'eq))
   (documentation (make-hash-table :test #'equal))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
+  evaluator literal-validator current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
   package-library (keywords (make-hash-table :test #'equal))
   mop-package generics (method-count 0))
 
@@ -61,7 +61,8 @@
     cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
 
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
-  (let* ((w (%world :features (copy-list features) :evaluator evaluator))
+  (let* ((w (%world :features (copy-list features) :evaluator evaluator
+                    :literal-validator (lambda (world value) (literal-graph world value))))
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
     (setf (gethash "KEYWORD" (world-packages w)) (find-package :keyword)
           (gethash (find-package :keyword) (world-names w)) "KEYWORD")
@@ -106,7 +107,7 @@
                     "RESTART-CASE" "RESTART-BIND" "WITH-CONDITION-RESTARTS" "WITH-SIMPLE-RESTART"
                     "STORE-VALUE" "USE-VALUE" "CONTINUE" "ABORT" "MUFFLE-WARNING"
                     "DEFINE-CONDITION" "MAKE-CONDITION" "SIGNAL" "HANDLER-BIND" "IGNORE-ERRORS"
-                    "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR" "PARSE-ERROR" "PARSE-INTEGER" "DIGIT-CHAR-P" "EVERY" "SUBSEQ"
+                    "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR" "PARSE-ERROR" "PARSE-INTEGER" "DIGIT-CHAR-P" "EVERY" "SUBSEQ" "SOME" "NRECONC"
                     "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
                     "WARN" "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
                     "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE"

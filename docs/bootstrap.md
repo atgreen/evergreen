@@ -461,9 +461,21 @@ is required at runtime. The [integer probe](../tests/selfhost/integer.lisp) runs
 with the actual world constructor, package lookup and symbol interning.
 It checks signed fixnums, escaped tokens, radix integers and qualified
 names. Integer overflow still needs bignum promotion.
-The full reader lowers in the combined
-source probe. Running READ-TARGET still depends on linking the world,
-literal graph and reader utilities.
+
+The [reader probe](../tests/selfhost/reader.lisp) runs the complete
+READ-TARGET implementation in both native tiers. It builds a small
+package world using %WORLD and the regular package operations, then
+reads lists, vectors, feature expressions, backquote and shared and
+cyclic graphs. It also parses the source text of compiler/core.lisp and
+compares every form with the same reader running on SBCL. The comparison
+uses symbol names and keyword status because the package identities are
+local to each run. This test reads the file without evaluating it.
+
+The cold world rejects unsuppressed `#.` unless
+`*READ-EVAL*` is true and both the evaluator and literal validator are
+installed. MAKE-WORLD supplies LITERAL-GRAPH for that check. The probe
+uses instrumented callbacks to test ordering and rejection. Compiling
+the full graph encoder in the target remains separate.
 
 The cross-compiler still runs on SBCL. A stage-zero feature conditional
 in bootstrap/literals.lisp isolates the SB-KERNEL float codecs. The

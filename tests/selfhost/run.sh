@@ -32,6 +32,18 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
     sed '/^(defun lower-backquote /,$d' compiler/bootstrap/reader.lisp
     cat tests/selfhost/integer.lisp
 } >"$out/integer.lisp"
+# The cold reader needs the world structure and package operations.
+# MAKE-WORLD installs literal graph validation later in bootstrap.
+{
+    cat "$out/abi.lisp"
+    sed '/^(defparameter \*composed-accessors\*/,$d' compiler/bootstrap/world.lisp
+    cat compiler/bootstrap/reader.lisp
+    # Supply the source text, never forms pre-read by the bootstrap host.
+    printf '(defun core-source () "'
+    sed 's/[\\"]/\\&/g' compiler/core.lisp
+    printf '")\n'
+    cat tests/selfhost/reader.lisp
+} >"$out/reader.lisp"
 cat "$out/abi.lisp" tests/selfhost/typecase.lisp >"$out/typecase.lisp"
 # Run the compiler's actual stage-zero and target bit adapters.
 {
@@ -43,7 +55,7 @@ for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl
-for module in core emitter destructure library output strings input-stream integer typecase binary32 binary64; do
+for module in core emitter destructure library output strings input-stream integer reader typecase binary32 binary64; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
     for tier in T1 allocated; do

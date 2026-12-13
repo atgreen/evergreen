@@ -138,10 +138,10 @@
                   (if skip (let ((*suppress* t)) (required) +skip+) (required))))
                (#\. (let ((form (required)))
                       (unless *suppress*
-                        (unless (and *read-eval* (world-evaluator w))
+                        (unless (and *read-eval* (world-evaluator w) (world-literal-validator w))
                           (error "Target read-time evaluation disabled"))
                         (let ((value (funcall (world-evaluator w) form)))
-                          (literal-graph w value)
+                          (funcall (world-literal-validator w) w value)
                           value))))
                (otherwise
                 (unless (digit-char-p ch) (error "Unsupported dispatch #~A" ch))
