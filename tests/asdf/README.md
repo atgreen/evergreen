@@ -22,6 +22,8 @@ without either compile-time log entry recurring.
 
 The preview registers NO-SUCH-PACKAGE-ERROR inside EVAL-WHEN and stops
 at DEFMETHOD PACKAGE-DESIGNATOR (line 158). This checks compile-time
-registration only. The provider fails before linking the report function.
+registration only. The separate `asdf_condition_report` regression closes
+the surrounding EVAL-WHEN just before that method, links the source prefix
+and exercises the supplied report on a missing package in T1 and T2.
 The self-hosting milestone also requires a fresh EGCL image to perform
 ordinary Lisp LOAD of this file and run the same system checks.

@@ -49,13 +49,20 @@
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
+(defun %report (condition)
+  (let ((report (%condition-report condition)))
+    (if report
+        (if (stringp report) report
+            (let ((stream (make-string-output-stream)))
+              (funcall report condition stream)
+              (get-output-stream-string stream)))
+        (if (%match condition 'simple-condition)
+            (let ((control (%simple-condition-format-control condition)))
+              (if control
+                  (apply #'format nil control (%simple-condition-format-arguments condition))))))))
+
 (defun %error (datum &rest args)
   (let ((condition (%coerce-condition datum args 'simple-error)))
     (%dispatch condition)
-    (let ((report (%condition-report condition)))
-      (throw '%unhandled
-        (values '%unhandled (car (%condition-classes condition))
-                (if report
-                    (if (stringp report) report (funcall report condition nil))
-                    (if (%match condition 'simple-condition)
-                        (%simple-condition-format-control condition))))))))
+    (throw '%unhandled
+      (values '%unhandled (car (%condition-classes condition)) (%report condition)))))

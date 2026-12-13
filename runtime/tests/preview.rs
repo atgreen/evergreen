@@ -1819,6 +1819,12 @@ fn condition_clusters_and_transfers() {
                 Ok("(42 (1))\n(3 2)\n(NIL T \"bad ~A\" (17))\nNIL\n"),
             ),
             ("unhandled", Err("unhandled CHILD-TROUBLE: Code 55")),
+            ("report-writes", Err("unhandled MULTI-WRITE: Code 19!")),
+            (
+                "simple-report",
+                Err("unhandled SIMPLE-ERROR: Bad RESULT at 34"),
+            ),
+            ("handler-pressure", Ok("601\nNIL\n601\n")),
             ("replaced", Ok("8\n")),
         ] {
             run(
@@ -1827,4 +1833,55 @@ fn condition_clusters_and_transfers() {
             );
         }
     }
+}
+
+#[test]
+fn string_output_streams() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/output.lisp");
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--script", script],
+            Ok(concat!(
+                "T\n\"a:b\"\n\"λ\"\nT\n#\\x\n#\\!\nNIL\n\"λλ!17\"\n\"\"\n",
+                "NIL\n\"5-:OK\"\n\"123456789\"\n\"n=7\"\n"
+            )),
+        );
+        let trace = run(
+            &[
+                "--tier", tier, "--trace", "--entry", "pressure", "--script", script,
+            ],
+            Ok("1000\n#\\λ\n#\\λ\n\"again\"\n"),
+        );
+        assert!(
+            trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
+            "{trace}"
+        );
+    }
+}
+
+#[test]
+fn asdf_condition_report() {
+    // Close the surrounding EVAL-WHEN immediately before the first method.
+    let source =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/asdf.lisp")).unwrap();
+    let (prefix, _) = source.split_once("(defmethod package-designator ").unwrap();
+    let dir = std::env::temp_dir().join(format!("egcl-asdf-condition-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let provider = dir.join("provider.lisp");
+    std::fs::write(&provider, format!("{prefix})\n")).unwrap();
+    for tier in ["T1", "allocated"] {
+        run(
+            &[
+                "--tier",
+                tier,
+                "--provider",
+                provider.to_str().unwrap(),
+                "--eval",
+                "(error 'uiop/package::no-such-package-error :datum :missing)",
+            ],
+            Err("unhandled UIOP/PACKAGE::NO-SUCH-PACKAGE-ERROR: No package named MISSING"),
+        );
+    }
+    std::fs::remove_file(provider).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

@@ -10,7 +10,7 @@
   (names (make-hash-table))
   (symbols (make-hash-table))
   (features '(:egcl :common-lisp :ansi-cl))
-  evaluator current vector-package hash-package sequence-package condition-package condition-plans)
+  evaluator current vector-package hash-package sequence-package condition-package condition-plans stream-package)
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))
@@ -71,6 +71,7 @@
                     "FUNCTIONP" "STRING" "STRINGP" "SIMPLE-STRING" "SIMPLE-STRING-P" "SIMPLE-VECTOR-P"
                     "MAP" "CONCATENATE" "COERCE" "IDENTITY"
                     "COUNT" "COUNT-IF" "FIND" "FIND-IF" "POSITION" "POSITION-IF"
+                    "MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING" "WRITE-CHAR" "WRITE-STRING"
                     "FORMAT" "TYPEP" "SUBTYPEP" "UPGRADED-ARRAY-ELEMENT-TYPE"
                     "MAKE-LOAD-FORM" "MACROEXPAND" "MACROEXPAND-1" "MACROLET" "SYMBOL-MACROLET"
                     "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT"

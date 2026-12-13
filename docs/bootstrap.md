@@ -199,6 +199,24 @@ collection on allocation pressure. It cannot call Lisp or collect while
 the stack slice is exposed. The compiler emits a mapped poll after
 evaluating arguments and before creating the slice.
 
+Direct calls snapshot the destination before evaluating other operands.
+The renderer receives NIL in the first word and returns a fresh string.
+For a stream destination, [the Lisp library](../lisp/streams.lisp) keeps
+that string in a traced list of chunks and returns NIL. WRITE-STRING
+copies the specified slice to isolate subsequent caller mutations.
+GET-OUTPUT-STREAM-STRING copies chunks from the end into a single
+string and resets the stream. A condition report receives this stream.
+Only its writes contribute to the diagnostic, regardless of its return
+values. This bootstrap path supports explicit character string output
+streams. Standard output and Gray dispatch are separate work.
+
+The callable FORMAT adapter accepts arbitrary rest arguments. With
+index zero its private renderer request contains exactly three words,
+a tagged fixnum zero, the control string and the rest list. The helper
+publishes the inline cons cursor before reading the list. It consumes
+one cell per argument directive without retaining pointers across
+polls. Function controls passed through the adapter run in Lisp.
+
 [The loop fixture](../tests/preview/format.lisp) exercises nested plans,
 Unicode text, arguments with side effects and runtime controls. The
 preview tests check the runtime parse counter across all modes. This

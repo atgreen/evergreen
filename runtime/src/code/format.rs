@@ -14,17 +14,28 @@ pub enum FormatOp {
 #[derive(Default)]
 pub(super) struct Formats {
     plans: Vec<Vec<FormatOp>>,
-    symbols: HashMap<usize, String>,
+    symbols: HashMap<usize, (String, usize)>,
     parses: usize,
 }
 
 impl Window {
-    pub fn install_formats(&mut self, plans: Vec<Vec<FormatOp>>, names: &[String]) {
+    pub fn install_formats(
+        &mut self,
+        plans: Vec<Vec<FormatOp>>,
+        names: &[String],
+        bare_names: &[&str],
+    ) {
         self.formats.plans = plans;
         self.formats.symbols = names
             .iter()
+            .zip(bare_names)
             .enumerate()
-            .filter_map(|(i, name)| Some((self.symbol(i)?, name.clone())))
+            .filter_map(|(i, (name, bare))| {
+                Some((
+                    self.symbol(i)?,
+                    (name.clone(), name.strip_suffix(*bare)?.len()),
+                ))
+            })
             .collect();
     }
 
@@ -80,9 +91,15 @@ pub(super) unsafe extern "C" fn render(
     let exec = unsafe { &mut *exec };
     let state = unsafe { &mut *exec.formats.cast::<Formats>() };
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
-    // The generated stack is suspended. Borrow only the string space,
-    // leaving the native cons bump range untouched until the next poll.
-    let objects = unsafe { &mut (*exec.heap.cast::<super::ConsSpace>()).objects };
+    let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+    let argv = unsafe { std::slice::from_raw_parts(argv, count) };
+    // Only the variadic Lisp adapter supplies a rest list. Publish its
+    // inline cons allocations before reading them through the heap.
+    let packed = index == 0 && matches!(argv, [0, _, _]);
+    if packed {
+        heap.advance(exec.cons_next);
+    }
+    let objects = &heap.objects;
     let string = |value| {
         objects.text(value).or_else(|| {
             literals
@@ -91,11 +108,9 @@ pub(super) unsafe extern "C" fn render(
                 .map(PackedString::text)
         })
     };
-    let mut args = unsafe { std::slice::from_raw_parts(argv, count) }
-        .iter()
-        .copied();
+    let mut args = argv.iter().copied();
     let result = (|| {
-        if args.next()? != exec.nil {
+        if args.next()? != exec.nil && !packed {
             return None;
         }
         let dynamic;
@@ -106,24 +121,30 @@ pub(super) unsafe extern "C" fn render(
         } else {
             state.plans.get(index - 1)?
         };
+        let mut rest = if packed { args.next()? } else { exec.nil };
         let mut out = String::new();
         for op in plan {
             if let FormatOp::Text(text) = op {
                 out.push_str(text);
                 continue;
             }
-            let value = args.next()?;
+            let value = if packed {
+                if rest == exec.nil {
+                    return None;
+                }
+                let (first, next) = heap.fields(rest)?;
+                rest = next;
+                first
+            } else {
+                args.next()?
+            };
             let escape = matches!(op, FormatOp::Readable);
             if value == exec.nil {
                 out.push_str("NIL");
             } else if let Some(ch) = crate::data::character_text(value, escape) {
                 out.push_str(&ch);
-            } else if let Some(name) = state.symbols.get(&value) {
-                out.push_str(if escape {
-                    name
-                } else {
-                    name.rsplit(':').next()?
-                });
+            } else if let Some((name, start)) = state.symbols.get(&value) {
+                out.push_str(if escape { name } else { &name[*start..] });
             } else if let Some(text) = string(value) {
                 if escape {
                     out.push('"');
@@ -155,8 +176,8 @@ pub(super) unsafe extern "C" fn render(
         Some(out)
     })();
     if let Some(out) = result {
-        if let Some(word) = objects.string(&out) {
-            if objects.due() && !exec.context.is_null() {
+        if let Some(word) = heap.objects.string(&out) {
+            if heap.objects.due() && !exec.context.is_null() {
                 exec.poll = Some(super::poll);
             }
             return word;

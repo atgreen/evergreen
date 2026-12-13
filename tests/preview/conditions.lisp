@@ -43,3 +43,22 @@
   (catch 'stop
     (unwind-protect (error 'child-trouble)
       (throw 'stop 8))))
+
+(define-condition multi-write (trouble) ()
+  (:report (lambda (c stream)
+             (write-string "Code " stream)
+             (format stream "~D" (trouble-code c))
+             (write-char #\! stream)
+             93)))
+
+(defun report-writes () (error 'multi-write :code 19))
+(defun simple-report () (error "Bad ~A at ~D" :result 34))
+
+(defun handler-pressure ()
+  (let ((n 0))
+    (handler-bind ((trouble (lambda (c) (setf n (+ n (trouble-code c))))))
+      (dotimes (i 200)
+        (handler-case (error 'trouble :code 3)
+          (trouble (c) (signal c))))
+      (signal 'trouble))
+    (values n (signal 'trouble) n)))

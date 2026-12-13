@@ -57,7 +57,10 @@ slots. Assign each ID before following either edge, including backedges."
   ;; Static calls and first-class symbol designators must share a slot.
   (when (standard-function-name-p s name)
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
+           (pkg (cond ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
+                                    "WRITE-STRING" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
+                       (world-stream-package w))
+                      ((member op '("MAKE-CONDITION" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))
@@ -92,9 +95,11 @@ slots. Assign each ID before following either edge, including backedges."
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
+           (streams (world-stream-package (session-world s)))
+           (render-list (when streams (intern "%RENDER-LIST" streams)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
-                              (loop for pkg in (list library hashes sequences (world-condition-package (session-world s)))
+                              (loop for pkg in (list library hashes sequences streams (world-condition-package (session-world s)))
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
@@ -184,10 +189,15 @@ slots. Assign each ID before following either edge, including backedges."
                     (loop for tail on (cddr op) do (setf (car tail) (operand (car tail))))
                     (push op ops))))))
            (format-call (index args vars)
-             (let ((homes (inputs args vars)))
-               ;; The previous allocation may have requested evacuation.
+             ;; Snapshot the destination before evaluating later arguments.
+             ;; FORMAT NIL still returns the native renderer's string directly.
+             (let* ((dest (when (first args) (new :copy (expr (first args) vars))))
+                    (homes (inputs (cons nil (rest args)) vars)))
                (emit :poll)
-               (apply #'new :format index homes)))
+               (let ((text (apply #'new :format index homes)))
+                 (if dest
+                     (new :call (cdr (slot-for (list (intern "%SEND" streams)))) dest text)
+                     text))))
            (sequence-length (sequence)
              ;; The cursor is private. A user variable naming the original
              ;; list must still refer to its head after traversal.
@@ -514,6 +524,12 @@ slots. Assign each ID before following either edge, including backedges."
                     (when (eq kind :test) (setf homes (append homes (list (constant t)))))
                     (when (member kind '(:allocate :copy)) (emit :poll))
                     (apply #'new :structure (list kind layout index) homes))))
+               ((and render-list (eq (car x) render-list))
+                ;; Private dynamic renderer input: fixnum zero selects a
+                ;; freshly bound rest list in place of inline arguments.
+                (let ((homes (inputs (cons 0 (cdr x)) vars)))
+                  (emit :poll)
+                  (apply #'new :format 0 homes)))
                ((eq (car x) *format-plan*)
                 (let* ((plans (session-format-plans s))
                        (index (or (position (second x) plans :test #'equal)
@@ -675,6 +691,11 @@ slots. Assign each ID before following either edge, including backedges."
                    collect (if more (new :copy h) h)))
            (slot-for (x)
              (let ((name (call-name s x)))
+               ;; Direct FORMAT calls lower to a plan or a dynamic render.
+               ;; Function objects and APPLY use the variadic Lisp adapter.
+               (when (or (eq name render-list)
+                         (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
+                 (return-from slot-for nil))
                (setf name (or (library-binding s name) name))
                (when (and name (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure

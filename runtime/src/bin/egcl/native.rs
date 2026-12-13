@@ -104,6 +104,7 @@ fn compile_and_run(
                 "condition",
                 include_str!("../../../../lisp/conditions.lisp"),
             ),
+            ("stream", include_str!("../../../../lisp/streams.lisp")),
             ("sequence", include_str!("../../../../lisp/sequences.lisp")),
             ("vector", include_str!("../../../../lisp/vectors.lisp")),
             ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
@@ -163,14 +164,17 @@ impl<'a> Reader<'a> {
     fn string(&mut self) -> Result<&'a str, String> {
         std::str::from_utf8(self.blob()?).map_err(|e| e.to_string())
     }
-    fn name(&mut self) -> Result<String, String> {
+    fn name(&mut self) -> Result<(String, &'a str), String> {
         let package = self.string()?;
         let name = self.string()?;
-        Ok(match package {
-            "KEYWORD" => format!(":{name}"),
-            "COMMON-LISP" | "COMMON-LISP-USER" => name.to_string(),
-            _ => format!("{package}::{name}"),
-        })
+        Ok((
+            match package {
+                "KEYWORD" => format!(":{name}"),
+                "COMMON-LISP" | "COMMON-LISP-USER" => name.to_string(),
+                _ => format!("{package}::{name}"),
+            },
+            name,
+        ))
     }
 }
 
@@ -249,9 +253,12 @@ fn execute(
         return Err("invalid entry index".into());
     }
     let mut symbols = Vec::new();
+    let mut bare_names = Vec::new();
     let mut links = Vec::new();
     for index in 0..input.word()? {
-        symbols.push(input.name()?);
+        let (printed, bare) = input.name()?;
+        symbols.push(printed);
+        bare_names.push(bare);
         if let Some(slot) = input.word()?.checked_sub(1) {
             links.push((index, slot as u32));
         }
@@ -296,7 +303,7 @@ fn execute(
     let mut names = Vec::new();
     let mut allocation = 0;
     for slot in 0..count {
-        let name = input.name()?;
+        let (name, _) = input.name()?;
         allocation |= input.word()?;
         let body = verify(input.blob()?).map_err(load_error)?;
         let counts = body.argument_counts();
@@ -325,7 +332,7 @@ fn execute(
     for (symbol, slot) in links {
         w.link_symbol(symbol, slot).map_err(load_error)?;
     }
-    w.install_formats(plans, &symbols);
+    w.install_formats(plans, &symbols, &bare_names);
     if let Some(index) = handlers {
         w.initialize_symbol_list(index, &[]).map_err(load_error)?;
     }
