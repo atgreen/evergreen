@@ -73,6 +73,36 @@ in a compiler job without changing any other job.
 | [Allocator](../compiler/regalloc.lisp) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
 | [Selection](../compiler/x64.lisp) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
 
+### Migration boundaries
+
+The preview T2 is frozen for language feature work. Correctness fixes and
+measurement controls still apply. Put new language semantics in Lisp, in
+the shared front end and Core operations. T1 must be able to execute and
+resume each operation. A T2 job lacking support for an operation must
+decline before publication, record the reason and leave T1 installed.
+Count declines separately from successful native T2 executions and
+guard exits. A decline fails a parity test. Do not add a second lowering
+to the preview just to satisfy a test.
+
+The Beads graph under eg2-dik defines the cutover. The mixed-call
+investigation (eg2-1ay) precedes the shared operation contract
+(eg2-dik.10). From that contract the profile collector (eg2-dik.6) and
+pruned SSA builder (eg2-dik.11) can proceed independently. Profiles are
+captured by running the program, keyed by definition revision and stable
+Core site. Supplied observations remain test inputs only.
+
+Graph verification precedes recovery (eg2-dik.2) and the facts, loop
+and instruction-selection passes (eg2-dik.12). Global splitting
+(eg2-dik.13) uses those selected instructions. Specialization (eg2-dik.4)
+joins allocation, recovery and profiles. Inlining (eg2-dik.7) clones
+callee graphs with renamed values and nested recovery states, independent
+of any caller/callee opcode match.
+
+Removal of the preview paths (eg2-dik.14) requires inlining, OSR,
+multi-bank allocation and the broader call matrix (eg2-dik.9). Keep
+the canonical-home oracle isolated from production selection. Automatic
+promotion (eg2-dik.5) remains downstream of removal.
+
 ### Graph and inference
 
 Split blocks at transfers, resumable continuations and handler entries.
