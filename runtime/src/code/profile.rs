@@ -13,9 +13,8 @@ pub struct Site {
 }
 
 // No Rust references to these records may survive entry into managed code.
-// x86-64 claims dynamic keys with CMPXCHG. AArch64 currently writes
-// only fixed keys at their known indices. Both use approximate aligned
-// 32-bit counts. The current window has a single mutator.
+// x86-64 claims dynamic keys with CMPXCHG and AArch64 with LDXR/STXR.
+// Counts are approximate aligned 32-bit words. The window has one mutator.
 #[repr(C, align(64))]
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Counts {

@@ -1,12 +1,6 @@
 ;;; Compile static and runtime-installed Arm ABI tests.
-(load (second sb-ext:*posix-argv*))
-(dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
-                "bootstrap/expand" "bootstrap/environment" "bootstrap/cltl2"
-                "front" "optimize" "regalloc" "facts" "cfg" "pruned" "loops"
-                "ranges" "select" "live" "assign" "inline" "profiles" "osr" "assigned-arm64"))
-  (load (format nil "../../compiler/~A.lisp" file)))
+(load "compiler.lisp")
 (in-package #:egcl.xc)
-(load "../profile-path.lisp")
 (load "../profile-array.lisp")
 (load "../rotation.lisp")
 (load "../osr.lisp")
@@ -146,14 +140,14 @@
                                   (5 :bind-values 2 3) (6 :read-special 4 0)
                                   (7 :return 2 3 4 1))))
            (middle (test-core 2 3 '((1 :call 2 1 0) (2 :poll) (3 :return 2 1))))
-           (leaf (test-core 1 3 '((1 :read-special 1 0) (2 :constant 2 1)
-                                  (3 :add 1 1 2) (4 :write-special 1 0)
-                                  (5 :add 0 0 1) (6 :poll) (7 :return 0))))
+           (leaf (profile-leaf))
            (path (list (list 31 root 3) (list 32 middle 1) (list 33 leaf nil))))
-      (multiple-value-bind (caller job) (test-profiled-path leaf :arm64)
-        (save-unit 131 (arm64-t1-assembly caller 131 1))
-        (save-unit 132 (arm64-inline-job job)))
-      (loop for (id core) in path do (save-unit id (arm64-t1-assembly core id 1)))
+      (test-profiled-path leaf :arm64) ; replay rejection cases independently
+      (let ((egcl.abi::*profile-t1* t))
+        (save-unit 131 (arm64-t1-assembly (profile-caller) 131 1))
+        (loop for (id core) in path do (save-unit id (arm64-t1-assembly core id 1))))
+      (loop for rev from 2 to 6 do
+        (save-unit (+ 320 rev) (arm64-t1-assembly leaf 33 rev)))
       (loop for bank in '(nil (10) (10 11 19)) for id from 34
             do (save-unit id (arm64-inline-assembly path :bank bank)))
       (save-unit 37 (arm64-t1-assembly (test-core 2 2 '((1 :return 1 0))) 32 2))
