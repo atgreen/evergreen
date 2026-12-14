@@ -135,6 +135,32 @@ with tempfile.TemporaryDirectory() as directory:
                                 f"(egcl-ext:function-tier 'uiop/launch-program::"
                                 f"escape-sh-token-within-double-quotes))") == (
                                     "(1 129.5 2)" if redefine else "(2 129.5 2)")
+                # A dynamic definition has its own relocation pools even
+                # though every standalone object has definition number 1.
+                for fn in ("live-repl", "live-fasl"):
+                    source = f"(defun {fn} (x) (if x (+ x (abs -2)) '#:private))"
+                    if fn == "live-fasl":
+                        (work / "live.lisp").write_text(source)
+                        assert evaluate('(progn (compile-file "live.lisp") t)') == "T"
+                        (work / "live.lisp").unlink()
+                        assert evaluate('(load "live.fasl")') == "T"
+                    else:
+                        assert evaluate(source) == fn.upper()
+                    assert evaluate(f"(defparameter *kept* #'{fn})") == "*KEPT*"
+                    assert evaluate(f"(defparameter *token* ({fn} nil))") == "*TOKEN*"
+                    assert evaluate(f"(loop repeat 1023 do ({fn} 40))") == "NIL"
+                    if redefine:
+                        assert evaluate(f"(defun {fn} (x) (- x 2))") == fn.upper()
+                    else:
+                        assert evaluate("(dotimes (i 300000) (cons i i))") == "NIL"
+                    row = completion()
+                    if redefine:
+                        assert row.startswith(f'T2-declined\t"COMMON-LISP-USER::{fn.upper()}"') and "Stale" in row, row
+                    else:
+                        assert row.endswith(f'\t1\thelper-entry\t1024\t"COMMON-LISP-USER::{fn.upper()}"'), row
+                    assert evaluate(f"(list (egcl-ext:function-tier *kept*) (eq *token* "
+                                    f"(funcall *kept* nil)) (funcall *kept* 40) ({fn} 40))") == (
+                                        "(1 T 42 38)" if redefine else "(2 T 42 42)")
                 out, err = proc.communicate(":quit\n", timeout=30)
                 assert proc.returncode == 0 and not out, (out, err[:500])
                 rows = [row for row in err.splitlines() if not row.startswith("T1\t")]

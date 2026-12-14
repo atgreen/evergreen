@@ -269,7 +269,7 @@
           :reason (cond ((not body) :undefined)
                         ((not tier) :untracked-callable)
                         ((eq tier 2) :optimized)
-                        ((eq (%native-body body 3) 1) :resident-t1-only)
+                        ((eq (%native-body body 3) 1) :resident-baseline)
                         ((not calls) :entry-counter-disabled)
                         (t :baseline-installed)))))
 

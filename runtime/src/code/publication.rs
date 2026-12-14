@@ -36,7 +36,7 @@ pub(super) fn bump(counter: &Cell<u64>) {
 #[derive(Debug)]
 pub struct Compilation {
     window: Arc<()>,
-    owner: usize,
+    pub(super) owner: usize,
     generation: u64,
     bindings: BTreeMap<u32, (usize, u64)>,
 }
@@ -50,16 +50,7 @@ impl Window {
         baseline: usize,
         dependencies: &[(u32, usize)],
     ) -> Result<Compilation, LoadError> {
-        let body = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
-        if body.specialized {
-            return Err(LoadError::Resume);
-        }
-        let mut job = Compilation {
-            window: self.identity.clone(),
-            owner: baseline,
-            generation: body.version.generation.get(),
-            bindings: BTreeMap::new(),
-        };
+        let mut job = self.body_ticket(baseline)?;
         for &(index, id) in dependencies.iter().chain([&(slot, baseline)]) {
             if self.slot(index)?.load(Ordering::Acquire) != self.callable(id)? {
                 return Err(LoadError::Stale);
@@ -73,7 +64,20 @@ impl Window {
         Ok(job)
     }
 
-    fn validate_compilation(&self, job: &Compilation) -> Result<(), LoadError> {
+    pub(super) fn body_ticket(&self, baseline: usize) -> Result<Compilation, LoadError> {
+        let body = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
+        if body.specialized {
+            return Err(LoadError::Resume);
+        }
+        Ok(Compilation {
+            window: self.identity.clone(),
+            owner: baseline,
+            generation: body.version.generation.get(),
+            bindings: BTreeMap::new(),
+        })
+    }
+
+    pub(super) fn validate_compilation(&self, job: &Compilation) -> Result<(), LoadError> {
         if !Arc::ptr_eq(&self.identity, &job.window) {
             return Err(LoadError::Stale);
         }

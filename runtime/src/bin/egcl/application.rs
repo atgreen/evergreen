@@ -79,7 +79,11 @@ fn emit_linked(
     // Copy the returned object before entering managed code again.
     let result = unsafe { w.invoke_allocating(compiler, &args) }
         .map_err(|code| format!("T2 compilation failed for {name:?} (transfer {code})"))?;
-    let [object] = result.as_slice() else {
+    copy_object(w, &result, name)
+}
+
+fn copy_object(w: &Window, result: &[usize], name: &str) -> Response {
+    let [object] = result else {
         return Err("invalid T2 compiler result".into());
     };
     if *object == w.conses.nil() {
@@ -110,7 +114,27 @@ fn publish(
     Ok((id, exits))
 }
 
-type Request = (u32, u32, Vec<usize>);
+enum Request {
+    Linked(u32, u32, Vec<usize>),
+    Helper(Vec<u8>),
+}
+
+fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
+    let data = w
+        .conses
+        .vector(bytes.len(), 0)
+        .ok_or("Core allocation failed")?;
+    for (i, b) in bytes.into_iter().enumerate() {
+        if !w.conses.store_element(data, i, usize::from(b) << 1) {
+            return Err("Core write failed".into());
+        }
+    }
+    // SAFETY: the worker owns this new vector. The compiler roots it
+    // on entry and we copy the result before the next managed call.
+    let result = unsafe { w.invoke_allocating(compiler, &[data]) }
+        .map_err(|code| format!("helper compilation failed (transfer {code})"))?;
+    copy_object(w, &result, "helper")
+}
 type Response = Result<Vec<u8>, String>;
 
 pub(super) struct Worker {
@@ -121,9 +145,21 @@ pub(super) struct Worker {
 impl Worker {
     pub(super) fn run(self, w: &mut Window, names: &[String]) -> Completion {
         let compiler = compiler_slot(names)?;
-        while let Ok((definition, revision, samples)) = self.requests.recv() {
-            let slot = definition as usize - 1;
-            let result = emit_linked(w, compiler, definition, revision, &names[slot], &samples);
+        let helper = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-T2");
+        while let Ok(request) = self.requests.recv() {
+            let result = match request {
+                Request::Linked(definition, revision, samples) => emit_linked(
+                    w,
+                    compiler,
+                    definition,
+                    revision,
+                    &names[definition as usize - 1],
+                    &samples,
+                ),
+                Request::Helper(bytes) => helper
+                    .ok_or_else(|| "missing helper compiler".to_owned())
+                    .and_then(|slot| emit_helper(w, slot, bytes)),
+            };
             if self.results.send(result).is_err() {
                 break;
             }
@@ -133,6 +169,7 @@ impl Worker {
 }
 
 struct Pending {
+    helper: Option<(usize, String)>,
     ticket: egcl_runtime::code::Compilation,
     definition: u32,
     revision: u32,
@@ -195,18 +232,52 @@ impl Background {
         self.sender
             .as_ref()
             .unwrap()
-            .send((
+            .send(Request::Linked(
                 definition,
                 revision,
                 w.arithmetic_samples(definition, revision),
             ))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
+            helper: None,
             ticket,
             definition,
             revision,
             trigger,
             heat,
+        });
+        Ok(())
+    }
+
+    fn submit_helper(
+        &mut self,
+        w: &mut Window,
+        input: usize,
+        site: egcl_runtime::code::profile::Site,
+        heat: u32,
+        name: String,
+    ) -> Result<(), String> {
+        let ticket = w.begin_helper(site.definition).map_err(load_error)?;
+        // SAFETY: input is the resident exporter. Only copied bytes
+        // cross to the worker, never tagged words or addresses.
+        let data = unsafe { w.helper_input(input, &ticket, true) }.map_err(load_error)?;
+        let bytes = copy_object(w, &[data], &name)?;
+        self.sender
+            .as_ref()
+            .unwrap()
+            .send(Request::Helper(bytes))
+            .map_err(|_| "compiler stopped")?;
+        self.pending = Some(Pending {
+            helper: Some((input, name)),
+            ticket,
+            definition: site.definition,
+            revision: site.revision,
+            heat,
+            trigger: if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
+                "entry"
+            } else {
+                "backedge"
+            },
         });
         Ok(())
     }
@@ -239,12 +310,27 @@ impl Background {
             Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
         };
         let Pending {
+            helper,
             ticket,
             definition,
             revision,
             heat,
             trigger,
         } = self.pending.take().unwrap();
+        if let Some((input, name)) = helper {
+            match result.and_then(|bytes| {
+                let body = verify(&bytes).map_err(load_error)?;
+                // SAFETY: one outstanding request ties the verified bytes to
+                // the owner ticket and the original trusted exporter.
+                unsafe { w.publish_helper(input, ticket, body) }.map_err(load_error)
+            }) {
+                Ok(()) => {
+                    eprintln!("T2\t{definition}\t{revision}\thelper-{trigger}\t{heat}\t{name:?}")
+                }
+                Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            }
+            return false;
+        }
         let name = &names[definition as usize - 1];
         match result.and_then(|bytes| publish(w, ticket, &bytes)) {
             Ok((candidate, exits)) => {
@@ -287,6 +373,8 @@ pub(super) struct ResidentTiering {
     compiler: usize,
     background: Option<Background>,
     attempted: std::collections::BTreeSet<u32>,
+    helper_input: Option<usize>,
+    attempted_helpers: std::collections::BTreeSet<u32>,
 }
 
 impl ResidentTiering {
@@ -298,11 +386,26 @@ impl ResidentTiering {
             compiler: compiler_slot(names)?,
             background: background.then(Background::start).transpose()?,
             attempted: Default::default(),
+            helper_input: names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT"),
+            attempted_helpers: Default::default(),
         })
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
         if self.background.as_mut().is_some_and(|bg| bg.busy(w, names)) {
+            return;
+        }
+        if let (Some(bg), Some(input)) = (&mut self.background, self.helper_input)
+            && let Some((site, heat, name)) = w
+                .hot_helpers()
+                .into_iter()
+                .filter(|(s, _, _)| !self.attempted_helpers.contains(&s.definition))
+                .max_by_key(|(_, heat, _)| *heat)
+        {
+            self.attempted_helpers.insert(site.definition);
+            if let Err(reason) = bg.submit_helper(w, input, site, heat, name.clone()) {
+                eprintln!("T2-declined\t{name:?}\t{reason}");
+            }
             return;
         }
         let mut sites = w.hot_sites();

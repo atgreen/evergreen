@@ -159,8 +159,9 @@ executable, delete its inputs and check its binary and character reads.
 ```
 
 EXPLAIN-OPTIMIZATION returns a plist with :TIER, :INVOCATIONS,
-:CODE-BYTES and :REASON. :RESIDENT-T1-ONLY means the resident helper
-compiler only installs T1 bodies. :BASELINE-INSTALLED means the primary
+:CODE-BYTES and :REASON. :RESIDENT-BASELINE means the current
+entry is T1 in the helper arena. Hot named REPL and FASL definitions
+can be promoted with EGCL_AUTO_T2=background in a profiled bundle. :BASELINE-INSTALLED means the primary
 entry still points to T1. :OPTIMIZED means the active entry points to T2.
 The query reports current publication state, not the history of individual
 optimization passes. :ENTRY-COUNTER-DISABLED indicates a build without

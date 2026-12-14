@@ -60,6 +60,33 @@
     (when record
       (values (unpack-fasl-body (car record) (cdr record)) (aref (cdr record) 0)))))
 
+#+egcl
+(defun helper-t2-input (fn exportp)
+  ;; The worker has a different heap. Send only Core, keeping the
+  ;; actual relocation pools on the owner through the final check.
+  (let* ((record (and *loaded-core* (gethash fn *loaded-core*)))
+         (name (car record)) (writer (consp name)))
+    (when (and record (eq fn (egcl-prim::library-helper "%READ-FUNCTION"
+                                                        (if writer (second name) name) writer)))
+      (if exportp
+          (handler-case
+              (coerce (encode-metadata (session-world (resident-session))
+                                       (packed-core-fields (unpack-fasl-body name (cdr record))))
+                      'simple-vector)
+            (error () nil))
+          (aref (cdr record) 0)))))
+
+#+egcl
+(defun compile-helper-t2 (bytes)
+  ;; As in EMIT-SEED, helper object identities are local to one body.
+  ;; The arena assigns distinct profile IDs independently.
+  (handler-case
+      (let* ((world (session-world (resident-session)))
+             (fields (decode-metadata world bytes))
+             (core (unpack-core-fields 'helper fields)))
+        (coerce (emit-assigned-x64 (build-assigned-machine core 1 1)) 'simple-vector))
+    (error () nil)))
+
 (defun fasl-header ()
   (list 0 69 71 70 4 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+

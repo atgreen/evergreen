@@ -110,6 +110,83 @@ impl Window {
             .map(|a| (a.code.bodies.len(), a.collections.get(), a.moves.get()))
     }
 
+    /// Named helper heat uses arena-local body numbers, independent of
+    /// the definition number in the original compilation unit.
+    pub fn hot_helpers(&self) -> Vec<(profile::Site, u32, String)> {
+        let Some(arena) = &self.helpers else {
+            return Vec::new();
+        };
+        arena
+            .code
+            .hot_sites()
+            .into_iter()
+            .filter_map(|(site, heat)| {
+                let id = (site.definition as usize).checked_sub(1)?;
+                let body = arena.code.bodies.get(id)?;
+                if body.specialized {
+                    return None;
+                }
+                Some((site, heat, body.name.clone()?))
+            })
+            .collect()
+    }
+
+    pub fn begin_helper(&self, definition: u32) -> Result<Compilation, LoadError> {
+        let id = (definition as usize)
+            .checked_sub(1)
+            .ok_or(LoadError::Bounds)?;
+        self.helpers
+            .as_ref()
+            .ok_or(LoadError::Format)?
+            .code
+            .body_ticket(id)
+    }
+
+    /// # Safety
+    /// The input function must be the trusted image's HELPER-T2-INPUT.
+    /// No unrooted managed values may survive this invocation.
+    pub unsafe fn helper_input(
+        &mut self,
+        input: usize,
+        ticket: &Compilation,
+        export: bool,
+    ) -> Result<usize, LoadError> {
+        let code = &self.helpers.as_ref().ok_or(LoadError::Format)?.code;
+        code.validate_compilation(ticket)?;
+        let function = code.callable(ticket.owner)?;
+        let flag = if export { 2 } else { self.conses.nil() };
+        let result = unsafe { self.invoke_allocating(input, &[function, flag]) }
+            .map_err(|_| LoadError::Format)?;
+        match result.as_slice() {
+            [value] if *value != self.conses.nil() => Ok(*value),
+            _ => Err(LoadError::Stale),
+        }
+    }
+
+    /// # Safety
+    /// As for helper_input. The candidate must come from the trusted
+    /// compiler for this ticket. Re-read the binding after the worker
+    /// returns, then consume the relocated pools before another GC.
+    pub unsafe fn publish_helper(
+        &mut self,
+        input: usize,
+        ticket: Compilation,
+        obj: Verified<'_>,
+    ) -> Result<(), LoadError> {
+        let pools = unsafe { self.helper_input(input, &ticket, false) }?;
+        let arena = self.helpers.as_mut().ok_or(LoadError::Format)?;
+        let owner = &arena.code.bodies[ticket.owner].metadata;
+        if obj.metadata.definition != owner.definition
+            || obj.metadata.revision != owner.revision
+            || obj.metadata.arity != owner.arity
+            || obj.metadata.rest_start != owner.rest_start
+        {
+            return Err(LoadError::Resume);
+        }
+        let id = arena.link_body(obj, Some((&self.conses, pools)), Some(ticket.owner))?;
+        arena.code.promote(ticket, id)
+    }
+
     /// Grant a trusted cold compiler the ability to install native code.
     /// The arena and all its callables live until this window is dropped.
     pub fn enable_compiler(&mut self) -> Result<(), LoadError> {
@@ -213,8 +290,18 @@ impl Arena {
 
     fn link_verified(
         &mut self,
+        obj: Verified<'_>,
+        source: Option<(&ConsSpace, usize)>,
+    ) -> Result<usize, LoadError> {
+        let id = self.link_body(obj, source, None)?;
+        self.code.callable(id)
+    }
+
+    fn link_body(
+        &mut self,
         mut obj: Verified<'_>,
         source: Option<(&ConsSpace, usize)>,
+        baseline: Option<usize>,
     ) -> Result<usize, LoadError> {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
@@ -258,9 +345,9 @@ impl Arena {
         // unresolved named call. Publish only after verification and W^X.
         let id = self
             .code
-            .install_body(obj, None, &[], super::LinkMode::Helper, 0)?;
+            .install_body(obj, baseline, &[], super::LinkMode::Helper, 0)?;
         self.used = next;
-        self.code.callable(id)
+        Ok(id)
     }
 }
 

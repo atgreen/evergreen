@@ -314,8 +314,12 @@ and the new binding intact. Successful rows use `background-entry` or
 discarding unpublished results. The automatic probe exercises both
 outcomes followed by a second job on the same thread.
 
-Neither mode interrupts a running loop or promotes definitions created
-later by the user or loaded from a FASL.
+Neither mode interrupts a running loop. Only background mode considers
+named functions defined at the REPL or loaded from a FASL. Their entry
+and backedge counters are keyed by helper arena body number. Helper
+object definition numbers can repeat, so the owner keeps a separate
+set of attempted helper IDs. One hot helper can be submitted per input
+boundary, sharing the same single outstanding job with saved functions.
 
 Interactive DEFUN and FASL installation both register Core under the
 exact T1 callable. The resident compiler can retrieve a fresh copy of
@@ -324,7 +328,21 @@ original pools of call targets, symbols, strings and literals. A second
 DEFUN with the same name gets a separate record. The REPL test compiles
 the first definition after replacement and checks both the result and
 the identity of an uninterned symbol. This explicit compilation creates
-a separate callable. It does not redirect the original entry point.
+a separate callable.
+
+Automatic promotion instead preserves the callable and changes its
+entry point. The owner checks the current function binding and sends
+the worker a metadata graph containing only the packed Core fields.
+The worker reconstructs the graph in its own world and runs assigned
+T2 without speculative type hints. Unsupported metadata, unavailable
+packages or unsupported lowering leave the baseline in place. On return
+the owner verifies the object, checks the ticket generation and binding
+again, and relinks against the original pools after any GC. No heap
+address crosses the channel. The helper linker accepts only ordinary
+pool and local relocations plus counters. This path has no speculative
+exits. Diagnostic rows identify helper-entry or helper-backedge.
+The automatic test covers both REPL and FASL publication and stale
+results when DEFUN intervenes before the next input boundary.
 
 Temporary evaluation helpers have no such record. The registry strongly
 retains published definitions for the image lifetime, including older
@@ -392,7 +410,9 @@ python3 bench/arithmetic/resident.py
 ```
 
 On Linux, run `python3 bench/arithmetic/links.py [binary]` with that
-same profiled image to compare T1 call costs. Each process times a saved
+same profiled image to compare T1 call costs. Pass `--background` to
+warm all four callers and the UIOP callee and require T2 before and
+after the timed rounds. Each process times a saved
 caller, a REPL caller using the UIOP function by name, a REPL caller
 given the function as an argument, and local addition. The script pins
 one CPU, shuffles the order, and reports median main-thread CPU time
