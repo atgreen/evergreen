@@ -131,6 +131,14 @@
     (%join kind dimension sources)))
 
 (defun %coerce (seq spec)
+  ;; Numeric targets convert reals. Sequence types copy below.
+  (when (realp seq)
+    (case spec
+      (float (return-from %coerce (if (floatp seq) seq (float seq 1.0))))
+      ((single-float short-float) (return-from %coerce (float seq 1.0)))
+      ((double-float long-float) (return-from %coerce (float seq 1d0)))
+      ((real number t) (return-from %coerce seq))
+      (rational (when (rationalp seq) (return-from %coerce seq)))))
   (multiple-value-bind (kind dimension) (%result-type spec)
     (if (if (and (%matches seq kind)
                  (or (not (eq (if (consp spec) (car spec) spec) 'simple-string))

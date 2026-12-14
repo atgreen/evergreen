@@ -15,6 +15,7 @@ cases=("$@")
 [[ ${#cases[@]} -eq 0 ]] && cases=(tests/library/*.lisp)
 for file in "${cases[@]}"; do
     expected=$(CASE=$file sbcl --noinform --no-sysinit --no-userinit --non-interactive \
+        --eval '(setf *print-pretty* nil)' \
         --eval '(with-open-file (in (sb-ext:posix-getenv "CASE"))
                   (loop for form = (read in nil in) until (eq form in) do
                     (handler-case (dolist (v (multiple-value-list (eval form)))

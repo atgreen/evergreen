@@ -218,7 +218,8 @@
 (defun %mod (x y)
   #+egcl
   (unless (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
-    (%check-division 'mod x y))
+    (%check-division 'mod x y)
+    (return-from %mod (nth-value 1 (%floor x y))))
   (multiple-value-bind (q r) (%division x y)
     (declare (ignore q))
     (let ((rem (if (%plusp x) (- 0 r) r)))
@@ -276,6 +277,9 @@
           ((typep x 'double-float)
            (egcl-prim:words-double (egcl-prim:double-low x)
                                    (logand #x7fffffff (egcl-prim:double-high x))))
+          ((typep x 'complex)
+           (let ((re (%complex-real x)) (im (%complex-imag x)))
+             (%sqrt (+ (* re re) (* im im)))))
           ((not (numberp x)) (error 'type-error :datum x :expected-type 'number))
           ((%minusp x) (- 0 x))
           (t x)))
@@ -334,6 +338,17 @@
       result))
 
   (defun %expt (base power)
+    (unless (typep power 'fixnum)
+      (return-from %expt (%real-expt base power)))
+    ;; A float base with an integer power multiplies in its format.
+    (when (and (floatp base) (typep power 'fixnum))
+      (let ((result (if (typep base 'double-float) 1d0 1.0))
+            (n (if (%less power 0) (- 0 power) power)) (square base))
+        (loop while (not (eq n 0)) do
+          (when (eq (logand n 1) 1) (setf result (* result square)))
+          (setf n (%ash n -1))
+          (unless (eq n 0) (setf square (* square square))))
+        (return-from %expt (if (%less power 0) (/ 1 result) result))))
     (%require (and (typep power 'fixnum) (typep base '(or fixnum ratio))))
     (let* ((negative (%less power 0))
            (n (if negative power (- 0 power)))
