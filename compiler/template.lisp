@@ -5,7 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
-  unary-failures
+  unary-failures svref-failures
   labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -554,6 +554,19 @@
               label)))
       fallback))
 
+(defun emit-svref-failures (c transfer return-roots)
+  (loop for (slot owner index) in (body-code-svref-failures c) do
+    (assert (null return-roots))
+    (mark-label c owner)
+    ;; The tag check uses R11 as scratch. Supply a safe tagged zero
+    ;; when the owner failed before the index was loaded.
+    (octets c #x45 #x31 #xdb)
+    (mark-label c index)
+    (octets c #x48 #x89 #xc7 #x4c #x89 #xde) ; RDI = owner, RSI = index
+    (octets-5 c #xb9 2 0 0 0)
+    (emit-named-dispatch c slot transfer)
+    (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
+
 (defun emit-named-dispatch (c slot transfer &optional frame site)
   (octets c #x48 #x8b #x05)
   (reference c (if site +profile-slot+ 1) slot)
@@ -751,15 +764,23 @@
         (octets c #x48 #x85 #xc0 #x0f #x84))
     (reference c 0 transfer)))
 
-(defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical)
+(defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical
+                                                        svref-slot)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
-  (let ((words (gensym)) (done (gensym)))
+  (let ((words (gensym)) (done (gensym)) (index-failure failure))
+    (when svref-slot
+      (assert (eq op :svref))
+      (let ((labels (or (assoc svref-slot (body-code-svref-failures c))
+                        (let ((entry (list svref-slot (gensym) (gensym))))
+                          (push entry (body-code-svref-failures c))
+                          entry))))
+        (setf failure (second labels) index-failure (third labels))))
     (labels ((if-layout (layout label)
                (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
                (reference c 0 label))
              (jump (label) (octets c #xe9) (reference c 0 label))
-             (index () (check-array-index c (lambda ()) failure)))
+             (index () (check-array-index c (lambda ()) index-failure)))
       (case op
         (:array-size (unwrap-vector c done logical) (check-rax-tag c +heap-tag+ failure))
         ((:svref :svstore) (check-rax-tag c +heap-tag+ failure) (funcall load-index))
@@ -1534,9 +1555,9 @@
                (branch #x80 slow)
                (store-home dst 0)))
             ((:array-size :svref)
-             (destructuring-bind (dst owner &optional index) operands
+             (destructuring-bind (dst owner &optional index failure) operands
                (load-home 0 owner)
-               (emit-vector-access c op (lambda () (load-home 11 index)) bad-list)
+               (emit-vector-access c op (lambda () (load-home 11 index)) bad-list :svref-slot failure)
                (store-home dst 0)))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
@@ -1681,6 +1702,7 @@
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (emit-unary-failures c transfer return-roots)
+      (emit-svref-failures c transfer return-roots)
       ;; Resolve symbols only after argument evaluation and packing.
       ;; Preserve RCX and the six argument registers until CALL.
       (loop for (miss . entry) in symbol-calls do

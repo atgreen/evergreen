@@ -64,7 +64,7 @@ emitted maps against the contract. SSA decodes operands before assigning
 outputs, including when the source and destination are the same home.
 The canonical-home oracle encodes the result through the same roles.
 
-On Linux x86-64, CAR, CDR, CHAR-CODE and CODE-CHAR accept a final
+On Linux x86-64, CAR, CDR, CHAR-CODE, CODE-CHAR and SVREF accept a final
 optional `:failure-slot`.
 Whole units attach it after library discovery, including to first-class
 primitive adapters. Resident helper compilation uses a body-local link.

@@ -213,11 +213,12 @@ slots. Assign each ID before following any edge, including backedges."
                        (world-hash-package w)))))
       (when pkg (intern (library-private-name op) pkg)))))
 
-(defun unary-error-name (s op)
+(defun guard-error-name (s op)
   (condition-symbol s (ecase op
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
-                        (:code-char "%CODE-TYPE-ERROR"))))
+                        (:code-char "%CODE-TYPE-ERROR")
+                        (:svref "%SVREF-ERROR"))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
@@ -415,9 +416,11 @@ slots. Assign each ID before following any edge, including backedges."
              (let ((homes (inputs forms vars)))
                (unless (member mode '(:store :svstore :char-store)) (emit :poll))
                (apply #'new :vector-call mode homes)))
-           (checked-unary (op value)
-             (let ((failure (and helper-slot diagnostic (slot-for (list (unary-error-name s op))))))
-               (if failure (new op value (cdr failure)) (new op value))))
+           (checked-read (op value &optional index)
+             (let ((failure (and helper-slot diagnostic (slot-for (list (guard-error-name s op))))))
+               (if index
+                   (if failure (new op value index (cdr failure)) (new op value index))
+                   (if failure (new op value (cdr failure)) (new op value)))))
            (library-call (name homes)
              (let ((slot (and library (slot-for (list (intern name library))))))
                (unless slot (error "Missing vector library for ~A" name))
@@ -942,7 +945,8 @@ slots. Assign each ID before following any edge, including backedges."
                            (apply #'new :aref (inputs (list array index) vars))))
                         ((eq op (standard-name s "SVREF"))
                          (destructuring-bind (vector index) args
-                           (apply #'new :svref (inputs (list vector index) vars))))
+                           (destructuring-bind (owner subscript) (inputs (list vector index) vars)
+                             (checked-read :svref owner subscript))))
                         (t (destructuring-bind (sequence) args
                              (let ((src (expr sequence vars)))
                                (if (eq op (standard-name s "LENGTH"))
@@ -1066,10 +1070,10 @@ slots. Assign each ID before following any edge, including backedges."
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
                ((eq (car x) (standard-name s "CODE-CHAR"))
                 (destructuring-bind (arg) (cdr x)
-                  (checked-unary :code-char (expr arg vars))))
+                  (checked-read :code-char (expr arg vars))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
-                  (checked-unary :char-code (expr arg vars))))
+                  (checked-read :char-code (expr arg vars))))
                ((and (member (car x) '(+ -)) (/= (length x) 3))
                 ;; Evaluate every argument before arithmetic, preserving
                 ;; earlier reads when a later argument writes their homes.
@@ -1107,7 +1111,7 @@ slots. Assign each ID before following any edge, including backedges."
                          (or save lhs) rhs))))
                ((member (car x) '(car cdr))
                 (destructuring-bind (src) (cdr x)
-                  (checked-unary (if (eq (car x) 'car) :car :cdr) (expr src vars))))
+                  (checked-read (if (eq (car x) 'car) :car :cdr) (expr src vars))))
                ((eq (car x) 'cons)
                 (destructuring-bind (a d) (cdr x)
                   (apply #'new :cons (inputs (list a d) vars))))
@@ -1602,8 +1606,8 @@ slots. Assign each ID before following any edge, including backedges."
 (defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char)
-                           for slot = (funcall lookup (unary-error-name session op))
+                     (loop for op in '(:car :cdr :char-code :code-char :svref)
+                           for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (layouts (session-layouts session))
          (order (coerce (session-layout-order session) 'list))
@@ -1664,9 +1668,11 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char)
+            ((:car :cdr :char-code :code-char :svref)
              (let ((slot (cdr (assoc (second op) failures))))
-               (when slot (setf (cddddr op) (list slot)))))))))))
+               (when slot
+                 (setf (cdr (if (eq (second op) :svref) (cddddr op) (cdddr op)))
+                       (list slot)))))))))))
 
 (defun trip-profile-sites (core)
   (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))

@@ -350,7 +350,8 @@
                     (egcl.abi::emit-code-char c miss))))
              ((:single-bits :bits-single) (egcl.abi::emit-single-cast c op bad-list))
              ((:array-size :svref)
-              (egcl.abi::emit-vector-access c op (lambda () (input 11 (second inputs))) bad-list))
+              (egcl.abi::emit-vector-access c op (lambda () (input 11 (second inputs))) bad-list
+                                             :svref-slot (fourth args)))
              ((:logand :ash-right)
               (emit #xa8 1) (branch #x85 bad-number)
               (when (eq (first (second inputs)) :immediate)

@@ -2231,6 +2231,33 @@ fn symbol_designators() {
 }
 
 #[test]
+fn svref_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = concat!(
+        "(T SIMPLE-VECTOR 2)\n",
+        "((-1 (INTEGER 0 (1))) 42 (1 (INTEGER 0 (1))) (:BAD (INTEGER 0 (1))))\n",
+        "(INTEGER 0 (0))\nT\n",
+    );
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "svref-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn character_conversion_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

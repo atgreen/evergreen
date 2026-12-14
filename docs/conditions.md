@@ -62,6 +62,13 @@ datum until the failure branch. Surrogate code points are in range
 and return NIL. The conversion tests exercise the two endpoints and
 run with forced collection in T1 and allocated T2.
 
+SVREF checks for a SIMPLE-VECTOR before checking the index. On x86-64
+a failed index check reports the original index and (INTEGER 0 (n)),
+where n is the exclusive upper bound. A failed owner check reports the
+owner and SIMPLE-VECTOR. T2 includes local unwind edges for every linked
+guard so a handler sees assignments made while evaluating the arguments.
+The valid path has no extra call or safepoint.
+
 ## Restart support in the compiler preview
 
 The [restart regression](../tests/preview/restarts.lisp) runs in T1 and

@@ -56,6 +56,22 @@
 
 (defun read-head (x) (car x))
 
+(defun svref-failures ()
+  (let ((calls 0) (bad (list 17)) (v (vector 42)))
+    (values
+     (handler-case (svref (progn (incf calls) bad) (incf calls))
+       (type-error (c)
+         (list (eq bad (type-error-datum c)) (type-error-expected-type c) calls)))
+     (mapcar (lambda (i)
+               (handler-case (svref v i)
+                 (type-error (c)
+                   (list (type-error-datum c) (type-error-expected-type c)))))
+             '(-1 0 1 :bad))
+     (handler-case (svref (vector) 0)
+       (type-error (c) (type-error-expected-type c)))
+     (handler-case (svref v bad)
+       (type-error (c) (eq bad (type-error-datum c)))))))
+
 (defun character-failures ()
   (let ((bad (vector 17)) (calls 0))
     (values

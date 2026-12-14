@@ -120,6 +120,11 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
+(defun %svref-error (owner index)
+  (unless (simple-vector-p owner)
+    (error 'type-error :datum owner :expected-type 'simple-vector))
+  (error 'type-error :datum index :expected-type (list 'integer 0 (list (length owner)))))
+
 (defun %character-type-error (datum)
   (error 'type-error :datum datum :expected-type 'character))
 

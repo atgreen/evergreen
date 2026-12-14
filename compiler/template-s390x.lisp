@@ -1579,7 +1579,8 @@
              (s390-string-ref c (lambda () (load-home 8 index)) bad-list)
              (store-home dst 2)))
           ((:array-size :svref)
-           (destructuring-bind (dst owner &optional index) operands
+           (destructuring-bind (dst owner &optional index failure) operands
+             (declare (ignore failure))
              (load-home 2 owner)
              (s390-vector-access c op (lambda () (load-home 8 index)) bad-list)
              (store-home dst 2)))
