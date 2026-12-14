@@ -357,6 +357,15 @@
     (restart-case (error condition)
       (continue () :report (lambda (stream) (write-string text stream)) nil))))
 
+;;; Method combinations report bad methods and qualifiers as simple errors.
+(defun %invalid-method-error (method control &rest args)
+  (error 'simple-error :format-control "Invalid method ~S: ~A"
+                       :format-arguments (list method (apply #'format nil control args))))
+
+(defun %method-combination-error (control &rest args)
+  (error 'simple-error :format-control "Method combination error: ~A"
+                       :format-arguments (list (apply #'format nil control args))))
+
 (defun %break (&optional (control "Break") &rest args)
   (let ((*debugger-hook* nil)
         (condition (make-condition 'simple-condition :format-control control

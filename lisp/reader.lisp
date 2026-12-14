@@ -12,6 +12,15 @@
   (declare (ignore world))
   (pathname text))
 
+;;; User macro characters live in the current readtable.
+(defun reader-macro (world char &optional sub)
+  (declare (ignore world))
+  (%user-reader-macro char sub))
+
+(defun reader-terminator-p (world char)
+  (declare (ignore world))
+  (%user-terminator-p char))
+
 (defun target-symbol (world package name &optional internal)
   (declare (ignore world))
   (let ((pkg (if package (find-package package) *package*)))

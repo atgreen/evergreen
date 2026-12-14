@@ -20,13 +20,24 @@
   pathname-reader
   (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
-  mop-package class-plans generics (method-count 0) (replacement-count 0))
+  mop-package class-plans generics (method-count 0) (replacement-count 0)
+  macro-lookup terminator-lookup)
 
 (defun read-physical-path (world text)
   (let* ((reader (world-pathname-reader world))
          (path (if reader (funcall reader text) (pathname text))))
     (setf (gethash path (world-pathname-literals world)) (list text))
     path))
+
+;;; The host reads with standard syntax only. A resident world installs
+;;; the library's readtable lookups, which answer user macro characters.
+(defun reader-macro (world char &optional sub)
+  (let ((lookup (world-macro-lookup world)))
+    (and lookup (funcall lookup char sub))))
+
+(defun reader-terminator-p (world char)
+  (let ((lookup (world-terminator-lookup world)))
+    (and lookup (funcall lookup char))))
 
 (defun lookup-package (world name)
   (or (gethash name (world-packages world))
@@ -134,6 +145,8 @@
     (:vector "ARRAYP" "ARRAY-RANK" "ARRAY-DIMENSION" "ARRAY-IN-BOUNDS-P" "ARRAY-ROW-MAJOR-INDEX"
      "BIT-AND" "BIT-IOR" "BIT-XOR" "BIT-EQV" "BIT-NAND" "BIT-NOR" "BIT-ANDC1" "BIT-ANDC2"
      "BIT-ORC1" "BIT-ORC2" "BIT-NOT" "ADJUST-ARRAY")
+    (:package "SET-MACRO-CHARACTER" "GET-MACRO-CHARACTER" "MAKE-DISPATCH-MACRO-CHARACTER"
+              "SET-DISPATCH-MACRO-CHARACTER" "GET-DISPATCH-MACRO-CHARACTER" "SET-SYNTAX-FROM-CHAR")
     (:package "MERGE-PATHNAMES" "ENOUGH-NAMESTRING" "HOST-NAMESTRING"
      "SPECIAL-OPERATOR-P" "COMPILED-FUNCTION-P" "GENTEMP" "FIND-ALL-SYMBOLS" "APROPOS-LIST"
      "APROPOS" "SOFTWARE-TYPE" "SOFTWARE-VERSION" "MACHINE-INSTANCE" "MACHINE-VERSION"
@@ -144,7 +157,8 @@
     (:input "UNREAD-CHAR" "LISTEN" "READ-CHAR-NO-HANG" "CLEAR-INPUT" "FILE-LENGTH"
      "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P" "Y-OR-N-P" "YES-OR-NO-P"
      "FILE-STRING-LENGTH" "STREAM-EXTERNAL-FORMAT")
-    (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK" "UNBOUND-SLOT-INSTANCE")
+    (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK" "UNBOUND-SLOT-INSTANCE"
+     "INVALID-METHOD-ERROR" "METHOD-COMBINATION-ERROR")
     (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
      "WRITE-TO-STRING" "CLEAR-OUTPUT" "DESCRIBE" "INSPECT" "ROOM" "DRIBBLE" "ED"
      "PPRINT-FILL" "PPRINT-LINEAR" "PPRINT-TABULAR" "PPRINT-NEWLINE" "PPRINT-INDENT"

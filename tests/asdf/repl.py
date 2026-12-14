@@ -35,6 +35,20 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Reader macros run at compile time. A later process can load the
+    # resulting code without the source or the temporary readtable.
+    custom = work / "answer.lisp"
+    custom.write_text("(defun read-answer () #41?)\n")
+    assert run(r"""
+(let ((*readtable* (copy-readtable)))
+  (set-dispatch-macro-character #\# #\?
+    (lambda (s c n) (declare (ignore s c)) (1+ n)))
+  (compile-file "answer.lisp")
+  :compiled)
+""") == [":COMPILED"]
+    custom.unlink()
+    assert run('(load "answer.fasl")\n(read-answer)') == ["T", "42"]
+
     # The resident REPL catches ERROR. Explicit debugger entry bypasses
     # handlers and lets the hook select a restart before unwinding.
     session = subprocess.run([binary], cwd=work, env=env, text=True, input="""

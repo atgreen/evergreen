@@ -24,8 +24,10 @@
   (when (%input-closed stream) (error 'stream-error :stream stream)))
 
 (defun %file-position (stream &optional position)
-  ;; An echo stream has no position of its own.
-  (when (and (not (%input-p stream)) (%echo-p stream))
+  ;; Composite streams have no position of their own.
+  (when (and (not (%input-p stream))
+             (let ((type (type-of stream)))
+               (or (eq type 'echo-stream) (eq type 'concatenated-stream) (eq type 'two-way-stream))))
     (return-from %file-position nil))
   (%check-open stream)
   (when (%input-standard stream) (return-from %file-position nil))
