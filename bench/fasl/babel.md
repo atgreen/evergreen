@@ -2146,3 +2146,36 @@ took 7.61 and 1.51 seconds. Of 11,460,239 EGCL bytes, layout.py
 attributes 5,328,968 to native text, 1,731,263 to Core-only records,
 1,769,313 to other graph records, 1,339,873 to fixups, 1,081,259 to
 states and the remaining 209,560 to calls, headers and framing.
+
+## Checking resume keys at preflight
+
+Compare b561682 with dense phase masks in the Linux x86-64 object
+verifier. The 51-file cache carries 176,272 state records across
+1,056 bodies. Count each EGC1 state using the record width from the
+fixup count high bit. Both compact and wide records occur. Of the
+records with kind 0 through 2, 176,268 have an operation number at
+most the body's state count. Four need the sparse fallback. Each
+body uses one byte per state plus one for operation zero, with
+separate bits for before, after-call and after-poll.
+
+[Before](babel-u16-after.csv) and [after](babel-resume-keys-time.csv)
+CPU 6 instrumented cached preflight medians were 23.47 and 14.95 ms
+across three requests each. The [CPU 4 clean pair](babel-resume-keys-clean.csv)
+matched all 51 files after fingerprint normalization. The single
+clean times of 8.17 and 8.00 seconds include dependency loading.
+
+On CPU 3, loader_pair.py --babel checked all timestamps and UTF-8
+conversions in fresh processes. Intervals are paired median ratio
+bootstrap 95% intervals.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [21 pairs](babel-resume-keys-pairs.csv) | 298.06 | 291.21 | 0.9845 (0.9629–1.0247) |
+| Through first use | 300.65 | 293.56 | 0.9859 (0.9630–1.0243) |
+| [21 more pairs](babel-resume-keys-repeat.csv) | 286.87 | 285.56 | 1.0134 (0.9639–1.0353) |
+| Through first use | 289.23 | 287.92 | 1.0150 (0.9636–1.0343) |
+| [63 pairs](babel-resume-keys-long.csv) | 300.70 | 291.44 | 0.9803 (0.9614–0.9879) |
+| Through first use | 303.34 | 293.98 | 0.9809 (0.9612–0.9884) |
+
+The short runs include parity. The longer run shows a small
+improvement that persists through the first conversion.

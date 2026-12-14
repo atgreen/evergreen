@@ -37,6 +37,32 @@ pub enum Phase {
     AfterPoll,
 }
 
+// Most operations are numbered densely. Size the mask by the verified
+// record count, never by an operation supplied by the object.
+struct ResumeKeys {
+    masks: Vec<u8>,
+    sparse: HashSet<(u32, Phase)>,
+}
+
+impl ResumeKeys {
+    fn new(states: u32) -> Self {
+        Self {
+            masks: vec![0; states as usize + 1],
+            sparse: HashSet::new(),
+        }
+    }
+
+    fn insert(&mut self, operation: u32, phase: Phase) -> bool {
+        let Some(mask) = self.masks.get_mut(operation as usize) else {
+            return self.sparse.insert((operation, phase));
+        };
+        let bit = 1 << phase as u8;
+        let fresh = *mask & bit == 0;
+        *mask |= bit;
+        fresh
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Resume {
     pub operation: u32,
@@ -716,7 +742,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::new();
-    let mut keys = HashSet::new();
+    let mut keys = ResumeKeys::new(states);
     let mut packet_returns = HashSet::new();
     // A forwarding call needs its return map for stack walks in the
     // callee. Its normal edge goes straight from JC rel32 to the epilogue,
@@ -766,7 +792,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             2 => Phase::AfterPoll,
             _ => return Err(LoadError::Resume),
         };
-        if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert((operation, phase)) {
+        if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert(operation, phase) {
             return Err(LoadError::Resume);
         }
         if phase == Phase::AfterPoll {
@@ -995,7 +1021,19 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::literal_load;
+    use super::{Phase, ResumeKeys, literal_load};
+
+    #[test]
+    fn resume_keys_reject_duplicates_across_dense_and_sparse_ids() {
+        let mut keys = ResumeKeys::new(24);
+        for fresh in [true, false] {
+            for phase in [Phase::Before, Phase::AfterCall, Phase::AfterPoll] {
+                for op in [0, 24, 25, u32::MAX] {
+                    assert_eq!(keys.insert(op, phase), fresh);
+                }
+            }
+        }
+    }
 
     #[test]
     fn literal_relocations_require_rip_relative_tagged_destinations() {
