@@ -25,6 +25,7 @@ struct Record {
     carrier: Option<usize>,
     cancelled: bool,
     wake_at: u64,
+    frames: Vec<usize>,
     name: usize,
     start: Option<usize>,
     result: Option<Result<usize, ()>>,
@@ -41,6 +42,7 @@ struct Held {
 struct State {
     #[cfg(target_arch = "x86_64")]
     stacks: BTreeMap<usize, stack::Stack>,
+    fibers: Vec<usize>,
     locks: Vec<Held>,
     waiters: Vec<(usize, usize)>,
     active: usize,
@@ -78,6 +80,7 @@ impl Team {
 
     pub fn trace(&self, mut visit: impl FnMut(&mut usize)) {
         let mut state = self.state.lock().unwrap();
+        state.fibers.iter_mut().for_each(&mut visit);
         for lock in &mut state.locks {
             visit(&mut lock.key);
         }
@@ -248,7 +251,22 @@ pub(super) unsafe fn schedule(exec: &mut Execution, fp: usize, pc: usize) -> usi
             .copied()
             .chain(ctx.helpers.iter().flat_map(|a| a.ranges()))
             .chain(ctx.live.iter().flat_map(super::live::Live::ranges));
-        unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry) }
+        // Snapshot only validated PCs. Never walk another execution's
+        // native stack, or retain references into the code registry.
+        let mut state = (!exec.fiber.is_null()).then(|| team.state.lock().unwrap());
+        let mut frames = state
+            .as_mut()
+            .map(|s| &mut s.threads.get_mut(&exec.thread_id).unwrap().frames);
+        if let Some(trace) = frames.as_mut() {
+            trace.clear();
+        }
+        unsafe {
+            crate::walk::suspend(fp, pc, exec.host_fp, registry, |pc| {
+                if let Some(trace) = frames.as_mut() {
+                    trace.push(pc);
+                }
+            })
+        }
     };
     let Ok(homes) = homes else {
         exec.pending = 5;
@@ -391,6 +409,61 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.nil
             }
         }
+        &[40, descriptor] => {
+            state.fibers.push(descriptor);
+            descriptor
+        }
+        [42] => {
+            let objects = &mut unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects;
+            super::allocation_result(
+                exec,
+                objects.vector(state.fibers.iter().copied()),
+                objects.due(),
+            )
+        }
+        &[44, id, count] => {
+            let Some(record) = state.threads.get(&id) else {
+                return exec.nil;
+            };
+            if record.result.is_some() || record.carrier.is_none() {
+                return exec.nil;
+            }
+            let ctx = unsafe { &*exec.context.cast::<PollContext>() };
+            let mut out = String::new();
+            for (i, &pc) in record.frames.iter().take(count >> 1).enumerate() {
+                use std::fmt::Write;
+                let bodies = ctx
+                    .registry
+                    .iter()
+                    .zip(ctx.bodies)
+                    .map(|(r, b)| (r.start, b))
+                    .chain(ctx.helpers.iter().flat_map(|a| {
+                        a.code
+                            .bodies
+                            .iter()
+                            .map(|b| (a.code.base.as_ptr().addr() + b.start, b))
+                    }))
+                    .chain(ctx.live.iter().flat_map(|a| {
+                        a.installed
+                            .iter()
+                            .map(|(b, _)| (a.base.as_ptr().addr() + b.start, b))
+                    }));
+                if let Some((start, b)) = bodies
+                    .into_iter()
+                    .find(|(start, b)| pc >= *start && pc - *start < b.len)
+                {
+                    let name = b.name.as_deref().unwrap_or("<lambda>");
+                    let _ = writeln!(
+                        out,
+                        "  {i}: {name} [definition {} +{}]",
+                        b.metadata.definition,
+                        pc - start
+                    );
+                }
+            }
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+            super::allocation_result(exec, heap.string(&out), heap.objects.due())
+        }
         [32] => {
             if state
                 .threads
@@ -509,13 +582,13 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             .range(after.saturating_add(1)..)
             .find(|(_, r)| r.carrier.is_none() && r.result.is_none())
             .map_or(exec.nil, |(&id, _)| id),
-        &[10, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => state
-            .threads
-            .remove(&id)
-            .unwrap()
-            .result
-            .unwrap()
-            .unwrap_or(exec.nil),
+        &[10, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => {
+            let record = state.threads.remove(&id).unwrap();
+            if record.carrier.is_some() {
+                state.fibers.retain(|&item| item != record.name);
+            }
+            record.result.unwrap().unwrap_or(exec.nil)
+        }
         [12] => {
             if team.busy() {
                 exec.yield_now = true;

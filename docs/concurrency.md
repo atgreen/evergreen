@@ -146,6 +146,20 @@ at cooperative boundaries, so ordinary handlers and UNWIND-PROTECT
 can run. Mutex acquisition, condition waits and blocking foreign calls
 do not participate in cancellation.
 
+WITH-FIBER-PINNED balances nested pins across nonlocal exits. Explicit
+FIBER-YIELD while pinned signals PROGRAM-ERROR. The pinned blocking
+policy defaults to :WARN and supports :ERROR or NIL for sleep and join.
+All stacks currently have fixed affinity, including unpinned stacks.
+
+LIST-ALL-FIBERS snapshots the registered descriptors, including entries
+awaiting submission. The first successful consumption of a completion
+packet removes its descriptor. As in Evergreen, never-submitted fibers
+stay registered for the native session. At a mapped handoff the stack
+walker saves validated return PCs. PRINT-FIBER-BACKTRACE resolves them
+against current code ranges only on request. It reports physical frames
+and code offsets, without reconstructing inlined calls. Asking for the
+currently executing fiber signals FIBER-STILL-RUNNING.
+
 ## One stack for both languages
 
 Run M stackful fibers on N native threads, with real parallel execution. Give each fiber one nonmoving, downward-growing virtual memory reservation with guard pages, a checked soft limit and emergency space on that same stack. Rust and Lisp call each other on the current SP. No separate Lisp activation stack, no Rust helper stack and no copying on language crossings. A worker's idle scheduler context is used only for scheduling. The thread's initial stack can host its root fiber. An attached foreign thread starts pinned to its own stack.

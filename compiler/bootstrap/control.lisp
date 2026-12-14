@@ -364,6 +364,19 @@
                     (declare (ignore env))
                     (unless (null (cdr form)) (error "Unexpected type arguments"))
                     (list (standard-name s "SATISFIES") predicate))))))))
+  (let ((pkg (lookup-package (session-world s) "EGCL-FIBER")))
+    (when pkg
+      (setf (gethash (intern "WITH-FIBER-PINNED" pkg) (session-macros s))
+            (lambda (form env)
+              (declare (ignore env))
+              (destructuring-bind (op (&optional (fiber (list (intern "CURRENT-FIBER" pkg)))) &body body) form
+                (declare (ignore op))
+                (let ((saved (gensym "FIBER")))
+                  `(let ((,saved ,fiber))
+                     (,(intern "FIBER-PIN" pkg) ,saved)
+                     (,(standard-name s "UNWIND-PROTECT")
+                      (progn ,@body)
+                      (,(intern "FIBER-UNPIN" pkg) ,saved)))))))))
   (let ((pkg (lookup-package (session-world s) "EGCL-THREAD")))
     (when pkg
       (setf (gethash (intern "WITH-MUTEX" pkg) (session-macros s))

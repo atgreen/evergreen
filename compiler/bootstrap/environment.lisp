@@ -23,6 +23,8 @@
 
 (defun globally-special-p (s name)
   (or (member name (session-io-specials s))
+      (and (symbolp name) (equal (symbol-name name) "*PINNED-BLOCKING-ACTION*")
+           (eq (symbol-package name) (lookup-package (session-world s) "EGCL-FIBER")))
       (and (symbolp name) (equal (symbol-name name) "*INIT-HOOKS*")
            (eq (symbol-package name) (lookup-package (session-world s) "EGCL-EXT")))
       (eq name (standard-name s "*FEATURES*"))

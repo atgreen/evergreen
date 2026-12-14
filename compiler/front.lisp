@@ -148,7 +148,9 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (condition-symbol s (symbol-name name))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-FIBER" (world-packages w)))
-               (member (symbol-name name) '("CANCEL-FIBER" "FIBER-CANCELLATION-REQUESTED-P" "CHECK-FIBER-CANCELLATION" "FIBER-SLEEP" "FIBER-PARK"
+               (member (symbol-name name) '("LIST-ALL-FIBERS" "PRINT-FIBER-BACKTRACE"
+                                             "FIBER-PIN" "FIBER-UNPIN" "FIBER-CAN-YIELD-P"
+                                             "CANCEL-FIBER" "FIBER-CANCELLATION-REQUESTED-P" "CHECK-FIBER-CANCELLATION" "FIBER-SLEEP" "FIBER-PARK"
                                              "FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
                                              "MAKE-FIBER" "FIBER-P" "CURRENT-FIBER" "FIBER-NAME"
                                              "FIBER-STATE" "FIBER-ALIVE-P" "FIBER-CARRIER-THREAD" "FIBER-YIELD"
