@@ -602,3 +602,48 @@ paired ratio was 0.8872 (observed range 0.8808–0.8925). The small
 sample gives limited precision. Every pair matched all 51 FASLs
 after excluding the compiler fingerprint. No source changes or
 mapping-order controls were used.
+
+## Separating ASDF from process overhead
+
+The request probe instruments a disposable copy of ASDF. In a clean
+archive of 61955b4 run the following from the original tree, using
+the probe scripts from this revision.
+
+```sh
+lab=$(mktemp -d "$PWD/build/request.XXXXXXXX")
+git archive 61955b4 | tar -x -C "$lab"
+python3 bench/fasl/instrument.py "$lab" --request --allocations --collections
+(cd "$lab" && compiler/bootstrap/build-asdf-repl.sh)
+taskset -c 5 python3 bench/fasl/profile.py "$lab" --babel --request \
+  --collections "$lab/gc.csv" --allocations "$lab/cons.csv" >"$lab/phases.csv"
+```
+
+The input pipe supplies six single-line forms together. Markers after
+READ-LINE and before Lisp parsing separate startup, the package check,
+LOAD-SYSTEM, four UTF-8 checks and shutdown at EOF. Each stage includes
+the next READ-LINE. Timers are exclusive. Sum rows within one process
+before taking medians. Loader, compiler, installer and collector
+timers interrupt the enclosing ASDF timer. Allocation columns count
+published cons bytes only.
+
+| Three cached processes, CPU 5 | Median ms |
+|---|---:|
+| Process wall time | 740.9 |
+| Runtime startup and first line | 88.2 |
+| Check Babel starts unloaded | 0.6 |
+| Evaluate LOAD-SYSTEM through the reply | 622.8 |
+| Four verification forms | 12.0 |
+| EOF to return from runtime | 11.7 |
+| Outside timers including process launch and reporting | 5.5 |
+
+Within the [request](babel-request-phases.csv), the fourteen ASDF
+markers account for 150.3 ms and [23.62 MB of conses](babel-request-cons.csv)
+out of 38.88 MB. Sum operate, plan, execute, perform, asd, registry,
+translations, needed, status, dependencies, dependency_spec, input_stamps,
+output_stamps and fasl_dispatch. These are call sites, so dependency
+and stamp work can occur during both planning and execution. Reading
+the three system definitions accounted for 26.4 ms. Input and output
+stamp checks together took about 23 ms. NEEDED-IN-IMAGE-P ran 441
+times and took 21.3 ms. GC within the request took 109.8 ms. Only
+0.27 ms remained under request.other. Do not add startup to the
+ASDF request or use the earlier whole-process other timer as ASDF time.

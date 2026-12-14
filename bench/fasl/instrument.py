@@ -7,6 +7,7 @@ assert lab != Path(__file__).resolve().parents[2]
 src = lab / "runtime/src"
 timer = Path(__file__).resolve().parents[1] / "startup/timer.rs"
 phases = ["end"]
+request = "--request" in sys.argv[2:]
 
 
 def change(path, old, new):
@@ -44,6 +45,36 @@ measure("action_build", "(fasl-action s form data)")
 measure("encode", "(encode-metadata (session-world s) action)")
 measure("emit", "(emit-seed core 1 1)", "helpers")
 measure("write", "(write-native-file path data)")
+
+if request:
+    # Only wrap primary-value or discarded results in ASDF. These are
+    # disposable copies of the library and resident compiler.
+    for name, form in (
+        ("operate", "(apply 'operate 'load-op system keys)"),
+        ("plan", "(apply 'make-plan plan-class operation component\n"
+                 "                       :forcing (forcing *asdf-session*) plan-options)"),
+        ("execute", "(perform-plan plan)"),
+        ("perform", "(perform-with-restarts o c)"),
+        ("asd", "(load* pathname :external-format (encoding-external-format (detect-encoding pathname)))"),
+        ("registry", "(compute-source-registry parameter)"),
+        ("translations", "(initialize-output-translations)"),
+        ("needed", "(needed-in-image-p operation component)"),
+        ("status", "(compute-action-status plan operation component t)"),
+        ("dependencies", "(component-depends-on operation component)"),
+        ("dependency_spec", "(resolve-dependency-spec component dep-c-spec)"),
+        ("input_stamps", "(mapcar #'get-file-stamp in-files)"),
+        ("output_stamps", "(mapcar (if just-done 'register-file-stamp 'get-file-stamp) out-files)"),
+        ("fasl_dispatch", "(load* fasl)"),
+    ):
+        measure(name, form, "../../lisp/asdf")
+    phases.extend(["begin_form", "finish_repl"])
+    resident = lab / "compiler/bootstrap/resident.lisp"
+    # The driver supplies six one-line forms, with no intervening comments.
+    # Switch before reading each form from its line, then at EOF.
+    change(resident, "(unless line\n          (when pending",
+           f"(if line (egcl-prim:install-code 0 {len(phases)-2}) "
+           f"(egcl-prim:install-code 0 {len(phases)-1}))\n"
+           "        (unless line\n          (when pending")
 
 if "--emitter" in sys.argv[2:]:
     # Mark the whole finalization pass and its inner byte loop separately.
@@ -103,6 +134,22 @@ change(src / "code.rs", "let helpers = context.helpers.as_deref();",
 change(src / "heap.rs", "// No forwarding or root mutation until every possible promotion fits.",
        'let _timer = crate::timing::gc();')
 
+if request:
+    change(src / "bin/egcl/main.rs", "let result = native::run();",
+           "let result = { egcl_runtime::timing::start(); native::run() };")
+    change(src / "timing.rs", "if index == 0 { stack.pop().unwrap(); }", """
+        if labels[index] == "begin_form" || labels[index] == "finish_repl" {
+            assert!(stack.is_empty());
+            thread_local! { static FORMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+            if labels[index] == "begin_form" {
+                FORMS.set(FORMS.get() + 1);
+                stage(match FORMS.get() { 1 => "ready", 2 => "request", _ => "check" });
+            } else {
+                assert_eq!(FORMS.get(), 6);
+                stage("shutdown");
+            }
+        } else if index == 0 { stack.pop().unwrap(); }""")
+
 if "--collections" in sys.argv[2:]:
     heap = src / "heap.rs"
     for field in ("allocated", "promoted"):
@@ -161,3 +208,9 @@ pub fn report() {
     });""")
     change(src / "timing.rs", "pub fn mark(index: usize) {",
            "pub fn mark(index: usize) { charge();")
+    if request:
+        change(src / "timing.rs", "CONS: RefCell<BTreeMap<&'static str, usize>>",
+               "CONS: RefCell<BTreeMap<(&'static str, &'static str), usize>>")
+        change(src / "timing.rs", "map.entry(phase)", "map.entry((CLOCK.with_borrow(|t| t.stage), phase))")
+        change(src / "timing.rs", 'for (phase, bytes) in map { eprintln!("cons {phase}',
+               'for ((stage, phase), bytes) in map { eprintln!("cons {stage}.{phase}')
