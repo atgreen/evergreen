@@ -217,6 +217,9 @@ slots. Assign each ID before following any edge, including backedges."
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
                         ((:branch-real-ge :real-compare) "%REAL-ERROR")
+                        (:rational-divide "%DIVIDE-ERROR")
+                        (:rational-numerator "%NUMERATOR-ERROR")
+                        (:rational-denominator "%DENOMINATOR-ERROR")
                         (:add "%ADD-ERROR") (:sub "%SUB-ERROR") (:rational-product "%PRODUCT-ERROR")
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
@@ -1075,9 +1078,12 @@ slots. Assign each ID before following any edge, including backedges."
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
                           (when (member op '(:words-double :make-complex)) (emit :poll))
-                          (if (member op '(:rational-product :real-compare)) (apply #'checked-access op words)
+                          (if (member op '(:rational-product :rational-divide :real-compare)) (apply #'checked-access op words)
                               (apply #'new op words))))
-                      (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
+                      (destructuring-bind (arg) (cdr x)
+                        (if (member op '(:rational-numerator :rational-denominator))
+                            (checked-access op (expr arg vars))
+                            (new op (expr arg vars)))))))
                ((eq (car x) (standard-name s "CODE-CHAR"))
                 (destructuring-bind (arg) (cdr x)
                   (checked-access :code-char (expr arg vars))))
@@ -1615,7 +1621,7 @@ slots. Assign each ID before following any edge, including backedges."
 (defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (layouts (session-layouts session))
@@ -1677,7 +1683,7 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :add :sub :rational-product :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+            ((:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
                  (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))

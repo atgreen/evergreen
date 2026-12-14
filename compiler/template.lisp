@@ -876,17 +876,17 @@
                                :svref-slot (and (eq op :svref) slot))))))
     (funcall store-home dst 0)))
 
-(defun numeric-error-label (c slot &optional (sentinel +exec-number-error+))
+(defun numeric-error-label (c slot &optional (sentinel +exec-number-error+) (count 2))
   (when slot
     (or (second (assoc slot (body-code-numeric-errors c)))
         (let ((label (gensym)))
-          (push (list slot label sentinel) (body-code-numeric-errors c))
+          (push (list slot label sentinel count) (body-code-numeric-errors c))
           label))))
 
-(defun comparison-miss (c transfer slot a b &optional literal)
+(defun numeric-miss (c transfer slot a b sentinel &optional literal)
   (if slot
       (let ((miss (gensym)))
-        (push (list miss a b (numeric-error-label c slot +exec-type-error+) literal)
+        (push (list miss a b (numeric-error-label c slot sentinel (if b 2 1)) literal)
               (body-code-numeric-inputs c))
         miss)
       transfer))
@@ -913,7 +913,7 @@
         (funcall branch #x84 fast))
       (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
             #x49 #x83 #x7f +exec-pending+ 0)
-      (funcall branch #x85 (comparison-miss c transfer slot a b (and tested deferred-literal)))
+      (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
       (octets c #x48 #x85 #xc0)
       (unless tested
         (funcall branch nil decide)
@@ -931,9 +931,9 @@
     ;; A split entry test may have skipped the literal's frame store.
     (if literal
         (progn (octets c #x48 #xc7 #xc6) (little c (* 2 literal) 4))
-        (funcall load-home +x64-args-1+ rhs))
+        (when rhs (funcall load-home +x64-args-1+ rhs)))
     (octets c #xe9) (reference c 0 target))
-  (loop for (slot label sentinel) in (body-code-numeric-errors c) do
+  (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
     (mark-label c label)
     ;; Overflow comes here directly. Consume only the numeric
     ;; sentinel from the host helper, never an allocation failure.
@@ -944,10 +944,10 @@
       (octets c #x0f #x85) (reference c 0 transfer)
       (octets c #x49 #xc7 #x47 +exec-pending+ 0 0 0 0)
       (mark-label c invoke))
-    (octets c #xb9 2 0 0 0)
+    (octets c #xb9 count 0 0 0)
     (emit-named-dispatch c slot transfer)
     ;; Sparse frames have no local handlers. The call never resumes
-    ;; and the two arguments are now owned by the callee.
+    ;; and the callee now owns the arguments.
     (when return-roots (push 0 (body-code-return-masks c)))
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
@@ -1469,7 +1469,10 @@
                (store-home dst 0)))
             (:numeric-failure (branch nil bad-number))
             ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-             (destructuring-bind (dst lhs &optional rhs slot) operands
+             (let* ((dst (first operands)) (lhs (second operands))
+                    (binary (member op '(:real-compare :rational-divide)))
+                    (rhs (and binary (third operands)))
+                    (slot (if binary (fourth operands) (third operands))))
                (load-home 6 lhs)
                (if rhs (load-home 2 rhs) (emit #x31 #xd2))
                (emit #x4c #x89 #xff #xb9)
@@ -1477,12 +1480,13 @@
                                    (:rational-denominator 4)) 4)
                (emit #x41 #xff #x57 +exec-arithmetic+
                      #x49 #x83 #x7f +exec-pending+ 0)
-               (branch #x85 (comparison-miss c transfer slot lhs rhs))
+               (branch #x85 (numeric-miss c transfer slot lhs rhs
+                                          (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
                (store-home dst 0)))
             ((:add :sub :rational-product)
              (destructuring-bind (dst lhs rhs &optional slot) operands
-               (let ((slow (gensym)) (done (gensym)) (miss (when slot (gensym))))
-                 (when miss (push (list miss lhs rhs (numeric-error-label c slot)) (body-code-numeric-inputs c)))
+               (let ((slow (gensym)) (done (gensym))
+                     (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
                  (when (eq t *profile-t1*) (emit-profile c +profile-tags+ id))

@@ -45,13 +45,13 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[4] == 4 and original[10:12] == bytes([50, 10])
+    assert original[4] == 4 and original[10:12] == bytes([50, 11])
     for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         if name == "version":
             data[offset] = 3  # Previous graph-only action format.
         elif name == "schema":
-            data[offset] = 9  # No comparison failure links.
+            data[offset] = 10  # No division or rational accessor failure links.
         else:
             data[offset] ^= 1
         (consumer / name).write_bytes(data)

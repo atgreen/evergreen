@@ -78,9 +78,9 @@
 
       ;; Explicit template and canonical-home probes, outside preview T2.
       (define '(:require-cons) '(:src) :checked :none :support :canonical)
-      (define '(:rational-product :real-compare) '(:dst :src :src :failure-slot) :runtime :one :support :general)
-      (define '(:rational-divide) '(:dst :src :src) :runtime :one :support :general)
-      (define '(:rational-numerator :rational-denominator) '(:dst :src) :runtime :one :support :general)
+      (define '(:rational-product :rational-divide :real-compare)
+              '(:dst :src :src :failure-slot) :runtime :one :support :general)
+      (define '(:rational-numerator :rational-denominator) '(:dst :src :failure-slot) :runtime :one :support :general)
       (define '(:words-double :make-complex) '(:dst :src :src) :runtime :one :support :general)
       (define '(:double-low :double-high :complex-real :complex-imag) '(:dst :src) :checked :one :support :general)
       (define '(:single-add :single-mul) '(:dst :src :src) :checked :one :support :canonical)

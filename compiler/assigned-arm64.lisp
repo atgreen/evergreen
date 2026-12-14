@@ -520,9 +520,12 @@
                (line "~A:" done)))
            (generic-arithmetic (id kind args)
              (when baseline (resume-label (list def rev id :before)))
-             (destructuring-bind (dst a &optional b) args
+             (destructuring-bind (dst a &optional b slot) args
+               (declare (ignore slot))
                (load-into 1 (list :slot a))
-               (if b (load-into 2 (list :slot b)) (line "mov x2,#0"))
+               (if (member kind '(:rational-numerator :rational-denominator))
+                   (line "mov x2,#0")
+                   (load-into 2 (list :slot b)))
                (when (and profiling (member kind '(:add :sub))) (sample id :tags))
                (let ((done (when (eq kind :rational-product) (label (gensym)))))
                  (when done

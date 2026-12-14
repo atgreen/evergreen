@@ -1619,7 +1619,8 @@
              (declare (ignore slot))
              ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
              (load-home 3 lhs)
-             (if rhs (load-home 4 rhs) (s390-lghi c 4 0))
+             (if (member op '(:real-compare :rational-divide))
+                 (load-home 4 rhs) (s390-lghi c 4 0))
              (s390-lgr c 2 13)
              (s390-lghi c 5 (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
                               (:rational-denominator 4)))

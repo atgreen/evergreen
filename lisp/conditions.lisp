@@ -122,10 +122,22 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
+;;; Check the exponent bits without repeating the failing operation.
+;;; An infinity or NaN supplied by the caller is not evidence of overflow.
+(defun %finite-real-p (x)
+  (cond ((typep x 'single-float)
+         (not (eq (logand (egcl-prim:single-bits x) #x7f800000) #x7f800000)))
+        ((typep x 'double-float)
+         (not (eq (logand (egcl-prim:double-high x) #x7ff00000) #x7ff00000)))
+        (t (rationalp x))))
+
 ;;; Only called on the cold edge of a binary arithmetic operation.
 (defun %numeric-error (op x y)
   (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
   (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
+  ;; The public division entry has already rejected both signs of zero.
+  (when (and (or (floatp x) (floatp y)) (%finite-real-p x) (%finite-real-p y))
+    (error 'floating-point-overflow :operation op :operands (list x y)))
   (error 'arithmetic-error :operation op :operands (list x y)))
 
 (defun %real-error (x y)
@@ -134,6 +146,18 @@
 (defun %add-error (x y) (%numeric-error '+ x y))
 (defun %sub-error (x y) (%numeric-error '- x y))
 (defun %product-error (x y) (%numeric-error '* x y))
+(defun %divide-error (x y)
+  (when (eq y 0)
+    (error 'division-by-zero :operation '/ :operands (list x y)))
+  (%numeric-error '/ x y))
+(defun %rational-error (operation x)
+  ;; A valid ratio may store an i64 component wider than a fixnum.
+  (when (rationalp x)
+    (error 'arithmetic-error :operation operation :operands (list x)))
+  (error 'type-error :datum x :expected-type 'rational))
+
+(defun %numerator-error (x) (%rational-error 'numerator x))
+(defun %denominator-error (x) (%rational-error 'denominator x))
 
 (defun %index-error (owner index storep value)
   (when (and storep (array-in-bounds-p owner index))
@@ -168,6 +192,10 @@
   (error 'type-error :datum datum :expected-type '(integer 0 #x10ffff)))
 
 (defun %report (condition)
+  (when (and (%match condition 'floating-point-overflow) (not (%condition-report condition)))
+    (return-from %report (format nil "Floating-point overflow in ~S"
+                                 (cons (%arithmetic-error-operation condition)
+                                       (%arithmetic-error-operands condition)))))
   (when (and (%match condition 'division-by-zero) (not (%condition-report condition)))
     (return-from %report (format nil "Division by zero in ~S"
                                  (cons (%arithmetic-error-operation condition)

@@ -2285,6 +2285,29 @@ fn array_read_conditions() {
 }
 
 #[test]
+fn float_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = "(+ T T)\n-\n*\n(/ T)\n/\n:INTEGER\n(:BAD RATIONAL)\n(T RATIONAL)\nNUMERATOR\nDENOMINATOR\n(* * *)\nT\n";
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "float-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn comparison_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

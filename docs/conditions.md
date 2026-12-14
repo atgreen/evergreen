@@ -71,12 +71,24 @@ that signal. This does not extend valid rounding operations to floats
 or add complex arithmetic. Invalid arguments to / report NUMBER, and
 the rounding and remainder functions report REAL.
 
-On x86-64, linked ADD, SUB and rational product sites dispatch to Lisp
-on overflow or numeric helper failure. Invalid operands report TYPE-ERROR
-with expected type NUMBER. Unrepresentable results currently signal
-ARITHMETIC-ERROR with the failing binary operation and its operands.
-Bignum promotion and precise floating exceptions remain separate work.
-The helper can also report storage exhaustion, which bypasses this path.
+On x86-64, linked ADD, SUB, RATIONAL-PRODUCT and RATIONAL-DIVIDE
+dispatch to Lisp on overflow or numeric helper failure. Invalid operands
+report TYPE-ERROR with expected type NUMBER. NUMERATOR and DENOMINATOR
+pass their one original argument and report expected type RATIONAL
+for a non-rational input. A valid ratio whose requested component
+exceeds the fixnum range signals ARITHMETIC-ERROR pending bignums.
+Storage exhaustion bypasses numeric condition dispatch.
+
+The generic arithmetic helper rejects nonfinite results. After the
+public divisor check, a nonfinite result from finite real inputs with
+a floating operand signals FLOATING-POINT-OVERFLOW. Lisp inspects the
+input exponent bits only on failure, without repeating the computation.
+Nonfinite inputs and unrepresentable exact results retain the broader
+ARITHMETIC-ERROR with the binary operation and its operands. Bignum
+promotion remains separate. FLOATING-POINT-UNDERFLOW, FLOATING-POINT-INEXACT
+and FLOATING-POINT-INVALID-OPERATION inherit the same slots and can be
+constructed or signalled explicitly. This does not enable traps for
+those three conditions or alter raw binary32 instructions.
 
 T1 reloads operands from frame homes. Unspecialized register-allocated
 T2 undoes a wrapped add or subtract using the intact right operand,
