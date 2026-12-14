@@ -1,0 +1,69 @@
+;;; Symbol queries and environment information for the package library.
+
+(defun %special-operator-p (symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
+  (and (eq (symbol-package symbol) (find-package "COMMON-LISP"))
+       (%member-test (symbol-name symbol)
+                '("BLOCK" "CATCH" "EVAL-WHEN" "FLET" "FUNCTION" "GO" "IF" "LABELS" "LET"
+                  "LET*" "LOAD-TIME-VALUE" "LOCALLY" "MACROLET" "MULTIPLE-VALUE-CALL"
+                  "MULTIPLE-VALUE-PROG1" "PROGN" "PROGV" "QUOTE" "RETURN-FROM" "SETQ"
+                  "SYMBOL-MACROLET" "TAGBODY" "THE" "THROW" "UNWIND-PROTECT")
+                (lambda (a b) (string= a b)))
+       t))
+
+(defun %member-test (item list test)
+  (loop while list do
+    (when (funcall test item (car list)) (return-from %member-test list))
+    (setf list (cdr list)))
+  nil)
+
+(defun %compiled-function-p (object) (functionp object))
+
+(declaim (special *gentemp-counter*))
+(defun %gentemp (&optional (prefix "T") (package *package*))
+  (unless (and (boundp '*gentemp-counter*) *gentemp-counter*)
+    (setf *gentemp-counter* 0))
+  (loop while t do
+    (setf *gentemp-counter* (+ *gentemp-counter* 1))
+    (let ((name (format nil "~A~D" prefix *gentemp-counter*)))
+      (unless (nth-value 1 (find-symbol name package))
+        (return-from %gentemp (values (intern name package)))))))
+
+(defun %find-all-symbols (name)
+  (let ((text (string name)) (found nil))
+    (dolist (pkg (list-all-packages))
+      (multiple-value-bind (symbol status) (find-symbol text pkg)
+        (when (and status (not (%member-test symbol found (lambda (a b) (eq a b)))))
+          (setf found (cons symbol found)))))
+    found))
+
+(defun %apropos-list (text &optional package)
+  (let ((needle (string-upcase (string text))) (found nil))
+    (dolist (pkg (if package (list (find-package package)) (list-all-packages)))
+      (do-symbols (symbol pkg)
+        (when (and (search needle (string-upcase (symbol-name symbol)))
+                   (not (%member-test symbol found (lambda (a b) (eq a b)))))
+          (setf found (cons symbol found)))))
+    found))
+
+(defun %apropos (text &optional package)
+  (dolist (symbol (%apropos-list text package))
+    (format t "~S~%" symbol))
+  (values))
+
+;;; Linux exposes the kernel release and host name as one-line files.
+(defun %first-line (path)
+  (with-open-file (in path :if-does-not-exist nil)
+    (and in (read-line in nil nil))))
+
+(defun %software-type () "Linux")
+(defun %software-version () (%first-line "/proc/sys/kernel/osrelease"))
+(defun %machine-instance () (%first-line "/proc/sys/kernel/hostname"))
+(defun %machine-version () nil)
+(defun %machine-type ()
+  (cond ((member :x86-64 *features*) "X86-64")
+        ((member :arm64 *features*) "ARM64")
+        ((member :s390x *features*) "S390X")
+        (t nil)))
+(defun %long-site-name () nil)
+(defun %short-site-name () nil)

@@ -169,7 +169,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             concat!(
                 include_str!("../../../../lisp/packages.lisp"),
                 "\n",
-                include_str!("../../../../lisp/pathnames.lisp")
+                include_str!("../../../../lisp/pathnames.lisp"),
+                "\n",
+                include_str!("../../../../lisp/system.lisp")
             ),
         ),
         (

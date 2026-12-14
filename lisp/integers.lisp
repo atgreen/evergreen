@@ -135,3 +135,47 @@
         (t (error 'type-error :datum op :expected-type '(integer 0 15)))))
 
 (defun %float-radix (x) (%require (%floatp x)) 2)
+
+;;; Universal time counts seconds from 1900-01-01T00:00:00Z. TIME-ZONE
+;;; is hours west of Greenwich. Without one, UTC is used because the
+;;; runtime has no local time zone source yet.
+(defun %days-from-civil (year month day)
+  ;; Howard Hinnant's proleptic Gregorian day count from 1970-01-01.
+  (let* ((y (if (<= month 2) (- year 1) year))
+         (era (%floor y 400))
+         (yoe (- y (* era 400)))
+         (doy (+ (%floor (+ (* 153 (if (> month 2) (- month 3) (+ month 9))) 2) 5) (- day 1)))
+         (doe (+ (* yoe 365) (%floor yoe 4) (- 0 (%floor yoe 100)) doy)))
+    (+ (* era 146097) doe -719468)))
+
+(defun %civil-from-days (z)
+  (let* ((z (+ z 719468))
+         (era (%floor z 146097))
+         (doe (- z (* era 146097)))
+         (yoe (%floor (- (+ doe (%floor doe 146096)) (+ (%floor doe 1460) (%floor doe 36524))) 365))
+         (doy (- doe (- (+ (* 365 yoe) (%floor yoe 4)) (%floor yoe 100))))
+         (mp (%floor (+ (* 5 doy) 2) 153))
+         (day (+ (- doy (%floor (+ (* 153 mp) 2) 5)) 1))
+         (month (if (< mp 10) (+ mp 3) (- mp 9)))
+         (year (+ yoe (* era 400))))
+    (values (if (<= month 2) (+ year 1) year) month day)))
+
+;;; Days from 1900-01-01 to 1970-01-01.
+(defun %unix-epoch-days () 25567)
+
+(defun %zone-seconds (time-zone)
+  (%require (%rationalp time-zone))
+  (%floor (* time-zone 3600)))
+
+(defun %encode-universal-time (second minute hour date month year &optional (time-zone 0))
+  (let ((full (cond ((>= year 100) year) ((< year 76) (+ year 2000)) (t (+ year 1900)))))
+    (+ (* (+ (%days-from-civil full month date) (%unix-epoch-days)) 86400)
+       (* hour 3600) (* minute 60) second (%zone-seconds time-zone))))
+
+(defun %decode-universal-time (time &optional (time-zone 0))
+  (multiple-value-bind (days seconds) (%floor (- time (%zone-seconds time-zone)) 86400)
+    (multiple-value-bind (year month date) (%civil-from-days (- days (%unix-epoch-days)))
+      (multiple-value-bind (hour rest) (%floor seconds 3600)
+        (multiple-value-bind (minute second) (%floor rest 60)
+          ;; 1900-01-01 was a Monday, day 0.
+          (values second minute hour date month year (%mod days 7) nil time-zone))))))
