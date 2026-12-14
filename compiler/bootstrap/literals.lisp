@@ -125,35 +125,42 @@ Edges are indices. Assign an index before traversing any children."
   "Rebuild a trusted graph. CONSUME transfers ownership of the EMG1 node
 vector and its private pairs and edge vectors to this function."
   (let ((objects (if consume nodes (copy-seq nodes))) (complexes nil) (tables nil))
+    ;; Decoded strings, bit vectors and simple vectors need no descriptor.
+    ;; Only the last kind carries unresolved edges. Octets keep their tag
+    ;; for packed Core validation. The encoder still uses tagged records.
     ;; Integers are already final. Each pair or vector is its own shell
     ;; with indices in its fields until the final pass. Never overwrite
     ;; a symbol description shared with another action.
     (dotimes (i (length objects))
       (let ((node (aref objects i)))
-        (unless (integerp node)
-          (if (integerp (car node))
-              (unless consume (setf (aref objects i) (cons (car node) (cdr node))))
-              (destructuring-bind (kind a &optional b) node
-                (setf (aref objects i)
-                      (ecase kind
-                        (:keyword (materialize-keyword w a))
-                        (:symbol (if a (target-symbol w a b t) (make-symbol b)))
-                        (:cons (cons a b))
-                        (:vector (if consume a (copy-seq a)))
-                        (:integer a)
-                        (:ratio (/ a b))
-                        (:character (code-char a))
-                        (:binary32 (binary32-value a))
-                        (:binary64 (binary64-value a b))
-                        (:pathname (read-physical-path w (map 'string #'code-char a)))
-                        (:string (map 'string #'code-char a))
-                        (:text (if consume a (copy-seq a)))
-                        (:bits (if consume a (copy-seq a)))
-                        (:octets (if consume a (copy-seq a)))
-                        (:table (push (cons i b) tables)
-                                (make-hash-table :test (nth a '(eq eql equal equalp))
-                                                 :size (ash (length b) -1)))
-                        (:complex (push i complexes) node))))))))
+        (cond
+          ((integerp node))
+          ((not (consp node))
+           (unless consume (setf (aref objects i) (copy-seq node))))
+          ((integerp (car node))
+           (unless consume (setf (aref objects i) (cons (car node) (cdr node)))))
+          (t
+           (destructuring-bind (kind a &optional b) node
+             (setf (aref objects i)
+                   (ecase kind
+                     (:keyword (materialize-keyword w a))
+                     (:symbol (if a (target-symbol w a b t) (make-symbol b)))
+                     (:cons (cons a b))
+                     (:vector (if consume a (copy-seq a)))
+                     (:integer a)
+                     (:ratio (/ a b))
+                     (:character (code-char a))
+                     (:binary32 (binary32-value a))
+                     (:binary64 (binary64-value a b))
+                     (:pathname (read-physical-path w (map 'string #'code-char a)))
+                     (:string (map 'string #'code-char a))
+                     (:text (if consume a (copy-seq a)))
+                     (:bits (if consume a (copy-seq a)))
+                     (:octets (if consume a (copy-seq a)))
+                     (:table (push (cons i b) tables)
+                             (make-hash-table :test (nth a '(eq eql equal equalp))
+                                              :size (ash (length b) -1)))
+                     (:complex (push i complexes) node))))))))
     ;; Resolve numeric components before filling any container.
     (dolist (i complexes)
       (let ((node (aref objects i)))

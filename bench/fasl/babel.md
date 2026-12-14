@@ -1742,3 +1742,66 @@ subtracted directly. SBCL spent 68 ms inside the 51 binary loads,
 including initialization. Its direct code reads and shared FOP table
 make the intermediate metadata and literal graphs in EGCL worth
 investigating. File size alone does not predict load time here.
+
+## Using decoded vectors directly
+
+Compare the x86-64 Linux release image at 3a8f8b3 with a decoder
+that stores general vectors, bit vectors and strings in the EMG1
+node table directly. Count record[0] from layout.records on the
+51 cached files. Tags 15, 6, 5 and 11 occur 9,230, 9, 764 and 0
+times respectively in the measured cache. Avoiding a two-cons list
+per record removes 20,006 cons allocations (320,096 bytes). The
+wire format stays identical. One [controlled clean pair](babel-shells-clean.csv)
+with build_pair.py --pairs 1 and the sorted mapping order above
+matched all files after compiler fingerprint normalization.
+
+Use loader_pair.py --babel BEFORE AFTER on CPU 3 and loader_report.py
+on each CSV. Each run checks both UTF-8 directions and 51 unchanged
+files in 21 randomized pairs. Exclude startup. Intervals are bootstrap
+95% intervals for the median paired ratio. Other jobs ran on separate
+CPUs and absolute times varied.
+
+| Cached request | Before, ms | After, ms | Paired ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-shells-pairs.csv) | 319.50 | 317.82 | 0.9930 (0.9838–0.9999) |
+| Through first use | 321.97 | 320.28 | 0.9928 (0.9841–1.0003) |
+| [Repeat](babel-shells-repeat.csv) | 338.30 | 340.56 | 1.0048 (0.9939–1.0215) |
+| Through first use | 340.94 | 343.46 | 1.0049 (0.9936–1.0207) |
+| [Final source formatting](babel-shells-final.csv) | 319.72 | 317.70 | 0.9908 (0.9861–0.9978) |
+| Through first use | 322.17 | 320.26 | 0.9909 (0.9862–0.9980) |
+
+The compiler embeds source text. Rebuilding after reindentation
+changes the image, so the last pair of rows repeats the comparison
+with the final source. All other measurements precede reindentation.
+
+[Five pairs](babel-shells-rss.csv) under babel_rss.py on CPU 5 gave
+median cached peak RSS of 125,976 and 123,220 KiB. Clean medians
+were 251,684 and 248,580 KiB, with request times of 8.46 and 8.38 s
+(paired ratio 0.990, range 0.903–1.012). Keep the simpler representation
+for its allocation savings. Neither timing improvement is established.
+In a [separate babel.py comparison](babel-shells-cpu3.csv) on CPU 3
+cached medians were 353.75 ms for EGCL and 150.15 ms for SBCL.
+Single clean requests took 8.41 and 1.51 s.
+
+### Two discarded integer table encodings
+
+27 tables have 95,574 edges to small integers. In disposable builds
+encode these as sorted pairs of unsigned 16-bit words after a test
+byte and u32 entry count. Both variants check strict key order and
+preserve graph references to the table. One builds the table during
+validation. The other stores a checked byte span until the load action.
+Both reduced the 11.45 MB cache to about 11.22 MB. Neither improved
+paired cached times reliably. Both increased cached peak RSS and GC
+time. Retain the original EGF format 3.
+
+Sum decode and materialize per request before taking medians over three
+cached requests. Sum gc_load and gc_other the same way. Use the CPU 5
+instrument.py and profile.py probes with --request --collections as
+above. The two table experiments used CPU 4 for babel_rss.py.
+
+| Variant | Decode + materialize, ms | GC, ms | Cached peak KiB | CPU 3 paired load ratio |
+|---|---:|---:|---:|---:|
+| [Baseline](babel-codebuf-final.csv) | 63.95 | 43.87 | 125,976 | 1 |
+| [Direct vectors](babel-shells-time.csv) | 62.91 | 43.10 | 123,220 | See repeats above |
+| [Early table](babel-shells-shortmap-time.csv) | 59.77 | 49.92 | [133,664](babel-shells-shortmap-rss.csv) | [0.9983 (0.9896–1.0047)](babel-shells-shortmap-pairs.csv) |
+| [Checked span](babel-shells-spanmap-time.csv) | 61.43 | 52.96 | [134,180](babel-shells-spanmap-rss.csv) | [1.0066 (0.9833–1.0268)](babel-shells-spanmap-pairs.csv) |

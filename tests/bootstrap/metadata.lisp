@@ -140,7 +140,7 @@
 (let* ((w (make-world)) (v (vector nil nil)) (inner (vector v)))
   (setf (aref v 0) inner (aref v 1) inner)
   (let* ((nodes (decode-metadata nil (encode-metadata w v)))
-         (edges (second (aref nodes 0)))
+         (edges (aref nodes 0))
          (copy (materialize-literal w nodes))
          (reused (materialize-literal w nodes t)))
     (assert (not (eq copy edges)))
@@ -155,7 +155,7 @@
 (let* ((w (make-world)) (s (copy-seq "Aλ😀"))
        (bytes (encode-metadata w (vector s s)))
        (nodes (decode-metadata nil bytes))
-       (text (second (aref nodes 1)))
+       (text (aref nodes 1))
        (copy (materialize-literal w nodes)))
   (assert (string= text s))
   (assert (eq (aref copy 0) (aref copy 1)))
@@ -177,7 +177,7 @@
 (let* ((w (make-world))
        (bytes (make-array 2 :element-type '(unsigned-byte 8) :initial-contents '(255 0)))
        (nodes (decode-metadata nil (encode-metadata w (vector bytes #*101 bytes))))
-       (octets (second (aref nodes 1))) (bits (second (aref nodes 2)))
+       (octets (second (aref nodes 1))) (bits (aref nodes 2))
        (copy (materialize-literal w nodes)))
   (assert (eq (aref copy 0) (aref copy 2)))
   (setf (aref (aref copy 0) 0) 1 (bit (aref copy 1) 0) 0)
@@ -209,7 +209,7 @@
 ;; The packed vector path must validate even the last word and all
 ;; four bytes of each reference. Keep the adjacent byte addressable.
 (let ((bytes (vector 69 77 71 49 1 0 0 0 6 2 0 0 0 0 0 0 0 0 0 0 0)))
-  (assert (equalp (second (aref (decode-metadata nil bytes) 0)) #(0 0)))
+  (assert (equalp (aref (decode-metadata nil bytes) 0) #(0 0)))
   (assert (handler-case (progn (decode-metadata nil bytes 0 20) nil) (error () t)))
   (loop for i from 17 to 20 do
     (setf (aref bytes i) 1)
@@ -227,6 +227,11 @@
     (assert (eq copy (gethash 1 other)))
     (assert (= (gethash 2 copy) #C(13 -7)))
     (assert (= (gethash 3 other) #C(-2 9)))))
+
+;; An unwrapped vector is never a numeric component, even when empty.
+(dolist (tag '(5 6 11 15))
+  (let ((bytes (vector 69 77 71 49 2 0 0 0 10 1 0 0 0 1 0 0 0 tag 0 0 0 0)))
+    (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t)))))
 
 ;; Reject a dangling cons edge and a complex number that refers to itself.
 (dolist (bytes '(#(69 77 71 49 2 0 0 0 2 2 0 0 0 1 0 0 0 3 0 0 0 0 0)

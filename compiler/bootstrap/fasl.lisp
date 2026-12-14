@@ -233,7 +233,7 @@
       (error "Invalid FASL action tail"))
     (when (and (zerop count) (eq bodies null-node))
       (return-from check-fasl-core nil))
-    (unless (and (eq (car bodies) :vector) (= count (length (second bodies))))
+    (unless (and (simple-vector-p bodies) (= count (length bodies)))
       (error "Missing FASL body"))
     (let ((scratch (make-array 8 :adjustable t :fill-pointer 0)))
       ;; All arities share suffixes of one temporary operand list.
@@ -241,10 +241,10 @@
       (vector-push-extend nil scratch)
       (labels ((fields (index size)
                  (let ((node (aref nodes index)))
-                   (unless (and (eq (car node) :vector)
-                                (or (not size) (= size (length (second node)))))
+                   (unless (and (simple-vector-p node)
+                                (or (not size) (= size (length node))))
                      (error "Invalid FASL Core vector"))
-                   (second node)))
+                   node))
                (contract (entry)
                  ;; The spelling belongs to the file dictionary. Only
                  ;; opcode uses populate its private validation slot.
@@ -268,11 +268,11 @@
                                          (t (cons :direct roles)))
                                    schema)))))))
         (dotimes (i count)
-          (let* ((body (fields (aref (second bodies) i) 2))
+          (let* ((body (fields (aref bodies i) 2))
                  (core (fields (aref body 1) 9))
                  (homes (aref nodes (aref core 3)))
                  (record (aref nodes (aref core 4))) (at 0))
-            (let* ((packed (integerp (car record)))
+            (let* ((packed (and (consp record) (integerp (car record))))
                    (data (when packed (aref nodes (car record))))
                    (bytes (when packed
                             (unless (eq (car data) :octets) (error "Invalid FASL Core bytes"))
