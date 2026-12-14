@@ -2,15 +2,18 @@
 
 ;; Exercise the same roles in both directions, including slot zero, zero
 ;; returned values, non-home descriptor data and an actual NIL immediate.
-(defun check-operands (op args reads dst outputs imm)
+(defun check-operands (op args reads dst outputs imm &optional failure)
   (let ((contract (core-contract op)))
     (assert (null (decode-operands contract args 8 nil)))
-    (assert (equal (list reads dst outputs imm)
+    (assert (equal (list reads dst outputs imm failure)
                    (multiple-value-list (decode-operands contract args 8))))
-    (assert (equal args (encode-operands contract reads dst outputs imm)))))
+    (assert (equal args (encode-operands contract reads dst outputs imm failure)))))
 
 (check-operands :structure '(2 (:write 0 ((1))) 3 5) '(3 5) 2 nil '(:write 0 ((1))))
 (check-operands :vector-call '(1 :set 2 4 0) '(2 4 0) 1 nil :set)
+(check-operands :branch-real-ge '(1 2 label) '(1 2) nil nil 'label)
+(check-operands :branch-real-ge '(1 2 label 0) '(1 2) nil nil 'label 0)
+(check-operands :real-compare '(1 2 3 0) '(2 3) 1 nil 0 0)
 (check-operands :function '(3 0) nil 3 nil 0)
 (check-operands :invoke '(0 3 1 1) '(3 1 1) 0 nil nil)
 (check-operands :save-invoke '(nil 1) '(1) nil nil nil)
@@ -27,7 +30,7 @@
                 (:return 0 1 -1) (:copy 0 4294967295) (:nil nil)
                 (:invoke 0 1 7 8) (:call 0 4294967296) (:bind-values 8)
                 (:pop-value 0 0) (:bind-values 1 3 1) (:forward-call 1 2)
-                (:combine-values 1 -1) (:svref 0 1)))
+                (:combine-values 1 -1) (:svref 0 1) (:branch-real-ge 1 2 label -1)))
   (dolist (collect '(nil t))
     (assert (handler-case
                 (progn (decode-operands (core-contract (car case)) (cdr case) 8 collect) nil)

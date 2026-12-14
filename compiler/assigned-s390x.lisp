@@ -304,7 +304,7 @@
                        (error "Unknown assigned exit ~S" force-exit))))
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (append (butlast form) (list target)) form))))
+                    collect (if target (retarget-branch form target) form))))
     (when (or checks (cfg-origins cfg))
       (assert (not (or osr-entries force-exit))))
     ;; Inline misses reconstruct logical frames directly for each copy.

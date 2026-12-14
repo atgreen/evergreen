@@ -1286,7 +1286,8 @@
                (s390-ril c #xc2e 2 8))                    ; CLGFI
              (s390-branch c (if (eq op :short-group) 4 10) target)))
           (:branch-real-ge
-           (destructuring-bind (a b done) operands
+           (destructuring-bind (a b done &optional slot) operands
+             (declare (ignore slot))
              (load-home 3 a)
              (load-home 4 b)
              (s390-lgr c 2 13)
@@ -1614,7 +1615,8 @@
              (store-home dst 2)))
           (:environment (assert (eql id (caar operations))))
           ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional rhs) operands
+           (destructuring-bind (dst lhs &optional rhs slot) operands
+             (declare (ignore slot))
              ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
              (load-home 3 lhs)
              (if rhs (load-home 4 rhs) (s390-lghi c 4 0))

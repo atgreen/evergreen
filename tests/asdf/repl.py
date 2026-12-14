@@ -75,6 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
 (defun character-list (x) (list (code-char x)))
 (defun code-list (x) (list (char-code x)))
 (defun read-vector (v i) (svref v i))
+(defun below-two (x) (if (< x 2) x 2))
 (defun add-two (x y) (+ x y))
 (defun divide-three (x y z) (/ x y z))
 (defun read-array (v i) (aref v i))
@@ -84,6 +85,9 @@ with tempfile.TemporaryDirectory() as directory:
     run('(compile-file "reads.lisp")')
     reads.unlink()
     assert run("""(load "reads.fasl")
+(handler-case (below-two :bad)
+  (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(below-two 1/2)
 (handler-case (add-two 1 :bad)
   (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
 (handler-case (divide-three 12 3 0)
@@ -101,7 +105,7 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (set-letter "abc" 0 0) (type-error (c) (type-error-expected-type c)))
 (let ((v (make-array 2 :element-type '(unsigned-byte 8) :initial-element 7)))
   (handler-case (set-byte v 0 256) (type-error (c) (list (type-error-datum c) (aref v 0)))))
-""") == ["T", "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
+""") == ["T", "(:BAD REAL)", "1/2", "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
          "CHARACTER", "(256 7)"]
 
     fixed = work / "fixed.lisp"

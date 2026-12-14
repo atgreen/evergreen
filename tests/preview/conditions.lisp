@@ -2,6 +2,28 @@
   ((code :initarg :code :reader trouble-code :initform 1))
   (:default-initargs :expected-type 'integer))
 
+(defun below-two (x)
+  (if (< x 2) x 2))
+
+(defun comparison-failures ()
+  (let* ((bad (list :bad)) (x bad))
+    (values
+     (handler-case (< bad 2)
+       (type-error (c) (list (eq bad (type-error-datum c)) (type-error-expected-type c))))
+     (handler-case (below-two :bad)
+       (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+     (handler-case (if (< x (progn (setq x 8) 5)) 1 2)
+       (type-error (c) (list x (eq bad (type-error-datum c)))))
+     (handler-case (if (< 3 bad) 1 2)
+       (type-error (c) (eq bad (type-error-datum c))))
+     (handler-case (> :bad)
+       (type-error (c) (type-error-expected-type c)))
+     (handler-case (= 1 :bad)
+       (type-error (c) (type-error-expected-type c)))
+     (handler-case (/= :bad)
+       (type-error (c) (type-error-expected-type c)))
+     (below-two 1/2) (below-two 3))))
+
 (defun sum-pair (a b) (+ a b))
 (defun diff-pair (a b) (- a b))
 

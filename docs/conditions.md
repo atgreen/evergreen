@@ -86,6 +86,14 @@ The x86-64 template test checks both recovered operands directly and
 compares the fixnum path instruction and frame access counts with and
 without failure links using the same register bank.
 
+Ordered comparisons require REAL. On x86-64 both the library comparison
+and a direct conditional branch recover the original operands on a type
+failure. A split T2 entry can omit the frame store for a literal bound.
+Its failure path reconstructs that bound from the instruction. The
+branch target and failure link are distinct even when T2 inserts a
+register shuffle along the taken edge. Equality and inequality require
+NUMBER and compare both components when either argument is complex.
+
 SVREF checks for a SIMPLE-VECTOR before checking the index. On x86-64
 a failed index check reports the original index and (INTEGER 0 (n)),
 where n is the exclusive upper bound. A failed owner check reports the

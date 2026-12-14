@@ -609,7 +609,7 @@
                        (error "Unknown assigned exit ~S" force-exit))))
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (append (butlast form) (list target)) form)))
+                    collect (if target (retarget-branch form target) form)))
          (direct (and self-sites (not (or force-exit return-barriers inline-encoder osr-entries
                                           (cfg-origins cfg) (core-function-minimum core)
                                           egcl.abi::*profile-t1*))))

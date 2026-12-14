@@ -1241,6 +1241,17 @@ fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [42]);
 
     let mut w = Window::reserve(1).unwrap();
+    // T2 omits the literal's frame store on a split entry. Have the
+    // failure probe return the original RHS to check reconstruction.
+    let right = w.install(verify(&files["NUMERIC-RIGHT"]).unwrap()).unwrap();
+    w.bind(0, right).unwrap();
+    let linked = w.install(verify(&files["EARLY-LINKED"]).unwrap()).unwrap();
+    args[4] = w.conses.nil();
+    assert_eq!(
+        unsafe { w.invoke_values(linked, &args, None) }.unwrap(),
+        [(-4isize) as usize]
+    );
+
     let id = w.install(verify(&files["EARLY-LIVE"]).unwrap()).unwrap();
     let literal = (-4isize) as usize;
     let fraction = w.numbers.rational(-3, 2).unwrap();

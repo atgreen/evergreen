@@ -2285,6 +2285,29 @@ fn array_read_conditions() {
 }
 
 #[test]
+fn comparison_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = "(T REAL)\n(:BAD REAL)\n(8 T)\nT\nREAL\nNUMBER\nNUMBER\n1/2\n2\n";
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "comparison-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn arithmetic_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

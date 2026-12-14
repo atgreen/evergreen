@@ -216,6 +216,7 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
+                        ((:branch-real-ge :real-compare) "%REAL-ERROR")
                         (:add "%ADD-ERROR") (:sub "%SUB-ERROR") (:rational-product "%PRODUCT-ERROR")
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
@@ -422,9 +423,13 @@ slots. Assign each ID before following any edge, including backedges."
                (if (eq mode :elements)
                    (progn (emit :poll) (apply #'new :vector-call mode homes))
                    (apply #'checked-access mode homes))))
-           (checked-access (op &rest homes)
+           (checked-operands (op homes)
              (let ((failure (and helper-slot diagnostic (slot-for (list (guard-error-name s op))))))
-               (apply #'new op (if failure (append homes (list (cdr failure))) homes))))
+               (if failure (append homes (list (cdr failure))) homes)))
+           (checked-access (op &rest homes)
+             (apply #'new op (checked-operands op homes)))
+           (compare-branch (a b target)
+             (apply #'emit :branch-real-ge (checked-operands :branch-real-ge (list a b target))))
            (library-call (name homes)
              (let ((slot (and library (slot-for (list (intern name library))))))
                (unless slot (error "Missing vector library for ~A" name))
@@ -718,9 +723,9 @@ slots. Assign each ID before following any edge, including backedges."
                        ;; A literal cannot mutate the left binding. Otherwise
                        ;; snapshot it before evaluating the right operand.
                        (if (typep (third x) '(signed-byte 63))
-                           (emit :branch-real-ge (expr (second x) vars) (constant (third x)) else)
+                           (compare-branch (expr (second x) vars) (constant (third x)) else)
                            (destructuring-bind (a b) (inputs (cdr x) vars)
-                             (emit :branch-real-ge a b else))))
+                             (compare-branch a b else))))
                    (emit :branch-nil (expanded-expr x vars) else))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form
@@ -1070,7 +1075,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
                           (when (member op '(:words-double :make-complex)) (emit :poll))
-                          (if (eq op :rational-product) (apply #'checked-access op words)
+                          (if (member op '(:rational-product :real-compare)) (apply #'checked-access op words)
                               (apply #'new op words))))
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
                ((eq (car x) (standard-name s "CODE-CHAR"))
@@ -1610,7 +1615,7 @@ slots. Assign each ID before following any edge, including backedges."
 (defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :svref :aref :char :schar :store :svstore :char-store :schar-store)
+                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (layouts (session-layouts session))
@@ -1672,7 +1677,7 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :add :sub :rational-product :svref :aref :char :schar :store :svstore :char-store :schar-store)
+            ((:car :cdr :char-code :code-char :add :sub :rational-product :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
                  (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))

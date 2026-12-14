@@ -729,6 +729,13 @@ lets the overflow edge invert an in-place operation modulo word size."
                                          :guard-fixnums guard-fixnums :rotate rotate :group group)
                      bank))
 
+(defun retarget-branch (form target)
+  ;; A checked branch may carry a failure link after its destination.
+  (let* ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second form))))
+         (copy (copy-list form)))
+    (setf (nth (+ 2 (position :imm roles)) copy) target)
+    copy))
+
 (defstruct assigned-comparison left right fixnum-mask)
 
 (defstruct assigned-leaf inputs output)

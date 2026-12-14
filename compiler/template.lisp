@@ -5,7 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
-  unary-failures svref-failures indexed-failures
+  unary-failures svref-failures indexed-failures numeric-inputs numeric-errors
   labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -876,22 +876,71 @@
                                :svref-slot (and (eq op :svref) slot))))))
     (funcall store-home dst 0)))
 
-(defun emit-numeric-failures (c numeric-inputs numeric-errors transfer return-roots load-home)
+(defun numeric-error-label (c slot &optional (sentinel +exec-number-error+))
+  (when slot
+    (or (second (assoc slot (body-code-numeric-errors c)))
+        (let ((label (gensym)))
+          (push (list slot label sentinel) (body-code-numeric-errors c))
+          label))))
+
+(defun comparison-miss (c transfer slot a b &optional literal)
+  (if slot
+      (let ((miss (gensym)))
+        (push (list miss a b (numeric-error-label c slot +exec-type-error+) literal)
+              (body-code-numeric-inputs c))
+        miss)
+      transfer))
+
+(defun emit-real-branch (c id operands entry-test deferred-literal transfer load-home branch decision)
+  (destructuring-bind (a b done &optional slot) operands
+    (let ((fast (gensym)) (decide (gensym))
+          (tested (eql id entry-test)))
+      (funcall load-home 6 a)
+      ;; The prefix returned every fixnum below the literal.
+      ;; Arity errors have already branched away. Only non-fixnums
+      ;; still need the helper, which returns tagged order in RAX.
+      (when tested
+        (octets c #x40 #xf6 #xc6 +fixnum-mask+)
+        (funcall branch #x84 done))
+      (if (and tested deferred-literal)
+          (progn
+            ;; MOV RDX, sign-extended imm32 only on a tag miss.
+            (octets c #x48 #xc7 #xc2)
+            (little c (* 2 deferred-literal) 4))
+          (funcall load-home 2 b))
+      (unless tested
+        (octets c #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
+        (funcall branch #x84 fast))
+      (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
+            #x49 #x83 #x7f +exec-pending+ 0)
+      (funcall branch #x85 (comparison-miss c transfer slot a b (and tested deferred-literal)))
+      (octets c #x48 #x85 #xc0)
+      (unless tested
+        (funcall branch nil decide)
+        (mark-label c fast)
+        (octets c #x48 #x39 #xd6)
+        (mark-label c decide))
+      (funcall decision #x8d done id))))
+
+(defun emit-numeric-failures (c transfer return-roots load-home)
   ;; The helper can overwrite both argument registers, and IMUL
   ;; loses the high product. Reload only on the failure edge.
-  (loop for (label lhs rhs target) in numeric-inputs do
+  (loop for (label lhs rhs target literal) in (body-code-numeric-inputs c) do
     (mark-label c label)
     (funcall load-home +x64-args-0+ lhs)
-    (funcall load-home +x64-args-1+ rhs)
+    ;; A split entry test may have skipped the literal's frame store.
+    (if literal
+        (progn (octets c #x48 #xc7 #xc6) (little c (* 2 literal) 4))
+        (funcall load-home +x64-args-1+ rhs))
     (octets c #xe9) (reference c 0 target))
-  (loop for (slot . label) in numeric-errors do
+  (loop for (slot label sentinel) in (body-code-numeric-errors c) do
     (mark-label c label)
     ;; Overflow comes here directly. Consume only the numeric
     ;; sentinel from the host helper, never an allocation failure.
     (let ((invoke (gensym)))
       (octets c #x49 #x8b #x47 +exec-pending+ #x48 #x85 #xc0)
       (octets c #x0f #x84) (reference c 0 invoke)
-      (octets c #x49 #x3b #x47 +exec-number-error+)
+      (octets c #x49 #x3b #x47 sentinel)
       (octets c #x0f #x85) (reference c 0 transfer)
       (octets c #x49 #xc7 #x47 +exec-pending+ 0 0 0 0)
       (mark-label c invoke))
@@ -1156,16 +1205,10 @@
         (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
         (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
-        (landings nil) (numeric-errors nil) (numeric-inputs nil) (seen (make-hash-table)))
+        (landings nil) (seen (make-hash-table)))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
-             (numeric-error (slot)
-               (when slot
-                 (or (cdr (assoc slot numeric-errors))
-                     (let ((label (gensym)))
-                       (push (cons slot label) numeric-errors)
-                       label))))
              (disp (home)
                (check-type home (integer 0 *))
                (assert (< home homes))
@@ -1291,7 +1334,7 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (if (member op '(:add :sub))
-                 (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error (fourth operands))))
+                 (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error-label c (fourth operands))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number))))
             (:inline-keep (assert shuffle))
@@ -1426,7 +1469,7 @@
                (store-home dst 0)))
             (:numeric-failure (branch nil bad-number))
             ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-             (destructuring-bind (dst lhs &optional rhs) operands
+             (destructuring-bind (dst lhs &optional rhs slot) operands
                (load-home 6 lhs)
                (if rhs (load-home 2 rhs) (emit #x31 #xd2))
                (emit #x4c #x89 #xff #xb9)
@@ -1434,12 +1477,12 @@
                                    (:rational-denominator 4)) 4)
                (emit #x41 #xff #x57 +exec-arithmetic+
                      #x49 #x83 #x7f +exec-pending+ 0)
-               (branch #x85 transfer)
+               (branch #x85 (comparison-miss c transfer slot lhs rhs))
                (store-home dst 0)))
             ((:add :sub :rational-product)
              (destructuring-bind (dst lhs rhs &optional slot) operands
                (let ((slow (gensym)) (done (gensym)) (miss (when slot (gensym))))
-                 (when miss (push (list miss lhs rhs (numeric-error slot)) numeric-inputs))
+                 (when miss (push (list miss lhs rhs (numeric-error-label c slot)) (body-code-numeric-inputs c)))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
                  (when (eq t *profile-t1*) (emit-profile c +profile-tags+ id))
@@ -1472,35 +1515,8 @@
                  (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8))
                (branch (if (eq op :short-group) #x82 #x83) target)))
             (:branch-real-ge
-             (destructuring-bind (a b done) operands
-               (let ((fast (gensym)) (decide (gensym))
-                     (tested (eql id entry-test)))
-                 (load-home 6 a)
-                 ;; The prefix returned every fixnum below the literal.
-                 ;; Arity errors have already branched away. Only non-fixnums
-                 ;; still need the helper, which returns tagged order in RAX.
-                 (when tested
-                   (emit #x40 #xf6 #xc6 +fixnum-mask+)
-                   (branch #x84 done))
-                 (if (and tested deferred-literal)
-                     (progn
-                       ;; MOV RDX, sign-extended imm32 only on a tag miss.
-                       (emit #x48 #xc7 #xc2)
-                       (little c (* 2 deferred-literal) 4))
-                     (load-home 2 b))
-                 (unless tested
-                   (emit #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
-                   (branch #x84 fast))
-                 (emit #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
-                       #x49 #x83 #x7f +exec-pending+ 0)
-                 (branch #x85 transfer)
-                 (emit #x48 #x85 #xc0)
-                 (unless tested
-                   (branch nil decide)
-                   (mark-label c fast)
-                   (emit #x48 #x39 #xd6)
-                   (mark-label c decide))
-                 (decision #x8d done id))))
+             (emit-real-branch c id operands entry-test deferred-literal transfer
+                               #'load-home #'branch #'decision))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
                (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home bad-number))
@@ -1776,7 +1792,7 @@
               (resume id (if reg (+ 16 reg) 1))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
-      (emit-numeric-failures c numeric-inputs numeric-errors transfer return-roots #'load-home)
+      (emit-numeric-failures c transfer return-roots #'load-home)
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)
       (emit-indexed-failures c transfer return-roots #'load-home)

@@ -117,10 +117,9 @@
                       (indirect (or (eq op :end-cleanup)
                                     ;; A linked guard calls Lisp only on failure.
                                     ;; Its handler can leave through any active owner.
-                                    (and (instruction-immediate inst)
-                                         (member :failure-slot
-                                                 (egcl.abi::core-contract-roles
-                                                  (instruction-contract inst))))
+                                    (let ((roles (egcl.abi::core-contract-roles (instruction-contract inst))))
+                                      (and (member :failure-slot roles)
+                                           (= (length roles) (length (instruction-args inst)))))
                                     (eq :call (egcl.abi::core-safepoint
                                                (instruction-contract inst)
                                                (instruction-args inst))))))

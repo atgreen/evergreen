@@ -44,7 +44,7 @@
       (define '(:short-group :full-group) '(:src :src :imm) :pure :none :control :exit :support :general)
       (define '(:exit-lt) '(:src :src :imm) :checked :none :control :exit :support :general)
       (define '(:exit-ge) '(:src :src :imm) :checked :none :control :exit)
-      (define '(:branch-real-ge) '(:src :src :imm) :runtime :none :control :exit :support :general)
+      (define '(:branch-real-ge) '(:src :src :imm :failure-slot) :runtime :none :control :exit :support :general)
       (define '(:branch-eq) '(:src :src :imm) :pure :none :control :eq)
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil)
       (define '(:poll) nil :poll :none :safepoint :poll)
@@ -78,8 +78,8 @@
 
       ;; Explicit template and canonical-home probes, outside preview T2.
       (define '(:require-cons) '(:src) :checked :none :support :canonical)
-      (define '(:rational-product) '(:dst :src :src :failure-slot) :runtime :one :support :general)
-      (define '(:rational-divide :real-compare) '(:dst :src :src) :runtime :one :support :general)
+      (define '(:rational-product :real-compare) '(:dst :src :src :failure-slot) :runtime :one :support :general)
+      (define '(:rational-divide) '(:dst :src :src) :runtime :one :support :general)
       (define '(:rational-numerator :rational-denominator) '(:dst :src) :runtime :one :support :general)
       (define '(:words-double :make-complex) '(:dst :src :src) :runtime :one :support :general)
       (define '(:double-low :double-high :complex-real :complex-imag) '(:dst :src) :checked :one :support :general)
@@ -138,10 +138,11 @@
   x)
 
 (defun decode-operands (contract args homes &optional (collect t))
-  "Return reads, primary destination, packet destinations and immediate.
+  "Return reads, primary destination, packet destinations, immediate and failure link.
+A linked nonbranch also keeps its link in the immediate for existing SSA users.
 With COLLECT false, validate only. Keep output and packet checks in both modes."
   (check-type homes (unsigned-byte 32))
-  (let (reads dst outputs imm parameters)
+  (let (reads dst outputs imm parameters failure)
     (dolist (role (core-contract-roles contract))
       (case role
         (:inputs
@@ -153,8 +154,11 @@ With COLLECT false, validate only. Keep output and packet checks in both modes."
         (:parameters (setf imm args args nil))
         (:failure-slot
          (when args
-           (setf imm (pop args))
-           (check-type imm (unsigned-byte 32))))
+           (setf failure (pop args))
+           (check-type failure (unsigned-byte 32))
+           ;; Conditional branches already use IMM for the destination.
+           (unless (eq (core-contract-control contract) :exit)
+             (setf imm failure))))
         (otherwise
          (unless args (error "Missing Core operand ~S" role))
          (let ((arg (pop args)))
@@ -175,13 +179,15 @@ With COLLECT false, validate only. Keep output and packet checks in both modes."
     (when (eq (core-contract-packet contract) :combine)
       (check-type (first imm) (unsigned-byte 32))
       (check-type (second imm) (or null (unsigned-byte 32))))
-    (when collect (values (nreverse reads) dst (nreverse outputs) imm))))
+    (when collect (values (nreverse reads) dst (nreverse outputs) imm failure))))
 
-(defun encode-operands (contract reads dst outputs immediate)
+(defun encode-operands (contract reads dst outputs immediate &optional failure)
   (loop for role in (core-contract-roles contract)
         append (ecase role
                  (:inputs reads) (:outputs outputs) (:parameters immediate)
-                 (:failure-slot (when immediate (list immediate)))
+                 (:failure-slot (let ((slot (if (eq (core-contract-control contract) :exit)
+                                                 failure immediate)))
+                                  (when slot (list slot))))
                  (:dst (list dst)) (:src (list (pop reads))) (:out (list (pop outputs)))
                  (:empty (list nil)) ((:imm :u32) (list immediate))
                  (:parameter (list (pop immediate))))))

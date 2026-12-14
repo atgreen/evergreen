@@ -288,6 +288,20 @@
                                  (3 :return 5) (4 :label slow) (5 :return 1)))
                 927 1))
 
+;; The linked branch must retain both its control target and slot 0.
+(let* ((form '(2 :branch-real-ge 4 6 slow 0))
+       (contract (egcl.abi::core-contract :branch-real-ge)))
+  (assert (equal (retarget-branch form 'stub) '(2 :branch-real-ge 4 6 stub 0)))
+  (multiple-value-bind (reads dst outputs target failure)
+      (egcl.abi::decode-operands contract (cddr form) 7)
+    (assert (equal (cddr form)
+                   (egcl.abi::encode-operands contract reads dst outputs target failure))))
+  (save-assigned "EARLY-LINKED"
+                 (build-assigned-machine
+                  (test-core 6 7 `((1 :constant 6 -2) ,form
+                                   (3 :return 5) (4 :label slow) (5 :return 1)))
+                  955 1)))
+
 ;; The taken edge still needs its literal after a safepoint.
 (save-assigned "EARLY-LIVE"
                (build-assigned-machine

@@ -128,6 +128,9 @@
   (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
   (error 'arithmetic-error :operation op :operands (list x y)))
 
+(defun %real-error (x y)
+  (error 'type-error :datum (if (realp x) y x) :expected-type 'real))
+
 (defun %add-error (x y) (%numeric-error '+ x y))
 (defun %sub-error (x y) (%numeric-error '- x y))
 (defun %product-error (x y) (%numeric-error '* x y))

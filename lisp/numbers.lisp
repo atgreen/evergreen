@@ -70,7 +70,22 @@
 (defun %> (x &rest xs) (%ordered :> x xs))
 (defun %<= (x &rest xs) (%ordered :<= x xs))
 (defun %>= (x &rest xs) (%ordered :>= x xs))
-(defun %= (x &rest xs) (%ordered := x xs))
+;;; Equality accepts complex numbers, unlike ordered comparisons.
+(defun %number-equal (x y)
+  (when (and (typep x 'fixnum) (typep y 'fixnum))
+    (return-from %number-equal (eq x y)))
+  (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
+  (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
+  (if (or (complexp x) (complexp y))
+      (and (eq (%real-compare (realpart x) (realpart y)) 0)
+           (eq (%real-compare (imagpart x) (imagpart y)) 0))
+      (eq (%real-compare x y) 0)))
+
+(defun %= (x &rest xs)
+  (unless xs (unless (numberp x) (error 'type-error :datum x :expected-type 'number)))
+  (dolist (y xs t)
+    (unless (%number-equal x y) (return-from %= nil))
+    (setf x y)))
 
 ;;; The preview's only integer representation is the tagged fixnum.
 ;;; All unbounded interval tests enter here, including bare INTEGER.
@@ -84,10 +99,10 @@
 
 (defun %/= (first &rest more)
   ;; Compare each argument with every later argument, not just its neighbor.
-  (unless more (%real-compare first first))
+  (unless more (unless (numberp first) (error 'type-error :datum first :expected-type 'number)))
   (loop while more do
     (dolist (next more)
-      (when (eq (%real-compare first next) 0) (return-from %/= nil)))
+      (when (%number-equal first next) (return-from %/= nil)))
     (setf first (car more) more (cdr more)))
   t)
 
