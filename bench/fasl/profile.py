@@ -1,4 +1,4 @@
-"""Measure the native Alexandria loader in a disposable instrumented build."""
+"""Profile direct Alexandria or ASDF Babel in an instrumented build."""
 import csv
 from pathlib import Path
 import subprocess
@@ -6,8 +6,9 @@ import sys
 import tempfile
 from time import perf_counter_ns
 
-from alexandria import FILES, SOURCE
+from alexandria import FILES, ROOT, SOURCE
 
+babel = sys.argv[2:] == ["--babel"]
 binary = Path(sys.argv[1]).resolve() / "target/release/egcl-asdf"
 out = csv.writer(sys.stdout, lineterminator="\n")
 out.writerow(["mode", "sample", "phase", "ns", "calls"])
@@ -20,13 +21,19 @@ def run(work, mode, sample):
             forms.append(f'(if (compile-file "{SOURCE}/{name}.lisp" :output-file "{work}/{i}.fasl") :ok)')
         forms.append(f'(load "{i}.fasl")')
     forms.append("(list (alexandria:factorial 6) (alexandria:binomial-coefficient 6 2))")
+    expected = ([":OK", "T"] if mode == "build" else ["T"]) * len(FILES) + ["(720 15)"]
+    env = dict(HOME=str(work), PATH="/nonexistent", LANG="C.UTF-8")
+    if babel:
+        registry = ROOT / "build/babel-ports/ocicl"
+        env["CL_SOURCE_REGISTRY"] = f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)'
+        forms = ["(find-package :babel)", (ROOT / "tests/asdf/babel.lisp").read_text()]
+        expected = ["NIL", "T", "*BYTES*", '"Héλ🌲"', "NIL", "NIL"]
     start = perf_counter_ns()
     p = subprocess.run([binary], input="\n".join(forms) + "\n", cwd=work,
-                       env=dict(HOME=str(work), PATH="/nonexistent"), text=True,
+                       env=env, text=True,
                        capture_output=True, timeout=180)
     elapsed = perf_counter_ns() - start
-    expected = ([":OK", "T"] if mode == "build" else ["T"]) * len(FILES)
-    if p.returncode or p.stdout.splitlines() != expected + ["(720 15)"]:
+    if p.returncode or p.stdout.splitlines() != expected:
         raise RuntimeError(p)
     out.writerow([mode, sample, "wall", elapsed, 1])
     for line in p.stderr.splitlines():

@@ -70,6 +70,20 @@ impl Inputs {
         Some(id)
     }
 
+    pub(super) fn read_into(&mut self, id: usize, bytes: &mut [u8]) -> Option<usize> {
+        let input = self.open.get_mut(&id)?;
+        let mut n = 0;
+        while n < bytes.len() {
+            match input.read(&mut bytes[n..]) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        Some(n)
+    }
+
     pub(super) fn character(&mut self, id: usize, peek: bool) -> Option<usize> {
         let stream = self.open.get_mut(&id)?;
         let mut bytes = [0; 4];

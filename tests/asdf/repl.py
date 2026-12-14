@@ -301,6 +301,18 @@ with tempfile.TemporaryDirectory() as directory:
 (list (boundp '+direct+) (symbol-value '+direct+))
 """)
     assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
+    output = run("""(let ((v (make-array 4 :element-type '(unsigned-byte 8)
+                            :initial-contents '(0 127 128 255))))
+  (with-open-file (s "packed" :direction :output :element-type '(unsigned-byte 8))
+    (eq v (write-sequence v s))))
+(with-open-file (s "packed" :element-type '(unsigned-byte 8))
+  (let ((v (make-array 6 :element-type '(unsigned-byte 8) :initial-element 9)))
+    (list (read-byte s) (read-sequence v s :start 1 :end 3)
+          (file-position s) (read-sequence v s :start 3)
+          (read-sequence v s :start 2) (coerce v 'list))))
+""")
+    assert output == ["T", "(0 3 3 4 2 (9 127 128 255 9 9))"], output
+    assert (work / "packed").read_bytes() == bytes([0, 127, 128, 255])
     octets = work / "octets.lisp"
     octets.write_text("""(deftype octet-alias () '(unsigned-byte 8))
 (defconstant +bytes+ (make-array 4 :element-type 'octet-alias :initial-contents '(0 127 128 255)))

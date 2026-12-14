@@ -533,7 +533,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 44. Layout 12 identifies packed bit vectors.
+primitive version 45. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -650,3 +650,18 @@ consumes its record and delivers a packet. The compiler captures the selected
 token in the closure environment and keeps the GO index in Core. Nested
 lambdas forward tokens across intermediate bodies. An expired target
 takes the invalid-control-transfer exit.
+
+## Bounded binary operations
+
+Primitive version 45 adds four-operand forms to two existing helpers.
+PROCESS-ENV mode 8 takes a file handle, a simple octet vector and
+tagged start and exclusive end indices. It returns the next index on
+success or EOF and NIL on I/O failure. Mode 21 accepts a whole simple
+octet vector for binary output. The scalar operations remain available.
+
+INSTALL-CODE accepts a simple octet vector, pools and the same two
+bounds. NIL pools still request verification only. The two-argument
+compiler path still accepts a simple vector of tagged bytes. The
+loader retains the payload and integer offsets across polls. Each
+helper checks the storage layout and extent before borrowing bytes
+and releases the borrow before returning to managed code.

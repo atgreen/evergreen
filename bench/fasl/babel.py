@@ -1,0 +1,64 @@
+"""Time ASDF Babel builds and cached loads with the pinned EGCL ports."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from alexandria import DRIVER, ROOT, SBCL, request
+
+
+def trial(binary, home):
+    registry = ROOT / "build/babel-ports/ocicl"
+    env = dict(PATH=os.environ["PATH"] if binary == "sbcl" else "/nonexistent",
+               HOME=str(home), LANG="C.UTF-8",
+               CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
+    if binary == "sbcl":
+        cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"]
+    else:
+        cmd = [Path(binary).resolve()]
+    start = time.perf_counter_ns()
+    with subprocess.Popen(cmd, cwd=home, env=env, stdin=-1, stdout=-1,
+                          stderr=None if binary == "sbcl" else -1, bufsize=0) as p:
+        try:
+            request(p, "(find-package :babel)", "NIL")
+            ready = (time.perf_counter_ns() - start) / 1e6
+            elapsed = request(p, "(asdf:load-system :babel)", "T")
+            check = request(p, """(let ((v (babel:string-to-octets "Héλ🌲" :encoding :utf-8)))
+              (and (equal (coerce v 'list) '(72 195 169 206 187 240 159 140 178))
+                   (string= (babel:octets-to-string v :encoding :utf-8) "Héλ🌲")))""", "T")
+        except BaseException:
+            p.kill()
+            raise
+        finally:
+            p.stdin.close()
+    if p.returncode:
+        raise RuntimeError(p.returncode)
+    return [round(x, 3) for x in (ready, elapsed, check)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", help="egcl-asdf executable or sbcl")
+    parser.add_argument("--samples", type=int, default=5)
+    args = parser.parse_args()
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow("sample phase ready_ms asdf_ms check_ms files bytes".split())
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        for sample in range(args.samples + 1):
+            result = trial(args.binary, home)
+            files = {f: f.stat().st_mtime_ns for f in home.rglob("*.fasl")}
+            if len(files) != 51 or (sample and files != cached):
+                raise RuntimeError("Missing or changed cache", files)
+            cached = files
+            writer.writerow([sample, "warm" if sample else "cold", *result, len(files),
+                             sum(f.stat().st_size for f in files)])
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

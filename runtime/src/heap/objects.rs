@@ -159,6 +159,40 @@ impl Objects {
         )
     }
 
+    fn octet_len(words: &[Block]) -> Option<usize> {
+        let (header, payload) = words.split_first()?;
+        let [layout, length] = header.0;
+        let len = length >> 1;
+        (layout as u32 == crate::abi::OCTET_VECTOR_LAYOUT
+            && length & 1 == 0
+            && len <= size_of_val(payload))
+        .then_some(len)
+    }
+
+    pub(crate) fn octet_slice(&self, value: usize) -> Option<&[u8]> {
+        let Object::PackedVector(words) = self.get(value)? else {
+            return None;
+        };
+        let len = Self::octet_len(words)?;
+        // Packed blocks are initialized, padding-free pairs of usize. Skip
+        // the header and borrow only logical bytes until the helper returns.
+        Some(unsafe { std::slice::from_raw_parts(words[1..].as_ptr().cast(), len) })
+    }
+
+    pub(crate) fn octet_slice_mut(&mut self, value: usize) -> Option<&mut [u8]> {
+        let Object::PackedVector(words) = self
+            .old
+            .get_mut(&value)
+            .or_else(|| self.fresh.get_mut(&value))
+            .or_else(|| self.survivors.get_mut(&value))?
+        else {
+            return None;
+        };
+        let len = Self::octet_len(words)?;
+        // Same bounds as octet_slice, with exclusive access to a leaf object.
+        Some(unsafe { std::slice::from_raw_parts_mut(words[1..].as_mut_ptr().cast(), len) })
+    }
+
     pub(crate) fn bits(&mut self, len: usize, initial: bool) -> Option<usize> {
         self.packed_vector(
             crate::abi::BIT_VECTOR_LAYOUT,

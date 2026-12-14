@@ -315,6 +315,12 @@ pub(super) unsafe extern "C" fn access(
         // The adapter lends the window's file table to this call.
         let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };
         let result = match (mode, args) {
+            (8, &[id, vector, start, end]) if (start | end) & 1 == 0 => heap
+                .objects
+                .octet_slice_mut(vector)
+                .and_then(|v| v.get_mut(start >> 1..end >> 1))
+                .and_then(|bytes| inputs.read_into(id, bytes))
+                .map(|n| start + (n << 1)),
             (7, &[path]) => text(path).and_then(|s| inputs.open(s)),
             (20, &[path, policy, direction]) if exec.file_output => {
                 text(path).and_then(|s| inputs.output(s, policy, direction))
@@ -324,6 +330,8 @@ pub(super) unsafe extern "C" fn access(
                     u8::try_from(data >> 1)
                         .ok()
                         .and_then(|byte| inputs.write(id, &[byte]))
+                } else if let Some(bytes) = heap.objects.octet_slice(data) {
+                    inputs.write(id, bytes)
                 } else {
                     text(data).and_then(|s| inputs.write(id, s.as_bytes()))
                 }

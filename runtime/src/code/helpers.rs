@@ -78,17 +78,35 @@ impl Arena {
         })
     }
 
-    fn install(&mut self, heap: &ConsSpace, code: usize, pools: usize) -> Result<usize, LoadError> {
-        let bytes = (0..)
-            .map_while(|i| heap.element(code, i))
-            .map(|word| {
-                if word & 1 == 0 {
-                    u8::try_from(word >> 1).map_err(|_| LoadError::Format)
-                } else {
-                    Err(LoadError::Format)
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+    fn install(
+        &mut self,
+        heap: &ConsSpace,
+        code: usize,
+        pools: usize,
+        bounds: &[usize],
+    ) -> Result<usize, LoadError> {
+        use std::borrow::Cow;
+        let bytes = match bounds {
+            [start, end] if (start | end) & 1 == 0 => Cow::Borrowed(
+                heap.objects
+                    .octet_slice(code)
+                    .and_then(|v| v.get(start >> 1..end >> 1))
+                    .ok_or(LoadError::Bounds)?,
+            ),
+            [] => Cow::Owned(
+                (0..)
+                    .map_while(|i| heap.element(code, i))
+                    .map(|word| {
+                        if word & 1 == 0 {
+                            u8::try_from(word >> 1).map_err(|_| LoadError::Format)
+                        } else {
+                            Err(LoadError::Format)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            _ => return Err(LoadError::Format),
+        };
         // FASL preflight checks every body before the first load action.
         // NIL pools request validation without allocating slots or code.
         if pools == heap.nil() {
@@ -100,7 +118,7 @@ impl Arena {
         }
         let result = self.link(&bytes, Some((heap, pools)))?;
         if let Some(objects) = &mut self.recording {
-            objects.push(bytes)
+            objects.push(bytes.into_owned())
         }
         Ok(result)
     }
@@ -168,7 +186,7 @@ pub(super) unsafe extern "C" fn install(
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     let result = (|| {
-        let (0, &[code, pools]) = (mode, args) else {
+        let (0, &[code, pools, ref bounds @ ..]) = (mode, args) else {
             return Err(LoadError::Format);
         };
         let context =
@@ -176,7 +194,7 @@ pub(super) unsafe extern "C" fn install(
         let arena = context.helpers.as_deref_mut().ok_or(LoadError::Format)?;
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         heap.advance(exec.cons_next);
-        arena.install(heap, code, pools)
+        arena.install(heap, code, pools, bounds)
     })();
     result.unwrap_or_else(|error| {
         exec.pending = if error == LoadError::Memory {

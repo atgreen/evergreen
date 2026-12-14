@@ -1,0 +1,83 @@
+# Babel loading and compilation on Linux x86-64
+
+Use the [pinned ports](../../tests/asdf/README.md#babel-in-the-saved-repl)
+and a release build. Each command measures one empty-cache build
+followed by five fresh-process loads of those same 51 FASLs. The driver
+checks that Babel starts unloaded, that no cached file is rewritten,
+and that the exact UTF-8 bytes and decoded text agree. The ASDF column
+times the request for (asdf:load-system :babel) through its reply.
+Startup and the first conversion request are separate. An empty-cache
+request includes dependency loading and initialization.
+
+```sh
+compiler/bootstrap/build-asdf-repl.sh
+taskset -c 3 python3 bench/fasl/babel.py target/release/egcl-asdf
+taskset -c 3 python3 bench/fasl/babel.py sbcl
+```
+
+SBCL 2.6.10-1.fc44 uses its bundled ASDF with no init files and emits
+style warnings when compiling the ported sources. EGCL uses its saved
+ASDF executable with PATH set to /nonexistent. The implementations
+select different reader conditionals. Both use the same source tree
+and a temporary HOME on the Intel Core Ultra 7 255H. Times are wall
+clock observations from separate runs. Ranges show sample variation
+and each cold figure is a single observation.
+
+## Results
+
+[Raw times](babel.csv) compare the release build before the changes
+(348a6c0 sources) with a clean archive plus this patch. Both exclude
+unrelated local T2 work. The first baseline cold run briefly shared
+CPU 3 with an SBCL trial. Cached samples and the reported SBCL run
+were separate. Treat cold speedup as provisional.
+
+| Wall time | EGCL before | EGCL after | SBCL |
+|---|---:|---:|---:|
+| Cached ASDF median | 8165 ms | 3572 ms | 149 ms |
+| Cached range | 8094–8273 ms | 3542–3581 ms | 148–150 ms |
+| Cached plus UTF-8 check median | 8170 ms | 3579 ms | 150 ms |
+| Empty cache, compile and load | 67.89 s | 51.48 s | 1.50 s |
+| Total FASL bytes | 24,347,577 | 24,337,813 | 1,883,146 |
+
+The cached load improved 2.29× and remains 24× slower than SBCL.
+The small artifact size change does not explain this improvement.
+
+## Loader changes
+
+A file used to occupy a vector of tagged integer slots, with separate
+copies for metadata and every native body. The loader now reads into
+one packed octet vector. It keeps offsets across collections and
+borrows checked slices during preflight and installation. It still
+checks the entire envelope before executing any load action. Output
+packs the adjustable builder for a bulk file write. Rebuild the image
+and cached FASLs for primitive version 45.
+
+## Profiling
+
+For a separate instrumented build, follow the [loader probe
+instructions](loader.md#reproduction) and run
+
+```sh
+taskset -c 3 python3 bench/fasl/profile.py "$lab" --babel
+```
+
+The wall row covers the whole process. Other rows are exclusive
+timers. GC is attributed to the point where it runs. Emission includes
+temporary helpers as well as persistent code. The process timer covers
+source processing outside separately timed operations. The write timer
+excludes the checksum. The other timer includes ASDF, startup and
+unattributed work.
+
+In the [instrumented run](babel-profile.csv), three fresh cached
+loads had a median process time of 3.71 s. Decoding 779 metadata
+graphs took 1.72 s, GC inside loads 752 ms, link resolution 237 ms
+and materialization 223 ms. Reading the payloads took 4 ms and
+constructing section ranges took under 1 ms. Removing transient
+metadata allocations could reduce both decode and GC time.
+
+The one instrumented cold process took 51.66 s. Metadata encoding
+took 14.56 s, T1 emission 6.35 s and other action construction 6.83 s.
+GC took 15.37 s outside loads and 2.38 s inside them. Output took
+92 ms plus 127 ms for the checksum. These exclusive times include
+work across the dependency tree. They do not isolate the cost of
+compiling Babel alone.

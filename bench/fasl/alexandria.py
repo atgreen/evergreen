@@ -24,7 +24,7 @@ def request(p, form, expected):
     start = time.perf_counter_ns()
     p.stdin.write((form + "\n").encode())
     p.stdin.flush()
-    while streams := select.select([p.stdout, p.stderr], [], [], 180)[0]:
+    while streams := select.select([p.stdout, p.stderr] if p.stderr else [p.stdout], [], [], 180)[0]:
         if p.stderr in streams:
             error = p.stderr.readline().decode()
             if not error or (error.strip() and not error.startswith(";")):

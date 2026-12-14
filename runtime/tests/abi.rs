@@ -53,8 +53,10 @@ fn bootstrap_header_layouts() {
 
 #[test]
 fn contract() {
-    let current = [1, 4, 5, 1, 31];
+    let current = [1, 4, 5, 1, 45];
     for obsolete in [
+        [1, 4, 5, 1, 44],
+        [1, 4, 5, 1, 31],
         [1, 4, 5, 1, 28],
         [1, 4, 5, 1, 27],
         [1, 4, 5, 1, 26],

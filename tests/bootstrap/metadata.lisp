@@ -32,6 +32,16 @@
   (assert (handler-case (progn (decode-metadata w (subseq bytes 0 (1- (length bytes)))) nil)
             (error () t))))
 
+;; A truncated section cannot borrow even one valid byte from its neighbor.
+(let* ((w (make-world)) (bytes (encode-metadata w 42))
+       (data (concatenate 'vector #(255) bytes #(255)))
+       (end (1+ (length bytes))))
+  (assert (= 42 (decode-metadata w data 1 end)))
+  (dolist (bounds (list (list 1 (1- end)) (list 1 (1+ end)) (list -1 end)
+                        (list end 1) (list 1 (+ end 2))))
+    (assert (handler-case (progn (apply #'decode-metadata w data bounds) nil)
+              (error () t)))))
+
 ;; EMG1 double records still contain eight little-endian payload bytes.
 (let* ((world (make-world))
        (value (binary64-value #xdeadbeef #xfff80123))

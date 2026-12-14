@@ -46,12 +46,14 @@
           (:table (octet 13) (octet a) (uint (length b)) (map nil #'uint b))))
       bytes)))
 
-(defun decode-metadata (world bytes)
+(defun decode-metadata (world bytes &optional (start 0) (end (length bytes)))
+  (unless (and (<= 0 start) (<= start end) (<= end (length bytes)))
+    (error "Invalid metadata section"))
   ;; Bound counts by the remaining section before allocating. Resolve
   ;; target symbols only after consuming and checking every record.
-  (let ((at 0) (count 0))
+  (let ((at start) (count 0))
     (labels ((bound (n width)
-               (unless (<= (* n width) (- (length bytes) at))
+               (unless (<= (* n width) (- end at))
                  (error "Truncated metadata at ~D" at))
                n)
              (octet () (bound 1 1) (prog1 (aref bytes at) (incf at)))
@@ -117,7 +119,7 @@
       (setf count (uint))
       (when (zerop count) (error "Missing metadata root"))
       (let ((nodes (items 'simple-vector count 5 #'node)))
-        (unless (= at (length bytes)) (error "Trailing metadata"))
+        (unless (= at end) (error "Trailing metadata"))
         (loop for (kind a b) across nodes when (eq kind :complex) do
           (dolist (i (list a b))
             (unless (member (first (aref nodes i)) '(:integer :ratio :binary32 :binary64))

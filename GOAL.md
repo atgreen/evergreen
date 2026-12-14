@@ -238,6 +238,13 @@ PERFORMANCE OBJECTIVES
 The central engineering objective is to produce a Common Lisp
 implementation capable of outperforming SBCL on meaningful workloads.
 
+Prioritize the time to load Babel from cached FASLs in a fresh
+ASDF-enabled process and use it for the first time. Next improve
+compilation speed. Measure an empty-cache build separately and
+attribute compiler, output and dependency load costs. Compare the
+same pinned library sources with SBCL using bench/fasl/babel.py.
+Keep the UTF-8 checks and verify cached files remain unchanged.
+
 Measure performance continuously, beginning with the earliest native
 execution experiments.
 
