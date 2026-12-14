@@ -46,6 +46,7 @@ pub enum FormatOp {
     Text(String),
     Aesthetic,
     Readable,
+    FreshLine,
     Decimal,
     Radix(u8),
     Optional,
@@ -143,6 +144,7 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
                 text.push('\n');
                 continue;
             }
+            '&' => FormatOp::FreshLine,
             'A' => FormatOp::Aesthetic,
             'S' => FormatOp::Readable,
             'D' => FormatOp::Decimal,
@@ -295,7 +297,7 @@ pub(super) unsafe extern "C" fn render(
     let argv = unsafe { std::slice::from_raw_parts(argv, count) };
     // Both direct iteration arguments and the variadic adapter can
     // contain freshly allocated lists. Publish before reading fields.
-    let packed = index == 0 && matches!(argv, [0, _, _]);
+    let packed = index == 0 && matches!(argv, [0, _, _, _]);
     heap.advance(exec.cons_next);
     let objects = &heap.objects;
     let string = |value| {
@@ -322,9 +324,7 @@ pub(super) unsafe extern "C" fn render(
     }
     let mut args = argv.iter().copied();
     let result = (|| {
-        if args.next()? != exec.nil && !packed {
-            return None;
-        }
+        let initial = args.next()?;
         let dynamic;
         let plan = if index == 0 {
             state.parses += 1;
@@ -334,6 +334,7 @@ pub(super) unsafe extern "C" fn render(
             state.plans.get(index - 1)?
         };
         let mut rest = if packed { args.next()? } else { exec.nil };
+        let mid_line = (if packed { args.next()? } else { initial }) != exec.nil;
         let mut out = String::new();
         // ~@[ consumes NIL but leaves any true argument for the body,
         // including an empty body or another nested conditional.
@@ -431,6 +432,12 @@ pub(super) unsafe extern "C" fn render(
                         frame.remaining = frame.period;
                     }
                     pc = frame.start;
+                }
+                continue;
+            }
+            if matches!(op, FormatOp::FreshLine) {
+                if (mid_line || !out.is_empty()) && !out.ends_with('\n') {
+                    out.push('\n');
                 }
                 continue;
             }

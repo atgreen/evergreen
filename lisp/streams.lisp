@@ -1,7 +1,7 @@
 ;;; Store completed writes in reverse order. Drain into a single fresh
 ;;; string, copying from the end so no temporary reversal is needed.
 (defstruct (%output (:constructor %open (&optional target)) (:copier nil))
-  chunks (size 0) target closed)
+  chunks (size 0) target closed mid-line)
 
 (defun %make-string-output-stream (&key (element-type 'character))
   (%require (eq element-type 'character))
@@ -16,6 +16,22 @@
   (setf (%output-closed stream) t))
 
 (declaim (special *standard-output*))
+(defun %mid-line (destination)
+  (when (eq destination t) (setf destination *standard-output*))
+  (when destination
+    (let ((stream (%stream-endpoint destination nil)))
+      (cond ((%output-p stream)
+             (let ((target (%output-target stream)))
+               (if (stringp target)
+                   (and (plusp (length target)) (not (eql (char target (1- (length target))) #\Newline)))
+                   (%output-mid-line stream))))
+            ((%input-p stream) (%input-mid-line stream))
+            (t (some #'%mid-line (broadcast-stream-streams stream)))))))
+
+(defun %fresh-line (&optional stream)
+  (let ((out (if (eq stream t) *terminal-io* (or stream *standard-output*))))
+    (when (%mid-line out) (%terpri out) t)))
+
 (defun %send (destination text)
   (when (eq destination t) (setf destination *standard-output*))
   (unless destination (return-from %send text))
@@ -28,6 +44,8 @@
     (dolist (stream (broadcast-stream-streams destination)) (%send stream text))
     (return-from %send nil))
   (when (%output-closed destination) (error 'stream-error :stream destination))
+  (when (plusp (length text))
+    (setf (%output-mid-line destination) (not (eql (char text (1- (length text))) #\Newline))))
   (let ((target (%output-target destination)))
     (when (or (eq target :stdout) (eq target :stderr))
       (unless (if (eq target :stdout) (%stdout text) (%stderr text))
@@ -51,7 +69,7 @@
         (dotimes (i n) (setf (char result (+ pos i)) (char text i)))
         (setf chunks (cdr chunks))))
     (setf (%output-chunks stream) nil)
-    (setf (%output-size stream) 0)
+    (setf (%output-size stream) 0 (%output-mid-line stream) nil)
     result))
 
 (defun %write-string (string &optional stream &key (start 0) end)
@@ -111,4 +129,4 @@
       (let ((stream (if destination destination (make-string-output-stream))))
         (apply control stream args)
         (if destination nil (get-output-stream-string stream)))
-      (%send destination (%render-list control args))))
+      (%send destination (%render-list control args (%mid-line destination)))))

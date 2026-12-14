@@ -26,16 +26,18 @@
               (world-feature-reader w) (lambda () *features*)
               *resident-session* s))))
 
+(defun prepare-resident-input (s)
+  (dolist (definition (reverse *pending-macros*))
+    (install-resident-macro s definition))
+  (setf *pending-macros* nil (world-current (session-world s)) *package*))
+
 (defun load-forms (s input)
   (let* ((w (session-world s))
          (previous (world-current w)) (*active-compile-session* s)
          (end (gensym)))
     (unwind-protect
          (progn
-           (when (world-resident w)
-             (dolist (definition (reverse *pending-macros*))
-               (install-resident-macro s definition))
-             (setf *pending-macros* nil (world-current w) *package*))
+           (when (world-resident w) (prepare-resident-input s))
            (loop for form = (read-target w input nil end)
                  until (eq form end) do
                    (process-top-level s form t nil)
@@ -96,3 +98,69 @@
           (lambda (form env)
             (install-definition s definition t nil)
             (funcall (gethash name macros) form env)))))
+
+(defun write-resident-value (v depth)
+  ;; The bootstrap printer only knows simple atoms and lists of them.
+  (cond ((packagep v) (format t "~S" (package-name v)))
+        ((pathnamep v) (format t "#P~S" (namestring v)))
+        ((or (symbolp v) (characterp v) (stringp v) (integerp v) (typep v 'ratio))
+         (format t "~S" v))
+        ((consp v)
+         (if (zerop depth) (write-string "#")
+             (progn
+               (write-char #\()
+               (loop for i from 0 while (consp v) do
+                 (when (plusp i) (write-char #\Space))
+                 (when (= i 100) (write-string "...") (setf v nil) (return))
+                 (write-resident-value (car v) (1- depth))
+                 (setf v (cdr v)))
+               (when v (write-string " . ") (write-resident-value v (1- depth)))
+               (write-char #\)))))
+        (t (format t "#<~A>" (handler-case (class-name (class-of v)) (error () 'object))))))
+
+(declaim (special * ** ***))
+(defun resident-eval (s form)
+  (let ((results (multiple-value-list (process-top-level s form t nil))))
+    (when (consp form)
+      (case (car form)
+        ((defun defmacro defparameter defvar defconstant) (setf results (list (second form))))
+        (in-package (setf *package* (world-current (session-world s))
+                          results (list *package*)))))
+    (setf *** ** ** * * (first results))
+    (dolist (v results) (write-resident-value v 8) (terpri))))
+
+(defun resident-repl (interactive)
+  (let* ((s (resident-session)) (w (session-world s))
+         (*active-compile-session* s) (end (gensym)) (pending nil))
+    (setf * nil ** nil *** nil
+          (session-root s) (apply-declarations (session-root s) '((special * ** ***))))
+    (loop
+      (when interactive
+        (write-string (if pending "... "
+                          (concatenate 'string
+                            (reduce (lambda (a b) (if (< (length b) (length a)) b a))
+                                    (package-nicknames *package*) :initial-value (package-name *package*))
+                            "> ")) *error-output*)
+        (finish-output *error-output*))
+      (let ((line (read-line *standard-input* nil)))
+        (unless line
+          (when pending (write-line "Incomplete input" *error-output*))
+          (return))
+        (setf pending (concatenate 'string (or pending "") line (string #\Newline)))
+        (handler-case
+            (with-input-from-string (in pending)
+              (loop
+                (prepare-resident-input s)
+                (let* ((start (file-position in))
+                       (item (catch 'need-line
+                               (let ((*reading-line* t))
+                                 (handler-case (list (read-target w in nil end))
+                                   (end-of-file () nil))))))
+                  (unless item (setf pending (subseq pending start)) (return))
+                  (when (eq (car item) end) (setf pending nil) (return))
+                  (when (eq (car item) :quit) (return-from resident-repl nil))
+                  (resident-eval s (car item)))))
+          (error (c)
+            (setf pending nil)
+            (write-line (or (handler-case (funcall (egcl-prim::library-helper "%REPORT") c)
+                              (error () nil)) "Evaluation failed") *error-output*)))))))

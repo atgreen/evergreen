@@ -651,6 +651,9 @@ fn execute(
         }
         bodies[slot] = id;
     }
+    if can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE") {
+        w.enable_compiler().map_err(load_error)?;
+    }
     let entry = if let Some(app) = &mut application {
         app.restore(w, count)?
     } else {
@@ -694,9 +697,6 @@ fn execute(
             return Err("trailing core contents".into());
         }
         return Ok(None);
-    }
-    if can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE") {
-        w.enable_compiler().map_err(load_error)?;
     }
     let argv = if cold {
         w.enable_compiler().map_err(load_error)?;

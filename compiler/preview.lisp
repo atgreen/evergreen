@@ -207,7 +207,7 @@
                   (intern "%TABLE-VALUES" hashes)) packages)
     (import (list (intern "%STREAM-ENDPOINT" packages) (intern "%CLOSE-WRAPPER" packages)
                   (intern "%ADVANCE-INPUT" packages)) inputs)
-    (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs)) streams)
+    (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
     (import (intern "%CLOSE-OUTPUT" streams) packages)
     (import (intern "%WRITE-CDR" packages) sequences)

@@ -37,7 +37,8 @@ Run the checks separately from the repository root.
 | `tests/asdf/run.sh version` | Parse UIOP’s version, reject malformed input, increment and compare versions. VERSION= runs only at load time. |
 | `tests/asdf/run.sh conditions` | Match warnings by type, package and format string and muffle them during expansion and execution. |
 | `tests/asdf/run.sh classes` | Check COERCE-CLASS with keywords, class objects, superclass constraints and missing names. |
-| `tests/asdf/run.sh native` | Compile the unchanged supplied source followed by the driver as one file using EGCL without SBCL. An open milestone, separate from ordinary LOAD. |
+| `tests/asdf/run.sh native` | Compile the unchanged supplied source followed by the driver as one file using EGCL without SBCL. Check cold compilation and warm FASL reuse in separate processes. |
+| `python3 tests/asdf/repl.py` | After `compiler/bootstrap/build-asdf-repl.sh`, check the standalone REPL over a pipe and terminal and load the system twice. |
 | `tests/asdf/run.sh reader` | EGCL's target reader recognizes the package declarations, SYMBOL-CALL and DEFINE-PACKAGE through the first use of that macro. Only DEFPACKAGE and IN-PACKAGE are executed. |
 | `tests/asdf/run.sh sbcl` | A clean SBCL without preloaded ASDF loads the same source and exercises the fixture. This is the reference run. |
 | `tests/asdf/run.sh egcl` | EGCL processes the file as a source provider before compiling the driver in T1. Use `TIER=allocated` for the general T2 compiler. This is an open milestone and failures propagate. |
@@ -45,6 +46,26 @@ Run the checks separately from the repository root.
 Build the native image with `compiler/bootstrap/build-cold.sh` for
 `native` and the UIOP prefix probes. Set `EGCL_IMAGE` to select another
 image. The `reader`, `sbcl` and hosted `egcl` commands run independently.
+
+The saved REPL links ASDF and its entry point into one native file unit.
+The build runs ASDF initialization before saving the image. On startup,
+EGCL runs the UIOP image hooks, resets pathname defaults to the launch
+directory and evaluates input in the resident compiler session. With
+`CL_SOURCE_REGISTRY` unset the REPL uses an empty source registry because
+inherited directory scanning is incomplete. Register a local system
+explicitly, for example from the repository root
+
+```lisp
+(asdf:load-asd (truename "tests/asdf/egcl-asdf-probe.asd"))
+(asdf:load-system "egcl-asdf-probe")
+(uiop:symbol-call :egcl-asdf-probe :answer)
+```
+
+The test runs these forms in a temporary directory because the probe
+writes `compiled.log`. This REPL uses the resident compiler's supported
+top-level forms and a limited printer. It cannot yet execute every form
+supported by the ordinary REPL, including interactive DEFSTRUCT. Runtime
+errors outside the Lisp condition system can still terminate the process.
 
 A successful prefix probe establishes only the behavior it exercises.
 In particular, advancing through source forms during expansion does

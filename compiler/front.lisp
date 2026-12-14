@@ -139,7 +139,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
-                                    "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
+                                    "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "FRESH-LINE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
                       ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME"
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
@@ -236,7 +236,8 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%FILE-WRITE" input)
                                                 (intern "%FILE-CHARACTER" input)
                                                 (intern "%UNLINK" packages)
-                                                (intern "%RENAME" packages))))))))
+                                                (intern "%RENAME" packages)
+                                                (intern "%TTY-INPUT" input))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
@@ -337,6 +338,8 @@ slots. Assign each ID before following any edge, including backedges."
              ;; FORMAT NIL still returns the native renderer's string directly.
              (let* ((dest (when (first args) (new :copy (expr (first args) vars))))
                     (homes (inputs (cons nil (rest args)) vars)))
+               (when (and dest (zerop index))
+                 (setf (car homes) (new :call (cdr (slot-for (list (intern "%MID-LINE" streams)))) dest)))
                (emit :poll)
                (let ((text (apply #'new :format index homes)))
                  (if dest

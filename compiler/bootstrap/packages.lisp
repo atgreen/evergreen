@@ -285,6 +285,7 @@
           (writer "FORMAT" #'format)
           (writer "PRINC" #'princ)
           (writer "WRITE-SEQUENCE" #'write-sequence)
+          (writer "FRESH-LINE" #'fresh-line)
           (writer "TERPRI" #'terpri)
           (writer "WRITE-CHAR" #'write-char)
           (writer "WRITE-LINE" #'write-line)

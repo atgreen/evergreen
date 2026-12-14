@@ -117,7 +117,7 @@
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"))
         (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
-        (cons (world-stream-package w) '("%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
+        (cons (world-stream-package w) '("%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
@@ -283,6 +283,7 @@
       (helper "WRITE-SEQUENCE" #'write-sequence)
       (helper "TERPRI" #'terpri)
       (helper "WRITE-CHAR" #'write-char)
+      (helper "FRESH-LINE" #'fresh-line)
       (helper "WRITE-LINE" #'write-line)
       (helper "WRITE-BYTE" #'write-byte)
       (helper "OPEN" #'open)
@@ -398,7 +399,7 @@
         (import (list (intern "%STREAM-ENDPOINT" pkg) (intern "%CLOSE-WRAPPER" pkg)
                       (intern "%ADVANCE-INPUT" pkg))
                 (world-input-package w))
-        (import (list (intern "%INPUT-P" (world-input-package w)) (intern "%SEND-FILE" (world-input-package w)) (intern "%INPUT-BINARY" (world-input-package w))) (world-stream-package w))
+        (import (list (intern "%INPUT-P" (world-input-package w)) (intern "%SEND-FILE" (world-input-package w)) (intern "%INPUT-BINARY" (world-input-package w)) (intern "%INPUT-MID-LINE" (world-input-package w))) (world-stream-package w))
         (import (intern "%STREAM-ENDPOINT" pkg) (world-stream-package w))
         (import (intern "%CLOSE-OUTPUT" (world-stream-package w)) pkg))
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
@@ -409,13 +410,17 @@
             (lambda (form env)
               (declare (ignore env))
               (let ((arg (second form)))
-                (if (member arg '("%UNBOUND" "*HANDLERS*" "*RESTARTS*" "*ASSOCIATIONS*") :test #'equal)
-                    (list (standard-name s "QUOTE") (condition-symbol s arg))
-                    (cons (standard-name s "PROGN")
-                          (loop for group in (private-helper-groups w) append
-                            (loop for name in (cdr group) collect
-                              (list arg name (list (standard-name s "FUNCTION")
-                                                   (intern name (car group)))))))))))
+                (cond
+                  ((equal arg "%REPORT")
+                   (list (standard-name s "FUNCTION") (condition-symbol s arg)))
+                  ((member arg '("%UNBOUND" "*HANDLERS*" "*RESTARTS*" "*ASSOCIATIONS*") :test #'equal)
+                   (list (standard-name s "QUOTE") (condition-symbol s arg)))
+                  (t
+                   (cons (standard-name s "PROGN")
+                         (loop for group in (private-helper-groups w) append
+                           (loop for name in (cdr group) collect
+                             (list arg name (list (standard-name s "FUNCTION")
+                                                  (intern name (car group))))))))))))
       ;; Destructuring checks in native expanders signal in the compiler.
       (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
       #+egcl

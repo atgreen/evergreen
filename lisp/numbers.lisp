@@ -39,7 +39,9 @@
 
 (declaim (special *generator*))
 (defun %random (limit)
-  (unless *generator* (setf *generator* (%initial-state)))
+  ;; Saved applications resume outside the initial file entry's binding.
+  (unless (and (boundp '*generator*) *generator*)
+    (setf *generator* (%initial-state)))
   (%bounded-random limit *generator*))
 
 (defun %zerop (x)

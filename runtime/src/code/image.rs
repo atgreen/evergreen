@@ -29,7 +29,7 @@ impl Window {
             if !helpers.functions.is_empty() {
                 return Err("cannot dump dynamic function linkage".into());
             }
-            let recorded = helpers.recording.as_ref().ok_or("missing helper code")?;
+            let recorded = helpers.recording.as_deref().unwrap_or_default();
             if recorded.len() != helpers.code.bodies.len() {
                 return Err("incomplete helper recording".into());
             }

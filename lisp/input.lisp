@@ -1,7 +1,7 @@
 ;;; A cursor holds the string itself or a window-local octet file handle.
 ;;; Public string positions are relative to START.
 (defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))
-  source start cursor end closed standard (direction :input) binary)
+  source start cursor end closed standard (direction :input) binary mid-line)
 
 (defun %standard-input ()
   (let ((in (%input "" 0 0 0)))
@@ -176,7 +176,9 @@
   (unless (and (not (eq (%input-direction stream) :input))
                (eq binary (%input-binary stream))
                (%file-write (%input-source stream) data))
-    (error 'stream-error :stream stream)))
+    (error 'stream-error :stream stream))
+  (when (and (not binary) (plusp (length data)))
+    (setf (%input-mid-line stream) (not (eql (char data (1- (length data))) #\Newline)))))
 
 (defun %write-byte (byte stream)
   (%require (typep byte '(integer 0 255)))

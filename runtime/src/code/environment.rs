@@ -114,6 +114,14 @@ pub(super) unsafe extern "C" fn access(
                 }
                 heap.string(&raw)
             }
+            25 => {
+                use std::io::IsTerminal;
+                return if std::io::stdin().is_terminal() {
+                    2
+                } else {
+                    exec.nil
+                };
+            }
             12 => {
                 // Share Rust's buffered stdin with the interactive reader.
                 let mut line = String::new();

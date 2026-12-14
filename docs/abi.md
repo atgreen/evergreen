@@ -501,10 +501,15 @@ without allocating linkage, installing executable code or recording
 a body. Return the supplied object on success and NIL for an invalid
 object. Normal installation verifies again and checks pool references.
 
+Primitive version 41 adds zero-argument process mode 25. It returns
+fixnum 1 for terminal stdin and NIL otherwise. Dynamic FORMAT receives
+the destination's mid-line state in the first slot. The list adapter
+passes fixnum 0, control, arguments and mid-line state in that order.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 40. Layout 12 identifies packed bit vectors.
+primitive version 41. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

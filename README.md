@@ -50,6 +50,29 @@ no prompts. Use EOF or `:quit` on its own line to exit. The REPL runs
 without SBCL and leaves input editing to your terminal or front end.
 Use trusted inputs only. See [current limits](docs/preview.md#interactive-sessions).
 
+### Start with ASDF and UIOP loaded
+
+Build the standalone executable once on x86-64 Linux. This also builds
+the ordinary REPL.
+
+```sh
+compiler/bootstrap/build-asdf-repl.sh
+target/release/egcl-asdf
+```
+
+```lisp
+CL-USER> (asdf:asdf-version)
+"3.3.7"
+```
+
+The executable includes the resident T1 compiler and the initialized
+ASDF heap. You can move it outside the checkout. It accepts forms on
+standard input and exits on EOF or `:quit`. For now, use
+`(asdf:load-asd (truename "my-system.asd"))` before
+`(asdf:load-system "my-system")`. The launcher skips inherited source
+registry discovery unless you set `CL_SOURCE_REGISTRY`.
+See the [ASDF checks and limitations](tests/asdf/README.md).
+
 ## Run the compiler preview
 
 On Linux x86-64 with Rust and SBCL, try
@@ -111,12 +134,10 @@ T2 and arbitrary Lisp libraries remain outside it.
 ## ASDF compatibility
 
 The [ASDF milestone](tests/asdf/README.md) uses the supplied ASDF 3.3.7
-source and a two-file system. The target reader handles the initial
-UIOP/PACKAGE section. The native compiler runs DEFINE-PACKAGE
-and verifies re-exports, character and string utilities, timestamp
-ordering, hook registration and bootstrap class lookup through UIOP's
-COERCE-CLASS. Loading the full file and running the two-file system
-remain open.
+source and a two-file system. The native file compiler processes the
+supplied ASDF source with a driver, loads the system, and reuses both
+FASLs on the second run. Loading ASDF itself via an ordinary interactive
+`LOAD` remains separate.
 
 ## First decision
 

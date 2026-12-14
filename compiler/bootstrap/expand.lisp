@@ -479,8 +479,11 @@
   ;; A DECLAIM in a top-level PROGN or EVAL-WHEN is visible to its
   ;; following siblings, even before control returns to PROCESS-SOURCE.
   (let ((global (eq env (session-root s))))
-    (dolist (form forms)
-      (process-top-level s form mode loadp (if global (session-root s) env)))))
+    (loop while forms do
+      (let ((form (pop forms)) (scope (if global (session-root s) env)))
+        (unless forms
+          (return-from process-top-forms (process-top-level s form mode loadp scope)))
+        (process-top-level s form mode loadp scope)))))
 
 (defun special-definition-p (s op)
   (or (eq op (standard-name s "DEFVAR")) (eq op (standard-name s "DEFPARAMETER"))))
@@ -605,7 +608,10 @@
                             "DEFINE-MODIFY-MACRO")))
        (install-definition s form mode loadp))
       (t
-       (when mode (funcall (compile-helper s nil (list form) env)))
+       (when mode
+         (let ((fn (compile-helper s nil (list form) env)))
+           (unless loadp (return-from process-top-level (funcall fn)))
+           (funcall fn)))
        (when loadp
          (unless (session-load-initializer s)
            (error "No load initializer for ~S" form))
