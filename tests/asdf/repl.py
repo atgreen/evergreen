@@ -187,6 +187,26 @@ with tempfile.TemporaryDirectory() as directory:
     assert session.returncode == 0 and session.stderr.splitlines() == ["caught"], session
     assert session.stdout.splitlines() == ["42", "NIL"], session
 
+    # ANSI rt-package.lsp exports symbols through a dynamically rebound
+    # *PACKAGE*. A later client must inherit the provider's macro symbol.
+    assert run("""
+(defpackage :probe-provider (:use :cl))
+(let ((*package* (find-package :probe-provider)))
+  (export (mapcar #'intern '("CHECK-IT" "OTHER")))
+  (list (nth-value 1 (find-symbol "CHECK-IT"))
+        (find-symbol "OTHER" :cl-user)
+        (eq (symbol-package (intern "EXPLICIT" :cl-user)) (find-package :cl-user))))
+(find-symbol "CHECK-IT")
+(in-package :probe-provider)
+(defmacro check-it (x) `(+ ,x 1))
+(defpackage :probe-client (:use :cl :probe-provider))
+(in-package :probe-client)
+(check-it 41)
+""") == [
+        "NIL", "(:EXTERNAL NIL T)", "NIL", "NIL", '"PROBE-PROVIDER"',
+        "CHECK-IT", "NIL", '"PROBE-CLIENT"', "42",
+    ]
+
     # Physical pathnames keep their original relative spelling in the
     # literal pool. Load with neither the source nor a matching file.
     paths = work / "paths.lisp"
