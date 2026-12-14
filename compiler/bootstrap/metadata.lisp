@@ -3,7 +3,7 @@
 (in-package #:egcl.xc)
 
 (defun encode-metadata (world root &optional symbols)
-  ;; A cons record is nine bytes. Reserve for the common case without
+  ;; A full-width cons record is nine bytes. Reserve for the common case without
   ;; making the size estimate a limit for vectors, strings or tables.
   (let* ((nodes (literal-graph world root t))
          ;; Even a forward index fits when the last node is #xffff.
@@ -53,7 +53,12 @@
       (loop for node across nodes do
         (cond ((typep node '(unsigned-byte 16)) (octet 14) (short-word node))
               ((integerp node) (octet 3) (number-field node))
-              ((integerp (car node)) (octet 2) (uint (car node)) (uint (cdr node)))
+              ((integerp (car node))
+               ;; Large graphs can still have many pairs with two low IDs.
+               (if (or narrow (and (typep (car node) '(unsigned-byte 16))
+                                   (typep (cdr node) '(unsigned-byte 16))))
+                   (progn (octet 19) (short-word (car node)) (short-word (cdr node)))
+                   (progn (octet 2) (uint (car node)) (uint (cdr node)))))
               (t (destructuring-bind (kind a &optional b) node
                    (ecase kind
                      (:symbol
@@ -236,18 +241,27 @@
       (when (zerop count) (error "Missing metadata root"))
       ;; A tag and a 16-bit integer are the shortest possible record.
       (let ((nodes (make-array (bound count 3))) (p at))
-        ;; Keep the cursor local through runs of short integers. Only
-        ;; variable-width records need to share it with the field readers.
+        ;; Keep the cursor local through short integer and cons records.
+        ;; Other tags share it with the field readers.
         (dotimes (i count)
           (unless (typep (- end p) '(integer 3 4611686018427387903))
             (error "Truncated metadata at ~D" p))
           (let ((tag (aref bytes p)))
-            (if (eql tag 14)
-                (progn
-                  (setf (aref nodes i) (+ (aref bytes (1+ p))
-                                          (aref high (aref bytes (+ p 2)))))
-                  (incf p 3))
-                (setf at (1+ p) (aref nodes i) (node tag) p at))))
+            (cond ((eql tag 14)
+                   (setf (aref nodes i) (+ (aref bytes (1+ p))
+                                           (aref high (aref bytes (+ p 2)))))
+                   (incf p 3))
+                  ((eql tag 19)
+                   (unless (typep (- end p) '(integer 5 4611686018427387903))
+                     (error "Truncated metadata at ~D" p))
+                   (let ((head (+ (aref bytes (1+ p)) (aref high (aref bytes (+ p 2)))))
+                         (tail (+ (aref bytes (+ p 3)) (aref high (aref bytes (+ p 4))))))
+                     (unless (and (typep (- count head) '(integer 1 4294967295))
+                                  (typep (- count tail) '(integer 1 4294967295)))
+                       (error "Invalid metadata cons reference"))
+                     (setf (aref nodes i) (cons head tail)))
+                   (incf p 5))
+                  (t (setf at (1+ p) (aref nodes i) (node tag) p at)))))
         (unless (= p end) (error "Trailing metadata"))
         (dolist (node complexes)
           (dolist (i (cdr node))

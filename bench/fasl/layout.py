@@ -26,6 +26,9 @@ def records(data):
                 pos += width * home
             length = word()
             pos += width * length
+        elif kind == 19:
+            refs = unpack_from("<HH", data, pos)
+            pos += 4
         elif kind in (2, 10):
             refs = word(), word()
         elif kind in (3, 7):

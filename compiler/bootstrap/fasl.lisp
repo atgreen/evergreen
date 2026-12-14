@@ -13,7 +13,7 @@
         (values (unpack-core-fields (car record) (aref body 1)) (aref body 0))))))
 
 (defun fasl-header ()
-  (list 0 69 71 70 2 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
+  (list 0 69 71 70 3 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 2)) ; Core schema
 

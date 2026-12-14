@@ -747,3 +747,26 @@ A [separate CPU 3 comparison](babel-integer-cpu3.csv) gave five-run
 cached medians of 523.0 ms for EGCL and 147.7 ms for SBCL, excluding
 startup. One clean compile and load took 13.25 and 1.47 s respectively.
 The single samples do not establish a compilation speedup.
+
+### Compact cons references
+
+Of 88,842 Babel cons records, 86,712 could use two 16-bit indices.
+EGF format 3 saved four bytes per such pair, shrinking the cache
+from 14,741,800 to 14,394,952 bytes. After expanding the references,
+compare_metadata.py matched all 779 action graphs and native objects
+in two independent builds of the 51 files.
+
+On Linux x86-64, [21 randomized CPU 3 pairs](babel-cons-edge-pairs.csv)
+against dadfd03 gave median cached requests of 518.8 and 505.7 ms.
+The median paired ratio was 0.9660 with a 95% bootstrap interval of
+0.9485–0.9842. Including first UTF-8 use gave 523.0 and 509.8 ms,
+ratio 0.9661 (0.9487–0.9843). In separate CPU 5 runs, instrumented
+median decoding fell from [51.5 ms](babel-integer-phases.csv) to
+[43.2 ms](babel-cons-edge-phases.csv). The cached process still
+collected eight times, five inside FASL loads.
+
+A [separate CPU 3 comparison](babel-cons-edge-cpu3.csv) gave
+five-run cached medians of 490.5 ms for EGCL and 149.4 ms for SBCL,
+excluding startup. Single clean builds including load took 13.39
+and 1.50 seconds. These observations cannot establish a compilation
+speedup.

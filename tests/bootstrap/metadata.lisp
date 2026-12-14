@@ -65,6 +65,31 @@
       (assert (= (if (= n 65535) 15 6) (aref bytes 8)))
       (assert (equalp v (decode-metadata w bytes))))))
 
+(let ((w (make-world)))
+  ;; The root and its vector take IDs 0 and 1. The new tail gets N+2.
+  (dolist (n '(65533 65534 65535))
+    (let ((v (make-array n)))
+      (dotimes (i n) (setf (aref v i) i))
+      (let* ((root (cons v -1)) (bytes (encode-metadata w root)))
+        (assert (= (if (= n 65533) 19 2) (aref bytes 8)))
+        (assert (equalp root (decode-metadata w bytes))))
+      ;; Both indices fit even though the reachable graph is large.
+      (let* ((root (cons v v)) (bytes (encode-metadata w root))
+             (copy (decode-metadata w bytes)))
+        (assert (= 19 (aref bytes 8)))
+        (assert (eq (car copy) (cdr copy))))))
+  ;; Both halves may refer to the pair itself. Check every byte and
+  ;; forbid reading into the neighboring section even for a valid edge.
+  (let* ((bytes (vector 69 77 71 49 1 0 0 0 19 0 0 0 0))
+         (copy (decode-metadata w bytes)))
+    (assert (and (eq copy (car copy)) (eq copy (cdr copy))))
+    (loop for end from 9 below 13 do
+      (assert (handler-case (progn (decode-metadata nil bytes 0 end) nil) (error () t))))
+    (loop for i from 9 below 13 do
+      (setf (aref bytes i) 1)
+      (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t)))
+      (setf (aref bytes i) 0))))
+
 (dolist (test '(eq eql equal equalp))
   (let ((w (make-world)))
     (flet ((encode (keys)

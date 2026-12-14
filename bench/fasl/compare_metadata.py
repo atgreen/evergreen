@@ -9,6 +9,8 @@ from layout import records
 
 def widen(record, refs, symbols):
     tag = record[0]
+    if tag == 19:
+        return pack("<BII", 2, *refs)
     if tag == 14:
         value, = unpack_from("<H", record, 1)
         width = (value.bit_length() + 7) // 8
