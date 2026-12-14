@@ -179,12 +179,27 @@
           (%send out (%integer-text (if scientific (1- point) 0) 10)))))
     (%get-output-stream-string out)))
 
+;;; A namestring prints readably only when it parses back to the same
+;;; components. A pathname with only a type, for example, rereads as a
+;;; name that starts with a dot.
+(declaim (special *print-readably*))
+(defun %reparses-p (text path)
+  (let ((back (pathname text)))
+    (and (equal (pathname-directory back) (pathname-directory path))
+         (equal (pathname-name back) (pathname-name path))
+         (equal (pathname-type back) (pathname-type path))
+         ;; A namestring without a version parses as :NEWEST.
+         (let ((a (pathname-version back)) (b (pathname-version path)))
+           (or (equal a b) (and (member a '(nil :newest)) (member b '(nil :newest))))))))
+
 (defun %atom-text (value escape base control)
   (cond ((symbolp value) (%text-op 1 value escape))
         ((stringp value) (if escape (%quoted-text value) value))
         ((typep value 'fixnum) (%integer-text value base))
         ((pathnamep value)
          (let ((text (namestring value)))
+           (when (and escape *print-readably* (not (%reparses-p text value)))
+             (error 'print-not-readable :object value))
            (if escape (concatenate 'string "#P" (%quoted-text text)) text)))
         ((characterp value)
          (if escape
@@ -207,7 +222,7 @@
            (%send out "#*")
            (dotimes (i (length value)) (%send out (if (eql (aref value i) 1) "1" "0")))
            (%get-output-stream-string out)))
-        ((vectorp value) (%vector-text value escape base control))
+        ((vectorp value) (%object-text value escape base control))
         ((hash-table-p value)
          (concatenate 'string "#<HASH-TABLE :TEST " (%text-op 1 (hash-table-test value) nil)
                       " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
@@ -220,39 +235,89 @@
         ((streamp value) "#<STREAM>")
         (t (%invalid-format control))))
 
-;;; Elements print like FORMAT ~S or ~A arguments. Lists inside a
-;;; vector keep their own cycle check.
-(defun %vector-text (value escape base control)
-  (let ((out (%open)))
-    (%send out "#(")
-    (dotimes (i (length value))
-      (unless (eq i 0) (%send out " "))
-      (let ((v (aref value i)))
-        (%send out (if (consp v) (%list-text v escape control)
-                       (%atom-text v escape base control)))))
-    (%send out ")")
-    (%get-output-stream-string out)))
+(declaim (special *print-circle*))
 
-(defun %list-text (value escape control)
-  ;; Keep ancestors live until both edges are visited. Shared tails are
-  ;; legal, but a back edge through either CAR or CDR is a cycle.
-  (let ((out (%open)) (active (make-hash-table :test 'eq))
-        (stack (list (cons :value value))))
+;;; Objects that *PRINT-CIRCLE* can label when they are reached twice.
+(defun %labellable-p (v)
+  (or (consp v) (vectorp v) (and (symbolp v) (null (symbol-package v)))))
+
+(defun %container-vector-p (v)
+  (and (vectorp v) (not (stringp v)) (not (bit-vector-p v))))
+
+;;; Count the references to every labellable object. Children are walked
+;;; only on the first visit, so cycles terminate.
+(defun %reference-counts (value)
+  (let ((counts (make-hash-table :test 'eq)) (stack (list value)))
     (loop while stack do
-      (let* ((step (pop stack)) (kind (car step)) (v (cdr step)))
-        (cond ((eq kind :leave) (remhash v active))
-              ((and (eq kind :tail) (null v)) (%send out ")"))
-              ((consp v)
-               (when (gethash v active) (%invalid-format control))
+      (let ((v (pop stack)))
+        (when (%labellable-p v)
+          (let ((n (gethash v counts 0)))
+            (setf (gethash v counts) (1+ n))
+            (when (eq n 0)
+              (cond ((consp v) (push (cdr v) stack) (push (car v) stack))
+                    ((%container-vector-p v)
+                     (dotimes (i (length v)) (push (aref v i) stack)))))))))
+    counts))
+
+;;; Print conses and vectors with an explicit stack, so deep nesting
+;;; cannot exhaust the native stack. Under *PRINT-CIRCLE* an object
+;;; reached twice prints as #n= the first time and #n# afterwards.
+;;; Otherwise ancestors stay active until both edges are visited:
+;;; shared structure is legal, but a back edge is an unprintable cycle.
+(defun %object-text (value escape base control)
+  (let* ((counts (and *print-circle* (%reference-counts value)))
+         (assigned (make-hash-table :test 'eq)) (next 0)
+         (active (make-hash-table :test 'eq))
+         (out (%open)) (stack (list (cons :value value))))
+    (flet ((shared-p (v) (and counts (> (gethash v counts 0) 1)))
+           (enter (v)
+             (unless counts
+               (when (gethash v active)
+                 (error "Circular structure cannot print without *PRINT-CIRCLE*"))
                (setf (gethash v active) t)
-               (%send out (if (eq kind :tail) " " "("))
-               (push (cons :leave v) stack)
-               (push (cons :tail (cdr v)) stack)
-               (push (cons :value (car v)) stack))
-              (t
-               (when (eq kind :tail) (%send out " . "))
-               (%send out (%atom-text v escape 10 control))
-               (when (eq kind :tail) (%send out ")"))))))
+               (push (cons :leave v) stack))))
+      (loop while stack do
+        (let* ((step (pop stack)) (kind (car step)) (v (cdr step)))
+          (case kind
+            (:leave (remhash v active))
+            (:text (%send out v))
+            (:tail
+             (cond ((null v) (%send out ")"))
+                   ((and (consp v) (not (shared-p v)))
+                    (enter v)
+                    (%send out " ")
+                    (push (cons :tail (cdr v)) stack)
+                    (push (cons :value (car v)) stack))
+                   (t (%send out " . ")
+                      (push (cons :text ")") stack)
+                      (push (cons :value v) stack))))
+            (:element
+             (let ((vector (car v)) (i (cdr v)))
+               (if (eq i (length vector))
+                   (%send out ")")
+                   (progn
+                     (unless (eq i 0) (%send out " "))
+                     (push (cons :element (cons vector (1+ i))) stack)
+                     (push (cons :value (aref vector i)) stack)))))
+            (otherwise
+             (let ((label (gethash v assigned)))
+               (cond
+                 (label (%send out "#") (%send out (%integer-text label 10)) (%send out "#"))
+                 (t
+                  (when (shared-p v)
+                    (incf next)
+                    (setf (gethash v assigned) next)
+                    (%send out "#") (%send out (%integer-text next 10)) (%send out "="))
+                  (cond ((consp v)
+                         (enter v)
+                         (%send out "(")
+                         (push (cons :tail (cdr v)) stack)
+                         (push (cons :value (car v)) stack))
+                        ((%container-vector-p v)
+                         (enter v)
+                         (%send out "#(")
+                         (push (cons :element (cons v 0)) stack))
+                        (t (%send out (%atom-text v escape base control))))))))))))
     (%get-output-stream-string out)))
 
 (defun %render-plan (dest plan args control)
@@ -304,8 +369,7 @@
             (otherwise
              (if (stringp op) (emit op)
                  (let ((v (take)))
-                   (emit (if (consp v) (%list-text v (eq op :s) control)
-                             (%atom-text v (eq op :s) (if (typep op 'fixnum) op 10) control)))))))))
+                   (emit (%object-text v (eq op :s) (if (typep op 'fixnum) op 10) control))))))))
       (%send dest (%get-output-stream-string out)))))
 
 (defun %run-plan (destination plan &rest args)

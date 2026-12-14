@@ -60,25 +60,39 @@
                                           (initial-contents nil contents-p)
                                           (fill-pointer nil fill-p)
                                           displaced-to (displaced-index-offset 0))
-  (%require (null displaced-to))
-  (%require (eq displaced-index-offset 0))
+  (unless displaced-to (%require (eq displaced-index-offset 0)))
   (let* ((size (if (consp dimensions)
                    (progn (%require (null (cdr dimensions))) (car dimensions))
                    dimensions))
          (type (if type-p element-type (%array-element-type array)))
-         (storage (%typed-storage size type initial-element initial-p))
-         (old (if (%array-has-fill-pointer-p array) (array-total-size array) (length array))))
+         (adjustable (%adjustable-array-p array))
+         (fill (cond ((not fill-p) (if (%array-has-fill-pointer-p array)
+                                       (let ((f (fill-pointer array))) (if (%below size f) size f))
+                                       nil))
+                     ((eq fill-pointer t) size)
+                     (t fill-pointer))))
     (%require (typep size '(integer 0 4294967293)))
-    (if contents-p
-        (%initialize storage initial-contents)
-        (dotimes (i (if (%below old size) old size))
-          (setf (aref storage i) (aref array i))))
-    (let ((fill (cond ((not fill-p) (if (%array-has-fill-pointer-p array)
-                                         (let ((f (fill-pointer array))) (if (%below size f) size f))
-                                         nil))
-                      ((eq fill-pointer t) size)
-                      (t fill-pointer))))
-      (if (%adjustable-array-p array)
+    (when displaced-to
+      ;; MAKE-ARRAY's checks apply. An adjustable array takes over the
+      ;; new header in place, so existing references see the target.
+      (let ((new (%displaced size type displaced-to displaced-index-offset fill adjustable
+                             initial-element initial-p initial-contents contents-p)))
+        (return-from %adjust-array
+          (if adjustable
+              (progn
+                (setf (%vector-storage array) (%vector-storage new)
+                      (%vector-capacity array) size
+                      (%vector-offset array) (%vector-offset new)
+                      (%vector-fill array) (%vector-fill new))
+                array)
+              new))))
+    (let ((storage (%typed-storage size type initial-element initial-p))
+          (old (if (%array-has-fill-pointer-p array) (array-total-size array) (length array))))
+      (if contents-p
+          (%initialize storage initial-contents)
+          (dotimes (i (if (%below old size) old size))
+            (setf (aref storage i) (aref array i))))
+      (if adjustable
           (progn
             (setf (%vector-storage array) storage (%vector-capacity array) size
                   (%vector-offset array) nil)

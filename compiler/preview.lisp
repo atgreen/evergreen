@@ -227,6 +227,7 @@
     ;; The shared reader asks the current readtable for user macros.
     (import (list (intern "%USER-READER-MACRO" packages) (intern "%USER-TERMINATOR-P" packages))
             readers)
+    (import (intern "%READER-PACKAGE-ERROR" conditions) readers)
     (import (list (intern "%READ-CELL" packages) (intern "%CONDITION-P" conditions)
                   (intern "%BASIC-TYPEP" conditions) (intern "%CONDITION-FIELDS" conditions)
                   (intern "%UNBOUND" conditions)

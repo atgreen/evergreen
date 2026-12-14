@@ -152,12 +152,18 @@
 (defun %prin1-to-string (object) (%format nil "~S" object))
 (defun %princ-to-string (object) (%format nil "~A" object))
 
-(defun %write (object &key (stream nil) (escape *print-escape*) &allow-other-keys)
-  (%format (%print-destination stream) (if escape "~S" "~A") object)
+(declaim (special *print-circle*))
+(declaim (special *print-readably*))
+(defun %write (object &key (stream nil) (escape *print-escape*) (circle *print-circle*)
+                      (readably *print-readably*) &allow-other-keys)
+  (let ((*print-circle* circle) (*print-readably* readably))
+    (%format (%print-destination stream) (if (or escape readably) "~S" "~A") object))
   object)
 
-(defun %write-to-string (object &key (escape *print-escape*) &allow-other-keys)
-  (%format nil (if escape "~S" "~A") object))
+(defun %write-to-string (object &key (escape *print-escape*) (circle *print-circle*)
+                                (readably *print-readably*) &allow-other-keys)
+  (let ((*print-circle* circle) (*print-readably* readably))
+    (%format nil (if (or escape readably) "~S" "~A") object)))
 
 ;;; Output is unbuffered, so there is nothing to discard.
 (defun %clear-output (&optional stream) (declare (ignore stream)) nil)

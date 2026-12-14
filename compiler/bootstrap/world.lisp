@@ -24,7 +24,7 @@
   (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
   mop-package class-plans generics (method-count 0) (replacement-count 0)
-  macro-lookup terminator-lookup)
+  macro-lookup terminator-lookup symbol-error)
 
 (defun read-physical-path (world text)
   (let* ((reader (world-pathname-reader world))
@@ -76,8 +76,18 @@
       (setf (gethash alias (world-packages world)) pkg))
     pkg))
 
+;;; A resident world signals the library's READER-ERROR, which is also a
+;;; PACKAGE-ERROR. NAME is NIL when the package itself is missing.
+(defun symbol-error (world package name)
+  (let ((make (world-symbol-error world)))
+    (cond (make (error (funcall make package name)))
+          (name (error "Unavailable target symbol ~A:~A" package name))
+          (t (error "No target package ~S" package)))))
+
 (defun target-symbol (world package name &optional internal)
-  (let ((pkg (if package (lookup-package world package) (world-current world))))
+  (let ((pkg (if package
+                 (or (gethash package (world-packages world)) (symbol-error world package nil))
+                 (world-current world))))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
       ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a
       ;; hit, register keywords in this world and enforce package access.
@@ -88,8 +98,8 @@
             ((and (or internal (null package))
                   (not (eq pkg (world-cl-package world))))
              (if status (values symbol status) (intern name pkg)))
-            (t (error "Unavailable target symbol ~A:~A"
-                      (gethash pkg (world-names world)) name))))))
+            (t (symbol-error world (if (world-symbol-error world) pkg (gethash pkg (world-names world)))
+                             name))))))
 
 (defparameter *composed-accessors*
   '(caar cadr cdar cddr
