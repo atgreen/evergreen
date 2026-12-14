@@ -325,6 +325,22 @@ with tempfile.TemporaryDirectory() as directory:
 (list (hash-table-test +reverse-map+) (eq +reverse-map+ (gethash -1 +reverse-map+)) (lookup-code 955))
 """)
     assert output == ["T", "(EQUALP T 42)"], output
+    codes = work / "codes.lisp"
+    codes.write_text("""(deftype unicode-char () 'character)
+(deftype unicode-string () '(vector unicode-char *))
+(defparameter *decoded* (map 'unicode-string #'code-char '(65 955)))
+(defun new-string (n) (make-string n :element-type 'unicode-char :initial-element #\\a))
+(defun encode-chars (xs) (mapcar #'char-code xs))
+(defun decode-chars (xs) (mapcar #'code-char xs))
+""")
+    assert run('(progn (compile-file "codes.lisp") :compiled)') == [":COMPILED"]
+    codes.unlink()
+    output = run("""(load "codes.fasl")
+*decoded*
+(new-string 3)
+(encode-chars (decode-chars '(65 955)))
+""")
+    assert output == ["T", '"Aλ"', '"aaa"', "(65 955)"], output
     long_list = work / "long-list.lisp"
     long_list.write_text("(defparameter *large-data* '(" + "7 " * 24000 + "))\n")
     assert run('(progn (compile-file "long-list.lisp") :compiled)') == [":COMPILED"]

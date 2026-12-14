@@ -420,7 +420,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (when stringp (error "Invalid MAKE-STRING option ~S" key))
                       (when value (push (cons key value) forms)))
                      (:element-type
-                      (when (and (not stringp) (consp value) (eq (first value) 'quote)
+                      (when (and (consp value) (eq (first value) 'quote)
                                  (consp (cdr value)) (null (cddr value)))
                         (setf value (list 'quote (expand-derived-type s (second value) env))))
                       (cond ((equal value (list 'quote (standard-name s "CHARACTER")))

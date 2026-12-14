@@ -610,8 +610,9 @@
 
 (defvar *require-result* (make-symbol "REQUIRE-RESULT"))
 
-(defun sequence-type (s spec)
+(defun sequence-type (s spec env)
   ;; Return a storage policy and an optional exact dimension.
+  (setf spec (expand-derived-type s spec env))
   (let* ((name (if (consp spec) (car spec) spec))
          (options (when (consp spec) (cdr spec))))
     (flet ((result (kind dimensions)
@@ -626,7 +627,7 @@
             ((member name (list (standard-name s "STRING") (standard-name s "SIMPLE-STRING")))
              (result :string options))
             ((eq name (standard-name s "VECTOR"))
-             (let ((element (if options (first options) '*)))
+             (let ((element (if options (expand-derived-type s (first options) env) '*)))
                (result (cond ((eq element '*) :vector)
                              ((eq element t) :general)
                              ((eq element (standard-name s "CHARACTER")) :string)
@@ -648,7 +649,7 @@
                  (or (null type) (and (consp type) (eq 'quote (car type)) (= 2 (length type)))))
       (return-from transform-sequence-result form))
     (multiple-value-bind (kind dimension)
-        (if (and map-p (null (second type))) :discard (sequence-type s (second type)))
+        (if (and map-p (null (second type))) :discard (sequence-type s (second type) env))
       (unless kind (return-from transform-sequence-result form))
       (let* ((head (make-symbol "HEAD"))
              (seqs (loop repeat (length sources) collect (make-symbol "SEQUENCE")))

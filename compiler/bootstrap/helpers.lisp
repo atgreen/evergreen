@@ -348,6 +348,8 @@
       (helper "STRING-RIGHT-TRIM" #'string-right-trim)
       (helper "STRING-DOWNCASE" #'string-downcase)
       (helper "CHAR-DOWNCASE" #'char-downcase)
+      (helper "CHAR-CODE" #'char-code)
+      (helper "CODE-CHAR" #'code-char)
       (helper "IDENTITY" #'identity)
       (helper "CONSTANTLY" #'constantly)
       (helper "ATOM" #'atom)
