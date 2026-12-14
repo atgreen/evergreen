@@ -84,9 +84,12 @@
 
 (defun new-session (&optional (world (make-world)))
   (let ((s (%session world)))
-    (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT")
+    (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT"
+                       "ARRAY-DIMENSION-LIMIT" "ARRAY-TOTAL-SIZE-LIMIT")
           ;; Positive 2^62 would overflow before subtracting one on target.
-          for value in (list 4611686018427387903 -4611686018427387904 (ash 1 30))
+          for value in (list 4611686018427387903 -4611686018427387904 (ash 1 30)
+                             ;; A general vector uses two of the u32 word count for metadata.
+                             4294967294 4294967294)
           do (setf (gethash (standard-name s name) (session-constants s)) value))
     #+sbcl
     (when *target-runtime*

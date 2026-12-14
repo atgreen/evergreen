@@ -67,6 +67,12 @@ with tempfile.TemporaryDirectory() as directory:
         "#<STANDARD-METHOD>", "#<STANDARD-METHOD>", "(:METHOD :GENERIC)",
         "CAPTURED", "*OLD*", "CAPTURED", "(1 2)",
     ], output
+    output = run("""(list array-dimension-limit array-total-size-limit)
+(list (endp nil) (endp '(1 . 2))
+      (handler-case (endp 17) (type-error (c) (type-error-datum c))))
+""")
+    assert output == ["(4294967294 4294967294)", "(T NIL 17)"], output
+
     output = run("""(define-condition my-reader-error (simple-error reader-error) ())
 (handler-case (error 'my-reader-error :stream *standard-input* :format-control "bad")
   (reader-error (c) (list (typep c 'parse-error) (typep c 'stream-error) (eq (stream-error-stream c) *standard-input*))))
@@ -77,19 +83,21 @@ with tempfile.TemporaryDirectory() as directory:
     # Load native modifier binders without source or a live compiler session.
     provider = work / "modifier.lisp"
     provider.write_text("""(declaim (special *modifier-value*))
+(defun same-member (x xs) (member x xs :test #'eq))
 (define-setf-expander alias-place (place &environment env) (get-setf-expansion place env))
 (define-modify-macro adjust (&optional (amount 1 supplied) &rest more) +)
 """)
     assert run('(progn (compile-file "modifier.lisp") :compiled)\n') == [":COMPILED"]
     provider.unlink()
     output = run("""(load "modifier.fasl")
+(same-member :yes (list :no :yes))
 (defun current-value () *modifier-value*)
 (let ((*modifier-value* 39))
   (adjust *modifier-value*)
   (adjust (alias-place *modifier-value*) 1 1)
   (current-value))
 """)
-    assert output == ["T", "CURRENT-VALUE", "42"], output
+    assert output == ["T", "(:YES)", "CURRENT-VALUE", "42"], output
 
     # A linked generic must retain callable identity, existing methods and
     # its original next-method chain across resident specialization.

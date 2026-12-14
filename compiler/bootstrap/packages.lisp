@@ -412,6 +412,7 @@
       (helper "SBIT" #'sbit)
       (helper "COPY-SEQ" #'copy-seq)
       (helper "SVREF" #'svref)
+      (helper "ENDP" #'endp)
       (helper "MEMBER" #'member)
       ;; Quoted target names bypass the lexical wrappers in COMPILE-HELPER.
       (labels ((callback (fn) (or (gethash fn (session-helpers s)) fn))

@@ -332,6 +332,10 @@
             (dotimes (i size) (setf (aref out i) initial-element)))
           out))))
 
+(defun %endp (xs)
+  (unless (listp xs) (error 'type-error :datum xs :expected-type 'list))
+  (null xs))
+
 ;;; Evergreen lib/boot.lisp LIST-LENGTH uses Floyd's cycle test.
 (defun %list-length (list)
   (do ((n 0 (+ n 2)) (fast list (cddr fast)) (slow list (cdr slow)))
