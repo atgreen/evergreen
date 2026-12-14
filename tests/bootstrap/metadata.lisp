@@ -10,6 +10,26 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
+;; A pathname is one graph node even when several constants refer to it.
+;; Resolve it only once, after validating lengths and Unicode scalars.
+(let* ((w (make-world)) (path (read-physical-path w "sandbox/λ.txt"))
+       (bytes (encode-metadata w (vector path path)))
+       (nodes (decode-metadata nil bytes))
+       (reads 0))
+  (setf (world-pathname-reader w)
+        (lambda (text) (incf reads) (pathname text)))
+  (let ((copy (materialize-literal w nodes t)))
+    (assert (eq (aref copy 0) (aref copy 1)))
+    (assert (equal path (aref copy 0)))
+    (assert (= reads 1)))
+  (let ((single (encode-metadata w path)))
+    (assert (= 21 (aref single 8)))
+    (assert (handler-case (progn (decode-metadata w (subseq single 0 (1- (length single)))) nil)
+              (error () t)))
+    (setf (aref single 13) 0 (aref single 14) #xd8)
+    (assert (handler-case (progn (decode-metadata w single) nil) (error () t)))
+    (assert (= reads 1))))
+
 ;; A file dictionary stores spellings, including wide names and ID zero.
 ;; Even when the same private input symbol occurs in both graphs, it must
 ;; receive a fresh uninterned symbol in each action.
