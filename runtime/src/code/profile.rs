@@ -57,18 +57,23 @@ fn hot_threshold(kind: u32) -> Option<u32> {
 }
 
 impl Window {
+    /// Iterate active counters in definition/revision order. Multiple
+    /// loops in one function contribute to the same backedge total.
+    pub fn tiering_counts(&self) -> impl Iterator<Item = (Site, u32)> + '_ {
+        self.profiles.iter().filter_map(|(&site, &offset)| {
+            hot_threshold(site.kind)?;
+            // SAFETY: only the window owner examines initialized counters
+            // between managed invocations. Never return a reference to one.
+            let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
+            (heat != 0).then_some((site, heat))
+        })
+    }
+
     /// Non-consuming snapshot at a managed invocation boundary. Keep
     /// observations live for diagnostics and subsequent compilation.
     pub fn hot_sites(&self) -> Vec<(Site, u32)> {
-        self.profiles
-            .iter()
-            .filter_map(|(&site, &offset)| {
-                let threshold = hot_threshold(site.kind)?;
-                // SAFETY: the owner is outside native execution. All offsets
-                // refer to initialized, aligned records in this window.
-                let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
-                (heat >= threshold).then_some((site, heat))
-            })
+        self.tiering_counts()
+            .filter(|(site, heat)| *heat >= hot_threshold(site.kind).unwrap())
             .collect()
     }
 

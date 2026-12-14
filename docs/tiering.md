@@ -348,6 +348,46 @@ Temporary evaluation helpers have no such record. The registry strongly
 retains published definitions for the image lifetime, including older
 versions that application code might still hold.
 
+### Experimental adaptive scheduling
+
+Use `EGCL_AUTO_T2=adaptive` with the same profiled bundle. This runs
+the background worker and keeps the original `background` policy
+available as a control. Both sample at complete input boundaries.
+Neither can switch the current invocation to T2.
+
+The owner groups counters by arena, definition and revision, summing
+all backedges with saturation. At normal pressure it accepts any of
+these conditions.
+
+* At least 1,024 calls.
+* At least 16,384 backedges.
+* At least 128 calls and at least 16,384 calls and backedges together.
+
+The combined case reports `helper-combined` or `background-combined`.
+The normal arithmetic sample requirement still applies to saved bodies.
+Rank both arenas together by the most recent change in weighted counts
+per elapsed second. Weight one entry like 16 backedges so that the two
+original thresholds contribute equally. Use at least 1 ms per sample.
+Reduce a previous rate by dividing by one plus the age in 50 ms units.
+Ignore bodies with no new activity for 250 ms until their counts change.
+This discards idle candidates before submission. It does not cancel
+an in-flight compilation. A single large burst can still win immediately.
+
+While the compiler is occupied, count other eligible bodies and scale
+all thresholds at the next boundary by one plus that count, capped at
+four. Halve the scale at each available boundary down to one. This is
+an experiment with one outstanding job. These constants are tuning
+parameters, not performance claims. Time at the REPL includes input
+waits, and the rate estimates neither machine cycles nor compile cost.
+
+Run `python3 tests/asdf/adaptive.py` to compare the two policies on a
+function with 800 calls and 16,000 backedges. Run
+`python3 bench/fasl/promotion.py target/release/egcl` with the pinned
+Babel ports to time profiled T1 and both worker policies. Each uses its
+own cache, checks the same 51 files and executes a UTF-8 round trip.
+Total elapsed time includes startup and joining the worker. Publication
+counts alone cannot establish that the optimized code ran during LOAD.
+
 ### Speculative arithmetic in the background worker
 
 For each observed arithmetic operation, the owner freezes three integers

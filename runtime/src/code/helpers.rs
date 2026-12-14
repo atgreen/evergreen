@@ -110,6 +110,21 @@ impl Window {
             .map(|a| (a.code.bodies.len(), a.collections.get(), a.moves.get()))
     }
 
+    /// Helper definitions have their own ID space. Ignore transient
+    /// evaluation bodies even when their anonymous loops run hot.
+    pub fn named_helper_counts(&self) -> impl Iterator<Item = (profile::Site, u32, &str)> {
+        self.helpers.iter().flat_map(|arena| {
+            arena.code.tiering_counts().filter_map(|(site, heat)| {
+                let id = (site.definition as usize).checked_sub(1)?;
+                let body = arena.code.bodies.get(id)?;
+                if body.specialized {
+                    return None;
+                }
+                Some((site, heat, body.name.as_deref()?))
+            })
+        })
+    }
+
     /// Named helper heat uses arena-local body numbers, independent of
     /// the definition number in the original compilation unit.
     pub fn hot_helpers(&self) -> Vec<(profile::Site, u32, String)> {

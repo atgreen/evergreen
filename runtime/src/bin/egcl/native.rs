@@ -897,8 +897,9 @@ fn execute(
         w.link_function(symbol, slot, writer).map_err(load_error)?;
     }
     let worker = application.as_ref().is_some_and(|app| app.worker.is_some());
+    let mode = env::var("EGCL_AUTO_T2").ok();
     let background = application.as_ref().is_some_and(|app| app.repl)
-        && env::var("EGCL_AUTO_T2").as_deref() == Ok("background");
+        && matches!(mode.as_deref(), Some("background" | "adaptive"));
     // SAFETY: only the application invokes bridges. Process environment
     // mutation is restricted to single-threaded CLI configurations.
     if !worker {
@@ -953,11 +954,16 @@ fn execute(
         if let Some(worker) = app.worker.take() {
             return worker.run(w, &names);
         }
-        if app.repl && (background || env::var("EGCL_AUTO_T2").as_deref() == Ok("1")) {
+        if app.repl && (background || mode.as_deref() == Some("1")) {
             if env::var_os("EGCL_FORCE_T2").is_some() {
                 return Err("choose either EGCL_AUTO_T2 or EGCL_FORCE_T2".into());
             }
-            resident_tiering = Some(application::ResidentTiering::new(w, &names, background)?);
+            resident_tiering = Some(application::ResidentTiering::new(
+                w,
+                &names,
+                background,
+                mode.as_deref() == Some("adaptive"),
+            )?);
         }
         if let Ok(request) = env::var("EGCL_FORCE_T2") {
             application::force_t2(w, &names, &request)?;

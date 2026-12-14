@@ -11,6 +11,10 @@ use std::{
     path::Path,
 };
 
+#[path = "policy.rs"]
+mod policy;
+use policy::{Origin, Policy};
+
 const MAGIC: &[u8; 8] = b"EGUNIT02";
 
 // Diagnostic only. Compile from the restored unit while the window owner
@@ -255,6 +259,7 @@ impl Background {
         input: usize,
         site: egcl_runtime::code::profile::Site,
         heat: u32,
+        trigger: &'static str,
         name: String,
     ) -> Result<(), String> {
         let ticket = w.begin_helper(site.definition).map_err(load_error)?;
@@ -273,11 +278,7 @@ impl Background {
             definition: site.definition,
             revision: site.revision,
             heat,
-            trigger: if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
-                "entry"
-            } else {
-                "backedge"
-            },
+            trigger,
         });
         Ok(())
     }
@@ -371,19 +372,30 @@ fn compiler_slot(names: &[String]) -> Result<usize, String> {
 /// per input boundary, after the REPL has released all stack roots.
 pub(super) struct ResidentTiering {
     compiler: usize,
+    adaptive: Option<Policy>,
     background: Option<Background>,
     attempted: std::collections::BTreeSet<u32>,
     helper_input: Option<usize>,
     attempted_helpers: std::collections::BTreeSet<u32>,
 }
 
+fn eligible(name: &str) -> bool {
+    name.contains("::") && !name.starts_with("EGCL-") && !name.starts_with("EGCL.")
+}
+
 impl ResidentTiering {
-    pub(super) fn new(w: &Window, names: &[String], background: bool) -> Result<Self, String> {
+    pub(super) fn new(
+        w: &Window,
+        names: &[String],
+        background: bool,
+        adaptive: bool,
+    ) -> Result<Self, String> {
         if !w.has_profiles() {
             return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
         }
         Ok(Self {
             compiler: compiler_slot(names)?,
+            adaptive: adaptive.then(|| Policy::new(std::time::Instant::now())),
             background: background.then(Background::start).transpose()?,
             attempted: Default::default(),
             helper_input: names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT"),
@@ -392,7 +404,54 @@ impl ResidentTiering {
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
-        if self.background.as_mut().is_some_and(|bg| bg.busy(w, names)) {
+        let busy = self.background.as_mut().is_some_and(|bg| bg.busy(w, names));
+        if let (Some(policy), Some(bg)) = (&mut self.adaptive, &mut self.background) {
+            let saved = w.tiering_counts().filter_map(|(site, heat)| {
+                let slot = (site.definition as usize).checked_sub(1)?;
+                let name = names.get(slot)?.as_str();
+                (!self.attempted.contains(&site.definition) && eligible(name)).then_some((
+                    Origin::Saved,
+                    site,
+                    heat,
+                    name,
+                ))
+            });
+            let helpers = w.named_helper_counts().filter_map(|(site, heat, name)| {
+                (self.helper_input.is_some() && !self.attempted_helpers.contains(&site.definition))
+                    .then_some((Origin::Helper, site, heat, name))
+            });
+            if let Some(choice) =
+                policy.choose(std::time::Instant::now(), busy, saved.chain(helpers), |c| {
+                    c.origin == Origin::Helper
+                        || !w.awaiting_arithmetic_samples(c.site, c.heat, 256)
+                })
+            {
+                let site = choice.site;
+                let name = choice.name.to_owned();
+                let result = match choice.origin {
+                    Origin::Helper => {
+                        self.attempted_helpers.insert(site.definition);
+                        bg.submit_helper(
+                            w,
+                            self.helper_input.unwrap(),
+                            site,
+                            choice.heat,
+                            choice.trigger,
+                            name.clone(),
+                        )
+                    }
+                    Origin::Saved => {
+                        self.attempted.insert(site.definition);
+                        bg.submit(w, site.definition as usize - 1, choice.trigger, choice.heat)
+                    }
+                };
+                if let Err(reason) = result {
+                    eprintln!("T2-declined\t{name:?}\t{reason}");
+                }
+            }
+            return;
+        }
+        if busy {
             return;
         }
         if let (Some(bg), Some(input)) = (&mut self.background, self.helper_input)
@@ -403,7 +462,12 @@ impl ResidentTiering {
                 .max_by_key(|(_, heat, _)| *heat)
         {
             self.attempted_helpers.insert(site.definition);
-            if let Err(reason) = bg.submit_helper(w, input, site, heat, name.clone()) {
+            let trigger = if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
+                "entry"
+            } else {
+                "backedge"
+            };
+            if let Err(reason) = bg.submit_helper(w, input, site, heat, trigger, name.clone()) {
                 eprintln!("T2-declined\t{name:?}\t{reason}");
             }
             return;
@@ -419,9 +483,7 @@ impl ResidentTiering {
             };
             // Restrict this pilot to package-qualified application code.
             // The resident compiler and runtime also run during compilation.
-            if !name.contains("::")
-                || name.starts_with("EGCL-")
-                || name.starts_with("EGCL.")
+            if !eligible(name)
                 || self.attempted.contains(&site.definition)
                 || (self.background.is_some() && w.awaiting_arithmetic_samples(site, heat, 256))
             {
