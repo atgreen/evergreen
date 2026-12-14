@@ -163,8 +163,9 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (intern "%COMPILE-SOURCE" (world-package-library (session-world s)))))
     (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
       (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
-    (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((library-function-key op) (library-function-package w op))
+    (let ((w (session-world s)) (op (symbol-name name)))
+      (multiple-value-bind (entry key) (library-function-entry op)
+        (let ((pkg (cond (key (library-function-package w key))
                       ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
                       ((equal op "ARRAY-DISPLACEMENT") (world-vector-package w))
                       ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
@@ -222,7 +223,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
                                     "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
                        (world-hash-package w)))))
-      (when pkg (intern (library-private-name op) pkg)))))
+          (when pkg (intern (library-private-name op entry) pkg)))))))
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op

@@ -179,21 +179,30 @@
 (defun library-entry-name (entry)
   (if (consp entry) (car entry) entry))
 
+(defvar *library-function-index* nil)
+
 (defun library-function-entry (op)
-  (dolist (row *library-functions*)
-    (dolist (entry (cdr row))
-      (when (equal op (library-entry-name entry))
-        (return-from library-function-entry (values entry (car row)))))))
+  ;; Index the immutable rows on first use. The host can reload the
+  ;; table, and a fresh resident compiler owns a different copy.
+  (unless (and *library-function-index*
+               (eq (car *library-function-index*) *library-functions*))
+    (let ((table (make-hash-table :test #'equal)))
+      (dolist (row *library-functions*)
+        (dolist (entry (cdr row))
+          (unless (symbolp entry)
+            (let ((name (library-entry-name entry)))
+              ;; Preserve the first matching row in source order.
+              (unless (gethash name table)
+                (setf (gethash name table) (cons entry (car row))))))))
+      (setf *library-function-index* (cons *library-functions* table))))
+  (let ((hit (gethash op (cdr *library-function-index*))))
+    (when hit (values (car hit) (cdr hit)))))
 
-(defun library-function-key (op)
-  (nth-value 1 (library-function-entry op)))
+(defun library-private-name (op entry)
+  (if (consp entry) (second entry) (concatenate 'string "%" op)))
 
-(defun library-private-name (op)
-  (let ((entry (library-function-entry op)))
-    (if (consp entry) (second entry) (concatenate 'string "%" op))))
-
-(defun library-function-package (w op)
-  (case (library-function-key op)
+(defun library-function-package (w key)
+  (case key
     (:sequence (world-sequence-package w))
     (:number (world-number-package w))
     (:mop (world-mop-package w))

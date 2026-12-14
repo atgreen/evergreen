@@ -10,6 +10,18 @@
 (load "../../compiler/bootstrap/cltl2.lisp")
 (in-package #:egcl.xc)
 
+;; The index preserves row order, aliases and independent target tables.
+(let ((*library-functions* '((:sequence :designators ("EXAMPLE" "%ALIAS"))
+                             (:mop "EXAMPLE" "OTHER"))))
+  (multiple-value-bind (entry key) (library-function-entry (copy-seq "EXAMPLE"))
+    (assert (eq :sequence key))
+    (assert (equal "%ALIAS" (library-private-name "EXAMPLE" entry))))
+  (assert (equal "%OTHER" (library-private-name "OTHER" (library-function-entry "OTHER"))))
+  (assert (null (library-function-entry :designators)))
+  (let ((*library-functions* '((:number "EXAMPLE"))))
+    (assert (eq :number (nth-value 1 (library-function-entry "EXAMPLE")))))
+  (assert (eq :sequence (nth-value 1 (library-function-entry "EXAMPLE")))))
+
 (let* ((s (new-session)) (w (session-world s)) (env (environment s)))
   (assert (equal '(nil) (multiple-value-list (standard-name s "NIL"))))
   (assert (eq (standard-name s "TYPEP") (target-symbol w "CL" "TYPEP")))
