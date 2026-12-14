@@ -726,6 +726,13 @@
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
+(defun install-constant-query (s)
+  (setf (gethash (standard-name s "CONSTANTP") (session-helpers s))
+        (lambda (form &optional env)
+          (let ((view (checked-environment s env)))
+            (known-constant-p (environment-session view)
+                              (expand-for-core form view :compiler-macros nil))))))
+
 (defun install-environment-helpers (s)
   (dolist (name (cons 'rest (append *ordinal-accessors* *composed-accessors*)))
     (setf (gethash name (session-compiler-macros s)) #'transform-accessor))
@@ -751,10 +758,7 @@
               (multiple-value-bind (next origins)
                   (expand-for-core form (checked-environment s env) :compiler-macros nil)
                 (values next (not (null origins))))))
-    (helper "CONSTANTP"
-            (lambda (form &optional env)
-              (known-constant-p s (expand-for-core form (checked-environment s env)
-                                                   :compiler-macros nil))))
+    (install-constant-query s)
     (helper "COMPILER-MACRO-FUNCTION"
             (lambda (name &optional env)
               (compiler-expander name (checked-environment s env))))))

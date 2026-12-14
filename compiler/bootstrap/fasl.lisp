@@ -64,6 +64,8 @@
                                 name (expander-lambda s (third form) (cdddr form)
                                                       (eq op 'define-compiler-macro))))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
+                    ((eq op 'defconstant)
+                     (list :constant (list name (gethash name (session-constants s))) nil))
                     ((eq op 'declaim) (list :declaim (cdr form) nil))
                     ((eq op 'defpackage) (list :package (cdr form) nil))
                     ((eq op 'in-package) (list :select (string name) nil))
@@ -101,6 +103,7 @@
     (setf (session-root s) root (environment-session root) s
           (session-function-publisher s) nil
           (session-functions s) (make-hash-table :test #'equal)
+          (session-constants s) (fasl-table (session-constants parent))
           (session-helper-links s) (make-hash-table :test #'equal)
           (session-helpers s) (fasl-table (session-helpers parent))
           (session-macros s) (fasl-table (session-macros parent))
@@ -111,6 +114,7 @@
           (session-actions s) (make-array 16 :adjustable t :fill-pointer 0)
           (session-load-initializer s) (lambda (body id) (declare (ignore id)) (list :initialize body))
           (session-on-action s) (lambda (form id) (declare (ignore id)) (fasl-action s form data)))
+    (install-constant-query s)
     ;; Inherit known names, including (SETF name), for place resolution.
     ;; :LOADED tracks earlier definitions within this output file only.
     ;; Importing that marker would redirect a first DEFUN to a replacement.
@@ -157,6 +161,7 @@
           (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
           (:select (setf *package* (select-package w name)))
           (:execute (funcall fn))
+          (:constant (install-target-constant s (first name) (second name)))
           (:special (declare-target-special s name) (funcall fn))
           (:function (publish-loaded-function s name fn))
           (:modify (setf (gethash (first name) (session-macros s))

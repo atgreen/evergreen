@@ -409,6 +409,17 @@
                      collect (pop body))))
     (append decls (list (list* block-operator (if (consp name) (second name) name) body)))))
 
+(defun install-target-constant (s name value)
+  (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
+  (multiple-value-bind (old present) (gethash name (session-constants s))
+    (when (and present (not (eql old value)))
+      (error "Incompatible redefinition of ~S" name)))
+  ;; COMPILE-FILE has its own table and no resident publisher. Only a
+  ;; top-level evaluation or LOAD may publish into the live symbol cell.
+  #+egcl
+  (when (session-function-publisher s) (set name value))
+  (setf (gethash name (session-constants s)) value))
+
 (defun install-definition (s form now loadp)
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
@@ -424,10 +435,7 @@
        (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
        (let ((value (funcall (compile-helper s nil (list (first tail))))))
          (literal-graph (session-world s) value)
-         (multiple-value-bind (old present) (gethash name (session-constants s))
-           (when (and present (not (eql old value)))
-             (error "Incompatible redefinition of ~S" name)))
-         (setf (gethash name (session-constants s)) value)))
+         (install-target-constant s name value)))
       ((eq op (standard-name s "DEFUN"))
        (when loadp
          (let ((known (session-functions s)))

@@ -176,6 +176,27 @@ with tempfile.TemporaryDirectory() as directory:
       (typep 7 'axis-index) (typep 8 '(or null axis-index)))
 """)
     assert output == ["T", "INDEX-VALUE", "(3 1 NIL)", "(T NIL T NIL)"], output
+    constants = work / "constants.lisp"
+    constants.write_text("""(defconstant +unit+ 7)
+(defconstant +answer+ (* 6 +unit+))
+(defconstant +empty+ nil)
+(defconstant +known+ (constantp '+unit+))
+(defun use-answer () (list +answer+ +empty+ +known+))
+""")
+    output = run("""(progn (compile-file "constants.lisp") :compiled)
+(list (constantp '+answer+) (boundp '+answer+))
+""")
+    assert output == [":COMPILED", "(NIL NIL)"], output
+    constants.unlink()
+    output = run("""(load "constants.fasl")
+(use-answer)
+(list (constantp '+answer+) (symbol-value '+answer+) +answer+
+      (boundp '+empty+) (constantp '+empty+))
+(load "constants.fasl")
+(defconstant +direct+ 23)
+(list (boundp '+direct+) (symbol-value '+direct+))
+""")
+    assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
     writer = work / "writer.lisp"
     writer.write_text("""(defun item-head (xs) (car xs))
 (defun (setf item-head) (v xs) (setf (car xs) v))
