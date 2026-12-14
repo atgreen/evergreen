@@ -288,6 +288,12 @@
       (helper "BIT-ORC2" #'bit-orc2)
       (helper "BIT-NOT" #'bit-not)
       (helper "ADJUST-ARRAY" #'adjust-array)
+      (helper "SET-MACRO-CHARACTER" #'set-macro-character)
+      (helper "GET-MACRO-CHARACTER" #'get-macro-character)
+      (helper "MAKE-DISPATCH-MACRO-CHARACTER" #'make-dispatch-macro-character)
+      (helper "SET-DISPATCH-MACRO-CHARACTER" #'set-dispatch-macro-character)
+      (helper "GET-DISPATCH-MACRO-CHARACTER" #'get-dispatch-macro-character)
+      (helper "SET-SYNTAX-FROM-CHAR" #'set-syntax-from-char)
       (helper "MERGE-PATHNAMES" #'merge-pathnames)
       (helper "ENOUGH-NAMESTRING" #'enough-namestring)
       (helper "HOST-NAMESTRING" #'host-namestring)
@@ -329,6 +335,8 @@
       (helper "CERROR" #'cerror)
       (helper "BREAK" #'break)
       (helper "UNBOUND-SLOT-INSTANCE" #'unbound-slot-instance)
+      (helper "INVALID-METHOD-ERROR" #'invalid-method-error)
+      (helper "METHOD-COMBINATION-ERROR" #'method-combination-error)
       (helper "PRIN1" #'prin1)
       (helper "PRINT" #'print)
       (helper "PPRINT" #'pprint)
@@ -649,9 +657,16 @@
                 (world-stream-package w))
         (import (intern "%CLOSE-OUTPUT" (world-stream-package w)) pkg))
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
+      ;; The shared reader asks the current readtable for user macros.
+      (import (list (intern "%USER-READER-MACRO" (world-package-library w))
+                    (intern "%USER-TERMINATOR-P" (world-package-library w)))
+              (world-reader-package w))
       (install-library-helper s)
       ;; Destructuring checks in native expanders signal in the compiler.
       (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
+      #+egcl
+      (setf (world-macro-lookup w) (egcl-prim::library-helper "%USER-READER-MACRO")
+            (world-terminator-lookup w) (egcl-prim::library-helper "%USER-TERMINATOR-P"))
       #+egcl
       (install-native-helpers s)
       (install-place-macros s)

@@ -276,6 +276,8 @@
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((equal arg "%REPORT")
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))
+                ((member arg '("%USER-READER-MACRO" "%USER-TERMINATOR-P") :test #'equal)
+                 (list (standard-name s "FUNCTION") (intern arg (world-package-library w))))
                 ((member arg '("%UNBOUND" "*HANDLERS*" "*RESTARTS*" "*ASSOCIATIONS*") :test #'equal)
                  (list (standard-name s "QUOTE") (condition-symbol s arg)))
                 (t

@@ -6,3 +6,5 @@
 (let ((out (make-string-output-stream))) (list (with-input-from-string (in (format nil "maybe~%y~%")) (let ((*query-io* (make-two-way-stream in out))) (y-or-n-p "go?"))) (not (null (search "go?" (get-output-stream-string out))))))
 (with-input-from-string (in (format nil "no~%")) (let ((*query-io* (make-two-way-stream in (make-string-output-stream)))) (yes-or-no-p)))
 (with-input-from-string (in (format nil "Yes~%")) (let ((*query-io* (make-two-way-stream in (make-string-output-stream)))) (yes-or-no-p "really?")))
+(handler-case (invalid-method-error 'm "bad ~A" 1) (error () :signalled))
+(handler-case (method-combination-error "bad ~A" 2) (error () :signalled))

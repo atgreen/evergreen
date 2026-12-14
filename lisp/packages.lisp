@@ -772,7 +772,20 @@
 (defun %force-output (&optional stream) (%finish-output stream))
 
 (defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
-  (mode :upcase))
+  (mode :upcase)
+  ;; User macro characters as (CHAR . %MACRO-ENTRY). The shared reader
+  ;; handles standard syntax itself and asks for these first.
+  (macros nil)
+  ;; User sub-characters of the standard # dispatch, as (SUB . FUNCTION).
+  (sharp nil)
+  ;; The (CHAR . SUB) syntax a standard macro function is rereading.
+  ;; Its next lookup answers standard syntax, then the bypass clears.
+  (bypass nil))
+
+;;; A dispatching entry keeps its sub-characters, upcased, in TABLE.
+(defstruct (%macro-entry (:constructor %macro-entry (function non-terminating dispatching table))
+                         (:copier nil))
+  function non-terminating dispatching table)
 
 (defun %readtablep (x) (%readtable-p x))
 
@@ -787,7 +800,176 @@
     (error 'type-error :datum mode :expected-type '(member :upcase :downcase :preserve :invert)))
   (setf (%readtable-mode table) mode))
 
+(defun %copy-alist-cells (alist)
+  (loop for (key . value) in alist collect (cons key value)))
+
+(defun %copy-macro-entry (entry)
+  (%macro-entry (%macro-entry-function entry) (%macro-entry-non-terminating entry)
+                (%macro-entry-dispatching entry) (%copy-alist-cells (%macro-entry-table entry))))
+
 (defun %copy-readtable (&optional (source *readtable*) destination)
   (let ((result (or destination (%new-readtable))))
     (%set-readtable-case result (if source (%readtable-case source) :upcase))
+    (setf (%readtable-macros result)
+          (and source (loop for (char . entry) in (%readtable-macros source)
+                            collect (cons char (%copy-macro-entry entry))))
+          (%readtable-sharp result)
+          (and source (%copy-alist-cells (%readtable-sharp source))))
     result))
+
+;;; A NIL readtable designator names the standard syntax.
+(defun %designated-readtable (table)
+  (cond ((null table) (%new-readtable))
+        ((%readtable-p table) table)
+        (t (error 'type-error :datum table :expected-type 'readtable))))
+
+(defun %check-character (char)
+  (unless (characterp char)
+    (error 'type-error :datum char :expected-type 'character)))
+
+(defun %alist-cell (key alist)
+  (loop for cell in alist when (eq (car cell) key) return cell))
+
+(defun %macro-entry-of (char table)
+  (cdr (%alist-cell char (%readtable-macros table))))
+
+(defun %set-macro-entry (char entry table)
+  (setf (%readtable-macros table)
+        (loop for cell in (%readtable-macros table)
+              unless (eq (car cell) char) collect cell))
+  (when entry (push (cons char entry) (%readtable-macros table))))
+
+(defun %standard-macro-character-p (char)
+  (loop for c across "()'\";`,#" thereis (eq c char)))
+
+;;; Standard macro functions reread their own syntax through the shared
+;;; reader. Only the first lookup of that syntax skips the user entry, so
+;;; a wrapper can call the standard function it shadows and still see
+;;; its own definition in nested forms.
+(defun %read-standard-syntax (prefix stream &optional char sub)
+  (let* ((table *readtable*)
+         (saved (and (%readtable-p table) (%readtable-bypass table))))
+    (when (%readtable-p table) (setf (%readtable-bypass table) (cons char sub)))
+    (unwind-protect
+         ;; Preview links the reader library only into programs that read.
+         (funcall (fdefinition 'read)
+                  (make-concatenated-stream (make-string-input-stream prefix) stream) t nil t)
+      (when (%readtable-p table) (setf (%readtable-bypass table) saved)))))
+
+(defun %bypassed-p (table char sub)
+  (let ((bypass (%readtable-bypass table)))
+    (when (and bypass (if sub (and (eq char #\#) (eq (cdr bypass) (char-upcase sub)))
+                          (eq (car bypass) char)))
+      (setf (%readtable-bypass table) nil)
+      t)))
+
+(defun %standard-macro-function (char)
+  (if (eq char #\;)
+      (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values))
+      ;; CHAR, not C, names the syntax when another character copies it.
+      (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char))))
+
+(defun %standard-dispatch-function ()
+  (lambda (stream sub arg)
+    (%read-standard-syntax (with-output-to-string (out)
+                             (write-char #\# out)
+                             (when arg (princ arg out))
+                             (write-char sub out))
+                           stream nil (char-upcase sub))))
+
+(defun %set-macro-character (char function &optional non-terminating (table *readtable*))
+  (%check-character char)
+  ;; A NIL function leaves CHAR a constituent.
+  (%set-macro-entry char (and function (%macro-entry function non-terminating nil nil))
+                    (%designated-readtable table))
+  t)
+
+(defun %get-macro-character (char &optional (table *readtable*))
+  (%check-character char)
+  (let ((entry (%macro-entry-of char (%designated-readtable table))))
+    (cond (entry (values (%macro-entry-function entry) (%macro-entry-non-terminating entry)))
+          ((%standard-macro-character-p char)
+           (values (%standard-macro-function char) (eq char #\#)))
+          (t (values nil nil)))))
+
+(defun %make-dispatch-macro-character (char &optional non-terminating (table *readtable*))
+  (%check-character char)
+  (%set-macro-entry char (%macro-entry (lambda (stream c) (%read-dispatch stream c))
+                                       non-terminating t nil)
+                    (%designated-readtable table))
+  t)
+
+;;; Return the cell holding CHAR's sub-character alist, or signal.
+(defun %dispatch-owner (char table)
+  (let ((entry (%macro-entry-of char table)))
+    (cond ((and entry (%macro-entry-dispatching entry)) entry)
+          ((and (null entry) (eq char #\#)) nil)
+          (t (error "~S is not a dispatching macro character" char)))))
+
+(defun %dispatch-function (char sub table)
+  (let ((owner (%dispatch-owner char table)) (key (char-upcase sub)))
+    (cdr (%alist-cell key (if owner (%macro-entry-table owner) (%readtable-sharp table))))))
+
+(defun %set-dispatch-macro-character (char sub function &optional (table *readtable*))
+  (%check-character char)
+  (%check-character sub)
+  (when (digit-char-p sub) (error "Digit ~S cannot be a dispatch sub-character" sub))
+  (let* ((table (%designated-readtable table))
+         (owner (%dispatch-owner char table))
+         (key (char-upcase sub))
+         (alist (loop for cell in (if owner (%macro-entry-table owner) (%readtable-sharp table))
+                      unless (eq (car cell) key) collect cell)))
+    (push (cons key function) alist)
+    (if owner (setf (%macro-entry-table owner) alist) (setf (%readtable-sharp table) alist)))
+  t)
+
+(defun %get-dispatch-macro-character (char sub &optional (table *readtable*))
+  (%check-character char)
+  (%check-character sub)
+  (let ((table (%designated-readtable table)))
+    (or (%dispatch-function char sub table)
+        (and (eq char #\#) (not (digit-char-p sub))
+             (loop for c across "\\'(:|+-.BOXRP" thereis (eq c (char-upcase sub)))
+             (%standard-dispatch-function)))))
+
+(defun %read-dispatch (stream char)
+  (let ((arg nil) (sub nil))
+    (loop (setf sub (read-char stream t nil t))
+          (let ((digit (digit-char-p sub)))
+            (unless digit (return))
+            (setf arg (+ (* 10 (or arg 0)) digit))))
+    (let ((function (%dispatch-function char sub *readtable*)))
+      (cond (function (funcall function stream sub arg))
+            ((eq char #\#) (funcall (%standard-dispatch-function) stream sub arg))
+            (t (error 'reader-error :stream stream))))))
+
+(defun %set-syntax-from-char (to from &optional (to-table *readtable*) from-table)
+  (%check-character to)
+  (%check-character from)
+  (let ((entry (%macro-entry-of from (%designated-readtable from-table)))
+        (to-table (%designated-readtable to-table)))
+    (%set-macro-entry
+     to
+     (cond (entry (%copy-macro-entry entry))
+           ((%standard-macro-character-p from)
+            (%macro-entry (%standard-macro-function from) (eq from #\#) nil nil)))
+     to-table))
+  t)
+
+;;; Adapters for the shared reader. The empty case stays cheap because
+;;; tokens ask about every constituent character.
+(defun %user-reader-macro (char &optional sub)
+  (let ((table *readtable*))
+    (when (and (%readtable-p table) (not (%bypassed-p table char sub)))
+      (if sub
+          (and (or (%readtable-sharp table) (%readtable-macros table))
+               (%dispatch-function char sub table))
+          (and (%readtable-macros table)
+               (let ((entry (%macro-entry-of char table)))
+                 (and entry (%macro-entry-function entry))))))))
+
+(defun %user-terminator-p (char)
+  (let ((table *readtable*))
+    (and (%readtable-p table) (%readtable-macros table)
+         (let ((entry (%macro-entry-of char table)))
+           (and entry (not (%macro-entry-non-terminating entry)))))))
