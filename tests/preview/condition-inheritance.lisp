@@ -18,6 +18,25 @@
   (:report (lambda (c s) (format s "right ~D" (read-shared c)))))
 (define-condition diamond (left-branch right-branch) ())
 
+(defclass empty-box () ((item :accessor box-item)))
+(defclass default-box (empty-box) ())
+(defmethod slot-unbound (class (object default-box) name)
+  (if (eq name 'item) (values 42 :extra) (call-next-method)))
+
+(defun missing-value (object reader)
+  (handler-case (funcall reader object)
+    ((and cell-error unbound-slot) (c)
+      (list (eq object (unbound-slot-instance c)) (cell-error-name c)))))
+
+(defun unbound-slots ()
+  (let* ((*calls* 0) (c (make-condition 'diamond)) (box (make-instance 'empty-box))
+         (fallback (make-instance 'default-box)))
+    (values (missing-value c #'optional-value)
+            (missing-value c (lambda (obj) (slot-value obj 'optional)))
+            (missing-value box #'box-item)
+            (multiple-value-list (slot-value fallback 'item))
+            (slot-boundp fallback 'item))))
+
 (defun main ()
   (let* ((*calls* 0)
          (x (make-condition 'diamond))

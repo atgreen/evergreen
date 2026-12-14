@@ -453,6 +453,7 @@
       (:execute (funcall fn))
       (:condition
        (destructuring-bind (class parents order slots defaults report) name
+         (publish-condition-class s class parents order)
          (let ((plan (make-condition-plan :parents parents :precedence order :slots slots
                                           :defaults defaults :report report)))
            (setf (world-condition-plans w)

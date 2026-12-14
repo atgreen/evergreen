@@ -62,10 +62,15 @@
 (defun %slot-boundp (object name)
   (not (eq (%raw-slot object name) '%unbound)))
 
+(defun %standard-slot-unbound (next class object name)
+  (declare (ignore next class))
+  (error 'unbound-slot :instance object :name name))
+
 (defun %slot-value (object name)
   (let ((value (%raw-slot object name)))
-    (%require (not (eq value '%unbound)))
-    value))
+    (if (eq value '%unbound)
+        (values (slot-unbound (class-of object) object name))
+        value)))
 
 (defun %set-slot (object name value)
   (let ((fields (%condition-fields object)))
@@ -78,6 +83,7 @@
 (defun %stream-error-stream (c) (%slot-value c :stream))
 (defun %print-not-readable-object (c) (%slot-value c :object))
 (defun %cell-error-name (c) (%slot-value c :name))
+(defun %unbound-slot-instance (c) (%slot-value c :instance))
 (defun %file-error-pathname (c) (%slot-value c :pathname))
 (defun %package-error-package (c) (%slot-value c :package))
 (defun %type-error-datum (c) (%slot-value c :datum))
@@ -112,6 +118,8 @@
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
 (defun %report (condition)
+  (when (%match condition 'unbound-slot)
+    (return-from %report (format nil "Unbound slot ~S" (%cell-error-name condition))))
   (when (%match condition 'unbound-variable)
     (return-from %report (format nil "Unbound variable ~S" (%cell-error-name condition))))
   (when (%match condition 'undefined-function)

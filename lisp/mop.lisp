@@ -44,7 +44,11 @@
 
 (defun %classes-table ()
   (or (%read-cell '*class-table* nil)
-      (setf *class-table* (%make-class-table (lambda (x) x)))))
+      (let ((table (%make-class-table (lambda (x) x))))
+        (dolist (row (%condition-hierarchy))
+          (%install-class table 'standard-class (first row) (or (second row) '(t))
+                          (third row) nil))
+        (setf *class-table* table))))
 
 (defun %find-class (name &optional (errorp t) environment)
   (%require (and (symbolp name) (null environment)))

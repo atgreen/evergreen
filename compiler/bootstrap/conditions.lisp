@@ -288,6 +288,15 @@
           (unless (eq (first report) 'lambda) (error "Invalid condition report ~S" report))
           (setf (condition-plan-report plan) (helper (second report) (cddr report))))))))
 
+(defun publish-condition-class (s name parents order)
+  ;; The saved compiler shares its live class table with loaded code.
+  ;; Repeated loads of the same definition must retain class identity.
+  (when (world-resident (session-world s))
+    (let ((helpers (session-helpers s)))
+      (unless (funcall (gethash (standard-name s "FIND-CLASS") helpers) name nil)
+        (funcall (gethash (mop-symbol s "%DEFINE-CLASS") helpers)
+                 name parents order nil)))))
+
 (defun register-condition (s form loadp &optional now)
   (destructuring-bind (op name parents slots &rest options) form
     (declare (ignore op))
@@ -336,6 +345,8 @@
                           (condition-plan-defaults plan) (condition-plan-report plan))
                     (cons 'lambda (cddr ctor))))))
         (when now
+          (unless (session-native-file-p s)
+            (publish-condition-class s name bases order))
           (let ((ctor (condition-constructor s (cons (cons name plan) plans)
                                              name (gensym "CONDITION"))))
             (setf (gethash name (session-condition-constructors s))
@@ -348,6 +359,7 @@
                   ("PARSE-ERROR" "ERROR") ("STREAM-ERROR" "ERROR") ("END-OF-FILE" "STREAM-ERROR")
                   ("READER-ERROR" "PARSE-ERROR" "STREAM-ERROR") ("PROGRAM-ERROR" "ERROR")
                   ("CELL-ERROR" "ERROR") ("UNBOUND-VARIABLE" "CELL-ERROR")
+                  ("UNBOUND-SLOT" "CELL-ERROR")
                   ("UNDEFINED-FUNCTION" "CELL-ERROR") ("PRINT-NOT-READABLE" "ERROR")
                   ("SIMPLE-ERROR" "SIMPLE-CONDITION" "ERROR")
                   ("SIMPLE-WARNING" "SIMPLE-CONDITION" "WARNING")
@@ -356,6 +368,7 @@
                       ((equal (car spec) "PRINT-NOT-READABLE") '(:object))
                       ((equal (car spec) "STREAM-ERROR") '(:stream))
                       ((equal (car spec) "CELL-ERROR") '(:name))
+                      ((equal (car spec) "UNBOUND-SLOT") '(:instance))
                       ((equal (car spec) "FILE-ERROR") '(:pathname))
                       ((equal (car spec) "PACKAGE-ERROR") '(:package))
                       ((equal (car spec) "SIMPLE-CONDITION") '(:format-control :format-arguments)))))

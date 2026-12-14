@@ -242,29 +242,51 @@
                           '(t) '(0 :rest nil) nil))
     plan))
 
+(defun slot-unbound-plan (s)
+  (let ((plan (ensure-generic-plan s (standard-name s "SLOT-UNBOUND")
+                                   '(class instance name) '(0 nil nil) t nil)))
+    (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t t t))))
+                  (generic-plan-methods plan))
+      (install-method-row s plan :primary (condition-symbol s "%STANDARD-SLOT-UNBOUND")
+                          '(t t t) '(0 nil nil) nil))
+    plan))
+
+(defun emit-generic-entry (s plan)
+  (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
+         (signature (generic-plan-signature plan))
+         (name (generic-plan-name plan))
+         (rest (when (or (plusp (first signature)) (second signature)) (gensym))))
+    (install-definition s
+      `(,(standard-name s "DEFUN")
+        ,(or (library-binding s name) name)
+        (,@args ,@(when rest (list '&rest rest)))
+         (,(mop-symbol s "%DISPATCH") ',name (car ',(generic-plan-state plan))
+           (cdr ',(generic-plan-state plan))
+           ,(cond ((null args) rest)
+                  (rest `(list* ,@args ,rest))
+                  (t `(list ,@args))))) nil t)))
+
 (defun emit-initialization-state (s)
+  (install-definition s
+    `(,(standard-name s "DEFUN") ,(mop-symbol s "%CONDITION-HIERARCHY") ()
+      ',(loop for (name . plan) in (reverse (world-condition-plans (session-world s)))
+              collect (list name (condition-plan-parents plan) (condition-plan-precedence plan))))
+    nil t)
+  (emit-generic-entry s (slot-unbound-plan s))
   (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%INITIALIZATION-STATE") ()
       ',(generic-plan-state (initialization-plan s))) nil t))
 
 (defun emit-generic-entries (s)
+  ;; Register before the cold image enumerates generic functions. The
+  ;; MOP unit emits the entry even for the incremental compiler.
+  (slot-unbound-plan s)
   ;; The MOP library supplies the initialization entry and shares its
   ;; method set with MAKE-INSTANCE for applicable keyword validation.
-  (dolist (plan (remove (standard-name s "INITIALIZE-INSTANCE")
-                        (reverse (world-generics (session-world s))) :key #'generic-plan-name))
-    (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
-           (signature (generic-plan-signature plan))
-           (name (generic-plan-name plan))
-           (rest (when (or (plusp (first signature)) (second signature)) (gensym))))
-      (install-definition s
-        `(,(standard-name s "DEFUN")
-          ,(if (eq name (standard-name s "PRINT-OBJECT")) (mop-symbol s "%PRINT-OBJECT") name)
-          (,@args ,@(when rest (list '&rest rest)))
-           (,(mop-symbol s "%DISPATCH") ',name (car ',(generic-plan-state plan))
-             (cdr ',(generic-plan-state plan))
-             ,(cond ((null args) rest)
-                    (rest `(list* ,@args ,rest))
-                    (t `(list ,@args))))) nil t))))
+  (dolist (plan (reverse (world-generics (session-world s))))
+    (unless (member (generic-plan-name plan)
+                    (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "SLOT-UNBOUND")))
+      (emit-generic-entry s plan))))
 
 (defun register-class (s form now loadp env)
   (destructuring-bind (op name parents slots &rest options) form

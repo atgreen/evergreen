@@ -36,7 +36,19 @@ before it runs a predicate or handler. The [condition regression](../tests/previ
 signals a warning from inside SATISFIES and checks that only the outer
 cluster sees it. Handler expressions run once when establishing the
 binding, even when the predicate runs repeatedly.
-Shared class slots and generic accessor dispatch belong to eg2-9ts.1.
+
+The MOP library builds class objects from the condition plans in parent
+order. Resident definitions and FASL load actions also publish the class
+before a reader needs it. Condition fields retain their own storage.
+Reading an unbound field through a reader or SLOT-VALUE calls the
+SLOT-UNBOUND generic function with the class, object and slot name.
+The standard primary method signals UNBOUND-SLOT, a CELL-ERROR carrying
+the original instance and name. A specialized method can return a value
+without binding the slot. Only its primary value reaches the reader.
+The [slot regression](../tests/preview/condition-inheritance.lisp) covers
+both storage paths. The [saved REPL test](../tests/asdf/repl.py) checks
+class identity after loading a source-free FASL. Updating parent links
+on a changed condition definition remains open in eg2-j4d7.
 
 ## Restart support in the compiler preview
 

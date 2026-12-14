@@ -67,6 +67,8 @@
 
 (defun %class-instance-p (object name)
   (cond ((%instance-p object) (%inherits-name (%instance-class object) name))
+        #+egcl
+        ((%condition-p object) (not (null (member name (%condition-classes object)))))
         ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
         #+egcl
         ((and (functionp object) (%generic-state object))
@@ -137,7 +139,9 @@
 (defun %slot-value (object name)
   (let* ((fields (%slot-fields object name))
          (value (svref fields (%required-offset fields name))))
-    (if (eq value '%unbound) (error "Unbound slot ~S" name) value)))
+    (if (eq value '%unbound)
+        (values (slot-unbound (class-of object) object name))
+        value)))
 
 (defun %write-slot (object name value)
   (let ((fields (%slot-fields object name)))

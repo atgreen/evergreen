@@ -36,6 +36,20 @@ with tempfile.TemporaryDirectory() as directory:
     assert session.returncode == 0 and session.stderr.splitlines() == ["caught"], session
     assert session.stdout.splitlines() == ["42", "NIL"], session
 
+    # Condition readers and class lookup must share an identity even
+    # when only the FASL survives into a new process.
+    pending = work / "pending.lisp"
+    pending.write_text("(define-condition pending (error) ((payload :reader read-payload)))")
+    run('(compile-file "pending.lisp")')
+    pending.unlink()
+    assert run("""(load "pending.fasl")
+(let ((c (make-condition 'pending)))
+  (handler-case (read-payload c)
+    (unbound-slot (x)
+      (list (eq c (unbound-slot-instance x)) (cell-error-name x)
+            (eq (class-of c) (find-class 'pending))))))
+""") == ["T", "(T PAYLOAD T)"]
+
     output = run("""(list (*) (* -3) (* 4 -3 2 -1) (* -2 2305843009213693952)
       (* 3/5 -2/7) (apply #'* '(2 3/2 4))
       (let ((i 1)) (* (incf i) (incf i) i)))

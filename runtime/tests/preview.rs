@@ -2950,6 +2950,10 @@ fn condition_precedence_and_slots() {
                 Ok("20\n20\n1\n1\n35\nNIL\nNIL\n7\n1\nNIL\nNIL\nT\n13\n13\nT\nNIL\n35\nT\nT\n"),
             ),
             ("inherited-report", Err("unhandled DIAMOND: right 20")),
+            (
+                "unbound-slots",
+                Ok("(T OPTIONAL)\n(T OPTIONAL)\n(T ITEM)\n(42)\nNIL\n"),
+            ),
             ("dynamic-report", Err("unhandled DERIVED-DEFAULT: 8 at 10")),
             ("pressure", Ok("(999)\n")),
         ] {
