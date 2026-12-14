@@ -196,9 +196,14 @@ with tempfile.TemporaryDirectory() as directory:
 (let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
 """)
     assert output[:3] == ["T", "T", "(7 7)"] and output[-1] == "(8 8)", output
+    output = run("""(list -4/6 +8/2 0/7 #xA/B #2r-11/101)
+(let ((*read-base* 16)) (read-from-string "a/10"))
+(list (symbolp '|1/2|) (symbolp '1/FOO))
+""")
+    assert output == ["(-2/3 4 0 10/11 -3/5)", "5/8", "4", "(T T)"], output
     literals = work / "literals.lisp"
     literals.write_text("""(defun literal-words ()
-  (list most-negative-fixnum most-positive-fixnum
+  (list most-negative-fixnum most-positive-fixnum 1/2 (car '(-4/6))
         (egcl-prim:single-bits -0.0f0)
         (egcl-prim:double-low 0.1d0)
         (egcl-prim:single-bits (car '(1.5f0)))
@@ -207,7 +212,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('(progn (compile-file "literals.lisp") :compiled)\n') == [":COMPILED"]
     literals.unlink()
     assert run('(load "literals.fasl") (literal-words)\n') == [
-        "T", "(-4611686018427387904 4611686018427387903 2147483648 2576980378 1069547520 2147483648)"
+        "T", "(-4611686018427387904 4611686018427387903 1/2 -2/3 2147483648 2576980378 1069547520 2147483648)"
     ]
 
     # Load native modifier binders without source or a live compiler session.

@@ -16,6 +16,13 @@
       (assert (equal (namestring (aref copy 0)) "lib/λ.lisp"))
       (assert (eq (aref copy 0) (aref copy 1))))
     (assert (equal (parse "(#xB8 #X-ff #o17 #B+11 #36rZ #2R101)") '(184 -255 15 3 35 5)))
+    (assert (equal (parse "(-4/6 +8/2 0/7 #xA/B #2r-11/101)") '(-2/3 4 0 10/11 -3/5)))
+    (let ((*read-base* 16))
+      (assert (= 5/8 (parse "a/10"))))
+    (dolist (token '("/" "1/" "/2" "1/a" "1/-2" "1/2/3" "|1/2|"))
+      (assert (symbolp (parse token))))
+    (assert (handler-case (progn (parse "1/0") nil) (error () t)))
+    (assert (= 42 (parse "#+missing 1/0 42")))
     ;; Compare bit patterns, including the sign of zero and halfway cases.
     (dolist (token '("-0.0e0" ".5" "1.s0" "+123f-1" "-0d0" "1.L+4"
                      "1.000000059604644775390625" "1.000000059604644775390626"

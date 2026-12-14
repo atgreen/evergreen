@@ -167,6 +167,20 @@
                          ((member marker '(#\S #\F)) nil)
                          (t (member *read-default-float-format* '(double-float long-float)))))))
 
+(defun ratio-token (s radix)
+  ;; A sign belongs only to the numerator. Validate both fields before
+  ;; parsing, so names such as 1/FOO remain ordinary symbols in base ten.
+  (let ((slash (position #\/ s)))
+    (when slash
+      (let ((start (if (find (char s 0) "+-") 1 0)))
+        (when (and (< start slash) (< (1+ slash) (length s))
+                   (loop for i from start below (length s)
+                         always (or (= i slash) (digit-char-p (char s i) radix))))
+          (let ((n (parse-integer s :end slash :radix radix))
+                (d (parse-integer s :start (1+ slash) :radix radix)))
+            (when (zerop d) (error "Zero denominator in ~A" s))
+            (/ n d)))))))
+
 (defun token (w stream &optional fresh radix)
   (let ((bars nil) (escaped nil) (colons nil)
         (mode (readtable-case *readtable*)) (upper nil) (lower nil) (letters nil)
@@ -200,7 +214,7 @@
              (unless *suppress*
                (unless (and (<= 2 radix 36) (not escaped))
                  (error "Invalid radix integer ~A in base ~D" s radix))
-               (parse-integer s :radix radix)))
+               (or (ratio-token s radix) (parse-integer s :radix radix))))
             ((and (not escaped) (equal s ".")) +dot+)
             (*suppress* nil)
             ((and (zerop (length s)) (not escaped)) (error "Empty token"))
@@ -211,6 +225,8 @@
                     (and (< start (length s))
                          (every (lambda (c) (digit-char-p c *read-base*)) (subseq s start)))))
              (parse-integer s :radix *read-base*))
+            ((and (not escaped) (not *feature-expression*) (null colons)
+                  (ratio-token s *read-base*)))
             ((and (not escaped) (not *feature-expression*) (null colons)
                   (find (char s 0) "+-.0123456789") (decimal-token s)))
             ((null colons)
