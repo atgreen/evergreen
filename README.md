@@ -32,26 +32,29 @@ A call between tiers needs no bytecode interpreter.
 
 ### Build from source on x86-64 Linux
 
-Install Git, Bash, a C compiler and linker, a Rust toolchain with Cargo
-and Rust 2024 support, and SBCL for the initial bootstrap.
+Install Git, GNU Make, Bash, a C compiler and linker, a Rust toolchain with
+Cargo and Rust 2024 support, and SBCL for the initial bootstrap.
+
+Run `make` to build EGCL with ASDF and UIOP. The build runs Cargo offline,
+so fetch the locked dependencies before the first build.
 
 ```sh
 git clone https://github.com/atgreen/evergreen.git
 cd evergreen
 cargo fetch --locked
-compiler/bootstrap/build-cold.sh --bundle
+make
 target/release/egcl --version
 echo '(+ 40 2)' | target/release/egcl
 ```
 
 The last command prints `42`. Copy `target/release/egcl` anywhere on a
 compatible system. The bundled session needs no source tree, separate core
-file or SBCL. A direct Cargo build produces the internal `egcl-bootstrap`
-runtime. Rerun the bootstrap script to update the bundled executable.
+file or SBCL. After editing the source, run `make` again to rebuild.
 
 ### Run your first Lisp function
 
-Start `target/release/egcl` with no arguments.
+Run `make repl` from the checkout to build if needed and start the REPL.
+You can also run `target/release/egcl` directly.
 
 ```lisp
 CL-USER> (defun bump (x) (+ x 1))
@@ -141,8 +144,8 @@ T2 can decline unsupported code. The
 [automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
 runs separately from the REPL. An [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
 can also promote hot functions from its saved application between inputs.
-Set `EGCL_AUTO_T2=background` on a `--bundle --profile` build to compile
-them on a dedicated thread while the REPL continues running.
+Run `make profile`, then `EGCL_AUTO_T2=background target/release/egcl`
+to compile hot functions on a dedicated thread while the REPL continues running.
 The [early SBCL comparison](bench/early.md)
 covers selected kernels on one machine. See the [validation plan](docs/validation.md)
 for broader performance and FASL loading goals.
@@ -178,7 +181,7 @@ The workspace version in [Cargo.toml](Cargo.toml) supplies both
 
 ```sh
 cargo test --release --lib
-python3 tests/asdf/repl.py
+make test-asdf
 python3 tests/asdf/diagnostics.py
 tests/selfhost/rebuild.sh
 ```
@@ -191,11 +194,10 @@ and a small Lisp program with expected and actual results.
 
 ### Compile a lambda without SBCL
 
-On Linux x86-64, build the compiler image once with SBCL and Rust
-(with Cargo dependencies already cached). Then give EGCL a new lambda.
+The `make` build above also creates `build/compiler.cold`. Give EGCL a new
+lambda using that image.
 
 ```sh
-compiler/bootstrap/build-cold.sh
 PATH=/nonexistent target/release/egcl --cold build/compiler.cold '(lambda (x) (+ x 1))' 41
 # 42
 target/release/egcl --cold build/compiler.cold '(lambda (x) (loop repeat 3 do (incf x) finally (return x)))' 3
