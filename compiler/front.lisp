@@ -5,6 +5,14 @@
 
 (defstruct core-function name arity minimum rest-p homes operations types notinline trip-tests (recovery :all))
 
+(define-condition t2-decline (error)
+  ((name :initarg :name :reader decline-name)
+   (site :initarg :site :reader decline-site)
+   (operation :initarg :operation :reader decline-operation))
+  (:report (lambda (c stream)
+             (format stream "~A cannot lower ~S at Core site ~D. Use --tier T1."
+                     (decline-name c) (decline-operation c) (decline-site c)))))
+
 (defun fasl-core (core)
   (vector (core-function-arity core) (core-function-minimum core)
           (core-function-rest-p core) (core-function-homes core)
@@ -154,7 +162,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("PRINT-OBJECT" "FIND-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))

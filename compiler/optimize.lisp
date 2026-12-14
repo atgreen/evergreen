@@ -22,14 +22,6 @@
 (defvar *graph-emitter* nil)
 (defvar *profile-receiver* nil)
 
-(define-condition t2-decline (error)
-  ((name :initarg :name :reader decline-name)
-   (site :initarg :site :reader decline-site)
-   (operation :initarg :operation :reader decline-operation))
-  (:report (lambda (c stream)
-             (format stream "~A cannot lower ~S at Core site ~D. Use --tier T1."
-                     (decline-name c) (decline-operation c) (decline-site c)))))
-
 (defun check-t2-support (core)
   "Decline a known unsupported operation before constructing a variant.
 Unknown operations are malformed Core and must remain compiler errors."

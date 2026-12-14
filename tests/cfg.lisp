@@ -1,6 +1,23 @@
 (in-package #:egcl.xc)
 (defun test-ssa (core) (build-pruned-ssa core 11 1))
 
+;; Use host bignums as an independent oracle for the resident compiler's
+;; immutable sets, including removal of an entire high word.
+(flet ((encode (n)
+         (loop with set = 0 for i below (integer-length n)
+               when (logbitp i n) do (setf set (mask-combine :union set (mask-bit i)))
+               finally (return set))))
+  (let ((cases (list 0 1 (1- (ash 1 62)) (ash 1 62) (ash 1 123)
+                     (logior 7 (ash 1 124) (ash 1 1025)))))
+    (dolist (a cases)
+      (assert (equal (mask-variables (encode a))
+                     (loop for i below (integer-length a) when (logbitp i a) collect i)))
+      (dolist (b cases)
+        (let ((x (encode a)) (y (encode b)))
+          (assert (equal (mask-combine :union x y) (encode (logior a b))))
+          (assert (equal (mask-combine :intersection x y) (encode (logand a b))))
+          (assert (equal (mask-combine :difference x y) (encode (logandc2 a b)))))))))
+
 (defun at-site (cfg site)
   (or (find-if (lambda (b)
                  (find site (bb-instructions b) :key #'instruction-id))
@@ -202,9 +219,9 @@
                           (3 :constant 4096 5) (4 :label first) (5 :poll)
                           (6 :label skip) (7 :return 4096))))))
   (check-dominance cfg)
-  (assert (logbitp 4096 (bb-phis (at-site cfg 4))))
-  (assert (logbitp 4096 (bb-phis (at-site cfg 6))))
-  (assert (= 2 (logcount (bb-phis (at-site cfg 6)))))
+  (assert (mask-member-p 4096 (bb-phis (at-site cfg 4))))
+  (assert (mask-member-p 4096 (bb-phis (at-site cfg 6))))
+  (assert (= 2 (length (mask-variables (bb-phis (at-site cfg 6))))))
   (let ((poll (second (bb-instructions (at-site cfg 5)))))
     (setf (instruction-live-before poll) 0
           (resume-state-bindings (instruction-before poll)) nil)

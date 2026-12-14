@@ -152,6 +152,7 @@
   x)
 
 (defun %lognot (x) (- -1 x))
+(defun %logandc2 (x y) (logand x (%lognot y)))
 
 (defun %logior (&rest numbers)
   (let ((inverse -1))

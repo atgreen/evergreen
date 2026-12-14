@@ -2,6 +2,43 @@
 ;;; fallthrough only. No analysis relies on a label preceding its users.
 (in-package #:egcl.xc)
 
+;;; An immutable live set is a nonnegative fixnum or a low word paired
+;;; with a nonempty higher set. The final cdr is a fixnum.
+;;; Canonical zero matters because empty recovery states differ from NIL.
+(defconstant +mask-width+ 62)
+
+(defun mask-bit (v)
+  (if (< v +mask-width+) (ash 1 v)
+      (cons 0 (mask-bit (- v +mask-width+)))))
+
+(defun mask-member-p (v mask)
+  (cond ((< v +mask-width+) (logbitp v (if (consp mask) (car mask) mask)))
+        ((consp mask) (mask-member-p (- v +mask-width+) (cdr mask)))))
+
+(defun mask-combine (kind a b)
+  (cond ((and (integerp a) (integerp b))
+         (ecase kind
+           (:union (logior a b))
+           (:intersection (logand a b))
+           (:difference (logandc2 a b))))
+        (t
+         (let ((lo (mask-combine kind (if (consp a) (car a) a)
+                                      (if (consp b) (car b) b)))
+               (hi (mask-combine kind (if (consp a) (cdr a) 0)
+                                      (if (consp b) (cdr b) 0))))
+           (if (eql hi 0) lo (cons lo hi))))))
+
+(defun mask-variables (mask)
+  (let ((base 0) (vars nil))
+    (loop
+      (let ((bits (if (consp mask) (car mask) mask)))
+        (loop until (zerop bits) do
+          (push (+ base (1- (integer-length (logand bits (- bits))))) vars)
+          (setf bits (logand bits (1- bits)))))
+      (unless (consp mask) (return (nreverse vars)))
+      (incf base +mask-width+)
+      (setf mask (cdr mask)))))
+
 (defstruct instruction
   id op args contract reads writes immediate depth next-depth
   uses defs live-before live-after inputs results before after tag-hint layout-hint)
@@ -287,10 +324,10 @@
       (let ((depth (bb-depth b)))
         (assert depth)
         (flet ((read-var (v)
-                 (unless (logbitp v (bb-kill b))
-                   (setf (bb-use b) (logior (bb-use b) (ash 1 v)))))
+                 (unless (mask-member-p v (bb-kill b))
+                   (setf (bb-use b) (mask-combine :union (bb-use b) (mask-bit v)))))
                (write-var (v)
-                 (setf (bb-kill b) (logior (bb-kill b) (ash 1 v)))))
+                 (setf (bb-kill b) (mask-combine :union (bb-kill b) (mask-bit v)))))
           (dolist (inst (bb-instructions b))
             (let* ((contract (instruction-contract inst))
                    (kind (egcl.abi::core-contract-effect contract))
@@ -327,10 +364,10 @@
       (setf (aref pending (bb-index b)) nil)
       (let ((out 0))
         (dolist (edge (bb-outgoing b))
-          (setf out (logior out (bb-live-in (arc-to edge)))))
+          (setf out (mask-combine :union out (bb-live-in (arc-to edge)))))
         (setf (bb-live-out b) out)
-        (let ((in (logior (bb-use b) (logandc2 out (bb-kill b)))))
-          (unless (= in (bb-live-in b))
+        (let ((in (mask-combine :union (bb-use b) (mask-combine :difference out (bb-kill b)))))
+          (unless (equal in (bb-live-in b))
             (setf (bb-live-in b) in)
             (loop for edge in (bb-incoming b) for from = (arc-from edge)
                   unless (aref pending (bb-index from)) do
@@ -340,22 +377,22 @@
     (let ((live (bb-live-out b)))
       (dolist (inst (reverse (bb-instructions b)))
         (setf (instruction-live-after inst) live)
-        (dolist (v (instruction-defs inst)) (setf live (logandc2 live (ash 1 v))))
-        (dolist (v (instruction-uses inst)) (setf live (logior live (ash 1 v))))
+        (dolist (v (instruction-defs inst)) (setf live (mask-combine :difference live (mask-bit v))))
+        (dolist (v (instruction-uses inst)) (setf live (mask-combine :union live (mask-bit v))))
         (setf (instruction-live-before inst) live))
-      (assert (= live (bb-live-in b)))))
+      (assert (equal live (bb-live-in b)))))
   cfg)
 
 (defun place-phis (cfg)
   ;; Propagate all definitions for a block together. A new phi is itself
   ;; a definition for the next frontier. Include only live incoming values.
-  (let ((work (loop for b in (cfg-blocks cfg) when (plusp (bb-kill b))
+  (let ((work (loop for b in (cfg-blocks cfg) when (not (eql 0 (bb-kill b)))
                     collect (cons b (bb-kill b)))))
     (loop while work for (b . defs) = (pop work) do
       (dolist (join (bb-frontier b))
-        (let ((added (logandc2 (logand defs (bb-live-in join)) (bb-phis join))))
-          (when (plusp added)
-            (setf (bb-phis join) (logior (bb-phis join) added))
+        (let ((added (mask-combine :difference (mask-combine :intersection defs (bb-live-in join)) (bb-phis join))))
+          (when (not (eql 0 added))
+            (setf (bb-phis join) (mask-combine :union (bb-phis join) added))
             (push (cons join added) work))))))
   cfg)
 

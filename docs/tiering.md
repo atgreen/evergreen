@@ -159,6 +159,7 @@ On Linux x86-64, build a separate instrumented REPL and run the probe with
 compiler/bootstrap/build-asdf-repl.sh --profile
 python3 tests/asdf/profile.py
 python3 tests/asdf/linked-core.py
+python3 tests/asdf/ssa.py
 ```
 
 `target/release/egcl-asdf-profile` counts entries and loop backedges in
@@ -195,11 +196,19 @@ checks operand contracts and returns fresh operation lists. Only revision
 one of the original linked unit is available. Check the current binding
 and revision before using a body for promotion.
 
-The offline round-trip test restores the application, re-emits all
-4,644 T1 objects in the measured build and compares their complete bytes
-against the executable. Keeping Core increased the profile executable
-from 28,385,968 to 49,813,360 bytes on Linux x86-64. The ordinary build
-omits this archive.
+The offline round-trip test restores the application, re-emits every
+T1 object and compares its complete bytes against the executable. Before
+adding SSA, keeping Core increased the profile executable from 28,385,968
+to 49,813,360 bytes on Linux x86-64. The ordinary build omits this archive.
+
+The resident compiler includes the same CFG and pruned SSA passes used
+by the hosted compiler. The SSA probe restores the application offline,
+builds a graph for each linked definition and checks the entry count of
+each analysis and verification pass against the unit header. In the first
+Linux x86-64 build this covered 5,043 graphs and 209,146 blocks, including
+529 definitions with more than 62 homes. Graph construction is explicitly
+requested by the probe. Promotion still requires downstream optimization,
+native emission and publication in the running application.
 
 ### Native profile collection
 
@@ -481,6 +490,12 @@ Checked arithmetic commits its output and effect on the success edge.
 The miss retains the old definitions. Terminal transfer edges leave the
 activation. Local catch and cleanup transfers also have successors
 within the current function.
+
+Liveness and phi sets use a nonnegative fixnum for the low 62 variables.
+Wider sets pair that word with an immutable higher set. Dropping the last
+high bit collapses the pair to its low word, so structural equality detects
+convergence and zero denotes the empty set. NIL means no recovery state.
+This also covers effect and packet variables beyond the last tagged home.
 
 The verifier checks the renamed graph against block liveness, packet
 depths, definition order, dominator intervals and recovery keys. Before

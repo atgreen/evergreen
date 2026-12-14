@@ -245,7 +245,7 @@ The signed comparison already established I < N and both fixnum tags."
           (when (and source (instruction-before inst))
             (let ((old (gethash source sites)))
               (unless (and old (= (instruction-depth old) (instruction-depth inst))
-                           (zerop (logandc2 (instruction-live-before old)
+                           (eql 0 (mask-combine :difference (instruction-live-before old)
                                             (instruction-live-before inst))))
                 (return-from check-group-recovery nil)))))))
     (setf (cfg-original cfg) (cfg-core original) (cfg-origins cfg) origins)
