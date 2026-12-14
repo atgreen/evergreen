@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf install -y rpm-build cargo rust gcc sbcl diffutils && dnf clean all
+WORKDIR /tmp
+CMD ["sh", "-ec", "rpmbuild --define '_topdir /tmp/build' --rebuild /input.src.rpm && cp /tmp/build/RPMS/x86_64/*.rpm /output/"]

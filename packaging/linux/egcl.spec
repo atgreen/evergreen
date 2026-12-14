@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+# EGCL's compiler, REPL and ASDF image follow the ELF sections.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+
+Name: egcl
+Version: @VERSION@
+Release: 1
+Summary: Evergreen Common Lisp development preview
+License: GPL-3.0-or-later WITH Classpath-exception-2.0
+URL: https://github.com/atgreen/evergreen
+ExclusiveArch: x86_64
+Source0: %{name}-%{version}.tar.gz
+BuildRequires: cargo >= 1.85
+BuildRequires: rust >= 1.85
+BuildRequires: gcc
+BuildRequires: sbcl
+BuildRequires: diffutils
+BuildRequires: /usr/bin/bash
+
+%description
+Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
+This test build is intended for use with trusted code.
+
+%prep
+%setup -q
+
+%build
+export CARGO_HOME="$PWD/.cargo-home"
+export CARGO_NET_OFFLINE=true
+export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
+compiler/bootstrap/build-cold.sh --bundle
+
+%install
+install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
+install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/egcl/LICENSE
+install -Dm644 LICENSE.classpath-exception %{buildroot}%{_datadir}/licenses/egcl/LICENSE.classpath-exception
+
+%check
+cmp target/release/egcl %{buildroot}%{_bindir}/egcl
+echo '(list (+ 40 2) (stringp (asdf:asdf-version)))' | env PATH=/nonexistent %{buildroot}%{_bindir}/egcl > result
+grep -Fx '(42 T)' result
+
+%files
+%{_bindir}/egcl
+%license %{_datadir}/licenses/egcl
