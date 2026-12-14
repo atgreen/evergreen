@@ -3,19 +3,23 @@
 
 ;;; Adapted from Evergreen lib/fibers.lisp. Keep entry values and failure
 ;;; packets on the Lisp heap so every join can replay the same result.
-(defstruct (%fiber (:constructor %new-fiber (name entry size lock)) (:copier nil))
-  name entry size lock id carrier group packet cancelled pins)
-(defstruct (%scheduler-group (:constructor %new-group (lock finish-lock)) (:copier nil))
-  lock finish-lock carrier-list queue fibers closed stopping finished results failure idle-error)
+(defstruct (%fiber (:constructor %new-fiber (name entry size lock session)) (:copier nil))
+  name entry size lock session id carrier group packet cancelled pins)
+(defstruct (%scheduler-group (:constructor %new-group (lock finish-lock session)) (:copier nil))
+  lock finish-lock session carrier-list queue fibers closed stopping finished results failure idle-error)
 
 (defun %check-fiber (fiber)
   (unless (%fiber-p fiber)
     (error 'type-error :datum fiber :expected-type 'egcl-fiber:fiber))
+  (unless (eq (%fiber-session fiber) (%thread-handle 0))
+    (error "Fiber belongs to an earlier runtime session"))
   fiber)
 
 (defun %check-group (group)
   (unless (%scheduler-group-p group)
     (error 'type-error :datum group :expected-type 'egcl-fiber:scheduler-group))
+  (unless (eq (%scheduler-group-session group) (%thread-handle 0))
+    (error "Scheduler group belongs to an earlier runtime session"))
   group)
 
 (defun %current-fiber () (%thread-op 14))
@@ -53,7 +57,7 @@
   (%check-fiber fiber)
   (cond ((eq fiber (%current-fiber)) :running)
         ((null (%fiber-id fiber)) :created)
-        ((or (%fiber-packet fiber) (not (%thread-alive-p (%fiber-id fiber)))) :dead)
+        ((or (%fiber-packet fiber) (not (eq (%thread-op 2 (%fiber-id fiber)) 0))) :dead)
         ((%thread-op 19 (%fiber-id fiber)) :suspended)
         (t :runnable)))
 (defun %fiber-alive-p (fiber) (not (eq :dead (%fiber-state fiber))))
@@ -115,7 +119,7 @@
                                   (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
                                     (apply function arguments))))
                       (error (condition) (cons nil condition)))))))
-    (%thread-op 20 (%new-fiber name entry (or stack-size 524288) (%make-mutex)))))
+    (%thread-op 20 (%new-fiber name entry (or stack-size 524288) (%make-mutex) (%thread-handle 0)))))
 
 (defun %list-all-fibers ()
   (coerce (%thread-op 21) 'list))
@@ -145,8 +149,8 @@
       (egcl-thread:with-mutex ((%fiber-lock fiber) :waitp nil)
         (when (%fiber-packet fiber) (return (%fiber-packet fiber)))
         (let ((id (%fiber-id fiber)))
-          (when (and id (not (%thread-alive-p id)))
-            (let ((packet (%join-thread id)))
+          (when (and id (not (eq (%thread-op 2 id) 0)))
+            (let ((packet (%join-execution id nil)))
               (setf (%fiber-packet fiber) packet)
               (return packet)))))
       (when (%expired start timeout) (return nil))
@@ -182,7 +186,7 @@
       (when (%fiber-group fiber) (error "Fiber is already scheduled"))
       (let* ((queue (or (%scheduler-group-queue group) (%scheduler-group-carrier-list group)))
              (carrier (car queue))
-             (id (%thread-op 13 #'%dispatch-fiber fiber (%fiber-size fiber) carrier)))
+             (id (%thread-op 13 #'%dispatch-fiber fiber (%fiber-size fiber) (%registered-key carrier))))
         (unless id (error "Cannot allocate fiber stack"))
         (setf (%fiber-group fiber) group)
         (setf (%fiber-carrier fiber) carrier)
@@ -209,7 +213,7 @@
       (error 'type-error :datum idle-hook :expected-type '(or function symbol))))
   (dolist (fiber fibers)
     (unless (eq :created (%fiber-state fiber)) (error "Fiber is already scheduled")))
-  (let ((group (%new-group (%make-mutex) (%make-mutex))))
+  (let ((group (%new-group (%make-mutex) (%make-mutex) (%thread-handle 0))))
     (handler-case
         (progn
           (dotimes (i carrier-count)

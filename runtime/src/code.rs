@@ -810,6 +810,7 @@ pub struct Window {
     pub conses: ConsSpace,
     pub numbers: Numbers,
     pub last_deopts: usize,
+    team: team::Team,
     packets: Packets,
     inline_data: Vec<usize>,
     environment_writable: bool,
@@ -946,6 +947,7 @@ impl Window {
             conses,
             numbers: Numbers::default(),
             last_deopts: 0,
+            team: team::Team::default(),
             packets: Packets::default(),
             inline_data: Vec::new(),
             environment_writable: false,
@@ -1982,6 +1984,7 @@ impl Window {
         // Prefix, padded argv and execution remain live through the synchronous call.
         let status = unsafe {
             team::enter(
+                &mut self.team,
                 &mut exec,
                 callable,
                 args.len(),

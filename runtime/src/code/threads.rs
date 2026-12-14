@@ -182,6 +182,13 @@ pub(super) unsafe fn dispatch(
     let mut roots = slots.to_vec();
     roots.extend_from_slice(ctx.external);
     roots.extend(packets.roots().chain(parent.local_roots()).map(|v| *v));
+    // The synchronous child has no team of its own. Publish the
+    // parent's quiescent handles with the other external roots.
+    let team_start = roots.len();
+    let team = unsafe { exec.team.cast::<super::team::Team>().as_ref() };
+    if let Some(team) = team {
+        team.trace(|root| roots.push(*root));
+    }
     let mut child_chain = parent.child();
     let mut child_packets = Packets::default();
     let mut context = PollContext {
@@ -236,7 +243,12 @@ pub(super) unsafe fn dispatch(
     exec.cons_end = child.cons_end;
     exec.poll_requested = child.poll_requested;
     exec.deopts += child.deopts;
-    let (homes, rest) = roots.split_at(slots.len());
+    if let Some(team) = team {
+        let mut updated = roots[team_start..].iter();
+        team.trace(|root| *root = *updated.next().unwrap());
+        assert!(updated.next().is_none());
+    }
+    let (homes, rest) = roots[..team_start].split_at(slots.len());
     slots.copy_from_slice(homes);
     let (external, private) = rest.split_at(ctx.external.len());
     ctx.external.copy_from_slice(external);

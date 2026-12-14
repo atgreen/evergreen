@@ -277,7 +277,7 @@
             (declare (ignore env))
             (let ((arg (second form)))
               (cond
-                ((member arg '("%READ-FUNCTION" "%INSTALL-MACRO-QUERY") :test #'equal)
+                ((member arg '("%READ-FUNCTION" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((equal arg "%FILL-LITERAL-TABLE")
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))

@@ -26,13 +26,27 @@
 
 ;;; EGCL-THREAD lifecycle. Handles are opaque runtime identities. A status
 ;;; of zero is live, one is a normal return and two is a failed worker.
-(defun %current-thread () (%thread-op 0))
-(defun %thread-name (thread) (%thread-op 3 thread))
-(defun %thread-alive-p (thread) (eq (%thread-op 2 thread) 0))
+(defstruct (%thread (:constructor %new-thread (key)) (:copier nil)) key)
+
+(defun %thread-handle (key)
+  ;; Installation returns the winner if another execution looked up
+  ;; this thread while the descriptor was being allocated.
+  (or (%thread-op 23 key) (%thread-op 23 key (%new-thread key))))
+
+(defun %registered-key (thread)
+  (when (%thread-p thread)
+    (let ((key (%thread-key thread)))
+      (when (eq thread (%thread-op 23 key)) key))))
+
+(defun %current-thread () (%thread-handle (%thread-op 0)))
+(defun %live-team-p () (%thread-op 24))
+(defun %thread-name (thread) (%thread-op 3 (%registered-key thread)))
+(defun %thread-alive-p (thread) (eq (%thread-op 2 (%registered-key thread)) 0))
 (defun %thread-yield () (%thread-op 6))
 (defun %all-threads ()
-  (let ((threads (list 0)) (id 0))
-    (loop while (setq id (%thread-op 4 id)) do (push id threads))
+  (let ((threads (list (%thread-handle 0))) (id 0))
+    (loop while (setq id (%thread-op 4 id)) do
+      (let ((handle (%thread-handle id))) (when handle (push handle threads))))
     (nreverse threads)))
 
 (defun %make-thread (function &key name)
@@ -41,7 +55,9 @@
   (let ((thunk (if (symbolp function) (symbol-function function) function)))
     (unless (functionp thunk)
       (error 'type-error :datum function :expected-type '(or function symbol)))
-    (or (%thread-op 1 thunk name) (error "Could not start native thread"))))
+    (let ((id (%thread-op 1 thunk name)))
+      (unless id (error "Could not start native thread"))
+      (%thread-handle id))))
 
 (defun %timeout-start (timeout)
   (unless (or (null timeout) (and (realp timeout) (not (minusp timeout))))
@@ -53,6 +69,9 @@
 
 (defun %join-thread (thread &key timeout)
   (when (eq thread (%current-thread)) (error "Cannot join the current thread"))
+  (%join-execution (%registered-key thread) timeout))
+
+(defun %join-execution (thread timeout)
   (let ((start (%timeout-start timeout)))
     (loop
       (let ((status (%thread-op 2 thread)))
