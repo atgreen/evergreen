@@ -96,7 +96,22 @@ def graph_sizes(data, bodies, ir=None):
         # Measure the storage cost of the flat instruction vectors separately
         # from their operands. Count node IDs once within each action graph.
         words = {edges[i][4] for i in cores}
-        targets = {j for i in words for j in edges[i]}
+        # Schema 3 pairs an octet stream with a dictionary. The wide
+        # fallback and schema 2 both use a single vector of graph edges.
+        targets = set()
+        for i in words:
+            if kinds[i] in (2, 19):
+                stream, dictionary = edges[i]
+                assert kinds[stream] == 12 and kinds[dictionary] in (6, 15)
+                payload = sizes[stream] - 5
+                assert payload % 2 == 0
+                ir["packed_slots"] += payload // 2
+                ir["wire_bytes"] += sizes[i] + sizes[stream] + sizes[dictionary]
+                ir["packed_bytes"] += payload
+                ir["dictionary_bytes"] += 8 * len(edges[dictionary])
+                targets.update(edges[dictionary])
+            else:
+                targets.update(edges[i])
         ir["bodies"] += bodies
         ir["vectors"] += len(words)
         ir["vectors_reachable_without_core"] += len(words & live)
@@ -105,6 +120,8 @@ def graph_sizes(data, bodies, ir=None):
         for j in targets & live:
             ir[f"shared_targets_tag_{kinds[j]}"] += 1
         for i in words:
+            if kinds[i] in (2, 19):
+                continue
             assert kinds[i] in (6, 15)
             ir["wire_bytes"] += sizes[i]
             ir["slot_bytes"] += 8 * len(edges[i])

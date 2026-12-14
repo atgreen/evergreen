@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[4] == 3 and original[10:12] == bytes([46, 2])
+    assert original[4] == 3 and original[10:12] == bytes([47, 3])
     for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         data[offset] ^= 1
@@ -62,13 +62,11 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     at = original.index(opcode) + len(opcode) - 4
     assert original[56:at].count(b"EMG1") > 1
 
-    def bad_operands(name, replacement, index=None):
+    def bad_operands(name, replacement, index=None, token=None):
         damaged = bytearray(original)
         damaged[at:at + 4] = replacement
         if index is not None:
-            # Use a valid graph edge to the opcode in place of a number.
-            # The section and every node reference remain well formed.
-            damaged[index:index + 2] = copy_id.to_bytes(2, "little")
+            damaged[index:index + 2] = token.to_bytes(2, "little")
         damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
         (consumer / name).write_bytes(damaged)
 
@@ -85,17 +83,28 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     _, tail = edges[name_cell]
     bodies, _ = edges[tail]
     vectors = [edges[edges[body][1]][4] for body in edges[bodies]]
-    words = next(i for i in vectors if copy_id in edges[i])
-    assert nodes[words][0][0] == 15
+    words, dictionary = next(edges[i] for i in vectors if copy_id in edges[edges[i][1]])
+    assert nodes[words][0][0] == 12
     base = start + 8 + sum(len(record) for record, _ in nodes[:words]) + 5
-    pos = edges[words].index(copy_id)
-    # Confirm the two-home COPY signature and that neither field
-    # already refers to the opcode.
-    assert pos >= 2 and nodes[edges[words][pos - 2]][0] == bytes([14, 4, 0])
-    assert all(nodes[edges[words][pos + j]][0][0] == 14 for j in (1, 2))
+    tokens = nodes[words][0][5:]
+    ids = [int.from_bytes(tokens[i:i + 2], "little") for i in range(0, len(tokens), 2)]
+    copy_token = 32768 + edges[dictionary].index(copy_id)
+    pos = ids.index(copy_token)
+    assert pos >= 2 and ids[pos - 2] == 4
+    assert all(ids[pos + j] < 32768 for j in (1, 2))
     dst = base + 2 * (pos + 1)
-    bad_operands("home", b"COPY", dst)
-    bad_operands("unsigned", b"CALL", dst + 2)
+    bad_operands("home", b"COPY", dst, copy_token)
+    bad_operands("unsigned", b"CALL", dst + 2, copy_token)
+    bad_operands("dictionary", b"COPY", dst, 32768 + len(edges[dictionary]))
+    # Extend only the octet payload by one byte. Keep the graph, file
+    # length and checksum consistent so preflight reaches the odd count.
+    odd = bytearray(original)
+    odd[base:base] = b"\0"
+    for where in (44, start - 4, base - 4):
+        size = int.from_bytes(odd[where:where + 4], "little")
+        odd[where:where + 4] = (size + 1).to_bytes(4, "little")
+    odd[48:52] = zlib.adler32(odd[52:]).to_bytes(4, "little")
+    (consumer / "odd").write_bytes(odd)
     (consumer / "truncated").write_bytes(original[:-1])
     # Add an unreferenced node to a real graph. A skipped check would
     # let the original package action execute. Keep all framing valid.
@@ -139,7 +148,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     trace = run(consumer, """
 (defun main ()
   (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object"
-                  "surplus" "missing" "home" "unsigned" BAD-NODES))
+                  "surplus" "missing" "home" "unsigned" "dictionary" "odd" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")

@@ -422,6 +422,34 @@ with tempfile.TemporaryDirectory() as directory:
   (coerce (egcl.xc::pack-fasl-sections parts) 'list))
 """)
     assert output == ["(2 0 0 0 255 255 4 3 2 1 0 0 0 0)"], output
+    # Exercise the wire codec independently of opcode arities. Check the
+    # immediate cutoff, shared private labels and dictionary overflow.
+    output = run("""(in-package :egcl.xc)
+(let* ((label (make-symbol "L")) (op (list 32767 :label label 32768 label -1))
+       (fields (fasl-core-fields (make-core-function :operations (list op))))
+       (words (aref fields 4)))
+  (list (length (cdr words))
+        (equal (coerce (fasl-core-words (car words) (cdr words)) 'list)
+               (cons (length op) op))))
+(let* ((op (loop for i from 32768 below 65537 collect i))
+       (fields (fasl-core-fields (make-core-function :operations (list op)))))
+  (list (simple-vector-p (aref fields 4)) (length (aref fields 4))))
+""")
+    assert output[-2:] == ["(4 T)", "(T 32770)"], output
+    # Bounded copies include overlap, exact ends and failure without mutation.
+    output = run("""(let ((v (make-array 4097 :element-type '(unsigned-byte 8) :initial-element 1)))
+  (setf (aref v 0) 42)
+  (list (eq v (egcl-prim:copy-octets v 1 v 0 4096))
+        (aref v 1) (aref v 2)
+        (eq v (egcl-prim:copy-octets v 4097 v 4097 0))
+        (egcl-prim:copy-octets v 0 v 0 4097)
+        (egcl-prim:copy-octets v 0 v 2 4096)
+        (egcl-prim:copy-octets v 2 v 0 4096)
+        (egcl-prim:copy-octets v -1 v 0 1)
+        (egcl-prim:copy-octets v 0 #(1) 0 1)
+        (aref v 0)))
+""")
+    assert output == ["(T 42 1 T NIL NIL NIL NIL NIL 42)"], output
     # Chaining a partial block must respect the exact range and seed.
     output = run("""(let ((v (make-array 65537 :element-type '(unsigned-byte 8) :initial-element 255)))
   (list (egcl-prim:adler32-block v 1 65537 305419896)

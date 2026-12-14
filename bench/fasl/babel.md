@@ -1280,3 +1280,60 @@ taskset -c 3 python3 bench/fasl/profile.py "$lab" --babel --request \
   --collections "$lab/gc.csv" >"$lab/time.csv"
 python3 bench/fasl/collections_report.py egcl="$lab/gc.csv"
 ```
+
+## Compact Core operands in schema 3
+
+Compare 933dddf and schema 3 using the original pinned ports. Use
+loader_pair.py --babel on CPU 3, with a release ASDF image from each
+clean archive, then loader_report.py. Every cached process reused 51
+unchanged files and verified the UTF-8 round trip. Rebuild caches
+when changing schemas. The primitive version also changed to 47.
+
+| Measurement | Schema 2 | Schema 3 |
+|---|---:|---:|
+| Cache bytes | 14,394,938 | 14,134,070 |
+| Core-only graph bytes | 1,991,123 | 1,730,841 |
+| Instruction payload including dictionary slots | 5,818,752 B | 1,635,928 B |
+| Median cached peak RSS | 146,764 KiB | 141,296 KiB |
+| Median clean peak RSS | 305,484 KiB | 299,560 KiB |
+
+The --layout probe found 727,344 packed words in all 1,056 bodies.
+The instruction payload counts 1,454,688 octets and 181,240 bytes of
+dictionary slots. It excludes object headers, the pair and referents.
+The same 477 symbol entries remain reachable from outside Core.
+
+[Five CPU 4 pairs](babel-core16-clean.csv) ran babel.trial under
+/usr/bin/time -f %M in a new HOME per build and pair, using Python
+Random(2026).sample on [before, after] for each pair. Sample 0 builds
+and loads. Sample 1 reuses the same cache from a fresh process.
+The clean medians were 9.57 and 9.43 s, paired ratio 0.984 (range
+0.957–1.008). This measures the complete empty-cache request, with
+no claim of byte equality across schemas. Other tests ran concurrently.
+
+[21 release pairs](babel-core16-pairs.csv) gave cached medians of
+397.26 and 400.13 ms, paired ratio 1.0001 (bootstrap 95% interval
+0.9981–1.0090). The two clean requests overlapped another CPU 3 job
+and are excluded. A [separate 21 pairs](babel-core16-repeat.csv)
+gave 413.94 and 411.22 ms, ratio 0.9966 (0.9775–1.0035).
+Including first use in that repeat gave 416.99 and 414.21 ms, ratio
+0.9970 (0.9778–1.0034). Keep this change for the measured space
+savings. Neither trial establishes faster cached loads.
+
+The first prototype expanded tokens into a shared scratch vector for
+validation and used a hash lookup per opcode. Its paired ratio was
+1.0414 (1.0353–1.0471). Bounded byte copies and private keyword
+caches alone still gave 1.0187 (1.0045–1.0368). Preflight now reads
+tokens in place and uses addition for byte offsets. T1 currently
+lowers multiplication to a general helper even for a factor of two.
+
+A [fresh implementation comparison](babel-core16-cpu3.csv) gave cached
+medians of 418.55 ms for EGCL and 152.86 ms for SBCL. The single clean
+requests took 9.44 and 1.55 s. The loader still needs substantial work.
+
+Repeating the [load-only probe](babel-core16-load.csv) above on CPU 3
+still reported four collections in the loader and two outside it.
+The [collection totals](babel-core16-gc.csv) include 42,040,736 bytes
+of variable object allocation and 18,911,184 bytes of cons allocation
+through the final collection of each cached process. These had been
+46,286,288 and 18,097,088 bytes. Short-lived dictionary and validation
+objects partly offset the smaller retained representation.

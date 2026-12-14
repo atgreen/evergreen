@@ -533,7 +533,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 46. Layout 12 identifies packed bit vectors.
+primitive version 47. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -673,3 +673,13 @@ are fixnums. A valid slice of at most 65,536 bytes returns the updated
 state, preserving the input exactly for an empty slice. Invalid input
 returns NIL. The helper cannot collect. Lisp carries the vector and
 integer state across loop polls. Rebuild images and FASLs for version 46.
+
+
+Primitive version 47 adds COPY-OCTETS through INSTALL-CODE mode 2.
+The arguments are a destination simple octet vector and offset, a
+source simple octet vector and offset, and a count up to 4096. All
+three numbers must be nonnegative fixnums. Both ranges must fit the
+logical lengths. Empty ranges at the end are valid. The helper returns
+the destination on success and NIL without mutation on failure.
+It snapshots the source block before writing, including for overlap.
+Larger transfers poll between blocks in Lisp. Rebuild images and FASLs.

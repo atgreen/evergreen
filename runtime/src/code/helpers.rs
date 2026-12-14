@@ -175,6 +175,28 @@ impl Arena {
     }
 }
 
+// Bound non-polling work. A small temporary keeps the two heap borrows
+// disjoint even when copying overlapping ranges of the same leaf object.
+fn copy_octets(heap: &mut ConsSpace, args: &[usize]) -> Option<usize> {
+    let &[dst, to, src, from, count] = args else {
+        return None;
+    };
+    if (to | from | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let n = count >> 1;
+    let mut block = [0u8; 4096];
+    let bytes = heap.objects.octet_slice(src)?.get(from >> 1..)?.get(..n)?;
+    block[..n].copy_from_slice(bytes);
+    let out = heap
+        .objects
+        .octet_slice_mut(dst)?
+        .get_mut(to >> 1..)?
+        .get_mut(..n)?;
+    out.copy_from_slice(&block[..n]);
+    Some(dst)
+}
+
 fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
     let &[vector, start, end, state] = args else {
         return None;
@@ -216,6 +238,9 @@ pub(super) unsafe extern "C" fn install(
         let arena = context.helpers.as_deref_mut().ok_or(LoadError::Format)?;
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         heap.advance(exec.cons_next);
+        if mode == 2 {
+            return Ok(copy_octets(heap, args).unwrap_or_else(|| heap.nil()));
+        }
         if mode == 1 {
             return Ok(adler_block(heap, args).unwrap_or_else(|| heap.nil()));
         }

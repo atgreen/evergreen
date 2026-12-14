@@ -44,21 +44,30 @@ time so later redefinitions remain visible. Emit a nested body before
 its parent and add only the local callable to the parent's links.
 Symbols and literals retain their identity across the action.
 
-Core schema 2 uses the same flat instruction vector as the saved
-compiler image. Schema 1 files must be rebuilt. The nine fields in
-order are arity, minimum, rest flag, home count, instructions, types,
-NOTINLINE sites, trip tests and recovery data. Each instruction starts
-with a count of the following words, including site ID and opcode.
-The words are ordinary graph references. An uninterned branch label
-has the same identity at its definition and all uses. Core and the
-native pools can refer to the same literal.
+Core schema 3 retains the nine fields of the saved compiler image in
+order (arity, minimum, rest flag, home count, instructions, types,
+NOTINLINE sites, trip tests and recovery data). Rebuild older files.
+Each instruction starts with the count of following words, including
+the site ID and opcode.
 
-Preflight walks graph indices before materialization. It looks up
-existing keyword opcodes and checks each instruction with the shared
-operand decoder in validation mode. It skips collecting SSA reads but
-still checks frame bounds, packet destinations and immediates.
-A temporary argument list grows to the largest arity
-in one action. Its suffixes are reused.
+The instruction field normally pairs a simple octet vector with a
+simple dictionary vector. Read the bytes as little-endian 16-bit
+tokens. Values below 32768 denote themselves. Subtract 32768 from
+any other token to get its dictionary index. The writer assigns
+indices in first-use order by EQ. Entries are normal action graph
+objects, including uninterned symbols shared with native pools.
+Bodies needing more than 32768 dictionary entries use the original
+flat vector of graph references instead. Linked compiler images
+continue to use flat vectors.
+
+Preflight reads tokens directly, rejecting partial words and invalid
+indices even for opaque operands. It looks up existing keyword
+opcodes before interning symbols. Private keyword entries cache the
+operand contract without modifying shared symbol descriptions.
+Independent operands are checked in place. The shared operand decoder
+checks packet combinations and overlapping destinations in validation
+mode. A temporary argument list grows to the largest arity in one
+action. Its suffixes are reused.
 
 After preflight the loader consumes each action's private node vector
 as its object table. Integers are already final. Conses and general

@@ -4,18 +4,56 @@
 
 (defvar *loaded-core* nil)
 
+(defun fasl-core-fields (core)
+  ;; Small words are unsigned immediates. Everything else stays in the
+  ;; ordinary action graph, including objects shared with literal pools.
+  (let* ((fields (packed-core-fields core)) (words (aref fields 4))
+         (bytes (make-array (* 2 (length words)) :element-type '(unsigned-byte 8)))
+         (refs (make-array 16 :adjustable t :fill-pointer 0))
+         (ids (make-hash-table :test #'eq)) (upper (byte 8 8)) (at 0))
+    (dotimes (i (length words))
+      (let* ((x (aref words i))
+             (v (if (typep x '(unsigned-byte 15)) x
+                    (or (gethash x ids)
+                        (progn
+                          (when (eql (length refs) 32768)
+                            (return-from fasl-core-fields fields))
+                          (setf (gethash x ids) (+ 32768 (vector-push-extend x refs))))))))
+        (setf (aref bytes at) (logand v 255)
+              (aref bytes (1+ at)) (if (typep v '(unsigned-byte 8)) 0 (ldb upper v)))
+        (incf at 2)))
+    (setf (aref fields 4) (cons bytes (coerce refs 'simple-vector)))
+    fields))
+
+(defun fasl-core-words (bytes refs)
+  (unless (evenp (length bytes)) (error "Odd FASL Core size"))
+  (let* ((n (ash (length bytes) -1))
+         (words (make-array n)) (high (metadata-high-bytes))
+         (limit (+ 32768 (length refs))) (p 0))
+    (dotimes (i n)
+      (let ((v (+ (aref bytes p) (aref high (aref bytes (1+ p))))))
+        (setf (aref words i)
+              (cond ((typep v '(unsigned-byte 15)) v)
+                    ((typep (- limit v) '(integer 1 4294967295)) (aref refs (- v 32768)))
+                    (t (error "Invalid FASL Core dictionary index")))))
+      (incf p 2))
+    words))
+
 (defun loaded-core (fn)
   ;; A redefinition can leave older callers holding the previous function.
   ;; Each optimizer gets private operation lists for that exact callable.
   (let ((record (and *loaded-core* (gethash fn *loaded-core*))))
     (when record
-      (let ((body (cdr record)))
-        (values (unpack-core-fields (car record) (aref body 1)) (aref body 0))))))
+      (let* ((body (cdr record)) (fields (copy-seq (aref body 1))) (words (aref fields 4)))
+        (when (consp words)
+          (setf (aref fields 4)
+                (fasl-core-words (car words) (cdr words))))
+        (values (unpack-core-fields (car record) fields) (aref body 0))))))
 
 (defun fasl-header ()
   (list 0 69 71 70 3 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
-        egcl.abi::+primitive-version+ 2)) ; Core schema
+        egcl.abi::+primitive-version+ 3)) ; Core schema
 
 (defun fasl-word (out n)
   (unless (typep n '(unsigned-byte 32)) (error "FASL field overflow"))
@@ -77,7 +115,7 @@
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
     (labels ((collect-body (bytes pools core)
                (push bytes objects)
-               (push (vector pools (packed-core-fields core)) bodies)
+               (push (vector pools (fasl-core-fields core)) bodies)
                (prog1 (list :local next) (incf next)))
              (emit-body (kind key lambda-form)
                (install-cold-helper s lambda-form *source-environment* #'collect-body)
@@ -177,7 +215,7 @@
          (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
-(defun check-fasl-core (nodes count)
+(defun check-fasl-core (nodes count high)
   ;; Inspect raw EMG1 edges before interning any symbols. The action is
   ;; (kind name bodies), with a #(pools fields) pair for each native body.
   (let* ((name-cell (aref nodes (cdr (aref nodes 0))))
@@ -190,8 +228,7 @@
       (return-from check-fasl-core nil))
     (unless (and (eq (car bodies) :vector) (= count (length (second bodies))))
       (error "Missing FASL body"))
-    (let ((contracts (make-array (length nodes) :initial-element nil))
-          (scratch (make-array 8 :adjustable t :fill-pointer 0)))
+    (let ((scratch (make-array 8 :adjustable t :fill-pointer 0)))
       ;; All arities share suffixes of one temporary operand list.
       ;; DECODE-OPERANDS consumes it synchronously and never mutates it.
       (vector-push-extend nil scratch)
@@ -201,17 +238,27 @@
                                 (or (not size) (= size (length (second node)))))
                      (error "Invalid FASL Core vector"))
                    (second node)))
-               (contract (index)
-                 (or (aref contracts index)
-                     (let ((node (aref nodes index)))
-                       (unless (and (eq (car node) :symbol) (equal (second node) "KEYWORD"))
-                         (error "Invalid FASL opcode"))
+               (resolve (index)
+                 ;; Keyword entries get a private contract cache. No action
+                 ;; may mutate descriptions shared by the file dictionary.
+                 (let* ((ids (fields index nil)) (v (make-array (length ids))))
+                   (dotimes (i (length ids) v)
+                     (let ((node (aref nodes (aref ids i))))
+                       (setf (aref v i)
+                             (if (and (consp node) (eq (car node) :symbol)
+                                      (equal (second node) "KEYWORD"))
+                                 (vector (third node) nil)
+                                 node))))))
+               (contract (entry)
+                 (unless (simple-vector-p entry) (error "Invalid FASL opcode"))
+                 (or (aref entry 1)
+                     (progn
                        ;; Cache a direct walk only for independent fields.
                        ;; Packet combinations and overlapping destinations
                        ;; still require the shared operand decoder.
-                       (let* ((schema (egcl.abi::core-contract (find-symbol (third node) :keyword)))
+                       (let* ((schema (egcl.abi::core-contract (find-symbol (aref entry 0) :keyword)))
                               (roles (egcl.abi::core-contract-roles schema)))
-                         (setf (aref contracts index)
+                         (setf (aref entry 1)
                                (if (and (not (eq :combine (egcl.abi::core-contract-packet schema)))
                                         (loop for role in roles
                                               always (member role '(:dst :src :imm :u32 :inputs))))
@@ -221,44 +268,63 @@
           (let* ((body (fields (aref (second bodies) i) 2))
                  (core (fields (aref body 1) 9))
                  (homes (aref nodes (aref core 3)))
-                 (words (fields (aref core 4) nil))
-                 (end (length words)) (at 0))
-            (unless (and (typep homes '(unsigned-byte 32)) (plusp end))
-              (error "Invalid FASL Core header"))
-            (loop until (eq at end) do
-              (let ((n (aref nodes (aref words at))))
-                (unless (and (typep n '(integer 2 4294967295))
-                             (typep (- (- end at) n) '(integer 1 4611686018427387903))
-                             (typep (aref nodes (aref words (1+ at))) '(unsigned-byte 32)))
-                  (error "Invalid FASL instruction"))
-                (let ((schema (contract (aref words (+ at 2)))) (arity (- n 2)))
-                  (incf at 3)
-                  (if (consp schema)
-                      (let ((limit (+ at arity)))
-                        (dolist (role (cdr schema))
-                          (if (eq role :inputs)
-                              (loop until (eq at limit) do
-                                (egcl.abi::check-core-home (aref nodes (aref words at)) homes)
+                 (record (aref nodes (aref core 4))) (at 0))
+            (let* ((packed (integerp (car record)))
+                   (data (when packed (aref nodes (car record))))
+                   (bytes (when packed
+                            (unless (eq (car data) :octets) (error "Invalid FASL Core bytes"))
+                            (second data)))
+                   (refs (resolve (if packed (cdr record) (aref core 4))))
+                   (bound (+ 32768 (length refs)))
+                   (end (if packed (ash (length bytes) -1) (length refs))))
+              (when (and packed (oddp (length bytes))) (error "Odd FASL Core size"))
+              (unless (and (typep homes '(unsigned-byte 32)) (plusp end))
+                (error "Invalid FASL Core header"))
+              ;; Every token, including an opaque immediate, must be
+              ;; checked before the first load action can run.
+              (macrolet ((token (index)
+                           `(if packed
+                                (let* ((offset ,index) (p (+ offset offset))
+                                       (v (+ (aref bytes p) (aref high (aref bytes (1+ p))))))
+                                  (cond ((typep v '(unsigned-byte 15)) v)
+                                        ((typep (- bound v) '(integer 1 4294967295))
+                                         (aref refs (- v 32768)))
+                                        (t (error "Invalid FASL Core dictionary index"))))
+                                (aref refs ,index))))
+                (loop until (eq at end) do
+                  (let ((n (token at)))
+                    (unless (and (typep n '(integer 2 4294967295))
+                                 (typep (- (- end at) n) '(integer 1 4611686018427387903))
+                                 (typep (token (1+ at)) '(unsigned-byte 32)))
+                      (error "Invalid FASL instruction"))
+                    (let ((schema (contract (token (+ at 2)))) (arity (- n 2)))
+                      (incf at 3)
+                      (if (consp schema)
+                          (let ((limit (+ at arity)))
+                            (dolist (role (cdr schema))
+                              (if (eq role :inputs)
+                                  (loop until (eq at limit) do
+                                    (egcl.abi::check-core-home (token at) homes)
+                                    (incf at))
+                                  (progn
+                                    (when (eq at limit) (error "Missing Core operand ~S" role))
+                                    (case role
+                                      (:imm (token at))
+                                      (:u32 (unless (typep (token at) '(unsigned-byte 32))
+                                              (error "Invalid Core unsigned operand")))
+                                      (otherwise
+                                       (egcl.abi::check-core-home (token at) homes)))
+                                    (incf at))))
+                            (unless (eq at limit) (error "Surplus Core operands")))
+                          (progn
+                            (loop while (typep (- arity (length scratch)) '(integer 0 4294967295)) do
+                              (vector-push-extend (cons nil (aref scratch (1- (length scratch)))) scratch))
+                            (let ((args (aref scratch arity)))
+                              (loop for cell on args do
+                                (let ((value (token at)))
+                                  (setf (car cell) (unless (eq value null-node) value)))
                                 (incf at))
-                              (progn
-                                (when (eq at limit) (error "Missing Core operand ~S" role))
-                                (case role
-                                  (:imm nil)
-                                  (:u32 (unless (typep (aref nodes (aref words at)) '(unsigned-byte 32))
-                                          (error "Invalid Core unsigned operand")))
-                                  (otherwise
-                                   (egcl.abi::check-core-home (aref nodes (aref words at)) homes)))
-                                (incf at))))
-                        (unless (eq at limit) (error "Surplus Core operands")))
-                      (progn
-                        (loop while (typep (- arity (length scratch)) '(integer 0 4294967295)) do
-                          (vector-push-extend (cons nil (aref scratch (1- (length scratch)))) scratch))
-                        (let ((args (aref scratch arity)))
-                          (loop for cell on args do
-                            (let ((value (aref nodes (aref words at))))
-                              (setf (car cell) (unless (eq value null-node) value)))
-                            (incf at))
-                          (egcl.abi::decode-operands schema args homes nil)))))))))))))
+                              (egcl.abi::decode-operands schema args homes nil)))))))))))))))
 
 (defun apply-fasl-action (s action objects data)
   (destructuring-bind (kind name bodies) action
@@ -350,7 +416,7 @@
                       (error "Invalid FASL object"))
                     (setf (aref objects i) span)))
                 (let ((nodes (decode-metadata nil data (car metadata) (cdr metadata) high symbols)))
-                  (check-fasl-core nodes count)
+                  (check-fasl-core nodes count high)
                   (push (cons nodes objects) actions))))))
         (let ((previous (world-current w)))
           (unwind-protect

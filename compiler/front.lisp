@@ -246,6 +246,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     when pkg collect (intern "%REQUIRE" pkg))))
            (packages (world-package-library (session-world s)))
            (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" (lookup-package (session-world s) "EGCL-PRIM")))
+           (copy-octets (find-symbol "COPY-OCTETS" (lookup-package (session-world s) "EGCL-PRIM")))
            (adler (find-symbol "ADLER32-BLOCK" (lookup-package (session-world s) "EGCL-PRIM")))
            (installer (find-symbol "INSTALL-CODE" (lookup-package (session-world s) "EGCL-PRIM")))
            (numeric-primitives
@@ -866,6 +867,10 @@ slots. Assign each ID before following any edge, including backedges."
                ((eq (car x) pinned-index)
                 (unless (= (length x) 2) (error "PINNED-SYMBOL-INDEX needs a symbol"))
                 (new :symbol-cell 8 (expr (second x) vars)))
+               ((eq (car x) copy-octets)
+                (unless (= (length x) 6)
+                  (error "COPY-OCTETS needs target, offset, source, offset and count"))
+                (apply #'new :install-code 2 (inputs (cdr x) vars)))
                ((eq (car x) adler)
                 (unless (= (length x) 5)
                   (error "ADLER32-BLOCK needs octets, start, end and checksum"))
