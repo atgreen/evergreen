@@ -600,6 +600,17 @@
               (,setf ,i (+ ,i 1))))
            ,result)))))
 
+(defvar *ash-right* (make-symbol "ASH-RIGHT"))
+
+(defun transform-ash (form env)
+  ;; The checked Core operation takes a positive magnitude. Decline
+  ;; before negating counts outside its range, including MIN-FIXNUM.
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+    (if (and (= 2 (length args)) (typep (second args) '(integer -62 -1)))
+        (list *ash-right* (first args) (- (second args)))
+        form)))
+
 (defun transform-parity (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
@@ -791,6 +802,7 @@
   (setf (gethash (standard-name s "IDENTITY") (session-compiler-macros s)) #'transform-identity)
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
+  (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
   (dolist (name '("ODDP" "EVENP"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-parity))
   (dolist (scan *sequence-scans*)

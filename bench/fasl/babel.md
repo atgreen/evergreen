@@ -1959,3 +1959,41 @@ The [separate babel.py comparison](babel-pages-cpu3.csv) on CPU 3
 gave cached medians of 307.78 ms for EGCL and 148.97 ms for SBCL.
 Single empty-cache requests including dependency loads took 7.87 s
 and 1.50 s.
+
+## Constant right shifts in shared Core
+
+SBCL's x86-64 fast-ash-c/fixnum=>fixnum uses SAR and a tag mask for
+small constant right shifts. EGCL can skip the ASH wrapper for literal
+counts from -62 through -1. The existing checked Core operation still
+takes a count operand. Hash table code can use ordinary ASH now.
+
+Compare against a64846f on Linux x86-64 with unmodified ports. Other
+builds and tests ran concurrently on separate CPUs. In [21 cached
+pairs](babel-constant-ash-pairs.csv) with loader_pair.py --babel on CPU 3,
+ASDF medians were 305.59 and 303.56 ms. The median paired ratio was
+0.9953 (bootstrap 95% interval 0.9728–1.0006). Through first use the
+ratio was 0.9952 (0.9739–1.0009). In [five babel_rss.py pairs](babel-constant-ash-rss.csv)
+on CPU 4 clean medians were 7.71 and 7.59 seconds with a paired ratio
+of 0.9815 (range 0.9551–1.0048). Neither establishes a speedup.
+
+Repeat the CPU 6 request and collection probes above. Compare single
+clean requests and medians of three cached requests. Sum GC phases
+within each request. Differences in these individual samples include
+system noise.
+
+| Phase | [Before](babel-constant-ash-before-time.csv) | [After](babel-constant-ash-after-time.csv) |
+|---|---:|---:|
+| Clean emission, ms | 3899.21 | 3785.96 |
+| Clean processing, ms | 1424.30 | 1352.51 |
+| Clean encoding, ms | 587.02 | 561.09 |
+| Clean GC, ms | 1065.44 | 979.95 |
+| Clean collections | [120](babel-constant-ash-before-gc.csv) | [119](babel-constant-ash-after-gc.csv) |
+| Cached GC, ms | 44.23 | 39.56 |
+| Cached collections | 5 | 5 |
+
+With mapping order fixed as above, compare build_pair.build outputs
+after fingerprint normalization. Only numbers.fasl, strings.fasl and
+enc-jpn.fasl changed. Two candidate builds matched across all 51 files.
+The [separate CPU 3 comparison](babel-constant-ash-cpu3.csv) including
+dependencies gave cached medians of 317.28 ms for EGCL and 156.38 ms
+for SBCL. Single clean requests took 7.88 and 1.68 seconds respectively.

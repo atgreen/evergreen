@@ -4,6 +4,10 @@
   (let ((xs (list 1 2 3 4)) (pairs nil)
         (v (make-array 4 :element-type '(unsigned-byte 8) :initial-element 0)))
     (values
+     (let ((calls 0))
+       (list (ash (progn (incf calls) -257) -8) calls
+             (funcall #'ash -4611686018427387904 -62)
+             (ash 4611686018427387903 -62)))
      (loop for n in '(-4611686018427387904 -257 -1 0 255 256 4611686018427387903)
            collect (loop for distance in '(0 -1 -8 -31 -60 -61 -62 -63 -64 -4611686018427387904)
                          collect (ash n distance)))

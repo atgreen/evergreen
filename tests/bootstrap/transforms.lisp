@@ -1,5 +1,22 @@
 (in-package #:egcl.xc)
 
+(let* ((s (new-session)) (env (environment s))
+       (names (list (standard-name s "ASH"))))
+  (flet ((parse (text)
+           (with-input-from-string (in text) (read-target (session-world s) in))))
+    (dolist (text '("(ash n -8)" "(funcall #'ash n -62)"))
+      (let* ((form (parse text))
+             (core (lower-seed s (list (parse "defun") (parse "probe") (list (parse "n")) form) nil))
+             (ops (core-function-operations core)))
+        (assert (= 1 (count :ash-right ops :key #'second)))
+        (assert (not (find :call ops :key #'second)))
+        (assert (eq form (expand-for-core form (environment s :shadowed names))))
+        (assert (eq form (expand-for-core form (environment s :notinline names))))
+        (assert (eq form (expand-for-core form env :compiler-macros nil)))))
+    (dolist (text '("(ash n)" "(ash n -1 t)" "(ash n x)" "(ash n 0)" "(ash n 1)"
+                    "(ash n -63)" "(ash n -4611686018427387904)"))
+      (let ((form (parse text))) (assert (eq form (expansion-step form env t)))))))
+
 ;; Count expansion at the source site inside the native loop. Lowering
 ;; both SSA variants from this core must never invoke the expander again.
 (let* ((s (new-session))

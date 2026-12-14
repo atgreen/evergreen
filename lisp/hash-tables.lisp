@@ -5,10 +5,10 @@
   test capacity buckets entries (count 0) free)
 
 (defun %directory (words)
-  (make-array (%ash-right (+ words 1023) 10) :initial-element nil))
+  (make-array (ash (+ words 1023) -10) :initial-element nil))
 
 (defun %page (directory index size)
-  (let ((i (%ash-right index 10)))
+  (let ((i (ash index -10)))
     (or (aref directory i)
         (setf (aref directory i)
               (make-array (if (typep size '(integer 0 1024)) size 1024)
@@ -91,12 +91,12 @@
 
 (defun %find-entry (table key hash)
   (let* ((index (logand hash (- (%table-capacity table) 1)))
-         (heads (aref (%table-buckets table) (%ash-right index 10)))
+         (heads (aref (%table-buckets table) (ash index -10)))
          (pages (%table-entries table))
          (entry (if heads (aref heads (logand index 1023))))
          (previous nil) (found nil))
     (loop while (if found nil entry) do
-      (let* ((page (aref pages (%ash-right entry 10))) (at (logand entry 1023))
+      (let* ((page (aref pages (ash entry -10))) (at (logand entry 1023))
              (candidate (aref page (+ at 1))))
         (if (or (eq key candidate)
                 (and (eq hash (aref page at))
@@ -133,10 +133,10 @@
             (dotimes (j (length heads))
               (let ((entry (aref heads j)))
                 (loop while entry do
-                  (let* ((page (aref entries (%ash-right entry 10)))
+                  (let* ((page (aref entries (ash entry -10)))
                          (at (logand entry 1023)) (next (aref page (+ at 3)))
                          (index (logand (aref page at) (- capacity 1)))
-                         (out (aref buckets (%ash-right index 10))) (k (logand index 1023)))
+                         (out (aref buckets (ash index -10))) (k (logand index 1023)))
                     (setf (aref page (+ at 3)) (aref out k)
                           (aref out k) entry entry next)))))))))
     (setf (%table-entries table) entries (%table-buckets table) buckets
@@ -172,10 +172,10 @@
           (let* ((at (logand entry 1023))
                  (next (aref page (+ at 3))))
             (if previous
-                (setf (aref (aref entries (%ash-right previous 10))
+                (setf (aref (aref entries (ash previous -10))
                             (+ (logand previous 1023) 3)) next)
                 (let ((index (logand hash (- (%table-capacity table) 1))))
-                  (setf (aref (aref (%table-buckets table) (%ash-right index 10))
+                  (setf (aref (aref (%table-buckets table) (ash index -10))
                               (logand index 1023)) next)))
             (setf (aref page at) nil
                   (aref page (+ at 1)) nil
@@ -195,7 +195,7 @@
           (dotimes (j (length heads))
             (let ((entry (aref heads j)))
               (loop while entry do
-                (let ((page (aref entries (%ash-right entry 10))) (at (logand entry 1023)))
+                (let ((page (aref entries (ash entry -10))) (at (logand entry 1023)))
                   (setf (svref result index) (aref page (+ at offset)))
                   (setf index (+ index 1) entry (aref page (+ at 3))))))))))))
 
