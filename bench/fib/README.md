@@ -92,6 +92,42 @@ local compiler work. Generic took 2.368 and 2.284 ms respectively,
 SBCL 1.636 ms in both runs. These single-process samples establish
 the code size reduction only. They show no timing win.
 
+### Guarded direct self calls
+
+On the same undeclared source, automatic T2 now loads the current
+callable at both recursive sites, checks its entry against the running
+body and calls offset zero directly. For example, the first call uses
+
+```asm
+mov rdi,rax                  ; forward n-1 in a register
+mov ecx,1
+mov rax,[rel slot]
+lea r11,[rel body]
+cmp r11,[rax+5]
+jne resume_before_call
+call body
+jb transfer
+```
+
+The calls at 0100 and 0149 both execute. No subtrees are precomputed.
+The non-base integer path has 71 instructions and 16 frame references
+versus 67 and 20 before the change. Count through 00a6 as above, then
+0235–023c and 00bf–0194. The two binding checks add two static
+before-call exits. The body grows from 497 to 577 bytes. The 6.0 probe
+still takes twelve arithmetic exits and the next integer run takes none.
+
+| Nine FIB(27) calls per process | Generic median CPU | Automatic median CPU | SBCL median CPU |
+| --- | ---: | ---: | ---: |
+| [Direct calls](auto-direct-x64.csv) | 3.519 ms | 3.204 ms | 2.840 ms |
+| [Earlier local binary](auto-before-direct-x64.csv) | 3.858 ms | 4.058 ms | 2.487 ms |
+
+The direct build ran first in an isolated tree. The earlier binary
+included unrelated local compiler changes. Both controls moved between
+processes, in opposite directions. This is a pilot, insufficient to
+attribute the timing difference to direct calls. The generic mode
+disables both arithmetic specialization and direct recursion. The
+automatic run still took about 13% longer than its SBCL control.
+
 Evergreen at c0926876 materializes entry and operand guards in
 [speculate.rs](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/speculate.rs#L1854-L1862).
 Its [emitter](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/emit.rs#L2539-L2600)

@@ -767,6 +767,7 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_publication(files: &HashMap<String, Vec<u8>>) {
+    check_direct_recursion(files);
     let body = |name: &str| verify(&files[name]).unwrap();
     let mut w = Window::reserve(3).unwrap();
     let old = w.install(body("add1")).unwrap();
@@ -1034,6 +1035,58 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     );
     assert_eq!(w.last_deopts, 0);
     assert_eq!(w.entry(caller), w.entry(base));
+}
+
+fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["SELF-T2"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let fix = (60..60 + 12 * word(48))
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::SELF_SLOT as usize)
+        .unwrap();
+    let end = obj.len() - word(44) + word(fix) + 4;
+    for index in [
+        fix + 8,
+        end + 3,
+        end + 10,
+        end + 12,
+        end + 17,
+        end + 18,
+        end + 23,
+    ] {
+        let mut bad = obj.clone();
+        bad[index] ^= 1;
+        assert!(
+            verify(&bad).is_err(),
+            "accepted corrupted self call at {index}"
+        );
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let other = w.install(verify(&files["SELF-OTHER"]).unwrap()).unwrap();
+    w.bind(0, other).unwrap();
+    let base = w.install(verify(&files["SELF-T1"]).unwrap()).unwrap();
+    w.bind(0, base).unwrap();
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let hot = w.install_compilation(&job, verify(obj).unwrap()).unwrap();
+    w.promote(job, hot).unwrap();
+    assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 0);
+    let result = unsafe { w.invoke_rebinding(base, &[10], &mut [], hot, 0, other) }.unwrap();
+    // Resume at (self 4) with the new binding, which adds two.
+    assert_eq!(result, (Ok(vec![12]), true));
+    assert_eq!(w.last_deopts, 1);
+    w.bind(0, base).unwrap();
+    assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 0);
+    // Same callable, different installed entry. Entering a pinned old
+    // body must resume the original call and pick up the new entry.
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let newer = w.install_compilation(&job, verify(obj).unwrap()).unwrap();
+    w.promote(job, newer).unwrap();
+    assert_eq!(unsafe { w.invoke(hot, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 0);
 }
 
 fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {

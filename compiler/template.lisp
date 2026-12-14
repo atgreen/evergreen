@@ -995,7 +995,8 @@
             (loop repeat count do (octets code #x90))))))))
 
 (defun emit-baseline (definition revision arity homes operations
-                      &optional minimum rest-p selected encoder layout shuffle leaves early-return)
+                      &optional minimum rest-p selected encoder layout shuffle leaves early-return
+                        self-dispatch)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1503,9 +1504,11 @@
                (emit #xb9)
                (little c (length inputs) 4)
                (let ((cleanup (and (> (length inputs) 6) frame)))
-                 (if (member op '(:invoke :save-invoke))
-                     (invoke slot cleanup)
-                     (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id))))
+                 (cond ((member op '(:invoke :save-invoke)) (invoke slot cleanup))
+                       ((and self-dispatch (eq op :call) (not cleanup)
+                             (= arity (length inputs))
+                             (funcall self-dispatch c id slot transfer)))
+                       (t (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)))))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  ((:save-call :save-invoke) (capture))

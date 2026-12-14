@@ -89,7 +89,7 @@ fn automatic_arithmetic_promotion() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/real-fib.lisp"
     );
-    let exits = if cfg!(target_arch = "x86_64") { 2 } else { 3 };
+    let exits = if cfg!(target_arch = "x86_64") { 4 } else { 3 };
     for (tier, guards, deopts) in [("auto", exits, 12), ("auto-generic", 0, 0)] {
         // Short run exceeds 1024 entries but lacks enough type evidence.
         let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
@@ -106,6 +106,15 @@ fn automatic_arithmetic_promotion() {
         assert!(output.status.success(), "{log}");
         assert_eq!(output.stdout, b"987\n6765\n6765\n8.0\n987\n");
         assert_eq!(log.matches("; FIB T2 ").count(), 1, "{log}");
+        #[cfg(target_arch = "x86_64")]
+        if tier == "auto" {
+            assert_eq!(log.matches("  mov rdi,rax").count(), 2, "{log}");
+        }
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(
+            log.matches("-> +0000").count(),
+            if tier == "auto" { 2 } else { 0 }
+        );
         #[cfg(target_arch = "x86_64")]
         assert_eq!(
             log.matches("  jo ").count(),

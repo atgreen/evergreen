@@ -281,6 +281,17 @@
   (egcl.abi::save-test "REAL-BOUND-T1" 926 1 1 3 ops)
   (save-assigned "REAL-BOUND-T2" (build-assigned-machine (test-core 1 3 ops) 926 1 :guard-fixnums t)))
 
+;; A poll can change the named binding between entry and recursion.
+(let* ((ops '((1 :constant 1 1) (2 :branch-real-ge 0 1 again) (3 :return 0)
+              (4 :label again) (5 :poll) (6 :constant 1 1) (7 :sub 2 0 1)
+              (8 :call 3 0 2) (9 :return 3)))
+       (m (build-assigned-machine (test-core 1 4 ops) 1 1 :guard-fixnums t)))
+  (egcl.abi::save-test "SELF-T1" 1 1 1 4 ops)
+  (egcl.abi::save-test "SELF-OTHER" 2 1 1 3 '((1 :constant 1 2) (2 :add 2 0 1) (3 :return 2)))
+  (with-open-file (out (merge-pathnames "SELF-T2" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (emit-assigned-x64 m :self-sites '(8)) out)))
+
 ;; Use two additions so only the second operation can overflow for
 ;; MAX-1 and 1. Both operands still have to be recoverable at that PC.
 (let* ((ops '((1 :add 2 0 1) (2 :add 2 2 1) (3 :return 2 1)))

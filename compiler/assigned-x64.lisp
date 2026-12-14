@@ -159,7 +159,7 @@
   (restore-tagged-homes c core recipe load store)
   (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
 
-(defun encode-guarded-operation (machine op c load store)
+(defun encode-guarded-operation (machine op c load store &optional forward)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
@@ -204,7 +204,9 @@
                     (when undo
                       (setf repair (list (gensym) (if (eq kind :guard-add) #x29 #x01) out b)))
                     (branch #x80 (if repair (first repair) fail))))))))
-      (move dst result)
+      (if forward
+          (assert (and (equal dst (list :slot forward)) (equal result '(:reg 0))))
+          (move dst result))
       (unless (and (machine-op-no-overflow op) (= 3 (machine-op-fixnum-mask op)))
         (list fail repair (third key) recipe)))))
 
@@ -372,7 +374,61 @@
           (funcall epilogue #xf8)
           (egcl.abi::mark-label c normal))))))
 
-(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
+(defun x64-call-forwards (machine schedule ops self-sites)
+  ;; Bypass a dead argument home when the preceding checked operation
+  ;; leaves the exact SSA argument in RAX. Only register-to-home stores
+  ;; may intervene before the fixed argument shuffle.
+  (let* ((plan (machine-function-assignment machine))
+         (sites (machine-function-sites machine))
+         (live (machine-function-liveness machine))
+         (calls (make-hash-table)) (forwards (make-hash-table)))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (let ((inst (machine-op-source op)))
+          (when (eq (instruction-op inst) :call)
+            (setf (gethash (instruction-id inst) calls) op)))))
+    (loop for (producer call) on ops
+          for id = (first producer) for next = (first call)
+          when (and (eq (second call) :call) (member next self-sites)
+                    (= (length call) 5) (member (second producer) '(:add :sub))
+                    (gethash id sites) (gethash next calls)) do
+            (let* ((op (gethash id sites)) (consumer (gethash next calls))
+                   (home (fifth call)) (slot (list :slot home))
+                   (value (first (machine-op-outputs op)))
+                   (point (gethash op (live-plan-positions live)))
+                   (fixed (gethash next (assignment-fixed plan))))
+              (when (and (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                         (eq value (first (machine-op-inputs consumer)))
+                         (equal slot (assigned-location plan value (+ point 2)))
+                         (not (mask-member-p home (instruction-live-after (machine-op-source consumer))))
+                         (null (gethash next (move-schedule-before schedule)))
+                         (every (lambda (move)
+                                  (and (eq (caar move) :slot) (not (equal slot (first move)))
+                                       (eq (caadr move) :reg)))
+                                (gethash id (move-schedule-after schedule)))
+                         fixed (equal (fixed-transfer-prefix fixed) (list (list '(:reg 7) slot))))
+                (setf (gethash id forwards) home (gethash next forwards) home))))
+    forwards))
+
+(defun x64-self-dispatch (c slot miss transfer)
+  ;; Compare the currently loaded callable's entry with this body's
+  ;; start. Even a promotion in place can change that entry. Neither
+  ;; address spans a safepoint. RAX still carries the actual callable.
+  (egcl.abi::octets c #x48 #x8b #x05)
+  (egcl.abi::reference c egcl.abi::+self-slot+ slot)
+  (egcl.abi::octets c #x4c #x8d #x1d)
+  (egcl.abi::little c (- (+ (egcl.abi::pc c) 4)) 4)
+  (egcl.abi::octets c #x4c #x3b #x58 (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+)
+                    #x0f #x85)
+  (egcl.abi::reference c 0 miss)
+  (egcl.abi::octets c #xe8)
+  (egcl.abi::little c (- (+ (egcl.abi::pc c) 4)) 4)
+  (push (egcl.abi::pc c) (egcl.abi::body-code-calls c))
+  (egcl.abi::octets c #x0f #x82)
+  (egcl.abi::reference c 0 transfer)
+  t)
+
+(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder osr-entries)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
@@ -387,7 +443,11 @@
                        (error "Unknown assigned exit ~S" force-exit))))
          (ops (loop for form in (core-function-operations core)
                     for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (append (butlast form) (list target)) form))))
+                    collect (if target (append (butlast form) (list target)) form)))
+         (direct (and self-sites (not (or force-exit return-barriers inline-encoder osr-entries
+                                          (cfg-origins cfg) (core-function-minimum core)
+                                          egcl.abi::*profile-t1*))))
+         (forwards (and direct (x64-call-forwards machine schedule ops self-sites))))
     (when (or checks (cfg-origins cfg))
       (assert (not (or osr-entries force-exit))))
     ;; Inline misses reconstruct logical frames directly for each copy.
@@ -400,9 +460,31 @@
     (when (and recipe (eq (fourth force-exit) :before)
                (not (gethash (third force-exit) (machine-function-sites machine))))
       (error "Pre-commit exit needs selected arithmetic"))
-    (flet ((encode (op c load store)
+    (flet ((self-dispatch (c id slot transfer)
+             (when (and (member id self-sites) (= (1+ slot) (cfg-definition cfg)))
+               (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
+                      (state (gethash key (assignment-recipes plan))))
+                 ;; Argument staging can overwrite registers, but never
+                 ;; the canonical homes or spills in this recipe.
+                 (when (and state (every (lambda (source)
+                                           (member (car (second source)) '(:slot :spill)))
+                                         (frame-recipe-sources state)))
+                   (let ((miss (gensym)) (home (gethash id forwards)))
+                     ;; A miss occurs after staging but before CALL.
+                     ;; Restore the skipped argument store from RDI.
+                     (when home
+                       (let ((sources (frame-recipe-sources state)))
+                         (assert (equal (second (assoc home sources)) (list :slot home)))
+                         (setf state (make-frame-recipe
+                                      :sources (cons (list home '(:reg 7))
+                                                     (remove home sources :key #'first))))))
+                     (push (list miss nil id state) guard-stubs)
+                     (x64-self-dispatch c slot miss transfer))))))
+           (encode (op c load store)
              (if (guarded-operation-p op)
-                 (let ((stub (encode-guarded-operation machine op c load store)))
+                 (let* ((id (instruction-id (machine-op-source op)))
+                        (stub (encode-guarded-operation machine op c load store
+                                                        (and forwards (gethash id forwards)))))
                    (if (eq (machine-op-opcode op) :guard-aref)
                        (let ((done (gensym)))
                          (egcl.abi::octets c #xe9)
@@ -453,8 +535,9 @@
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))
                     (when fixed
-                      (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
-                                 (list (fixed-transfer-result fixed))))
+                      (cond ((eq phase :result) (moves (list (fixed-transfer-result fixed))))
+                            ((and forwards (gethash id forwards)) (x64-rr c #x89 7 0))
+                            (t (moves (fixed-transfer-prefix fixed))))
                       t)))
                  (:landing
                   (when return-barriers
@@ -556,4 +639,5 @@
        (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
-         (x64-early-return ops (core-function-arity core)))))))
+         (x64-early-return ops (core-function-arity core)))
+       (when direct #'self-dispatch)))))

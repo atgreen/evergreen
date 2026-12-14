@@ -485,6 +485,16 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                 (list :definition def :revision 1 :declined (decline-operation c)
                       :site (decline-site c))))))))
 
+(defun profiled-self-sites (machine snapshot)
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (token (logior (ash (cfg-definition cfg) 32) (cfg-revision cfg))))
+    (loop for (id op dst slot) in (core-function-operations core)
+          when (and (eq op :call) dst (= (1+ slot) (cfg-definition cfg))
+                    (not (member id (core-function-notinline core)))
+                    (equal (list token)
+                           (candidate-tokens (site-for snapshot cfg id egcl.abi::+profile-call+))))
+            collect id)))
+
 (defun serve-hot-entries (cores out speculate)
   ;; The owner only requests bodies from this retained unit. No inline
   ;; assumptions about peers are valid without publication dependencies.
@@ -497,9 +507,12 @@ and recovery uses for precisely the arithmetic guards we actually emit."
         (destructuring-bind (id batch) request
           (let* ((snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve))
                  (bytes (handler-case
-                            (emit-assigned-for
-                             (build-profiled-machine (resolve id 1) id 1 snapshot
-                                                     :speculate speculate))
+                            (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
+                                                                   :speculate speculate)))
+                              (if (and speculate (eq (machine-function-target machine) :x64))
+                                  (emit-assigned-x64 machine :self-sites
+                                                     (profiled-self-sites machine snapshot))
+                                  (emit-assigned-for machine)))
                           (t2-decline () nil))))
             (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) (length bytes)) out))
             (when bytes (write-sequence bytes out))

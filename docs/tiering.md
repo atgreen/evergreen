@@ -1046,6 +1046,36 @@ remains open under eg2-n1l. The native feedback test trains T1 callers
 and a looping child, compiles the observed paths, then checks early
 returns, moving collection, prior special writes and redefinition.
 
+### Guarded direct recursion on x86-64
+
+For the automatic script driver, a named primary-value call is a
+candidate if its slot denotes this definition, its dominant sampled
+target matches the current definition and revision (at least 95% of
+256 or more samples), and the call permits inlining. Require a fixed
+arity matching the register prefix, with no stacked arguments. Exclude
+OSR imports, cloned bodies, inline encoders and return barriers. Keep
+the generic dispatch if argument setup could overwrite recovery inputs.
+
+EGC1 relocation 28 loads the live callable from its normal slot. Compare
+the entry field to the installed body start computed with RIP-relative
+LEA. An equal entry admits a relative CALL to byte zero with RAX still
+holding the callable. The ordinary prologue, carry check, return map,
+polls and result publication remain in force. A mismatch takes a cold
+exit to T1 before dispatch. Both an in-place promotion and a replacement
+binding are visible. Code and callable storage remain pinned throughout
+this single-mutator window.
+
+For a unary self call immediately after a guarded add or subtract, a
+dead argument home can be bypassed. The producer must supply the same
+SSA value, and the only intervening moves allowed are stores from
+registers to other homes. Move RAX straight into RDI. On the miss
+edge restore that argument from RDI before resizing the frame. The
+normal path has no poll between the arithmetic and the call. The
+object verifier checks both relative addresses, slot identity, arity,
+call and carry sequence, and matching before and after-call states.
+The native test rebinds the slot during a poll and checks the argument
+received by the replacement and the number of exits.
+
 ### Assigned x86-64 frame exits
 
 For unproven addition and subtraction the allocated CLI selects

@@ -494,6 +494,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut sites = Vec::new();
     let mut profile_sites = Vec::new();
     let mut sampled_calls = Vec::new();
+    let mut self_calls = Vec::new();
     let mut symbol_calls = Vec::new();
     let mut profile_keys = HashSet::new();
     let mut required_patch = None;
@@ -580,6 +581,38 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                     || matches!(before, [.., 0x0f, 0x80..=0x87 | 0x8c | 0x8d | 0x8f])) =>
             {
                 Destination::Local(value)
+            }
+            SELF_SLOT if !ranged && value.checked_add(1) == Some(definition) => {
+                // MOV ECX,argc / MOV RAX,[slot] / LEA R11,[entry] /
+                // CMP R11,[RAX+5] / JNE miss / CALL entry / JC transfer.
+                let [.., 0xb9, a, b, c, d, 0x48, 0x8b, 0x05] = before else {
+                    return Err(LoadError::Fixup);
+                };
+                let argc = u32::from_le_bytes([*a, *b, *c, *d]);
+                let tail = &text[end as usize..];
+                if argc > 6
+                    || !arity.contains(&argc)
+                    || tail.len() < 28
+                    || tail[..3] != [0x4c, 0x8d, 0x1d]
+                    || tail[3..7] != (end + 7).wrapping_neg().to_le_bytes()
+                    || tail[7..13]
+                        != [
+                            0x4c,
+                            0x3b,
+                            0x58,
+                            (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                            0x0f,
+                            0x85,
+                        ]
+                    || tail[17] != 0xe8
+                    || tail[18..22] != (end + 22).wrapping_neg().to_le_bytes()
+                    || tail[22..24] != [0x0f, 0x82]
+                {
+                    return Err(LoadError::Fixup);
+                }
+                self_calls.push((patches.len(), end));
+                sites.push((end + 22, Site::Return));
+                Destination::Slot(value)
             }
             1 if before.ends_with(&[0x48, 0x8b, 0x05])
                 && text[end as usize..].starts_with(&[
@@ -871,6 +904,38 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut barriers = HashSet::new();
     let mut overflow_exits = HashSet::new();
     let mut tag_exits = HashSet::new();
+    for (index, end) in self_calls {
+        let Some(
+            [
+                (guard, Destination::Local(miss)),
+                (carry, Destination::Local(_)),
+            ],
+        ) = patches.get(index + 1..index + 3)
+        else {
+            return Err(LoadError::Fixup);
+        };
+        if *guard != end + 13 || *carry != end + 24 {
+            return Err(LoadError::Fixup);
+        }
+        let next = patches.partition_point(|(at, _)| at < miss);
+        let Some((jump, Destination::Resume(op, Phase::Before, Some(_)))) = patches.get(next)
+        else {
+            return Err(LoadError::Resume);
+        };
+        let i = resumes.partition_point(|r| r.pc <= end - 12);
+        if i == 0
+            || resumes[i - 1].phase != Phase::Before
+            || resumes[i - 1].operation != *op
+            || resumes.get(i).is_none_or(|r| {
+                r.phase != Phase::AfterCall || r.operation != *op || r.pc <= end + 28
+            })
+            || *miss <= resumes.last().unwrap().pc
+            || jump - miss < 21
+            || !tag_exits.insert(next)
+        {
+            return Err(LoadError::Resume);
+        }
+    }
     for (index, (pos, dest)) in patches.iter().enumerate() {
         // A checked arithmetic site can have tag branches, an overflow
         // branch, or both. Each must agree with the cold exit's owner.
