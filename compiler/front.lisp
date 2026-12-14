@@ -280,9 +280,9 @@ slots. Assign each ID before following any edge, including backedges."
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
                                      '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
-                                       "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
+                                       "ARRAY-DIMENSIONS" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
            (array-operators (mapcar (lambda (name) (standard-name s name))
-                                    '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF")))
+                                    '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF")))
            (notinline nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
@@ -840,6 +840,9 @@ slots. Assign each ID before following any edge, including backedges."
                   (cond ((eq op (standard-name s "VECTOR")) (vector-call :elements args vars))
                         ((eq op (standard-name s "MAKE-ARRAY")) (make-array-call args vars nil))
                         ((eq op (standard-name s "MAKE-STRING")) (make-array-call args vars t))
+                        ((eq op (standard-name s "ROW-MAJOR-AREF"))
+                         (destructuring-bind (array index) args
+                           (apply #'new :aref (inputs (list array index) vars))))
                         ((eq op (standard-name s "SVREF"))
                          (destructuring-bind (vector index) args
                            (apply #'new :svref (inputs (list vector index) vars))))
@@ -918,6 +921,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (return-from expanded-expr (apply #'new :vector-call :char-store args)))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "AREF")
+                                                       (standard-name s "ROW-MAJOR-AREF")
                                                        (standard-name s "SVREF"))))
                     (destructuring-bind (array index) (cdr place)
                       (return-from expanded-expr

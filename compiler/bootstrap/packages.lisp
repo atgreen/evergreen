@@ -398,6 +398,8 @@
       (helper "SUBSEQ" #'subseq)
       (helper "REPLACE" #'replace)
       (helper "AREF" #'aref)
+      (helper "ROW-MAJOR-AREF" #'row-major-aref)
+      (helper "ARRAY-DIMENSIONS" #'array-dimensions)
       (helper "ARRAY-TOTAL-SIZE" #'array-total-size)
       (helper "CHAR" #'char)
       (setf (gethash (list (standard-name s "SETF") (standard-name s "CHAR"))

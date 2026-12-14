@@ -3,6 +3,10 @@
 (defstruct (%vector (:constructor %make (storage fill adjustable)) (:copier nil))
   storage fill adjustable)
 
+;; Rank-one dimensions include storage beyond an active fill pointer.
+(defun %array-dimensions (v)
+  (list (array-total-size v)))
+
 (defun %bit (v i)
   (%require (bit-vector-p v))
   (aref v i))

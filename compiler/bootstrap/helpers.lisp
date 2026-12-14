@@ -113,7 +113,8 @@
         (cons (world-number-package w) '("%INTEGER-RANGE"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
-                                        "%FILL-POINTER" "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
+                                        "%ARRAY-DIMENSIONS" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
+                                        "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"

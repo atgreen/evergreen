@@ -117,6 +117,18 @@ with tempfile.TemporaryDirectory() as directory:
 (loop while nil do (return 1))
 """)
     assert output == ["42", "42", "(1 2)", "42", "2", "2", "NIL"], output
+    # A rank-one array's capacity can exceed its active sequence length.
+    output = run("""(let ((a (make-array 4 :fill-pointer 1 :initial-element 0)))
+  (list (array-dimensions a) (length a) (setf (row-major-aref a 3) 17)
+        (row-major-aref a 3) (length a)))
+(let ((a (make-array 2 :element-type '(unsigned-byte 8))) (i -1))
+  (setf (row-major-aref a (incf i)) (+ i 255))
+  (list (aref a 0) i))
+(let ((s (make-string 2 :initial-element #\\a)))
+  (setf (row-major-aref s 1) #\\λ)
+  (list s (funcall #'row-major-aref s 0)))
+""")
+    assert output == ["((4) 1 17 17 1)", "(255 0)", '("aλ" #\\a)'], output
     literals = work / "literals.lisp"
     literals.write_text("""(defun literal-words ()
   (list most-negative-fixnum most-positive-fixnum
