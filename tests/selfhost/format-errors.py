@@ -20,7 +20,7 @@ def check(form, expected, failure="unsupported FORMAT"):
         assert (p.returncode, p.stdout, p.stderr) == (0, expected + "\n", ""), (form, p)
 
 
-for control in ["~0R", "~1R", "~37R", "~258R", "~2", "~3D", "~@<", "~:>",
+for control in ["~0R", "~1R", "~37R", "~258R", "~2", "~@<", "~:>",
                 "~@<~}", "~@<~@[~:>~]", "~@{~@:>", "~@[~}", "~{~]", "~{x~}"]:
     check(f'(format nil "{control}" (list 1))', None)
 # Printing a cycle without *PRINT-CIRCLE* signals a catchable error.
@@ -31,6 +31,8 @@ check('(let ((x (list 1))) (setf (cdr x) x) (let ((*print-circle* t)) (format ni
       '"#1=(1 . #1#)"')
 check('(let ((x (list 1))) (setf (cdr x) x) (format nil "~{~D~}" x))', None)
 check('(format nil "~2R" -4611686018427387904)', '"-1' + '0' * 62 + '"')
+check('(format nil "~3D" (list 1))', '"(1)"')
+check('(format nil "~5D|~:D" 42 1234567)', '"   42|1,234,567"')
 check('(format nil "~@<~@<text~:>~@:>")', '"text"')
 check(r'(let ((p #P"a\"b.lisp")) (equal (namestring p) (format nil "~A" p)))', "T")
 check(r'(let ((p #P"a\"b.lisp")) (equal (namestring p) (namestring (read-from-string (format nil "~S" p)))))', "T")
