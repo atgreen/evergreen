@@ -264,16 +264,22 @@ pub(super) unsafe extern "C" fn symbol_cell(
                     .as_ptr_range()
                     .contains(&std::ptr::with_exposed_provenance(address))
             });
-        let helper_body = mode == 11
+        let closure = |value| {
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            heap.objects.layout(value) == Some(CALLABLE_LAYOUT)
+        };
+        let publishable = mode == 11
             && args.len() == 3
-            && context
-                .as_ref()
-                .and_then(|ctx| ctx.helpers.as_ref())
-                .is_some_and(|arena| {
-                    arena.code.bodies.iter().any(|b| {
-                        std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == args[2]
-                    })
-                });
+            && (closure(args[2])
+                || context
+                    .as_ref()
+                    .and_then(|ctx| ctx.helpers.as_ref())
+                    .is_some_and(|arena| {
+                        arena.code.bodies.iter().any(|b| {
+                            std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize
+                                == args[2]
+                        })
+                    }));
         if !static_slot {
             let Some(arena) = context.and_then(|ctx| ctx.helpers.as_deref_mut()) else {
                 return exec.nil;
@@ -288,7 +294,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 None
             };
             let mut key = link.as_deref().copied().unwrap_or(symbol);
-            if helper_body && !arena.functions.contains_key(&key) {
+            if publishable && !arena.functions.contains_key(&key) {
                 let pair = Box::<[AtomicUsize; 2]>::default();
                 let first = pair.as_ptr().expose_provenance();
                 if let Some(raw) = link.take() {
@@ -308,7 +314,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 return exec.nil;
             };
             let cell = &pair[usize::from(setter)];
-            if helper_body {
+            if publishable {
                 cell.store(args[2], Ordering::Release);
             } else if mode == 10 {
                 cell.store(0, Ordering::Release);
@@ -337,7 +343,10 @@ pub(super) unsafe extern "C" fn symbol_cell(
         let index = (address - context.bindings.as_ptr().addr()) / size_of::<AtomicUsize>();
         let key = index as u32;
         let epoch = &context.epochs[index];
-        let removed = context.removed.get(&key).filter(|r| r.epoch == epoch.get());
+        let removed = context
+            .closure_bindings
+            .get(&key)
+            .filter(|r| r.epoch == epoch.get() && r.original != exec.nil);
         if mode == 9 {
             return if removed.is_some() {
                 exec.nil
@@ -349,16 +358,14 @@ pub(super) unsafe extern "C" fn symbol_cell(
             if removed.is_some() {
                 return exec.nil;
             }
-            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-            if heap.objects.layout(args[2]) != Some(CALLABLE_LAYOUT) {
+            if !closure(args[2]) {
                 exec.pending = exec.type_error;
                 return exec.nil;
             }
             args[2]
         } else if let Some(&body) = args.get(2) {
-            // Replacement DEFUNs are immutable compiled bodies, never
-            // movable closures or values supplied by Lisp programs.
-            if !helper_body
+            // Accept only installed code or a managed closure.
+            if !publishable
                 && !context.bodies.iter().any(|b| {
                     std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == body
                 })
@@ -380,16 +387,16 @@ pub(super) unsafe extern "C" fn symbol_cell(
             context.bodies,
             context.dependents.get(&key),
         );
-        if mode == 10 {
-            context.removed.insert(
+        if closure(replacement) {
+            context.closure_bindings.insert(
                 key,
-                super::RemovedFunction {
-                    original: callable,
+                super::ClosureBinding {
+                    original: if mode == 10 { callable } else { exec.nil },
                     epoch: epoch.get(),
                 },
             );
         } else {
-            context.removed.remove(&key);
+            context.closure_bindings.remove(&key);
         }
         return exec.nil;
     }

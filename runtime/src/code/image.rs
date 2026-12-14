@@ -73,7 +73,7 @@ impl Window {
                 .map_err(|_| "bad linkage slot")?
                 .load(Ordering::Acquire);
             let original = self
-                .removed
+                .closure_bindings
                 .get(&(i as u32))
                 .filter(|r| r.epoch == epoch.get())
                 .map_or(self.conses.nil(), |r| r.original);
@@ -148,11 +148,13 @@ impl Window {
             }
             previous = Some(slot);
             let removed = entry[2] != heap.nil();
-            let pinned = if removed { entry[2] } else { entry[1] };
+            let candidate = if removed { entry[2] } else { entry[1] };
             let helpers = arena.iter().flat_map(|a| a.code.bodies.iter());
-            if !self.bodies.iter().chain(helpers).any(|b| {
-                (std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize) == pinned
-            }) || (removed && heap.objects.layout(entry[1]) != Some(CALLABLE_LAYOUT))
+            if (heap.objects.layout(candidate) != Some(CALLABLE_LAYOUT)
+                && !self.bodies.iter().chain(helpers).any(|b| {
+                    (std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize) == candidate
+                }))
+                || (removed && heap.objects.layout(entry[1]) != Some(CALLABLE_LAYOUT))
             {
                 return Err("invalid saved function".into());
             }
@@ -175,10 +177,10 @@ impl Window {
                 &self.bodies,
                 self.dependents.get(&slot),
             );
-            if entry[2] != heap.nil() {
-                self.removed.insert(
+            if heap.objects.layout(entry[1]) == Some(CALLABLE_LAYOUT) {
+                self.closure_bindings.insert(
                     slot,
-                    RemovedFunction {
+                    ClosureBinding {
                         original: entry[2],
                         epoch: epoch.get(),
                     },
