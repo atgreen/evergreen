@@ -1,5 +1,5 @@
 use egcl_runtime::{
-    code::{FormatOp, Window},
+    code::Window,
     data::{character_text, rational_parts},
     object::{LoadError, verify},
 };
@@ -128,12 +128,10 @@ fn cross_compile(
     let mut input = child.stdin.take().unwrap();
     let written = (|| {
         input.write_all(COMPILER.as_bytes())?;
-        if matches!(args[3], "T2-stack" | "T2-assigned" | "T2-osr")
-            || (args[3] != "T1" && env::var("EGCL_VERIFY_SSA").as_deref() == Ok("1"))
-        {
+        if matches!(args[3], "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
             input.write_all(GRAPH_CHECK.as_bytes())?;
         }
-        if matches!(args[3], "T2-assigned" | "T2-osr") {
+        if matches!(args[3], "T2" | "T2-assigned" | "T2-osr") {
             input.write_all(include_bytes!("../../../../compiler/assigned-x64.lisp"))?;
             input.write_all(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n")?;
         }
@@ -179,7 +177,13 @@ fn cross_compile(
                 include_str!("../../../../compiler/bootstrap/reader.lisp"),
             ),
             ("input", include_str!("../../../../lisp/input.lisp")),
-            ("stream", include_str!("../../../../lisp/streams.lisp")),
+            (
+                "stream",
+                concat!(
+                    include_str!("../../../../lisp/streams.lisp"),
+                    include_str!("../../../../lisp/format.lisp")
+                ),
+            ),
             (
                 "sequence",
                 concat!(
@@ -528,24 +532,8 @@ fn execute(
         .chunks_exact(8)
         .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
         .collect::<Vec<_>>();
-    let mut plans = Vec::new();
-    for _ in 0..input.word()? {
-        let mut plan = Vec::new();
-        for _ in 0..input.word()? {
-            plan.push(match input.word()? {
-                0 => FormatOp::Text(input.string()?.to_owned()),
-                1 => FormatOp::Aesthetic,
-                2 => FormatOp::Readable,
-                3 => FormatOp::Decimal,
-                4 => FormatOp::Optional,
-                5 => FormatOp::End,
-                6 => FormatOp::Iterate(input.word()?),
-                7 => FormatOp::Repeat,
-                8 => FormatOp::Escape,
-                _ => return Err("invalid FORMAT operation".into()),
-            });
-        }
-        plans.push(plan);
+    if input.word()? != 0 {
+        return Err("obsolete native unit with external FORMAT plans".into());
     }
     let mut baseline = Vec::new();
     let mut variants = Vec::new();
@@ -620,7 +608,7 @@ fn execute(
     w.enable_file_management();
     w.enable_subprocesses();
     w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
-    w.install_formats(plans, &symbols, &bare_names);
+    w.install_symbol_names(&symbols, &bare_names);
     if first {
         if let Some(index) = handlers {
             w.initialize_symbol_list(index, &[]).map_err(load_error)?;
@@ -745,6 +733,9 @@ fn execute(
             out
         } else {
             match allocation {
+                _ if env::var("EGCL_GC_STRESS").as_deref() == Ok("1") => {
+                    w.invoke_values(entry, &argv, Some(&mut []))
+                }
                 0 => w.invoke_values(entry, &argv, None),
                 2 => w.invoke_with_strings(entry, &argv, &mut []),
                 _ => w.invoke_allocating(entry, &argv),
@@ -960,7 +951,7 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
         .iter()
         .map(|s| s.rsplit(':').next().unwrap())
         .collect::<Vec<_>>();
-    target.install_formats(vec![], &names, &bare);
+    target.install_symbol_names(&names, &bare);
     let arguments = operands
         .iter()
         .map(|s| number(&mut target, s))

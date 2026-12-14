@@ -386,30 +386,27 @@ in a loop, at both target limits and on a non-integral ratio.
 
 ### FORMAT plans in the preview
 
-The hosted compiler macro parses a literal control string once per site.
-It emits literal text and operations for ~A, ~S, ~D and nested
-`~@[...~]`. A NIL argument skips to the matching end. A true argument
-remains available to the next directive in either parser. It folds ~~ and
-~% into text. The private preview stream carries a table shared across
-provider files. Each core FORMAT operation carries a one-based plan
-index. Index zero passes the evaluated control to the runtime parser.
-Dynamic controls, NOTINLINE and unsupported static directives take this
-path. The runtime subset additionally handles ~X for integers.
-It renders ~@<...~:> and ~@<...~@:> logical blocks on one line.
-Each block consumes the remaining arguments in its current source and
-scopes ~^ to that block. Line wrapping and indentation are pending.
+The shared compiler macro parses literal controls for ~A, ~S, ~D, ~~,
+~%, ~^, nested ~{...~} and ~@[...~]. It lowers a successful parse
+to an ordinary call with a quoted operation list. The unit's traced
+literal graph preserves the plan, including offsets to matching ends.
+This also works in cold units, resident helpers and native FASLs.
 
-Primitive version 2 introduced a noncollecting Linux x86-64 FORMAT helper at
-execution offset 184. Both emitters spill live operands, place arguments
-in order on the aligned native stack and reclaim the slice before testing
-the return value. A zero return indicates a pending transfer. Success
-always returns a fresh tagged layout 5 string. The helper requests
-collection on allocation pressure. It cannot call Lisp or collect while
-the stack slice is exposed. The compiler emits a mapped poll after
-evaluating arguments and before creating the slice.
+[The Lisp library](../lisp/format.lisp) parses dynamic controls and
+calls the same renderer. NOTINLINE and controls the macro declines
+follow this path. The dynamic parser also handles ~&, integer ~X
+and ~nR with bases 2 through 36, ~@{...~}, ~( ... ~) and the flat
+logical blocks ~@<...~:> and ~@<...~@:>. Each block consumes the
+remaining arguments in its source and scopes ~^ to the block.
+Line wrapping and indentation are pending.
 
-Direct calls snapshot the destination before evaluating other operands.
-The renderer receives NIL in the first word and returns a fresh string.
+The renderer evaluates no forms. The caller supplies a destination
+and arguments in normal call order. The renderer accumulates text in
+a private stream and sends the result once. A NIL destination returns
+a fresh string. The runtime provides symbol spellings, diagnostic I/O
+and trace counters. Numeric conversion, escaping, cycle detection,
+iteration, case conversion and fresh-line decisions run in Lisp.
+
 For a string stream destination, [the Lisp library](../lisp/streams.lisp) keeps
 that string in a traced list of chunks and returns NIL. WRITE-STRING
 copies the specified slice to isolate subsequent caller mutations.
@@ -452,28 +449,19 @@ and signals PRINT-NOT-READABLE before output in readable mode.
 Methods on PRINT-OBJECT share a private dispatch function in the MOP
 package. The general printer and default methods are still incomplete.
 
-The callable FORMAT adapter accepts arbitrary rest arguments. With
-index zero its private renderer request contains exactly three words,
-a tagged fixnum zero, the control string and the rest list. The helper
-publishes the inline cons cursor before reading the list. It consumes
-one cell per argument directive without retaining pointers across
-polls. Function controls passed through the adapter run in Lisp.
-Both direct arguments and APPLY use the same renderer. List iteration
-(~{...~}) saves the outer cursor, and exhaustion (~^) exits the
-innermost body. A repeated cursor rejects circular or non-consuming
-iterations. The preview compiles matching braces into plan offsets.
-Dynamic controls also support ~@{...~} over the remaining arguments
-and ~( ... ~) for lowercase conversion. The direct and APPLY paths
-share the same iteration and nesting checks. The constant planner
-currently declines those two constructs. Parameterized directives and
-escape modifiers remain open. With --trace an unsupported dynamic
-control is printed on failure.
+Direct calls and APPLY use the same argument cursor. List iteration
+(~{...~}) saves the outer cursor and exhaustion (~^) exits the innermost
+body. A repeated cursor rejects circular or non-consuming iterations.
+The list printer tracks ancestors and accepts repeated shared tails.
+Function controls run with the destination stream and the remaining
+arguments. With --trace an unsupported dynamic control is printed on
+failure.
 
 [The loop fixture](../tests/preview/format.lisp) exercises nested plans,
 Unicode text, arguments with side effects and runtime controls. The
-preview tests check the runtime parse counter across all modes. This
-transport is local to a single linked unit. A persistent FASL needs
-its own plan references and compatibility checks.
+preview tests check runtime parse counts across compiler modes.
+[Native failure cases](../tests/selfhost/format-errors.py) exercise
+invalid delimiters, radix bounds and circular inputs.
 
 ## Running the compiler sources on EGCL
 

@@ -192,7 +192,7 @@ slots. Assign each ID before following any edge, including backedges."
            (streams (world-stream-package (session-world s)))
            (diagnostic (when (world-condition-package (session-world s))
                          (condition-symbol s "%WRITE-DIAGNOSTIC")))
-           (render-list (when streams (intern "%RENDER-LIST" streams)))
+           (text-op (when streams (intern "%TEXT-OP" streams)))
            (sequences (world-sequence-package (session-world s)))
            (require-ops (cons *require-result*
                               (loop for pkg in (list library hashes sequences streams (world-mop-package (session-world s)) (world-input-package (session-world s)) (world-number-package (session-world s)) (world-condition-package (session-world s))
@@ -333,18 +333,6 @@ slots. Assign each ID before following any edge, including backedges."
                    (otherwise
                     (loop for tail on (cddr op) do (setf (car tail) (operand (car tail))))
                     (push op ops))))))
-           (format-call (index args vars)
-             ;; Snapshot the destination before evaluating later arguments.
-             ;; FORMAT NIL still returns the native renderer's string directly.
-             (let* ((dest (when (first args) (new :copy (expr (first args) vars))))
-                    (homes (inputs (cons nil (rest args)) vars)))
-               (when (and dest (zerop index))
-                 (setf (car homes) (new :call (cdr (slot-for (list (intern "%MID-LINE" streams)))) dest)))
-               (emit :poll)
-               (let ((text (apply #'new :format index homes)))
-                 (if dest
-                     (new :call (cdr (slot-for (list (intern "%SEND" streams)))) dest text)
-                     text))))
            (sequence-length (sequence)
              ;; The cursor is private. A user variable naming the original
              ;; list must still refer to its head after traversal.
@@ -727,22 +715,15 @@ slots. Assign each ID before following any edge, including backedges."
                ((and diagnostic (eq (car x) diagnostic))
                 (destructuring-bind (text) (cdr x)
                   (new :format 0 (constant 0) (expr text vars))))
-               ((and render-list (eq (car x) render-list))
-                ;; Private dynamic renderer input: fixnum zero selects a
-                ;; freshly bound rest list in place of inline arguments.
-                (let ((homes (inputs (cons 0 (cdr x)) vars)))
+               ((and text-op (eq (car x) text-op))
+                (let ((homes (inputs (cddr x) vars)))
                   (emit :poll)
-                  (apply #'new :format 0 homes)))
+                  (apply #'new :format (second x) homes)))
                ((eq (car x) *format-plan*)
-                (let* ((plans (session-format-plans s))
-                       (index (or (position (second x) plans :test #'equal)
-                                  (vector-push-extend (second x) plans))))
-                  (format-call (1+ index) (cddr x) vars)))
-               ((and (eq (call-name s x) (standard-name s "FORMAT"))
-                     (not (member (standard-name s "FORMAT") (environment-shadowed env))))
-                (let ((args (if (eq (car x) (standard-name s "FUNCALL")) (cddr x) (cdr x))))
-                  (unless (cdr args) (error "FORMAT requires destination and control"))
-                  (format-call 0 args vars)))
+                ;; The literal graph owns the parsed control, just as it
+                ;; owns any other quoted list in the compilation unit.
+                (expr (list* (intern "%RUN-PLAN" streams) (third x)
+                             (list 'quote (second x)) (cdddr x)) vars))
                ((eq (car x) *tag-test*)
                 (new :tag-test (expr (second x) vars) (constant t) (third x)))
                ((predicate-kind x)
@@ -983,10 +964,7 @@ slots. Assign each ID before following any edge, including backedges."
                    collect (if more (new :copy h) h)))
            (slot-for (x)
              (let ((name (call-name s x)))
-               ;; Direct FORMAT calls lower to a plan or a dynamic render.
-               ;; Function objects and APPLY use the variadic Lisp adapter.
-               (when (or (eq name render-list) (eq name diagnostic)
-                         (and (consp x) (cdr x) (eq name (standard-name s "FORMAT"))))
+               (when (or (eq name text-op) (eq name diagnostic))
                  (return-from slot-for nil))
                (when (eq name (standard-name s "FMAKUNBOUND"))
                  (setf (session-function-removal-p s) t))

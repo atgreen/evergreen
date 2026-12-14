@@ -122,11 +122,4 @@
 (defun %string (designator)
   (if (stringp designator) designator
       (if (characterp designator) (make-string 1 :initial-element designator)
-          (progn (%require (symbolp designator)) (format nil "~A" designator)))))
-
-(defun %format (destination control &rest args)
-  (if (functionp control)
-      (let ((stream (if destination destination (make-string-output-stream))))
-        (apply control stream args)
-        (if destination nil (get-output-stream-string stream)))
-      (%send destination (%render-list control args (%mid-line destination)))))
+          (progn (%require (symbolp designator)) (%text-op 1 designator nil)))))

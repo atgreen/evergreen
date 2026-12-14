@@ -38,7 +38,6 @@ fn install_target_emitted_increment() {
     );
     for tier in ["T1", "allocated"] {
         let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
-            .env("EGCL_VERIFY_SSA", "1")
             .args(["--tier", tier, "--script"])
             .arg(&path)
             .output()
@@ -79,7 +78,6 @@ fn reuse_temporaries_within_one_region() {
     );
     for tier in ["T1", "allocated"] {
         let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
-            .env("EGCL_VERIFY_SSA", "1")
             .args(["--tier", tier, "--eval", &expr])
             .output()
             .unwrap();

@@ -9,10 +9,14 @@ fn run(args: &[&str], expected: Result<&str, &str>) -> String {
 }
 
 fn checked_output(args: &[&str], expected: Result<&str, &str>) -> (String, String) {
+    checked_with_gc(args, expected, false)
+}
+
+fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> (String, String) {
     // The binary must find its compiler independently of the checkout cwd.
     let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
         .args(args)
-        .env("EGCL_VERIFY_SSA", "1")
+        .env("EGCL_GC_STRESS", if force { "1" } else { "0" })
         .current_dir(std::env::temp_dir())
         .output()
         .unwrap();
@@ -447,7 +451,18 @@ fn generated_strings_survive_native_polls() {
         assert!(counter("string-bytes=") < 128 * 1024, "{trace}");
         assert_eq!(counter("format-parses="), 0);
     }
-    let trace = run(
+    // A requested poll must still leave the legacy loop through its
+    // mapped T1 continuation, even when library cons allocation is armed.
+    let (_, forced) = checked_with_gc(
+        &["--tier", "T2", "--trace", "--script", FILE, "2"],
+        Ok("\"λ~ n=1 \\\"ok\\\" DONE\"\n"),
+        true,
+    );
+    assert!(
+        forced.contains("deoptimizations=1 format-parses=0"),
+        "{forced}"
+    );
+    let (_, trace) = checked_with_gc(
         &[
             "--trace",
             "--eval",
@@ -458,10 +473,20 @@ fn generated_strings_survive_native_polls() {
                   (format nil "~A" s))))"#,
         ],
         Ok("\"λ42\"\n".repeat(4).as_str()),
+        true,
     );
-    // Both polls move the shared result. The first cleanup result is
-    // also live in a tagged home when the second poll runs.
-    assert!(trace.contains("string-moves=3 "), "{trace}");
+    // The Lisp renderer has its own mapped polls and temporary strings.
+    // Check all aliases after forcing collections through both cleanups.
+    let moves: usize = trace
+        .split_once("string-moves=")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(moves >= 3, "{trace}");
 }
 
 #[test]

@@ -2,12 +2,11 @@
 mod control;
 mod environment;
 mod files;
-mod format;
 mod helpers;
 mod image;
-pub use format::FormatOp;
 mod packets;
 mod publication;
+mod text;
 pub use publication::Compilation;
 pub mod profile;
 pub mod recovery;
@@ -101,7 +100,7 @@ struct Execution {
     chain: *mut std::ffi::c_void,
     checkpoint: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
     format: unsafe extern "C" fn(*mut Execution, usize, *const usize, usize) -> usize,
-    formats: *mut std::ffi::c_void,
+    text_state: *mut std::ffi::c_void,
     literals: *const std::ffi::c_void,
     heap: *mut std::ffi::c_void,
     combine: unsafe extern "C" fn(*mut Execution, usize, usize) -> *const usize,
@@ -127,6 +126,7 @@ struct Execution {
     file_output: bool,
     file_management: bool,
     subprocesses: bool,
+    poll_requested: bool,
     compiler_id: u64,
     inputs: *mut std::ffi::c_void,
 }
@@ -159,6 +159,7 @@ const _: () = {
     assert!(offset_of!(Execution, arithmetic) == EXEC_ARITHMETIC as usize);
     assert!(offset_of!(Execution, deopts) == EXEC_DEOPTS as usize);
     assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
+    assert!(offset_of!(Execution, poll_requested) == EXEC_POLL_REQUESTED as usize);
     assert!(offset_of!(Execution, host_fp) == EXEC_HOST_FP as usize);
     assert!(offset_of!(Execution, scratch) == EXEC_SCRATCH as usize);
     assert!(offset_of!(Execution, capacity) == EXEC_CAPACITY as usize);
@@ -328,6 +329,7 @@ fn allocation_result(exec: &mut Execution, result: Option<usize>, due: bool) -> 
     if let Some(word) = result {
         if due && !exec.context.is_null() {
             exec.poll = Some(poll);
+            exec.poll_requested = true;
         }
         word
     } else {
@@ -525,7 +527,8 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
-            if !context.keep_armed && !context.force && !heap.objects.due() {
+            exec.poll_requested = context.force || context.route.is_some() || heap.objects.due();
+            if !context.keep_armed && !exec.poll_requested {
                 exec.poll = None;
             }
         };
@@ -659,7 +662,7 @@ pub struct Window {
     strings: Vec<PackedString>,
     pool_capacity: usize,
     literal_roots: *mut [usize],
-    formats: format::Formats,
+    text_state: text::TextState,
     globals: Box<[AtomicUsize]>,
     plists: Box<[usize]>,
     pub conses: ConsSpace,
@@ -775,7 +778,7 @@ impl Window {
             removed: Default::default(),
             dependents: Default::default(),
             strings,
-            formats: format::Formats::default(),
+            text_state: text::TextState::default(),
             globals: (0..symbols)
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
@@ -994,7 +997,7 @@ impl Window {
     }
 
     pub fn dynamic_symbol_text(&self, value: usize) -> Option<String> {
-        format::symbol_text(&self.conses, value, true, |v| self.string_value(v))
+        text::symbol_text(&self.conses, value, true, |v| self.string_value(v))
     }
 
     pub fn string_value(&self, value: usize) -> Option<String> {
@@ -1594,13 +1597,15 @@ impl Window {
             &mut self.plists,
             &self.writers,
         );
-        let requested = force
-            || context.as_ref().is_some_and(|ctx| ctx.keep_armed)
-            || self.conses.objects.due();
+        // An armed allocation slow path alone requires no loop exit.
+        let poll_requested = context
+            .as_ref()
+            .is_some_and(|ctx| force || ctx.route.is_some() || self.conses.objects.due());
+        let requested = poll_requested || context.as_ref().is_some_and(|ctx| ctx.keep_armed);
         let mut exec = Execution {
             heap: std::ptr::from_mut(&mut self.conses).cast(),
-            format: format::render,
-            formats: std::ptr::from_mut(&mut self.formats).cast(),
+            format: text::text_op,
+            text_state: std::ptr::from_mut(&mut self.text_state).cast(),
             literals: std::ptr::from_ref(&self.strings).cast(),
             checkpoint: if context.is_some() {
                 Some(recovery::checkpoint)
@@ -1647,6 +1652,7 @@ impl Window {
             type_error: 2,
             storage_error: 3,
             number_error: 4,
+            poll_requested,
             poll: if requested && context.is_some() {
                 Some(poll)
             } else {

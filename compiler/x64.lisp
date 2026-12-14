@@ -333,7 +333,7 @@ at the bottom. The existing backedge and exit shuffles still apply."
             (:poll
              ;; Transfer to the original mapped poll if service is requested.
              (unless (eq mode :shuffle)
-               (emit #x49 #x83 #x7f egcl.abi::+exec-poll+ 0)
+               (emit #x41 #x80 #xbf) (word32 egcl.abi::+exec-poll-requested+) (emit 0)
                (branch #x85 (guard-target p))))
             ((:add :sub :logand) (binary op dst a b p))
             (:character

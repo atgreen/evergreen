@@ -1,0 +1,28 @@
+"""Exercise Lisp FORMAT failures through the native reader and compiler."""
+from pathlib import Path
+import subprocess
+import sys
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
+image = Path(sys.argv[1]).resolve()
+
+
+def check(form, expected):
+    p = subprocess.run([binary, "--repl", image, str(image) + ".core"],
+                       env={"PATH": "/nonexistent"}, text=True, input=form + "\n",
+                       capture_output=True, timeout=30)
+    if expected is None:
+        assert "unsupported FORMAT" in p.stderr and not p.stdout, (form, p)
+    else:
+        assert (p.returncode, p.stdout, p.stderr) == (0, expected + "\n", ""), (form, p)
+
+
+for control in ["~0R", "~1R", "~37R", "~258R", "~2", "~3D", "~@<", "~:>",
+                "~@<~}", "~@<~@[~:>~]", "~@{~@:>", "~@[~}", "~{~]", "~{x~}"]:
+    check(f'(format nil "{control}" (list 1))', None)
+for arm in ["car", "cdr"]:
+    check(f'(let ((x (list 1))) (setf ({arm} x) x) (format nil "~S" x))', None)
+check('(let ((x (list 1))) (setf (cdr x) x) (format nil "~{~D~}" x))', None)
+check('(format nil "~2R" -4611686018427387904)', '"-1' + '0' * 62 + '"')
+check('(format nil "~@<~@<text~:>~@:>")', '"text"')
+print("Native FORMAT delimiter, radix and cycle checks passed.")

@@ -21,6 +21,7 @@ python3 tests/selfhost/load.py "$out/image"
 python3 tests/selfhost/publication.py "$out/image"
 python3 tests/selfhost/fasl.py "$out/image"
 python3 tests/selfhost/application.py "$out/image"
+python3 tests/selfhost/format-errors.py "$out/image"
 printf '%s\n' '(42 43 44 T)' '(42 43 44 T)' 45 T :INVALID :FRESH >"$out/functions.expected"
 "$bin" --script tests/selfhost/fdefinition.lisp | diff -u "$out/functions.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/fdefinition.lisp |

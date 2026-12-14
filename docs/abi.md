@@ -502,14 +502,25 @@ a body. Return the supplied object on success and NIL for an invalid
 object. Normal installation verifies again and checks pool references.
 
 Primitive version 41 adds zero-argument process mode 25. It returns
-fixnum 1 for terminal stdin and NIL otherwise. Dynamic FORMAT receives
-the destination's mid-line state in the first slot. The list adapter
-passes fixnum 0, control, arguments and mid-line state in that order.
+fixnum 1 for terminal stdin and NIL otherwise.
+
+Primitive version 42 repurposes the execution offset 184 helper for
+text primitives. Mode 0 writes a diagnostic. Mode 1 copies the bare
+or qualified spelling of a symbol. Mode 2 counts a dynamic parse.
+Mode 3 records an unsupported control and starts the pending transfer.
+The native unit plan count is reserved and must be zero. Literal plans
+live in the normal traced literal graph.
+
+At execution offset 343 a byte records a poll request for the preview
+x86-64 T2 exit check. Allocation pressure, a forced collection or an
+active recovery route sets it. The callback at offset 80 can remain
+armed for cons exhaustion even when this byte is clear. The preview
+cons fast path checks exhaustion separately and exits before storing.
 
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 41. Layout 12 identifies packed bit vectors.
+primitive version 42. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

@@ -8,7 +8,6 @@
   (place-expanders (make-hash-table))
   (functions (make-hash-table :test #'equal))
   (declarations (make-hash-table))
-  (format-plans (make-array 8 :adjustable t :fill-pointer 0))
   (literal-roots (make-array 8 :adjustable t :fill-pointer 0))
   (literal-indices (make-hash-table :test #'eq))
   (string-pool (make-array 8 :adjustable t :fill-pointer 0))

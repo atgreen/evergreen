@@ -441,9 +441,12 @@ packet locations and nested inline frames belong to recovery lowering.
 [Native comparison tests](../tests/cfg.lisp) give each tagged name a
 separate home and materialize edge copies with T1 templates. The test
 projection covers branches and arithmetic. It is independent of the
-preview T2 emitter. Set `EGCL_VERIFY_SSA=1` on a forced T2 preview
-invocation to build and verify the graph before the preview backend
-runs. Ordinary startup omits those sources from the host script.
+preview T2 emitter. Forced T2 builds and verifies the graph for each
+body. The preview backend still compiles user and provider bodies in
+`--tier T2` mode. Linked library bodies use general T2 with register
+assignment so they can use the full Core call and control inventory.
+`--tier allocated` uses general T2 throughout. T1 startup omits these
+optimizer sources from the host script.
 
 [Loop normalization](../compiler/loops.lisp) runs for profile jobs and
 graph verification. A backedge has a target that dominates its source.

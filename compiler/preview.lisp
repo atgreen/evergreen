@@ -182,6 +182,7 @@
          (sequences (define-package w "EGCL-SEQUENCE" :use '("CL")))
          (hashes (define-package w "EGCL-HASH" :use '("CL")))
          (literal-edges nil) (root-count 0)
+         (user-cores (make-hash-table))
          (exports nil) (observations (make-hash-table))
          (slots (make-hash-table :test #'equal)) (definitions (make-hash-table :test #'equal))
          (names (make-array 16 :adjustable t :fill-pointer 0)))
@@ -354,7 +355,6 @@
                        (session-literal-roots next) (session-literal-roots s)
                        (session-literal-indices next) (session-literal-indices s)
                        (session-string-pool next) (session-string-pool s)
-                       (session-format-plans next) (session-format-plans s)
                        s next))))
         (loop for path in providers for i from 0 do
           (with-open-file (input path :external-format :utf-8) (source input i nil nil path))
@@ -363,6 +363,10 @@
         (let ((target (target-symbol w nil (string-upcase entry))))
           (unless (gethash target definitions) (error "Missing entry function ~A" entry))
           (setf entry target requested target))
+        ;; Include lifted closures and providers. Private libraries linked
+        ;; below may need Core operations beyond the old preview backend.
+        (loop for core being the hash-values of definitions
+              do (setf (gethash core user-cores) t))
         ;; Quoted designators can be nested inside literal lists. Resolve
         ;; their libraries before deciding which private sources to load.
         (when (or (invokes-p)
@@ -408,7 +412,7 @@
         (values s (cdr index)
                 (map 'vector (lambda (n) (or (gethash n definitions)
                                              (error "Undefined function ~A" (if (symbolp n) (symbol-name n) n))))
-                     names) observations edges)))))
+                     names) observations edges user-cores)))))
 
 (defun lower-closed-returns (cores)
   ;; Only the private preview unit has immutable definitions. A general
@@ -430,12 +434,11 @@
                changed)))
     (loop while (some #'simplify cores))))
 
-(defun preview-output (session entry cores observations edges tier out)
+(defun preview-output (session entry cores observations edges user-cores tier out)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))
          (all-hot (not (or osr (equal tier "T1"))))
-        (machines (when (member tier '("T2-stack" "T2-assigned") :test #'equal)
-                    (make-array (length cores))))
+         (machines (make-array (length cores) :initial-element nil))
          (strings (session-string-pool session))
         (features (symbol-index session (standard-name session "*FEATURES*")))
         (keywords (loop for k in *preview-features* collect (symbol-index session k)))
@@ -449,11 +452,13 @@
           when (> (core-function-homes core) egcl.abi::+home-limit+) do (pack-local-homes core))
     ;; Forced T2 is all-or-nothing. Decline before the first output byte.
     (when all-hot
-      (unless machines (map nil #'check-t2-support cores))
       (when *graph-check*
         (loop for core across cores for id from 1
-              for machine = (funcall *graph-check* core id 1 :guard-fixnums (equal tier "T2-assigned"))
-              when machines do (setf (aref machines (1- id)) machine))
+              for preview = (and (equal tier "T2") (gethash core user-cores))
+              do (when preview (check-t2-support core))
+                 (let ((machine (funcall *graph-check* core id 1
+                                         :guard-fixnums (equal tier "T2-assigned"))))
+                   (unless preview (setf (aref machines (1- id)) machine))))
         (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
@@ -493,14 +498,7 @@
       (word (length (session-literal-roots session)))
       (word (ash (length edges) -1))
       (loop for half across edges do (word half))
-      (word (length (session-format-plans session)))
-      (loop for plan across (session-format-plans session) do
-        (word (length plan))
-        (dolist (op plan)
-          (cond ((stringp op) (word 0) (string-field op))
-                ((consp op) (word 6) (word (cdr op)))
-                (t (word (ecase op (:a 1) (:s 2) (:d 3) (:optional 4) (:end 5)
-                                   (:repeat 7) (:escape 8)))))))
+      (word 0) ; reserved in the native unit header
       (loop for core across cores for id from 1
             for arity = (core-function-arity core)
             for homes = (core-function-homes core)
@@ -519,7 +517,7 @@
                    (blob (emit-core-t1 core id 1)))
                (when all-hot
                  (handler-case
-                     (blob (if machines
+                     (blob (if (aref machines (1- id))
                                (funcall *graph-emitter* (aref machines (1- id)))
                                (specialize core id 1 (gethash core observations))))
                    (error (e)
@@ -534,10 +532,10 @@
         (destructuring-bind (program mode input entry tier &rest providers) sb-ext:*posix-argv*
           (declare (ignore program))
           (flet ((compile-input (stream)
-                   (multiple-value-bind (s index cores observations edges)
+                   (multiple-value-bind (s index cores observations edges user-cores)
                        (preview-unit stream entry (member mode '("--eval" "--list-eval") :test #'equal)
                                      providers (member mode '("--list-eval" "--list-script") :test #'equal) input)
-                     (preview-output s index cores observations edges tier out)
+                     (preview-output s index cores observations edges user-cores tier out)
                      (finish-output out)
                      (when *profile-receiver*
                        (close out)

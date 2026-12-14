@@ -23,6 +23,11 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     producer, consumer = Path(build), Path(fresh)
     for name in ("package.lisp", "consumer.lisp"):
         (producer / name).write_bytes((root / "tests/asdf" / name).read_bytes())
+    # Exercise a literal FORMAT plan and its private library import after
+    # relocation, without the original source or compilation session.
+    source = producer / "consumer.lisp"
+    source.write_text(source.read_text().replace(
+        "(add-offset 41)", '(values (parse-integer (format nil "~D" (add-offset 41))))'))
     run(producer, """
 (defun main ()
   (multiple-value-bind (output warnings failure) (compile-file "package.lisp")

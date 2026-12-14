@@ -107,8 +107,6 @@
           (world-current world) user)
     (let ((session (new-session world)))
       (setf (session-helper-installer session) #'install-cold-helper)
-      ;; Cold bodies do not share the compiled image's format plan table.
-      (remhash 'format (session-compiler-macros session))
       (install-conditionals session)
       session)))
 
@@ -117,7 +115,7 @@
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"))
         (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
-        (cons (world-stream-package w) '("%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
+        (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"

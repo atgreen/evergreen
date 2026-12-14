@@ -28,7 +28,6 @@
           (session-literal-indices s) (session-literal-indices source)
           (session-helper-installer s) (session-helper-installer source)
           (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
-    (remhash (standard-name s "FORMAT") (session-compiler-macros s))
     (install-conditionals s)
     (install-condition-macros s)
     s))
@@ -355,7 +354,7 @@
       (field (length (session-literal-roots s)))
       (field (ash (length edges) -1))
       (map nil #'field edges)
-      (field 0) ; dynamic FORMAT only
+      (field 0) ; reserved in the native unit header
       (dotimes (i (length objects))
         (identity-fields (aref names i))
         (field 1) ; conservatively enable cons collection for file units

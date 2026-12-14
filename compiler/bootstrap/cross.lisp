@@ -5,7 +5,6 @@
   (let* ((w (make-world :features '(:egcl :common-lisp :unix :linux :x86-64)))
          (s (new-session w)))
     (install-conditionals s)
-    (remhash (standard-name s "FORMAT") (session-compiler-macros s))
     (with-open-file (in path :external-format :utf-8)
       (multiple-value-bind (objects entry names slots) (cold-objects s in)
         (cold-unit-fields s objects entry names slots)))))
