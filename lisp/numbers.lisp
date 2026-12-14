@@ -1,8 +1,10 @@
 ;;; Read in both the bootstrap compiler and the target numeric library.
 ;;; Keep all intermediate differences within the signed target fixnum range.
 (defun %plusp (n)
-  (%require (typep n 'fixnum))
-  (typep n '(integer 1 4611686018427387903)))
+  #+egcl
+  (unless (typep n 'fixnum) (return-from %plusp (eq (%real-compare n 0) 1)))
+  #-egcl (plusp n)
+  #+egcl (typep n '(integer 1 4611686018427387903)))
 
 ;;; Subtractive lagged Fibonacci with lags 55 and 24 modulo 2^62.
 ;;; The cursor follows the 55 history words. No object addresses or host
@@ -29,7 +31,7 @@
     state))
 
 (defun %bounded-random (limit state)
-  (%require (%plusp limit))
+  (%require (and (typep limit 'fixnum) (%plusp limit)))
   ;; Reject the unused high end of the next power of two to avoid bias.
   (let ((mask 0) (top (- limit 1)) (value limit))
     (loop while (%plusp (- top mask)) do (setf mask (+ (+ mask mask) 1)))
@@ -45,8 +47,8 @@
   (%bounded-random limit (if state (%random-state-words state) *generator*)))
 
 (defun %zerop (x)
-  (%require (typep x 'fixnum))
-  (eq x 0))
+  #-egcl (zerop x)
+  #+egcl (if (typep x 'fixnum) (eq x 0) (%number-equal x 0)))
 
 ;;; Only subtract like-signed fixnums. Opposite signs determine the
 ;;; order even when the mathematical difference would require a bignum.
@@ -261,10 +263,19 @@
   (defun %integerp (x) (typep x 'fixnum))
 
   (defun %minusp (x)
-    (%less (if (typep x 'ratio) (%numerator x) x) 0))
+    (if (typep x 'fixnum) (typep x '(integer -4611686018427387904 -1))
+        (eq (%real-compare x 0) -1)))
 
   (defun %abs (x)
-    (if (%minusp x) (- 0 x) x))
+    ;; Clearing the sign bit takes -0.0 to +0.0 without changing precision.
+    (cond ((typep x 'single-float)
+           (egcl-prim:bits-single (logand #x7fffffff (egcl-prim:single-bits x))))
+          ((typep x 'double-float)
+           (egcl-prim:words-double (egcl-prim:double-low x)
+                                   (logand #x7fffffff (egcl-prim:double-high x))))
+          ((not (numberp x)) (error 'type-error :datum x :expected-type 'number))
+          ((%minusp x) (- 0 x))
+          (t x)))
 
   (defun %gcd (&rest integers)
     ;; Keep the divisor signed until the last step. MIN-FIXNUM can

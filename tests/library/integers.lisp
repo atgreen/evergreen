@@ -46,3 +46,8 @@
 (multiple-value-list (ceiling 5 1/3))
 (list (max 1/2 1/3) (min 1/2 1/3 1))
 (list (max 4000000001/4000000000 4000000000/3999999999) (min 4000000001/4000000000 4000000000/3999999999))
+(list (plusp 1/2) (plusp -1/3) (minusp -1/2) (zerop 1/3) (abs -3/5) (signum -2/3) (signum 3/4))
+(list (plusp 1.25d0) (minusp -0.25) (zerop 0.0) (zerop -0.0d0) (plusp -0.0) (minusp -0.0d0))
+(list (zerop (complex 0.0 0.0)) (zerop (complex 0 1)) (zerop (complex 2 0)))
+(list (eql (abs -0.0) 0.0) (eql (abs -0.0d0) 0.0d0) (eql (abs -1.25) 1.25) (eql (abs -1.0000000000000002d0) 1.0000000000000002d0))
+(list (eql (signum -0.0) -0.0) (eql (signum -0.0d0) -0.0d0) (eql (signum -2.5) -1.0) (eql (signum 2.5d0) 1.0d0))

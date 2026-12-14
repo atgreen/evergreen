@@ -2312,6 +2312,29 @@ fn float_conditions() {
 }
 
 #[test]
+fn sign_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = "(T REAL)\n(T REAL)\n(T NUMBER)\n(T NUMBER)\n(T NUMBER)\n(T T T T T)\n";
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "sign-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn comparison_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

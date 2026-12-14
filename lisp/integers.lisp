@@ -49,8 +49,11 @@
                 (t (values (- q 1) (+ r y))))))))
 
 (defun %signum (x)
-  (cond ((%complexp x) (%rational-divide x (%abs x)))
-        ((eql x 0) 0)
+  ;; Return the original zero, including the sign and float format.
+  (cond ((%zerop x) x)
+        ((typep x 'single-float) (if (%minusp x) -1.0 1.0))
+        ((typep x 'double-float) (if (%minusp x) -1.0d0 1.0d0))
+        ((%complexp x) (%rational-divide x (%abs x)))
         ((%minusp x) -1)
         (t 1)))
 

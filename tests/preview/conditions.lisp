@@ -40,6 +40,18 @@
 (defun below-two (x)
   (if (< x 2) x 2))
 
+(defun sign-failures ()
+  (let ((bad (list :bad)))
+    (flet ((report (c) (list (eq bad (type-error-datum c)) (type-error-expected-type c))))
+      (values
+       (handler-case (plusp bad) (type-error (c) (report c)))
+       (handler-case (minusp bad) (type-error (c) (report c)))
+       (handler-case (zerop bad) (type-error (c) (report c)))
+       (handler-case (abs bad) (type-error (c) (report c)))
+       (handler-case (signum bad) (type-error (c) (report c)))
+       (list (plusp 1/2) (minusp -0.5) (zerop -0.0d0)
+             (eql (abs -3.25d0) 3.25d0) (eql (signum -2.5) -1.0))))))
+
 (defun comparison-failures ()
   (let* ((bad (list :bad)) (x bad))
     (values
