@@ -11,10 +11,11 @@ for distro in docker.io/library/ubuntu:24.04 registry.fedoraproject.org/fedora:4
         -v "$PWD/target/packages:/packages:ro,Z" "$distro" sh -ec '
         if command -v dpkg >/dev/null; then
             dpkg -i /packages/*.deb
+            echo "$1  /usr/bin/egcl" | sha256sum -c -
         else
-            rpm -i /packages/*.rpm
+            rpm -i /packages/*.x86_64.rpm
+            rpm -V egcl
         fi
-        echo "$1  /usr/bin/egcl" | sha256sum -c -
         egcl --version
         answer=$(echo "(list (+ 40 2) (stringp (asdf:asdf-version)))" | env PATH=/nonexistent /usr/bin/egcl)
         test "$answer" = "(42 T)"

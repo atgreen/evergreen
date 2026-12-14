@@ -36,8 +36,12 @@ Description: Evergreen Common Lisp development preview
 EOF
 dpkg-deb --root-owner-group --build "$tmp/deb" "$tmp/egcl_${version}-1_amd64.deb"
 
-mkdir -p "$tmp/SOURCES"
-cp -f "$bin" LICENSE LICENSE.classpath-exception "$tmp/SOURCES/"
-rpmbuild -bb --define "_topdir $tmp" --define "preview_version $version" packaging/linux/egcl.spec
-mv -f "$tmp"/*.deb "$tmp"/RPMS/x86_64/*.rpm "$out/"
-(cd "$out" && sha256sum "egcl_${version}-1_amd64.deb" "egcl-$version-1.x86_64.rpm" >SHA256SUMS)
+# No prebuilt EGCL in the SRPM. Include all locked crates for offline builds.
+src="egcl-$version"
+mkdir -p "$tmp/SOURCES" "$tmp/$src/.cargo"
+git archive HEAD | tar -xf - -C "$tmp/$src"
+(cd "$tmp/$src" && cargo vendor --offline --locked vendor >.cargo/config.toml)
+tar -C "$tmp" -czf "$tmp/SOURCES/$src.tar.gz" "$src"
+sed "s/@VERSION@/$version/" packaging/linux/egcl.spec >"$tmp/egcl.spec"
+rpmbuild -bs --define "_topdir $tmp" "$tmp/egcl.spec"
+mv -f "$tmp"/*.deb "$tmp"/SRPMS/*.src.rpm "$out/"

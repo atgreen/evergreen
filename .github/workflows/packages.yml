@@ -25,13 +25,21 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Build the standalone compiler and both packages
+      - name: Build the DEB and self-contained SRPM
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sbcl rpm
           cargo fetch --locked
           compiler/bootstrap/build-cold.sh --bundle
           packaging/linux/build.sh
+
+      - name: Rebuild from only the SRPM on Fedora without network access
+        run: |
+          docker build -t egcl-rpmbuild - < packaging/linux/Containerfile
+          docker run --rm --network=none \
+            -v "$(realpath target/packages/*.src.rpm):/input.src.rpm:ro" \
+            -v "$PWD/target/packages:/output" egcl-rpmbuild
+          (cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
 
       - name: Install and test on Ubuntu and Fedora
         run: packaging/linux/check.sh
