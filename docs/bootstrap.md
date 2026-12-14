@@ -848,6 +848,13 @@ previously compiled calls see the replacement. After FMAKUNBOUND a new
 definition gets a fresh entry and pair. A saved reference to the previous
 function continues to dispatch on its own methods.
 
+The resident REPL returns the live generic function for DEFGENERIC and
+a STANDARD-METHOD instance for DEFMETHOD. FIND-METHOD looks up the
+current method by qualifiers and class specializers. Replacing a method
+leaves the previously returned object intact. The registry holds strong
+references for the lifetime of the code arena. Prelinked generics and
+EQL specializer metaobjects are outside this lookup path.
+
 CHANGE-CLASS preserves the instance identity and replaces the class
 and traced fields together after building the new slot vector. Local
 slots take the first matching explicit initarg, the former slot value

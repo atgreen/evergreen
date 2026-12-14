@@ -91,6 +91,14 @@ slots. Assign each ID before following any edge, including backedges."
   (and name (symbolp name)
        (eq name (find-symbol (symbol-name name) (lookup-package (session-world s) "CL")))))
 
+(defun source-function-name-p (s name)
+  ;; Private library names and primitive operations have fixed helpers.
+  (let* ((base (if (consp name) (second name) name))
+         (pkg (and (symbolp base) (symbol-package base)))
+         (home (and pkg (public-package-name (session-world s) pkg))))
+    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-CLTL2")
+                           :test #'equal)))))
+
 (defun library-binding (s name)
   ;; Static calls and first-class symbol designators must share a slot.
   (let ((w (session-world s)))
@@ -132,7 +140,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SUBTYPEP" "MAKE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
+                      ((member op '("PRINT-OBJECT" "FIND-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
@@ -682,6 +690,12 @@ slots. Assign each ID before following any edge, including backedges."
                 (lift-lambda (second x) vars))
                ((eq (car x) 'function)
                 (destructuring-bind (name) (cdr x)
+                  ;; Capture the current function, not a call-site forwarder.
+                  (when (and helper-slot (world-resident (session-world s))
+                             (source-function-name-p s name))
+                    (return-from expanded-expr
+                      (new :call (cdr (slot-for (list (standard-name s "FDEFINITION"))))
+                           (constant name))))
                   (let ((slot (or (slot-for (list name))
                                   (and primitive-slot (funcall primitive-slot name)))))
                     (unless slot (error "Unknown function object ~S" name))

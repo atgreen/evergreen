@@ -39,6 +39,28 @@ with tempfile.TemporaryDirectory() as directory:
   (gethash (list (vector #\s #\U #\N)) h))
 """)
     assert output == ["42", "T"], output
+    output = run("""(defgeneric demo (x))
+(list (type-of *) (eq * (fdefinition 'demo)) (typep * 'generic-function) (typep * 'standard-object))
+(defmethod demo :before ((x integer)) x)
+(list (type-of *) (typep * 'method) (method-qualifiers *) (eq * (find-method #'demo '(:before) (list (find-class 'integer)))))
+(defmethod demo ((x integer)) (+ x 1))
+(list (method-qualifiers *) (eq * (find-method #'demo nil (list (find-class 'integer)))) (demo 41))
+(find-method #'demo nil (list (find-class 'string)) nil)
+(defmethod classify ((m method)) :method)
+(defmethod classify ((m generic-function)) :generic)
+(list (classify *) (classify #'classify))
+(defun captured () 1)
+(defparameter *old* #'captured)
+(defun captured () 2)
+(list (funcall *old*) (captured))
+""")
+    assert output == [
+        "#<STANDARD-GENERIC-FUNCTION>", "(STANDARD-GENERIC-FUNCTION T T T)",
+        "#<STANDARD-METHOD>", "(STANDARD-METHOD T (:BEFORE) T)",
+        "#<STANDARD-METHOD>", "(NIL T 42)", "NIL",
+        "#<STANDARD-METHOD>", "#<STANDARD-METHOD>", "(:METHOD :GENERIC)",
+        "CAPTURED", "*OLD*", "CAPTURED", "(1 2)",
+    ], output
     for phase in ["cold", "warm"]:
         if phase == "warm":
             env["CL_SOURCE_REGISTRY"] = "(:source-registry :ignore-inherited-configuration)"

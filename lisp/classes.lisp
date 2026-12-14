@@ -12,6 +12,10 @@
                  (built-in-class standard-class class)
                  (class standard-class standard-object)
                  (standard-object standard-class t)
+                 (method standard-class standard-object)
+                 (standard-method standard-class method)
+                 (generic-function standard-class function standard-object)
+                 (standard-generic-function standard-class generic-function)
                  (t built-in-class)
                  (symbol built-in-class t)
                  (sequence built-in-class t)
@@ -63,7 +67,10 @@
 
 (defun %class-instance-p (object name)
   (cond ((%instance-p object) (%inherits-name (%instance-class object) name))
-        ((%meta-p object) (%inherits-name (%meta-metaclass object) name))))
+        ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
+        #+egcl
+        ((and (functionp object) (%generic-state object))
+         (%inherits-name (find-class 'standard-generic-function) name))))
 
 (defun %class-name (class) (%meta-name class))
 

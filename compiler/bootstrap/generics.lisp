@@ -65,7 +65,10 @@
         (let* ((args (gensym))
                (form `(lambda (&rest ,args)
                         (,dispatch ',name (car ',state) (cdr ',state) ,args))))
-          (funcall publish s name (funcall (session-helper-installer s) s form nil)))
+          (let ((entry (funcall (session-helper-installer s) s form nil)))
+            (funcall publish s name entry)
+            (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
+                     entry state)))
         (let* ((invoke (gethash dispatch (session-helpers s)))
                (link (gethash name (session-helper-links s)))
                (fn (lambda (&rest args)
@@ -110,6 +113,7 @@
              (assoc spec (session-compile-conditions s))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
+                                     "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
                                      "STREAM" "PATHNAME" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
@@ -171,11 +175,15 @@
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
     ;; Qualifiers and ordered specializers identify a method. Keep the
     ;; private body identity distinct even when replacing a prior method.
-    (setf (car (generic-plan-state plan))
-          (cons (list qualifier body specs signature)
-                (remove-if (lambda (row) (and (eq qualifier (first row))
-                                              (equal specs (third row))))
-                           (generic-plan-methods plan))))))
+    (let ((method (when (and early (session-function-publisher s))
+                    (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
+                             qualifier body specs signature))))
+      (setf (car (generic-plan-state plan))
+            (cons (list* qualifier body specs signature (when method (list method)))
+                  (remove-if (lambda (row) (and (eq qualifier (first row))
+                                                (equal specs (third row))))
+                             (generic-plan-methods plan))))
+      method)))
 
 (defun register-generic (s form early)
   (destructuring-bind (op name parameters &rest options) form

@@ -8,14 +8,8 @@
 
 #+egcl
 (defun helper-callable (s name)
-  ;; Only source definitions have late binding. Library operations and
-  ;; primitives must still go through the compiler's ordinary resolution.
-  (let* ((base (if (consp name) (second name) name))
-         (pkg (and (symbolp base) (symbol-package base)))
-         (home (and pkg (public-package-name (session-world s) pkg)))
-         (fn (gethash name (session-helpers s))))
-    (if (or (null home)
-            (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-CLTL2") :test #'equal))
+  (let ((fn (gethash name (session-helpers s))))
+    (if (not (source-function-name-p s name))
         fn
         (let* ((links (session-helper-links s))
                (cell (or (gethash name links)
@@ -113,7 +107,7 @@
 (defun private-helper-groups (w)
   (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"))
-        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
+        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-GENERIC" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE"))
@@ -209,6 +203,8 @@
       (helper "SLOT-EXISTS-P" #'slot-exists-p)
       (helper "SLOT-MAKUNBOUND" #'slot-makunbound)
       (helper "FIND-CLASS" #'find-class)
+      (helper "FIND-METHOD" #'find-method)
+      (helper "METHOD-QUALIFIERS" #'method-qualifiers)
       (helper "CLASS-NAME" #'class-name)
       (helper "CLASS-OF" #'class-of)
       (helper "TYPE-OF" #'type-of)

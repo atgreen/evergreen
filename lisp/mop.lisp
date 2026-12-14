@@ -1,4 +1,37 @@
-(declaim (special *class-table*))
+(declaim (special *class-table* *generic-states*))
+
+;; The resident compiler installs one immutable callable per generic.
+;; Look up by callable identity so saved functions survive FMAKUNBOUND.
+(defun %register-generic (fn state)
+  (unless (%read-cell '*generic-states* nil)
+    (setf *generic-states* (make-hash-table :test 'eq)))
+  (setf (gethash fn *generic-states*) state)
+  fn)
+
+(defun %generic-state (fn)
+  (let ((table (%read-cell '*generic-states* nil)))
+    (when table (gethash fn table))))
+
+(defun %method-object (qualifier body specs signature)
+  (%new-instance (find-class 'standard-method) (vector qualifier body specs signature)))
+
+(defun %method-qualifiers (method)
+  (unless (%class-instance-p method 'standard-method)
+    (error 'type-error :datum method :expected-type 'standard-method))
+  (let ((qualifier (svref (%instance-fields method) 0)))
+    (unless (eq qualifier :primary) (list qualifier))))
+
+(defun %find-method (generic qualifiers specializers &optional (errorp t))
+  (let ((state (%generic-state generic)))
+    (unless state (error 'type-error :datum generic :expected-type 'generic-function))
+    (unless (= (length specializers) (length (cddr state)))
+      (error "Wrong number of specializers"))
+    (let ((specs (mapcar #'class-name specializers)))
+      (dolist (row (car state))
+        (when (and (equal specs (third row))
+                   (equal qualifiers (method-qualifiers (fifth row))))
+          (return-from %find-method (fifth row)))))
+    (when errorp (error "No matching method"))))
 
 (defun %classes-table ()
   (or (%read-cell '*class-table* nil)
@@ -22,6 +55,7 @@
         ((%meta-p type) (%subclass-p (class-of object) type))
         ((and (symbolp type) (find-class type nil)
               (or (%instance-p object) (%meta-p object)
+                  (member type '(method standard-method generic-function standard-generic-function standard-object))
                   (%meta-precedence (find-class type))))
          (%class-instance-p object type))
         (t (%basic-typep object type environment))))
@@ -48,7 +82,12 @@
 
 (defun %classes (object)
   (when (%instance-p object)
-    (return-from %classes (%meta-precedence (%instance-class object))))
+    (return-from %classes
+      (or (%meta-precedence (%instance-class object))
+          (when (%class-instance-p object 'standard-method)
+            '(standard-method method standard-object)))))
+  (when (and (functionp object) (%generic-state object))
+    (return-from %classes '(standard-generic-function generic-function function standard-object)))
   (when (streamp object) (return-from %classes '(stream)))
   (when (pathnamep object) (return-from %classes '(pathname)))
   (if (%condition-p object) (%condition-classes object)
