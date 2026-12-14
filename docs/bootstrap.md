@@ -474,6 +474,14 @@ operation and compare their results with SBCL. Extra cases cover packet
 depth, conditional calls, overlapping destinations and invalid operands.
 The preview implements /= for fixnums and NREVERSE for lists and vectors.
 
+Both preview and cold sessions install LIBRARY-HELPER so private library
+references resolve in the target packages. The literal probe exercises
+%FILL-LITERAL-TABLE by reconstructing an EQL table that contains itself.
+The copy must point to itself and be distinct from the source. The integer
+probe also runs %PARSE-INTEGER during hosted expansion. Its host-only
+%PRODUCT adapter calls CL:*, while target compilation uses the native
+multiplication primitive.
+
 The [emitter probe](../tests/selfhost/emitter.lisp) runs the unchanged
 prefix of compiler/template.lisp through EMIT-PROFILE-STUBS. It grows
 the octet buffer, writes positive and negative fields, and emits two

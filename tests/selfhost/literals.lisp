@@ -1,5 +1,13 @@
 (in-package #:egcl.abi)
 
+(defun literal-table (w)
+  (let ((source (make-hash-table :test 'eql)))
+    (setf (gethash 42 source) source
+          (gethash -3 source) 17)
+    (let ((copy (egcl.xc::materialize-literal w (egcl.xc::literal-graph w source t))))
+      (list (hash-table-count copy) (gethash -3 copy)
+            (eq copy (gethash 42 copy)) (eq source copy)))))
+
 (defun main ()
   (let* ((w (egcl.xc::%world))
          (v (make-array 9))
@@ -14,7 +22,8 @@
     (let* ((nodes (egcl.xc::literal-graph w v))
            (copy (egcl.xc::materialize-literal w nodes))
            (head (aref copy 0)))
-      (values (list (equal (type-of copy) '(simple-vector 9)) (symbolp (type-of (aref copy 4)))
+      (values (literal-table w)
+              (list (equal (type-of copy) '(simple-vector 9)) (symbolp (type-of (aref copy 4)))
                     (vectorp copy) (vectorp head))
               (list (eq copy v) (eq head (aref copy 1)) (eq (car head) copy)
                     (eq (cdr head) copy) (eq copy (aref copy 7)))

@@ -35,6 +35,7 @@
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (install-library-helper s)
   (setf (gethash (target-symbol (session-world s) "EGCL-EXT" "RAW-COMMAND-LINE-ARGUMENTS" t)
                  (session-helpers s))
         (lambda () (mapcar #'copy-seq *target-argv*)))

@@ -93,6 +93,11 @@
 
 ;;; %PRODUCT multiplies tagged fixnums directly and passes ratios to
 ;;; the same exact arithmetic helper as %RATIONAL-DIVIDE.
+#-egcl
+(defun %product (x y)
+  ;; The hosted reader runs %PARSE-INTEGER before target lowering.
+  (* x y))
+
 (defun %* (&optional (x 1) (y 1) &rest more)
   (let ((product (%product x y)))
     (dolist (factor more) (setf product (%product product factor)))

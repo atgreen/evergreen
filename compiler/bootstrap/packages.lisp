@@ -215,6 +215,56 @@
     (funcall register "FIND-IF" (predicate-scan #'find-if))
     (funcall register "POSITION-IF" (predicate-scan #'position-if))))
 
+(defun private-helper-groups (w)
+  (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
+                                        "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"))
+        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
+        (cons (world-input-package w) '("%CLOSE-INPUT"))
+        (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
+        (cons (world-number-package w) '("%INTEGER-RANGE"))
+        (cons (world-sequence-package w) '("%SET-ELT"))
+        (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
+        (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
+                                        "%ARRAY-DIMENSIONS" "%ARRAY-DISPLACEMENT" "%DISPLACED" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
+                                        "%VECTOR-PUSH" "%VECTOR-PUSH-EXTEND" "%VECTOR-POP" "%BIT" "%SBIT" "%SET-BIT" "%SET-SBIT"
+                                        "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
+        (cons (world-condition-package w)
+              '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE"
+                "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
+                "%NEW-RESTART" "%COERCE-CONDITION"))))
+
+(defun install-library-helper (s)
+  (let ((w (session-world s)))
+    ;; The compiler source cannot name private packages in the reader.
+    ;; Resolve these references in the image being built, before linking.
+    (setf (gethash (intern "LIBRARY-HELPER" (lookup-package w "EGCL-PRIM"))
+                   (session-macros s))
+          (lambda (form env)
+            (declare (ignore env))
+            (let ((arg (second form)))
+              (cond
+                ((eq (third form) :standard)
+                 ;; The host's :HELPERS subset excludes functions with
+                 ;; target-specific semantics. Native code can name their
+                 ;; target implementations directly.
+                 (cons (standard-name s "PROGN")
+                       (loop for row in *library-functions* append
+                         (loop for name in (cdr row) when (stringp name) collect
+                           (list arg name (list (standard-name s "FUNCTION")
+                                                (standard-name s name)))))))
+                ((equal arg "%FILL-LITERAL-TABLE")
+                 (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
+                ((equal arg "%REPORT")
+                 (list (standard-name s "FUNCTION") (condition-symbol s arg)))
+                ((member arg '("%UNBOUND" "*HANDLERS*" "*RESTARTS*" "*ASSOCIATIONS*") :test #'equal)
+                 (list (standard-name s "QUOTE") (condition-symbol s arg)))
+                (t
+                 (cons (standard-name s "PROGN")
+                       (loop for group in (private-helper-groups w) append
+                         (loop for name in (cdr group) collect
+                           (list arg name (list (standard-name s "FUNCTION")
+                                                (intern name (car group))))))))))))))
+
 ;;; Stage zero builds host closures around target package state.
 #+(or sbcl egcl-host)
 (defun install-package-helpers (s)
