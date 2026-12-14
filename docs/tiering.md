@@ -314,7 +314,7 @@ and the new binding intact. Successful rows use `background-entry` or
 discarding unpublished results. The automatic probe exercises both
 outcomes followed by a second job on the same thread.
 
-Neither mode interrupts a running loop. Only background mode considers
+The fixed modes do not interrupt a running loop. Both worker modes consider
 named functions defined at the REPL or loaded from a FASL. Their entry
 and backedge counters are keyed by helper arena body number. Helper
 object definition numbers can repeat, so the owner keeps a separate
@@ -353,7 +353,7 @@ versions that application code might still hold.
 Use `EGCL_AUTO_T2=adaptive` with the same profiled bundle. This runs
 the background worker and keeps the original `background` policy
 available as a control. Both sample at complete input boundaries.
-Neither can switch the current invocation to T2.
+Adaptive mode also checks eligible live loops as described below.
 
 The owner groups counters by arena, definition and revision, summing
 all backedges with saturation. At normal pressure it accepts any of
@@ -397,8 +397,44 @@ an unknown entry for range analysis. The importer takes loop-carried
 values from the original T1 homes and initializes spills before reaching
 any safepoint. The resident loop-worker probe compares this result with
 the paired emitter, then verifies both the T1 and T2 objects. This checks
-code generation. The normal background path still waits for an input
-boundary and does not yet request a live transfer.
+code generation.
+
+### Live OSR on x86-64
+
+In an arithmetic-profiled saved unit, T1 finds backward jumps to
+labels in fixed-arity bodies without local packet pushes. These headers
+have zero local packet depth. Caller packets remain rooted and untouched.
+The common path tests the low 14 bits of the updated backedge count.
+Every 16,384 trips it visits a mapped checkpoint before the next loop
+test. Initial fallthrough bypasses the checkpoint.
+
+With `EGCL_AUTO_T2=adaptive`, the first eligible checkpoint submits
+the saved definition, revision and header operation to the same worker.
+The owner records the binding epoch. Later visits check for completion
+without waiting. The caller continues in T1 if another job is outstanding,
+if the activation ends early or if the source, binding epoch, pending
+transfer state, target architecture, frame extent or header mismatches.
+The worker reconstructs retained Core in its own image. No managed
+references or live stack addresses cross the channel.
+
+The owner verifies and links into the unused page-aligned suffix of
+the current window. This path accepts ordinary pool references, local
+jumps and checked frame exits to T1 before an operation. It rejects
+inlining dependencies and return barriers. The new range becomes
+executable only after the write phase. A separate frame map extends
+the GC walk while the original registry is borrowed. The checkpoint
+returns a landing address and generated code jumps there after the
+Rust frame has returned. At the outer adapter return, append the body
+to the registry and promote future calls only if there was no deopt
+and the binding still matches. One live admission is possible per
+adapter invocation. Dynamic helpers still use boundary promotion.
+
+Build the profiled loop-worker bundle above and run
+`python3 tests/asdf/live-osr.py`. The test checks partial T1 heat,
+one entry side effect, inherited values, float deoptimization and
+a moving GC during the imported loop. `python3 bench/arithmetic/osr.py`
+times a single long call per process after worker startup. It alternates
+fixed and adaptive policies, checking the OSR trace and T1 count.
 
 ### Speculative arithmetic in the background worker
 

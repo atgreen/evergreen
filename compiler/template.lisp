@@ -1232,7 +1232,7 @@
         (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
         (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
-        (landings nil) (seen (make-hash-table)))
+        (landings nil) (seen (make-hash-table)) (fast-headers nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
@@ -1354,6 +1354,9 @@
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
           (when (and layout (eq op :label)) (pad-block c layout id))
+          (when (and (eq op :osr-header) (third operands))
+            (push (cons (first operands) (third operands)) fast-headers)
+            (branch nil (third operands)))
           (resume id 0)
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
           (ecase (cond ((and deferred-literal (= id (caar operations))) :deferred)
@@ -1378,7 +1381,13 @@
             (:jump
              (destructuring-bind (name) operands
                (when (and *profile-t1* (assoc name (body-code-labels c)))
-                 (emit-profile c +profile-backedge+ id))
+                 (emit-profile c +profile-backedge+ id)
+                 ;; EBX holds the updated heat. Most trips bypass the
+                 ;; mapped checkpoint, including its Rust callback.
+                 (let ((fast (cdr (assoc name fast-headers))))
+                   (when fast
+                     (emit #xf7 #xc3) (little c #x3fff 4)
+                     (branch #x85 fast))))
                (branch nil name)))
             ((:symbol :string :literal)
              (destructuring-bind (dst index) operands
@@ -1408,7 +1417,8 @@
                  (emit #xff #xe0)
                  (mark-label c done)
                  (when (eq op :osr-header)
-                   (emit #x41 #xbb) (little c (second operands) 4)))))
+                   (emit #x41 #xbb) (little c (second operands) 4)
+                   (when (third operands) (mark-label c (third operands)))))))
             (:poll
              (let ((resume (gensym)))
                (poll resume id)

@@ -1042,7 +1042,14 @@ fn execute(
         let started = trace.then(|| (std::time::Instant::now(), process_cpu_ns()));
         // The trusted entry owns all live argument roots during invocation.
         let result = unsafe {
-            if cold {
+            if let Some(owner) = resident_tiering.as_mut().filter(|owner| owner.live()) {
+                w.invoke_live(
+                    entry,
+                    &argv,
+                    owner,
+                    env::var("EGCL_GC_STRESS").as_deref() == Ok("1"),
+                )
+            } else if cold {
                 w.invoke_compiler(entry, &argv)
             } else if interactive {
                 w.invoke_with_strings(selected, &argv, &mut [])

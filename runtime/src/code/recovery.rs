@@ -77,6 +77,7 @@ impl Window {
                 Some(external),
                 Some(&mut route),
                 super::PollMode::Forced,
+                None,
             )
         }
         .map(|prefix| self.copy_values(prefix));
@@ -147,6 +148,7 @@ impl Window {
                 Some(external),
                 Some(&mut route),
                 super::PollMode::Forced,
+                None,
             )
         }
         .map(|prefix| self.copy_values(prefix));
@@ -163,7 +165,19 @@ pub(super) unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: 
     let ctx = unsafe { (*exec).context.cast::<PollContext>() };
     {
         let Some(route) = (unsafe { &mut *ctx }).route.as_deref_mut() else {
-            return unsafe { poll(exec, fp, pc) };
+            let status = unsafe { poll(exec, fp, pc) };
+            if status != 0 || unsafe { (*ctx).live.is_none() } {
+                return status;
+            }
+            // Live sources and targets agree on zero *local* packets.
+            // Leave inherited packets (including the REPL's) untouched.
+            let state = unsafe { &*exec };
+            if state.pending != 0
+                || unsafe { (*state.chain.cast::<super::control::Chain>()).suspended_transfer() }
+            {
+                return 0;
+            }
+            return super::live::admit(unsafe { &mut *ctx }, fp, pc).unwrap_or(0);
         };
         if route.osr.is_some() {
             return unsafe { admit(exec, fp, pc) };
@@ -350,6 +364,7 @@ impl Window {
                 Some(&mut []),
                 Some(&mut route),
                 super::PollMode::Forced,
+                None,
             )
         }
         .map(|prefix| self.copy_values(prefix));
@@ -360,7 +375,7 @@ impl Window {
 // The checkpoint frame is removed before the jump. Admit only an extent
 // already covered by the running stack. No new stack segment is allocated.
 #[inline(never)]
-fn import_fits(fp: usize, size: u32) -> bool {
+pub(super) fn import_fits(fp: usize, size: u32) -> bool {
     let reserve = std::hint::black_box([0u8; 512]);
     let low = std::hint::black_box(&reserve).as_ptr().addr();
     fp.checked_sub(size as usize).is_some_and(|sp| sp >= low)

@@ -14,3 +14,9 @@
 (defun signal-loop (n x)
   (dotimes (i n x)
     (setq x (uiop/launch-program::%signal-to-exit-code x))))
+
+(defun allocate-loop (n keep)
+  (let ((last nil))
+    (dotimes (i n)
+      (setq last (cons i keep)))
+    last))

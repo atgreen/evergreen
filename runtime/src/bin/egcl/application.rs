@@ -118,7 +118,10 @@ fn publish(
     Ok((id, exits))
 }
 
+use egcl_runtime::code::{LoopRequest, LoopWorker};
+
 enum Request {
+    Osr(LoopRequest),
     Linked(u32, u32, Vec<usize>),
     Helper(Vec<u8>),
 }
@@ -149,9 +152,24 @@ pub(super) struct Worker {
 impl Worker {
     pub(super) fn run(self, w: &mut Window, names: &[String]) -> Completion {
         let compiler = compiler_slot(names)?;
+        let osr = names
+            .iter()
+            .position(|n| n == "EGCL.XC::COMPILE-LINKED-OSR");
         let helper = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-T2");
         while let Ok(request) = self.requests.recv() {
             let result = match request {
+                Request::Osr(site) => osr
+                    .ok_or_else(|| "missing OSR compiler".to_owned())
+                    .and_then(|slot| {
+                        let args = [
+                            (site.definition as usize) << 1,
+                            (site.revision as usize) << 1,
+                        ];
+                        // SAFETY: the trusted resident compiler receives two fixnums.
+                        let result = unsafe { w.invoke_allocating(slot, &args) }
+                            .map_err(|code| format!("OSR compilation failed (transfer {code})"))?;
+                        copy_object(w, &result, "OSR")
+                    }),
                 Request::Linked(definition, revision, samples) => emit_linked(
                     w,
                     compiler,
@@ -188,6 +206,7 @@ struct Background {
     results: std::sync::mpsc::Receiver<Response>,
     thread: Option<std::thread::JoinHandle<()>>,
     pending: Option<Pending>,
+    osr: Option<LoopRequest>,
     guarded: Vec<(usize, u32, u32, u64)>,
 }
 
@@ -217,6 +236,7 @@ impl Background {
             results: receiver,
             thread: Some(thread),
             pending: None,
+            osr: None,
             guarded: Vec::new(),
         })
     }
@@ -302,6 +322,14 @@ impl Background {
                     false
                 });
         }
+        if self.osr.is_some() {
+            // The invocation ended before a later visit could take the
+            // result. Drain it before sending an ordinary promotion.
+            if matches!(self.results.try_recv(), Err(TryRecvError::Empty)) {
+                return true;
+            }
+            self.osr = None;
+        }
         if self.pending.is_none() {
             return false;
         }
@@ -383,7 +411,55 @@ fn eligible(name: &str) -> bool {
     name.contains("::") && !name.starts_with("EGCL-") && !name.starts_with("EGCL.")
 }
 
+impl LoopWorker for ResidentTiering {
+    fn check(&mut self, request: LoopRequest, name: &str) -> Option<Vec<u8>> {
+        let bg = self.background.as_mut()?;
+        if bg.pending.is_some() || !eligible(name) || self.attempted.contains(&request.definition) {
+            return None;
+        }
+        if let Some(old) = bg.osr {
+            if old != request {
+                return None;
+            }
+            match bg.results.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                result => {
+                    bg.osr = None;
+                    self.attempted.insert(request.definition);
+                    match result.ok()? {
+                        Ok(bytes) => return Some(bytes),
+                        Err(reason) => {
+                            eprintln!("OSR-declined\t{name:?}\t{reason}");
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        bg.sender.as_ref()?.send(Request::Osr(request)).ok()?;
+        bg.osr = Some(request);
+        None
+    }
+
+    fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64) {
+        if let Some(bg) = self.background.as_mut() {
+            bg.guarded.push((candidate, definition, revision, heat));
+        }
+    }
+
+    fn admitted(&mut self, request: LoopRequest, name: &str) {
+        eprintln!(
+            "OSR\t{}\t{}\t{}\t{name:?}",
+            request.definition, request.revision, request.operation
+        );
+    }
+}
+
 impl ResidentTiering {
+    pub(super) fn live(&self) -> bool {
+        self.adaptive.is_some()
+    }
+
     pub(super) fn new(
         w: &Window,
         names: &[String],

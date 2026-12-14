@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Require a live transfer before the first invocation of a saved loop returns."""
+from pathlib import Path
+import json
+import select
+import subprocess
+import tempfile
+import time
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
+name = "LOOP-WORKER::ACCUMULATE-STEP"
+trips = 100_000_000
+with tempfile.TemporaryDirectory() as home:
+    env = dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2="adaptive")
+    with tempfile.TemporaryFile(mode="w+") as err, subprocess.Popen(
+            [binary], cwd=home, env=env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=err, text=True) as p:
+        def call(form):
+            print(form, file=p.stdin, flush=True)
+            assert select.select([p.stdout], [], [], 60)[0], form
+            result = p.stdout.readline().strip()
+            if not result:
+                err.seek(0)
+                raise RuntimeError(form, p.poll(), err.read(500))
+            return result
+
+        try:
+            # Restore the worker first without executing the tested definition.
+            assert call("(dotimes (i 1024) (asdf:asdf-version))") == "NIL"
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'asdf:asdf-version)") != "2":
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            assert call(f"(egcl-ext:function-tier '{name})") == "1"
+            # Keep a caller-owned multiple-value packet live during OSR.
+            result = call(f"(multiple-value-call #'list (values :before 99) "
+                          f"({name} {trips} 7 3) (values :after))")
+            assert result == f"(:BEFORE 99 {trips * 3 + 7} :AFTER)", result
+            assert call(f"(list loop-worker::*calls* (egcl-ext:function-tier '{name}))") == "(1 2)"
+            assert call(f"({name} 6 1 1.5)") == "10.0"
+            assert call("loop-worker::*calls*") == "2"
+            assert call(f"(egcl-ext:function-tier '{name})") == "1"
+            assert call("(egcl-ext:events-start)") == "T"
+            assert call("(loop-worker::allocate-loop 5000000 (list :kept))") == "(4999999 :KEPT)"
+            assert call("(egcl-ext:function-tier 'loop-worker::allocate-loop)") == "2"
+            assert call("(egcl-ext:events-stop)") == "NIL"
+            events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+            kinds = [e["kind"] for e in events]
+            start = kinds.index("osr")
+            end = kinds.index("promotion", start)
+            assert any(e["kind"] == "gc-moved" and e["value"] > 0
+                       for e in events[start:end]), kinds[:40]
+            p.communicate(":quit\n", timeout=30)
+            assert p.returncode == 0
+        finally:
+            if p.poll() is None:
+                p.kill()
+        err.seek(0)
+        lines = err.readlines()
+        assert any(line.startswith("OSR\t") and "LOOP-WORKER::ALLOCATE-LOOP" in line for line in lines)
+        assert any(line.startswith("T2-backoff\t") and name in line for line in lines)
+        rows = [line.rstrip().split("\t") for line in lines if name in line]
+        [event] = [r for r in rows if r[0] == "OSR"]
+        [entry] = [r for r in rows if r[0] == "T1" and r[4] == "entry"]
+        [edge] = [r for r in rows if r[0] == "T1" and r[4] == "backedge"]
+        assert event[1:3] == entry[1:3] == edge[1:3] and entry[5] == "1", rows
+        # The second invocation deoptimizes at its first float addition.
+        # Its six T1 backedges must follow an exact checkpoint multiple.
+        count = int(edge[5]) - 6
+        assert 0 < count < trips and count % 16384 == 0, rows
+        print(f"One call, {count} T1 backedges, {trips - count} remaining trips in T2")

@@ -10,6 +10,8 @@ mod events;
 mod files;
 mod helpers;
 mod image;
+mod live;
+pub use live::{LoopRequest, LoopWorker};
 mod packets;
 mod perf;
 mod publication;
@@ -507,6 +509,7 @@ struct RemovedFunction {
 }
 
 struct PollContext<'a> {
+    live: Option<live::Live<'a>>,
     removed: &'a mut std::collections::BTreeMap<u32, RemovedFunction>,
     bodies: &'a [Body],
     bindings: &'a [AtomicUsize],
@@ -625,7 +628,8 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             .registry
             .iter()
             .copied()
-            .chain(helpers.into_iter().flat_map(helpers::Arena::ranges));
+            .chain(helpers.into_iter().flat_map(helpers::Arena::ranges))
+            .chain(context.live.as_ref().and_then(live::Live::range));
         context.callers =
             unsafe { crate::walk::visit(fp, pc, exec.host_fp, registry, &mut collect) }?;
         if failure == 0
@@ -1678,7 +1682,7 @@ impl Window {
         args: &[usize],
         external: Option<&mut [usize]>,
     ) -> Result<[usize; 4], usize> {
-        unsafe { self.enter(id, args, external, None, PollMode::Forced) }
+        unsafe { self.enter(id, args, external, None, PollMode::Forced, None) }
     }
 
     /// Keep the poll callback armed for inline cons allocation, but
@@ -1692,7 +1696,8 @@ impl Window {
         id: usize,
         args: &[usize],
     ) -> Result<Vec<usize>, usize> {
-        let prefix = unsafe { self.enter(id, args, Some(&mut []), None, PollMode::Allocating) }?;
+        let prefix =
+            unsafe { self.enter(id, args, Some(&mut []), None, PollMode::Allocating, None) }?;
         Ok(self.copy_values(prefix))
     }
 
@@ -1709,8 +1714,50 @@ impl Window {
         args: &[usize],
         external: &mut [usize],
     ) -> Result<Vec<usize>, usize> {
-        let prefix = unsafe { self.enter(id, args, Some(external), None, PollMode::Strings) }?;
+        let prefix =
+            unsafe { self.enter(id, args, Some(external), None, PollMode::Strings, None) }?;
         Ok(self.copy_values(prefix))
+    }
+
+    /// # Safety
+    /// As for invoke_allocating. Worker results must originate from the
+    /// trusted resident OSR compiler for this image and request.
+    pub unsafe fn invoke_live(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        worker: &mut dyn LoopWorker,
+        stress: bool,
+    ) -> Result<Vec<usize>, usize> {
+        let candidate = self.bodies.len();
+        let prefix = unsafe {
+            self.enter(
+                id,
+                args,
+                Some(&mut []),
+                None,
+                if stress {
+                    PollMode::Forced
+                } else {
+                    PollMode::Allocating
+                },
+                Some(worker),
+            )
+        };
+        if let Some(body) = self.bodies.get(candidate)
+            && let Some(owner) = body.osr_baseline
+            && self.bodies[owner].callable.entry.load(Ordering::Acquire)
+                == self.base.as_ptr().addr() + body.start
+        {
+            let m = &body.metadata;
+            worker.published(
+                candidate,
+                m.definition,
+                m.revision,
+                self.arithmetic_heat(m.definition, m.revision),
+            );
+        }
+        Ok(self.copy_values(prefix?))
     }
 
     unsafe fn enter(
@@ -1720,6 +1767,7 @@ impl Window {
         external: Option<&mut [usize]>,
         route: Option<&mut recovery::Route>,
         mode: PollMode,
+        worker: Option<&mut dyn LoopWorker>,
     ) -> Result<[usize; 4], usize> {
         let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
@@ -1729,6 +1777,16 @@ impl Window {
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            live: worker.map(|worker| live::Live {
+                worker,
+                base: self.base,
+                start: self.next,
+                symbols: self.symbols.len(),
+                strings: self.strings.len(),
+                capacity: self.strings.len().max(self.pool_capacity),
+                literals: self.literal_roots.len(),
+                installed: None,
+            }),
             bodies: &self.bodies,
             keep_armed: mode == PollMode::Allocating
                 || self.helpers.is_some()
@@ -1860,6 +1918,20 @@ impl Window {
             )
         };
         assert!(chain.empty(), "native return left live dynamic records");
+        if let Some(live) = context.and_then(|c| c.live)
+            && let Some((body, epoch)) = live.installed
+        {
+            let owner = body.osr_baseline.unwrap();
+            self.next = body.start + body.len.next_multiple_of(PAGE);
+            let candidate = self.bodies.len();
+            self.bodies.push(body);
+            if exec.deopts == 0
+                && self.epochs[owner].get() == epoch
+                && let Ok(ticket) = self.begin_compilation(owner as u32, owner, &[])
+            {
+                let _ = self.promote(ticket, candidate);
+            }
+        }
         if status == 0 {
             assert_eq!(self.packets.depth(), 0, "unbalanced native result stack");
         }

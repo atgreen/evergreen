@@ -40,11 +40,11 @@ def trial(binary, home, mode):
         lines = log.readlines()
         if status or not any(s.startswith(b"T1\t") for s in lines):
             raise RuntimeError("Expected a profiled bundle", status, lines[:3])
-        unexpected = [s for s in lines if not s.startswith((b"T1\t", b"T2\t", b"T2-"))]
+        unexpected = [s for s in lines if not s.startswith((b"T1\t", b"T2\t", b"T2-", b"OSR\t", b"OSR-declined\t"))]
         if unexpected:
             raise RuntimeError(unexpected[:3])
         counts = [sum(s.startswith(prefix) for s in lines)
-                  for prefix in (b"T2\t", b"T2-declined\t", b"T2-backoff\t")]
+                  for prefix in (b"T2\t", b"T2-declined\t", b"T2-backoff\t", b"OSR\t", b"OSR-declined\t")]
         return [round(x, 3) for x in ((ready-start)/1e6, load, check, (end-start)/1e6)] + counts
 
 
@@ -53,7 +53,7 @@ parser.add_argument("binary", type=Path)
 parser.add_argument("--samples", type=int, default=3)
 args = parser.parse_args()
 writer = csv.writer(sys.stdout, lineterminator="\n")
-writer.writerow("phase mode ready_ms load_ms check_ms total_ms published declined backoff".split())
+writer.writerow("phase mode ready_ms load_ms check_ms total_ms published declined backoff osr osr_declined".split())
 modes = ["t1", "background", "adaptive"]
 with tempfile.TemporaryDirectory() as directory:
     homes = {m: Path(directory) / m for m in modes}

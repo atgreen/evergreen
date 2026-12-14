@@ -1734,10 +1734,34 @@ slots. Assign each ID before following any edge, including backedges."
       (dolist (test (core-function-trip-tests core) sites)
         (setf (gethash test sites) t)))))
 
+(defun profiled-loop-headers (core)
+  ;; A fixed frame without saved packets has a known import depth even
+  ;; before CFG construction. Only a backward jump requests a checkpoint.
+  (let ((ops (core-function-operations core)))
+    (if (and (eq egcl.abi::*profile-t1* :arithmetic)
+             (eq egcl.abi::*machine-target* :x64)
+             (null (core-function-minimum core))
+             (not (core-function-rest-p core))
+             (some (lambda (op) (eq (second op) :jump)) ops)
+             (notany (lambda (op)
+                       (eq (egcl.abi::core-contract-packet (egcl.abi::core-contract (second op)))
+                           :push))
+                     ops))
+        (let ((labels (make-hash-table)) (heads (make-hash-table)))
+          (loop for (id op label) in ops do
+            (cond ((eq op :label) (setf (gethash label labels) id))
+                  ((and (eq op :jump) (gethash label labels))
+                   (setf (gethash label heads) t))))
+          (loop for op in ops
+                collect (if (and (eq (second op) :label) (gethash (third op) heads))
+                            (list (first op) :osr-header (third op) 0 (gensym))
+                            op)))
+        ops)))
+
 (defun emit-core-t1 (core id revision)
   (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
-                            (core-function-homes core) (core-function-operations core)
+                            (core-function-homes core) (profiled-loop-headers core)
                             (core-function-minimum core) (core-function-rest-p core))))
 
 (defun pack-local-homes (core)
