@@ -24,6 +24,10 @@
 (loop for n in '(7 8 9 382 383 384 385 1021) do
   (save-test (format nil "CLEAR-~D" n) 600 1 3 (+ 3 n)
              `((1 :poll) (2 :return 0 1 2 3 ,(+ 2 n))) 1))
+(save-test "THREAD-RETURN" 602 1 0 2
+           '((1 :environment 0) (2 :poll) (3 :constant 1 99) (4 :return 0 1)))
+(save-test "THREAD-EMPTY" 603 1 0 1
+           '((1 :poll) (2 :return)))
 (save-test "CLEAR-REST" 601 1 1 391
            '((1 :environment 1) (2 :bind-values 2)
              (3 :poll) (4 :return 1 2 0 390)) 0 t)

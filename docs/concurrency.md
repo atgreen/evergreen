@@ -1,5 +1,38 @@
 # Native workers, fibers and GC safepoints
 
+## Evergreen native thread contract
+
+The public target is the 19 exports in Evergreen's `lib/boot.lisp` at
+`c0926876`. Use `EGCL-THREAD` with the compatibility nickname
+`EGCL-THREADS`, inheriting COMMON-LISP. Keep `EGCL-FIBER` separate.
+The scoped Rust entry below is an internal step. It does not expose
+this Lisp package.
+
+| Interface | Required behavior |
+|---|---|
+| `MAKE-THREAD function &key name` | Start a dedicated OS thread. Accept a zero-argument callable or a global function name and an optional string name. Share packages and global definitions. |
+| `JOIN-THREAD thread &key timeout` | Return the primary result and T, including NIL and T for a NIL result. Timeout returns NIL and NIL without consuming the result. |
+| `CURRENT-THREAD`, `THREAD-NAME`, `THREAD-ALIVE-P`, `ALL-THREADS`, `THREAD-YIELD` | Give each native execution a stable opaque identity. Report live threads as a snapshot. Yield is a scheduling hint. |
+| `MUTEX`, `MUTEX-P`, `MAKE-MUTEX &key name recursive` | Default to nonrecursive. Preserve identity, name and recursion policy across image restore, with fresh unlocked native state. |
+| `GRAB-MUTEX mutex &key (waitp t) timeout`, `RELEASE-MUTEX mutex &key (if-not-owner :error)` | Nonblocking acquisition may fail. Only the owner can release. Support :ERROR, :WARN and :IGNORE. |
+| `WITH-MUTEX (mutex &key (waitp t) timeout) body...` | Evaluate the lock once. Skip the body on failure. Preserve multiple values and release on every exit. |
+| `CONDITION-VARIABLE`, `CONDITION-VARIABLE-P`, `MAKE-CONDITION-VARIABLE &key name` | Keep native wait queues out of saved images. |
+| `CONDITION-WAIT cv mutex &key timeout`, `CONDITION-NOTIFY cv &optional (count 1)`, `CONDITION-BROADCAST cv` | Atomically release and wait, then reacquire before returning. Notify up to count waiters or broadcast to all. |
+
+Timeouts are nonnegative real seconds or NIL for no deadline. Check
+arguments and implement cleanup in Lisp. Retain worker arguments and
+completed results in traced storage until ownership transfers. Reap OS
+resources independently of whether the caller joins. For [#960](https://github.com/atgreen/evergreen/issues/960),
+measure uncontended acquire/release and recursive reentry separately
+on the same native thread, excluding construction and thread startup.
+
+`Window::spawn_scoped` transfers exclusive access to an idle window for
+a zero-argument call. The worker constructs its own entry frame and
+walks its own stack at GC. Rust prevents the parent from using the
+window before the scope ends. This tests closure relocation in isolation.
+Concurrent Lisp callers require independent execution state and a GC
+rendezvous covering every live stack, including blocked joiners.
+
 ## One stack for both languages
 
 Run M stackful fibers on N native threads, with real parallel execution. Give each fiber one nonmoving, downward-growing virtual memory reservation with guard pages, a checked soft limit and emergency space on that same stack. Rust and Lisp call each other on the current SP. No separate Lisp activation stack, no Rust helper stack and no copying on language crossings. A worker's idle scheduler context is used only for scheduling. The thread's initial stack can host its root fiber. An attached foreign thread starts pinned to its own stack.

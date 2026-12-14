@@ -16,6 +16,7 @@ mod packets;
 mod perf;
 mod publication;
 mod text;
+mod threads;
 pub use publication::Compilation;
 pub mod profile;
 pub mod recovery;
@@ -1772,11 +1773,25 @@ impl Window {
         mode: PollMode,
         worker: Option<&mut dyn LiveWorker>,
     ) -> Result<[usize; 4], usize> {
+        let callable = self.callable(id).unwrap();
+        unsafe { self.enter_callable(callable, args, external, route, mode, worker) }
+    }
+
+    // A closure carries its environment in the callable itself. Looking
+    // up its underlying body by ID here would discard the captured values.
+    unsafe fn enter_callable(
+        &mut self,
+        callable: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+        route: Option<&mut recovery::Route>,
+        mode: PollMode,
+        worker: Option<&mut dyn LiveWorker>,
+    ) -> Result<[usize; 4], usize> {
         let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
             return Err(1);
         }
-        let callable = self.callable(id).unwrap();
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {

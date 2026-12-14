@@ -74,6 +74,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 #[test]
 fn native_pipeline() {
     let files = fixtures();
+    check_thread_entry(&files);
     check_entry_clear(&files);
     check_layout_guard(&files["char-layout"]);
     check_values(&files);
@@ -301,6 +302,46 @@ fn native_pipeline() {
         unsafe {
             assert_eq!(changes.invoke(f, &[]).unwrap()[1], expected);
         }
+    }
+}
+
+fn check_thread_entry(files: &HashMap<String, Vec<u8>>) {
+    for name in ["THREAD-RETURN", "THREAD-EMPTY"] {
+        let mut w = Window::reserve(1).unwrap();
+        let body = w.install(verify(&files[name]).unwrap()).unwrap();
+        w.bind(0, body).unwrap();
+        let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
+        let pair = w.conses.cons(12, 42).unwrap();
+        let closure = unsafe { w.invoke_values(make, &[pair], None) }.unwrap()[0];
+        // In the returning case only the worker's mapped environment
+        // keeps the pair alive. The empty case also tests outside roots.
+        let hash = w.conses.identity_hash(pair).unwrap();
+        let mut roots = if name == "THREAD-EMPTY" {
+            vec![pair, closure]
+        } else {
+            vec![]
+        };
+        let primary = std::thread::scope(|scope| {
+            let handle =
+                unsafe { w.spawn_scoped(scope, "test-worker", closure, &mut roots) }.unwrap();
+            assert_ne!(handle.thread().id(), std::thread::current().id());
+            assert_eq!(handle.thread().name(), Some("test-worker"));
+            handle.join().unwrap().unwrap()
+        });
+        let mut result = if name == "THREAD-RETURN" {
+            primary
+        } else {
+            assert_eq!(primary, w.conses.nil());
+            assert_ne!(roots[1], closure);
+            roots[0]
+        };
+        assert_ne!(result, pair);
+        assert_eq!(w.conses.fields(result), Some((12, 42)));
+        w.conses
+            .collect(std::slice::from_mut(&mut result), true)
+            .unwrap();
+        assert_eq!(w.conses.identity_hash(result), Some(hash));
+        assert_eq!(w.conses.fields(result), Some((12, 42)));
     }
 }
 
