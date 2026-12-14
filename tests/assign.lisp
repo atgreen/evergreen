@@ -4,6 +4,51 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; Check every cursor position against the original half-open list
+;; search, including backward jumps, holes and both outer boundaries.
+(dolist (n '(8 9 31))
+  (let* ((name (ssa-name 0 :test nil nil))
+         (plan (make-assignment :fragments (make-hash-table)))
+         (parts (loop for i below n for start = (* 3 i)
+                      collect (make-fragment :name name :start start :end (+ start 2)))))
+    (setf (gethash name (assignment-fragments plan)) parts)
+    (index-fragments plan name parts)
+    (assert (eq (not (assignment-indexes plan)) (= n 8)))
+    (loop for f in parts do
+      (loop for p from -1 to (* 3 n) do
+        (assert (eq f (fragment-at plan name (fragment-start f))))
+        (let ((expected (loop for part in parts
+                              when (<= (fragment-start part) p (1- (fragment-end part)))
+                                return part)))
+          (if expected (assert (eq expected (fragment-at plan name p)))
+              (assert (handler-case (progn (fragment-at plan name p) nil)
+                        (error () t)))))))))
+
+;; A value crossing every call has a long, repeatedly split lifetime.
+;; Allocate the very same SSA names twice, disabling index construction
+;; only on the reference pass. Compare the complete plans (including
+;; recovery recipes), move schedules, and x64 object with all its maps.
+(let* ((core (make-core-function
+              :arity 2 :homes 2
+              :operations (append (loop for i from 1 to 32 collect (list i :call 0 0 0))
+                                  '((33 :return 0 1)))))
+       (machine (build-assigned-machine core 937 1 :target :x64))
+       (plan (machine-function-assignment machine))
+       (moves (schedule-assignment machine))
+       (bytes (emit-assigned-x64 machine)))
+  (assert (plusp (hash-table-count (assignment-indexes plan))))
+  (sb-int:encapsulate 'index-fragments 'linear-control
+                      (lambda (&rest args) (declare (ignore args)) nil))
+  (unwind-protect
+       (let ((linear (assign-machine machine)))
+         (assert (null (assignment-indexes linear)))
+         (setf (assignment-indexes plan) nil
+               (machine-function-assignment machine) linear)
+         (assert (equalp plan linear))
+         (assert (equalp moves (schedule-assignment machine)))
+         (assert (equalp bytes (emit-assigned-x64 machine))))
+    (sb-int:unencapsulate 'index-fragments 'linear-control)))
+
 (defun allocation-must-fail (machine plan)
   (assert (handler-case (progn (verify-assignment machine plan) nil) (error () t))))
 

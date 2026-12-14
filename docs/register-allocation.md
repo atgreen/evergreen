@@ -1,7 +1,8 @@
 # Register allocation for EGCL
 
 Research and recommendation, 2026-12-14. The source baseline is
-`2dad34e`. The experiment changes no compiler or runtime behavior.
+`2dad34e`. The implementation and resident measurements below follow
+`3aa6f11`.
 
 **Keep the Lisp SSA allocator.** Fix repeated range searches first.
 Then measure which instructions force unnecessary moves before changing
@@ -27,8 +28,8 @@ fragment lookup.
 
 [Live analysis](../compiler/live.lisp) already orders half-open segments
 per SSA name. [Assignment](../compiler/assign.lisp) splits segments
-around barriers. FRAGMENT-AT restarts a list traversal even when the
-previous call already found the right fragment. A name with F pieces
+around barriers. Originally FRAGMENT-AT restarted a list traversal even
+when the previous call already found the right fragment. A name with F pieces
 and Q queries can require O(F × Q) tests. Queries come from multiple
 passes, including tie selection, fixed transfers, recovery recipes,
 edge moves and the independent verifier. Even a forward function walk
@@ -88,18 +89,62 @@ cmp "$lab/report.csv" bench/fragment-lookups.csv
 | SBCL | [PACK](https://github.com/sbcl/sbcl/blob/master/src/compiler/pack.lisp) accounts for storage classes, conflicts and saves around operations. Compare emitted save and reload traffic on equivalent Lisp functions, including generic arithmetic, calls and multiple returns. |
 | Ruby ZJIT | [The transition to global linear scan](https://railsatscale.com/2026-05-27-a-new-register-allocator-for-zjit/) explains the cost of requiring fixed locations at every block boundary. EGCL already tracks cross-block liveness and holes. Preserve that investment. |
 
-## Decisions to test
+## Indexed fragment lookup (eg2-gfib)
 
-**Lookup, eg2-gfib.** Preserve per-name list iteration for passes that
-need adjacent fragments. Initially compare direct lookup for short lists
-with an array of references for long lists. Build the index once when
-each name's split list is complete, before tie processing. Try thresholds
-of 4, 8 and 16. Cache indices locally to the allocation. Never cache a
-physical location before placement finishes. Rebuild indexes if splits
-change. An arbitrary query searches for the first end greater than the
-point and checks that start is at most the point. Fail on holes and
-out-of-bounds points. The cursor is only a hint. Avoid binary search
-using NTH on a linked list.
+Keep lists for passes that visit adjacent fragments. For a name with
+more than eight pieces, build a simple vector of references to those
+same pieces after splitting and before register placement. Start and
+end positions are final. The references see subsequent changes to
+locations. Each index belongs to a single assignment.
+
+Probe the last hit, then its successor on a forward miss. Binary search
+the remaining prefix or suffix if necessary. Never substitute the
+nearest fragment for a lifetime hole. A lookup can jump backwards at
+any time, including when a verifier or an OSR pass starts. Test every
+cursor against the linear answer at the cutoff, in holes and at exact
+endpoints. The x86-64 regression also assigns the same machine with
+and without the index and compares the full plan, recovery recipes,
+move schedule and emitted object.
+
+### Reproducing the resident comparison
+
+Use a fresh archive for the benchmark switch. Both paths read the
+switch once per assignment. All four processes use the same image,
+function IDs and saved Core. The production compiler has no switch.
+
+```sh
+lab=$(mktemp -d)
+git archive HEAD | tar -x -C "$lab"
+taskset -c 3 python3 bench/fragment-compile.py "$lab" --prepare
+taskset -c 3 python3 bench/fragment-compile.py "$lab" --name egcl.xc::decode-metadata
+```
+
+Time a single COMPILE-LINKED-T2 request after resolving the definition,
+including the REPL command and reply. Verify installation and compare
+the entire object outside that interval. Reject a run if it does not
+exercise the requested lookup path or changes the query count.
+
+On Linux x86-64 the indexed, linear, linear, indexed order gave the
+following elapsed seconds in a profiled ASDF image. CHECK-FASL-CORE
+ran on logical CPU 3 and DECODE-METADATA on CPU 4. A second four-run
+sequence repeated the CHECK-FASL-CORE comparison. Results concern
+compilation latency on these inputs only.
+
+| Function | Linear seconds | Indexed seconds | Indexed / total queries | Object bytes |
+|---|---|---|---:|---:|
+| CHECK-FASL-CORE | 44.64, 45.36 | 2.58, 2.12 | 453,625 / 472,186 | 129,384 |
+| CHECK-FASL-CORE repeat | 43.54, 45.91 | 2.13, 1.87 | 453,625 / 472,186 | 129,384 |
+| DECODE-METADATA | 3.42, 3.46 | 0.36, 0.37 | 86,654 / 94,172 | 60,461 |
+
+The production lookup passed `tests/asdf/ssa.py --assign` over all
+7,261 definitions of the profiled loop-worker image in 198.54 seconds
+(766 wide frames, 243,050 register fragments and 19,931,120 verified
+object bytes). In the separate [prebuild experiment](../bench/fasl/prebuilt.md),
+building the 7,250-definition ASDF executable with T2 took 191.58
+seconds versus 17.30 for T1 after bootstrap. The loop-worker fixtures
+are absent from those two executables.
+
+## Further decisions to test
 
 **Direct assignment, eg2-vh7w.** For phases after placement, compare a
 single ordered merge of uses and pieces per name against repeated searches.

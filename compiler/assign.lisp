@@ -6,7 +6,8 @@
 
 (defstruct fragment name segment start end location (weight 0))
 (defstruct frame-recipe point depth sources)
-(defstruct assignment bank single-bank singles fragments splits edges
+(defstruct fragment-index pieces (cursor 0))
+(defstruct assignment bank single-bank singles fragments splits edges indexes
   (fixed (make-hash-table))
   (recipes (make-hash-table :test #'equal)) (spill-count 0))
 
@@ -29,11 +30,51 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun canonical-location (name)
   (list :slot (ssa-name-variable name)))
 
+(defun index-fragments (allocation name parts)
+  ;; Small ranges keep the list alone. Boundaries are final at this point,
+  ;; but locations are still being assigned, so share the fragments.
+  (when (nthcdr 8 parts)
+    (loop for (a b) on parts while b
+          do (assert (<= (fragment-end a) (fragment-start b))))
+    (unless (assignment-indexes allocation)
+      (setf (assignment-indexes allocation) (make-hash-table)))
+    (setf (gethash name (assignment-indexes allocation))
+          (make-fragment-index :pieces (coerce parts 'simple-vector)))))
+
+(defun indexed-fragment-at (index point)
+  (let* ((v (fragment-index-pieces index))
+         (i (fragment-index-cursor index))
+         (piece (aref v i))
+         (lo 0) (hi (length v)))
+    ;; Nearby uses usually stay in this piece or advance one. A new
+    ;; pass can jump backwards and a point may fall in a lifetime hole.
+    (cond ((< point (fragment-start piece)) (setf hi i))
+          ((< point (fragment-end piece)) (return-from indexed-fragment-at piece))
+          (t (setf lo (1+ i))
+             (when (< lo hi)
+               (let ((next (aref v lo)))
+                 (when (< point (fragment-end next))
+                   (when (<= (fragment-start next) point)
+                     (setf (fragment-index-cursor index) lo)
+                     (return-from indexed-fragment-at next))
+                   (return-from indexed-fragment-at nil)))
+               (incf lo))))
+    (loop while (< lo hi)
+          for mid = (ash (+ lo hi) -1)
+          for f = (aref v mid) do
+            (cond ((< point (fragment-start f)) (setf hi mid))
+                  ((>= point (fragment-end f)) (setf lo (1+ mid)))
+                  (t (setf (fragment-index-cursor index) mid)
+                     (return f))))))
+
 (defun fragment-at (allocation name point)
-  (or (loop for f in (gethash name (assignment-fragments allocation))
-            when (and (<= (fragment-start f) point) (< point (fragment-end f)))
-              return f)
-      (error "No live location for home ~D at ~D" (ssa-name-variable name) point)))
+  (let* ((indexes (assignment-indexes allocation))
+         (index (and indexes (gethash name indexes))))
+    (or (if index (indexed-fragment-at index point)
+            (loop for f in (gethash name (assignment-fragments allocation))
+                  when (and (<= (fragment-start f) point) (< point (fragment-end f)))
+                    return f))
+        (error "No live location for home ~D at ~D" (ssa-name-variable name) point))))
 
 (defun assigned-location (allocation name point)
   (fragment-location (fragment-at allocation name point)))
@@ -386,6 +427,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                             for pieces = (split-interval range live)
                             for literal = (recovery-literal machine range)
                             do (setf (gethash (live-interval-name range) table) pieces)
+                               (index-fragments allocation (live-interval-name range) pieces)
                                (when literal
                                  (assert (and (null (rest pieces))
                                               (zerop (fragment-weight (first pieces)))))
