@@ -51,7 +51,8 @@
       (uint #x31474d45) ; EMG1
       (uint (length nodes))
       (loop for node across nodes do
-        (cond ((typep node '(unsigned-byte 16)) (octet 14) (short-word node))
+        (cond ((and symbols (typep node '(unsigned-byte 7))) (octet (+ 128 node)))
+              ((typep node '(unsigned-byte 16)) (octet 14) (short-word node))
               ((integerp node) (octet 3) (number-field node))
               ((integerp (car node))
                ;; Large graphs can still have many pairs with two low IDs.
@@ -269,15 +270,20 @@
       (unless (= (uint) #x31474d45) (error "Unknown metadata version"))
       (setf count (uint))
       (when (zerop count) (error "Missing metadata root"))
-      ;; A tag and a 16-bit integer are the shortest possible record.
-      (let ((nodes (make-array (bound count 3))) (p at))
+      ;; FASL programs can encode a small integer in the opcode.
+      (let ((nodes (make-array (bound count (if symbols 1 3)))) (p at))
         ;; Keep the cursor local through short integer and cons records.
         ;; Other tags share it with the field readers.
         (dotimes (i count)
-          (unless (typep (- end p) '(integer 3 4611686018427387903))
+          (unless (typep (- end p) '(integer 1 4611686018427387903))
             (error "Truncated metadata at ~D" p))
           (let ((tag (aref bytes p)))
-            (cond ((eql tag 14)
+            (cond ((and symbols (typep tag '(integer 128 255)))
+                   (setf (aref nodes i) (- tag 128))
+                   (incf p))
+                  ((eql tag 14)
+                   (unless (typep (- end p) '(integer 3 4611686018427387903))
+                     (error "Truncated metadata at ~D" p))
                    (setf (aref nodes i)
                          (or #+egcl (egcl-prim:u16le bytes (1+ p))
                              (+ (aref bytes (1+ p)) (aref high (aref bytes (+ p 2))))))

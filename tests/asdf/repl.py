@@ -91,14 +91,32 @@ with tempfile.TemporaryDirectory() as directory:
            (let* ((core (make-core-function :homes homes :operations '((1 :copy 0 1))))
                   (body (vector #(:copy :other-data) (fasl-core-fields core)))
                   (form (list :function :private-name (vector body)))
-                  (data (encode-metadata w form ids)))
+                  (data (encode-metadata w (fasl-program form) ids)))
              (decode-metadata nil data 0 (length data) high names))))
     (let ((a (action 2)) (b (action 1)))
       (check-fasl-core a 1 high)
       (list (handler-case (progn (check-fasl-core b 1 high) nil) (error () t))
-            (coerce (aref (aref (third (materialize-literal w a t)) 0) 0) 'list)))))
+            (coerce (aref (aref (aref (materialize-literal w a t) 2) 0) 0) 'list)))))
 """)
     assert output[-1] == "(T (:COPY :OTHER-DATA))", output
+
+    # A method descriptor takes four fields even when qualifiers are NIL.
+    # LIST must not escape its group, consume the wrong number of fields,
+    # or cross the body boundary. Check the wire program independently.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (root (fasl-program (list :method '(inspect nil (panel) (x)) #(1 2))))
+       (code (aref root 1)))
+  (flet ((valid ()
+           (let* ((data (encode-metadata w root (make-hash-table :test #'equal)))
+                  (names (make-array 16 :adjustable t :fill-pointer 0))
+                  (nodes (decode-metadata nil data 0 (length data) (metadata-high-bytes) names)))
+             (handler-case (check-fasl-program nodes 2) (error () nil)))))
+    (list (coerce code 'list) (valid)
+          (progn (setf (aref code 4) 19) (valid))
+          (progn (setf (aref code 4) 20 (aref code 5) 0) (valid)))))
+""")
+    assert output[-1] == "((0 1 2 3 20 32 32 71) :METHOD NIL NIL)", output
 
     # Fill four complete entry pages from ordered keys. Keep self-references
     # through GC, then reuse a deleted slot and force ordinary table growth.

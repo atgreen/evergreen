@@ -41,6 +41,8 @@ def records(data):
         elif kind in (5, 11, 12):
             length = word()
             pos += length * (4 if kind == 5 else 1)
+        elif kind >= 128:
+            pass  # EGF4 immediate fixnum
         elif kind == 14:
             pos += 2
         elif kind in (6, 13, 15, 16):
@@ -68,10 +70,14 @@ def graph_sizes(data, bodies, ir=None):
         sizes.append(len(record))
         kinds.append(record[0])
 
-    # The action is (kind name bodies). Each body is #(pools core).
-    _, tail = edges[0]
-    _, tail = edges[tail]
-    vector, _ = edges[tail]
+    # EGF4 uses #(nil program bodies &rest literals). EGF3 used
+    # (kind name bodies). Each body is #(pools core) in either case.
+    if kinds[0] in (6, 15):
+        vector = edges[0][2]
+    else:
+        _, tail = edges[0]
+        _, tail = edges[tail]
+        vector, _ = edges[tail]
     body_ids = edges[vector]
     assert len(body_ids) == bodies
 

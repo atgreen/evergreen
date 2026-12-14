@@ -54,13 +54,13 @@ if "--literals" in sys.argv:
     measure("keyword", "(materialize-keyword w a)", "literals")
 measure("core", "(check-fasl-core nodes count high)")
 measure("resolve", """(dotimes (j (length links))
-            (setf (aref links j) (fasl-link s (aref links j) installed)))""")
+      (setf (aref links j) (fasl-link s (aref links j) installed)))""")
 measure("retain", "(setf (gethash fn *loaded-core*) (cons name body))")
 measure("load", "(load-native-file s file)", "resident")
 measure("source", "(source-text file)")
 measure("process", "(process-source s in)")
 measure("action_build", "(fasl-action s form data symbols)")
-measure("encode", "(encode-metadata (session-world s) action symbols)")
+measure("encode", "(encode-metadata (session-world s) program symbols)")
 measure("emit", "(emit-seed core 1 1)", "helpers")
 measure("write", "(write-native-file path data)")
 
@@ -158,8 +158,8 @@ if "--actions" in sys.argv[2:]:
             f"(:execute (let ((stem (pathname-name *load-truename*))) "
             f"(cond {' '.join(choices)} (t {default}))))")
     src_text = (lab / "compiler/bootstrap/fasl.lisp").read_text()
-    start = src_text.index("(ecase kind", src_text.index("(defun apply-fasl-action"))
-    dispatch = src_text[start:src_text.index("(defun load-native-file", start)].rstrip()[:-4]
+    start = src_text.index("(ecase kind", src_text.index("(defun apply-fasl-effect"))
+    dispatch = src_text[start:src_text.index("(defun load-native-file", start)].rstrip()[:-2]
     assert dispatch.count("(") == dispatch.count(")")
     change(lab / "compiler/bootstrap/fasl.lisp", dispatch,
            f"(progn (egcl-prim:install-code 0 (ecase kind {' '.join(cases)})) "

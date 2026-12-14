@@ -52,7 +52,7 @@
         (values (unpack-core-fields (car record) fields) (aref body 0))))))
 
 (defun fasl-header ()
-  (list 0 69 71 70 3 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
+  (list 0 69 71 70 4 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 3)) ; Core schema
 
@@ -119,6 +119,45 @@
       (write-sequence header out)
       (write-sequence data out))))
 
+(defun fasl-effects ()
+  ;; Order is part of EGF4. The first five effects take no callable.
+  #(:package :declaim :select :generic :constant :execute :condition
+    :method :special :function :modify :place :macro :compiler-macro :type))
+
+(defun fop-fields (kind)
+  ;; Only split fresh compiler descriptors. User lists, even when
+  ;; circular or shared with a pool, stay in the literal table.
+  (case kind
+    ((:constant :modify) 2)
+    (:generic 3)
+    (:method 4)
+    (:condition 6)
+    (t 1)))
+
+(defun fasl-program (action)
+  (destructuring-bind (kind name bodies) action
+    (let* ((fields (fop-fields kind)) (count (length bodies))
+           (root (make-array (+ 3 fields)))
+           (size (+ fields (if (= fields 1) 0 1) count 1))
+           (code (make-array size :element-type '(unsigned-byte 8)))
+           (pc 0))
+      (unless (or (= fields 1) (= fields (length name)))
+        (error "Invalid FASL descriptor for ~S" kind))
+      ;; Slot zero supplies the file's NIL identity for Core preflight.
+      (setf (aref root 0) nil (aref root 1) code (aref root 2) bodies)
+      (dotimes (i fields)
+        (setf (aref root (+ 3 i)) (if (= fields 1) name (nth i name))
+              (aref code pc) i)
+        (incf pc))
+      (unless (= fields 1)
+        (setf (aref code pc) (+ 16 fields))
+        (incf pc))
+      (dotimes (i count)
+        (setf (aref code pc) 32)
+        (incf pc))
+      (setf (aref code pc) (+ 64 (position kind (fasl-effects))))
+      root)))
+
 (defun fasl-action (s form out symbols)
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
     (labels ((collect-body (bytes pools core)
@@ -160,7 +199,8 @@
                                         (if (eq op 'defvar)
                                             `(unless (boundp ',name) ,store) store))))))
                     (t (error "Unsupported native file action ~S" op)))))
-        (vector-push-extend (encode-metadata (session-world s) action symbols) out)
+        (let ((program (fasl-program action)))
+          (vector-push-extend (encode-metadata (session-world s) program symbols) out))
         (vector-push-extend next out)
         (dolist (obj (nreverse objects)) (vector-push-extend obj out))))))
 
@@ -223,13 +263,37 @@
          (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
+(defun check-fasl-program (nodes count)
+  ;; Validate the complete, straight-line program before any package
+  ;; effects. REF operands are relative to the start of the literal pool.
+  (let ((root (aref nodes 0)))
+    (unless (and (simple-vector-p root) (<= 4 (length root) 9))
+      (error "Invalid FASL program root"))
+    (let* ((record (aref nodes (aref root 1)))
+           (code (and (consp record) (eq (car record) :octets) (second record)))
+           (end (1- (length code)))
+           (index (and (plusp end) (- (aref code end) 64)))
+           (effects (fasl-effects)))
+      (unless (and index (<= 0 index) (< index (length effects))
+                   (eq (< index 5) (zerop count)))
+        (error "Invalid FASL effect or body count"))
+      (let* ((kind (aref effects index)) (fields (fop-fields kind))
+             (start (if (= fields 1) 1 (1+ fields))))
+        (unless (and (= (length root) (+ fields 3))
+                     (= end (+ start count))
+                     (or (= fields 1) (= (aref code fields) (+ 16 fields))))
+          (error "Invalid FASL operand stack"))
+        (dotimes (i fields)
+          (unless (< (aref code i) fields) (error "Invalid FASL literal reference")))
+        (dotimes (i count)
+          (unless (= (aref code (+ start i)) 32) (error "Invalid FASL body operation")))
+        kind))))
+
 (defun check-fasl-core (nodes count high)
-  ;; Inspect raw EMG1 edges before interning any symbols. The action is
-  ;; (kind name bodies), with a #(pools fields) pair for each native body.
-  (let* ((name-cell (aref nodes (cdr (aref nodes 0))))
-         (tail (aref nodes (cdr name-cell)))
-         (null-node (aref nodes (cdr tail)))
-         (bodies (aref nodes (car tail))))
+  (check-fasl-program nodes count)
+  (let* ((root (aref nodes 0))
+         (null-node (aref nodes (aref root 0)))
+         (bodies (aref nodes (aref root 2))))
     (unless (equal null-node '(:symbol "COMMON-LISP" "NIL"))
       (error "Invalid FASL action tail"))
     (when (and (zerop count) (eq bodies null-node))
@@ -343,61 +407,74 @@
                                 (incf at))
                               (egcl.abi::decode-operands schema args homes nil)))))))))))))))
 
-(defun apply-fasl-action (s action objects data)
-  (destructuring-bind (kind name bodies) action
-    (let* ((w (session-world s)) (n (length objects))
-           (installed (make-array n :initial-element nil)))
-      (unless (= n (length bodies)) (error "Missing FASL body"))
-      (dotimes (i n)
-        (let* ((body (aref bodies i)) (pools (aref body 0)) (links (aref pools 0)))
-          (let ((symbols (aref pools 1)))
-            (dotimes (j (length symbols))
-              (let ((sym (aref symbols j)))
-                (when (stringp sym)
-                  (setf (aref symbols j)
-                        (cond ((equal sym "%UNBOUND") (egcl-prim::library-helper "%UNBOUND"))
-                              ((equal sym "*HANDLERS*") (egcl-prim::library-helper "*HANDLERS*"))
-                              ((equal sym "*RESTARTS*") (egcl-prim::library-helper "*RESTARTS*"))
-                              ((equal sym "*ASSOCIATIONS*") (egcl-prim::library-helper "*ASSOCIATIONS*"))
-                              (t (error "Invalid FASL symbol import ~S" sym))))))))
-          (dotimes (j (length links))
-            (setf (aref links j) (fasl-link s (aref links j) installed)))
-          (let* ((span (aref objects i))
-                 (fn (egcl-prim:install-code data pools (car span) (cdr span))))
-            (setf (aref installed i) fn)
-            (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
-            (setf (gethash fn *loaded-core*) (cons name body)))))
-      (let ((fn (when (plusp n) (aref installed (1- n)))))
-        (ecase kind
-          (:package (unless (find-package (string (car name)))
-                      (process-top-level s (cons 'defpackage name) t nil)))
-          (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
-          (:select (setf *package* (select-package w name)))
-          (:execute (funcall fn))
-          (:condition
-           (destructuring-bind (class parents order slots defaults report) name
-             (let ((plan (make-condition-plan :parents parents :precedence order :slots slots
-                                              :defaults defaults :report report)))
-               (setf (world-condition-plans w)
-                     (acons class plan (remove class (world-condition-plans w) :key #'car))
-                     (gethash class (session-condition-constructors s)) fn))))
-          (:generic
-           (destructuring-bind (generic signature order) name
-             (let ((plan (ensure-generic-plan s generic order signature t t)))
-               (setf (cddr (generic-plan-state plan)) order))))
-          (:method
-           (destructuring-bind (generic qualifier specs signature) name
-             (let ((plan (ensure-generic-plan s generic specs signature nil t)))
-               (install-method-row s plan qualifier fn specs signature t))))
-          (:constant (install-target-constant s (first name) (second name)))
-          (:special (declare-target-special s name) (funcall fn))
-          (:function (publish-loaded-function s name fn))
-          (:modify (setf (gethash (first name) (session-macros s))
-                         (wrap-modify-expander s (second name) fn)))
-          (:place (setf (gethash name (session-place-expanders s)) fn))
-          (:macro (setf (gethash name (session-macros s)) fn))
-          (:compiler-macro (setf (gethash name (session-compiler-macros s)) fn))
-          (:type (setf (gethash name (session-types s)) fn)))))))
+(defun fop-load-code (s name body span data installed i)
+  (let* ((pools (aref body 0)) (links (aref pools 0)))
+    (let ((symbols (aref pools 1)))
+      (dotimes (j (length symbols))
+        (let ((sym (aref symbols j)))
+          (when (stringp sym)
+            (setf (aref symbols j)
+                  (cond ((equal sym "%UNBOUND") (egcl-prim::library-helper "%UNBOUND"))
+                        ((equal sym "*HANDLERS*") (egcl-prim::library-helper "*HANDLERS*"))
+                        ((equal sym "*RESTARTS*") (egcl-prim::library-helper "*RESTARTS*"))
+                        ((equal sym "*ASSOCIATIONS*") (egcl-prim::library-helper "*ASSOCIATIONS*"))
+                        (t (error "Invalid FASL symbol import ~S" sym))))))))
+    (dotimes (j (length links))
+      (setf (aref links j) (fasl-link s (aref links j) installed)))
+    (let ((fn (egcl-prim:install-code data pools (car span) (cdr span))))
+      (setf (aref installed i) fn)
+      (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
+      (setf (gethash fn *loaded-core*) (cons name body)))))
+
+(defun apply-fasl-action (s root objects data)
+  ;; Preflight bounds the stack to six literal operands. LOAD-CODE
+  ;; saves each callable by ordinal for later :LOCAL links.
+  (let* ((code (aref root 1)) (bodies (aref root 2))
+         (installed (make-array (length objects) :initial-element nil))
+         (stack nil) (i 0))
+    (dotimes (pc (length code))
+      (let ((op (aref code pc)))
+        (cond ((< op 16) (push (aref root (+ 3 op)) stack))
+              ((< op 32) (setf stack (list (nreverse stack))))
+              ((= op 32)
+               (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i)
+               (incf i))
+              (t (return-from apply-fasl-action
+                   (apply-fasl-effect s (aref (fasl-effects) (- op 64))
+                                      (car stack) (when (plusp i) (aref installed (1- i)))))))))))
+
+(defun apply-fasl-effect (s kind name fn)
+  (let ((w (session-world s)))
+    (ecase kind
+      (:package (unless (find-package (string (car name)))
+                  (process-top-level s (cons 'defpackage name) t nil)))
+      (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
+      (:select (setf *package* (select-package w name)))
+      (:execute (funcall fn))
+      (:condition
+       (destructuring-bind (class parents order slots defaults report) name
+         (let ((plan (make-condition-plan :parents parents :precedence order :slots slots
+                                          :defaults defaults :report report)))
+           (setf (world-condition-plans w)
+                 (acons class plan (remove class (world-condition-plans w) :key #'car))
+                 (gethash class (session-condition-constructors s)) fn))))
+      (:generic
+       (destructuring-bind (generic signature order) name
+         (let ((plan (ensure-generic-plan s generic order signature t t)))
+           (setf (cddr (generic-plan-state plan)) order))))
+      (:method
+       (destructuring-bind (generic qualifier specs signature) name
+         (let ((plan (ensure-generic-plan s generic specs signature nil t)))
+           (install-method-row s plan qualifier fn specs signature t))))
+      (:constant (install-target-constant s (first name) (second name)))
+      (:special (declare-target-special s name) (funcall fn))
+      (:function (publish-loaded-function s name fn))
+      (:modify (setf (gethash (first name) (session-macros s))
+                     (wrap-modify-expander s (second name) fn)))
+      (:place (setf (gethash name (session-place-expanders s)) fn))
+      (:macro (setf (gethash name (session-macros s)) fn))
+      (:compiler-macro (setf (gethash name (session-compiler-macros s)) fn))
+      (:type (setf (gethash name (session-types s)) fn)))))
 
 (defun load-native-file (s file)
   ;; LOAD consumed the distinguishing NUL byte. Reject a different image

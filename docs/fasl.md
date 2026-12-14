@@ -8,6 +8,136 @@ Validate directory, required sections, IR structure, resume references and versi
 
 Test fresh processes at distinct bases with source unavailable, expansion counters and baseline emitter disabled for precompiled bodies. Require zero re-emission, correct symbol identity, GC, debugger lookup, redefinition and subsequent SSA, OSR and deoptimization from the stored IR. Corrupt each section and mismatch a valid IR with another body. Reject before effects. Record file sizes by section, validation time, mapped versus resident bytes and first-call latency.
 
+## FOP programs and body selection
+
+The resident Linux x86-64 writer emits **EGF4**. Its load operations
+(FOPs) run only during LOAD. Each group has its own operand stack,
+literal pool and local callable table. Groups run in source order
+after file-wide structural preflight. The outer framing and EGC1
+objects are unchanged. Recompile EGF3 files. A version mismatch
+fails before any definition or package effect.
+
+The EMG1 root is a simple vector containing NIL, a simple octet
+program, a vector of body descriptors (or NIL for no bodies), then
+one to six literal operands. NIL gives the Core verifier an identity
+without package lookup. Each body descriptor pairs its pools with
+its Core. The object table preserves sharing between these fields
+and operands, including forward edges and cycles. Only fresh, fixed
+compiler descriptors are split into fields. A user list stays one
+literal. The symbol spelling dictionary spans the file, while actual
+interning occurs in the proper group. In a FASL pool, tags 128–255
+construct fixnums 0–127 directly. Standalone bootstrap metadata
+retains its existing integer encoding.
+
+| Byte (decimal) | Stack and table effect |
+|---|---|
+| 0–5 | Push the indicated literal relative to root slot 3. |
+| 18, 19, 20, 22 | LIST consumes 2, 3, 4 or 6 operands and pushes one descriptor in source order. |
+| 32 | LOAD-CODE consumes the next native section and matching body descriptor. Resolve imports, install it and save the callable in the next local slot. Keep the descriptor on the stack. |
+| 64–68 | Finish with PACKAGE, DECLAIM, SELECT, GENERIC or CONSTANT. No code is allowed. |
+| 69–78 | Finish with EXECUTE, CONDITION, METHOD, SPECIAL, FUNCTION, MODIFY, PLACE, MACRO, COMPILER-MACRO or TYPE. Use the last callable. |
+
+Preflight checks the terminal opcode first. Its signature determines
+the exact shape of the preceding stack program. CONSTANT and MODIFY
+use two fields, GENERIC three, METHOD four and CONDITION six. These
+require exactly that many pushes and one matching LIST. Other effects
+require a single push. Only LOAD-CODE may follow the operand prefix,
+once per body, before the single terminal effect. Reject unknown
+instructions, out-of-range operands, missing or extra bodies, stack
+mismatches and trailing bytes. A typical DEFUN emits 0, 32, 73.
+A DEFMETHOD with one helper emits 0, 1, 2, 3, 20, 32, 32, 71.
+The second body may import the first by local ordinal. This restricted
+grammar bounds stack depth and needs no arbitrary jumps. Lisp errors
+during execution retain earlier effects.
+
+### Lazy T1 compilation (design for a subsequent format)
+
+Keep the action language independent of body representation. EGF4
+requires native text for every body. In the next format, add a body
+directory with separate descriptor and native counts. Give each
+descriptor a Core slice, pools, entry signature, closure layout,
+source identity and optional native section index. Use a reserved
+body opcode, 33 (DEFER-CODE), to consume a descriptor without consuming
+native text. Both body operations produce the same callable slot.
+Version the change and reject opcode 33 in EGF4. Check every slice,
+Core contract, import kind, local ordinal and native index before
+effects. The presence of Core alone never licenses reuse across targets
+with different reader features, primitive semantics or ABI.
+
+* **Compile-file.** Expand once and retain Core for every body. Keep
+  executable code for compile-time effects, the compiler itself,
+  initialization thunks and bodies selected from a compatible startup
+  profile. Omit T1 emission for other file-only bodies. A compile-time
+  invocation may still demand native code. Never rerun its effects at
+  load time unless the source also requests load-time execution.
+* **Load.** Resolve symbols, identity-sensitive constants, link cells
+  and local callables in group order. Capture these roots with a
+  validated Core slice. Publish an ordinary callable pointing at a
+  shared first-call stub. DEFER-CODE cannot defer an effect. EXECUTE
+  and SPECIAL invoke the last callable before advancing. A macro,
+  method or ordinary function called by an initializer can force
+  compilation transitively. Merely taking a function object does not.
+* **First call.** On the fiber's existing stack, enter a registered
+  stub with a precise frame map before any poll. Save the callable
+  including closure context, raw argument count and supplied register
+  arguments. Keep overflow arguments rooted in their ABI locations.
+  Across waits retain tagged roots and offsets, never interior
+  pointers. Restore the exact incoming state, remove the stub frame
+  and tail-jump to the published entry. The original caller receives
+  all values or a non-local transfer through the ordinary ABI.
+  Subsequent calls pay no lazy-state test.
+* **Ownership.** Use one compilation ticket per code revision shared
+  by closure instances. An atomic claim transitions cold to compiling.
+  Schedule the job on a compiler worker and park competing fibers
+  without holding loader or linkage locks. The worker emits from
+  private Core and captured pools, without invoking user expanders or
+  forcing other callees. Bind recursive references to callable slots.
+  Keep the worker's dependency closure precompiled. Detect a recursive
+  wait on the same ticket and signal a compilation error rather than
+  deadlocking. Bootstrap without workers can execute the same job
+  synchronously.
+* **Publication.** Verify, relocate, seal and synchronize instructions
+  using the target protocol. Register GC, unwind, debugger, profiling
+  and resume information before publishing the entry with release
+  ordering. Wake waiters only after success or a recorded failure.
+  A failed or cancelled job releases unpublished resources and wakes
+  every waiter. Signal the failure on the invoking fiber with an
+  explicit retry restart. No automatic replay of the load group.
+* **Lifetime.** Redefinition publishes a new callable. A late job can
+  serve a captured old callable but cannot overwrite the new binding.
+  Retain mapped slices and traced pools through live callables,
+  frames, debugger references and compiler jobs. T2 consumes the same
+  revision's Core. Provide its T1 recovery targets before speculative
+  entry. Saved images preserve cold descriptors or force them before
+  stripping the compiler. Never serialize pending tickets or raw PCs.
+
+Compare native, mixed and Core-only caches in fresh processes.
+Count bodies and Core operations actually forced during LOAD and
+through first use, separately from background work. Include unused
+definitions, simultaneous first calls, callbacks, recursive closures,
+large APPLY, multiple values, transfer through UNWIND-PROTECT, moving
+GC while parked, redefinition during emission, failure and retry.
+Report first-call tail latency, peak RSS, bytes, clean build time,
+cached load and first use. Keep the eager control until measured
+first-use and latency results justify changing the default.
+
+### EGF4 measurements
+
+On Linux x86-64, compare 6493ed7 with the FOP writer and loader in
+isolated release builds. The 51 Babel and dependency files shrank
+from 11,460,239 to 11,446,869 bytes. Native text remained 5,328,968
+bytes. Run loader_pair.py --babel on CPU 3 with the pinned ports,
+fresh processes, unchanged timestamps and both UTF-8 conversions.
+[21 pairs](../bench/fasl/babel-fop-pairs.csv) gave cached medians
+of 286.78 and 289.16 ms. The paired median ratio was 1.0104 with
+a bootstrap 95% interval of 0.9999–1.0178. Through first use the
+ratio was 1.0105 (0.9994–1.0182). This establishes no speedup.
+
+In a [separate CPU 3 run](../bench/fasl/babel-fop-cpu3.csv) using
+babel.py, cached medians were 277.85 ms for EGCL and 152.67 ms for
+SBCL. Single clean requests including dependencies took 7.34 and
+1.48 seconds. These runs exclude the separate T1 label index changes.
+
 ## Resident bootstrap format
 
 The native Linux x86-64 file driver embeds the resident compiler when
@@ -31,7 +161,7 @@ section preflight and load actions.
 The payload holds ordered actions. Each has a length-prefixed EMG1
 metadata graph, a body count and that many length-prefixed EGC1 T1
 objects. All counts and lengths use unsigned 32-bit words. The graph
-contains the action kind and name plus one pool vector and Core
+contains the FOP program, its literals and one pool vector and Core
 record per object. Imports name a function, a compiler service or a
 previous local body. Native bytes contain relocation indices.
 The last object implements the action. Package and package-selection
@@ -163,12 +293,12 @@ including surrogate rejection. A consuming load takes the decoded
 string itself. A non-consuming materialization copies it once per
 node so repeated references retain identity within each result.
 
-EGF format 3 adds tag 19. Use it whenever both indices fit, including
+EGF format 3 introduced tag 19. Use it whenever both indices fit, including
 in graphs with more than 65,536 nodes. Otherwise use tag 2 with two
 u32 indices. Check the complete record against the section boundary
 and both indices against the graph size before allocating the pair.
 Forward references, cycles and shared tails use the same node numbers
-in either encoding. Recompile older native files for format 3.
+in either encoding. EGF4 retains this tag.
 
 Each file starts with an empty symbol dictionary as in format 2. Append
 each tag 1 or 17 record with a package in encounter order, starting at
@@ -271,6 +401,6 @@ See [saved images and tree shaking](extensions.md) for the separate reachability
 
 The [SBCL comparison](validation.md#fasl-load-through-first-use) is a release requirement. Optimize from file open to a correct first result. Precompute section lengths, relocations, package references, compact stack maps and contiguous per-module descriptors at COMPILE-FILE time. Store position-independent text on its own page-aligned range. Prefer directly mapped immutable RX text where supported, with mutable linkage slots and traced literals in separate data. If relocation requires editing code use private RW pages, apply sorted fixups in batches, seal RX and synchronize once per range. Avoid per-function protection changes and global stops.
 
-Validate mandatory bytes and digests without expanding IR into compiler objects. Keep IR indexed and mapped for later optimization. Use one range index and eager unwind, GC and source metadata per module. With no debugger attached defer expensive conversion to debugger-specific symbol files until attach. When active register batches before executing. Bind imports through precomputed tables, preserving observable package and load order. Run every required load action. No background deferral of visible initialization and no baseline re-emission on first use. Do not enqueue T2 merely because code was loaded.
+Validate mandatory bytes and digests without expanding IR into compiler objects. Keep IR indexed and mapped for later optimization. Use one range index and eager unwind, GC and source metadata per module. With no debugger attached defer expensive conversion to debugger-specific symbol files until attach. When active register batches before executing. Bind imports through precomputed tables, preserving observable package and load order. Run every required load action. Never defer visible initialization or re-emit a supplied native body on first use. In a mixed file, charge any first compilation of a deferred body to the operation that forces it, including the initial load when applicable. Do not enqueue T2 merely because code was loaded.
 
 Attribute elapsed time to open/map, verification, fixups and protection, literals, package resolution, registry, load actions and first call in separate diagnostic runs. Count page faults, bytes touched, allocated bytes, GC, locks, code-cache flushes and compiler work. Repeat under pressure with compiler workers active. Preserve standard semantics and validation even if costs miss the target.

@@ -45,10 +45,13 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[4] == 3 and original[10:12] == bytes([49, 3])
+    assert original[4] == 4 and original[10:12] == bytes([49, 3])
     for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
-        data[offset] ^= 1
+        if name == "version":
+            data[offset] = 3  # Previous graph-only action format.
+        else:
+            data[offset] ^= 1
         (consumer / name).write_bytes(data)
     # Damage the last object while preserving the outer checksum. The
     # preceding DEFPACKAGE must not execute before object verification.
@@ -95,9 +98,22 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     nodes = list(records(graph))
     copy_id = next(i for i, (record, _) in enumerate(nodes) if record == opcode)
     edges = [refs for _, refs in nodes]
-    _, name_cell = edges[0]
-    _, tail = edges[name_cell]
-    bodies, _ = edges[tail]
+    _, program, bodies, _ = edges[0]
+    # Reject malformed FOPs in the last action before the first package
+    # definition runs, even with a fresh checksum and valid native text.
+    assert nodes[program][0][0] == 12
+    pc = start + 8 + sum(len(record) for record, _ in nodes[:program]) + 5
+    ops = nodes[program][0][5:]
+    assert ops[0] == 0 and ops[1:-1] == bytes([32]) * len(edges[bodies])
+    assert ops[-1] == 76  # DEFINE-MACRO
+    for name, index, value in (("ref", 0, 1), ("underflow", 0, 18),
+                               ("body-op", 1, 255), ("defer", 1, 33),
+                               ("effect", len(ops)-1, 255),
+                               ("no-code", len(ops)-1, 64)):
+        damaged = bytearray(original)
+        damaged[pc + index] = value
+        damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
+        (consumer / name).write_bytes(damaged)
     vectors = [edges[edges[body][1]][4] for body in edges[bodies]]
     words, dictionary = next(edges[i] for i in vectors if copy_id in edges[edges[i][1]])
     assert nodes[words][0][0] == 12
@@ -169,7 +185,8 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
   (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object"
                   "width" "fix-kind" "state-kind"
                   "surplus" "missing" "home" "source-home" "immediate"
-                  "unsigned" "dictionary" "odd" BAD-NODES))
+                  "unsigned" "dictionary" "odd" "ref" "underflow" "body-op" "defer"
+                  "effect" "no-code" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")

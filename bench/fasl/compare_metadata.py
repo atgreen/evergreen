@@ -9,6 +9,9 @@ from layout import records
 
 def widen(record, refs, symbols):
     tag = record[0]
+    if tag >= 128:
+        record = pack("<BH", 14, tag - 128)
+        tag = 14
     if tag == 19:
         return pack("<BII", 2, *refs)
     if tag == 14:
