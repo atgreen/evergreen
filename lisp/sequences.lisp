@@ -579,9 +579,22 @@
   (%map-lists nil fn first more)
   first)
 
+(defun %elt-cell (seq index)
+  ;; Only traverse a list as far as INDEX. Vectors use the active length.
+  (if (listp seq)
+      (let ((cell (%nthcdr index seq)))
+        (when (consp cell) (return-from %elt-cell cell)))
+      (when (and (typep index '(integer 0 4294967293)) (< index (length seq)))
+        (return-from %elt-cell nil)))
+  (error 'type-error :datum index :expected-type (list 'integer 0 (list (length seq)))))
+
 (defun %elt (seq index)
-  (%size (- (length seq) (+ 1 (%size index))))
-  (if (listp seq) (%nth index seq) (aref seq index)))
+  (let ((cell (%elt-cell seq index)))
+    (if cell (car cell) (aref seq index))))
+
+(defun %set-elt (seq index value)
+  (let ((cell (%elt-cell seq index)))
+    (if cell (setf (car cell) value) (setf (aref seq index) value))))
 
 (defun %reverse (seq)
   (if (listp seq)

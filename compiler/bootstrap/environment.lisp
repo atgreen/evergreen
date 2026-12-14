@@ -192,6 +192,15 @@
 (defvar *primitive-loop* (make-symbol "PRIMITIVE-LOOP"))
 (defvar *fixnum-test* (make-symbol "FIXNUM-TEST"))
 
+(defun expand-derived-type (s spec env)
+  ;; DEFTYPE expanders receive the whole specifier, including the name.
+  ;; Bound chains of aliases. Common built-in types allocate no argument list.
+  (dotimes (i 128)
+    (let ((fn (gethash (if (consp spec) (car spec) spec) (session-types s))))
+      (unless fn (return-from expand-derived-type spec))
+      (setf spec (invoke-expander fn (if (consp spec) spec (list spec)) env))))
+  (error "Too many nested type expansions for ~S" spec))
+
 (defun target-fixnum-interval (s spec)
   ;; Only replace tests whose entire denotation fits the target tag.
   ;; Unbounded INTEGER and larger byte widths may include bignums.
@@ -265,7 +274,7 @@
 (defun octet-vector-type-p (s spec)
   (equal spec (list (standard-name s "VECTOR") '(unsigned-byte 8))))
 
-(defun type-test-form (s spec object &key host)
+(defun type-test-form (s spec object &key host env)
   ;; Return NIL to decline the entire rewrite, even for a nested type.
   ;; Host helpers operate on target syntax and session-local definitions.
   (labels ((decline () (return-from type-test-form nil))
@@ -280,6 +289,7 @@
                    ((eq name (named "EVENP")) `(evenp ,value))
                    (t `(funcall (gethash ',name ',(session-helpers s)) ,value))))
            (test (type value)
+             (setf type (expand-derived-type s type (or env (session-root s))))
              (let ((kind (tag-kind s type #'first))
                    (bounds (target-fixnum-interval s type)))
                (cond
@@ -371,6 +381,8 @@
                               (host-predicate name value)
                               `(,(named "FUNCALL") ',name ,value))
                          t nil)))
+                 ((eq type (named "SEQUENCE"))
+                  (test (list 'or (named "LIST") (named "VECTOR")) value))
                  ((eq type (named "VECTOR")) (list (if host 'vectorp (named "VECTORP")) value))
                  ((eq type (named "BIT")) (test '(integer 0 1) value))
                  ((and (consp type) (eq (car type) (named "VECTOR"))
@@ -416,7 +428,7 @@
                             `(if ,predicate t ,rest)))))))
     (test spec object)))
 
-(defun constant-type-test (s args &key host)
+(defun constant-type-test (s args &key host env)
   (when (= 2 (length args))
     (let ((type (second args)))
       (multiple-value-bind (spec known)
@@ -424,12 +436,12 @@
                  (values (second type) t))
                 ((or (eq type t) (null type)) (values type t))
                 ((symbolp type) (gethash type (session-constants s))))
-        (when known (type-test-form s spec (first args) :host host))))))
+        (when known (type-test-form s spec (first args) :host host :env env))))))
 
 (defun transform-typep (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
-    (or (constant-type-test s args) form)))
+    (or (constant-type-test s args :env env) form)))
 
 (defvar *format-plan* (make-symbol "FORMAT-PLAN"))
 

@@ -87,7 +87,8 @@
              ((member key (environment-declaration-names env)))
              ((or (tag-kind s key #'first)
                   (and (symbolp key) (member (symbol-name key)
-                        '("FIXNUM" "INTEGER" "NUMBER" "REAL" "FLOAT" "RATIONAL") :test #'equal)
+                        '("FIXNUM" "INTEGER" "NUMBER" "REAL" "FLOAT" "RATIONAL"
+                          "SEQUENCE" "VECTOR") :test #'equal)
                        (eq key (standard-name s (symbol-name key))))
                   (gethash key (session-types s))
                   (gethash key (session-layouts s))

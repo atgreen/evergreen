@@ -129,6 +129,38 @@ with tempfile.TemporaryDirectory() as directory:
   (list s (funcall #'row-major-aref s 0)))
 """)
     assert output == ["((4) 1 17 17 1)", "(255 0)", '("aλ" #\\a)'], output
+    output = run("""(let ((xs (list 1 2)) (i -1))
+  (list (setf (elt xs (incf i)) (+ 10 i)) i xs))
+(let ((a (vector 1 2)) (b (list 3 4)))
+  (rotatef (elt a 1) (elt b 0))
+  (list (elt a 1) b))
+(let ((a (make-array 4 :fill-pointer 1 :initial-element 0)))
+  (list (handler-case (setf (elt a 1) 7) (type-error () :bounds))
+        (aref a 1)))
+(handler-case (elt (list 1) 1) (type-error () :bounds))
+(defun sequence-kind (x)
+  (declare (sequence x))
+  (typep x 'sequence))
+(list (sequence-kind nil) (sequence-kind "x") (typep 3 'sequence))
+""")
+    assert output == ["(10 0 (10 2))", "(3 (2 4))", "(:BOUNDS 0)", ":BOUNDS",
+                      "SEQUENCE-KIND", "(T T NIL)"], output
+    derived = work / "derived.lisp"
+    derived.write_text("""(deftype axis-index (&optional (limit 8))
+  `(integer 0 (,limit)))
+(deftype small-index () '(axis-index 4))
+""")
+    assert run('(progn (compile-file "derived.lisp") :compiled)\n') == [":COMPILED"]
+    derived.unlink()
+    output = run("""(load "derived.fasl")
+(defun index-value (x y z)
+  (declare (type small-index x) (type (integer 1) y) (type (or fixnum null) z))
+  (list x y z))
+(index-value 3 1 nil)
+(list (typep 3 'small-index) (typep 4 'small-index)
+      (typep 7 'axis-index) (typep 8 '(or null axis-index)))
+""")
+    assert output == ["T", "INDEX-VALUE", "(3 1 NIL)", "(T NIL T NIL)"], output
     literals = work / "literals.lisp"
     literals.write_text("""(defun literal-words ()
   (list most-negative-fixnum most-positive-fixnum
