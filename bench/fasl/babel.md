@@ -1097,3 +1097,38 @@ The original ports produced slightly different cache sizes. One
 separate CPU 4 pair with the fixed macro order above gave identical
 payloads for all 51 files after excluding the compiler fingerprint.
 That pair alone cannot establish a change in compilation speed.
+
+## Standard packages during symbol resolution
+
+Each world keeps the identities of COMMON-LISP and KEYWORD for access
+checks. The cross-compiler uses its own private CL package. The resident
+compiler uses the image's CL package. Every action still resolves its
+named packages and calls FIND-SYMBOL so a spelling can acquire a new
+meaning after an earlier action.
+
+Repeat the CPU 6 request probe at d31542e and with this change, using
+the current instrument.py with `--literals` in addition to the previous
+flags. The [three cached samples](babel-literals.csv) per executable
+each cover 779 graphs and 19,947 calls to TARGET-SYMBOL. These are
+exclusive timers. The lookup row includes timer overhead per interned
+symbol, so compare like probes across builds.
+
+| Median phase, ms | d31542e | Package identities |
+|---|---:|---:|
+| Symbol resolution | 29.67 | 23.13 |
+| Remaining construction including tables and numeric values | 29.39 | 31.25 |
+| Connect pairs and vectors | 13.76 | 13.83 |
+
+[Five CPU 4 clean pairs](babel-packages-builds.csv) with fixed macro
+order produced identical normalized payloads across all 51 files.
+Median ASDF compile-and-load times fell from 11.86 to 10.28 s. The
+paired median ratio was 0.880 (range 0.833–0.946). Other builds and
+probes ran concurrently on separate CPUs.
+
+On the original ports, [21 cached CPU 3 pairs](babel-packages-pairs.csv)
+gave a median paired ratio of 0.9827 (bootstrap 95% interval
+0.9646–1.0033), or 0.9805 including first use (0.9644–1.0021).
+An [isolated repeat](babel-packages-repeat.csv) with the same order
+seed gave cached medians of 423.65 and 414.04 ms, ratio 0.9749
+(0.9688–0.9855). Including first use gave 427.07 and 417.10 ms,
+ratio 0.9749 (0.9682–0.9849). Only the repeat excludes 1.0.

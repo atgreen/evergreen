@@ -7,6 +7,9 @@
 
 (defstruct (world (:constructor %world))
   resident (private-package-index 0)
+  ;; These package identities are fixed for the life of the world.
+  ;; The host world has a private CL package, unlike the resident world.
+  cl-package keyword-package
   (packages (make-hash-table :test #'equal))
   (names (make-hash-table))
   (symbols (make-hash-table))
@@ -63,12 +66,12 @@
     (multiple-value-bind (symbol status) (find-symbol name pkg)
       ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a
       ;; hit, register keywords in this world and enforce package access.
-      (cond ((eq pkg (find-package :keyword))
+      (cond ((eq pkg (world-keyword-package world))
              (setf (gethash name (world-keywords world))
                    (if status symbol (intern name pkg))))
             ((eq status :external) symbol)
             ((and (or internal (null package))
-                  (not (eq pkg (lookup-package world "CL"))))
+                  (not (eq pkg (world-cl-package world))))
              (if status (values symbol status) (intern name pkg)))
             (t (error "Unavailable target symbol ~A:~A"
                       (gethash pkg (world-names world)) name))))))
@@ -99,8 +102,10 @@
   (let* ((w (%world :features (copy-list features) :evaluator evaluator
                     :literal-validator (lambda (world value) (literal-graph world value))))
          (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
-    (setf (gethash "KEYWORD" (world-packages w)) (find-package :keyword)
-          (gethash (find-package :keyword) (world-names w)) "KEYWORD")
+    (setf (world-cl-package w) cl
+          (world-keyword-package w) (find-package :keyword)
+          (gethash "KEYWORD" (world-packages w)) (world-keyword-package w)
+          (gethash (world-keyword-package w) (world-names w)) "KEYWORD")
     (dolist (key (append '(:internal :external :inherited) features))
       (when (keywordp key) (setf (gethash (symbol-name key) (world-keywords w)) key)))
     ;; Only syntax and operations with compatible expansion-time semantics.

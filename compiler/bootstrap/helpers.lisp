@@ -116,6 +116,8 @@
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
          (cltl2 (find-package "EGCL-CLTL2")))
     (setf (world-features world) '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian)
+          (world-cl-package world) cl
+          (world-keyword-package world) keywords
           (gethash "CL" (world-packages world)) cl
           (gethash "COMMON-LISP" (world-packages world)) cl
           (gethash "EGCL-PRIM" (world-packages world)) (find-package "EGCL-PRIM")

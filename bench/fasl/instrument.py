@@ -21,7 +21,7 @@ def measure(name, form, path="fasl"):
     # Probe-only positive operation indices push timers, zero pops one.
     phases.append(name)
     # SBCL also loads the template source and has no EGCL-PRIM package.
-    guard = "#+egcl " if path == "../template" else ""
+    guard = "#+egcl " if path in ("../template", "literals") else ""
     change(lab / f"compiler/bootstrap/{path}.lisp", form,
            f"(progn {guard}(egcl-prim:install-code 0 {len(phases)-1}) "
            f"(prog1 {form} {guard}(egcl-prim:install-code 0 0)))")
@@ -34,6 +34,15 @@ measure("section", "(cons at end)")
 measure("decode", "(decode-metadata nil data (car metadata) (cdr metadata) high symbols)")
 measure("actions", "(apply-fasl-action s (materialize-literal w (car action) t) (cdr action) data)")
 measure("materialize", "(materialize-literal w (car action) t)")
+if "--literals" in sys.argv:
+    # One timer per graph for the final pass. Only interned symbols
+    # get individual timers during the initial construction pass.
+    literals = lab / "compiler/bootstrap/literals.lisp"
+    text = literals.read_text()
+    begin = text.index("(dotimes (i (length objects))", text.index(";; Visit each shell"))
+    end = text.index("\n    (aref objects 0)", begin)
+    measure("edges", text[begin:end], "literals")
+    measure("lookup", "(target-symbol w a b t)", "literals")
 measure("core", "(check-fasl-core nodes count)")
 measure("resolve", """(dotimes (j (length links))
             (setf (aref links j) (fasl-link s (aref links j) installed)))""")
