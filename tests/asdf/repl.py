@@ -187,6 +187,18 @@ with tempfile.TemporaryDirectory() as directory:
     assert session.returncode == 0 and session.stderr.splitlines() == ["caught"], session
     assert session.stdout.splitlines() == ["42", "NIL"], session
 
+    # Physical pathnames keep their original relative spelling in the
+    # literal pool. Load with neither the source nor a matching file.
+    paths = work / "paths.lisp"
+    paths.write_text('(defun saved-path () #P"sandbox/λ.txt")\n'
+                     '(defparameter *saved-dir* #P"sandbox/")\n')
+    run('(compile-file "paths.lisp")')
+    paths.unlink()
+    assert run("""
+(load "paths.fasl")
+(list (pathnamep (saved-path)) (namestring (saved-path)) (namestring *saved-dir*))
+""") == ["T", '(T "sandbox/λ.txt" "sandbox/")']
+
     # Condition readers and class lookup must share an identity even
     # when only the FASL survives into a new process.
     pending = work / "pending.lisp"
