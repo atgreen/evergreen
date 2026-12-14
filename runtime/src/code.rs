@@ -794,6 +794,7 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
 #[derive(Clone, Copy)]
 enum LinkMode {
     Live,
+    Helper,
     Unit,
     // The unpublished compiler window owns the writable span up to end.
     Packed { end: usize },
@@ -1346,6 +1347,13 @@ impl Window {
             .iter()
             .map(|&id| self.callable(id))
             .collect::<Result<Vec<_>, _>>()?;
+        // Independent helper compilations may reuse an object definition
+        // number. Keep the verified identity intact and isolate only heat.
+        let profile_definition = if matches!(mode, LinkMode::Helper) {
+            u32::try_from(self.bodies.len() + 1).map_err(|_| LoadError::Bounds)?
+        } else {
+            obj.metadata.definition
+        };
         let mut new_sites = Vec::new();
         let data_start = page + n + guard_bytes;
         let mut text = obj.text.to_vec();
@@ -1356,7 +1364,7 @@ impl Window {
             let target = match to {
                 Destination::Profile { kind, operation } => {
                     let site = profile::Site {
-                        definition: obj.metadata.definition,
+                        definition: profile_definition,
                         revision: obj.metadata.revision,
                         operation,
                         kind,
@@ -1547,7 +1555,7 @@ impl Window {
         let counter = self
             .profiles
             .get(&profile::Site {
-                definition: obj.metadata.definition,
+                definition: profile_definition,
                 revision: obj.metadata.revision,
                 operation: 0,
                 kind: PROFILE_ENTRY,

@@ -216,10 +216,6 @@ impl Arena {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
         // Never reconstruct compiler identities from printed names.
-        // Helpers and FASL bodies have independent compilation sessions.
-        // Give each installed body its own counter identity in this window.
-        obj.metadata.definition =
-            u32::try_from(self.code.bodies.len() + 1).map_err(|_| LoadError::Bounds)?;
         let mut next = self.used;
         let mut indices = std::collections::BTreeMap::new();
         for (_, patch) in &mut obj.patches {
@@ -259,7 +255,7 @@ impl Arena {
         // unresolved named call. Publish only after verification and W^X.
         let id = self
             .code
-            .install_body(obj, None, &[], super::LinkMode::Unit, 0)?;
+            .install_body(obj, None, &[], super::LinkMode::Helper, 0)?;
         self.used = next;
         self.code.callable(id)
     }
