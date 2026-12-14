@@ -213,6 +213,12 @@ slots. Assign each ID before following any edge, including backedges."
                        (world-hash-package w)))))
       (when pkg (intern (concatenate 'string "%" op) pkg)))))
 
+(defun unary-error-name (s op)
+  (condition-symbol s (ecase op
+                        ((:car :cdr) "%LIST-TYPE-ERROR")
+                        (:char-code "%CHARACTER-TYPE-ERROR")
+                        (:code-char "%CODE-TYPE-ERROR"))))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -409,6 +415,9 @@ slots. Assign each ID before following any edge, including backedges."
              (let ((homes (inputs forms vars)))
                (unless (member mode '(:store :svstore :char-store)) (emit :poll))
                (apply #'new :vector-call mode homes)))
+           (checked-unary (op value)
+             (let ((failure (and helper-slot diagnostic (slot-for (list (unary-error-name s op))))))
+               (if failure (new op value (cdr failure)) (new op value))))
            (library-call (name homes)
              (let ((slot (and library (slot-for (list (intern name library))))))
                (unless slot (error "Missing vector library for ~A" name))
@@ -1057,10 +1066,10 @@ slots. Assign each ID before following any edge, including backedges."
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
                ((eq (car x) (standard-name s "CODE-CHAR"))
                 (destructuring-bind (arg) (cdr x)
-                  (new :code-char (expr arg vars))))
+                  (checked-unary :code-char (expr arg vars))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
-                  (new :char-code (expr arg vars))))
+                  (checked-unary :char-code (expr arg vars))))
                ((and (member (car x) '(+ -)) (/= (length x) 3))
                 ;; Evaluate every argument before arithmetic, preserving
                 ;; earlier reads when a later argument writes their homes.
@@ -1098,11 +1107,7 @@ slots. Assign each ID before following any edge, including backedges."
                          (or save lhs) rhs))))
                ((member (car x) '(car cdr))
                 (destructuring-bind (src) (cdr x)
-                  (let* ((value (expr src vars))
-                         (op (if (eq (car x) 'car) :car :cdr))
-                         (failure (and helper-slot diagnostic
-                                       (slot-for (list (condition-symbol s "%LIST-TYPE-ERROR"))))))
-                    (if failure (new op value (cdr failure)) (new op value)))))
+                  (checked-unary (if (eq (car x) 'car) :car :cdr) (expr src vars))))
                ((eq (car x) 'cons)
                 (destructuring-bind (a d) (cdr x)
                   (apply #'new :cons (inputs (list a d) vars))))
@@ -1594,12 +1599,13 @@ slots. Assign each ID before following any edge, including backedges."
           do (setf (second call) :forward-call (cdr tail) (cddr tail)))
   core)
 
-(defun list-error-slot (s slots)
-  (cdr (gethash (condition-symbol s "%LIST-TYPE-ERROR") slots)))
-
-(defun link-structures (session cores &optional list-error)
+(defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
-  (let* ((layouts (session-layouts session))
+  (let* ((failures (when lookup
+                     (loop for op in '(:car :cdr :char-code :code-char)
+                           for slot = (funcall lookup (unary-error-name session op))
+                           when slot collect (cons op slot))))
+         (layouts (session-layouts session))
          (order (coerce (session-layout-order session) 'list))
          (descendants (structure-descendants layouts order))
          (ids (make-hash-table))
@@ -1658,7 +1664,9 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr) (when list-error (setf (cddddr op) (list list-error))))))))))
+            ((:car :cdr :char-code :code-char)
+             (let ((slot (cdr (assoc (second op) failures))))
+               (when slot (setf (cddddr op) (list slot)))))))))))
 
 (defun trip-profile-sites (core)
   (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))

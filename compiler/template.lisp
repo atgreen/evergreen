@@ -5,7 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
-  list-failures
+  unary-failures
   labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -544,13 +544,13 @@
   (octets c #x0f #x82)
   (reference c 0 transfer))
 
-(defun list-failure-label (c source slot fallback)
+(defun unary-failure-label (c source slot fallback)
   ;; Each source register needs one cold move into the first argument.
   (if slot
       (let ((key (cons source slot)))
-        (or (cdr (assoc key (body-code-list-failures c) :test #'equal))
+        (or (cdr (assoc key (body-code-unary-failures c) :test #'equal))
             (let ((label (gensym)))
-              (push (cons key label) (body-code-list-failures c))
+              (push (cons key label) (body-code-unary-failures c))
               label)))
       fallback))
 
@@ -563,8 +563,8 @@
 ;; Forward the failure to Lisp. No normal continuation can resume the
 ;; load. The callee owns the datum, and dynamic landing sites already
 ;; require canonical frame homes.
-(defun emit-list-failures (c transfer return-roots)
-  (loop for ((reg . slot) . label) in (body-code-list-failures c) do
+(defun emit-unary-failures (c transfer return-roots)
+  (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
     (assert (null return-roots))
     (mark-label c label)
     (unless (= reg +x64-args-0+)
@@ -1291,7 +1291,7 @@
              (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
                (load-home 0 src)
                (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
-               (branch #x85 (list-failure-label c 0 failure bad-list))
+               (branch #x85 (unary-failure-label c 0 failure bad-list))
                (cond ((eq op :require-cons)
                       (octets-4 c #x49 #x3b #x47 +exec-nil+)
                       (branch #x84 bad-arity))
@@ -1458,15 +1458,11 @@
                (load-home 0 value)
                (emit-single-cast c op bad-list)
                (store-home dst 0)))
-            (:code-char
-             (destructuring-bind (dst value) operands
+            ((:char-code :code-char)
+             (destructuring-bind (dst value &optional failure) operands
                (load-home 0 value)
-               (emit-code-char c bad-list)
-               (store-home dst 0)))
-            (:char-code
-             (destructuring-bind (dst value) operands
-               (load-home 0 value)
-               (emit-char-code c bad-list)
+               (let ((miss (unary-failure-label c 0 failure bad-list)))
+                 (if (eq op :char-code) (emit-char-code c miss) (emit-code-char c miss)))
                (store-home dst 0)))
             (:char
              (destructuring-bind (dst owner index) operands
@@ -1684,7 +1680,7 @@
               (resume id (if reg (+ 16 reg) 1))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
-      (emit-list-failures c transfer return-roots)
+      (emit-unary-failures c transfer return-roots)
       ;; Resolve symbols only after argument evaluation and packing.
       ;; Preserve RCX and the six argument registers until CALL.
       (loop for (miss . entry) in symbol-calls do

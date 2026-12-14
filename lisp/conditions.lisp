@@ -120,6 +120,12 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
+(defun %character-type-error (datum)
+  (error 'type-error :datum datum :expected-type 'character))
+
+(defun %code-type-error (datum)
+  (error 'type-error :datum datum :expected-type '(integer 0 #x10ffff)))
+
 (defun %report (condition)
   (when (%match condition 'unbound-slot)
     (return-from %report (format nil "Unbound slot ~S" (%cell-error-name condition))))

@@ -56,6 +56,12 @@ library is linked. The [list failure test](../tests/preview/conditions.lisp)
 checks that a handler sees the original object before UNWIND-PROTECT
 cleanup and that the receiving clause sees the cleanup's effects.
 
+CHAR-CODE requires CHARACTER. CODE-CHAR requires an integer from zero
+through #x10FFFF inclusive. Both x86-64 guards preserve the original
+datum until the failure branch. Surrogate code points are in range
+and return NIL. The conversion tests exercise the two endpoints and
+run with forced collection in T1 and allocated T2.
+
 ## Restart support in the compiler preview
 
 The [restart regression](../tests/preview/restarts.lisp) runs in T1 and

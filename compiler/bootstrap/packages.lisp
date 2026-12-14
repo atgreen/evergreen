@@ -230,6 +230,7 @@
                                         "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR"
+                "%CHARACTER-TYPE-ERROR" "%CODE-TYPE-ERROR"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
                 "%NEW-RESTART" "%COERCE-CONDITION"))))
 

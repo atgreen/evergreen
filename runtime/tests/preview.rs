@@ -2231,6 +2231,33 @@ fn symbol_designators() {
 }
 
 #[test]
+fn character_conversion_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = concat!(
+        "(T CHARACTER 1)\n",
+        "((-1 (INTEGER 0 1114111)) (1114112 (INTEGER 0 1114111)) (:BAD (INTEGER 0 1114111)))\n",
+        "17\n(0 NIL NIL 1114111)\n",
+    );
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "character-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn primitive_list_failures_signal_before_cleanup() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

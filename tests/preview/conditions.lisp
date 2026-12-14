@@ -55,6 +55,23 @@
 (defun simple-report () (error "Bad ~A at ~D" :result 34))
 
 (defun read-head (x) (car x))
+
+(defun character-failures ()
+  (let ((bad (vector 17)) (calls 0))
+    (values
+     (handler-case (char-code (progn (incf calls) bad))
+       (type-error (c)
+         (list (eq bad (type-error-datum c)) (type-error-expected-type c) calls)))
+     (mapcar (lambda (x)
+               (handler-case (code-char x)
+                 (type-error (c)
+                   (list (type-error-datum c) (type-error-expected-type c)))))
+             '(-1 #x110000 :bad))
+     (handler-case (apply #'char-code (list 17))
+       (type-error (c) (type-error-datum c)))
+     (list (char-code (code-char 0)) (code-char #xd800) (code-char #xdfff)
+           (char-code (code-char #x10ffff))))))
+
 (defun list-failures ()
   (let ((bad (vector 42)) (log nil) (calls 0))
     (values

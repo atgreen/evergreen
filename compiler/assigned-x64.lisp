@@ -326,7 +326,7 @@
              ;; R11D is reserved even if RDX holds a live argument.
              (emit (if (> a 7) #x45 #x41) #x89 (+ #xc3 (* 8 (mod a 8)))
                    #x41 #x83 #xe3 egcl.abi::+tag-mask+ #x41 #x83 #xfb egcl.abi::+list-tag+)
-             (branch #x85 (egcl.abi::list-failure-label c a (third args) bad-list))
+             (branch #x85 (egcl.abi::unary-failure-label c a (third args) bad-list))
              (if (eq op :require-cons)
                  (progn (compare-nil a) (branch #x84 bad-arity))
                  (progn
@@ -343,8 +343,11 @@
              (:tag-test (egcl.abi::emit-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
              (:fixnum-test (egcl.abi::emit-fixnum-test c (fourth args) (fifth args)
                                                        (lambda () (input 0 (second inputs)))))
-             (:char-code (egcl.abi::emit-char-code c bad-list))
-             (:code-char (egcl.abi::emit-code-char c bad-list))
+             ((:char-code :code-char)
+              (let ((miss (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
+                (if (eq op :char-code)
+                    (egcl.abi::emit-char-code c miss)
+                    (egcl.abi::emit-code-char c miss))))
              ((:single-bits :bits-single) (egcl.abi::emit-single-cast c op bad-list))
              ((:array-size :svref)
               (egcl.abi::emit-vector-access c op (lambda () (input 11 (second inputs))) bad-list))

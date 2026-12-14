@@ -58,13 +58,18 @@ with tempfile.TemporaryDirectory() as directory:
 
     # A registered private helper goes directly into the loaded call pool.
     reads = work / "reads.lisp"
-    reads.write_text("(defun head-list (x) (list (car x))) (defun tail-cell (x) (cdr x))")
+    reads.write_text("""(defun head-list (x) (list (car x)))
+(defun tail-cell (x) (cdr x))
+(defun character-list (x) (list (code-char x)))
+(defun code-list (x) (list (char-code x)))""")
     run('(compile-file "reads.lisp")')
     reads.unlink()
     assert run("""(load "reads.fasl")
 (handler-case (head-list 42) (type-error (c) (type-error-datum c)))
 (handler-case (tail-cell :bad) (type-error (c) (type-error-expected-type c)))
-""") == ["T", "42", "LIST"]
+(handler-case (character-list -1) (type-error (c) (type-error-datum c)))
+(handler-case (code-list 42) (type-error (c) (type-error-expected-type c)))
+""") == ["T", "42", "LIST", "-1", "CHARACTER"]
 
     fixed = work / "fixed.lisp"
     fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))

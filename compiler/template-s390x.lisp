@@ -1315,7 +1315,8 @@
              (s390-load-constant c 2 (logior (ash code 4) +character-tag+))
              (store-home dst 2)))
           (:char-code
-           (destructuring-bind (dst value) operands
+           (destructuring-bind (dst value &optional failure) operands
+             (declare (ignore failure))
              (load-home 2 value)
              (s390-char-code c bad-list)
              (store-home dst 2)))
@@ -1639,7 +1640,8 @@
              (s390-single-cast c op bad-list)
              (store-home dst 2)))
           (:code-char
-           (destructuring-bind (dst value) operands
+           (destructuring-bind (dst value &optional failure) operands
+             (declare (ignore failure))
              (load-home 2 value)
              (s390-code-char c bad-list)
              (store-home dst 2)))

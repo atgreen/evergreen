@@ -50,7 +50,7 @@
                  (let* ((cores (map 'vector (lambda (i) (aref bodies i)) changed))
                         (batch (map 'vector (lambda (i) (aref names i)) changed))
                         (objects (make-array (length cores))))
-                   (link-structures s cores (list-error-slot s slots))
+                   (link-structures s cores (lambda (name) (cdr (gethash name slots))))
                    (loop for slot in changed for i from 0 do
                      (setf (aref objects i)
                            (coerce (emit-seed (aref cores i) (1+ slot) 1) 'simple-vector)))
