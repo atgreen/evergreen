@@ -22,6 +22,9 @@
 
 ;;; Parse CONTROL into a list of strings and %FD directives.
 (defun %fmt-parse (control)
+  ;; The runtime counts parses here, as it did for the bootstrap parser.
+  (%text-op 2 control)
+  (unless (stringp control) (%invalid-format control))
   (let ((i 0) (n (length control)))
     (labels ((bad () (%invalid-format control))
              (peek () (if (< i n) (char control i) (bad)))
@@ -595,6 +598,8 @@
                                       (return-from %fmt-justify nil)))))))
         (%fmt-write out prefix)
         (catch '%format-up (%fmt-run body source out control fresh))
+        ;; ~@<...~:> takes every remaining argument, used or not.
+        (when (%fd-at fd) (setf (%fargs-pos args) (length (%fargs-items args))))
         (%fmt-write out suffix))
       (let* ((mincol (%fmt-param fd 0 0 args control)) (colinc (%fmt-param fd 1 1 args control))
              (minpad (%fmt-param fd 2 0 args control)) (padchar (%fmt-param fd 3 #\Space args control))

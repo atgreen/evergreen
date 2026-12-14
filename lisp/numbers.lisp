@@ -44,7 +44,15 @@
 
 (declaim (special *generator*))
 (defun %random (limit &optional state)
-  (%bounded-random limit (%random-state-words (or state (%default-random-state)))))
+  ;; The target draws from *RANDOM-STATE*. The preview host keeps its
+  ;; private generator, because it does not load integers.lisp.
+  #+egcl
+  (%bounded-random limit (%random-state-words (or state (%default-random-state))))
+  #-egcl
+  (progn
+    (unless (and (boundp '*generator*) *generator*)
+      (setf *generator* (%initial-state)))
+    (%bounded-random limit (if state (%random-state-words state) *generator*))))
 
 (defun %zerop (x)
   #-egcl (zerop x)

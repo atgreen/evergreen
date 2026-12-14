@@ -66,3 +66,4 @@
 (format nil "~{~A~0^ ~A~}" (list 1 2))
 (format nil "~S" '(1 "a" #\b :c))
 (format nil "~W" "w")
+(format nil "~@<~A~:>~^, ~A" 1 2)
