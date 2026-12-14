@@ -31,6 +31,7 @@
 (defvar *split-polls* t "Save allocated roots only when a standalone poll calls the runtime.")
 (defvar *select-data-moves* t "Enable allocated copies and constants in optimized jobs.")
 
+(defvar *split-arithmetic* t "Preserve registers on generic fixnum hits.")
 (defvar *select-leaves* t "Select noncalling operations with reserved scratch only.")
 
 (defun leaf-operation-p (op target)
@@ -105,6 +106,10 @@
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
                         :inputs inputs :outputs outputs :clobbers '(:flags)))
+      ((and *split-arithmetic* analysis (member op '(:add :sub)) (instruction-before inst))
+       ;; The noncollecting numeric helper is only reachable on a tag miss.
+       (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
+                        :clobbers '(:slow-arithmetic :flags)))
       ((and *select-leaves* (or analysis guard-fixnums) (leaf-operation-p op target))
        ;; Read all inputs before committing the result. Error exits never
        ;; rejoin. Scratch registers are outside the managed register bank.
@@ -155,7 +160,7 @@
                   when (member :single-scratch (machine-op-clobbers selected))
                     do (unless singles (setf singles (make-hash-table)))
                        (setf (gethash (instruction-id inst) singles) selected)
-                  unless (member (machine-op-opcode selected) '(:template :leaf))
+                  unless (member (machine-op-opcode selected) '(:template :leaf :generic-arithmetic))
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (make-machine-function :cfg cfg :regions regions :target target

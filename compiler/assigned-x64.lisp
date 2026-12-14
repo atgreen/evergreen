@@ -346,7 +346,7 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine))
+         (schedule (schedule-assignment machine)) (numeric-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -387,6 +387,24 @@
                  (:leaf
                   (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                    bad-number c homes load store))
+                 (:numeric
+                  (destructuring-bind (kind overflow transfer) bad-number
+                    (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                           (miss (gensym)) (done (gensym)))
+                      (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
+                        (let ((b (or (x64-assigned-register rhs) 11)))
+                          (moves (list (list '(:reg 0) lhs) (list (list :reg b) rhs)))
+                          ;; Keep RHS in its register until the helper needs RDX.
+                          (dolist (r (list 0 b))
+                            (x64-test-fixnum c r)
+                            (egcl.abi::octets c #x0f #x85)
+                            (egcl.abi::reference c 0 miss))
+                          (x64-rr c (if (eq kind :add) #x01 #x29) 0 b)
+                          (egcl.abi::octets c #x0f #x80)
+                          (egcl.abi::reference c 0 overflow)
+                          (egcl.abi::mark-label c done)
+                          (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
+                          (push (list miss done id kind transfer b) numeric-stubs))))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -467,6 +485,20 @@
                       (when after (emit-return-barrier c core after id :after-call load store))))
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
+                  (loop for (miss done site kind transfer b) in numeric-stubs
+                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    (egcl.abi::mark-label c miss)
+                    (moves saves)
+                    (unless (= b 2) (x64-rr c #x89 2 b))
+                    (x64-rr c #x89 6 0)
+                    (egcl.abi::octets c #x4c #x89 #xff #xb9)
+                    (egcl.abi::little c (if (eq kind :add) 0 1) 4)
+                    (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+
+                                      #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                    (egcl.abi::reference c 0 transfer)
+                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 done))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))
                   (when osr-entries
                     (funcall osr-entries c load store))

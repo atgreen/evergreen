@@ -191,6 +191,8 @@ fn main() {
     single::right_shifts(&mut loops, &shifts);
     let chars = [391, 392].map(|id| install(&mut loops, id));
     single::characters(&mut loops, &chars);
+    let sum = install(&mut loops, 923);
+    single::generic_sum(&mut loops, &[sum]);
     let ratios = [389, 390].map(|id| install(&mut loops, id));
     single::rationals(&mut loops, &ratios);
     let complexes = [387, 388].map(|id| install(&mut loops, id));

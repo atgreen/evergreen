@@ -96,6 +96,12 @@
                   (2 :char-code 3 1)
                   (3 :return 2 3))))
 
+(defun generic-sum-core ()
+  ;; Both helpers can destroy caller registers. Keep X and Y live until
+  ;; return, and consume Z after the first slow path.
+  (make-core-function :arity 3 :homes 4
+    :operations '((1 :add 3 0 1) (2 :sub 3 3 2) (3 :return 3 0 1))))
+
 (defun rational-core ()
   (make-core-function :arity 2 :homes 5
     :operations '((1 :rational-divide 2 0 1)

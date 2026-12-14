@@ -47,7 +47,7 @@
          (total (+ homes (if plan (assignment-spill-count plan) 0)))
          (def (if cfg (cfg-definition cfg) definition))
          (rev (if cfg (cfg-revision cfg) revision))
-         (landings nil) (emitted-labels (make-hash-table))
+         (numeric-stubs nil) (landings nil) (emitted-labels (make-hash-table))
          (unwind-p (loop for (nil op) in (core-function-operations core)
                          thereis (member op '(:bind-progv :bind-special :push-catch :push-block
                                               :push-tags :push-cleanup))))
@@ -800,7 +800,19 @@
                                  (guarded selected) (arithmetic selected)))
                   ((:add :sub :rational-product :rational-divide
                     :rational-numerator :rational-denominator)
-                   (generic-arithmetic id kind args))
+                   (if leaf
+                       (let ((miss (label (gensym))) (done (label (gensym))))
+                         (assert (member kind '(:add :sub)))
+                         (load-into 0 (first sources))
+                         (load-into 9 (second sources))
+                         (line "tbnz x0,#0,~A" miss)
+                         (line "tbnz x9,#0,~A" miss)
+                         (line "~A x0,x0,x9" (if (eq kind :add) "adds" "subs"))
+                         (line "b.vs ~A" (label number-error))
+                         (line "~A:" done)
+                         (move result '(:reg 0))
+                         (push (list miss done id kind) numeric-stubs))
+                       (generic-arithmetic id kind args)))
                   (:u16le
                    (let ((miss (label (gensym))) (done (label (gensym))))
                      (load-into 0 (list :slot (second args)))
@@ -1177,6 +1189,20 @@
           (line "ldr x7,[x7]")
           (line "cbz x7,~A" (label unbound-call))
           (line "b ~A" entry))
+        (loop for (miss done site kind) in numeric-stubs
+              for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+          (line "~A:" miss)
+          (moves saves)
+          (line "mov x1,x0")
+          (line "mov x2,x9")
+          (line "mov x0,x28")
+          (line "mov x3,#~D" (if (eq kind :add) 0 1))
+          (line "ldr x9,[x28,#~D]" egcl.abi::+exec-arithmetic+)
+          (line "blr x9")
+          (line "ldr x9,[x28,#~D]" egcl.abi::+exec-pending+)
+          (line "cbnz x9,~A" (label transfer))
+          (loop for (slot reg) in saves do (move reg slot))
+          (line "b ~A" done))
         (when symbol-calls
           (failure unbound-call egcl.abi::+exec-undefined-function+))
         (failure arity-error egcl.abi::+exec-arity-error+)

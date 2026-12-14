@@ -106,7 +106,7 @@ for target in "${targets[@]}"; do
         clang --target=s390x-linux-gnu -I"$out" -c list-s390x.S -o "$out/list.o"
         "$linker" -flavor gnu -static -e _start "$out/list.o" -o "$out/list"
         run_s390x list
-        echo "s390x assigned list reads and branches passed"
+        echo "s390x assigned list reads, branches and numeric fallback passed"
     elif [[ $(uname -m) == "$target" ]]; then
         "$out/$target"
     else

@@ -199,6 +199,13 @@ fn native_pipeline() {
     let chars = ["CHARACTER-T1", "CHARACTER-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::characters(&mut floats, &chars);
+    let sums = ["GENERIC-HOMES", "GENERIC-0", "GENERIC-1", "GENERIC-2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::generic_sum(&mut floats, &sums);
+    let before = hit_counts(&floats, sums[0], 3);
+    let after = hit_counts(&floats, sums[3], 3);
+    eprintln!("Generic +/- (instructions, frame accesses) {before:?} -> {after:?}");
+    assert!(after.0 < before.0 && after.1 < before.1);
     let ratios = ["RATIONAL-T1", "RATIONAL-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::rationals(&mut floats, &ratios);
@@ -1122,8 +1129,40 @@ fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
     }
 }
 
+// Follow the successful tag checks (all fall through) and skip inline
+// helper blocks. Count the same resume interval in both installed bodies.
+fn hit_counts(w: &Window, id: usize, end: u32) -> (usize, usize) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, Register};
+    let pc = |site| {
+        w.metadata(id)
+            .unwrap()
+            .resumes
+            .iter()
+            .find(|r| r.operation == site && r.phase == Phase::Before)
+            .unwrap()
+            .pc as usize
+    };
+    let bytes = &w.text(id).unwrap()[pc(1)..pc(end)];
+    let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
+    let (mut instructions, mut frame) = (0, 0);
+    while decoder.can_decode() {
+        let ins = decoder.decode();
+        assert!(!ins.is_invalid());
+        instructions += 1;
+        if ins.mnemonic() == Mnemonic::Jmp {
+            let next = ins.near_branch_target();
+            assert!(next >= decoder.ip() && next <= bytes.len() as u64);
+            decoder.set_position(next as usize).unwrap();
+            decoder.set_ip(next);
+        }
+        if ins.memory_base() == Register::RBP {
+            frame += 1;
+        }
+    }
+    (instructions, frame)
+}
+
 fn check_list_leaves(files: &HashMap<String, Vec<u8>>) {
-    use iced_x86::{Decoder, DecoderOptions, Register};
     let mut counts = Vec::new();
     for i in 0..5 {
         let mut w = Window::reserve(1).unwrap();
@@ -1144,27 +1183,7 @@ fn check_list_leaves(files: &HashMap<String, Vec<u8>>) {
             [3, nil, nil, 66]
         );
         assert!(unsafe { w.invoke(id, &[42, 66]) }.is_err());
-        let pc = |site| {
-            w.metadata(id)
-                .unwrap()
-                .resumes
-                .iter()
-                .find(|r| r.operation == site && r.phase == Phase::Before)
-                .unwrap()
-                .pc as usize
-        };
-        let bytes = &w.text(id).unwrap()[pc(1)..pc(6)];
-        let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
-        let (mut instructions, mut frame) = (0, 0);
-        while decoder.can_decode() {
-            let ins = decoder.decode();
-            assert!(!ins.is_invalid());
-            instructions += 1;
-            if ins.memory_base() == Register::RBP {
-                frame += 1;
-            }
-        }
-        counts.push((instructions, frame));
+        counts.push(hit_counts(&w, id, 6));
     }
     eprintln!("List prefix (instructions, frame accesses) {counts:?}");
     assert!(counts[4].0 < counts[0].0);

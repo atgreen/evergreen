@@ -617,10 +617,13 @@ lets the overflow edge invert an in-place operation modulo word size."
               (require-names (machine-op-inputs op) at)
               (check-frame (instruction-before inst) at)
               (verify-fixed-transfer (machine-function-target machine) inst state allocation at)
-              (when (member :slow-poll (machine-op-clobbers op))
-                ;; The slow edge publishes exactly the register subset
-                ;; of the snapshot. Exclude stale copies after relocation.
-                (assert (eq :poll (instruction-op inst)))
+              (when (or (member :slow-poll (machine-op-clobbers op))
+                        (member :slow-arithmetic (machine-op-clobbers op)))
+                ;; Cold calls preserve every register in the input snapshot.
+                ;; A poll can relocate the saved values.
+                (assert (if (member :slow-poll (machine-op-clobbers op))
+                            (eq :poll (instruction-op inst))
+                            (member (instruction-op inst) '(:add :sub))))
                 (let ((names (recovery-names (instruction-before inst))))
                   (assert (= (length names)
                              (length (remove-duplicates names :key #'ssa-name-variable))))
@@ -686,7 +689,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
-  (poll-saves (make-hash-table)) stubs)
+  (poll-saves (make-hash-table)) (numeric-saves (make-hash-table)) stubs)
 
 (defun schedule-assignment (machine)
   (let* ((allocation (machine-function-assignment machine))
@@ -713,7 +716,7 @@ lets the overflow edge invert an in-place operation modulo word size."
           (dolist (op ops)
             (let* ((inst (machine-op-source op))
                    (moves (gethash (gethash op (live-plan-positions live)) splits)))
-              (when (eq :leaf (machine-op-opcode op))
+              (when (member (machine-op-opcode op) '(:leaf :generic-arithmetic))
                 (let ((at (gethash op (live-plan-positions live)))
                       (dst (first (machine-op-outputs op))))
                   (assert (null (rest (machine-op-outputs op))))
@@ -734,10 +737,14 @@ lets the overflow edge invert an in-place operation modulo word size."
                            :left (assigned-location allocation left at)
                            :right (assigned-location allocation right at)
                            :fixnum-mask (machine-op-fixnum-mask op))))))
-              (when (member :slow-poll (machine-op-clobbers op))
+              (when (or (member :slow-poll (machine-op-clobbers op))
+                        (member :slow-arithmetic (machine-op-clobbers op)))
                 (let* ((key (resume-state-key (instruction-before inst)))
                        (recipe (gethash key (assignment-recipes allocation))))
-                  (setf (gethash (instruction-id inst) (move-schedule-poll-saves schedule))
+                  (setf (gethash (instruction-id inst)
+                                 (if (eq :poll (instruction-op inst))
+                                     (move-schedule-poll-saves schedule)
+                                     (move-schedule-numeric-saves schedule)))
                         (loop for (home src) in (frame-recipe-sources recipe)
                               when (eq :reg (first src)) collect (list (list :slot home) src)))))
               (when moves

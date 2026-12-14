@@ -200,6 +200,8 @@
     (save-unit 391 (arm64-t1-assembly (character-core) 391 1))
     (save-unit 392 (arm64-assembly (build-assigned-machine (character-core) 391 1 :target :arm64)
                                   :installable t))
+    (save-unit 923 (arm64-assembly (build-assigned-machine (generic-sum-core) 923 1 :target :arm64)
+                                  :installable t))
     (save-unit 389 (arm64-t1-assembly (rational-core) 389 1))
     (save-unit 390 (arm64-assembly (build-assigned-machine (rational-core) 389 1 :target :arm64)
                                   :installable t))

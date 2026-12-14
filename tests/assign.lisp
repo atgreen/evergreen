@@ -577,6 +577,18 @@
   (egcl.abi::save-test "CHARACTER-T1" 391 1 2 4 (core-function-operations core))
   (save-assigned "CHARACTER-T2" (build-assigned-machine core 391 1)))
 
+(let ((*split-arithmetic* nil))
+  (save-assigned "GENERIC-HOMES" (build-assigned-machine (generic-sum-core) 923 1 :bank '(2 3 6 7 8))))
+
+(loop for bank in '(nil (2) (2 3 6 7 8)) for i from 0
+      for machine = (build-assigned-machine (generic-sum-core) 923 1 :bank bank)
+      for schedule = (schedule-assignment machine) do
+        (dolist (site '(1 2))
+          (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine site))))
+          (when (= i 2)
+            (assert (gethash site (move-schedule-numeric-saves schedule)))))
+        (save-assigned (format nil "GENERIC-~D" i) machine))
+
 (let ((core (rational-core)))
   (egcl.abi::save-test "RATIONAL-T1" 389 1 2 5 (core-function-operations core))
   (save-assigned "RATIONAL-T2" (build-assigned-machine core 389 1)))

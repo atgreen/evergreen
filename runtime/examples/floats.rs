@@ -43,7 +43,15 @@ fn main() {
         [format!("{name}-T1"), format!("{name}-T2")].map(|key| install(w, &key))
     };
     let chars = pair(&mut w, "CHARACTER");
+    let shifts = pair(&mut w, "SHIFT");
+    single::right_shifts(&mut w, &shifts);
+    let products = pair(&mut w, "PRODUCT");
+    single::products(&mut w, &products);
+    let reads = pair(&mut w, "U16LE");
+    single::u16le(&mut w, &reads);
     single::characters(&mut w, &chars);
+    let sum = install(&mut w, "GENERIC");
+    single::generic_sum(&mut w, &[sum]);
     let ratios = pair(&mut w, "RATIONAL");
     single::rationals(&mut w, &ratios);
     let complexes = pair(&mut w, "COMPLEX");

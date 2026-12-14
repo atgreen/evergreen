@@ -41,6 +41,7 @@
                  (emit-assigned-x64 machine))))
 
 (let ((target cl-user::*target*))
+  (save-assigned "GENERIC" (build-assigned-machine (generic-sum-core) 923 1 :target target))
   (save-t1 "F32-TEMPLATE" 43 (single-core))
   (save "F32-SSA" (optimize-body (single-core) 43 1))
   (save-assigned "F32-ASSIGNED" (build-assigned-machine (single-core) 43 1 :target target))
@@ -52,6 +53,8 @@
     (save-assigned (format nil "F32-PRESSURE-~D" n) (single-pressure-machine target n)))
   (loop for (name id core) in `(("PROGV" 393 ,(progv-core)) ("CHARACTER" 391 ,(character-core))
                                  ("RATIONAL" 389 ,(rational-core)) ("COMPLEX" 387 ,(complex-core))
+                                 ("SHIFT" 395 ,(right-shift-core)) ("PRODUCT" 397 ,(product-core))
+                                 ("U16LE" 399 ,(u16le-core))
                                  ("F64-CAST" 385 ,(double-cast-core))
                                  ("F32-CAST" 383 ,(single-cast-core)))
         do (save-t1 (format nil "~A-T1" name) id core)

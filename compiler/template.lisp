@@ -1119,8 +1119,10 @@
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
           (ecase (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
             (:leaf
-             (funcall shuffle :leaf id c #'load-home #'store-home
-                      (list op operands bad-list bad-arity bad-number)))
+             (if (member op '(:add :sub))
+                 (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
+                 (funcall shuffle :leaf id c #'load-home #'store-home
+                          (list op operands bad-list bad-arity bad-number))))
             (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))

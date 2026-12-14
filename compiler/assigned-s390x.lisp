@@ -296,7 +296,7 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine))
+         (schedule (schedule-assignment machine)) (numeric-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -334,8 +334,22 @@
                  (emit-recipe-exit-s390x c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
-                 (:leaf (encode-s390x-leaf (gethash id (move-schedule-leaves schedule))
-                                           bad-number c homes load store))
+                 (:leaf
+                  (encode-s390x-leaf (gethash id (move-schedule-leaves schedule))
+                                   bad-number c homes load store))
+                 (:numeric
+                  (destructuring-bind (kind overflow transfer) bad-number
+                    (let ((leaf (gethash id (move-schedule-leaves schedule))))
+                      (let ((miss (gensym)) (done (gensym)))
+                        (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
+                          (moves (list (list '(:reg 2) lhs) (list '(:reg 8) rhs))))
+                        (s390x-test-fixnum c 2 miss)
+                        (s390x-test-fixnum c 8 miss)
+                        (egcl.abi::s390-rre c (if (eq kind :add) #xb908 #xb909) 2 8)
+                        (egcl.abi::s390-branch c 1 overflow)
+                        (egcl.abi::mark-label c done)
+                        (moves (list (list (assigned-leaf-output leaf) '(:reg 2))))
+                        (push (list miss done id kind transfer) numeric-stubs)))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -388,6 +402,19 @@
                         do (encode-assigned-move-s390x c homes load store reg slot)))
                  (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
+                  (loop for (miss done site kind transfer) in numeric-stubs
+                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    (egcl.abi::mark-label c miss)
+                    (moves saves)
+                    (egcl.abi::s390-lgr c 4 8)
+                    (egcl.abi::s390-lgr c 3 2)
+                    (egcl.abi::s390-lgr c 2 13)
+                    (egcl.abi::s390-lghi c 5 (if (eq kind :add) 0 1))
+                    (egcl.abi::s390-call-helper c egcl.abi::+exec-arithmetic+)
+                    (egcl.abi::s390-sil c #xe558 egcl.abi::+exec-pending+ 13 0)
+                    (egcl.abi::s390-branch c 7 transfer)
+                    (loop for (slot reg) in saves do (encode-assigned-move-s390x c homes load store reg slot))
+                    (egcl.abi::s390-branch c 15 done))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))
                   (when osr-entries (funcall osr-entries c load store))
                   (loop for (label pairs target) in (move-schedule-stubs schedule) do

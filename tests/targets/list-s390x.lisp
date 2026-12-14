@@ -7,6 +7,7 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 (load "../pressure.lisp")
+(load "../single.lisp")
 
 (defun link-local-list-body (object)
   (flet ((word (i)
@@ -31,3 +32,10 @@
           (with-open-file (out (format nil "~A/list~D.bin" (third sb-ext:*posix-argv*) i)
                                :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
             (write-sequence (link-local-list-body (emit-assigned-s390x machine)) out))))
+
+(let* ((egcl.abi::*compact-object-records* nil)
+       (machine (build-assigned-machine (generic-sum-core) 923 1 :target :s390x)))
+  (assert (= 2 (hash-table-count (move-schedule-numeric-saves (schedule-assignment machine)))))
+  (with-open-file (out (format nil "~A/sum.bin" (third sb-ext:*posix-argv*))
+                       :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+    (write-sequence (link-local-list-body (emit-assigned-s390x machine)) out)))

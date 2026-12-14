@@ -261,6 +261,35 @@ pub fn characters(w: &mut Window, bodies: &[usize]) {
     }
 }
 
+pub fn generic_sum(w: &mut Window, bodies: &[usize]) {
+    let half = w.numbers.rational(1, 2).unwrap();
+    for &id in bodies {
+        for (x, y, z, expected) in [
+            (8, 6, 2, (6, 1)),
+            (half, 6, 2, (5, 2)),
+            (4, half, half, (2, 1)),
+            (half, half, 4, (-1, 1)),
+            (8, 6, half, (13, 2)),
+        ] {
+            let [count, result, a, b] = unsafe { w.invoke(id, &[x, y, z]) }.unwrap();
+            assert_eq!((count, a, b), (3, x, y));
+            assert_eq!(
+                unsafe { egcl_runtime::data::rational_parts(result) },
+                Some(expected)
+            );
+            assert_eq!(w.last_deopts, 0);
+        }
+        for args in [
+            [isize::MAX as usize - 1, 2, 0],
+            [1usize << 63, 0, 2],
+            [single(1.0), 2, 0],
+            [2, 0, single(1.0)],
+        ] {
+            assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
+        }
+    }
+}
+
 pub fn rationals(w: &mut Window, bodies: &[usize]) {
     let two_thirds = w.numbers.rational(2, 3).unwrap();
     let negative = w.numbers.rational(-4, 9).unwrap();
