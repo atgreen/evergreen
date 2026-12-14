@@ -392,7 +392,9 @@
                      (when (and boundary (eql boundary (file-position stream))
                                 (whitespace (peek-char nil stream nil)))
                        (read-char stream))
-                     (unless suppress (resolve x (make-hash-table)))))))))
+                     (unless suppress
+                       (if (zerop (hash-table-count *labels*)) x
+                           (resolve x (make-hash-table))))))))))
 
 (defun read-text (w text errorp value start end preserve suppress)
   (with-input-from-string (input text :start start :end end)

@@ -45,13 +45,26 @@ Edges are indices. Assign an index before traversing any children."
     (labels ((visit (x)
                (or (gethash x ids)
                    (let ((id (vector-push-extend nil nodes)))
-                     (setf (gethash x ids) id
-                           (aref nodes id) (describe-node x))
+                     (setf (gethash x ids) id)
+                     (if (consp x)
+                         (spine x id)
+                         (setf (aref nodes id) (describe-node x)))
                      id)))
+             (spine (cell index)
+               ;; Preserve depth-first IDs. A car can itself reach the
+               ;; tail, so check for an existing ID after visiting it.
+               (loop
+                 (let* ((head (visit (car cell))) (tail (cdr cell)))
+                   (when (or (not (consp tail)) (gethash tail ids))
+                     (setf (aref nodes index) (list :cons head (visit tail)))
+                     (return))
+                   (let ((next (vector-push-extend nil nodes)))
+                     (setf (gethash tail ids) next
+                           (aref nodes index) (list :cons head next)
+                           cell tail index next)))))
              (describe-node (x)
                (typecase x
                  (symbol (list :symbol (symbol-home w x) (symbol-name x)))
-                 (cons (list :cons (visit (car x)) (visit (cdr x))))
                  (integer (list :integer x))
                  (ratio (list :ratio (numerator x) (denominator x)))
                  (character (list :character (char-code x)))
