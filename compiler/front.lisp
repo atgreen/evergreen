@@ -126,7 +126,7 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defun standard-function-name-p (s name)
   (and name (symbolp name)
-       (eq name (find-symbol (symbol-name name) (lookup-package (session-world s) "CL")))))
+       (eq name (find-symbol (symbol-name name) (world-cl-package (session-world s))))))
 
 (defun source-function-name-p (s name)
   ;; Private library names and primitive operations have fixed helpers.

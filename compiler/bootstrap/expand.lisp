@@ -35,7 +35,12 @@
 (defvar *source-form* nil)
 
 (defun standard-name (s name)
-  (target-symbol (session-world s) "CL" name))
+  ;; An external NIL is a hit. Never intern a missing standard name.
+  (multiple-value-bind (symbol status)
+      (find-symbol name (world-cl-package (session-world s)))
+    (unless (eq status :external)
+      (error "Unavailable target symbol COMMON-LISP:~A" name))
+    symbol))
 
 (defun known-constant-p (s form)
   (cond ((symbolp form)

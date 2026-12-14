@@ -33,10 +33,14 @@
 
 (defun main ()
   (let ((w (egcl.xc::%world)))
-    (egcl.xc:define-package w "CL")
+    (setf (egcl.xc::world-cl-package w)
+          (egcl.xc:define-package w "CL"))
     (egcl.xc:define-package w "USER")
     (egcl.xc:select-package w "USER")
-    (setf (gethash "KEYWORD" (egcl.xc::world-packages w)) (find-package :keyword))
+    (setf (egcl.xc::world-keyword-package w) (find-package :keyword)
+          (gethash "KEYWORD" (egcl.xc::world-packages w)) (egcl.xc::world-keyword-package w))
+    (assert (eq :reader-hit (read-one w ":reader-hit")))
+    (assert (eq :reader-hit (gethash "READER-HIT" (egcl.xc::world-keywords w))))
     (with-input-from-string (s "; comment
 #|a #|#.9|# b|# (1 2 . 3 #||#) #(4 #16rff) #1=(8 . #1#)")
       (let* ((pair (egcl.xc:read-target w s))

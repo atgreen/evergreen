@@ -10,7 +10,8 @@
 
 (defun tokens ()
   (let ((w (egcl.xc::%world)))
-    (egcl.xc:define-package w "CL")
+    (setf (egcl.xc::world-cl-package w)
+          (egcl.xc:define-package w "CL"))
     (egcl.xc:define-package w "USER" :exports '("TEST"))
     (egcl.xc:select-package w "USER")
     (list (read-token w "-123 ") (read-token w "+41") (read-token w "-aF" 16)

@@ -25,7 +25,8 @@
 
 (defun main ()
   (let ((w (egcl.xc::%world)))
-    (egcl.xc:define-package w "CL" :exports '("FUNCALL"))
+    (setf (egcl.xc::world-cl-package w)
+          (egcl.xc:define-package w "CL" :exports '("FUNCALL")))
     (let* ((s (egcl.xc::%session w)) (call (egcl.xc::standard-name s "FUNCALL"))
            (xs (cons 1 (cons 2 3))))
       (values (let ((tail (list 3 4)))

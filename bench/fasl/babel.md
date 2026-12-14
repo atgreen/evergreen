@@ -1132,3 +1132,26 @@ An [isolated repeat](babel-packages-repeat.csv) with the same order
 seed gave cached medians of 423.65 and 414.04 ms, ratio 0.9749
 (0.9688–0.9855). Including first use gave 427.07 and 417.10 ms,
 ratio 0.9749 (0.9682–0.9849). Only the repeat excludes 1.0.
+
+### Standard operators in the compiler
+
+STANDARD-NAME can look up a known CL spelling directly in the current
+world's CL package and check the external status. NIL is external and
+must return one value. A missing name must never be interned. The
+front end uses the same package for standard function identity tests.
+
+Against e57c16f, [21 release pairs](babel-stdname-pairs.csv) on CPU 3
+using the original ports gave cached medians of 444.92 and 441.32 ms.
+The median paired ratio was 0.9836 (bootstrap 95% interval
+0.9745–0.9984). Including the UTF-8 check gave 448.02 and 444.55 ms,
+ratio 0.9830 (0.9745–0.9984).
+
+A [separate CPU 3 run](babel-stdname-cpu3.csv) timed the original
+ports in EGCL and SBCL. Cached medians across five fresh processes
+each were 439.24 and 151.34 ms. The single empty-cache requests
+took 9.57 and 1.54 s respectively. Both produced 51 files.
+
+[Five CPU 4 clean pairs](babel-stdname-builds.csv) with fixed macro
+order matched all 51 normalized payloads. The medians were 10.11
+and 9.61 s, paired ratio 0.966 (range 0.934–0.980). Times drifted
+down during the series. Other jobs ran on separate CPUs.
