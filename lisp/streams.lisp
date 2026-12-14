@@ -102,9 +102,8 @@
     (%require (and (integerp start) (integerp limit) (<= 0 start)
                    (<= start limit) (<= limit (length seq))))
     (when (and (%input-p stream) (%input-binary stream))
-      (let ((i start))
-        (loop while (< i limit) do
-          (progn (write-byte (elt seq i) stream) (incf i))))
+      (dotimes (offset (- limit start))
+        (write-byte (elt seq (+ start offset)) stream))
       (return-from %write-sequence seq))
     (if (stringp seq)
         (%write-string seq stream :start start :end limit)

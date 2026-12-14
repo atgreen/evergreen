@@ -16,16 +16,18 @@
 (defun fasl-checksum (data)
   ;; Adler-32 over the complete framed payload, including all lengths.
   (let ((a 1) (b 0))
-    (loop for x across data do
-      (incf a x)
-      (when (>= a 65521) (decf a 65521))
+    ;; Each sum stays below twice the modulus. T1 can test a closed
+    ;; fixnum interval directly without constructing comparison rest lists.
+    (dotimes (i (length data))
+      (incf a (aref data i))
+      (unless (typep a '(integer 0 65520)) (decf a 65521))
       (incf b a)
-      (when (>= b 65521) (decf b 65521)))
+      (unless (typep b '(integer 0 65520)) (decf b 65521)))
     (+ a (ash b 16))))
 
 (defun fasl-section (out bytes)
   (fasl-word out (length bytes))
-  (loop for x across bytes do (vector-push-extend x out)))
+  (dotimes (i (length bytes)) (vector-push-extend (aref bytes i) out)))
 
 (defun write-native-file (path data)
   (let ((header (make-array 64 :adjustable t :fill-pointer 0)))

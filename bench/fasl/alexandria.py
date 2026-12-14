@@ -41,14 +41,14 @@ def request(p, form, expected):
     raise TimeoutError(form)
 
 
-def trial(impl, home, phase):
+def trial(impl, home, phase, binary=None):
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LANG="C.UTF-8",
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{SOURCE}/") :ignore-inherited-configuration)')
     if impl.startswith("sbcl"):
         asdf = ["--load", ROOT / "lisp/asdf.lisp"] if impl == "sbcl-local" else ["--eval", "(require :asdf)"]
         cmd = [*SBCL, *asdf, "--eval", DRIVER, "--quit"]
     else:
-        cmd = [ROOT / "target/release/egcl-asdf"]
+        cmd = [binary or ROOT / "target/release/egcl-asdf"]
     start = time.perf_counter_ns()
     with subprocess.Popen(cmd, cwd=home, env=env, stdin=-1, stdout=-1, stderr=-1, bufsize=0) as p:
         try:

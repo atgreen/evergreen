@@ -220,11 +220,10 @@
               (when (< i limit) (%advance-input stream)))
       (return-from %read-sequence i))
     (when (listp seq) (setf tail (nthcdr start seq)))
-    (loop while (< i limit) do
+    (dotimes (offset (- limit start))
       (let ((x (if octets (%read-byte stream nil) (%read-char stream nil))))
-        (unless x (return-from %read-sequence i))
+        (unless x (return-from %read-sequence (+ start offset)))
         (if tail
             (setf (car tail) x tail (cdr tail))
-            (setf (aref seq i) x))
-        (incf i)))
-    i))
+            (setf (aref seq (+ start offset)) x))))
+    limit))

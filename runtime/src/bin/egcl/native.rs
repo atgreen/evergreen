@@ -575,6 +575,9 @@ fn execute(
     let first = image.as_ref().is_none_or(|current| !current.initialized);
     let mut restore = None;
     let mut feedback = None;
+    // A saved application can host the same compiler as a cold window.
+    // Select the nursery before linking, since restore inherits its budgets.
+    let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
     let (w, mut bodies) = if let Some(current) = image {
         let w = current.window;
         restore = current.restore;
@@ -587,7 +590,7 @@ fn execute(
             .map_err(load_error)?;
         (w, ids)
     } else {
-        let link = if cold {
+        let link = if cold || resident {
             Window::link_compiler
         } else {
             Window::link_with_graph
@@ -639,7 +642,7 @@ fn execute(
         }
         bodies[slot] = id;
     }
-    if can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE") {
+    if resident {
         w.enable_compiler().map_err(load_error)?;
     }
     let entry = if let Some(app) = &mut application {

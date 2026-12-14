@@ -818,8 +818,11 @@ cells. Reclaimed cells are reused before extending the prefix. The
 Compiler images use at least 4 MiB per cons semispace. Large literal
 graphs can raise this minimum. A compiler window also triggers collection after 8 MiB of
 variable-sized allocations or promotions. These thresholds survive
-core restoration. Ordinary program windows retain their smaller
-allocation budgets. Old cons capacity can still limit larger units.
+core restoration. File units and saved applications that link the
+resident compiler entry EGCL.XC::LOAD-SOURCE use the compiler budgets
+from link time, including the ASDF REPL. Ordinary program windows
+retain their smaller allocation budgets. Old cons capacity can still
+limit larger units. See the [Alexandria loader measurements](../bench/fasl/loader.md).
 
 Before the 1 GiB reservation and pressure-driven CLI changes,
 three Linux x86-64 runs per configuration of `--trace --cold-file`
