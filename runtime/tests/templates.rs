@@ -768,6 +768,7 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
 
 fn check_publication(files: &HashMap<String, Vec<u8>>) {
     check_direct_recursion(files);
+    check_frameless_return(files);
     let body = |name: &str| verify(&files[name]).unwrap();
     let mut w = Window::reserve(3).unwrap();
     let old = w.install(body("add1")).unwrap();
@@ -1037,6 +1038,43 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.entry(caller), w.entry(base));
 }
 
+fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["EARLY-SIX"];
+    let start = obj.len() - u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize;
+    let prefix = &obj[start..start + 28];
+    assert_eq!(&prefix[26..], &[0xf8, 0xc3]);
+    // Bad arity, wrong targets, mismatched TEST and CMP registers,
+    // odd tagged literal, invalid return register, count and carry.
+    for (at, value) in [
+        (3, 5),
+        (5, 0),
+        (7, 0xff),
+        (11, 1),
+        (14, 0xfa),
+        (15, 3),
+        (16, 0x74),
+        (17, 0),
+        (20, 0xd8),
+        (22, 2),
+        (26, 0xf9),
+        (27, 0x90),
+    ] {
+        let mut bad = obj.clone();
+        bad[start + at] = value;
+        assert!(verify(&bad).is_err(), "accepted prefix corruption at {at}");
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let id = w.install(verify(obj).unwrap()).unwrap();
+    let mut args = [0, 42, 4, 6, (-6isize) as usize, 84];
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [84]);
+    assert_eq!(unsafe { w.invoke(id, &args[..5]) }, Err(1));
+    assert_eq!(unsafe { w.invoke(id, &[0; 7]) }, Err(1));
+    args[4] = (-4isize) as usize;
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [42]);
+    args[4] = w.numbers.rational(-5, 2).unwrap();
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [84]);
+}
+
 fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
     let obj = &files["SELF-T2"];
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
@@ -1047,6 +1085,7 @@ fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
     let end = obj.len() - word(44) + word(fix) + 4;
     for index in [
         fix + 8,
+        end - 11, // CALL may skip CMP/JNE only with the exact ECX value
         end + 3,
         end + 10,
         end + 12,

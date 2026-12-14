@@ -410,7 +410,7 @@
                 (setf (gethash id forwards) home (gethash next forwards) home))))
     forwards))
 
-(defun x64-self-dispatch (c slot miss transfer)
+(defun x64-self-dispatch (c slot miss transfer prefix)
   ;; Compare the currently loaded callable's entry with this body's
   ;; start. Even a promotion in place can change that entry. Neither
   ;; address spans a safepoint. RAX still carries the actual callable.
@@ -422,7 +422,9 @@
                     #x0f #x85)
   (egcl.abi::reference c 0 miss)
   (egcl.abi::octets c #xe8)
-  (egcl.abi::little c (- (+ (egcl.abi::pc c) 4)) 4)
+  ;; ECX already holds the verified fixed arity. Skip only the six
+  ;; bytes of CMP/JNE at an otherwise ordinary register-only entry.
+  (egcl.abi::little c (- (if prefix 6 0) (+ (egcl.abi::pc c) 4)) 4)
   (push (egcl.abi::pc c) (egcl.abi::body-code-calls c))
   (egcl.abi::octets c #x0f #x82)
   (egcl.abi::reference c 0 transfer)
@@ -460,7 +462,7 @@
     (when (and recipe (eq (fourth force-exit) :before)
                (not (gethash (third force-exit) (machine-function-sites machine))))
       (error "Pre-commit exit needs selected arithmetic"))
-    (flet ((self-dispatch (c id slot transfer)
+    (flet ((self-dispatch (c id slot transfer prefix)
              (when (and (member id self-sites) (= (1+ slot) (cfg-definition cfg)))
                (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
                       (state (gethash key (assignment-recipes plan))))
@@ -479,7 +481,7 @@
                                       :sources (cons (list home '(:reg 7))
                                                      (remove home sources :key #'first))))))
                      (push (list miss nil id state) guard-stubs)
-                     (x64-self-dispatch c slot miss transfer))))))
+                     (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
              (if (guarded-operation-p op)
                  (let* ((id (instruction-id (machine-op-source op)))

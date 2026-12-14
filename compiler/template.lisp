@@ -994,6 +994,8 @@
           (when (<= count budget)
             (loop repeat count do (octets code #x90))))))))
 
+(defvar *frameless-returns* t "Allow a verified register-only return before x64 frame setup.")
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch)
@@ -1091,16 +1093,29 @@
                (branch #x85 exhausted))
              (epilogue (flag)
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
-      (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
-      (little c frame 4)
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
-                          +x64-args-3+ +x64-args-4+ +x64-args-5+)))
+                          +x64-args-3+ +x64-args-4+ +x64-args-5+))
+            (prefix (and early-return *frameless-returns* (not minimum) (<= 1 arity 6))))
+        (when prefix
+          ;; All three short branches land on the unchanged prologue.
+          ;; There are no fixups, safepoints or stack writes in this span.
+          (let ((end (+ (pc c) (if (= arity 1) 23 28))))
+            (flet ((miss (cc ignored)
+                     (declare (ignore ignored))
+                     (emit (- cc 16) (- end (pc c) 2))))
+              (emit-arity-check c arity)
+              (miss #x85 nil)
+              (funcall early-return c args #'miss (lambda (flag) (emit flag #xc3)))
+              (assert (= end (pc c))))))
+        (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
+        (little c frame 4)
         (if minimum
             (emit-ranged-entry c minimum (1- arity) homes args #'store-home bad-arity rest-p transfer environment)
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
-              (when early-return (funcall early-return c args #'branch #'epilogue))
+              (when (and early-return (not prefix))
+                (funcall early-return c args #'branch #'epilogue))
               (spill-environment c environment #'store-home)
               (dotimes (i (min 6 arity)) (store-home i (aref args i)))
               (emit-incoming c arity #'store-home)
@@ -1507,7 +1522,7 @@
                  (cond ((member op '(:invoke :save-invoke)) (invoke slot cleanup))
                        ((and self-dispatch (eq op :call) (not cleanup)
                              (= arity (length inputs))
-                             (funcall self-dispatch c id slot transfer)))
+                             (funcall self-dispatch c id slot transfer prefix)))
                        (t (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)))))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))

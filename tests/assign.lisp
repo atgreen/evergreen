@@ -281,6 +281,13 @@
   (egcl.abi::save-test "REAL-BOUND-T1" 926 1 1 3 ops)
   (save-assigned "REAL-BOUND-T2" (build-assigned-machine (test-core 1 3 ops) 926 1 :guard-fixnums t)))
 
+;; Check R9 and return R10 through a one-value, six-argument prefix.
+(save-assigned "EARLY-SIX"
+               (build-assigned-machine
+                (test-core 6 7 '((1 :constant 6 -2) (2 :branch-real-ge 4 6 slow)
+                                 (3 :return 5) (4 :label slow) (5 :return 1)))
+                927 1))
+
 ;; A poll can change the named binding between entry and recursion.
 (let* ((ops '((1 :constant 1 1) (2 :branch-real-ge 0 1 again) (3 :return 0)
               (4 :label again) (5 :poll) (6 :constant 1 1) (7 :sub 2 0 1)

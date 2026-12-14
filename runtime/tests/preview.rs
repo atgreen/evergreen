@@ -69,7 +69,8 @@ fn typed_early_return() {
     assert!(listing.status.success());
     let text = String::from_utf8(listing.stdout).unwrap();
     let (early, _) = text.split_once("ret\n").unwrap();
-    assert!(early.contains("cmp rdi,4") && !early.contains("[rbp-"));
+    assert!(early.contains("cmp rdi,4") && !early.contains("rbp") && !early.contains("rsp"));
+    assert_eq!(early.matches("  +").count(), 9);
     assert_eq!(text.matches("call qword").count(), 2);
     run(
         &[
@@ -117,7 +118,7 @@ fn automatic_arithmetic_promotion() {
             0
         };
         assert_eq!(log.matches("  mov rdi,rax").count(), calls, "{log}");
-        assert_eq!(log.matches("-> +0000").count(), calls, "{log}");
+        assert_eq!(log.matches("-> +0006").count(), calls, "{log}");
         assert_eq!(
             log.matches("  jo ").count(),
             if tier == "auto" { 1 } else { 3 },

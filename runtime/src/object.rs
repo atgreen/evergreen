@@ -370,6 +370,43 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
     Ok(count * WORD)
 }
 
+/// Accept exactly the no-frame single-value path. No memory operand
+/// except RET, no stack adjustment and no mutation on a miss.
+fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
+    let [0x48, 0x83, 0xf9, arity @ 1..=6, ..] = text else {
+        return Ok(0);
+    };
+    let end = if *arity == 1 { 23 } else { 28 };
+    let code = text.get(..end).ok_or(LoadError::Format)?;
+    let regs = [
+        X64_ARGS_0, X64_ARGS_1, X64_ARGS_2, X64_ARGS_3, X64_ARGS_4, X64_ARGS_5,
+    ];
+    let args = &regs[..*arity as usize];
+    // The byte TEST needs REX even on low registers for SIL and DIL.
+    let checked = args.iter().any(|&reg| {
+        let r = reg as u8;
+        code[6..10] == [0x40 + (r >> 3), 0xf6, 0xc0 + (r & 7), 1]
+            && code[12..15] == [0x48 + (r >> 3), 0x83, 0xf8 + (r & 7)]
+    });
+    let returned = args.iter().any(|&reg| {
+        let r = reg as u8;
+        code[18..21] == [0x48 + ((r >> 3) << 2), 0x89, 0xc0 + ((r & 7) << 3)]
+    });
+    if !checked
+        || !returned
+        || code[15] & 1 != 0
+        || code[4..6] != [0x75, end as u8 - 6]
+        || code[10..12] != [0x75, end as u8 - 12]
+        || !matches!(code[16], 0x7c | 0x7d)
+        || code[17] != end as u8 - 18
+        || (*arity != 1 && code[21..26] != [0xb9, 1, 0, 0, 0])
+        || code[end - 2..] != [0xf8, 0xc3]
+    {
+        return Err(LoadError::Format);
+    }
+    Ok(end)
+}
+
 /// Only accepts the fixed-home x86-64 template subset. Treat all homes as
 /// tagged at every call. Instruction selection itself is trusted.
 pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
@@ -429,6 +466,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         _ => text,
     };
+    let prefix = frameless_prefix(body)?;
+    let early_arity = (prefix != 0).then(|| u32::from(body[3]));
+    let body = &body[prefix..];
+    let prologue = (text.len() - body.len()) as u32;
     if !body.starts_with(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec])
         || body.get(7..11) != Some(size.to_le_bytes().as_slice())
     {
@@ -473,6 +514,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         arity..=arity
     };
+    if early_arity.is_some_and(|n| ranged || n != *arity.start()) {
+        return Err(LoadError::Format);
+    }
     // A stack call restores RSP with LEA before testing carry. Require
     // exactly the caller's fixed frame displacement on that path.
     let result_start = |pc: usize| -> Option<usize> {
@@ -499,7 +543,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut profile_keys = HashSet::new();
     let mut required_patch = None;
     let mut next_inline = None;
-    let mut end = 0;
+    let mut end = prologue;
     for _ in 0..fixes {
         let (pos, kind, value) = r.record(compact)?;
         if pos < end || pos.checked_add(4).is_none_or(|p| p > len) {
@@ -590,6 +634,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 };
                 let argc = u32::from_le_bytes([*a, *b, *c, *d]);
                 let tail = &text[end as usize..];
+                // With an exact ECX contract, a direct self call may
+                // bypass the count test alone. Identity still uses PC 0.
+                let entry = if prefix != 0 && prologue == prefix as u32 {
+                    6u32
+                } else {
+                    0
+                };
                 if argc > 6
                     || !arity.contains(&argc)
                     || tail.len() < 28
@@ -605,7 +656,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                             0x85,
                         ]
                     || tail[17] != 0xe8
-                    || tail[18..22] != (end + 22).wrapping_neg().to_le_bytes()
+                    || tail[18..22] != entry.wrapping_sub(end + 22).to_le_bytes()
                     || tail[22..24] != [0x0f, 0x82]
                 {
                     return Err(LoadError::Fixup);
@@ -745,6 +796,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
             _ => return Err(LoadError::Fixup),
         };
+        if prefix != 0 && matches!(destination, Destination::Local(target) if target < prologue) {
+            return Err(LoadError::Fixup);
+        }
         patches.push((pos, destination));
     }
     for (start, call) in symbol_calls {
@@ -798,6 +852,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut prev = None;
     for _ in 0..states {
         let (operation, kind, pc) = r.record(compact)?;
+        if prefix != 0 && pc < prologue + 11 {
+            return Err(LoadError::Resume);
+        }
         if matches!(kind, 3 | 4) {
             if kind == 3 {
                 if prev != Some((operation, pc))

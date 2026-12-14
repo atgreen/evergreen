@@ -111,7 +111,8 @@ call body
 jb transfer
 ```
 
-The calls at 0100 and 0149 both execute. No subtrees are precomputed.
+In the original framed build, the calls at 0100 and 0149 both execute.
+No subtrees are precomputed.
 The non-base integer path has 71 instructions and 16 frame references
 versus 67 and 20 before the change. Count through 00a6 as above, then
 0235–023c and 00bf–0194. The two binding checks add two static
@@ -188,6 +189,40 @@ CPU ratios at offsets 0, 16, 32 and 48 were 0.967, 0.946, 0.622 and
 descriptive placement bootstrap interval of [0.695, 0.972]. The
 paired geometric mean for direct/SBCL was 1.290 on CPU and 1.305 on
 wall time. Results apply to this host and undeclared recursive kernel.
+
+### Returning before frame setup
+
+Run `python3 bench/fib/auto.py 6 --frames > build/frames.csv` and
+`python3 bench/fib/pairs.py build/frames.csv` for the same placement
+protocol with direct calls enabled in both variants. The driver sets
+`EGCL_DISABLE_FRAMELESS_RETURNS=1` for the framed control. It verifies
+the installed return path and both recursive call targets in each
+process. All timed invocations still compute the full recursion tree.
+
+The [first attempt](auto-frames-first-x64.csv) moved the count check,
+tag test, comparison and early return ahead of frame allocation. This
+reduced the base case from 14 instructions to nine, but a non-base
+invocation then checked the argument count twice. The median paired
+CPU ratio was 1.020 and only one of eight pairs favored the change.
+
+The [revised run](auto-frames-x64.csv) keeps the count check for
+ordinary callers. The two guarded direct calls have already proved
+the arity, so they enter at +0006 and execute seven instructions on
+the base case. The installed body shrinks from 577 to 570 bytes.
+Both modes still have four static exits, one overflow branch, twelve
+exits for FIB(6.0) and none on the subsequent integer call.
+
+| Median of process medians | Framed | Frameless | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 2.111 | 2.091 | 1.636 |
+| Wall ms | 2.118 | 2.117 | 1.641 |
+
+The new path won four of eight pairs. Median paired ratios were 0.999
+on CPU and 1.000 on wall time. Keep the geometric CPU ratio of 0.887
+in context. One framed process took 5.101 ms against 2.055 ms in its
+partner. In the first attempt the outlier went the opposite way.
+All samples are retained. The revised placement bootstrap interval
+[0.704, 1.002] includes parity. There is no demonstrated timing win.
 
 ## Declared argument with forced compilation
 

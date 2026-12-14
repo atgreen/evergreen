@@ -1046,6 +1046,27 @@ remains open under eg2-n1l. The native feedback test trains T1 callers
 and a looping child, compiles the observed paths, then checks early
 returns, moving collection, prior special writes and redefinition.
 
+### Register-only returns on Linux x86-64
+
+Assigned T2 can recognize a leading fixnum literal, a comparison
+against a register argument, and a fallthrough return of one register
+argument. For one to six fixed arguments, check RCX, the argument tag
+and the signed comparison before allocating a frame. A hit puts the
+chosen argument in RAX, sets the result count to one if necessary,
+clears carry and returns. On every miss all registers and the stack
+are intact at the usual prologue. The full path repeats the arity
+check and handles numeric fallback, including real comparison.
+
+The verifier recognizes the exact 23-byte unary or 28-byte multi-argument
+sequence. Both test and comparison must read the same supplied register.
+The return register must also be supplied. All short branches target
+the prologue. The arity must agree with the ordinary count check.
+The prefix has no relocations, mapped calls, polls or resume points.
+Managed stack walks still see only fully established frames at mapped
+PCs. An asynchronous unwinder observing this prefix must use the
+incoming stack pointer, with the return address at [RSP] and the
+caller's RBP unchanged. The normal prologue rules begin after it.
+
 ### Guarded direct recursion on x86-64
 
 For the automatic script driver, a named primary-value call is a
@@ -1058,8 +1079,12 @@ the generic dispatch if argument setup could overwrite recovery inputs.
 
 EGC1 relocation 28 loads the live callable from its normal slot. Compare
 the entry field to the installed body start computed with RIP-relative
-LEA. An equal entry admits a relative CALL to byte zero with RAX still
-holding the callable. The ordinary prologue, carry check, return map,
+LEA. An equal entry admits a relative CALL with RAX still holding the
+callable. The destination is byte zero unless the body starts with a
+verified register-only return. In that case the caller has already
+set ECX to the verified fixed argument count and the call targets byte
+six, immediately after CMP/JNE. The identity check still uses byte
+zero. The ordinary prologue, carry check, return map,
 polls and result publication remain in force. A mismatch takes a cold
 exit to T1 before dispatch. Both an in-place promotion and a replacement
 binding are visible. Code and callable storage remain pinned throughout
