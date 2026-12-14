@@ -9,15 +9,15 @@
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))
 
 (defun target-immediate (target op range)
-  ;; Constants in Core are mathematical integers. Machine operands are
-  ;; already tagged. AArch64 logical immediates need a separate encoding.
+  ;; Only arithmetic immediates are tagged here. Check the untagged
+  ;; bounds first so selection can run with target-width fixnums.
   (when (and range (= (car range) (cdr range)))
-    (let ((bits (ash (car range) 1)))
+    (let ((value (car range)))
       (when (ecase target
-              (:x64 (typep bits '(signed-byte 32)))
+              (:x64 (typep value '(signed-byte 31)))
               (:arm64 (and (member op '(:add :sub))
-                             (typep bits '(unsigned-byte 12)))))
-        bits))))
+                           (typep value '(unsigned-byte 11)))))
+        (ash value 1)))))
 
 (defun guarded-operation-p (op)
   (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref)))
@@ -57,12 +57,14 @@
        (make-machine-op :source inst :opcode :template :clobbers '(:slow-poll :flags)))
       ((and analysis *select-data-moves* (eq op :copy))
        (make-machine-op :source inst :opcode :copy :inputs inputs :outputs outputs))
+      ;; A :LITERAL carries its mathematical value through register
+      ;; assignment and recovery. Only the final writer adds the tag.
       ((and analysis *select-data-moves* (eq op :constant))
        (make-machine-op :source inst :opcode :literal :outputs outputs
-                        :immediate (ash (instruction-immediate inst) 1)))
+                        :immediate (instruction-immediate inst)))
       (fold
        (make-machine-op :source inst :opcode :literal :outputs outputs
-                        :immediate (ash fold 1)))
+                        :immediate fold))
       ((and analysis (gethash inst (range-analysis-safe analysis)))
        (assert (and (member op '(:add :sub :logand))
                     (= 2 (length inputs)) (= 1 (length outputs))))
@@ -148,7 +150,7 @@
       (return-from encode-stack-operation))
     (if (eq op :literal)
         (progn (egcl.abi::octets c #x48 #xb8)
-               (egcl.abi::little c imm 8))
+               (egcl.abi::little-tagged-difference c imm))
         (progn
           (funcall load-home 0 (ssa-name-variable (first inputs)))
           (if imm
@@ -206,3 +208,11 @@
      (core-function-arity core) (core-function-homes core)
      (core-function-operations core) (core-function-minimum core) (core-function-rest-p core)
      (machine-function-sites machine) #'encode-stack-operation layout)))
+
+#+egcl
+(defun compile-linked-t2 (definition revision)
+  ;; The restored unit owns the pools referenced by this object.
+  (let ((core (linked-core definition revision)))
+    (when core
+      (coerce (emit-selected-stack (build-selected-ssa core definition revision))
+              'simple-vector))))

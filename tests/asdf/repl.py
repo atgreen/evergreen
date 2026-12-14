@@ -22,6 +22,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    for name, message in [("ASDF/UPGRADE::ASDF-VERSION", "no retained Core"),
+                          ("NO-SUCH-FUNCTION", "unknown linked definition")]:
+        p = subprocess.run([binary], cwd=work, env=dict(env, EGCL_FORCE_T2=name),
+                           text=True, input="42\n", capture_output=True, timeout=90)
+        assert p.returncode != 0 and not p.stdout and message in p.stderr, p
+
     output = run('''(asdf:asdf-version)
 (values (+ 2
   3) 42) (namestring *default-pathname-defaults*)

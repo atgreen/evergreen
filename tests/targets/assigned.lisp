@@ -49,6 +49,11 @@
                                  (arm64-assembly machine :installable t :return-barriers t))
                              out)))))
     (closure-probes #'emit)
+    (let ((ops '((1 :constant 0 -4611686018427387904)
+                 (2 :constant 1 4611686018427387903)
+                 (3 :constant 2 0) (4 :add 2 1 2) (5 :return 0 1 2))))
+      (emit 814 0 3 ops t)
+      (emit 815 0 3 ops))
     ;; The equal-input branch skips the only named call after refill.
     (emit 380 3 3 '((1 :cons 2 0 1) (2 :branch-eq 0 1 done)
                     (3 :call 0 0 0) (4 :label done) (5 :return 0 2)))

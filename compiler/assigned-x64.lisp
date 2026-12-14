@@ -19,7 +19,7 @@
       (cond ((eq (first src) :immediate)
              (let ((r (or d 0)))
                (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 (mod r 8)))
-               (egcl.abi::little c (second src) 8)
+               (egcl.abi::little-tagged-difference c (second src))
                (unless d (funcall store (x64-assigned-slot dst homes) r))))
             ((and d s) (x64-rr c #x89 d s))
             (d (funcall load d (x64-assigned-slot src homes)))
@@ -109,7 +109,7 @@
     (if (eq code :literal)
         (progn
           (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 (mod r 8)))
-          (egcl.abi::little c imm 8))
+          (egcl.abi::little-tagged-difference c imm))
         (progn
           (assert (eql 0 (machine-op-tie op)))
           (encode-assigned-move c homes load store result lhs)

@@ -643,7 +643,11 @@ fn execute(
         w.enable_compiler().map_err(load_error)?;
     }
     let entry = if let Some(app) = &mut application {
-        app.restore(w, count)?
+        let start = app.restore(w, count)?;
+        if let Ok(request) = env::var("EGCL_FORCE_T2") {
+            application::force_t2(w, &names, &request)?;
+        }
+        start
     } else {
         entry
     };

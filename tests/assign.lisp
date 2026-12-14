@@ -488,7 +488,7 @@
            (key '(226 1 3 :before))
            (recipe (gethash key (assignment-recipes plan))))
       (assert (equal (frame-recipe-sources recipe)
-                     '((0 (:immediate 34 1)) (1 (:immediate -36 2)))))
+                     '((0 (:immediate 17 1)) (1 (:immediate -18 2)))))
       (when (eq target :x64) (save-assigned "REMAT-EXIT" machine key))
       (incf (second (second (first (frame-recipe-sources recipe)))))
       (allocation-must-fail machine plan))))

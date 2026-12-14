@@ -240,7 +240,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                  (not (loop for p in (live-block-barriers block)
                             thereis (and (< (live-segment-start part) (+ p 2))
                                          (< (1- p) (live-segment-end part)))))))
-      (list :immediate (ash (instruction-immediate origin) 1) (instruction-id origin)))))
+      (list :immediate (instruction-immediate origin) (instruction-id origin)))))
 
 (defvar *prefer-ties* nil "Try a common register for copies and two-address chains.")
 

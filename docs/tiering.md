@@ -162,6 +162,7 @@ python3 tests/asdf/linked-core.py
 python3 tests/asdf/ssa.py
 python3 tests/asdf/range-limits.py
 python3 tests/asdf/ssa.py --ranges
+python3 tests/asdf/ssa.py --select
 ```
 
 `target/release/egcl-asdf-profile` counts entries and loop backedges in
@@ -185,8 +186,26 @@ the first row compiles the files. One local run measured these entries.
 At 1,024 entries or 16,384 visits to a single backedge, neither single
 load crossed a threshold in ASDF or UIOP. Five warm loads crossed it in
 both ASDF functions above. FIND-COMPONENT counts the generic entry across
-methods. These are candidate counts only. Saved applications still run
-entirely in T1.
+methods. The probe replays those candidates on cold and warm loads in
+fresh processes. It checks the answer, compilation log, published slots
+and absence of further entries to the original T1 bodies.
+
+To force those two functions into T2 before the REPL starts, run
+
+```sh
+EGCL_FORCE_T2='ASDF/COMPONENT::FIND-COMPONENT,ASDF/SESSION::SESSION-CACHE' \
+  target/release/egcl-asdf-profile
+```
+
+This diagnostic takes comma-separated exact linked names. Each name must
+resolve uniquely. After restore, the window owner captures the binding
+and generation, calls the resident Lisp compiler and copies its returned
+object before reentering managed code. The loader verifies the bytes,
+checks the job against the original binding and publishes the new entry
+through the original callable. A T2 line on stderr records definition,
+revision, mode and name. Compiler counts are cleared before application
+entry. Unknown names or absent Core stop startup. The ordinary REPL
+omits Core. Both builds default to T1.
 
 The profile build keeps linked Core in the traced literal graph, after
 call forwarding and home packing. It shares the nine FASL Core fields
@@ -210,9 +229,11 @@ each analysis and verification pass against the unit header. In the first
 Linux x86-64 build this covered 5,043 graphs and 209,146 blocks, including
 529 definitions with more than 62 homes. The range probe also normalizes
 loop entries, discovers natural loops and propagates fixnum intervals.
-These probes explicitly request analysis. Promotion still requires
-instruction selection, allocation, native emission and publication in
-the running application.
+The selection probe runs both selectors on every graph, emits x86-64
+objects with stack allocation and checks each with the runtime verifier.
+The forced path uses this same x86-64 emitter synchronously. Register
+allocation, background compilation and automatic promotion are still
+pending in the saved application.
 
 ### Native profile collection
 
@@ -650,7 +671,7 @@ test projection consumes constant folds with an off switch.
 
 [Instruction selection](../compiler/select.lisp) runs before allocation
 in `--tier ssa`. Each block retains its SSA operands and source operations.
-Select a tagged literal, proven arithmetic or a shared template. The
+Select a literal, proven arithmetic or a shared template. The
 x86-64 arithmetic result is tied to the first operand and clobbers flags.
 Use sign-extended immediates when the tagged value fits. AArch64 selects
 independent results and unshifted 12-bit unsigned add/sub immediates.
@@ -896,8 +917,11 @@ canonical frame contracts.
 
 Optimized jobs select Core copies and fixnum constants directly.
 Neither consumes the full template clobber window. A constant used
-only by recovery in one segment can use an `(:immediate bits site)`
-location. Bits contain the tagged fixnum. The site distinguishes
+only by recovery in one segment can use an `(:immediate value site)`
+location. Both this value and a selected literal hold the mathematical
+fixnum until emission. A tagged 64-bit word may exceed the compiler's
+fixnum range. Arithmetic instruction immediates are tagged during
+selection after checking their untagged bounds. The site distinguishes
 equal constants with separate SSA definitions. Reject this location
 for any real operand, edge, home constraint or overlapping template
 barrier. Verify the literal against its defining instruction and emit

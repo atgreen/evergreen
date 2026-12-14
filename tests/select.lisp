@@ -42,7 +42,8 @@
        (sites (machine-function-sites machine)))
   (assert (eq :literal (machine-op-opcode (gethash 3 sites))))
   (assert (= 0 (machine-op-immediate (gethash 3 sites))))
-  (assert (= 2 (machine-op-immediate (gethash 6 sites))))
+  (assert (eq :literal (machine-op-opcode (gethash 6 sites))))
+  (assert (= 1 (machine-op-immediate (gethash 6 sites))))
   (assert (null (gethash 7 sites)))
   (save-machine "SELECT-FOLD" machine))
 

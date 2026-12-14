@@ -52,3 +52,33 @@ for x, line in zip(points, lines):
     expected = "(" + " ".join(expect(x, y) for y in points) + ")"
     assert line == expected, (x, line, expected)
 print(f"Resident arithmetic and branch bounds passed for {len(points)**2} endpoint pairs.")
+
+# Exercise native execution of folded literals across both signs of the
+# tagged-word boundary. These closed objects have no external references.
+forms = """
+(defun run-fold (value)
+  (let* ((core (egcl.xc::make-core-function
+                :name 'probe :arity 0 :homes 2
+                :operations (list (list 1 :constant 0 value) '(2 :constant 1 0)
+                                  '(3 :add 0 0 1) '(4 :return 0))))
+         (machine (egcl.xc::build-selected-ssa core 1 1))
+         (sites (egcl.xc::machine-function-sites machine))
+         (bytes (coerce (egcl.xc::emit-selected-stack machine) 'simple-vector)))
+    (assert (eq (egcl.xc::machine-op-opcode (gethash 3 sites)) :literal))
+    (funcall (egcl-prim:install-code bytes (vector #() #() #() #())))))
+"""
+values = points + [-(1 << 30) - 1, -(1 << 30), (1 << 30) - 1, 1 << 30, 2047, 2048]
+for v in values:
+    forms += f"""(let ((r (cons {v} {v})))
+  (list (run-fold {v}) (egcl.xc::target-immediate :x64 :add r)
+        (egcl.xc::target-immediate :arm64 :sub r)))\n"""
+with tempfile.TemporaryDirectory() as directory:
+    p = subprocess.run([binary], cwd=directory, env=dict(PATH="/nonexistent", HOME=directory),
+                       text=True, input=forms, capture_output=True, timeout=60, check=True)
+expected = ["RUN-FOLD"]
+for v in values:
+    x64 = v * 2 if -(1 << 31) <= v * 2 < 1 << 31 else "NIL"
+    arm64 = v * 2 if 0 <= v * 2 < 4096 else "NIL"
+    expected.append(f"({v} {x64} {arm64})")
+assert p.stdout.splitlines() == expected, (p.stdout, p.stderr[:500])
+print("Resident T2 literal execution and both immediate encodings passed.")

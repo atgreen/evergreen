@@ -333,6 +333,11 @@ fn check_order(values: &[usize]) {
 
 fn packets() {
     let mut w = Window::reserve(1).unwrap();
+    for id in [814, 815] {
+        let extremes = install(&mut w, id);
+        let values = unsafe { w.invoke_values(extremes, &[], None) }.unwrap();
+        assert_eq!(values, [1 << 63, (1 << 63) - 2, (1 << 63) - 2]);
+    }
     let many = install(&mut w, 5);
     let none = install(&mut w, 7);
     w.bind(0, many).unwrap();

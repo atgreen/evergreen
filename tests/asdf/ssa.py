@@ -7,8 +7,10 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--ranges", action="store_true", help="run loop and range analysis")
-ranges = parser.parse_args().ranges
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--ranges", action="store_true", help="run loop and range analysis")
+mode.add_argument("--select", action="store_true", help="select both targets and emit x86-64")
+args = parser.parse_args()
 here = Path(__file__).resolve().parent
 binary = here.parents[1] / "target/release/egcl-asdf-profile"
 with binary.open("rb") as f:
@@ -19,7 +21,7 @@ with binary.open("rb") as f:
     magic, _, _, _, _, definitions = struct.unpack("<8s4QI", f.read(44))
     assert magic == b"EGUNIT02"
 
-source = "ranges.lisp" if ranges else "ssa.lisp"
+source = "select.lisp" if args.select else "ranges.lisp" if args.ranges else "ssa.lisp"
 with tempfile.TemporaryDirectory() as directory:
     p = subprocess.run([binary], cwd=directory, env=dict(PATH="/nonexistent", HOME=directory),
                        text=True, input=(here / source).read_text(),
@@ -29,10 +31,17 @@ assert result, (p.stdout, p.stderr[:500])
 count, a, b, c = map(int, result.groups())
 assert count == definitions and count > 0
 passes = ["COMPUTE-LIVENESS", "PLACE-PHIS", "RENAME-CFG", "VERIFY-CFG-SSA"]
-if ranges:
+if args.ranges or args.select:
+    passes += ["BUILD-ANALYZED-SSA", "BUILD-LOOP-SSA", "DISCOVER-LOOPS", "ANALYZE-RANGES"]
+if args.select:
+    x64, arm64, size = a, b, c
+    assert x64 > 0 and arm64 > 0 and size > count
+    passes.append("EMIT-SELECTED-STACK")
+    assert f'\tentry\t{2 * count}\t"EGCL.XC::SELECT-MACHINE-FUNCTION"\n' in p.stderr
+    summary = f"{x64} x64 and {arm64} arm64 selected sites, {size} verified x64 object bytes"
+elif args.ranges:
     loops, safe, constants = a, b, c
     assert loops > 0 and safe > 0 and 0 <= constants <= safe
-    passes += ["BUILD-ANALYZED-SSA", "BUILD-LOOP-SSA", "DISCOVER-LOOPS", "ANALYZE-RANGES"]
     summary = f"{loops} loops, {safe} safe arithmetic sites and {constants} constants"
 else:
     blocks, wide, widest = a, b, c

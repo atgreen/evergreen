@@ -10,6 +10,58 @@ use std::{
 
 const MAGIC: &[u8; 8] = b"EGUNIT02";
 
+// Diagnostic only. Compile from the restored unit while the window owner
+// is outside application code. Names select slots, never dependencies.
+pub(super) fn force_t2(w: &mut Window, names: &[String], request: &str) -> Result<(), String> {
+    let resolve = |name: &str| {
+        let mut matches = names.iter().enumerate().filter(|(_, n)| *n == name);
+        let (id, _) = matches
+            .next()
+            .ok_or_else(|| format!("unknown linked definition {name:?}"))?;
+        if matches.next().is_some() {
+            return Err(format!("ambiguous linked definition {name:?}"));
+        }
+        Ok(id)
+    };
+    let compiler = resolve("EGCL.XC::COMPILE-LINKED-T2")?;
+    for name in request.split(',') {
+        let slot = resolve(name)?;
+        let job = w
+            .begin_compilation(slot as u32, slot, &[])
+            .map_err(load_error)?;
+        let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
+        let (definition, revision) = (meta.definition, meta.revision);
+        let args = [(definition as usize) << 1, (revision as usize) << 1];
+        // SAFETY: trusted image, fixnum arguments, no external heap roots.
+        // Copy the returned object before entering managed code again.
+        let result = unsafe { w.invoke_allocating(compiler, &args) }
+            .map_err(|code| format!("T2 compilation failed for {name:?} (transfer {code})"))?;
+        let [object] = result.as_slice() else {
+            return Err("invalid T2 compiler result".into());
+        };
+        if *object == w.conses.nil() {
+            return Err(format!("no retained Core for {name:?}"));
+        }
+        let bytes = (0..)
+            .map_while(|i| w.conses.element(*object, i))
+            .map(|v| {
+                if v & 1 == 0 && v <= 510 {
+                    Ok((v >> 1) as u8)
+                } else {
+                    Err("invalid T2 octet")
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let body = verify(&bytes).map_err(load_error)?;
+        let id = w.install_compilation(&job, body).map_err(load_error)?;
+        w.promote(job, id).map_err(load_error)?;
+        eprintln!("T2\t{definition}\t{revision}\tforced-stack\t{name:?}");
+    }
+    // Compiler activity belongs to a separate epoch from the application.
+    w.drain_profiles();
+    Ok(())
+}
+
 fn checksum(compiler: u64, entry: u64, code: &[u8]) -> u64 {
     let mut hash = DefaultHasher::new();
     hash.write_u64(compiler);
