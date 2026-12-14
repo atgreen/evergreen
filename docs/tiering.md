@@ -1060,10 +1060,17 @@ check and handles numeric fallback, including real comparison.
 For the exact `:branch-real-ge` tested by the prefix, a fixnum reaching
 the framed comparison must take the branch. Every smaller fixnum has
 already returned. Retest only the argument tag and jump to the original
-edge, including any scheduled moves. Keep the literal definition and
-both homes intact for the numeric helper and later uses. A non-fixnum
+edge, including any scheduled moves. A non-fixnum
 can take either edge, so this proof gives no type guarantee at the
 branch target. Framed-only entries retain the full comparison.
+
+The literal can move to the tag-miss path when the first two instructions
+of the entry successor match the literal and comparison, the home is
+dead on both outgoing edges, and no scheduled moves intervene. Live
+homes include those needed for later frame reconstruction. Preserve both
+before-PC records at the same offset in the absence of a literal store.
+The helper receives the signed, tagged immediate in RDX. Otherwise emit
+the ordinary literal definition and reload its home on a tag miss.
 
 The verifier recognizes the exact 23-byte unary or 28-byte multi-argument
 sequence. Both test and comparison must read the same supplied register.

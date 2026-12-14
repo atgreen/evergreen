@@ -257,6 +257,30 @@ The sample is too small to estimate how often such outliers recur.
 | CPU ms | 2.130 | 1.983 | 1.637 |
 | Wall ms | 2.160 | 2.009 | 1.641 |
 
+### Deferring the comparison literal
+
+Run `python3 bench/fib/auto.py 6 --literal > build/literal.csv` and
+`python3 bench/fib/pairs.py build/literal.csv`. Both modes reuse the
+entry comparison. The store control sets `EGCL_KEEP_ENTRY_LITERAL=1`,
+as does the earlier `--reuse` experiment. Deferring the literal moves
+its tagged immediate into the numeric helper path. Integer calls skip
+the former MOV and stack store. The 543-byte body executes spans
+0006–0010, 0017–005d, 0213–021a and 009d–0172 on each internal call,
+64 instructions instead of 66. FIB(27) takes 22,564,519 instructions
+in the installed body, down from 23,200,139.
+
+The [Linux x86-64 comparison](auto-literal-x64.csv) shows no clear
+timing improvement. Deferral won five of eight pairs. The median paired
+CPU ratio was 0.982. Placement ratios ranged from 0.633 to 1.027,
+with a geometric mean of 0.890 and descriptive bootstrap interval
+[0.707, 1.015]. Both versions still took about 20% more CPU time than
+speed-3 SBCL on the same undeclared source.
+
+| Median of process medians | Store | Defer | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 1.966 | 1.959 | 1.635 |
+| Wall ms | 1.980 | 1.980 | 1.641 |
+
 ## Declared argument with forced compilation
 
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the

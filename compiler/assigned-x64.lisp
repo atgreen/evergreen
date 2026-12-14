@@ -350,7 +350,20 @@
                 (when double (emit #x48 #xd1 #xe0)))))
            (finish 0)))))))
 
-(defun x64-early-return (ops arity)
+(defun x64-dead-entry-literal-p (cfg schedule literal test)
+  ;; Both successors, including later recovery points, must be done
+  ;; with the home. No scheduled copy may read the omitted definition.
+  (let* ((entry (arc-to (first (bb-outgoing (cfg-entry cfg)))))
+         (insts (bb-instructions entry))
+         (cmp (second insts)))
+    (and (eq (second test) :branch-real-ge)
+         cmp (= (instruction-id (first insts)) (first literal))
+         (= (instruction-id cmp) (first test))
+         (not (mask-member-p (third literal) (instruction-live-after cmp)))
+         (null (gethash (first literal) (move-schedule-after schedule)))
+         (null (gethash (first test) (move-schedule-before schedule))))))
+
+(defun x64-early-return (ops arity cfg schedule)
   ;; Split a side-effect-free return arm before spilling incoming arguments.
   ;; On a tag miss use the original checked branch with its full frame.
   (let ((literal (first ops)) (test (second ops)) (ret (third ops)))
@@ -373,7 +386,9 @@
           (unless (= arity 1) (egcl.abi::octets c #xb9 1 0 0 0))
           (funcall epilogue #xf8)
           (egcl.abi::mark-label c normal)
-          (first test))))))
+          (cons (first test)
+                (when (x64-dead-entry-literal-p cfg schedule literal test)
+                  (fourth literal))))))))
 
 (defun x64-call-forwards (machine schedule ops self-sites)
   ;; Bypass a dead argument home when the preceding checked operation
@@ -642,5 +657,5 @@
        (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
-         (x64-early-return ops (core-function-arity core)))
+         (x64-early-return ops (core-function-arity core) cfg schedule))
        (when direct #'self-dispatch)))))

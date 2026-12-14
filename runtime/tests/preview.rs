@@ -101,6 +101,7 @@ fn automatic_arithmetic_promotion() {
             .env("EGCL_DUMP_PROMOTIONS", "1")
             .env("EGCL_DISABLE_DIRECT_SELF_CALLS", disabled)
             .env("EGCL_DISABLE_ENTRY_REUSE", "0")
+            .env("EGCL_KEEP_ENTRY_LITERAL", "0")
             .env(
                 "EGCL_DISABLE_FRAMELESS_RETURNS",
                 if framed { "1" } else { "0" },
@@ -127,6 +128,12 @@ fn automatic_arithmetic_promotion() {
         assert_eq!(log.matches("-> +0006").count(), calls, "{log}");
         // Only the frameless entry proves the fixnum outcome here.
         assert_eq!(log.contains("  cmp rsi,rdx"), framed, "{log}");
+        // A dead comparison literal needs no instruction before the tag test.
+        assert_eq!(
+            log.contains("resume Before 1, resume Before 2"),
+            !framed,
+            "{log}"
+        );
         assert_eq!(
             log.matches("  jo ").count(),
             if tier == "auto" { 1 } else { 3 },

@@ -87,6 +87,7 @@ hot definitions between calls. auto-generic disables arithmetic and self-call sp
 EGCL_DISABLE_DIRECT_SELF_CALLS=1 retains arithmetic speculation alone in auto.
 EGCL_DISABLE_FRAMELESS_RETURNS=1 keeps the framed early return in auto.
 EGCL_DISABLE_ENTRY_REUSE=1 repeats the full comparison after frame setup in auto.
+EGCL_KEEP_ENTRY_LITERAL=1 stores the entry literal before the tag check in auto.
 EGCL_T2_OFFSET selects a byte offset within the page for promotion experiments.
 --disassemble prints installed code for the requested entry without invoking it.
 EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
@@ -165,6 +166,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             }
             if env::var("EGCL_DISABLE_ENTRY_REUSE").as_deref() == Ok("1") {
                 program.extend_from_slice(b"(setf egcl.abi::*reuse-entry-test* nil)\n");
+            }
+            if env::var("EGCL_KEEP_ENTRY_LITERAL").as_deref() == Ok("1") {
+                program.extend_from_slice(b"(setf egcl.abi::*defer-entry-literal* nil)\n");
             }
             if env::var("EGCL_DISABLE_DIRECT_SELF_CALLS").as_deref() == Ok("1") {
                 program.extend_from_slice(b"(setf *direct-self-calls* nil)\n");

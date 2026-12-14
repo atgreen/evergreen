@@ -18,9 +18,9 @@ def summarize(rows, metric):
     assert sorted(runs) == list(enumerate([0, 16, 32, 48, 48, 32, 16, 0]))
     by_offset = defaultdict(list)
     times = defaultdict(list)
-    baseline, candidate = (("framed", "frameless") if "framed" in runs[0, 0]
-                           else ("repeat", "reuse") if "repeat" in runs[0, 0]
-                           else ("indirect", "direct"))
+    baseline, candidate = list(runs[0, 0])[:2]
+    assert (baseline, candidate) in {("framed", "frameless"), ("repeat", "reuse"),
+                                    ("indirect", "direct"), ("store", "defer")}
     for (pair, offset), modes in sorted(runs.items()):
         expected = [candidate, baseline] if pair % 2 else [baseline, candidate]
         assert list(modes) == expected + ["sbcl"]

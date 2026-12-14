@@ -1073,6 +1073,19 @@ fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [42]);
     args[4] = w.numbers.rational(-5, 2).unwrap();
     assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [84]);
+    args[4] = w.numbers.rational(-3, 2).unwrap();
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [42]);
+
+    let mut w = Window::reserve(1).unwrap();
+    let id = w.install(verify(&files["EARLY-LIVE"]).unwrap()).unwrap();
+    let literal = (-4isize) as usize;
+    let fraction = w.numbers.rational(-3, 2).unwrap();
+    for argument in [0, fraction] {
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[argument], None) }.unwrap(),
+            [literal]
+        );
+    }
 }
 
 fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {

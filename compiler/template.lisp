@@ -996,6 +996,7 @@
 
 (defvar *frameless-returns* t "Allow a verified register-only return before x64 frame setup.")
 (defvar *reuse-entry-test* t "Reuse the entry comparison on the framed fixnum path.")
+(defvar *defer-entry-literal* t "Materialize a dead comparison literal only on a tag miss.")
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
@@ -1097,7 +1098,7 @@
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+))
             (prefix (and early-return *frameless-returns* (not minimum) (<= 1 arity 6)))
-            (entry-test nil))
+            (entry-test nil) (deferred-literal nil))
         (when prefix
           ;; All three short branches land on the unchanged prologue.
           ;; There are no fixups, safepoints or stack writes in this span.
@@ -1107,8 +1108,10 @@
                      (emit (- cc 16) (- end (pc c) 2))))
               (emit-arity-check c arity)
               (miss #x85 nil)
-              (setf entry-test
-                    (funcall early-return c args #'miss (lambda (flag) (emit flag #xc3))))
+              (let ((proof (funcall early-return c args #'miss (lambda (flag) (emit flag #xc3)))))
+                (when *reuse-entry-test*
+                  (setf entry-test (car proof)
+                        deferred-literal (and *defer-entry-literal* (cdr proof)))))
               (assert (= end (pc c))))))
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
@@ -1137,7 +1140,9 @@
           (when (and layout (eq op :label)) (pad-block c layout id))
           (resume id 0)
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-          (ecase (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+          (ecase (cond ((and deferred-literal (= id (caar operations))) :deferred)
+                       (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+            (:deferred (assert (eq op :constant)))
             (:leaf
              (if (member op '(:add :sub))
                  (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
@@ -1322,7 +1327,7 @@
             (:branch-real-ge
              (destructuring-bind (a b done) operands
                (let ((fast (gensym)) (decide (gensym))
-                     (tested (and *reuse-entry-test* (eql id entry-test))))
+                     (tested (eql id entry-test)))
                  (load-home 6 a)
                  ;; The prefix returned every fixnum below the literal.
                  ;; Arity errors have already branched away. Only non-fixnums
@@ -1330,7 +1335,12 @@
                  (when tested
                    (emit #x40 #xf6 #xc6 +fixnum-mask+)
                    (branch #x84 done))
-                 (load-home 2 b)
+                 (if (and tested deferred-literal)
+                     (progn
+                       ;; MOV RDX, sign-extended imm32 only on a tag miss.
+                       (emit #x48 #xc7 #xc2)
+                       (little c (* 2 deferred-literal) 4))
+                     (load-home 2 b))
                  (unless tested
                    (emit #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
                    (branch #x84 fast))

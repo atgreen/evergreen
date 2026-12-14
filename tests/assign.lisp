@@ -288,6 +288,13 @@
                                  (3 :return 5) (4 :label slow) (5 :return 1)))
                 927 1))
 
+;; The taken edge still needs its literal after a safepoint.
+(save-assigned "EARLY-LIVE"
+               (build-assigned-machine
+                (test-core 1 2 '((10 :constant 1 -2) (20 :branch-real-ge 0 1 slow)
+                                 (30 :return 0) (40 :label slow) (50 :poll) (60 :return 1)))
+                928 1))
+
 ;; A poll can change the named binding between entry and recursion.
 (let* ((ops '((1 :constant 1 1) (2 :branch-real-ge 0 1 again) (3 :return 0)
               (4 :label again) (5 :poll) (6 :constant 1 1) (7 :sub 2 0 1)

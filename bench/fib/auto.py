@@ -11,11 +11,12 @@ os.sched_setaffinity(0, {cpu})
 binary = os.environ.get("EGCL", "target/release/egcl")
 source = Path("tests/preview/real-fib.lisp")
 writer = csv.writer(sys.stdout, lineterminator="\n")
-if sys.argv[2:] not in ([], ["--pairs"], ["--frames"], ["--reuse"]):
-    raise SystemExit("usage: auto.py [CPU [--pairs | --frames | --reuse]]")
-frames = sys.argv[2:] == ["--frames"]
-reuse = sys.argv[2:] == ["--reuse"]
-paired = frames or reuse or sys.argv[2:] == ["--pairs"]
+comparisons = {"--pairs": ("indirect", "direct"), "--frames": ("framed", "frameless"),
+               "--reuse": ("repeat", "reuse"), "--literal": ("store", "defer")}
+if len(sys.argv) > 3 or (len(sys.argv) == 3 and sys.argv[2] not in comparisons):
+    raise SystemExit("usage: auto.py [CPU [--pairs | --frames | --reuse | --literal]]")
+paired = len(sys.argv) == 3
+modes = comparisons[sys.argv[2]] if paired else ("auto-generic", "auto")
 writer.writerow((["pair", "offset"] if paired else []) +
                 ["mode", "cpu", "training_cpu_ns", "compile_wall_ns", "bytes", "guards",
                  "sample", "fib27_cpu_ns", "fib27_wall_ns"])
@@ -30,7 +31,8 @@ def measure(mode, prefix):
         env.update(EGCL_DUMP_PROMOTIONS="1", EGCL_T2_OFFSET=str(prefix[1]),
                    EGCL_DISABLE_DIRECT_SELF_CALLS=str(int(mode == "indirect")),
                    EGCL_DISABLE_FRAMELESS_RETURNS=str(int(mode == "framed")),
-                   EGCL_DISABLE_ENTRY_REUSE=str(int(mode != "reuse")))
+                   EGCL_DISABLE_ENTRY_REUSE=str(int(mode not in ("reuse", "store", "defer"))),
+                   EGCL_KEEP_ENTRY_LITERAL=str(int(mode != "defer")))
     result = subprocess.run(args, capture_output=True, text=True, check=True, timeout=240, env=env)
     assert result.stdout.splitlines() == ["6765"] + ["196418"] * 9 + ["8.0", "987"]
     (guards, size, compile_ns), = re.findall(
@@ -39,12 +41,13 @@ def measure(mode, prefix):
     assert stops == [0] * 10 + [0 if mode == "auto-generic" else 12, 0]
     if paired:
         assert result.stderr.count("  jo ") == 1
-        if reuse:
+        if mode in ("repeat", "reuse", "store", "defer"):
             assert ("  cmp rsi,rdx" in result.stderr) == (mode == "repeat")
+            assert ("resume Before 1, resume Before 2" in result.stderr) == (mode == "defer")
         target = "+0000" if mode == "framed" else "+0006"
         assert result.stderr.count("-> " + target) == (0 if mode == "indirect" else 2)
         assert result.stderr.count("call qword [rax+5]") == (2 if mode == "indirect" else 0)
-        if frames:
+        if mode in ("framed", "frameless"):
             early = result.stderr.split("; FIB T2 ")[1].split("ret\n")[0]
             assert ("push rbp" in early) == (mode == "framed")
             assert early.count("  +") == (14 if mode == "framed" else 9)
@@ -66,11 +69,6 @@ form = """(dotimes (i 9)
              (terpri)))"""
 for index, offset in enumerate([0, 16, 32, 48, 48, 32, 16, 0] if paired else [0]):
     prefix = [index, offset] if paired else []
-    modes = ("indirect", "direct") if paired else ("auto-generic", "auto")
-    if frames:
-        modes = ("framed", "frameless")
-    if reuse:
-        modes = ("repeat", "reuse")
     for tier in reversed(modes) if index % 2 else modes:
         measure(tier, prefix)
     out = subprocess.check_output(["sbcl", "--noinform", "--no-userinit", "--no-sysinit",
