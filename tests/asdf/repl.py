@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Exercise the saved ASDF executable in a different directory with no tools."""
 import os
 from pathlib import Path
@@ -5,6 +8,7 @@ import pty
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import zlib
 
 here = Path(__file__).resolve().parent
@@ -22,12 +26,15 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copy2(binary, standalone)
     version = subprocess.run([standalone, "--version"], cwd=work, env=env, input="",
                              text=True, capture_output=True, check=True, timeout=10)
-    assert version.stdout.startswith("Evergreen Common Lisp "), version
+    manifest = tomllib.loads((here.parents[1] / "Cargo.toml").read_text())
+    expected = manifest["workspace"]["package"]["version"]
+    assert version.stdout.split()[:4] == ["Evergreen", "Common", "Lisp", expected], version
     for flags in ([], ["--repl"]):
         result = subprocess.run([standalone, *flags], cwd=work, env=env, text=True,
-                                input="(asdf:asdf-version)\n", capture_output=True,
+                                input="(lisp-implementation-version)\n(asdf:asdf-version)\n", capture_output=True,
                                 check=True, timeout=10)
-        assert result.stdout == '"3.3.7"\n' and not result.stderr, result
+        assert result.stdout.splitlines() == [f'"{expected}"', '"3.3.7"'], result
+        assert not result.stderr, result
 
     def run(forms):
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,

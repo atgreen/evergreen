@@ -1,6 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 [workspace]
 members = ["runtime"]
 resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+license = "GPL-3.0-or-later WITH Classpath-exception-2.0"
 
 [profile.release]
 debug = 1

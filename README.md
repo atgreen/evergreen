@@ -1,34 +1,51 @@
+<p align="center">
+  <img src="docs/assets/evergreen-banner2x.png" alt="Evergreen Common Lisp" width="1280">
+</p>
+
 # Evergreen Common Lisp (EGCL)
 
-A native Common Lisp implementation under development. In the planned architecture, T1 emits machine code from templates. T2 uses profiles, guarded inlining and speculative SSA. OSR enters optimized loops already running. Deoptimization resumes native baseline code. Both tiers use one Lisp calling convention and share a single native stack with Rust on each fiber.
+**Evergreen Common Lisp** is an experimental native Common Lisp implementation
+with a compiler written in Lisp and a runtime written in Rust. On x86-64 Linux,
+EGCL can rebuild its own T1 compiler. One executable includes the compiler,
+REPL, ASDF and UIOP.
 
-**Status** — R1 native compiler preview on Linux x86-64. The `egcl`
-executable runs a restricted Common Lisp subset with a choice of T1
-and T2 compilers. The Rust runtime verifies and installs native bodies.
-A [moving collector](docs/concurrency.md#native-collector-checkpoint)
-updates mapped stack roots at safepoints for conses, strings, simple
-vectors and ordinary instances. Both compilers run [ordinary DEFSTRUCT](docs/preview.md)
-with inheritance, constructors and checked accessors. On Linux x86-64 the cold T1 compiler
-rebuilds itself. SBCL hosts stage zero and the preview cross-compiler. The [general SSA builder](docs/tiering.md#graph-and-inference)
-can verify the preview workload. Opt-in [T1 profiling](docs/tiering.md#native-profile-collection)
-collects runtime feedback and reports proposed optimizations.
-The CLI uses explicit tier selection. T2 can decline unsupported Core.
-The [automatic entry pilot](bench/arithmetic/README.md#automatic-entry-pilot)
-runs on Linux x86-64 with one mutator and the SBCL cross-compiler.
-AArch64 QEMU probes are separate from physical hardware acceptance.
-The next milestone covers conditions, native FASLs and
-debugger metadata. Automatic tiering and additional platforms are later
-[release milestones](docs/compiler.md#milestones-and-exit-criteria).
+The `egcl` branch is the 0.1.0 development line succeeding Evergreen 0.0.11.
+Both compiler tiers generate native code and use the same calling convention.
+A call between tiers needs no bytecode interpreter.
 
-## Run the native REPL
+> [!WARNING]
+> EGCL is under development. ANSI Common Lisp coverage is incomplete, existing
+> libraries may need changes, and performance varies by workload. Use trusted
+> source, images and FASLs. See [Authorship & governance](#authorship--governance)
+> for how the project uses AI.
 
-From the checkout on x86-64 Linux, build once with Rust, SBCL and
-cached Cargo dependencies. Then start EGCL with no arguments.
+[Try it](#try-it) · [Documentation](#documentation) ·
+[Report a bug](https://github.com/atgreen/evergreen/issues)
+
+## Try it
+
+### Build from source on x86-64 Linux
+
+Install Git, Bash, a C compiler and linker, a Rust toolchain with Cargo
+and Rust 2024 support, and SBCL for the initial bootstrap.
 
 ```sh
-compiler/bootstrap/build-cold.sh
-target/release/egcl
+git clone --branch egcl https://github.com/atgreen/evergreen.git
+cd evergreen
+cargo fetch --locked
+compiler/bootstrap/build-cold.sh --bundle
+target/release/egcl --version
+echo '(+ 40 2)' | target/release/egcl
 ```
+
+The last command prints `42`. Copy `target/release/egcl` anywhere on a
+compatible system. The bundled session needs no source tree, separate core
+file or SBCL. A direct Cargo build produces the internal `egcl-bootstrap`
+runtime. Rerun the bootstrap script to update the bundled executable.
+
+### Run your first Lisp function
+
+Start `target/release/egcl` with no arguments.
 
 ```lisp
 CL-USER> (defun bump (x) (+ x 1))
@@ -36,45 +53,30 @@ BUMP
 CL-USER> (values (bump 41) (bump 0))
 42
 1
+CL-USER> (egcl-ext:function-invoke-count 'bump)
+2
+CL-USER> (egcl-ext:function-tier 'bump)
+1
 ```
 
-The default executable includes ASDF, UIOP and the resident T1 compiler.
-Copy just `target/release/egcl` to another directory and run it with
-no arguments or with `--repl`. Both start the bundled session without
-a host Lisp, source tree or adjacent core.
+The prompt shows the current package or its shortest nickname. Piped input
+has no prompts. Exit with EOF or `:quit` on its own line. To start without
+ASDF, run `target/release/egcl --repl build/compiler.cold`.
 
-The build also writes `build/compiler.cold` and its mapped `.core`
-for bootstrap checks. To start without ASDF, use
-`target/release/egcl --repl build/compiler.cold`. See
-[mapped cores](docs/preview.md#mapped-repl-cores) for details.
-A direct Cargo build produces the internal `egcl-bootstrap` runtime. Rerun
-`compiler/bootstrap/build-cold.sh` after changing the runtime to
-include the saved Lisp system again.
+### Load a library with ASDF
 
-Terminal prompts use the shortest package nickname. Piped input has
-no prompts. Use EOF or `:quit` on its own line to exit. The REPL runs
-without SBCL and leaves input editing to your terminal or front end.
-Use trusted inputs only. See [current limits](docs/preview.md#interactive-sessions).
+Try `(asdf:asdf-version)` in the REPL. It returns `"3.3.7"`. For a local
+project under `~/common-lisp/`, use `(asdf:load-system "my-system")`.
+You can also register a file with `(asdf:load-asd (truename "my-system.asd"))`.
 
-### Use ASDF and UIOP
-
-```lisp
-CL-USER> (asdf:asdf-version)
-"3.3.7"
-```
-
-The executable includes the resident T1 compiler and the initialized
-ASDF heap. You can move it outside the checkout. It accepts forms on
-standard input and exits on EOF or `:quit`. For a local system under
-`~/common-lisp/`, try `(asdf:load-system "my-system")`. To register an
-individual file, use `(asdf:load-asd (truename "my-system.asd"))` first.
-See the [ASDF checks and limitations](tests/asdf/README.md).
-
-After [installing the pinned EGCL ports](tests/asdf/README.md#babel-in-the-saved-repl),
-start the ASDF REPL from the repository root with their source registry.
+For a working example, install the pinned Evergreen ports with ocicl
+from the repository root.
 
 ```sh
-CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/build/babel-ports/ocicl/\") :ignore-inherited-configuration)" target/release/egcl
+mkdir -p build/babel-ports
+cp -f tests/asdf/ports/ocicl.csv build/babel-ports/
+(cd build/babel-ports && OCICL_LOCAL_ONLY=1 ocicl install)
+target/release/egcl
 ```
 
 ```lisp
@@ -86,26 +88,92 @@ CL-USER> (babel:octets-to-string *bytes* :encoding :utf-8)
 "Héλ🌲"
 ```
 
-## Run the compiler preview
+The checkout executable finds these ports relative to its location.
+Explicit ASDF registries take precedence. If you move the executable,
+[register the ports with ASDF](tests/asdf/README.md#babel-in-the-saved-repl).
 
-On Linux x86-64 with Rust and SBCL, try
+## What you can explore
+
+- **Native compilation.** T1 translates Lisp to machine code using templates.
+  The bundled REPL runs user definitions in T1. The T2 preview uses SSA and
+  runtime observations to specialize supported functions. A guard checks an
+  assumption such as “both arguments are small integers.” If it fails,
+  deoptimization lets T1 resume with the original Lisp values.
+- **Profiling.** Ask `(egcl-ext:explain-optimization 'bump)` why a definition
+  stayed in T1. Inspect which classes reach generic functions, record events
+  or [profile native Lisp code with Linux perf](docs/runtime-tools.md#linux-perf).
+- **Application delivery.** [Carry files and shared libraries](docs/runtime-tools.md)
+  inside an executable. On Linux the loader can open embedded ELF libraries
+  from memory.
+- **Interoperability.** Use the optional [Java and Python bridges](docs/runtime-tools.md#optional-in-process-bridges).
+  The [Android generator](packaging/android/README.md) builds NativeActivity
+  apps with Lisp and OpenGL ES using a separately installed Evergreen Android runtime.
+
+### Inspect optimized code
+
+The compiler preview uses SBCL at run time for `--script` and `--eval`.
+Try the same loop in both tiers and compare the generated instructions.
 
 ```sh
-cargo fetch --locked  # once for the x86-64 disassembler dependencies
-compiler/bootstrap/build-cold.sh
-target/release/egcl --eval '(+ 40 2)'
-target/release/egcl --tier T2 --trace --script tests/preview/sum.lisp 100
+target/release/egcl --tier T1 --disassemble --script tests/preview/sum.lisp
+target/release/egcl --tier T2 --disassemble --script tests/preview/sum.lisp
 ```
 
-Use `--disassemble` before `--script` or `--eval` to inspect the
-installed entry. See [native listings](docs/tooling.md#native-listings-in-the-preview)
-for x86-64 and AArch64 examples.
+Disassembly prints the entry without running it. To sum the integers from
+0 through 99, run the program with an argument. Both tiers return `4950`.
 
-See the [preview guide](docs/preview.md) for the supported subset,
-forced tiers, example programs and current limits. Use trusted source.
-The preview modes `--eval` and `--script` require SBCL at run time.
+```sh
+target/release/egcl --tier T1 --script tests/preview/sum.lisp 100
+target/release/egcl --tier T2 --script tests/preview/sum.lisp 100
+```
 
-## Compile a lambda without SBCL
+T2 can decline unsupported code. The
+[automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
+runs separately from the REPL. The [early SBCL comparison](bench/early.md)
+covers selected kernels on one machine. See the [validation plan](docs/validation.md)
+for broader performance and FASL loading goals.
+
+## Platform support
+
+Linux x86-64 is the development and self-hosting target. AArch64 and s390x
+have separate backends and tests. Cross-build and emulation results do not
+establish hardware performance or feature parity. See the
+[target guide](docs/targets.md) and [release milestones](docs/compiler.md#milestones-and-exit-criteria).
+
+## Documentation
+
+| Start here | What it covers |
+| --- | --- |
+| [Compiler preview](docs/preview.md) | Commands, examples and current limits |
+| [ASDF compatibility](tests/asdf/README.md) | Source discovery, pinned ports and FASL tests |
+| [Runtime tools](docs/runtime-tools.md) | Diagnostics, profiling, embedded files and bridges |
+| [Bootstrap](docs/bootstrap.md) | Target symbols, macros and self-hosting |
+| [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Inlining, deoptimization and on-stack replacement |
+| [Object representation](docs/representation.md) and [Lisp ABI](docs/abi.md) | Tags, native calls and multiple values |
+| [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, stacks, fibers and native files |
+| [Conditions](docs/conditions.md) and [tooling](docs/tooling.md) | Error handling, debugging and native listings |
+| [Extensions](docs/extensions.md) and [FFI](docs/ffi.md) | Compatibility plans and implementation boundaries |
+
+## Development
+
+The compiler lives in `compiler/`, the Lisp library in `lisp/`, and the Rust
+runtime in `runtime/`. The workspace version in [Cargo.toml](Cargo.toml)
+supplies both `egcl --version` and `(lisp-implementation-version)`.
+
+```sh
+cargo test --release --lib
+python3 tests/asdf/repl.py
+python3 tests/asdf/diagnostics.py
+tests/selfhost/rebuild.sh
+```
+
+When reporting a bug, include the version, OS, architecture, build command
+and a small Lisp program with expected and actual results.
+
+<details>
+<summary>Bootstrap walkthrough and additional validation commands</summary>
+
+### Compile a lambda without SBCL
 
 On Linux x86-64, build the compiler image once with SBCL and Rust
 (with Cargo dependencies already cached). Then give EGCL a new lambda.
@@ -144,33 +212,7 @@ successive EGCL builds byte for byte and boots each to compile fresh
 source. This checkpoint covers x86-64 Linux and the T1 compiler.
 T2 and arbitrary Lisp libraries remain outside it.
 
-## ASDF compatibility
-
-The [ASDF milestone](tests/asdf/README.md) uses the supplied ASDF 3.3.7
-source and a two-file system. The native file compiler processes the
-supplied ASDF source with a driver, loads the system, and reuses both
-FASLs on the second run. Loading ASDF itself via an ordinary interactive
-`LOAD` remains separate.
-
-## First decision
-
-Can speculative compilation beat SBCL on ordinary unannotated Lisp? Test that early on x86-64. FASL loading through first use must match or beat SBCL on each [latency workload](docs/validation.md#fasl-load-through-first-use). The [benchmark plan and reference data](docs/validation.md) define a measurable decision before language breadth. The [implementation sequence](docs/compiler.md) separates that experiment from the later release requirements.
-
-The [first paired native experiment](bench/early.md) passed both early timing thresholds on one Linux x86-64 host. Automatic warmup, FASL latency and broader workloads remain unverified.
-
-## Design
-
-* [Bootstrap, target symbols, compiler macros and shared source transforms](docs/bootstrap.md)
-* [Implementation plans for eight runtime extensions](docs/extensions.md)
-* [Evergreen feature audit](docs/evergreen.md) and [EGCL-FFI compatibility for CFFI](docs/ffi.md)
-* [Object layout, Evergreen and SBCL tag comparison](docs/representation.md)
-* [Lisp ABI](docs/abi.md) and [backend mappings](docs/targets.md)
-* [Shared stacks, native threads, fibers, special bindings and generational GC](docs/concurrency.md)
-* [Profile-guided SSA, inlining, deoptimization and OSR](docs/tiering.md)
-* [Native FASLs with core IR and compiler warmup](docs/fasl.md)
-* [Lisp condition system](docs/conditions.md) and [introspection, profiling, GDB and DWARF](docs/tooling.md)
-
-## Check the native baseline
+### Check the native baseline
 
 Run `tests/baseline.sh` on Linux x86-64 with Rust and Cargo, SBCL,
 Python 3, Clang, GCC, GNU binutils, GDB and llvm-dwarfdump. It builds
@@ -184,7 +226,7 @@ emitted functions and summarizes the recorded measurements. For new
 timing evidence follow the [native call](bench/calls/README.md) and
 [template emission](bench/templates/README.md) protocols separately.
 
-## Run the controls
+### Run the controls
 
 ```sh
 # Rust, SBCL and Clang on Linux x86-64
@@ -206,4 +248,27 @@ sbcl --noinform --script bench/thesis.lisp
 bd ready
 ```
 
-The Lisp programs test reference behavior under SBCL. The assembly probes test candidate conventions on static binaries. Neither demonstrates eg2 throughput or tier transitions.
+The Lisp programs test reference behavior under SBCL. The assembly probes test candidate conventions on static binaries. Neither demonstrates EGCL throughput or tier transitions.
+
+</details>
+
+## Authorship & governance
+
+Anthony Green is the creator and maintainer of Evergreen Common Lisp.
+AI assistants generated most of the code, tests and documentation under
+human direction. Human work focuses on architecture, project direction and
+coordination, with limited line-by-line review. Commit history records
+agent contributions. Regression tests, comparisons with other Lisps and GC
+stress tests help uncover defects. They cannot establish full conformance.
+
+## License
+
+Evergreen Common Lisp uses the [GNU General Public License, version 3 or later](LICENSE)
+with the [Classpath Exception](LICENSE.classpath-exception).
+
+```text
+GPL-3.0-or-later WITH Classpath-exception-2.0
+```
+
+Third-party material retains its own terms, including [ASDF](lisp/asdf.lisp)
+and the [Unicode data](lisp/UNICODE-LICENSE.txt).
