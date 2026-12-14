@@ -42,7 +42,9 @@ The build also writes `build/compiler.cold.core`. The REPL maps the
 initialized compiler and library heaps from this file. Use `--repl IMAGE`
 to select a different cold image, or `--repl IMAGE CORE` to require a
 specific core. Rebuild after changing the runtime. Without a matching
-adjacent core the first form compiles the libraries from scratch.
+adjacent core EGCL compiles the libraries from scratch. If the file is
+missing, EGCL tries to save the initialized libraries before evaluating
+your first form so later launches can reuse them.
 See [mapped cores](docs/preview.md#mapped-repl-cores) for details.
 
 Terminal prompts use the shortest package nickname. Piped input has

@@ -29,6 +29,17 @@ with tempfile.TemporaryDirectory() as directory:
     cold = scratch / "cold"
     cold.symlink_to(image)
     saved = scratch / "cold.core"
+    assert "No such file" in run("--repl", cold, saved, ok=False)
+    assert run("--repl", cold, text="") == ""
+    assert not saved.exists()
+    saved.symlink_to(scratch / "absent")
+    assert run("--repl", cold) == "5\n"
+    assert saved.is_symlink() and not saved.exists()
+    saved.unlink()
+    assert run("--repl", cold, text="(+ 3 4)\n*\n") == "7\n7\n"
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert run("--repl", cold, saved, text="(list * ** ***)\n") == "(NIL NIL NIL)\n"
+    saved.unlink()
     # Rebuild from an existing cold image with no host compiler on PATH.
     assert run("--dump-core", cold, saved, text="") == ""
     before = saved.read_bytes()

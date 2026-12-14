@@ -30,11 +30,11 @@ fn bootstrap(compiler: &mut Window, entry: usize, image: &mut Window) -> Result<
     Ok(data)
 }
 
-// Publish a complete replacement only for a recognized adjacent cache.
+// Publish a complete adjacent cache. Only replace a recognized old core.
 // Existing private mappings must retain the old inode through shutdown.
-fn refresh(
+fn publish_core(
     path: &str,
-    old: &fs::File,
+    old: Option<&fs::File>,
     compiler: &Window,
     image: &Window,
     data: &[u8],
@@ -50,6 +50,10 @@ fn refresh(
     let _cleanup = TempProgram(PathBuf::from(&tmp));
     compiler.dump_window(&mut out, data)?;
     image.dump_window(&mut out, &[])?;
+    let Some(old) = old else {
+        // A concurrent builder or dangling symlink must win over this writer.
+        return fs::hard_link(tmp, path).map_err(|e| e.to_string());
+    };
     let before = old.metadata().map_err(|e| e.to_string())?;
     let now = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if now.is_file() && (now.dev(), now.ino()) == (before.dev(), before.ino()) {
@@ -94,6 +98,7 @@ pub(super) fn run(
     let tty = std::io::stdin().is_terminal();
     let mut image = Window::interactive().map_err(load_error)?;
     let mut initialized = false;
+    let mut missing = false;
     match std::fs::File::open(path) {
         Ok(mut file) => match unsafe { compiler.restore_window(&mut file) } {
             Ok(data) => {
@@ -109,14 +114,14 @@ pub(super) fn run(
                 {
                     let data = bootstrap(compiler, entry, &mut image)?;
                     // Read-only deployments can still use this initialized session.
-                    let _ = refresh(path, &file, compiler, &image, &data);
+                    let _ = publish_core(path, Some(&file), compiler, &image, &data);
                     compiler.stop_recording_helpers();
                     initialized = true;
                 }
             }
             Err(e) => return Err(e),
         },
-        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => missing = true,
         Err(e) => return Err(e.to_string()),
     }
     let mut source = String::new();
@@ -154,6 +159,14 @@ pub(super) fn run(
             if !continuation && source.trim() == ":quit" {
                 return Ok(None);
             }
+        }
+        if missing {
+            // Delay until the first request, but snapshot before reading its form.
+            let data = bootstrap(compiler, entry, &mut image)?;
+            let _ = publish_core(path, None, compiler, &image, &data);
+            compiler.stop_recording_helpers();
+            initialized = true;
+            missing = false;
         }
         let text = compiler
             .conses

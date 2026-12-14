@@ -638,9 +638,14 @@ target/release/egcl --repl build/compiler.cold build/session.core
 The output must be a new file. Treat both inputs as executable code.
 Keep the files in a trusted directory. Replace a live core by renaming
 a completed file over it. In-place writes or truncation can invalidate
-live mappings. The default looks for `IMAGE.core` and falls back to
-compiling the libraries on the first form when the file is absent or
-the build fingerprint differs. Explicit selection reports mismatches.
+live mappings. The default looks for `IMAGE.core`. If absent, the first
+request initializes the libraries and saves a clean snapshot before
+compiling user input. EGCL writes a private temporary file and hard-links
+it into place so concurrent startups cannot overwrite each other's work.
+If publication fails, for example in a read-only directory, the session
+continues with its initialized libraries. A recognized regular core with
+a stale build fingerprint is refreshed on startup. An explicitly named
+core must exist and match the build.
 Each section carries a checksum for accidental corruption. This format
 is local to one executable and compiler build.
 
