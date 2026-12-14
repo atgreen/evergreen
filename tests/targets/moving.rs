@@ -422,6 +422,15 @@ fn packets() {
 }
 
 fn process_environment() {
+    for id in [816, 817] {
+        let mut w = Window::reserve(1).unwrap();
+        w.enable_compiler().unwrap();
+        let body = install(&mut w, id);
+        let bytes = w.conses.octets(8, 7).unwrap();
+        // Three bytes at [2,5) with seed 11 give A=32 and B=18+25+32.
+        let result = unsafe { w.invoke_compiler(body, &[bytes, 4, 10, 22]) }.unwrap();
+        assert_eq!(result, [((75 << 16) | 32) << 1, 4, 10, 22]);
+    }
     for id in [810, 811] {
         let mut w = Window::reserve(1).unwrap();
         let body = install(&mut w, id);

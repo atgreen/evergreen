@@ -22,6 +22,12 @@ trusted, same-build inputs. Its little-endian header is as follows.
 | 44 | Unsigned 32-bit length of the remaining payload |
 | 48 | Adler-32 over the entire payload |
 
+The writer packs the payload once and uses that vector for both the
+checksum and binary output. Both paths start Adler-32 at 1 and carry
+the state across blocks of at most 64 KiB. This bounds the time between
+poll opportunities. The reader verifies the entire payload before
+section preflight and load actions.
+
 The payload holds ordered actions. Each has a length-prefixed EMG1
 metadata graph, a body count and that many length-prefixed EGC1 T1
 objects. All counts and lengths use unsigned 32-bit words. The graph

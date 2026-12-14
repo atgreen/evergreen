@@ -361,11 +361,25 @@ with tempfile.TemporaryDirectory() as directory:
   (let ((v (make-array {len(data)} :element-type '(unsigned-byte 8))))
     (assert (= (read-sequence v s) {len(data)}))
     (egcl.xc::fasl-checksum v)))""")
-    # The writer uses an adjustable builder with unused capacity.
+    # The builder's fill pointer excludes unused capacity.
     forms.append("""(egcl.xc::fasl-checksum
   (make-array 70000 :adjustable t :fill-pointer 65537 :initial-element 255))""")
     output = run("\n".join(forms) + "\n")
     assert output == [str(zlib.adler32(data)) for data in [*payloads, b"\xff" * 65537]], output
+    # Chaining a partial block must respect the exact range and seed.
+    output = run("""(let ((v (make-array 65537 :element-type '(unsigned-byte 8) :initial-element 255)))
+  (list (egcl-prim:adler32-block v 1 65537 305419896)
+        (egcl-prim:adler32-block v 65537 65537 4294967295)))
+""")
+    seed = 305419896
+    assert output == [f"({zlib.adler32(bytes([255]) * block, seed)} 4294967295)"], output
+    rejected = ["v -1 1 1", "v 8 7 1", "v 65537 65538 1", "v 0 65537 1",
+                "v 0 1 -1", "v 0 1 4294967296", "v nil 1 1", "#(0) 0 1 1"]
+    forms = [f"(egcl-prim:adler32-block {args})" for args in rejected]
+    output = run(f"""(let ((v (make-array 65537 :element-type '(unsigned-byte 8))))
+  (values {' '.join(forms)}))
+""")
+    assert output == ["NIL"] * len(rejected), output
     octets = work / "octets.lisp"
     octets.write_text("""(deftype octet-alias () '(unsigned-byte 8))
 (defconstant +bytes+ (make-array 4 :element-type 'octet-alias :initial-contents '(0 127 128 255)))

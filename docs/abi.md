@@ -533,7 +533,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 45. Layout 12 identifies packed bit vectors.
+primitive version 46. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -665,3 +665,11 @@ compiler path still accepts a simple vector of tagged bytes. The
 loader retains the payload and integer offsets across polls. Each
 helper checks the storage layout and extent before borrowing bytes
 and releases the borrow before returning to managed code.
+
+Primitive version 46 adds ADLER32-BLOCK through INSTALL-CODE mode 1
+in the compiler arena. The arguments are a simple octet vector, start,
+exclusive end and unsigned 32-bit running state. Indices and state
+are fixnums. A valid slice of at most 65,536 bytes returns the updated
+state, preserving the input exactly for an empty slice. Invalid input
+returns NIL. The helper cannot collect. Lisp carries the vector and
+integer state across loop polls. Rebuild images and FASLs for version 46.

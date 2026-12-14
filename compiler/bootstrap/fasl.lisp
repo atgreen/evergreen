@@ -21,25 +21,29 @@
   (unless (typep n '(unsigned-byte 32)) (error "FASL field overflow"))
   (dotimes (i 4) (vector-push-extend (ldb (byte 8 (* 8 i)) n) out)))
 
+(defun fasl-octets (data)
+  ;; Only the adjustable output builder needs packing. Its fill pointer
+  ;; bounds both the checksum and the subsequent binary write.
+  (if (typep data '(simple-array (unsigned-byte 8) (*)))
+      data
+      (let ((packed (make-array (length data) :element-type '(unsigned-byte 8))))
+        (dotimes (i (length data) packed) (setf (aref packed i) (aref data i))))))
+
 (defun fasl-checksum (data)
-  ;; Adler-32 over the complete framed payload, including all lengths.
-  ;; Addition commutes with modular reduction. For 65536 octets even
-  ;; all #xff gives A < 2^24 and B < 2^40, both target fixnums.
-  (let ((a 1) (b 0) (i 0) (size (length data)))
-    (do () ((eql i size))
-      (dotimes (j (min 65536 (- size i)))
-        (incf a (aref data i))
-        (incf b a)
-        (incf i))
-      (setf a (mod a 65521) b (mod b 65521)))
-    (+ a (ash b 16))))
+  ;; Keep only tagged objects and offsets across the loop poll.
+  (let* ((bytes (fasl-octets data)) (size (length bytes)) (i 0) (state 1))
+    (do () ((eql i size) state)
+      (let ((end (min size (+ i 65536))))
+        (setf state (or (egcl-prim:adler32-block bytes i end state)
+                        (error "Invalid FASL checksum block"))
+              i end)))))
 
 (defun fasl-section (out bytes)
   (fasl-word out (length bytes))
   (dotimes (i (length bytes)) (vector-push-extend (aref bytes i) out)))
 
-(defun write-native-file (path data)
-  (let ((header (make-array 64 :adjustable t :fill-pointer 0)))
+(defun write-native-file (path builder)
+  (let ((data (fasl-octets builder)) (header (make-array 64 :adjustable t :fill-pointer 0)))
     (dolist (x (fasl-header)) (vector-push-extend x header))
     (loop for c across (egcl-ext::%build-fingerprint) do
       (vector-push-extend (char-code c) header))
@@ -48,10 +52,7 @@
     (with-open-file (out path :direction :output :element-type '(unsigned-byte 8)
                               :if-exists :supersede :if-does-not-exist :create)
       (write-sequence header out)
-      ;; Pack the adjustable builder once for a single binary write.
-      (let ((packed (make-array (length data) :element-type '(unsigned-byte 8))))
-        (dotimes (i (length data)) (setf (aref packed i) (aref data i)))
-        (write-sequence packed out)))))
+      (write-sequence data out))))
 
 (defun fasl-action (s form out)
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))

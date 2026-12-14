@@ -674,3 +674,27 @@ sources, five cached requests gave medians of 612 ms for EGCL and
 154 ms for SBCL. One clean request each took 14.08 and 1.57 s.
 This comparison excludes startup. The clean samples alone do not
 establish a compilation speedup.
+
+### Bounded Adler-32 over packed bytes
+
+On Linux x86-64, [21 randomized CPU 3 pairs](babel-adler-block-pairs.csv)
+against 8cf22ca reduced the median cached ASDF request from 607.6 to
+567.6 ms. The median paired ratio was 0.9284 with a 95% bootstrap
+interval of 0.9127–0.9319. Including first UTF-8 use gave 611.8 and
+571.8 ms with a ratio of 0.9290 (0.9137–0.9325). The two builds used
+separate caches of 15,045,781 and 15,043,797 bytes across 51 files.
+
+[CPU 5 phase measurements](babel-adler-block-phases.csv) show 3.57 ms
+median cached checksum time, down from 53.9 ms in the earlier
+[request probe](babel-primary-phases.csv). Both instrumented allocation
+and collection. The new run omitted request tracing, so these separate
+runs give approximate attribution. The cached process collected eight
+times, six inside FASL loads, spending 98 ms median elapsed in GC.
+The clean process collected 161 times in 2.22 s of GC.
+
+In a [separate CPU 3 comparison](babel-adler-block-cpu3.csv), five
+fresh cached requests gave medians of 532.7 ms for EGCL and 147.5 ms
+for SBCL, excluding startup. Single clean builds including load took
+13.43 and 1.48 s respectively. Use the randomized pairs above for
+the effect of this change. The clean observations do not establish
+a compilation speedup.

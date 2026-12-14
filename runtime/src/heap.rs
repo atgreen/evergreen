@@ -225,6 +225,10 @@ impl ConsSpace {
         self.objects.vector(std::iter::repeat_n(initial, len))
     }
 
+    pub fn octets(&mut self, len: usize, initial: u8) -> Option<usize> {
+        self.objects.octets(len, initial)
+    }
+
     pub fn element(&self, value: usize, index: usize) -> Option<usize> {
         if value & TAG_MASK as usize != HEAP_TAG as usize {
             return None;

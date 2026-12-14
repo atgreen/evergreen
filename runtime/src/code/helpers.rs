@@ -175,6 +175,31 @@ impl Arena {
     }
 }
 
+fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
+    let &[vector, start, end, state] = args else {
+        return None;
+    };
+    if (start | end | state) & 1 != 0 || state >> 1 > u32::MAX as usize {
+        return None;
+    }
+    let bytes = heap
+        .objects
+        .octet_slice(vector)
+        .and_then(|v| v.get(start >> 1..end >> 1))
+        .filter(|v| v.len() <= 65536)?;
+    if bytes.is_empty() {
+        return Some(state);
+    }
+    // Even with all octets set, A fits 24 bits and B fits 40.
+    let mut a = (state >> 1) & 0xffff;
+    let mut b = state >> 17;
+    for &byte in bytes {
+        a += usize::from(byte);
+        b += a;
+    }
+    Some(((b % 65521) << 17) | ((a % 65521) << 1))
+}
+
 // Synchronous noncollecting call. The adapter owns the compiler heap and
 // suspended frame chain. No native helper can run until we return to Lisp.
 pub(super) unsafe extern "C" fn install(
@@ -186,14 +211,17 @@ pub(super) unsafe extern "C" fn install(
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     let result = (|| {
-        let (0, &[code, pools, ref bounds @ ..]) = (mode, args) else {
-            return Err(LoadError::Format);
-        };
         let context =
             unsafe { exec.context.cast::<PollContext>().as_mut() }.ok_or(LoadError::Format)?;
         let arena = context.helpers.as_deref_mut().ok_or(LoadError::Format)?;
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         heap.advance(exec.cons_next);
+        if mode == 1 {
+            return Ok(adler_block(heap, args).unwrap_or_else(|| heap.nil()));
+        }
+        let (0, &[code, pools, ref bounds @ ..]) = (mode, args) else {
+            return Err(LoadError::Format);
+        };
         arena.install(heap, code, pools, bounds)
     })();
     result.unwrap_or_else(|error| {

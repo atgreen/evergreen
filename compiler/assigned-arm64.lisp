@@ -1030,7 +1030,13 @@
                        (move (list :slot dst) '(:reg 0)))))
                   (:environment (assert (eql id (caar (core-function-operations core)))))
                   ((:symbol-cell :install-code :process-env)
-                   (destructuring-bind (dst mode &optional symbol value) args
+                   (destructuring-bind (dst mode &optional symbol value third fourth) args
+                     ;; Frame-relative loads remain valid below the first
+                     ;; push. Put the high pair above the first two words.
+                     (when third
+                       (load-into 9 (list :slot third))
+                       (when fourth (load-into 10 (list :slot fourth)))
+                       (line "stp x9,x10,[sp,#-16]!"))
                      (when symbol (load-into 9 (list :slot symbol)))
                      (when value (load-into 10 (list :slot value)))
                      (line "stp x9,x10,[sp,#-16]!")
@@ -1041,7 +1047,7 @@
                                (:install-code egcl.abi::+exec-install-code+)
                                (:process-env egcl.abi::+exec-process-env+)
                                (:symbol-cell egcl.abi::+exec-symbol-cell+)))
-                     (line "add sp,sp,#16")
+                     (line "add sp,sp,#~D" (if third 32 16))
                      (check-pending)
                      (move (list :slot dst) '(:reg 0))))
                   ((:closure :words-double :make-complex :cell-store)

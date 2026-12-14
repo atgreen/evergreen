@@ -45,8 +45,8 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[11] == 2
-    for name, offset in (("version", 4), ("schema", 11), ("build", 12), ("payload", -1)):
+    assert original[10:12] == bytes([46, 2])
+    for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         data[offset] ^= 1
         (consumer / name).write_bytes(data)
@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     (consumer / "boundary").write_bytes(extra_node(integer(1, 8, 1 << 62)))
     trace = run(consumer, """
 (defun main ()
-  (dolist (file '("version" "schema" "build" "payload" "truncated" "object" "operand" BAD-NODES))
+  (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object" "operand" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")
