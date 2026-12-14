@@ -4,6 +4,19 @@
 (in-package #:egcl.abi)
 
 (defun main ()
+  ;; Offset zero is bound. Grow the index with numeric labels and
+  ;; preserve the identity of two symbols with the same spelling.
+  (let ((code (make-body-code)) (a (make-symbol "L")) (b (make-symbol "L")))
+    (mark-label code a)
+    (dotimes (i 512)
+      (octets code 0)
+      (mark-label code i))
+    (mark-label code b)
+    (assert (eql (gethash a (body-code-labels code)) 0))
+    (assert (eql (gethash b (body-code-labels code)) 512))
+    (assert (not (gethash a (body-code-labels (make-body-code)))))
+    (dotimes (i 512)
+      (assert (eql (gethash i (body-code-labels code)) (1+ i)))))
   ;; Fill the first buffer exactly, grow past a copy block, then
   ;; copy a partial prefix into a destination with guard bytes.
   (let ((out (make-body-code))
@@ -62,7 +75,7 @@
      (loop for (offset kind value) in (body-code-fixups code)
            collect (list offset kind
                          (if (typep value 'fixnum) value
-                             (cdr (assoc value (body-code-labels code))))))
+                             (gethash value (body-code-labels code)))))
      (length (body-code-profile-stubs code))
      (list (*) (* 2 3 -4) (* -3 -7) (* -4611686018427387904 1)
            (ldb (byte 8 60) -1) (ldb (byte 8 64) 1)

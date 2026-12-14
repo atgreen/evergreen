@@ -22,7 +22,7 @@
                  (egcl.abi::s390-aghi c 6 egcl.abi::+word+)
                  (egcl.abi::s390-aghi c 5 egcl.abi::+word+)
                  (egcl.abi::octets c #xa7 #x77)        ; BRCTG R7,loop
-                 (egcl.abi::big c (ash (- (cdr (assoc loop (egcl.abi::body-code-labels c)))
+                 (egcl.abi::big c (ash (- (gethash loop (egcl.abi::body-code-labels c))
                                           (- (egcl.abi::pc c) 2))
                                        -1)
                                 2))))

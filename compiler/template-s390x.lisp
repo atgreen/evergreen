@@ -653,7 +653,7 @@
                             (s390-aghi c 5 +word+)
                             (s390-aghi c 6 +word+)
                             (octets c #xa7 #x47)          ; BRCTG R4,copy
-                            (big c (ash (- (cdr (assoc copy (body-code-labels c))) (- (pc c) 2)) -1)
+                            (big c (ash (- (gethash copy (body-code-labels c)) (- (pc c) 2)) -1)
                                  2))
                           ;; instance(exec, layout, words, count)
                           (s390-lgr c 3 8)
@@ -933,7 +933,7 @@
       (s390-aghi c 5 +word+)
       (s390-aghi c 6 +word+)
       (octets c #xa7 #x47)                               ; BRCTG R4,copy
-      (big c (ash (- (cdr (assoc copy (body-code-labels c))) (- (pc c) 2)) -1) 2)
+      (big c (ash (- (gethash copy (body-code-labels c)) (- (pc c) 2)) -1) 2)
       (mark-label c ready))
     (loop for reg in (list +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                            +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)
@@ -1159,7 +1159,7 @@
                (funcall shuffle :landing id c #'load-home #'store-home))))
           (:jump
            (destructuring-bind (name) operands
-             (when (and *profile-t1* (assoc name (body-code-labels c)))
+             (when (and *profile-t1* (gethash name (body-code-labels c)))
                (s390-profile c +profile-backedge+ id))
              (s390-branch c 15 name)))
           (:constant

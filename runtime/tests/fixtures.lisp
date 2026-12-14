@@ -8,6 +8,17 @@
                        :if-exists :supersede)
     (write-sequence (emit-baseline definition revision arity homes operations minimum rest-p) out)))
 
+;; The first binding is at byte zero. A second mark must still fail,
+;; and a distinct uninterned symbol must remain unresolved.
+(let ((code (make-body-code)) (label (make-symbol "L")))
+  (mark-label code label)
+  (octets code 0)
+  (assert (handler-case (progn (mark-label code label) nil) (error () t)))
+  (assert (eql 0 (gethash label (body-code-labels code))))
+  (reference code 0 (make-symbol "L"))
+  (assert (handler-case (progn (finish-object code 1 1 0 0 0) nil)
+            (error (e) (search "Undefined label" (princ-to-string e))))))
+
 ;; Include both endpoint parities and both transitions in the entry
 ;; clear. An optional argument and its tagged count precede the locals.
 (loop for n in '(7 8 9 382 383 384 385 1021) do

@@ -2179,3 +2179,33 @@ bootstrap 95% intervals.
 
 The short runs include parity. The longer run shows a small
 improvement that persists through the first conversion.
+
+## T1 branch label lookup
+
+Compare 6493ed7 with a per-body EQL table on Linux x86-64. In a
+disposable copy of the old compiler, count labels at FINISH-OBJECT
+and sum n(n−1)/2 per body for the duplicate checks. Count each
+pair visited during local fixup lookup through the first EQL match.
+Read the counters before and after the empty-cache ASDF request in
+the saved REPL. The interval includes the counter query overhead.
+Across 104,289 marks, the duplicate checks accounted for 45,993,592
+comparisons. Resolving 240,489 references took 46,568,651 more.
+The largest body had 4,385 labels. The table preserves EQL lookup,
+including distinct uninterned symbols. Fixup output still follows
+emission order.
+
+The [CPU 3 release run](babel-labels-pairs.csv) with the unmodified
+ports took 8.36 and 6.68 seconds for the initial clean requests.
+A separate build_pair.py comparison reported a strings.fasl mismatch.
+Babel generates functions by iterating a hash table in that file.
+Control the mapping order as described above for byte comparisons.
+The 21 cached pairs with unchanged timestamps and UTF-8 checks gave
+307.79 and 314.83 ms, paired median ratio 0.9985 (bootstrap 95%
+interval 0.9670–1.0805). There is no clear cached-load effect.
+
+Repeated the byte comparison on x86-64 using T1 images from the
+prebuild experiment at 7c392bb with and without the label index.
+With the controlled mapping order above, build_pair.py verified
+all 51 native files after normalizing only the compiler fingerprint.
+The two fresh loads took 9.61 and 7.18 seconds. This single pair
+checks output equivalence and cannot establish a speedup on its own.

@@ -9,7 +9,8 @@
          :type (vector (unsigned-byte 8)))
   (cursor 0)
   unary-failures svref-failures indexed-failures numeric-inputs numeric-errors
-  labels fixups calls resumes profile-stubs return-masks)
+  (labels (make-hash-table :test #'eql))
+  fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
@@ -111,8 +112,10 @@
     (little code hi 4)))
 
 (defun mark-label (code label)
-  (assert (not (assoc label (body-code-labels code))))
-  (push (cons label (pc code)) (body-code-labels code)))
+  ;; An offset of zero is a binding. Only NIL denotes an unseen label.
+  (let ((labels (body-code-labels code)))
+    (assert (not (gethash label labels)))
+    (setf (gethash label labels) (pc code))))
 (defun reference (code kind target)
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
@@ -1176,7 +1179,7 @@
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (triple offset kind
                        (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
-                           (or (cdr (assoc value (body-code-labels c)))
+                           (or (gethash value (body-code-labels c))
                                (error "Undefined label ~S" value))
                            value)))
       (mapc #'word32 (reverse (body-code-calls c)))
@@ -1396,7 +1399,7 @@
                  (funcall shuffle :landing id c #'load-home #'store-home))))
             (:jump
              (destructuring-bind (name) operands
-               (when (and *profile-t1* (assoc name (body-code-labels c)))
+               (when (and *profile-t1* (gethash name (body-code-labels c)))
                  (emit-profile c +profile-backedge+ id)
                  ;; EBX holds the updated heat. Most trips bypass the
                  ;; mapped checkpoint, including its Rust callback.
