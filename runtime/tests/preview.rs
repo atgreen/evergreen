@@ -3349,7 +3349,7 @@ fn target_packages_and_conditionals() {
                 "intern-probe",
                 concat!(
                     "(LOOKUP-PROVIDER::λλ NIL)\n(LOOKUP-PROVIDER::λλ :INTERNAL)\n",
-                    "T\nT\nT\n\"λλ\"\nNIL\nNIL\nNIL\n\"#:λλ λλ\"\n",
+                    "T\nT\nT\n\"λλ\"\nNIL\nNIL\nNIL\n\"#:|λλ| λλ\"\n",
                     "(:NEW-KEY NIL)\nT\nNIL\n(:NEW-KEY :EXTERNAL)\n",
                     "(NIL :EXTERNAL)\n(LOOKUP-PROVIDER::VISIBLE :INHERITED)\nT\n"
                 ),

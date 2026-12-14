@@ -192,8 +192,85 @@
          (let ((a (pathname-version back)) (b (pathname-version path)))
            (or (equal a b) (and (member a '(nil :newest)) (member b '(nil :newest))))))))
 
+;;; Symbol printing. With escapes, a name is barred when it would not
+;;; read back as the same symbol, and a package prefix is added when the
+;;; symbol is not accessible in *PACKAGE*.
+(declaim (special *print-case* *print-gensym* *print-base*))
+
+(defun %plain-constituent-p (c)
+  (not (or (eql c #\Space) (eql c #\Tab) (eql c #\Newline) (eql c #\Return) (eql c #\Page)
+           (eql c #\() (eql c #\)) (eql c #\') (eql c #\") (eql c #\;) (eql c #\`)
+           (eql c #\,) (eql c #\|) (eql c #\\) (eql c #\:))))
+
+;;; A name that the reader could take as a number in BASE.
+(defun %potential-number-p (name base)
+  (let ((n (length name)) (digit nil))
+    (and (plusp n)
+         (loop for i below n
+               for c = (char name i)
+               always (cond ((digit-char-p c base) (setf digit t))
+                            ((find c "+-./^_") t)
+                            ((find (char-upcase c) "DEFLS") (plusp i))
+                            (t nil)))
+         digit
+         (not (find (char name (- n 1)) "+-")))))
+
+;;; Letters whose case the reader would change under the readtable case.
+(defun %case-escape-p (c mode)
+  (case mode
+    (:upcase (char/= c (char-upcase c)))
+    (:downcase (char/= c (char-downcase c)))
+    (otherwise nil)))
+
+(defun %name-needs-bars-p (name base)
+  (let ((mode (readtable-case *readtable*)))
+    (or (zerop (length name))
+        (loop for c across name thereis (or (not (%plain-constituent-p c)) (%case-escape-p c mode)))
+        (loop for c across name always (eql c #\.))
+        (%potential-number-p name base))))
+
+;;; Apply *PRINT-CASE* to an unbarred name under an :UPCASE readtable.
+(defun %cased-name (name)
+  (if (not (eq (readtable-case *readtable*) :upcase))
+      name
+      (case *print-case*
+        (:downcase (string-downcase name))
+        (:capitalize
+         (let ((out (copy-seq name)) (start t))
+           (dotimes (i (length out))
+             (let ((c (char out i)))
+               (if (alphanumericp c)
+                   (progn (setf (char out i) (if start (char-upcase c) (char-downcase c)))
+                          (setf start nil))
+                   (setf start t))))
+           out))
+        (otherwise name))))
+
+(defun %name-text (name escape base)
+  (if (and escape (%name-needs-bars-p name base))
+      (with-output-to-string (out)
+        (write-char #\| out)
+        (loop for c across name do
+          (when (or (eql c #\|) (eql c #\\)) (write-char #\\ out))
+          (write-char c out))
+        (write-char #\| out))
+      (%cased-name name)))
+
+(defun %symbol-text (symbol escape base)
+  (let* ((name (symbol-name symbol)) (home (symbol-package symbol))
+         (text (%name-text name escape base)))
+    (cond ((not escape) text)
+          ((eq home (find-package "KEYWORD")) (concatenate 'string ":" text))
+          ((null home) (if *print-gensym* (concatenate 'string "#:" text) text))
+          ((multiple-value-bind (found status) (find-symbol name *package*)
+             (and status (eq found symbol)))
+           text)
+          (t (concatenate 'string (%name-text (package-name home) t 10)
+                          (if (eq (nth-value 1 (find-symbol name home)) :external) ":" "::")
+                          text)))))
+
 (defun %atom-text (value escape base control)
-  (cond ((symbolp value) (%text-op 1 value escape))
+  (cond ((symbolp value) (%symbol-text value escape base))
         ((stringp value) (if escape (%quoted-text value) value))
         ((typep value 'fixnum) (%integer-text value base))
         ((pathnamep value)
@@ -369,7 +446,9 @@
             (otherwise
              (if (stringp op) (emit op)
                  (let ((v (take)))
-                   (emit (%object-text v (eq op :s) (if (typep op 'fixnum) op 10) control))))))))
+                   (emit (%object-text v (eq op :s)
+                                       (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
+                                       control))))))))
       (%send dest (%get-output-stream-string out)))))
 
 (defun %run-plan (destination plan &rest args)
