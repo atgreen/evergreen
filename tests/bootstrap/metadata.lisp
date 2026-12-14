@@ -150,6 +150,25 @@
       (assert (eq (aref root 0) (aref root 1)))
       (assert (eq root (aref (aref root 0) 0))))))
 
+;; A compact cons can point back to node zero. Its numeric edges
+;; must be resolved exactly once, even alongside raw integer literals.
+(let* ((w (make-world)) (big (ash 1 80))
+       (v (vector 0 big nil nil)) (pair (cons v big)))
+  (setf (aref v 2) pair (aref v 3) pair)
+  (let* ((nodes (decode-metadata nil (encode-metadata w v)))
+         (shell (aref nodes (aref (aref nodes 0) 2)))
+         (copy (materialize-literal w nodes)))
+    (assert (eql (car shell) 0))
+    (assert (not (eq shell (aref copy 2))))
+    (let ((reused (materialize-literal w nodes t)))
+      (assert (eq shell (aref reused 2)))
+      (dolist (root (list copy reused))
+        (assert (eql 0 (aref root 0)))
+        (assert (eql big (aref root 1)))
+        (assert (eq (aref root 2) (aref root 3)))
+        (assert (eq root (car (aref root 2))))
+        (assert (eql big (cdr (aref root 2))))))))
+
 ;; A decoded string already owns its final buffer. A non-consuming
 ;; caller must still receive an independent copy with shared identity.
 (let* ((w (make-world)) (s (copy-seq "Aλ😀"))

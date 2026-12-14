@@ -600,6 +600,18 @@
               (,setf ,i (+ ,i 1))))
            ,result)))))
 
+(defun transform-eql (form env)
+  ;; An EQL match with either immediate must have the very same bits.
+  ;; Never infer the target's immediate range from the host's FIXNUM.
+  (let ((args (if (eq (car form) 'eql) (cdr form) (cddr form))))
+    (if (and (= 2 (length args))
+             (or (typep (first args) '(signed-byte 63)) (characterp (first args))
+                 (typep (second args) '(signed-byte 63)) (characterp (second args)))
+             (not (member 'eq (environment-shadowed env)))
+             (not (assoc 'eq (environment-macros env))))
+        (cons 'eq args)
+        form)))
+
 (defvar *ash-right* (make-symbol "ASH-RIGHT"))
 
 (defun transform-ash (form env)
@@ -803,6 +815,7 @@
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
+  (setf (gethash 'eql (session-compiler-macros s)) #'transform-eql)
   (dolist (name '("ODDP" "EVENP"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-parity))
   (dolist (scan *sequence-scans*)

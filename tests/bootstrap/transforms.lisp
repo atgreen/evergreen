@@ -1,5 +1,23 @@
 (in-package #:egcl.xc)
 
+(let* ((s (new-session)) (env (environment s)))
+  (flet ((parse (text)
+           (with-input-from-string (in text) (read-target (session-world s) in))))
+    (dolist (text '("(eql n -4611686018427387904)" "(eql 4611686018427387903 n)"
+                    "(funcall #'eql n #\\A)" "(eql #\\A n)"))
+      (let* ((form (parse text))
+             (definition (list (parse "defun") (parse "probe") (list (parse "n")) form))
+             (ops (core-function-operations (lower-seed s definition nil))))
+        (assert (find :branch-eq ops :key #'second))
+        (assert (not (find :call ops :key #'second)))
+        (assert (eq form (expand-for-core form (environment s :shadowed '(eql)))))
+        (assert (eq form (expand-for-core form (environment s :notinline '(eql)))))
+        (assert (eq form (expand-for-core form (environment s :shadowed '(eq)))))
+        (assert (eq form (expand-for-core form env :compiler-macros nil)))))
+    (dolist (form '((eql x y) (eql x 1.0d0) (eql 1/2 x) (eql x 4611686018427387904)
+                    (eql -4611686018427387905 x) (eql 0) (eql 0 x y)))
+      (assert (eq form (expansion-step form env t))))))
+
 (let* ((s (new-session)) (env (environment s))
        (names (list (standard-name s "ASH"))))
   (flet ((parse (text)

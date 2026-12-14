@@ -1997,3 +1997,57 @@ enc-jpn.fasl changed. Two candidate builds matched across all 51 files.
 The [separate CPU 3 comparison](babel-constant-ash-cpu3.csv) including
 dependencies gave cached medians of 317.28 ms for EGCL and 156.38 ms
 for SBCL. Single clean requests took 7.88 and 1.68 seconds respectively.
+
+## Immediate comparisons in the binary reader
+
+Compare two independent experiments against 75764a2 on Linux x86-64.
+Use the original pinned ports, loader_pair.py --babel on CPU 3 and
+babel_rss.py on CPU 4. Each 21-pair run checks 51 unchanged files and
+both UTF-8 conversions. Intervals are bootstrap 95% intervals for the
+median paired ratio from loader_report.py. Other jobs ran concurrently
+on separate CPUs.
+
+First, skip INTEGERP on both materialization passes and use a fixnum
+test for compact cons headers. Only copy non-cons vectors when the
+caller retains the graph. [Cached medians](babel-node-tags-pairs.csv)
+were 313.96 and 314.77 ms, ratio 1.0037 (0.9917–1.0129).
+[Five clean pairs](babel-node-tags-rss.csv) took 7.50 and 7.60 seconds
+at the median. Discard this change. Keep the mixed integer and cyclic
+pair regression test.
+
+Second, lower EQL to EQ in shared Core when one operand is a literal
+target fixnum or character. This covers tag comparisons in EMG1.
+The generic numeric comparison still handles boxed values.
+
+| Request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Cached](babel-immediate-eql-pairs.csv) | 328.91 | 326.35 | 0.9894 (0.9675–0.9992) |
+| Through first use | 331.47 | 329.19 | 0.9900 (0.9675–0.9984) |
+| [Repeat](babel-immediate-eql-repeat.csv) | 311.78 | 307.76 | 0.9780 (0.9731–0.9880) |
+| Through first use | 314.30 | 310.19 | 0.9781 (0.9736–0.9881) |
+
+[Five clean pairs](babel-immediate-eql-rss.csv) took 7.88 and 7.80 s
+at the median, ratio 0.9907 (range 0.9254–1.0117). Clean speed remains
+inconclusive. Both cached peak RSS medians were 119,108 KiB.
+In the original ports only strings.fasl changed after fingerprint
+normalization. Two clean candidate builds matched on all 51 files.
+
+Use the CPU 6 request, collections and census probes described above.
+Compare single clean requests and medians of three cached requests.
+Sum both GC phases per process. These samples include instrumentation
+overhead and cannot isolate the effect of a single compiler change.
+
+| Phase, ms | [Before](babel-immediate-eql-before.csv) | [After](babel-immediate-eql-after.csv) |
+|---|---:|---:|
+| Cached decode | 42.92 | 40.67 |
+| Cached materialization | 40.13 | 41.13 |
+| Cached GC | 40.31 | 42.03 |
+| Clean processing | 1437.54 | 1404.55 |
+| Clean emission | 3963.05 | 3834.31 |
+| Clean encoding | 588.07 | 577.65 |
+| Clean output | 33.79 | 32.97 |
+| Clean GC | 1067.48 | 1045.34 |
+
+A [separate babel.py comparison](babel-immediate-eql-cpu3.csv) on CPU 3
+gave cached medians of 293.58 ms for EGCL and 149.28 ms for SBCL.
+Single clean requests including dependencies took 7.47 and 1.52 s.
