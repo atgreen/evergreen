@@ -1016,3 +1016,61 @@ The single empty-cache requests took 10.99 s and 1.51 s.
 order matched all 51 normalized payloads. The paired ratio was
 0.985 (range 0.965–0.992). Times drifted down across trials for
 both binaries, so the small difference warrants caution.
+
+## Cached load after native shifts
+
+Repeat the request probe above at f485c72 with CPU 6 and add
+`--actions --initializers` to instrument.py. The [exclusive phase
+times](babel-refresh-time.csv) and [collection records](babel-refresh-gc.csv)
+cover a clean build and three cached processes. Each process verified
+the UTF-8 conversion. All 51 cached files kept their timestamps.
+
+| Cached request, exclusive group | Median ms |
+|---|---:|
+| Fourteen ASDF call sites listed above | 173.97 |
+| GC inside and outside native LOAD | 101.34 |
+| Materialize literal graphs | 64.12 |
+| Check Core instructions | 56.19 |
+| Decode metadata | 55.14 |
+| EXECUTE including init and jpn subgroups | 32.50 |
+| Install native code | 28.00 |
+| Other action kinds (action_ prefix) | 22.06 |
+| Preflight native code | 18.67 |
+| Resolve links | 2.56 |
+| Entire request including remaining phases | 587.94 |
+
+Sum within each process before taking medians. The four subsequent
+verification forms took 11.90 ms combined. CPU 6 with probes is slower
+than the CPU 3 benchmark. These are attribution measurements and cannot
+be subtracted directly from the 450 ms result. In particular, the
+SBCL FOP stream described above does not rebuild a second compiler
+representation for promotion. EGCL spends more time reconstructing
+and validating graphs than resolving calls. Keep verification and
+measure reducing intermediate work in the Core pass.
+
+### Doubling nursery budgets
+
+In a second archive change the compiler cons minimum in heap.rs from
+4 to 8 MiB per semispace and COMPILER_NURSERY in heap/objects.rs from
+8 to 16 MiB. Repeat the same [phase probe](babel-yprof-time.csv) and
+[GC probe](babel-yprof-gc.csv). The original first three collections
+followed cons exhaustion and the final four crossed the object threshold.
+All occurred during LOAD-SYSTEM. Neither cached variant ran a major GC.
+
+| Measurement | Original | Doubled |
+|---|---:|---:|
+| Cached collections | 7 | 3 |
+| Median cached GC total | 101.34 ms | 86.42 ms |
+| Median longest cached collection | 28.03 ms | 39.97 ms |
+| Clean collections including majors | 127 | 62 |
+| Clean request GC | 1.91 s | 1.87 s |
+| Peak RSS, clean | 308676 KiB | 350444 KiB |
+| Median peak RSS, cached | 143344 KiB | 155516 KiB |
+
+[Peak RSS](babel-nursery-rss.csv) used GNU time -f %M around each
+uninstrumented executable in babel.py on CPU 5. On CPU 3 the
+[21 randomized pairs](babel-nursery-pairs.csv) gave a cached ratio
+of 0.9787 (bootstrap 95% interval 0.9760–0.9903). Median readiness
+rose from 93.13 to 98.25 ms. Including readiness and first use,
+the median paired ratio was 0.9992. Keep the existing defaults given
+the extra memory, longer cached pauses and negligible end-to-end gain.
