@@ -72,7 +72,7 @@
 
       ;; Explicit template and canonical-home probes, outside preview T2.
       (define '(:require-cons) '(:src) :checked :none :support :canonical)
-      (define '(:rational-divide) '(:dst :src :src) :runtime :one :support :general)
+      (define '(:rational-divide :rational-product) '(:dst :src :src) :runtime :one :support :general)
       (define '(:rational-numerator :rational-denominator) '(:dst :src) :runtime :one :support :general)
       (define '(:words-double :make-complex) '(:dst :src :src) :runtime :one :support :general)
       (define '(:double-low :double-high :complex-real :complex-imag) '(:dst :src) :checked :one :support :general)

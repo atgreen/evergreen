@@ -1,5 +1,53 @@
 use egcl_runtime::code::Window;
 
+pub fn products(w: &mut Window, bodies: &[usize]) {
+    let min = -(1i128 << 62);
+    let max = -min - 1;
+    let cases = [
+        min,
+        min / 2,
+        -2147483648,
+        -17,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        17,
+        2147483647,
+        2147483648,
+        max / 2,
+        max,
+    ];
+    let half = w.numbers.rational(1, 2).unwrap();
+    let huge = w.numbers.rational(i64::MAX as i128, 3).unwrap();
+    let reciprocal = w.numbers.rational(3, i64::MAX as i128).unwrap();
+    for &id in bodies {
+        for x in cases {
+            for y in cases {
+                let args = [(x as usize) << 1, (y as usize) << 1];
+                let expected = if (min..=max).contains(&(x * y)) {
+                    Ok([3, ((x * y) as usize) << 1, args[0], args[1]])
+                } else {
+                    Err(4)
+                };
+                assert_eq!(unsafe { w.invoke(id, &args) }, expected, "{x} * {y}");
+            }
+        }
+        for (x, y, product) in [
+            (half, 12, 6),
+            (12, half, 6),
+            (huge, reciprocal, 2),
+            (0, huge, 0),
+        ] {
+            assert_eq!(unsafe { w.invoke(id, &[x, y]) }, Ok([3, product, x, y]));
+        }
+        for args in [[w.conses.nil(), 0], [0, single(1.0)], [huge, huge]] {
+            assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
+        }
+    }
+}
+
 pub fn right_shifts(w: &mut Window, bodies: &[usize]) {
     for &id in bodies {
         for value in [-(1isize << 62), -257, -3, -1, 0, 1, 3, 257, (1 << 62) - 1] {

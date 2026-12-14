@@ -183,6 +183,8 @@ fn main() {
     let mut bindings = Window::with_symbols(1, 1).unwrap();
     let scopes = [393, 394].map(|id| install(&mut bindings, id));
     single::progv(&mut bindings, &scopes);
+    let products = [397, 398].map(|id| install(&mut loops, id));
+    single::products(&mut loops, &products);
     let shifts = [395, 396].map(|id| install(&mut loops, id));
     single::right_shifts(&mut loops, &shifts);
     let chars = [391, 392].map(|id| install(&mut loops, id));

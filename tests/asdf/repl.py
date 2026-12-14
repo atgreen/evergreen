@@ -23,6 +23,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    output = run("""(list (*) (* -3) (* 4 -3 2 -1) (* -2 2305843009213693952)
+      (* 3/5 -2/7) (apply #'* '(2 3/2 4))
+      (let ((i 1)) (* (incf i) (incf i) i)))
+""")
+    assert output == ["(1 -3 24 -4611686018427387904 -6/35 12 18)"], output
+
     # A registered private helper goes directly into the loaded call pool.
     fixed = work / "fixed.lisp"
     fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))

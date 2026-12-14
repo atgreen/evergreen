@@ -1151,7 +1151,7 @@
                      #x49 #x83 #x7f +exec-pending+ 0)
                (branch #x85 transfer)
                (store-home dst 0)))
-            ((:add :sub)
+            ((:add :sub :rational-product)
              (destructuring-bind (dst lhs rhs) operands
                (let ((slow (gensym)) (done (gensym)))
                  (load-home 0 lhs)
@@ -1159,14 +1159,18 @@
                  (when (eq t *profile-t1*) (emit-profile c +profile-tags+ id))
                  (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                  (branch #x85 slow)
-                 (emit #x48 (if (eq op :add) #x01 #x29) #xd0)
+                 ;; Remove one tag factor. IMUL overflow then tests
+                 ;; representability of the tagged product itself.
+                 (if (eq op :rational-product)
+                     (emit #x48 #xd1 #xf8 #x48 #x0f #xaf #xc2)
+                     (emit #x48 (if (eq op :add) #x01 #x29) #xd0))
                  (branch #x80 bad-number)
                  (branch nil done)
                  (mark-label c slow)
                  ;; Noncollecting Rust helper uses the System V host ABI.
                  (load-home 6 lhs)
                  (emit #x4c #x89 #xff #xb9)
-                 (little c (if (eq op :sub) 1 0) 4)
+                 (little c (ecase op (:add 0) (:sub 1) (:rational-product 5)) 4)
                  (emit #x41 #xff #x57 +exec-arithmetic+
                        #x49 #x83 #x7f +exec-pending+ 0)
                  (branch #x85 transfer)

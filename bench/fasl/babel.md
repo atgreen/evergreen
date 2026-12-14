@@ -1381,3 +1381,43 @@ release pairs above measure the net effect without timer overhead.
 mapping control on CPU 4 matched all 51 normalized payloads. Medians
 were 10.14 and 10.01 s. The range of paired ratios (0.976–1.052)
 does not establish a compilation speedup.
+
+## Checked fixnum multiplication (primitive 48)
+
+Compare release ASDF images from 61112b1 and the checked product on
+Linux x86-64. Both use the addition-based offsets in Core preflight.
+The public Lisp function still handles optional and rest arguments.
+
+[Isolated loop](babel-mul-kernel.csv) on CPU 3, one process per image.
+Define LEFT as below and RIGHT with the factors reversed. Warm both
+with n=10000. Use alexandria.request for nine pairs per operand order,
+LEFT then RIGHT, drawing build order from Random(2026).sample on
+[before, after] for each pair. Check 999999000000 on every timed call.
+
+```lisp
+(defun left (factor n)
+  (let ((sum 0))
+    (dotimes (i n sum) (incf sum (* factor i)))))
+(left 2 1000000)
+```
+
+| Median elapsed, ms | Before | After | Paired after/before range |
+|---|---:|---:|---:|
+| Factor on left | 399.54 | 48.64 | 0.117–0.128 |
+| Factor on right | 139.20 | 47.56 | 0.335–0.366 |
+
+The old loop visited bits of the right operand. The difference between
+operand orders nearly disappears with hardware multiplication.
+
+[21 cached pairs](babel-mul-pairs.csv) using loader_pair.py --babel on
+CPU 3 gave 410.14 and 407.09 ms, paired median ratio 0.9843 (bootstrap
+95% interval 0.9760–0.9964). Including the UTF-8 check gave 413.27 and
+410.40 ms, ratio 0.9850 (0.9761–0.9962). [Five clean pairs](babel-mul-clean.csv)
+using the schema 3 CPU 4 protocol gave 9.41 and 9.28 s, ratio 0.981
+(range 0.965–1.011). These include loading. The clean results do not
+establish a compilation speedup. Tests ran concurrently on other CPUs.
+
+[Separate CPU 3 comparison](babel-mul-cpu3.csv) using babel.py gave
+cached medians of 403.63 ms for EGCL and 151.38 ms for SBCL across
+five fresh processes each. Single clean requests took 9.31 and 1.58 s.
+All runs built or reused 51 FASLs and passed the UTF-8 checks.

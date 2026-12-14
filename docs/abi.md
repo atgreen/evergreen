@@ -533,7 +533,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 47. Layout 12 identifies packed bit vectors.
+primitive version 48. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -572,7 +572,15 @@ The noncollecting arithmetic helper takes two tagged arguments and a
 mode. Modes 0 and 1 add and subtract. Mode 2 divides, moving a negative
 denominator sign to the numerator before reduction. Modes 3 and 4
 return the numerator and positive denominator, ignoring the second
-operand. A zero return is valid. Check the execution record for a
+operand. Primitive version 48 adds mode 5 for multiplication. Multiply
+ratio components in signed 128-bit intermediates before reduction.
+For two fixnums, untag one operand and multiply it by the other tagged
+word. Check signed overflow with IMUL and JO on x86-64. On AArch64
+compare SMULH with the sign extension of the low product from MUL.
+Lisp handles the argument list and calls the binary primitive for
+each product. Rebuild older FASLs before use.
+
+A zero return is valid. Check the execution record for a
 pending numeric error on zero divisors, unsupported operands or
 unrepresentable results. The pinned bootstrap arena still limits each
 ratio component to a signed 64-bit integer and standalone integers

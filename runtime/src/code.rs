@@ -393,6 +393,7 @@ unsafe extern "C" fn arithmetic(
                     1 => (a * d - c * b, b * d),
                     2 if c < 0 => (-a * d, -b * c),
                     2 if c > 0 => (a * d, b * c),
+                    5 => (a * c, b * d),
                     _ => return None,
                 }
             }
