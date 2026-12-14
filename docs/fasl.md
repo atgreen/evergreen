@@ -52,9 +52,25 @@ The resident FASL writer selects compact records only for text up to
 65,535 bytes with representable IDs, kinds and targets. Wider bodies
 use the original representation throughout. Both readers check the
 exact aggregate length in 64-bit arithmetic before reading the first
-record. Preflight and installation decode into the same verifier,
-including ordering, return maps and resume checks. The enclosing
-file still requires the exact build fingerprint.
+record. Preflight checks ordering, return maps and resume points for
+every object. The enclosing file still requires the exact build
+fingerprint.
+
+The Linux x86-64 helper arena can transfer verified metadata to the
+installer once, in file order. Buffer up to 256 objects and 3 MiB of
+serialized bytes per arena, plus their decoded metadata. Save a private
+copy of each complete object. Never retain a borrowed slice, a movable
+address or a resolved pool reference. The input offset only selects
+the front candidate. Compare every byte, including header and text,
+before taking metadata and borrowing text from the current vector.
+Resolve pools and apply relocations at installation as usual.
+
+Live compilation can install unrelated objects between actions.
+An unrelated offset leaves the queue alone. A byte mismatch at the
+expected offset discards it. A nested preflight may replace it. Every
+miss goes through full verification. If a load exits early, any unused
+prefix is still bounded and owns no Lisp roots. The queue is transient
+and absent from saved images.
 
 Number links separately for each native body. Repeated calls to an
 EQUAL function name, including (SETF name), share one import index

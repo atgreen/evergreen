@@ -220,6 +220,9 @@ change(src / "code/helpers.rs", "arena.install(heap, code, pools, bounds)", """
         """ + install_timer + """
         arena.install(heap, code, pools, bounds)""")
 if not load_only:
+    if "--reuse" in sys.argv[2:]:
+        change(src / "code/helpers.rs", "self.link_verified(obj, Some((heap, pools)))?",
+               'let _reuse = crate::timing::enter("reuse"); self.link_verified(obj, Some((heap, pools)))?')
     change(src / "code.rs", "let helpers = context.helpers.as_deref();",
            'let _timer = crate::timing::enter("slow_poll"); let helpers = context.helpers.as_deref();')
 change(src / "heap.rs", "// No forwarding or root mutation until every possible promotion fits.",

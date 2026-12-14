@@ -3,7 +3,74 @@
 use super::*;
 use crate::walk::CodeRange;
 
+// A FASL preflights and installs its objects in the same order. Keep
+// only a bounded prefix. No borrowed text, heap addresses or pool values
+// survive an intervening poll. Nested loads may displace the entire queue.
+#[derive(Default)]
+struct Preflight {
+    pending: std::collections::VecDeque<Checked>,
+    bytes: usize,
+    end: usize,
+}
+
+struct Checked {
+    start: usize,
+    snapshot: Box<[u8]>,
+    text_len: usize,
+    metadata: Metadata,
+    patches: Vec<(u32, Destination)>,
+}
+
+impl Preflight {
+    fn check(&mut self, start: usize, bytes: &[u8]) -> bool {
+        let Ok(obj) = crate::object::verify(bytes) else {
+            *self = Self::default();
+            return false;
+        };
+        if start < self.end || self.end == 0 {
+            self.pending.clear();
+            self.bytes = 0;
+        }
+        self.end = start + bytes.len();
+        // Record counts (and thus decoded storage) are bounded by the
+        // serialized size. Charge skipped objects too, to keep FIFO order.
+        self.bytes = self.bytes.saturating_add(bytes.len());
+        if self.bytes <= 3 * 1024 * 1024 && self.pending.len() < 256 {
+            self.pending.push_back(Checked {
+                start,
+                snapshot: bytes.into(),
+                text_len: obj.text.len(),
+                metadata: obj.metadata,
+                patches: obj.patches,
+            });
+        }
+        true
+    }
+
+    fn take<'a>(&mut self, start: usize, bytes: &'a [u8]) -> Option<Verified<'a>> {
+        // Load actions can compile unrelated helpers (offset zero).
+        // An offset selects a candidate, never authorizes reuse.
+        if self.pending.front()?.start != start {
+            return None;
+        }
+        self.end = 0;
+        let checked = self.pending.pop_front()?;
+        // The octet vector is mutable. Compare header, records and text
+        // before reusing anything, even if this is the same Lisp object.
+        if checked.snapshot.as_ref() != bytes {
+            self.pending.clear();
+            return None;
+        }
+        Some(Verified {
+            text: &bytes[bytes.len() - checked.text_len..],
+            metadata: checked.metadata,
+            patches: checked.patches,
+        })
+    }
+}
+
 pub(super) struct Arena {
+    preflight: Preflight,
     pub(super) code: Window,
     pub(super) recording: Option<Vec<Vec<u8>>>,
     // Keys are pinned symbol identities or stable addresses of the pair
@@ -42,6 +109,7 @@ impl Window {
     pub fn enable_compiler(&mut self) -> Result<(), LoadError> {
         if self.helpers.is_none() {
             self.helpers = Some(Box::new(Arena {
+                preflight: Preflight::default(),
                 code: Window::reserve(65536)?,
                 functions: Default::default(),
                 used: 0,
@@ -110,13 +178,19 @@ impl Arena {
         // FASL preflight checks every body before the first load action.
         // NIL pools request validation without allocating slots or code.
         if pools == heap.nil() {
-            return Ok(if crate::object::verify(&bytes).is_ok() {
-                code
-            } else {
-                heap.nil()
-            });
+            let valid = match bounds {
+                [start, _] => self.preflight.check(start >> 1, &bytes),
+                _ => crate::object::verify(&bytes).is_ok(),
+            };
+            return Ok(if valid { code } else { heap.nil() });
         }
-        let result = self.link(&bytes, Some((heap, pools)))?;
+        let result = if let [start, _] = bounds
+            && let Some(obj) = self.preflight.take(start >> 1, &bytes)
+        {
+            self.link_verified(obj, Some((heap, pools)))?
+        } else {
+            self.link(&bytes, Some((heap, pools)))?
+        };
         if let Some(objects) = &mut self.recording {
             objects.push(bytes.into_owned())
         }
@@ -128,7 +202,14 @@ impl Arena {
         bytes: &[u8],
         source: Option<(&ConsSpace, usize)>,
     ) -> Result<usize, LoadError> {
-        let mut obj = crate::object::verify(bytes)?;
+        self.link_verified(crate::object::verify(bytes)?, source)
+    }
+
+    fn link_verified(
+        &mut self,
+        mut obj: Verified<'_>,
+        source: Option<(&ConsSpace, usize)>,
+    ) -> Result<usize, LoadError> {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
         // Never reconstruct compiler identities from printed names.
@@ -257,4 +338,126 @@ pub(super) unsafe extern "C" fn install(
         };
         0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify::Target;
+
+    fn object(definition: u32, padding: usize) -> Vec<u8> {
+        // Fixed arity, empty frame and one before-operation resume.
+        let text = [
+            0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec, 0, 0, 0, 0, 0x48, 0x83, 0xf9, 0, 0x0f, 0x85,
+            0, 0, 0, 0, 0xc3,
+        ];
+        let mut bytes: Vec<_> = [
+            OBJECT_MAGIC,
+            Target::LinuxX64 as u32,
+            ABI_VERSION,
+            TAG_VERSION,
+            CALL_VERSION,
+            MAP_VERSION,
+            PRIMITIVE_VERSION,
+            definition,
+            1,
+            0,
+            0,
+            (text.len() + padding) as u32,
+            0,
+            0,
+            1,
+            1,
+            0,
+            21,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        bytes.extend(text);
+        bytes.resize(bytes.len() + padding, 0x90);
+        bytes
+    }
+
+    #[test]
+    fn preflight_matches_complete_bytes_across_moves_once() {
+        let mut cache = Preflight::default();
+        let bytes = object(1, 0);
+        let moved = bytes.clone();
+        assert!(cache.check(100, &bytes));
+        assert!(cache.take(0, &object(2, 0)).is_none());
+        let hit = cache.take(100, &moved).unwrap();
+        assert_eq!(hit.metadata.definition, 1);
+        assert_eq!(hit.text.as_ptr(), moved[72..].as_ptr());
+        assert!(cache.take(100, &moved).is_none());
+        for at in [28, 60, bytes.len() - 1] {
+            let mut changed = bytes.clone();
+            assert!(cache.check(100, &changed));
+            changed[at] ^= 1;
+            assert!(cache.take(100, &changed).is_none());
+        }
+    }
+
+    #[test]
+    fn changed_input_requires_fresh_verification_before_publication() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let pools = heap.vector(4, nil).unwrap();
+        let original = object(1, 0);
+        let data = heap.octets(1 + original.len(), 0).unwrap();
+        let bounds = [2, (1 + original.len()) * 2];
+        heap.objects.octet_slice_mut(data).unwrap()[1..].copy_from_slice(&original);
+        assert_eq!(arena.install(&heap, data, nil, &bounds), Ok(data));
+        heap.objects.octet_slice_mut(data).unwrap()[1] ^= 1;
+        assert_eq!(
+            arena.install(&heap, data, pools, &bounds),
+            Err(LoadError::Format)
+        );
+        assert!(arena.code.bodies.is_empty());
+        heap.objects.octet_slice_mut(data).unwrap()[1] ^= 1;
+        assert_eq!(arena.install(&heap, data, nil, &bounds), Ok(data));
+        heap.objects.octet_slice_mut(data).unwrap()[1..].copy_from_slice(&object(2, 0));
+        arena.install(&heap, data, pools, &bounds).unwrap();
+        assert_eq!(arena.code.metadata(0).unwrap().definition, 2);
+    }
+
+    #[test]
+    fn preflight_discards_displaced_or_failed_batches() {
+        let mut cache = Preflight::default();
+        let a = object(1, 0);
+        let b = object(2, 0);
+        assert!(cache.check(100, &a));
+        assert!(cache.check(200, &b));
+        assert!(cache.take(100, &a).is_some());
+        assert!(cache.check(500, &a));
+        assert!(cache.take(500, &a).is_some());
+        assert!(cache.take(100, &b).is_none());
+        assert!(cache.check(100, &a));
+        assert!(!cache.check(200, &b[..60]));
+        assert!(cache.take(100, &a).is_none());
+        assert!(cache.check(100, &a));
+        assert!(cache.check(100, &b));
+        assert!(cache.take(100, &b).is_some());
+    }
+
+    #[test]
+    fn preflight_only_buffers_a_bounded_prefix() {
+        let mut cache = Preflight::default();
+        let bytes = object(1, 0);
+        for i in 0..257 {
+            assert!(cache.check(i * bytes.len(), &bytes));
+        }
+        for i in 0..256 {
+            assert!(cache.take(i * bytes.len(), &bytes).is_some());
+        }
+        assert!(cache.take(256 * bytes.len(), &bytes).is_none());
+        let large = object(2, 3 * 1024 * 1024);
+        assert!(cache.check(0, &large));
+        assert!(cache.check(large.len(), &bytes));
+        assert!(cache.take(0, &large).is_none());
+        assert!(cache.take(large.len(), &bytes).is_none());
+    }
 }

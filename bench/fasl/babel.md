@@ -1638,3 +1638,60 @@ mapping order on CPU 4 matched all 51 normalized files. Clean medians
 were 8.43 and 8.62 seconds, paired median ratio 0.999 (range
 0.979–1.054). Tests and builds ran concurrently on separate CPUs.
 No clean speedup established.
+
+## Reuse native object verification during installation
+
+Compare 965571f to the bounded preflight queue on Linux x86-64. Both
+run the complete EGC1 verifier on every native object before the first
+action. A hit transfers the decoded records once, after comparing the
+entire object with its saved bytes. This includes relocations, call
+maps, state records and text. Linkage and pool checks still run with
+the values available when the action executes.
+
+The [first trial](babel-preflight-small.csv) kept a prefix of 256
+objects or 1 MiB per arena and reused 639 bodies. [Increasing the
+limits](babel-preflight-large.csv) to 512 and 4 MiB gave 722 hits.
+A separate count of EGC1 payloads found at most 249 objects in a
+file (strings.fasl) and at most 2,301,075 bytes (enc-unicode.fasl).
+Load actions can install live compiler output between file objects.
+A queue that consumes its head on every install loses the remaining
+prefix on the first such mismatch. Checking offsets before consuming
+and using limits of 256 and 3 MiB gave 1,056 hits out of 1,056 on
+each clean and cached request. Larger files can still load.
+
+Run instrument.py --request --literals in disposable copies of each
+revision, adding --reuse on the new build. Use profile.py --babel
+--request on CPU 5. The nested reuse timer counts hits and covers
+their linking. Add it back into the exclusive install time, which
+also includes 52 live installations. Sum within a process before
+taking medians over three cached processes.
+
+| Median ms | [Before](babel-keyword-after.csv) | [After](babel-preflight-phases.csv) |
+|---|---:|---:|
+| Native preflight | 14.63 | 17.33 |
+| Installation including reused entries | 22.13 | 9.20 |
+| Both phases | 36.82 | 26.87 |
+
+Release runs used loader_pair.py --babel on CPU 3 with the original
+ports. Each run checks 51 unchanged files and both UTF-8 conversions
+in 21 randomized pairs. Intervals are bootstrap 95% intervals of the
+median paired ratio.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-preflight-pairs.csv) | 348.78 | 339.01 | 0.9722 (0.9566–0.9789) |
+| Through first use | 351.55 | 341.80 | 0.9723 (0.9574–0.9794) |
+| [Repeat](babel-preflight-repeat.csv) | 346.75 | 338.21 | 0.9735 (0.9612–0.9880) |
+| Through first use | 349.50 | 340.90 | 0.9743 (0.9614–0.9881) |
+
+[Five pairs](babel-preflight-rss.csv) using babel_rss.py BEFORE AFTER
+on CPU 4 ran each process under GNU time. Median peak RSS went from
+128,640 to 129,372 KiB on cached loads and 261,228 to 261,240 KiB on
+clean builds. The clean request took 8.42 and 8.46 s, paired median
+ratio 0.981 (range 0.969–1.021). No clear compilation speedup. Other
+tests ran on separate CPUs.
+
+In a separate [babel.py comparison](babel-preflight-cpu3.csv) on
+CPU 3 the five-process cached median was 330.95 ms for EGCL and
+151.20 ms for SBCL. Through first use the medians were 333.66 and
+152.10 ms. Single empty-cache requests took 8.27 and 1.50 s.
