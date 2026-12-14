@@ -167,6 +167,7 @@
   (funcall register "BYTE" #'byte)
   (funcall register "LOGIOR" #'logior)
   (funcall register "ASH" #'ash)
+  (funcall register "EXPT" #'expt)
   (funcall register "CEILING" #'ceiling)
   (funcall register "MAX" #'max)
   (funcall register "MOD" #'mod)

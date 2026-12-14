@@ -47,7 +47,7 @@ pub enum FormatOp {
     Aesthetic,
     Readable,
     Decimal,
-    Hex,
+    Radix(u8),
     Optional,
     End,
     Iterate(usize),
@@ -105,6 +105,25 @@ impl Window {
     }
 }
 
+fn write_radix(out: &mut String, n: i128, radix: u8) {
+    if n < 0 {
+        out.push('-');
+    }
+    let mut magnitude = n.unsigned_abs();
+    let mut digits = [0u8; 128];
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        let digit = magnitude % u128::from(radix);
+        digits[start] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[digit as usize];
+        magnitude /= u128::from(radix);
+        if magnitude == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&digits[start..]).unwrap());
+}
+
 fn parse(control: &str) -> Option<Vec<FormatOp>> {
     let mut chars = control.chars();
     let mut ops = Vec::new();
@@ -127,7 +146,18 @@ fn parse(control: &str) -> Option<Vec<FormatOp>> {
             'A' => FormatOp::Aesthetic,
             'S' => FormatOp::Readable,
             'D' => FormatOp::Decimal,
-            'X' => FormatOp::Hex,
+            'X' => FormatOp::Radix(16),
+            digit @ '0'..='9' => {
+                let mut radix = digit as u8 - b'0';
+                loop {
+                    match chars.next()? {
+                        'R' | 'r' if (2..=36).contains(&radix) => break,
+                        d @ '0'..='9' if radix <= 3 => radix = radix * 10 + (d as u8 - b'0'),
+                        _ => return None,
+                    }
+                }
+                FormatOp::Radix(radix)
+            }
             '@' => match chars.next()? {
                 '[' => FormatOp::Optional,
                 '{' => FormatOp::IterateRemaining(0),
@@ -498,11 +528,8 @@ pub(super) unsafe extern "C" fn render(
                     let (n, d) = unsafe { rational_parts(value) }?;
                     if d != 1 {
                         out.push_str(&format!("{n}/{d}"));
-                    } else if matches!(op, FormatOp::Hex) {
-                        if n < 0 {
-                            out.push('-');
-                        }
-                        out.push_str(&format!("{:X}", n.unsigned_abs()));
+                    } else if let FormatOp::Radix(radix) = op {
+                        write_radix(out, n, *radix);
                     } else {
                         out.push_str(&n.to_string());
                     }
@@ -542,6 +569,16 @@ pub(super) unsafe extern "C" fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn radix_bounds() {
+        for bad in ["~0R", "~1R", "~37R", "~258R", "~2", "~3D"] {
+            assert!(parse(bad).is_none());
+        }
+        let mut out = String::new();
+        write_radix(&mut out, i128::MIN, 2);
+        assert_eq!(out, format!("-1{}", "0".repeat(127)));
+    }
 
     #[test]
     fn logical_blocks_require_matching_delimiters() {

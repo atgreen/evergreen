@@ -270,6 +270,26 @@
             (setf result (%rational-divide result divisor))))
         (%rational-divide 1 x)))
 
+  ;; Keep the exponent nonpositive so MIN-FIXNUM needs no negation.
+  ;; Square only when another bit remains, avoiding spurious overflow.
+  (defun %integer-power (base exponent)
+    (let ((result 1))
+      (loop while (not (eq exponent 0)) do
+        (progn
+          (when (eq (logand exponent 1) 1)
+            (setf result (%product result base) exponent (+ exponent 1)))
+          (setf exponent (%ash exponent -1))
+          (unless (eq exponent 0) (setf base (%product base base)))))
+      result))
+
+  (defun %expt (base power)
+    (%require (and (typep power 'fixnum) (typep base '(or fixnum ratio))))
+    (let* ((negative (%less power 0))
+           (n (if negative power (- 0 power)))
+           (top (%integer-power (%rational-numerator base) n))
+           (bottom (%integer-power (%rational-denominator base) n)))
+      (if negative (%rational-divide bottom top) (%rational-divide top bottom))))
+
   (defun %numerator (x) (%rational-numerator x))
   (defun %denominator (x) (%rational-denominator x))
 
