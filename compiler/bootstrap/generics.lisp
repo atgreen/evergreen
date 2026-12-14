@@ -152,6 +152,19 @@
           (environment-macros env))
     env))
 
+(defun install-method-row (s plan qualifier body specs signature early)
+  ;; Qualifiers and ordered specializers identify a method. Keep the
+  ;; private body identity distinct even when replacing a prior method.
+  (let ((method (when (and early (session-function-publisher s))
+                  (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
+                           qualifier body specs signature))))
+    (setf (car (generic-plan-state plan))
+          (cons (list* qualifier body specs signature (when method (list method)))
+                (remove-if (lambda (row) (and (eq qualifier (first row))
+                                              (equal specs (third row))))
+                           (generic-plan-methods plan))))
+    method))
+
 (defun register-method (s name tail early)
   (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
          (lambda-list (pop tail))
@@ -185,22 +198,18 @@
             (forms (append decls
                            (list (list* (standard-name s "BLOCK")
                                         (if (consp name) (second name) name) tail)))))
+        (when (and (not early) (session-native-file-p s))
+          ;; Keep the lexical next-method continuation in scope while
+          ;; emitting the native body. LOAD attaches it to the live plan.
+          (record-action s (list :method (list name qualifier specs signature)
+                                 (list* 'lambda params forms)))
+          (return-from register-method nil))
         (if early
             (setf body (compile-helper s params forms *source-environment*))
             (progn
               (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
-    ;; Qualifiers and ordered specializers identify a method. Keep the
-    ;; private body identity distinct even when replacing a prior method.
-    (let ((method (when (and early (session-function-publisher s))
-                    (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
-                             qualifier body specs signature))))
-      (setf (car (generic-plan-state plan))
-            (cons (list* qualifier body specs signature (when method (list method)))
-                  (remove-if (lambda (row) (and (eq qualifier (first row))
-                                                (equal specs (third row))))
-                             (generic-plan-methods plan))))
-      method)))
+    (install-method-row s plan qualifier body specs signature early)))
 
 (defun register-generic (s form early)
   (destructuring-bind (op name parameters &rest options) form
@@ -214,6 +223,8 @@
         (error "Invalid argument precedence order for ~S" name))
       (setf (cdr (cdr (generic-plan-state plan)))
             (mapcar (lambda (arg) (position arg args)) order))
+      (when (and (not early) (session-native-file-p s))
+        (record-action s (list :generic (list name signature (generic-plan-order plan)))))
       (dolist (option options)
         (case (car option)
           (:method (register-method s name (cdr option) early))

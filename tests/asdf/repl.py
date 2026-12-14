@@ -196,6 +196,24 @@ with tempfile.TemporaryDirectory() as directory:
     assert output == ["BYTE-KINDS", "BYTE-SUM", "299", "(NIL NIL NIL T T T NIL T)",
                       "(T T T T T T T T)", "(T T T T T T NIL NIL)",
                       "(NIL NIL NIL NIL NIL NIL NIL NIL)", "DYNAMIC-KIND", "(T NIL T NIL)"], output
+    methods = work / "methods.lisp"
+    methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
+(defgeneric inspect-panel (p))
+(defmethod inspect-panel ((p panel)) (panel-x p))
+(defmethod inspect-panel :around ((p panel)) (1+ (call-next-method)))
+(defparameter *panel* (make-instance 'panel :x 40))
+(defparameter *at-load* (inspect-panel *panel*))
+""")
+    assert run('(progn (compile-file "methods.lisp") :compiled)') == [":COMPILED"]
+    methods.unlink()
+    output = run("""(load "methods.fasl")
+*at-load*
+(setf (panel-x *panel*) 41)
+(inspect-panel *panel*)
+(defparameter *saved-inspect* #'inspect-panel)
+(progn (defmethod inspect-panel ((p panel)) 99) (funcall *saved-inspect* *panel*))
+""")
+    assert output == ["T", "41", "41", "42", "*SAVED-INSPECT*", "100"], output
     constants = work / "constants.lisp"
     constants.write_text("""(defconstant +unit+ 7)
 (defconstant +answer+ (* 6 +unit+))

@@ -63,6 +63,8 @@
                                       (t :compiler-macro))
                                 name (expander-lambda s (third form) (cdddr form)
                                                       (eq op 'define-compiler-macro))))
+                    ((eq op :method) (emit-body :method name (third form)))
+                    ((eq op :generic) (list :generic name nil))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
                     ((eq op 'defconstant)
                      (list :constant (list name (gethash name (session-constants s))) nil))
@@ -102,6 +104,7 @@
       (error "Output would replace the input"))
     (setf (session-root s) root (environment-session root) s
           (session-function-publisher s) nil
+          (session-native-file-p s) t
           (session-functions s) (make-hash-table :test #'equal)
           (session-constants s) (fasl-table (session-constants parent))
           (session-helper-links s) (make-hash-table :test #'equal)
@@ -161,6 +164,14 @@
           (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
           (:select (setf *package* (select-package w name)))
           (:execute (funcall fn))
+          (:generic
+           (destructuring-bind (generic signature order) name
+             (let ((plan (ensure-generic-plan s generic order signature t t)))
+               (setf (cddr (generic-plan-state plan)) order))))
+          (:method
+           (destructuring-bind (generic qualifier specs signature) name
+             (let ((plan (ensure-generic-plan s generic specs signature nil t)))
+               (install-method-row s plan qualifier fn specs signature t))))
           (:constant (install-target-constant s (first name) (second name)))
           (:special (declare-target-special s name) (funcall fn))
           (:function (publish-loaded-function s name fn))
