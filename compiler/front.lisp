@@ -1056,6 +1056,12 @@ slots. Assign each ID before following any edge, including backedges."
              (loop for (arg . more) on actuals
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
+           (result-slot (form)
+             ;; Taking #'+ or #'- installs a variadic adapter. A later
+             ;; direct sum or difference still produces exactly one value.
+             (unless (and (consp form) (member (car form) '(+ -))
+                          (not (member (car form) (environment-notinline env))))
+               (slot-for form)))
            (slot-for (x)
              (let ((name (call-name s x)))
                (when (or (eq name text-op) (eq name diagnostic))
@@ -1296,7 +1302,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (save-expanded (expand-for-core no env) vars)
                       (emit :label done))))
                  ((computed-call-p x) (computed-call x vars t))
-                 ((slot-for x) (named-call x vars t))
+                 ((result-slot x) (named-call x vars t))
                  (t (emit :save-values (expanded-expr x vars))))))
            (optional-source (index init supplied)
              (lambda (scope)
@@ -1445,7 +1451,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (emit :label else)
                       (finish-forms (list no) vars))))
                  ((or (control-form-p op) (spread-call-p form)
-                      (computed-call-p form) (slot-for form)
+                      (computed-call-p form) (result-slot form)
                       (and (member op '(let let*)) (binding-specials (cddr form) (second form))))
                   (save-expanded form vars)
                   (emit :return-saved))

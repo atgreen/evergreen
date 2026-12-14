@@ -38,3 +38,23 @@
       (optimize-body core 1 1)
       (specialize core 1 1 nil)
       (assert (= 1 calls)))))
+
+;; Simulate a unit that has already installed both arithmetic adapters.
+;; Taking a function value still needs its slot. Direct arithmetic in
+;; saved and returned value contexts must use the ordinary Core ops.
+(let* ((s (new-session))
+       (slots (list (cons '+ 0) (cons '- 1))))
+  (flet ((operations (source)
+           (with-input-from-string (in source)
+             (mapcar #'second (core-function-operations
+                               (lower-seed s (read-target (session-world s) in) slots))))))
+    (let ((ops (operations "(defun sum (x)
+                              #'+
+                              (multiple-value-list (- x 1 2))
+                              (+ x 1 2 3))")))
+      (assert (= 1 (count :function ops)))
+      (assert (= 2 (count :sub ops)))
+      (assert (= 3 (count :add ops)))
+      (assert (not (intersection ops '(:call :save-call :forward-call)))))
+    (assert (member :save-call (operations "(defun indirect (x) (funcall #'+ x 1))")))
+    (assert (member :save-call (operations "(defun named (x) (declare (notinline +)) (+ x 1))")))))

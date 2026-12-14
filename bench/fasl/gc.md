@@ -98,3 +98,62 @@ After the concurrent tests finished, a separate [CPU 3 check](babel-gc.csv)
 with `babel.py` measured 25.47 s for one empty-cache build and a median
 1.975 s for five fresh cached loads (1.956–2.019 s). Use the randomized
 pairs above for estimating the effect of the changes.
+
+## Direct arithmetic in result position
+
+Taking the address of CL:+ or CL:- installs a callable adapter with a
+rest argument. Once its slot existed, a later direct call in return
+or saved-values position used that adapter. In primary-value position
+the same source lowered to Core arithmetic. The front end now uses
+the arithmetic path in all three contexts, preserving explicit
+NOTINLINE calls and function designators.
+
+This also explains why a probe around the decoder's UINT body changed
+allocation. Wrapping its final sum in PROG1 moved that sum into primary
+value position. As a control, replacing the four-way sum with nested
+binary sums on the previous compiler saved exactly 94,702,048 bytes
+over 2,959,439 reads. The outer sum still called the adapter but built
+two fewer 16-byte conses per read. The shipped decoder source is
+unchanged.
+
+With the original 4 MiB cons semispace, compare the [previous probe](babel-allocation.csv)
+and [updated probe](babel-arithmetic-allocation.csv). Each measures the
+whole process, including the UTF-8 checks. All three cached trials
+agreed on the following counts.
+
+| Cached load | 1cb71f3 | Direct arithmetic |
+|---|---:|---:|
+| Decoder cons bytes | 245,927,120 | 52,037,136 |
+| Total cons bytes | 326,698,832 | 126,175,808 |
+| Collections | 82 | 34 |
+
+[Uninstrumented paired runs](babel-arithmetic-pairs.csv) used the
+[paired protocol](babel.md#compact-metadata) on CPU 3 against 1cb71f3.
+Other cores ran validation and the nursery experiment concurrently.
+Across 21 pairs the median cached request fell from 2167.808 to
+1965.550 ms. The median paired ratio was 0.9075 with a bootstrap
+95% interval of [0.8924, 0.9123]. Including first use gave 0.9076
+[0.8929, 0.9122]. Setup builds took 27.37 and 26.44 s, one sample
+each. The earlier idle 1975 ms observation is a different run.
+
+### Nursery sensitivity
+
+With direct arithmetic enabled, vary the minimum cons semispace in
+ConsSpace::compiler in a disposable build. Leave the separate object
+threshold at 8 MiB. Run the allocation and collection probes above
+on CPU 5 with each size. The experiment selected the minimum through
+a temporary environment override in the instrumented executable.
+[Collector samples](babel-nursery.csv) and [whole-process times](babel-nursery-wall.csv)
+include one build and three cached loads per size, in ascending size
+order. These exploratory measurements overlap other work on separate
+CPUs. Cached times are medians.
+
+| Cons semispace | Cached collections | Cached GC | Cached process | Build GC p95 |
+|---|---:|---:|---:|---:|
+| 4 MiB | 34 | 362 ms | 2095 ms | 60 ms |
+| 32 MiB | 10 | 229 ms | 2040 ms | 122 ms |
+| 64 MiB | 9 | 211 ms | 2095 ms | 118 ms |
+
+Keep the default for now. Larger semispaces reduced collector time
+but increased build pause times. The three samples per size give
+little evidence of an end-to-end win.
