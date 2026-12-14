@@ -544,8 +544,11 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             .then_some(pc + cleanup + 6)
     };
     let mut checkpoints = Vec::new();
-    let mut patches = Vec::new();
-    let mut sites = Vec::new();
+    // The record widths already account for the input bytes. Bound eager
+    // reservations so an invalid large header can still fail on record one.
+    let reserve = |count: u32| (count as usize).min(4096);
+    let mut patches = Vec::with_capacity(reserve(fixes));
+    let mut sites = Vec::with_capacity(reserve(calls));
     let mut profile_sites = Vec::new();
     let mut sampled_calls = Vec::new();
     let mut self_calls = Vec::new();
@@ -827,7 +830,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         .collect();
     let mut returns = Vec::new();
     let mut polls = Vec::new();
-    let mut maps = Vec::new();
+    let mut maps = Vec::with_capacity(reserve(calls));
     for _ in 0..calls {
         let word = r.word()?;
         let pc = word & 0x7fff_ffff;
@@ -868,7 +871,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
     }
     verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
-    let mut resumes = Vec::new();
+    let mut resumes = Vec::with_capacity(reserve(states));
     let mut keys = ResumeKeys::new(states);
     let mut packet_returns = HashSet::new();
     // A forwarding call needs its return map for stack walks in the

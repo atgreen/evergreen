@@ -1,5 +1,30 @@
 # Mapped REPL startup on Linux x86-64
 
+## Checking saved code with ordered stack maps
+
+The [saved launch comparison](saved-verify-x64.csv) uses the driver
+below with a clean 0f76a15 build and the ordered-map verifier. The
+median fell from 123.81 to 102.85 ms through exit. The median paired
+ratio was 0.822 and the new build was faster in all 16 pairs.
+
+For context, [another 16 pairs](saved-evergreen-x64.csv) used
+`python3 bench/startup/saved.py 6 /usr/local/bin/egcl AFTER --evergreen`.
+Both reported ASDF 3.3.7. Installed Evergreen 0.0.11 (musl, --no-init,
+banner and prompts) took 87.35 ms against 104.78 ms for EGCL. EGCL
+won three pairs. This is a comparison of two existing CLI configurations,
+with different runtimes and build options.
+
+An isolated probe repeatedly passed all 5,992 function blobs from the
+same packed ASDF image through object::verify on CPU 6. After one warmup
+the median of eleven passes, retaining results until the end of each
+pass, was 25.56 ms. Checking tagged stack slots in strictly descending
+offset order took that to 14.76 ms. The maps phase alone fell from
+11.55 to 0.44 ms. Reserving space from validated record counts, capped
+at 4,096 elements per vector, brought the full pass to 11.98 ms.
+These measurements exclude decoding the container, cold allocation
+effects and freeing the returned objects. They are separate from the
+single-launch phase measurements below.
+
 ## Saved ASDF executable with packed compiler code
 
 Build `compiler/bootstrap/build-asdf-repl.sh` in clean trees at b828243

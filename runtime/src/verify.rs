@@ -177,6 +177,20 @@ pub fn maps(
         if checked.is_some_and(|live| std::ptr::eq(live, map.live)) {
             continue;
         }
+        // T1 homes and sparse T2 subsets are numbered down from FP.
+        // Strict order proves uniqueness, including across gaps. For any
+        // other layout restart at the first entry with the general checks.
+        let mut last = 0;
+        if map.live.iter().all(|&(loc, kind)| match loc {
+            Location::Stack(offset) if kind == MAP_TAGGED && offset < last => {
+                last = offset;
+                frame.permits(offset, kind)
+            }
+            _ => false,
+        }) {
+            *checked = Some(map.live);
+            continue;
+        }
         let mut occupied = HashSet::new();
         for &(loc, kind) in map.live {
             match kind {

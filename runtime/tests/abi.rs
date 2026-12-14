@@ -53,8 +53,9 @@ fn bootstrap_header_layouts() {
 
 #[test]
 fn contract() {
-    let current = [1, 4, 5, 1, 49];
+    let current = [1, 4, 5, 1, 50];
     for obsolete in [
+        [1, 4, 5, 1, 49],
         [1, 4, 5, 1, 48],
         [1, 4, 5, 1, 47],
         [1, 4, 5, 1, 46],
@@ -191,6 +192,29 @@ fn check(target: Target, site: Site, live: &[(Location, u32)]) -> Result<(), Err
         &[(4, site)],
         &[Map { pc: 4, site, live }],
     )
+}
+
+#[test]
+fn ordered_stack_maps_validate_every_home_and_accept_other_orders() {
+    let a = (Stack(-8), MAP_TAGGED);
+    let b = (Stack(-16), MAP_TAGGED);
+    for site in [Site::Return, Site::Poll] {
+        for target in [LinuxX64, LinuxArm64, LinuxS390x, WindowsX64] {
+            assert_eq!(check(target, site, &[a, b]), Ok(()));
+            assert_eq!(check(target, site, &[b, a]), Ok(()));
+            for bad in [a, b, (Stack(-17), MAP_TAGGED), (Stack(-24), MAP_TAGGED)] {
+                assert_eq!(check(target, site, &[a, b, bad]), Err(Error::Location));
+            }
+            assert_eq!(
+                check(target, site, &[a, b, (Stack(-24), MAP_SCALAR)]),
+                Ok(())
+            );
+            assert_eq!(
+                check(target, site, &[a, b, (Stack(-24), MAP_INTERIOR)]),
+                Err(Error::Interior)
+            );
+        }
+    }
 }
 
 #[test]
