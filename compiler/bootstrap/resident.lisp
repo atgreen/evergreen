@@ -147,7 +147,8 @@
   ;; The bootstrap printer only knows simple atoms and lists of them.
   (cond ((packagep v) (format t "~S" (package-name v)))
         ((pathnamep v) (format t "#P~S" (namestring v)))
-        ((or (symbolp v) (characterp v) (stringp v) (integerp v) (typep v 'ratio))
+        ((or (symbolp v) (characterp v) (stringp v) (integerp v) (typep v 'ratio)
+             (typep v 'single-float) (typep v 'double-float))
          (format t "~S" v))
         ((consp v)
          (if (zerop depth) (write-string "#")

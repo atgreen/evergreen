@@ -516,6 +516,18 @@ with the actual world constructor, package lookup and symbol interning.
 It checks signed fixnums, escaped tokens, radix integers and qualified
 names. Integer overflow still needs bignum promotion.
 
+The public and compiler readers share decimal conversion. After integer
+syntax in the current radix, they recognize decimal fractions and
+exponents. S/F select binary32, D/L select binary64 and E or an omitted
+marker uses `*read-default-float-format*`. Base 100000000 limbs hold the
+exact ratio through rounding to nearest with ties to even, including
+subnormals. A sticky bit preserves whether digits beyond the longest
+possible midpoint are nonzero. The Lisp printer chooses the shortest
+decimal significand inside the same rounding interval for finite floats,
+preserves negative zero and includes a format marker when needed.
+Resident FASLs preserve the bits even inside quoted aggregates. The
+cold native pool still has a narrower graph vocabulary.
+
 The [reader probe](../tests/selfhost/reader.lisp) runs the complete
 READ-TARGET implementation in both native tiers. It builds a small
 package world using %WORLD and the regular package operations, then

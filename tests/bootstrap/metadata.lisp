@@ -15,6 +15,13 @@
   (assert (equal (multiple-value-list (binary64-bits (decode-metadata world bytes)))
                  '(#xdeadbeef #xfff80123))))
 
+(let* ((w (make-world))
+       (bytes (encode-metadata w -4611686018427387904)))
+  (assert (equalp bytes #(69 77 71 49 1 0 0 0 3 1 8 0 0 0 0 0 0 0 0 0 0 64)))
+  (assert (= (decode-metadata w bytes) -4611686018427387904))
+  (setf (aref bytes 21) 0)
+  (assert (handler-case (progn (decode-metadata w bytes) nil) (error () t))))
+
 (defun fixture-session ()
   (let ((w (make-world)))
     (define-package w "SCHEMA" :use '("CL"))

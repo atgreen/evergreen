@@ -80,6 +80,43 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output[-2:] == ["(T T T)", "42"], output
 
+    # Read through the public reader, the REPL and a source-free FASL.
+    output = run("""(egcl-prim:single-bits (read-from-string "-0.0E0"))
+(egcl-prim:single-bits 1.000000059604644775390625s0)
+(egcl-prim:single-bits 1.000000059604644775390626f0)
+(egcl-prim:single-bits 1.000000178813934326171875f0)
+(egcl-prim:double-low 5d-324)
+(egcl-prim:double-high 1.7976931348623157L308)
+(let ((*read-default-float-format* 'double-float))
+  (egcl-prim:double-low (read-from-string "0.1")))
+""")
+    assert output == ["2147483648", "1065353216", "1065353217", "1065353218",
+                      "1", "2146435071", "2576980378"], output
+    output = run("""-0.0d0
+5d-324
+1.7976931348623157d308
+(format nil "~A ~S" 1.5s0 1.d0)
+(let ((*read-default-float-format* 'double-float))
+  (format nil "~S ~S" 0.1f0 0.1d0))
+(egcl-prim:single-bits (read-from-string (format nil "~S" -0.0f0)))
+(egcl-prim:double-low (read-from-string (format nil "~A" 0.1d0)))
+""")
+    assert output == ["-0.0d0", "5.0d-324", "1.7976931348623157d308",
+                      '"1.5 1.0d0"', '"0.1f0 0.1"', "2147483648", "2576980378"], output
+    literals = work / "literals.lisp"
+    literals.write_text("""(defun literal-words ()
+  (list most-negative-fixnum most-positive-fixnum
+        (egcl-prim:single-bits -0.0f0)
+        (egcl-prim:double-low 0.1d0)
+        (egcl-prim:single-bits (car '(1.5f0)))
+        (egcl-prim:double-high (aref #(-0.0d0) 0))))
+""")
+    assert run('(progn (compile-file "literals.lisp") :compiled)\n') == [":COMPILED"]
+    literals.unlink()
+    assert run('(load "literals.fasl") (literal-words)\n') == [
+        "T", "(-4611686018427387904 4611686018427387903 2147483648 2576980378 1069547520 2147483648)"
+    ]
+
     # Load native modifier binders without source or a live compiler session.
     provider = work / "modifier.lisp"
     provider.write_text("""(declaim (special *modifier-value*))

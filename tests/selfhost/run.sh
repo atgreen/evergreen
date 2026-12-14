@@ -22,6 +22,7 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
 {
     cat "$out/abi.lisp"
     echo '(defpackage #:egcl.xc (:use #:cl))'
+    sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
     sed '/^(defun token /,$d' compiler/bootstrap/reader.lisp
     cat tests/selfhost/input.lisp
 } >"$out/input-stream.lisp"
@@ -29,6 +30,7 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
 {
     cat "$out/abi.lisp"
     sed '/^(defparameter \*composed-accessors\*/,$d' compiler/bootstrap/world.lisp
+    sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
     sed '/^(defun lower-backquote /,$d' compiler/bootstrap/reader.lisp
     cat tests/selfhost/integer.lisp
 } >"$out/integer.lisp"
@@ -37,6 +39,7 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
 {
     cat "$out/abi.lisp"
     sed '/^(defparameter \*composed-accessors\*/,$d' compiler/bootstrap/world.lisp
+    sed '/^(defun symbol-home /,$d' compiler/bootstrap/literals.lisp
     cat compiler/bootstrap/reader.lisp
     # Supply the source text, never forms pre-read by the bootstrap host.
     printf '(defun core-source () "'

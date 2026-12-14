@@ -3,6 +3,9 @@
 (declaim (special *labels* *source-offsets* *suppress* *depth* *reading-line*
                   *feature-expression* +skip+ +dot+ +end+))
 
+(defun binary32-value (bits) (egcl-prim:bits-single bits))
+(defun binary64-value (low high) (egcl-prim:words-double low high))
+
 (defstruct world features feature-reader evaluator literal-validator)
 
 (defun read-physical-path (world text)

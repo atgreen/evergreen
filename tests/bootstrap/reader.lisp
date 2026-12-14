@@ -16,6 +16,21 @@
       (assert (equal (namestring (aref copy 0)) "lib/λ.lisp"))
       (assert (eq (aref copy 0) (aref copy 1))))
     (assert (equal (parse "(#xB8 #X-ff #o17 #B+11 #36rZ #2R101)") '(184 -255 15 3 35 5)))
+    ;; Compare bit patterns, including the sign of zero and halfway cases.
+    (dolist (token '("-0.0e0" ".5" "1.s0" "+123f-1" "-0d0" "1.L+4"
+                     "1.000000059604644775390625" "1.000000059604644775390626"
+                     "1.000000178813934326171875" "1.17549435f-38" "1.40129846f-45"
+                     "3.4028235f38" "1.7976931348623157d308" "5d-324" "0.1d0"))
+      (let ((v (read-from-string token)))
+        (assert (equalp (literal-graph w v) (literal-graph w (parse token))) () "~A" token)))
+    (let ((*read-default-float-format* 'double-float))
+      (assert (typep (parse "1e0") 'double-float))
+      (assert (typep (parse "1f0") 'single-float)))
+    (let ((*read-base* 16))
+      (assert (= #x1e2 (parse "1e2")))
+      (assert (= 12 (parse "12."))))
+    (dolist (token '("|1.2|" "3.4e" "1d-" ".E0" "+." "1.23.4"))
+      (assert (symbolp (parse token))))
     (assert (equal (parse "(#+missing #xBADTOKEN 1)") '(1)))
     (assert (equal (parse "#|#| #.1 |# ; |# (1 . 2 #||#)") '(1 . 2)))
     (assert (equal (parse "(#+missing #|:a|# 1 #+(:or #|:x|# :egcl) 2)") '(2)))
