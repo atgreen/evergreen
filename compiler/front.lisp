@@ -148,7 +148,8 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (condition-symbol s (symbol-name name))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-FIBER" (world-packages w)))
-               (member (symbol-name name) '("FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
+               (member (symbol-name name) '("CANCEL-FIBER" "FIBER-CANCELLATION-REQUESTED-P" "CHECK-FIBER-CANCELLATION" "FIBER-SLEEP" "FIBER-PARK"
+                                             "FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
                                              "MAKE-FIBER" "FIBER-P" "CURRENT-FIBER" "FIBER-NAME"
                                              "FIBER-STATE" "FIBER-ALIVE-P" "FIBER-CARRIER-THREAD" "FIBER-YIELD"
                                              "FIBER-JOIN" "FIBER-RESULT" "FIBER-ERROR-P" "SCHEDULER-GROUP-P"
@@ -989,7 +990,7 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :install-code 2 (inputs (cdr x) vars)))
                ((and thread-op (eq (car x) thread-op))
                 (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
-                  (when (eql (second x) 6) (emit :poll))
+                  (when (member (second x) '(6 17)) (emit :poll))
                   result))
                ((eq (car x) run-worker)
                 ;; The buffer helper only stages a request. Transfer the

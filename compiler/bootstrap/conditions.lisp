@@ -387,6 +387,8 @@
   (let ((pkg (lookup-package (session-world s) "EGCL-FIBER")))
     (when pkg
       (register-condition s
+        (list nil (intern "FIBER-CANCELLED" pkg) (list (standard-name s "ERROR")) nil) t)
+      (register-condition s
         (list nil (intern "FIBER-ERROR" pkg) (list (standard-name s "ERROR"))
               '((:fiber :initarg :fiber :initform nil) (:cause :initarg :cause :initform nil))) t))))
 
