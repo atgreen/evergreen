@@ -275,6 +275,7 @@ slots. Assign each ID before following any edge, including backedges."
            (packages (world-package-library (session-world s)))
            (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" (lookup-package (session-world s) "EGCL-PRIM")))
            (copy-octets (find-symbol "COPY-OCTETS" (lookup-package (session-world s) "EGCL-PRIM")))
+           (run-worker (intern "%CALL-ON-WORKER" (lookup-package (session-world s) "EGCL-PRIM")))
            (adler (find-symbol "ADLER32-BLOCK" (lookup-package (session-world s) "EGCL-PRIM")))
            (installer (find-symbol "INSTALL-CODE" (lookup-package (session-world s) "EGCL-PRIM")))
            (numeric-primitives
@@ -962,6 +963,13 @@ slots. Assign each ID before following any edge, including backedges."
                 (unless (= (length x) 6)
                   (error "COPY-OCTETS needs target, offset, source, offset and count"))
                 (apply #'new :install-code 2 (inputs (cdr x) vars)))
+               ((eq (car x) run-worker)
+                ;; The buffer helper only stages a request. Transfer the
+                ;; heap at the mapped poll and consume the rooted result.
+                (destructuring-bind (thunk) (cdr x)
+                  (new :process-env 31 (expr thunk vars))
+                  (emit :poll)
+                  (new :process-env 32)))
                ((eq (car x) adler)
                 (unless (= (length x) 5)
                   (error "ADLER32-BLOCK needs octets, start, end and checksum"))
@@ -1189,7 +1197,7 @@ slots. Assign each ID before following any edge, including backedges."
                (when (eq name (standard-name s "FMAKUNBOUND"))
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
-               (when (and name (not (eq name pinned-index)) (not (eq name installer)) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+               (when (and name (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer)) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure

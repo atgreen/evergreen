@@ -24,6 +24,26 @@
 (loop for n in '(7 8 9 382 383 384 385 1021) do
   (save-test (format nil "CLEAR-~D" n) 600 1 3 (+ 3 n)
              `((1 :poll) (2 :return 0 1 2 3 ,(+ 2 n))) 1))
+(save-test "THREAD-RETURN" 602 1 0 2
+           '((1 :environment 0) (2 :poll) (3 :constant 1 99) (4 :return 0 1)))
+;; While parked, only the dynamic binding and saved value packet keep
+;; operands 2 and 3 alive. Collect again before consuming the worker result.
+(save-test "THREAD-PARK" 604 1 4 6
+           '((1 :bind-special 2 0) (2 :save-values 3)
+             (3 :process-env 4 31 0) (4 :constant 0 0)
+             (5 :constant 2 0) (6 :constant 3 0)
+             (7 :poll) (8 :poll) (9 :process-env 4 32)
+             (10 :read-special 2 0) (11 :unbind-special)
+             (12 :bind-values 3) (13 :read-special 5 0)
+             (14 :return 1 2 3 4 5)))
+(save-test "THREAD-CHILD" 605 1 0 2
+           '((1 :environment 0) (2 :poll) (3 :constant 1 123)
+             (4 :write-special 1 0) (5 :return 0)))
+(save-test "THREAD-ESCAPE" 606 1 0 1
+           '((1 :environment 0) (2 :poll) (3 :save-values 0)
+             (4 :throw 0) (5 :return)))
+(save-test "THREAD-EMPTY" 603 1 0 1
+           '((1 :poll) (2 :return)))
 (save-test "CLEAR-REST" 601 1 1 391
            '((1 :environment 1) (2 :bind-values 2)
              (3 :poll) (4 :return 1 2 0 390)) 0 t)

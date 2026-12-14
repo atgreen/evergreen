@@ -10,21 +10,35 @@ pub(crate) struct CodeRange<'a> {
     pub metadata: &'a Metadata,
 }
 
-/// Walk from the polling body to the bottom adapter. Collect all locations
-/// before invoking the mutator so bad metadata cannot cause a partial update.
-/// Return the number of managed callers above the polling frame.
+pub(crate) struct Homes {
+    locations: Vec<*mut usize>,
+    pub callers: usize,
+}
+
+impl Homes {
+    pub fn visit(self, visitor: impl FnOnce(&mut [usize])) {
+        // The caller keeps the stack suspended through writeback. No
+        // references to code metadata survive into the callback.
+        let mut values: Vec<_> = self.locations.iter().map(|p| unsafe { p.read() }).collect();
+        visitor(&mut values);
+        for (p, v) in self.locations.into_iter().zip(values) {
+            unsafe { p.write(v) };
+        }
+    }
+}
+
+/// Validate every frame before publishing any of its root locations.
 ///
 /// # Safety
 /// FP and host_fp must delimit a live, uncorrupted frame chain on the
 /// current thread. All PCs must belong to trusted fixed-home bodies.
-/// No managed code may run while the homes are being visited.
-pub(crate) unsafe fn visit<'a>(
+/// Keep this activation suspended until the returned homes are consumed.
+pub(crate) unsafe fn suspend<'a>(
     mut fp: usize,
     mut pc: usize,
     host_fp: usize,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
-    visitor: &mut dyn FnMut(&mut [usize]),
-) -> Result<usize, ()> {
+) -> Result<Homes, ()> {
     let mut callers = 0;
     let mut locations = Vec::new();
     let mut parent_size = None;
@@ -100,14 +114,5 @@ pub(crate) unsafe fn visit<'a>(
         pc = unsafe { base.add(1).read() };
         fp = next;
     }
-    // All slots are initialized and the native frames remain suspended.
-    let mut values: Vec<_> = locations.iter().map(|p| unsafe { p.read() }).collect();
-    visitor(&mut values);
-    for (p, v) in locations.into_iter().zip(values) {
-        // Only the current thread owns these stack slots.
-        unsafe {
-            p.write(v);
-        }
-    }
-    Ok(callers)
+    Ok(Homes { locations, callers })
 }
