@@ -770,3 +770,32 @@ five-run cached medians of 490.5 ms for EGCL and 149.4 ms for SBCL,
 excluding startup. Single clean builds including load took 13.39
 and 1.50 seconds. These observations cannot establish a compilation
 speedup.
+
+### Reusing the decoded node table
+
+The 779 EMG1 headers in the Babel cache describe 407,477 nodes.
+Taking ownership of the node vectors avoids another 3,259,816 bytes
+of tagged array slots on Linux x86-64, excluding headers and padding.
+This is a count of eliminated slots. It does not measure RSS.
+
+[Reuse alone](babel-literal-reuse-pairs.csv) against badff7d gave
+529.0 and 523.1 ms median cached request times in 21 CPU 3 pairs.
+The median paired ratio was 0.9935 (95% bootstrap interval
+0.9830–0.9976). [Reuse plus avoiding duplicate symbol lookups](babel-literal-pairs.csv)
+against the same baseline gave 523.6 and 518.8 ms in a separate
+21 pairs, ratio 0.9866 (0.9768–0.9994). Including the UTF-8 check
+gave 528.0 and 523.0 ms, ratio 0.9869 (0.9773–0.9988). These small
+effects are sensitive to placement. The two experiments do not isolate
+the cost of symbol lookup alone.
+
+[CPU 5 instrumentation](babel-literal-phases.csv) still reported eight
+collections in each cached process. Six occurred inside FASL loads,
+up from five. A separate build_pair.py run on CPU 6 confirmed that
+all 51 files matched except for the compiler fingerprint.
+
+In a [separate CPU 3 comparison](babel-literal-cpu3.csv) the five
+cached requests per implementation gave medians of 516.5 ms for EGCL
+and 156.4 ms for SBCL. One clean build each took 14.01 and 1.56 s.
+Other tests ran on this host. Use the paired observations to assess
+the change, and draw no conclusion about compilation speed from
+these individual builds.

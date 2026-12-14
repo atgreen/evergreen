@@ -61,12 +61,15 @@
 (defun target-symbol (world package name &optional internal)
   (let ((pkg (if package (lookup-package world package) (world-current world))))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
+      ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a
+      ;; hit, register keywords in this world and enforce package access.
       (cond ((eq pkg (find-package :keyword))
-             (setf (gethash name (world-keywords world)) (intern name pkg)))
+             (setf (gethash name (world-keywords world))
+                   (if status symbol (intern name pkg))))
             ((eq status :external) symbol)
             ((and (or internal (null package))
                   (not (eq pkg (lookup-package world "CL"))))
-             (intern name pkg))
+             (if status (values symbol status) (intern name pkg)))
             (t (error "Unavailable target symbol ~A:~A"
                       (gethash pkg (world-names world)) name))))))
 

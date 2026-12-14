@@ -145,9 +145,26 @@
          (reused (materialize-literal w nodes t)))
     (assert (not (eq copy edges)))
     (assert (eq reused edges))
+    (assert (eq (aref nodes 0) reused))
     (dolist (root (list copy reused))
       (assert (eq (aref root 0) (aref root 1)))
       (assert (eq root (aref (aref root 0) 0))))))
+
+;; Packed leaves are values, even when their contents would be invalid
+;; graph indices. Only the consuming caller may take their storage.
+(let* ((w (make-world))
+       (bytes (make-array 2 :element-type '(unsigned-byte 8) :initial-contents '(255 0)))
+       (nodes (decode-metadata nil (encode-metadata w (vector bytes #*101 bytes))))
+       (octets (second (aref nodes 1))) (bits (second (aref nodes 2)))
+       (copy (materialize-literal w nodes)))
+  (assert (eq (aref copy 0) (aref copy 2)))
+  (setf (aref (aref copy 0) 0) 1 (bit (aref copy 1) 0) 0)
+  (let ((reused (materialize-literal w nodes t)))
+    (assert (eq (aref reused 0) octets))
+    (assert (eq (aref reused 1) bits))
+    (assert (eq (aref reused 2) octets))
+    (assert (equalp bytes octets))
+    (assert (equal bits #*101))))
 
 ;; A compact pair may resolve to a keyword-headed cycle. It must never
 ;; be mistaken for a table record during a later pass. Non-consuming

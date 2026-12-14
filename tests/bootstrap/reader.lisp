@@ -3,6 +3,22 @@
 (load "../../compiler/bootstrap/reader.lisp")
 (in-package #:egcl.xc)
 
+;; Lookup hits still have to distinguish an inherited NIL from a miss.
+(let ((w (make-world)))
+  (define-package w "LOOKUP" :use '("CL") :interns '("PRIVATE"))
+  (let ((private (find-symbol "PRIVATE" (lookup-package w "LOOKUP"))))
+    (assert (equal (multiple-value-list (target-symbol w "LOOKUP" "PRIVATE" t))
+                   (list private :internal)))
+    (assert (handler-case (progn (target-symbol w "LOOKUP" "PRIVATE") nil)
+              (error () t))))
+  (assert (equal (multiple-value-list (target-symbol w "LOOKUP" "NIL" t))
+                 '(nil :inherited)))
+  ;; An existing host keyword must become visible to this world.
+  (let ((key :lookup-hit-probe))
+    (remhash (symbol-name key) (world-keywords w))
+    (assert (eq key (target-symbol w "KEYWORD" (symbol-name key))))
+    (assert (eq key (gethash (symbol-name key) (world-keywords w))))))
+
 (let ((w (make-world)) (other (make-world)))
   (flet ((parse (s &optional (world w))
            (with-input-from-string (in s) (read-target world in))))

@@ -58,10 +58,16 @@ existing keyword opcodes and checks each instruction with the shared
 operand decoder in validation mode. It skips collecting SSA reads but
 still checks frame bounds, packet destinations and immediates.
 A temporary argument list grows to the largest arity
-in one action. Its suffixes are reused. After preflight the loader
-resolves each private vector in place, replacing indices with the
-corresponding objects after all shells exist. This also works for
-cyclic vectors. Non-consuming callers get independent shells.
+in one action. Its suffixes are reused.
+
+After preflight the loader consumes each action's private node vector
+as its object table. Integers are already final. Conses and general
+vectors keep their indices until every object has a shell. Resolve
+complex components before populating hash tables, then replace the
+indices in each pair and general vector once, including cycles. Bit
+and octet vectors hold data and never undergo index substitution.
+Replacing a symbol entry leaves the shared description intact for
+later actions. Non-consuming bootstrap callers get independent copies.
 
 In the symbol pool, strings import the image's private condition stack
 symbols and unbound marker. LOAD resolves these four names against the
