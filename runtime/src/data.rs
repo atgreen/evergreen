@@ -263,22 +263,25 @@ impl PackedString {
     }
 
     pub fn text(&self) -> String {
-        self.prefix(self.0[0].0[1] >> 1)
+        self.slice(0, self.0[0].0[1] >> 1).unwrap()
     }
 
-    pub(crate) fn prefix(&self, count: usize) -> String {
-        let count = count.min(self.0[0].0[1] >> 1);
-        match self.0[0].0[0] as u32 {
-            LATIN1_STRING_LAYOUT => self.unpack::<8>(count),
-            BMP_STRING_LAYOUT => self.unpack::<16>(count),
-            STRING_LAYOUT => self.unpack::<32>(count),
-            _ => unreachable!("invalid string layout"),
+    pub(crate) fn slice(&self, start: usize, count: usize) -> Option<String> {
+        let end = start.checked_add(count)?;
+        if end > self.0[0].0[1] >> 1 {
+            return None;
         }
+        Some(match self.0[0].0[0] as u32 {
+            LATIN1_STRING_LAYOUT => self.unpack::<8>(start, end),
+            BMP_STRING_LAYOUT => self.unpack::<16>(start, end),
+            STRING_LAYOUT => self.unpack::<32>(start, end),
+            _ => unreachable!("invalid string layout"),
+        })
     }
 
-    fn unpack<const BITS: usize>(&self, count: usize) -> String {
+    fn unpack<const BITS: usize>(&self, start: usize, end: usize) -> String {
         let per_word = 64 / BITS;
-        (0..count)
+        (start..end)
             .map(|i| {
                 let word = i / per_word;
                 let bits = self.0[1 + word / 2].0[word % 2] >> lane_shift::<BITS>(i);

@@ -114,7 +114,8 @@
         (cons (world-sequence-package w) '("%SET-ELT"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
-                                        "%ARRAY-DIMENSIONS" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
+                                        "%ARRAY-DIMENSIONS" "%ARRAY-DISPLACEMENT" "%DISPLACED" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
+                                        "%VECTOR-PUSH" "%VECTOR-PUSH-EXTEND" "%VECTOR-POP" "%BIT" "%SBIT" "%SET-BIT" "%SET-SBIT"
                                         "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE"

@@ -53,8 +53,12 @@
 
 (defun hide-child (v)
   ;; Return before collecting so only the slot on the second card keeps
-  ;; the freshly formatted string and its enclosing vector reachable.
-  (setf (aref v 63) (vector (format nil "live~D" 7)))
+  ;; the fresh string and its enclosing vector reachable. Allocate just
+  ;; that string so formatter initialization cannot affect move counts.
+  (let ((child (make-string 5)))
+    (setf (char child 0) #\l (char child 1) #\i (char child 2) #\v
+          (char child 3) #\e (char child 4) #\7)
+    (setf (aref v 63) (vector child)))
   nil)
 
 (defun hidden-child ()

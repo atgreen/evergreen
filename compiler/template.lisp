@@ -172,21 +172,60 @@
   (octets c #x0f #x83)
   (reference c 0 failure))
 
-(defun unwrap-vector (c &optional length-done)
-  ;; An instance with the reserved layout holds storage and tagged fill.
-  ;; Return the logical length early only for LENGTH on an active fill.
-  (let ((plain (gensym)) (storage (gensym)))
+(defun unwrap-vector (c &optional size-done logical)
+  ;; Type predicates follow the entire chain. Size queries stop at the
+  ;; first descriptor, regardless of any fill pointer on its parent.
+  (let ((again (gensym)) (plain (gensym)) (capacity (gensym)))
+    (mark-label c again)
     (check-rax-tag c +instance-tag+ plain)
     (octets c #x83 #x78 (ldb (byte 8 0) (- +instance-tag+)) +adjustable-vector-layout+ #x0f #x85)
     (reference c 0 plain)
-    (when length-done
-      (octets c #x4c #x8b #x58 (- 16 +instance-tag+) #x4d #x3b #x5f +exec-nil+ #x0f #x84)
-      (reference c 0 storage)
-      (octets c #x4c #x89 #xd8 #xe9)
-      (reference c 0 length-done)
-      (mark-label c storage))
-    (octets c #x48 #x8b #x40 (- 8 +instance-tag+))
+    (cond (size-done
+           (when logical
+             (octets c #x4c #x8b #x58 (- 16 +instance-tag+) #x4d #x3b #x5f +exec-nil+ #x0f #x84)
+             (reference c 0 capacity)
+             (octets c #x4c #x89 #xd8 #xe9)
+             (reference c 0 size-done)
+             (mark-label c capacity))
+           (octets c #x48 #x8b #x40 (- 32 +instance-tag+) #xe9)
+           (reference c 0 size-done))
+          (t (octets c #x48 #x8b #x40 (- 8 +instance-tag+) #xe9)
+             (reference c 0 again)))
     (mark-label c plain)))
+
+(defun resolve-array-index (c load-index failure)
+  ;; Keep the physical owner in RAX and a tagged index in R11. No
+  ;; interior pointer crosses a call. The private storage link is always
+  ;; either another descriptor or a heap payload, even after growth.
+  (let ((wrapper (gensym)) (again (gensym)) (owned (gensym)) (done (gensym)))
+    (check-rax-tag c +heap-tag+ wrapper)
+    (funcall load-index)
+    (octets c #xe9)
+    (reference c 0 done)
+    (mark-label c wrapper)
+    (octets c #x41 #x83 #xfb +instance-tag+ #x0f #x85)
+    (reference c 0 failure)
+    (funcall load-index)
+    (mark-label c again)
+    (octets c #x83 #x78 (ldb (byte 8 0) (- +instance-tag+)) +adjustable-vector-layout+ #x0f #x85)
+    (reference c 0 failure)
+    (octets c #x4c #x3b #x58 (- 32 +instance-tag+) #x0f #x83)
+    (reference c 0 failure)
+    ;; NIL is odd. Only displaced descriptors have a fixnum offset.
+    (octets c #xf6 #x40 (- 40 +instance-tag+) +fixnum-mask+ #x0f #x85)
+    (reference c 0 owned)
+    (octets c #x4c #x03 #x58 (- 40 +instance-tag+))
+    (mark-label c owned)
+    (assert (and (= 0 (logand 2 +instance-tag+)) (= 2 (logand 2 +heap-tag+))))
+    (octets c #x48 #x8b #x40 (- 8 +instance-tag+) #xa8 2 #x0f #x84)
+    (reference c 0 again)
+    (mark-label c done)))
+
+(defun check-string-layout (c failure)
+  ;; The heap tag is already checked. Preserve the resolved R11 index.
+  (dolist (bound (list (cons +string-layout+ #x82) (cons +bmp-string-layout+ #x87)))
+    (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) (car bound) #x0f (cdr bound))
+    (reference c 0 failure)))
 
 (defun check-octet-vector (c failure)
   (unwrap-vector c)
@@ -261,15 +300,15 @@
         ((/= layout +simple-vector-layout+) (octets c #xc1 #xe0 4 #x83 #xc8 +character-tag+))))
 
 (defun emit-string-ref (c load-index failure &optional unwrapped)
-  (unless unwrapped (unwrap-vector c))
+  (unless unwrapped (resolve-array-index c load-index failure))
   (let ((narrow (gensym)) (medium (gensym)) (tag (gensym)))
     (flet ((branch (cc label)
              (if cc (octets c #x0f cc) (octets c #xe9))
              (reference c 0 label))
            (compare-layout (layout)
              (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout)))
-      (check-simple-string c failure)
-      (check-array-index c load-index failure)
+      (check-string-layout c failure)
+      (check-array-index c (lambda ()) failure)
       (compare-layout +latin1-string-layout+)
       (branch #x84 narrow)
       (compare-layout +bmp-string-layout+)
@@ -559,10 +598,10 @@
   ;; Stack arguments are a temporary contiguous slice in source order.
   (let ((n (length inputs)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
-    (dolist (h (reverse (if owner-in-rax (cdr inputs) inputs)))
+    (dolist (h (reverse (if owner-in-rax (cddr inputs) inputs)))
       (assert (<= 0 h (1- homes)))
       (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))
-    (when owner-in-rax (octets c #x50))
+    (when owner-in-rax (octets c #x41 #x53 #x50)) ; resolved R11 index, RAX owner
     (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
     (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
     (octets c #x41 #xff #x97) (little c helper 4)
@@ -581,9 +620,12 @@
                (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout #x0f #x84)
                (reference c 0 label))
              (jump (label) (octets c #xe9) (reference c 0 label))
-             (index () (check-array-index c load-index failure)))
-      (unless (member op '(:svref :svstore)) (unwrap-vector c (and logical done)))
-      (check-rax-tag c +heap-tag+ failure)
+             (index () (check-array-index c (lambda ()) failure)))
+      (case op
+        (:array-size (unwrap-vector c done logical) (check-rax-tag c +heap-tag+ failure))
+        ((:svref :svstore) (check-rax-tag c +heap-tag+ failure) (funcall load-index))
+        (otherwise (resolve-array-index c load-index failure)))
+      (when (eq op :char-store) (check-string-layout c failure))
       (if-layout +simple-vector-layout+ words)
       (case op
         (:array-size
@@ -597,7 +639,7 @@
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
                  (store-character
-                  (check-simple-string c failure)
+                  (check-string-layout c failure)
                   (index)
                   (funcall store-character)
                   (jump done))
@@ -674,14 +716,13 @@
       ((:store :svstore :char-store)
        (destructuring-bind (owner index value) inputs
          (load-input 0 owner)
-         (when (eq mode :char-store) (unwrap-vector c) (check-simple-string c failure))
          (emit-vector-access c mode (lambda () (load-input 11 index)) failure
                              :store-character
                              (lambda ()
-                               ;; Preserve the unwrapped string in RAX.
-                               (load-input 11 value)
-                               (octets c #x41 #x83 #xe3 +tag-mask+
-                                         #x41 #x83 #xfb +character-tag+ #x0f #x85)
+                               ;; Preserve the resolved owner and index.
+                               (load-input 2 value)
+                               (octets c #x83 #xe2 +tag-mask+
+                                         #x83 #xfa +character-tag+ #x0f #x85)
                                (reference c 0 failure)
                                (emit-buffer-call c +exec-store-slot+ 1 inputs homes transfer
                                                  :owner-in-rax t))

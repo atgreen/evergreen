@@ -240,7 +240,7 @@ impl Objects {
 
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
         let count = u32::try_from(slots.len()).ok()?.checked_add(1)?;
-        if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 4))
+        if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 6))
             || self.sizes.get(&layout).is_some_and(|&n| n != count)
         {
             return None;
@@ -299,21 +299,33 @@ impl Objects {
         self.young(value).or_else(|| self.old.get(&value))
     }
 
-    pub fn text(&self, value: usize) -> Option<String> {
-        match self.get(value)? {
-            Object::String(s) => Some(s.text()),
-            Object::Slots(words) if words[0].0[0] as u32 == ADJUSTABLE_VECTOR_LAYOUT => {
-                let Object::String(storage) = self.get(self.read(value, 0)?)? else {
-                    return None;
-                };
-                let fill = self.read(value, 1)?;
-                Some(if fill & crate::abi::FIXNUM_MASK as usize == 0 {
-                    storage.prefix(fill >> 1)
-                } else {
-                    storage.text()
-                })
+    pub fn text(&self, mut value: usize) -> Option<String> {
+        let mut offset = 0usize;
+        let mut length = None;
+        loop {
+            match self.get(value)? {
+                Object::String(s) => {
+                    return match length {
+                        Some(n) => s.slice(offset, n),
+                        None => Some(s.text()),
+                    };
+                }
+                Object::Slots(words) if words[0].0[0] as u32 == ADJUSTABLE_VECTOR_LAYOUT => {
+                    // Parent fill pointers do not restrict storage shared by a view.
+                    let capacity = self.read(value, 3)? >> 1;
+                    let fill = self.read(value, 1)?;
+                    let n = *length.get_or_insert(if fill & 1 == 0 { fill >> 1 } else { capacity });
+                    if offset.checked_add(n)? > capacity {
+                        return None;
+                    }
+                    let displacement = self.read(value, 4)?;
+                    if displacement & 1 == 0 {
+                        offset = offset.checked_add(displacement >> 1)?;
+                    }
+                    value = self.read(value, 0)?;
+                }
+                _ => return None,
             }
-            _ => None,
         }
     }
 

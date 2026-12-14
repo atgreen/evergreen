@@ -233,6 +233,9 @@ impl ConsSpace {
                     }
                     CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
                     SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
+                    ADJUSTABLE_VECTOR_LAYOUT if count != 6 => {
+                        return Err("bad vector descriptor".into());
+                    }
                     _ => {
                         if layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT {
                             heap.objects.sizes.insert(layout, count as u32);

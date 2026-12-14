@@ -190,8 +190,12 @@ values. VECTOR evaluates its elements left to right. MAKE-ARRAY takes a
 single fixnum dimension, an optional literal element type T, CHARACTER or
 `'(unsigned-byte 8)` and an optional `:initial-element`. The preview
 initializes general elements to NIL and octets to zero by default.
-General and octet vectors accept `:adjustable` and `:fill-pointer`. Displacement
-and `:initial-contents` remain outside this path.
+General and specialized vectors accept `:adjustable` and `:fill-pointer`.
+[Displaced arrays](../tests/preview/displaced.lisp) alias the backing array
+at the supplied index offset. ARRAY-DISPLACEMENT returns the immediate
+parent and offset. A view follows its parent through storage growth.
+Extending the view beyond its own capacity copies its elements into
+owned storage. Only rank-one arrays are supported.
 
 [Adjustable vectors](../tests/preview/adjustable.lisp) keep their identity
 when VECTOR-PUSH-EXTEND grows their storage. The [target library](../lisp/vectors.lisp)
@@ -538,14 +542,14 @@ target/release/egcl --tier T2 --eval '(char-code (char "aλ😀" 2))'
 
 This returns 128512. CHAR and SCHAR index Unicode scalars in all three
 [literal widths](representation.md#headers-layout-lifetime-and-identity-hashes)
-and in generated strings. Both use the same bounds-checked operation
-because all preview strings are simple. T2 can read packed bytes directly.
+and in generated strings. CHAR follows displaced storage links while
+SCHAR requires a simple string. T2 can read packed bytes directly.
 An AREF specialized for simple vectors transfers to T1 on a layout miss.
 MAKE-STRING and MAKE-ARRAY with literal element type CHARACTER allocate
 [mutable strings](../tests/preview/mutable-strings.lisp) with full-width
 scalar storage. CHAR, SCHAR and AREF accept SETF on managed strings.
 A literal remains read-only even when its elements occupy 32 bits.
-Displaced and adjustable character arrays are still unsupported.
+Printing a displaced string respects its own fill pointer.
 
 The reader accepts a single literal character such as `#\a` or `#\😀`,
 plus Space, Newline, Linefeed, Tab, Return, Page, Backspace and Rubout after

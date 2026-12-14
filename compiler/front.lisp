@@ -141,6 +141,7 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
     (let* ((w (session-world s)) (op (symbol-name name))
            (pkg (cond ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
+                      ((equal op "ARRAY-DISPLACEMENT") (world-vector-package w))
                       ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
                                     "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
                                     "OPEN-STREAM-P" "FINISH-OUTPUT"
@@ -280,7 +281,7 @@ slots. Assign each ID before following any edge, including backedges."
            (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
            (vector-functions (mapcar (lambda (name) (standard-name s name))
                                      '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
-                                       "ARRAY-DIMENSIONS" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
+                                       "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
            (array-operators (mapcar (lambda (name) (standard-name s name))
                                     '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF")))
            (notinline nil)
@@ -430,7 +431,9 @@ slots. Assign each ID before following any edge, including backedges."
                             ((and (not stringp) (or (eq value t) (equal value '(quote t)))))
                             (t (setf mode :dynamic)
                                (push (cons key value) forms))))
-                     (:displaced-to (when (or stringp value) (error "Unsupported array option ~S" key)))
+                     ((:displaced-to :displaced-index-offset)
+                      (when stringp (error "Invalid MAKE-STRING option ~S" key))
+                      (push (cons key value) forms))
                      (otherwise (error "Unsupported MAKE-ARRAY option ~S" key))))
                  ;; Snapshot every dynamic argument in source order before allocating.
                  (let* ((ordered (reverse forms))
@@ -446,11 +449,26 @@ slots. Assign each ID before following any edge, including backedges."
                    (let* ((length (if (or stringp (integerp size)) (car args)
                                       (vector-dimension (car args))))
                           (storage
-                            (if (eq mode :dynamic)
+                            (cond
+                              ((or (assoc :displaced-to homes) (assoc :displaced-index-offset homes))
+                               (return-from make-array-call
+                                 (library-call "%DISPLACED"
+                                   (list length
+                                         (or (cdr (assoc :element-type homes))
+                                             (constant (ecase mode
+                                                         (:fill t) (:octets '(unsigned-byte 8))
+                                                         (:bits (standard-name s "BIT"))
+                                                         (:string (standard-name s "CHARACTER")))))
+                                         (or (cdr (assoc :displaced-to homes)) (constant nil))
+                                         (or (cdr (assoc :displaced-index-offset homes)) (constant 0))
+                                         (or fill (constant nil)) (or adjustable (constant nil))
+                                         initial (constant (if (assoc :initial-element homes) t nil))
+                                         (or contents (constant nil)) (constant (if contents t nil))))))
+                              ((eq mode :dynamic)
                                 (library-call "%TYPED-STORAGE"
                                   (list length (cdr (assoc :element-type homes)) initial
-                                        (constant (if (assoc :initial-element homes) t nil))))
-                                (progn (emit :poll) (new :vector-call mode length initial)))))
+                                        (constant (if (assoc :initial-element homes) t nil)))))
+                              (t (emit :poll) (new :vector-call mode length initial)))))
                      (when contents
                        (setf storage (library-call "%INITIALIZE" (list storage contents))))
                      (if (or fill adjustable)
@@ -1543,7 +1561,7 @@ slots. Assign each ID before following any edge, including backedges."
                            (progn
                              (assert (equal (mapcar (lambda (slot) (symbol-name (getf slot :name)))
                                                     (getf plan :slots))
-                                            '("STORAGE" "FILL" "ADJUSTABLE")))
+                                            '("STORAGE" "FILL" "ADJUSTABLE" "CAPACITY" "OFFSET")))
                              egcl.abi::+adjustable-vector-layout+)
                            id))
                      (gethash name fields)

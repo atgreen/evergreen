@@ -129,6 +129,21 @@ with tempfile.TemporaryDirectory() as directory:
   (list s (funcall #'row-major-aref s 0)))
 """)
     assert output == ["((4) 1 17 17 1)", "(255 0)", '("aλ" #\\a)'], output
+    output = run("""(let* ((a (make-array 3 :adjustable t :fill-pointer t :initial-element 1))
+       (v (make-array '(2) :displaced-to a :displaced-index-offset 1))
+       (w (make-array 1 :displaced-to v)))
+  (vector-push-extend 2 a)
+  (setf (aref w 0) 9)
+  (multiple-value-bind (base offset) (array-displacement v)
+    (list (eq a base) offset (aref a 1) (array-total-size v)
+          (eq v (array-displacement w)) (multiple-value-list (array-displacement a)))))
+(let* ((s (make-array 4 :element-type 'character :initial-element #\\a :fill-pointer 1))
+       (v (make-array 3 :element-type 'character :displaced-to s :displaced-index-offset 1
+                        :fill-pointer 2)))
+  (setf (char v 0) #\\λ)
+  (list v (char s 1) (length s) (array-total-size v)))
+""")
+    assert output == ["(T 1 9 2 T (NIL 0))", '("λa" #\\λ 1 3)'], output
     output = run("""(let ((xs (list 1 2)) (i -1))
   (list (setf (elt xs (incf i)) (+ 10 i)) i xs))
 (let ((a (vector 1 2)) (b (list 3 4)))

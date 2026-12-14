@@ -516,6 +516,14 @@ Mode 3 records an unsupported control and starts the pending transfer.
 The native unit plan count is reserved and must be zero. Literal plans
 live in the normal traced literal graph.
 
+Primitive version 44 extends layout 9 to six words including its header.
+The five traced slots hold immediate backing storage, fill pointer or
+NIL, adjustability, tagged capacity and tagged offset or NIL for owned
+storage. A zero offset still denotes displacement. Resolve each array
+index against the view capacity before adding its offset. The store
+barrier receives the final backing object and physical index. No
+interior address survives a poll.
+
 At execution offset 343 a byte records a poll request for the preview
 x86-64 T2 exit check. Allocation pressure, a forced collection or an
 active recovery route sets it. The callback at offset 80 can remain
@@ -525,7 +533,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 43. Layout 12 identifies packed bit vectors.
+primitive version 44. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

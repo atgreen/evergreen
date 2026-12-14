@@ -1357,9 +1357,41 @@ fn adjustable_vectors() {
             "bad-byte",
         ] {
             let trace = call(entry, Err("type error"));
-            if tier == "T2" {
-                assert!(trace.contains("deoptimizations=1"), "{trace}");
-            }
+            // SVREF fails a speculative guard in the user body. The
+            // assigned library helpers signal their errors directly.
+            let exits = usize::from(tier == "T2" && entry == "bad-svref");
+            assert!(
+                trace.contains(&format!("deoptimizations={exits} ")),
+                "{trace}"
+            );
+        }
+    }
+}
+
+#[test]
+fn displaced_vectors() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/displaced.lisp"
+    );
+    for tier in ["T1", "T2", "allocated"] {
+        let call = |entry: &str, expected| {
+            checked_with_gc(
+                &["--tier", tier, "--entry", entry, "--script", script],
+                expected,
+                true,
+            )
+        };
+        call(
+            "main",
+            Ok(":FIRST\n:NEW\n:YOUNG\nT\n2\n1\n2\n5\n1\nNIL\n1\n2\nNIL\n:NEW\n:THIRD\n0\n"),
+        );
+        call(
+            "specialized",
+            Ok("254\n42\n1\n1\nT\nT\n#\\λ\n#\\é\n\"aaλéaa\"\n\"λé\"\n"),
+        );
+        for entry in ["overrun", "outside", "wrong-type"] {
+            call(entry, Err("type error"));
         }
     }
 }
