@@ -31,6 +31,18 @@
 (defvar *split-polls* t "Save allocated roots only when a standalone poll calls the runtime.")
 (defvar *select-data-moves* t "Enable allocated copies and constants in optimized jobs.")
 
+(defvar *select-leaves* t "Select noncalling operations with reserved scratch only.")
+
+(defun leaf-operation-p (op target)
+  (or (member op '(:nil :symbol :car :cdr :branch-nil :check-end
+                   :complex-real :complex-imag :double-low :double-high
+                   :bits-single :single-bits :char-code :code-char :tag-test
+                   :logand :ash-right))
+      (and (eq target :s390x) (member op '(:require-cons :character :string :literal :fixnum-test)))
+      (and (eq target :x64)
+           (member op '(:require-cons :character :string :literal :fixnum-test
+                        :array-size :svref)))))
+
 (defun select-operation (inst target analysis &optional guard-fixnums)
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
@@ -93,6 +105,20 @@
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode (if (eq op :add) :guard-add :guard-sub)
                         :inputs inputs :outputs outputs :clobbers '(:flags)))
+      ((and *select-leaves* (or analysis guard-fixnums) (leaf-operation-p op target))
+       ;; Read all inputs before committing the result. Error exits never
+       ;; rejoin. Scratch registers are outside the managed register bank.
+       (let* ((rhs (and analysis (eq op :logand)
+                        (second (gethash inst (range-analysis-inputs analysis)))))
+              (mask (and rhs (= (car rhs) (cdr rhs)) (typep (car rhs) '(signed-byte 31))
+                         (car rhs))))
+         (make-machine-op :source inst :opcode :leaf :outputs outputs
+                          :inputs (if mask (list (first inputs)) inputs) :immediate mask
+                          :clobbers (ecase target
+                                      (:s390x '(:r2 :r8 :flags))
+                                      (:x64 (if (eq op :ash-right) '(:rax :rcx :r11 :flags)
+                                              '(:rax :r11 :flags)))
+                                      (:arm64 '(:x0 :x9 :flags))))))
       (t
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.
@@ -129,7 +155,7 @@
                   when (member :single-scratch (machine-op-clobbers selected))
                     do (unless singles (setf singles (make-hash-table)))
                        (setf (gethash (instruction-id inst) singles) selected)
-                  unless (eq :template (machine-op-opcode selected))
+                  unless (member (machine-op-opcode selected) '(:template :leaf))
                     do (setf (gethash (instruction-id inst) sites) selected)
                   collect selected)))
     (make-machine-function :cfg cfg :regions regions :target target

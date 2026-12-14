@@ -234,6 +234,62 @@
         (emit-frame-exit-s390x c (core-function-homes core) nil id :before))
     (egcl.abi::mark-label c pass)))
 
+(defun encode-s390x-leaf (leaf context c homes load store)
+  (destructuring-bind (op args bad-list bad-arity bad-number) context
+    (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
+      (flet ((input (reg src)
+               (encode-assigned-move-s390x c homes load store (list :reg reg) src)))
+        (when inputs (input 2 (first inputs)))
+        (ecase op
+          (:nil (egcl.abi::s390-lg c 2 egcl.abi::+exec-nil+ 13))
+          ((:symbol :string :literal)
+           (let ((r (or (s390x-assigned-register dst) 2)))
+             (egcl.abi::octets c #xc4 (+ 8 (* 16 r))))
+           (egcl.abi::reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) (second args))
+           (when (s390x-assigned-register dst) (return-from encode-s390x-leaf)))
+          (:character
+           (egcl.abi::s390-load-constant c 2 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
+          ((:car :cdr :require-cons)
+           (egcl.abi::s390-check-tag c egcl.abi::+list-tag+ bad-list)
+           (if (eq op :require-cons)
+               (progn (egcl.abi::s390-compare-nil c 2) (egcl.abi::s390-branch c 8 bad-arity))
+               (egcl.abi::s390-lg c 2 (- (if (eq op :car) egcl.abi::+car-offset+
+                                             egcl.abi::+cdr-offset+) egcl.abi::+list-tag+) 2)))
+          ((:check-end :branch-nil)
+           (egcl.abi::s390-compare-nil c 2)
+           (if (eq op :branch-nil) (egcl.abi::s390-branch c 8 (second args))
+               (egcl.abi::s390-branch c 7 bad-arity)))
+          (:tag-test (egcl.abi::s390-tag-test c (fourth args) (lambda () (input 2 (second inputs)))))
+          (:fixnum-test (egcl.abi::s390-fixnum-test c (fourth args) (fifth args)
+                                                    (lambda () (input 2 (second inputs)))))
+          (:char-code (egcl.abi::s390-char-code c bad-list))
+          (:code-char (egcl.abi::s390-code-char c bad-list))
+          ((:single-bits :bits-single) (egcl.abi::s390-single-cast c op bad-list))
+          ((:logand :ash-right)
+           (input 8 (second inputs))
+           (s390x-test-fixnum c 2 bad-number)
+           (s390x-test-fixnum c 8 bad-number)
+           (if (eq op :logand)
+               (egcl.abi::s390-rre c #xb980 2 8)
+               (progn
+                 (egcl.abi::s390-ril c #xc2e 8 124)
+                 (egcl.abi::s390-branch c 2 bad-number)
+                 (egcl.abi::octets c #xeb #x88 0 1 0 #x0c    ; SRLG R8,R8,1
+                                     #xeb #x22 #x80 0 0 #x0a) ; SRAG R2,R2,0(R8)
+                 (egcl.abi::s390-ri c #xa57 2 -2))))
+          ((:complex-real :complex-imag :double-low :double-high)
+           (let ((double (member op '(:double-low :double-high))))
+             (egcl.abi::s390-check-tag c egcl.abi::+heap-tag+ bad-list)
+             (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
+             (egcl.abi::s390-ril c #xc2f 8 (if double egcl.abi::+double-layout+ egcl.abi::+complex-layout+))
+             (egcl.abi::s390-branch c 7 bad-list)
+             (if double
+                 (progn
+                   (egcl.abi::s390-rxy c #xe316 2 (- (if (eq op :double-low) 12 8) egcl.abi::+heap-tag+) 2)
+                   (egcl.abi::octets c #xeb #x22 0 1 0 #x0d))
+                 (egcl.abi::s390-lg c 2 (- (if (eq op :complex-real) 8 16) egcl.abi::+heap-tag+) 2)))))
+        (when dst (encode-assigned-move-s390x c homes load store dst '(:reg 2)))))))
+
 (defun emit-assigned-s390x (machine &key force-exit inline-encoder osr-entries)
   (assert (eq :s390x (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
@@ -278,6 +334,8 @@
                  (emit-recipe-exit-s390x c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
+                 (:leaf (encode-s390x-leaf (gethash id (move-schedule-leaves schedule))
+                                           bad-number c homes load store))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -340,4 +398,4 @@
        (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
        (+ homes (assignment-spill-count plan)) ops
        (core-function-minimum core) (core-function-rest-p core)
-       (machine-function-sites machine) #'encode nil #'shuffle))))
+       (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))

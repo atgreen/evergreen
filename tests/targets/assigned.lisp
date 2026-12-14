@@ -13,6 +13,8 @@
     (arm64-assembly (build-assigned-machine core id 1 :target :arm64 :bank bank))))
 
 (defun write-static-probes (out)
+  (loop for bank in '(nil (1) (1 2 3 4 5) (10 11 19 20 21)) for id from 9
+        do (write-string (arm-test-body id 2 5 (list-leaf-ops) bank) out))
   (write-string (arm-test-body 1 2 3 '((1 :call 2 0 1 0 0 1 1 1 0) (2 :return 2 0 1))) out)
   (let ((ops '((1 :constant 7 127) (2 :logand 0 0 7) (3 :logand 6 6 7)
                (4 :branch-eq 0 6 :leave) (5 :copy 7 6) (6 :label :leave)

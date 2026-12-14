@@ -1009,7 +1009,7 @@
       (s390-branch c 7 transfer))))
 
 (defun emit-baseline-s390x (definition revision arity homes operations
-                            &optional minimum rest-p selected encoder layout shuffle)
+                            &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable s390x object for the supported T1 subset."
   (declare (ignore layout))
   (check-type definition (integer 1 #xffffffff))
@@ -1132,7 +1132,10 @@
         (setf (gethash id seen) t)
         (resume id 0)
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-        (case (if replacement :selected op)
+        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+          (:leaf
+           (funcall shuffle :leaf id c #'load-home #'store-home
+                    (list op operands bad-list bad-arity bad-number)))
           (:inline-keep (assert shuffle))
           (:inline-guard
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))

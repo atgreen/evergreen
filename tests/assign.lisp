@@ -128,7 +128,8 @@
   (let* ((core (test-core 2 5 '((1 :constant 2 63) (2 :logand 0 0 2)
                                 (3 :logand 1 1 2) (8 :nil 2) (4 :add 3 0 1)
                                 (5 :poll) (6 :sub 4 0 1) (7 :return 3 4))))
-         (m (let ((*split-polls* nil)) (build-live-machine core 1 1 :target target)))
+         (m (let ((*split-polls* nil) (*select-leaves* nil)) ; force a home barrier at site 8
+              (build-live-machine core 1 1 :target target)))
          (bank (register-bank target))
          (one (assign-machine m :bank (subseq bank 0 1)))
          (full (assign-machine m))
@@ -205,6 +206,16 @@
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
+
+(loop for bank in '((2 3 6 7 8) nil (2) (12 13 14 2 8) (2 3 6 7 8)) for i from 0
+      for *select-leaves* = (plusp i)
+      for machine = (build-assigned-machine (test-core 2 5 (list-leaf-ops)) 920 1 :bank bank)
+      for schedule = (schedule-assignment machine) do
+        (assert (= (if *select-leaves* 6 0) (hash-table-count (move-schedule-leaves schedule))))
+        (loop for id from 1 to 6
+              do (assert (eq (not *select-leaves*)
+                             (not (null (member :all (machine-op-clobbers (live-site machine id))))))))
+        (save-assigned (format nil "LEAF-~D" i) machine))
 
 (load "../tests/closures.lisp")
 (closure-probes

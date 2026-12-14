@@ -12,6 +12,38 @@ _start:
     mov x9,#14
     str x9,[x28,#EGCL_EXEC_ARITY_ERROR]
 
+    // Two list cells, with NIL or a non-NIL tail. Test both edges
+    // while keeping X1's incoming value live across all four reads.
+    sub sp,sp,#32
+    .irp body,9,10,11,12
+    .irp tail,0,42
+    mov x0,#14
+    add x1,sp,#16+EGCL_LIST_TAG
+    stp x0,x1,[sp]
+    mov x0,#18
+    mov x1,#\tail
+    stp x0,x1,[sp,#16]
+    add x0,sp,#EGCL_LIST_TAG
+    mov x1,#66
+    mov x6,#2
+    bl egcl_body_\body
+    cbnz x8,fail
+    cmp x6,#3
+    b.ne fail
+    cmp x0,#14
+    b.ne fail
+    .if \tail
+    cbnz x1,fail
+    .else
+    cmp x1,#18
+    b.ne fail
+    .endif
+    cmp x2,#66
+    b.ne fail
+    .endr
+    .endr
+    add sp,sp,#32
+
     // Generated caller reverses the operands into arguments one and seven.
     mov x0,#20
     mov x1,#54

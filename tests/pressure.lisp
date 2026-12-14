@@ -31,3 +31,10 @@
          (other (remove-if (lambda (r) (member r regs)) (register-bank target))))
     (build-assigned-machine (prefix-core) 372 1 :target target :guard-fixnums t
                             :bank (append other (rest regs)))))
+
+(defun list-leaf-ops ()
+  ;; Keep the second argument live across a chain of checked list reads.
+  ;; Site 6 separates the straight-line prefix from the branch and join.
+  '((1 :car 2 0) (2 :cdr 3 0) (3 :car 4 3) (4 :cdr 3 3)
+    (5 :nil 0) (6 :branch-nil 3 done) (7 :copy 4 0)
+    (8 :label done) (9 :return 2 4 1)))

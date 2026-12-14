@@ -682,7 +682,9 @@ lets the overflow edge invert an in-place operation modulo word size."
 
 (defstruct assigned-comparison left right fixnum-mask)
 
-(defstruct move-schedule entry (before (make-hash-table)) (after (make-hash-table))
+(defstruct assigned-leaf inputs output)
+
+(defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
   (targets (make-hash-table)) (comparisons (make-hash-table))
   (poll-saves (make-hash-table)) stubs)
 
@@ -711,6 +713,17 @@ lets the overflow edge invert an in-place operation modulo word size."
           (dolist (op ops)
             (let* ((inst (machine-op-source op))
                    (moves (gethash (gethash op (live-plan-positions live)) splits)))
+              (when (eq :leaf (machine-op-opcode op))
+                (let ((at (gethash op (live-plan-positions live)))
+                      (dst (first (machine-op-outputs op))))
+                  (assert (null (rest (machine-op-outputs op))))
+                  (setf (gethash (instruction-id inst) (move-schedule-leaves schedule))
+                        (make-assigned-leaf
+                         :inputs (append (loop for name in (machine-op-inputs op)
+                                               collect (assigned-location allocation name at))
+                                         (when (machine-op-immediate op)
+                                           (list (list :immediate (machine-op-immediate op)))))
+                         :output (and dst (assigned-location allocation dst (+ at 2)))))))
               (when (and (eq :template (machine-op-opcode op))
                          (equal '(:flags) (machine-op-clobbers op)))
                 (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))

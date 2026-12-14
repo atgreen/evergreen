@@ -259,6 +259,86 @@
         (emit-frame-exit c (core-function-homes core) nil id :before))
     (egcl.abi::mark-label c pass)))
 
+(defun encode-x64-leaf (leaf context c homes load store)
+  (destructuring-bind (op args bad-list bad-arity bad-number) context
+    (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
+           (src (first inputs)) (r (or (x64-assigned-register dst) 0)))
+      (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+               (input (reg source)
+                 (encode-assigned-move c homes load store (list :reg reg) source))
+               (finish (reg)
+                 (encode-assigned-move c homes load store dst (list :reg reg)))
+               (branch (cc target)
+                 (emit #x0f cc) (egcl.abi::reference c 0 target))
+               (compare-nil (reg)
+                 (emit (if (> reg 7) #x4d #x49) #x3b (+ #x47 (* 8 (mod reg 8)))
+                       egcl.abi::+exec-nil+)))
+        (case op
+          ((:symbol :string :literal)
+           ;; A root load into RAX must immediately publish a frame slot.
+           (emit (if (> r 7) #x4c #x48) #x8b (+ 5 (* 8 (mod r 8))))
+           (egcl.abi::reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) (second args))
+           (finish r))
+          (:nil
+           (emit (if (> r 7) #x4d #x49) #x8b (+ #x47 (* 8 (mod r 8))) egcl.abi::+exec-nil+)
+           (finish r))
+          ((:branch-nil :check-end)
+           (let ((a (or (x64-assigned-register src) 0)))
+             (input a src)
+             (compare-nil a)
+             (if (eq op :branch-nil) (branch #x84 (second args)) (branch #x85 bad-arity))))
+          ((:car :cdr :require-cons)
+           (let ((a (or (x64-assigned-register src) 0)))
+             (input a src)
+             ;; R11D is reserved even if RDX holds a live argument.
+             (emit (if (> a 7) #x45 #x41) #x89 (+ #xc3 (* 8 (mod a 8)))
+                   #x41 #x83 #xe3 egcl.abi::+tag-mask+ #x41 #x83 #xfb egcl.abi::+list-tag+)
+             (branch #x85 bad-list)
+             (if (eq op :require-cons)
+                 (progn (compare-nil a) (branch #x84 bad-arity))
+                 (progn
+                   (emit (+ #x48 (if (> r 7) 4 0) (if (> a 7) 1 0))
+                         #x8b (+ #x40 (* 8 (mod r 8)) (mod a 8)))
+                   (when (= (mod a 8) 4) (emit #x24))
+                   (emit (ldb (byte 8 0) (- (if (eq op :car) egcl.abi::+car-offset+
+                                                egcl.abi::+cdr-offset+) egcl.abi::+list-tag+)))
+                   (finish r)))))
+          (otherwise
+           (when src (input 0 src))
+           (ecase op
+             (:character (egcl.abi::emit-character c (second args)))
+             (:tag-test (egcl.abi::emit-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
+             (:fixnum-test (egcl.abi::emit-fixnum-test c (fourth args) (fifth args)
+                                                       (lambda () (input 0 (second inputs)))))
+             (:char-code (egcl.abi::emit-char-code c bad-list))
+             (:code-char (egcl.abi::emit-code-char c bad-list))
+             ((:single-bits :bits-single) (egcl.abi::emit-single-cast c op bad-list))
+             ((:array-size :svref)
+              (egcl.abi::emit-vector-access c op (lambda () (input 11 (second inputs))) bad-list))
+             ((:logand :ash-right)
+              (emit #xa8 1) (branch #x85 bad-number)
+              (when (eq (first (second inputs)) :immediate)
+                (assert (eq op :logand))
+                (emit #x48 #x25)
+                (egcl.abi::little c (* 2 (second (second inputs))) 4)
+                (return-from encode-x64-leaf (finish 0)))
+              (input 11 (second inputs))
+              (emit #x41 #xf6 #xc3 1) (branch #x85 bad-number)
+              (if (eq op :logand) (emit #x4c #x21 #xd8)
+                  (progn (emit #x49 #x83 #xfb 124) (branch #x87 bad-number)
+                         (emit #x4c #x89 #xd9 #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe))))
+             ((:double-low :double-high :complex-real :complex-imag)
+              (let ((double (member op '(:double-low :double-high))))
+                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ bad-list)
+                (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                      (if double egcl.abi::+double-layout+ egcl.abi::+complex-layout+))
+                (branch #x85 bad-list)
+                (unless double (emit #x48))
+                (emit #x8b #x40 (- (case op (:double-high 12) (:complex-imag 16) (t 8))
+                                   egcl.abi::+heap-tag+))
+                (when double (emit #x48 #xd1 #xe0)))))
+           (finish 0)))))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
                                     return-barriers inline-encoder osr-entries)
   (assert (eq :x64 (machine-function-target machine)))
@@ -304,6 +384,9 @@
                  (emit-recipe-exit c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
+                 (:leaf
+                  (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
+                                   bad-number c homes load store))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -396,4 +479,4 @@
        (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
        (+ homes (assignment-spill-count plan)) ops
        (core-function-minimum core) (core-function-rest-p core)
-       (machine-function-sites machine) #'encode layout #'shuffle))))
+       (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)))))

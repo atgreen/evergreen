@@ -77,7 +77,6 @@ direct=()
 if [[ ${1:-} == --linux-x64-only ]]; then
     targets=(x86_64)
 elif [[ ${1:-} == --s390x ]]; then
-    # Big-endian bring-up: only the register and stack probe exists yet.
     targets=(s390x)
 elif [[ ${1:-} == --arm-direct ]]; then
     targets=()
@@ -103,6 +102,11 @@ for target in "${targets[@]}"; do
         run_arm aarch64
     elif [[ $target == s390x ]]; then
         run_s390x s390x
+        sbcl --script list-s390x.lisp "$out/abi.lisp" "$out"
+        clang --target=s390x-linux-gnu -I"$out" -c list-s390x.S -o "$out/list.o"
+        "$linker" -flavor gnu -static -e _start "$out/list.o" -o "$out/list"
+        run_s390x list
+        echo "s390x assigned list reads and branches passed"
     elif [[ $(uname -m) == "$target" ]]; then
         "$out/$target"
     else

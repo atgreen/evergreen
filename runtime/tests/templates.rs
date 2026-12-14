@@ -106,6 +106,7 @@ fn native_pipeline() {
     check_profile(&files);
     check_pruned_ssa(&files);
     check_assigned(&files);
+    check_list_leaves(&files);
     check_inline_recovery(&files);
     check_grouped_inline(&files);
     check_osr(&files);
@@ -1119,6 +1120,55 @@ fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
             }
         }
     }
+}
+
+fn check_list_leaves(files: &HashMap<String, Vec<u8>>) {
+    use iced_x86::{Decoder, DecoderOptions, Register};
+    let mut counts = Vec::new();
+    for i in 0..5 {
+        let mut w = Window::reserve(1).unwrap();
+        let id = w
+            .install(verify(&files[&format!("LEAF-{i}")]).unwrap())
+            .unwrap();
+        let nil = w.conses.nil();
+        for tail in [nil, 42] {
+            let next = w.conses.cons(18, tail).unwrap();
+            let head = w.conses.cons(14, next).unwrap();
+            assert_eq!(
+                unsafe { w.invoke(id, &[head, 66]) }.unwrap(),
+                [3, 14, if tail == nil { 18 } else { nil }, 66]
+            );
+        }
+        assert_eq!(
+            unsafe { w.invoke(id, &[nil, 66]) }.unwrap(),
+            [3, nil, nil, 66]
+        );
+        assert!(unsafe { w.invoke(id, &[42, 66]) }.is_err());
+        let pc = |site| {
+            w.metadata(id)
+                .unwrap()
+                .resumes
+                .iter()
+                .find(|r| r.operation == site && r.phase == Phase::Before)
+                .unwrap()
+                .pc as usize
+        };
+        let bytes = &w.text(id).unwrap()[pc(1)..pc(6)];
+        let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
+        let (mut instructions, mut frame) = (0, 0);
+        while decoder.can_decode() {
+            let ins = decoder.decode();
+            assert!(!ins.is_invalid());
+            instructions += 1;
+            if ins.memory_base() == Register::RBP {
+                frame += 1;
+            }
+        }
+        counts.push((instructions, frame));
+    }
+    eprintln!("List prefix (instructions, frame accesses) {counts:?}");
+    assert!(counts[4].0 < counts[0].0);
+    assert!(counts[4].1 < counts[0].1);
 }
 
 fn check_assigned(files: &HashMap<String, Vec<u8>>) {

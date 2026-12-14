@@ -995,12 +995,12 @@
             (loop repeat count do (octets code #x90))))))))
 
 (defun emit-baseline (definition revision arity homes operations
-                      &optional minimum rest-p selected encoder layout shuffle)
+                      &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
       (funcall *baseline-emitter* definition revision arity homes operations
-               minimum rest-p selected encoder layout shuffle)))
+               minimum rest-p selected encoder layout shuffle leaves)))
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
@@ -1117,7 +1117,10 @@
           (when (and layout (eq op :label)) (pad-block c layout id))
           (resume id 0)
           (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-          (ecase (if replacement :selected op)
+          (ecase (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+            (:leaf
+             (funcall shuffle :leaf id c #'load-home #'store-home
+                      (list op operands bad-list bad-arity bad-number)))
             (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
