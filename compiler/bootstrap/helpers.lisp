@@ -453,6 +453,10 @@
                 (world-input-package w))
         (import (list (intern "%INPUT-P" (world-input-package w)) (intern "%SEND-FILE" (world-input-package w)) (intern "%INPUT-BINARY" (world-input-package w)) (intern "%INPUT-MID-LINE" (world-input-package w))) (world-stream-package w))
         (import (intern "%STREAM-ENDPOINT" pkg) (world-stream-package w))
+        ;; The printer reports conditions for ~A and names them for ~S.
+        (import (list (condition-symbol s "%CONDITION-P") (condition-symbol s "%CONDITION-CLASSES")
+                      (condition-symbol s "%REPORT"))
+                (world-stream-package w))
         (import (intern "%CLOSE-OUTPUT" (world-stream-package w)) pkg))
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))
       ;; The compiler source cannot name private packages in the reader.

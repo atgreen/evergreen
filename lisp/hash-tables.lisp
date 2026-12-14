@@ -237,3 +237,9 @@
     (dotimes (i (length entries)) (setf (aref entries i) nil))
     (setf (%table-free table) nil (%table-count table) 0)
     table))
+
+;;; EQUAL objects share the EQUAL table hash. Tables never rehash by
+;;; ratio, so report SBCL's defaults.
+(defun %sxhash (object) (logand (%equal-hash object 4) 4611686018427387903))
+(defun %hash-table-rehash-size (table) (%require (%table-p table)) 1.5)
+(defun %hash-table-rehash-threshold (table) (%require (%table-p table)) 1.0)

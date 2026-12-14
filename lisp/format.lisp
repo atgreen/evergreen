@@ -196,7 +196,39 @@
         ((typep value 'ratio)
          (concatenate 'string (%integer-text (numerator value) 10) "/"
                       (%integer-text (denominator value) 10)))
+        ((complexp value)
+         (concatenate 'string "#C(" (%atom-text (realpart value) escape base control) " "
+                      (%atom-text (imagpart value) escape base control) ")"))
+        ((bit-vector-p value)
+         (let ((out (%open)))
+           (%send out "#*")
+           (dotimes (i (length value)) (%send out (if (eql (aref value i) 1) "1" "0")))
+           (%get-output-stream-string out)))
+        ((vectorp value) (%vector-text value escape base control))
+        ((hash-table-p value)
+         (concatenate 'string "#<HASH-TABLE :TEST " (%text-op 1 (hash-table-test value) nil)
+                      " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
+        ((packagep value)
+         (concatenate 'string "#<PACKAGE " (%quoted-text (package-name value)) ">"))
+        ((%condition-p value)
+         (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
+           (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
+        ((functionp value) "#<FUNCTION>")
+        ((streamp value) "#<STREAM>")
         (t (%invalid-format control))))
+
+;;; Elements print like FORMAT ~S or ~A arguments. Lists inside a
+;;; vector keep their own cycle check.
+(defun %vector-text (value escape base control)
+  (let ((out (%open)))
+    (%send out "#(")
+    (dotimes (i (length value))
+      (unless (eq i 0) (%send out " "))
+      (let ((v (aref value i)))
+        (%send out (if (consp v) (%list-text v escape control)
+                       (%atom-text v escape base control)))))
+    (%send out ")")
+    (%get-output-stream-string out)))
 
 (defun %list-text (value escape control)
   ;; Keep ancestors live until both edges are visited. Shared tails are

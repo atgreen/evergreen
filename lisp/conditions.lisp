@@ -113,6 +113,11 @@
     (return-from %report (format nil "Unbound variable ~S" (%cell-error-name condition))))
   (when (%match condition 'undefined-function)
     (return-from %report (format nil "Undefined function ~S" (%cell-error-name condition))))
+  (when (and (not (%condition-report condition)) (%match condition 'type-error)
+             (not (%match condition 'simple-condition)))
+    (return-from %report (format nil "The value ~S is not of type ~S"
+                                 (%type-error-datum condition)
+                                 (%type-error-expected-type condition))))
   (let ((report (%condition-report condition)))
     (if report
         (if (stringp report) report
@@ -243,3 +248,21 @@
               (make-condition 'type-error :datum datum :expected-type type))))
     (restart-case (error condition)
       (store-value (value) :report "Supply a replacement value." value))))
+
+;;; There is no interactive debugger. INVOKE-DEBUGGER reports the
+;;; condition and leaves through the same exit as an unhandled ERROR.
+(defun %invoke-debugger (condition)
+  (throw '%unhandled
+    (values '%unhandled (car (%condition-classes condition)) (%report condition))))
+
+(defun %cerror (continue-control datum &rest args)
+  (let ((condition (%coerce-condition datum args 'simple-error))
+        (text (apply #'format nil continue-control args)))
+    (restart-case (error condition)
+      (continue () :report (lambda (stream) (write-string text stream)) nil))))
+
+(defun %break (&optional (control "Break") &rest args)
+  (let ((condition (make-condition 'simple-condition :format-control control
+                                                     :format-arguments args)))
+    (restart-case (%invoke-debugger condition)
+      (continue () :report "Return from BREAK." nil))))

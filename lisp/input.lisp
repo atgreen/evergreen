@@ -232,3 +232,97 @@
             (setf (car tail) x tail (cdr tail))
             (setf (aref seq (+ start offset)) x))))
     limit))
+
+;;; Character pushback, readiness and stream properties. File streams
+;;; step back over the UTF-8 encoding of the unread character.
+(defun %input-endpoint (stream)
+  (if (%input-p stream) stream
+      (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+
+(defun %utf-8-length (ch)
+  (let ((code (char-code ch)))
+    (cond ((< code 128) 1) ((< code 2048) 2) ((< code 65536) 3) (t 4))))
+
+(defun %unread-char (ch &optional stream)
+  (let ((in (%input-endpoint stream)))
+    (if (not (%input-p in))
+        (%unread-char ch (car (concatenated-stream-streams in)))
+        (let ((source (%input-source in)))
+          (%check-character-input in)
+          (if (integerp source)
+              (%seek-input source (- (%seek-input source) (%utf-8-length ch)))
+              (progn
+                (%require (< (%input-start in) (%input-cursor in)))
+                (setf (%input-cursor in) (- (%input-cursor in) 1))))
+          nil))))
+
+;;; Only buffered standard input is known to be ready without blocking.
+(defun %listen (&optional stream)
+  (let ((in (%input-endpoint stream)))
+    (cond ((not (%input-p in))
+           (let ((inputs (concatenated-stream-streams in)))
+             (and inputs (%listen (car inputs)))))
+          ((%input-standard in) (not (eq (%input-cursor in) (%input-end in))))
+          ((integerp (%input-source in))
+           (if (%file-char in t nil nil) t nil))
+          (t (not (eq (%input-cursor in) (%input-end in)))))))
+
+(defun %read-char-no-hang (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (let ((in (%input-endpoint stream)))
+    (if (and (%input-p in) (%input-standard in) (not (%listen in)))
+        nil
+        (%read-char in errorp value))))
+
+(defun %clear-input (&optional stream)
+  (let ((in (%input-endpoint stream)))
+    (when (and (%input-p in) (%input-standard in))
+      (setf (%input-cursor in) (%input-end in)))
+    nil))
+
+(defun %file-length (stream)
+  (let ((in (%input-endpoint stream)))
+    (%require (and (%input-p in) (integerp (%input-source in))))
+    (let* ((source (%input-source in)) (here (%seek-input source))
+           (end (%seek-input source -1)))
+      (%seek-input source here)
+      end)))
+
+(defun %stream-element-type (stream)
+  (let ((in (if (%input-p stream) stream nil)))
+    (if (and (%input-p in) (%input-binary in)) '(unsigned-byte 8) 'character)))
+
+(defun %interactive-stream-p (stream)
+  (let ((in (if (%input-p stream) stream nil)))
+    (and (%input-p in) (%input-standard in) t)))
+
+;;; Ask on *QUERY-IO* until the reply starts with an accepted answer.
+(defun %ask (control args yes no)
+  (loop while t do
+    (when control
+      (fresh-line *query-io*)
+      (apply #'format *query-io* control args)
+      (write-string (if (equal yes "yes") " (yes or no) " " (y or n) ") *query-io*))
+    (let ((reply (string-trim " " (read-line *query-io*))))
+      (cond ((string-equal reply yes) (return-from %ask t))
+            ((string-equal reply no) (return-from %ask nil))
+            ((and (equal yes "y") (< 0 (length reply)))
+             (cond ((char-equal (char reply 0) #\y) (return-from %ask t))
+                   ((char-equal (char reply 0) #\n) (return-from %ask nil))))))
+    (format *query-io* "Please answer ~A or ~A.~%" yes no)))
+
+(defun %y-or-n-p (&optional control &rest args) (%ask control args "y" "n"))
+(defun %yes-or-no-p (&optional control &rest args) (%ask control args "yes" "no"))
+
+;;; Files are UTF-8 without a byte order mark.
+(defun %file-string-length (stream object)
+  (declare (ignore stream))
+  (if (characterp object)
+      (%utf-8-length object)
+      (let ((n 0))
+        (dotimes (i (length object) n)
+          (setf n (+ n (%utf-8-length (char object i))))))))
+
+(defun %stream-external-format (stream)
+  (declare (ignore stream))
+  :utf-8)

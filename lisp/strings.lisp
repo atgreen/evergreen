@@ -1,0 +1,175 @@
+;;; Character and string functions for the sequence library.
+;;; Case folding uses the Unicode pairs in case-table.lisp.
+
+(defun %char-int (c) (char-code c))
+
+(defun %upper-case-p (c) (not (eq (%char-downcase c) c)))
+(defun %lower-case-p (c) (not (eq (%char-upcase c) c)))
+(defun %both-case-p (c) (or (%upper-case-p c) (%lower-case-p c)))
+
+;;; Letters without case beyond Latin-1 need a Unicode category table.
+(defun %alpha-char-p (c)
+  (let ((code (char-code c)))
+    (or (typep code '(integer 65 90)) (typep code '(integer 97 122))
+        (and (> code 127) (or (eq code 170) (eq code 186) (%both-case-p c))))))
+
+(defun %alphanumericp (c)
+  (or (typep (char-code c) '(integer 48 57)) (%alpha-char-p c)))
+
+(defun %graphic-char-p (c)
+  (let ((code (char-code c)))
+    (or (typep code '(integer 32 126)) (> code 159))))
+
+(defun %standard-char-p (c)
+  (let ((code (char-code c)))
+    (or (typep code '(integer 32 126)) (eq code 10))))
+
+(defun %digit-char (weight &optional (radix 10))
+  (%require (typep radix '(integer 2 36)))
+  (if (and (typep weight '(integer 0 35)) (< weight radix))
+      (char "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" weight)
+      nil))
+
+;;; Names follow SBCL for the semi-standard and ASCII control characters.
+(defun %char-names ()
+  '((0 . "Nul") (1 . "Soh") (2 . "Stx") (3 . "Etx") (4 . "Eot") (5 . "Enq")
+    (6 . "Ack") (7 . "Bel") (8 . "Backspace") (9 . "Tab") (10 . "Newline")
+    (11 . "Vt") (12 . "Page") (13 . "Return") (14 . "So") (15 . "Si")
+    (16 . "Dle") (17 . "Dc1") (18 . "Dc2") (19 . "Dc3") (20 . "Dc4")
+    (21 . "Nak") (22 . "Syn") (23 . "Etb") (24 . "Can") (25 . "Em")
+    (26 . "Sub") (27 . "Esc") (28 . "Fs") (29 . "Gs") (30 . "Rs") (31 . "Us")
+    (32 . "Space") (127 . "Rubout")))
+
+(defun %char-name (c)
+  (let ((entry (%assoc-scan (lambda (code) (eq code (char-code c))) (%char-names) nil nil nil)))
+    (if entry (cdr entry) nil)))
+
+(defun %name-char (name)
+  (let* ((text (string name))
+         (entry (%assoc-scan (lambda (s) (%string-equal s text)) (%char-names) nil t nil)))
+    (cond (entry (code-char (car entry)))
+          ((%string-equal text "Linefeed") (code-char 10))
+          ((%string-equal text "Null") (code-char 0))
+          ((%string-equal text "Escape") (code-char 27))
+          ((%string-equal text "Delete") (code-char 127))
+          ((%string-equal text "Bell") (code-char 7))
+          ;; U+XXXX and UXXXX spell a code point in hexadecimal.
+          ((and (> (length text) 1) (%char-equal (char text 0) #\U))
+           (let* ((start (if (eq (char text 1) #\+) 2 1))
+                  (code (%parse-hex text start)))
+             (if code (code-char code) nil)))
+          (t nil))))
+
+(defun %parse-hex (text start)
+  (let ((n (length text)) (value 0))
+    (if (eq start n)
+        nil
+        (progn
+          (loop while (< start n) do
+            (let ((digit (digit-char-p (char text start) 16)))
+              (unless digit (return-from %parse-hex nil))
+              (setf value (+ (* value 16) digit))
+              (setf start (+ start 1))))
+          (if (< value 1114112) value nil)))))
+
+;;; Character comparisons. ORDER is :=, :/=, :<, :>, :<= or :>=.
+(defun %char-key (c fold)
+  (if fold (char-code (%char-upcase c)) (char-code c)))
+
+(defun %char-relation (order fold first more)
+  (let ((x (%char-key first fold)))
+    (if (eq order :/=)
+        (let ((seen (list x)))
+          (loop while more do
+            (let ((y (%char-key (car more) fold)))
+              (when (%member y seen) (return-from %char-relation nil))
+              (setf seen (cons y seen)))
+            (setf more (cdr more)))
+          t)
+        (progn
+          (loop while more do
+            (let ((y (%char-key (car more) fold)))
+              (unless (cond ((eq order :=) (eq x y))
+                            ((eq order :<) (< x y))
+                            ((eq order :>) (> x y))
+                            ((eq order :<=) (<= x y))
+                            (t (>= x y)))
+                (return-from %char-relation nil))
+              (setf x y))
+            (setf more (cdr more)))
+          t))))
+
+(defun %char/= (c &rest more) (%char-relation :/= nil c more))
+(defun %char< (c &rest more) (%char-relation :< nil c more))
+(defun %char> (c &rest more) (%char-relation :> nil c more))
+(defun %char<= (c &rest more) (%char-relation :<= nil c more))
+(defun %char>= (c &rest more) (%char-relation :>= nil c more))
+(defun %char-equal (c &rest more) (%char-relation := t c more))
+(defun %char-not-equal (c &rest more) (%char-relation :/= t c more))
+(defun %char-lessp (c &rest more) (%char-relation :< t c more))
+(defun %char-greaterp (c &rest more) (%char-relation :> t c more))
+(defun %char-not-greaterp (c &rest more) (%char-relation :<= t c more))
+(defun %char-not-lessp (c &rest more) (%char-relation :>= t c more))
+
+;;; String comparisons return the mismatch index in the first string.
+;;; Compare the bounded substrings and return the index and the ordering
+;;; of the first difference, :< :> or := when they are identical.
+(defun %string-order (left right start1 end1 start2 end2 fold)
+  (let* ((a (string left)) (b (string right))
+         (stop1 (or end1 (length a))) (stop2 (or end2 (length b))))
+    (%size (- (length a) (%size stop1)))
+    (%size (- (length b) (%size stop2)))
+    (%size (- stop1 (%size start1)))
+    (%size (- stop2 (%size start2)))
+    (loop while (< start1 stop1) do
+      (when (eq start2 stop2) (return-from %string-order (values start1 :>)))
+      (let ((x (%char-key (char a start1) fold)) (y (%char-key (char b start2) fold)))
+        (unless (eq x y)
+          (return-from %string-order (values start1 (if (< x y) :< :>)))))
+      (setf start1 (+ start1 1) start2 (+ start2 1)))
+    (values start1 (if (eq start2 stop2) := :<))))
+
+(defun %string-compare (accept left right start1 end1 start2 end2 fold)
+  (multiple-value-bind (index order) (%string-order left right start1 end1 start2 end2 fold)
+    (if (%member order accept) index nil)))
+
+(defun %string/= (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:< :>) a b start1 end1 start2 end2 nil))
+(defun %string<= (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:< :=) a b start1 end1 start2 end2 nil))
+(defun %string> (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:>) a b start1 end1 start2 end2 nil))
+(defun %string>= (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:> :=) a b start1 end1 start2 end2 nil))
+(defun %string-not-equal (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:< :>) a b start1 end1 start2 end2 t))
+(defun %string-lessp (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:<) a b start1 end1 start2 end2 t))
+(defun %string-greaterp (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:>) a b start1 end1 start2 end2 t))
+(defun %string-not-greaterp (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:< :=) a b start1 end1 start2 end2 t))
+(defun %string-not-lessp (a b &key (start1 0) end1 (start2 0) end2)
+  (%string-compare '(:> :=) a b start1 end1 start2 end2 t))
+
+;;; Case conversion in place. A word is a run of alphanumeric characters.
+(defun %recase (text start end mode)
+  (let* ((n (length text)) (stop (or end n)) (in-word nil))
+    (%size (- n (%size stop)))
+    (%size (- stop (%size start)))
+    (loop while (< start stop) do
+      (let ((c (char text start)))
+        (setf (char text start)
+              (cond ((eq mode :upcase) (%char-upcase c))
+                    ((eq mode :downcase) (%char-downcase c))
+                    (in-word (%char-downcase c))
+                    (t (%char-upcase c))))
+        (setf in-word (%alphanumericp c)))
+      (setf start (+ start 1)))
+    text))
+
+(defun %string-capitalize (designator &key (start 0) end)
+  (%recase (copy-seq (string designator)) start end :capitalize))
+(defun %nstring-upcase (text &key (start 0) end) (%recase text start end :upcase))
+(defun %nstring-downcase (text &key (start 0) end) (%recase text start end :downcase))
+(defun %nstring-capitalize (text &key (start 0) end) (%recase text start end :capitalize))

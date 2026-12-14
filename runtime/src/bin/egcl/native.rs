@@ -156,13 +156,22 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             "condition",
             include_str!("../../../../lisp/conditions.lisp"),
         ),
-        ("number", include_str!("../../../../lisp/numbers.lisp")),
+        (
+            "number",
+            concat!(
+                include_str!("../../../../lisp/numbers.lisp"),
+                "\n",
+                include_str!("../../../../lisp/integers.lisp")
+            ),
+        ),
         (
             "package",
             concat!(
                 include_str!("../../../../lisp/packages.lisp"),
                 "\n",
-                include_str!("../../../../lisp/pathnames.lisp")
+                include_str!("../../../../lisp/pathnames.lisp"),
+                "\n",
+                include_str!("../../../../lisp/system.lisp")
             ),
         ),
         (
@@ -193,10 +202,21 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             concat!(
                 include_str!("../../../../lisp/case-table.lisp"),
                 include_str!("../../../../lisp/case.lisp"),
-                include_str!("../../../../lisp/sequences.lisp")
+                include_str!("../../../../lisp/sequences.lisp"),
+                "\n",
+                include_str!("../../../../lisp/lists.lisp"),
+                "\n",
+                include_str!("../../../../lisp/strings.lisp")
             ),
         ),
-        ("vector", include_str!("../../../../lisp/vectors.lisp")),
+        (
+            "vector",
+            concat!(
+                include_str!("../../../../lisp/vectors.lisp"),
+                "\n",
+                include_str!("../../../../lisp/arrays.lisp")
+            ),
+        ),
         ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
     ] {
         let source = source.replace('\\', "\\\\").replace('"', "\\\"");

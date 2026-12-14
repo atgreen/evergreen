@@ -99,6 +99,78 @@
     ("*PRINT-READABLY*" t) ("*PRINT-RIGHT-MARGIN*" nil)
     ("*READ-BASE*" 10) ("*READ-EVAL*" t) ("*READ-SUPPRESS*" nil)))
 
+;;; Standard functions implemented as %NAME in a private library unit.
+;;; One row per library: (KEY [:helpers] NAME ...). The table drives the
+;;; CL export, LIBRARY-BINDING routing and, for rows marked :HELPERS,
+;;; the host's compile-time helper for the same name. Rows whose
+;;; arguments include function designators omit :HELPERS until each
+;;; designator is translated like MEMBER-IF.
+(defparameter *library-functions*
+  '((:sequence :helpers "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST"
+     "GET-PROPERTIES" "FILL"
+     "CHAR-INT" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P" "ALPHA-CHAR-P" "ALPHANUMERICP"
+     "GRAPHIC-CHAR-P" "STANDARD-CHAR-P" "DIGIT-CHAR" "CHAR-NAME" "NAME-CHAR"
+     "CHAR/=" "CHAR<" "CHAR>" "CHAR<=" "CHAR>=" "CHAR-EQUAL" "CHAR-NOT-EQUAL"
+     "CHAR-LESSP" "CHAR-GREATERP" "CHAR-NOT-GREATERP" "CHAR-NOT-LESSP"
+     "STRING/=" "STRING<=" "STRING>" "STRING>=" "STRING-NOT-EQUAL" "STRING-LESSP"
+     "STRING-GREATERP" "STRING-NOT-GREATERP" "STRING-NOT-LESSP"
+     "STRING-CAPITALIZE" "NSTRING-UPCASE" "NSTRING-DOWNCASE" "NSTRING-CAPITALIZE")
+    (:sequence "MAPCAN" "MAPCON" "MAPL" "MAPLIST"
+     "ASSOC-IF" "ASSOC-IF-NOT" "RASSOC" "RASSOC-IF" "RASSOC-IF-NOT" "MEMBER-IF-NOT"
+     "SUBST" "SUBST-IF" "SUBST-IF-NOT" "NSUBST" "NSUBST-IF" "NSUBST-IF-NOT"
+     "SUBLIS" "NSUBLIS" "TREE-EQUAL" "UNION" "NUNION" "SUBSETP"
+     "NINTERSECTION" "NSET-DIFFERENCE" "NSET-EXCLUSIVE-OR"
+     "FIND-IF-NOT" "POSITION-IF-NOT" "COUNT-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT"
+     "COMPLEMENT" "NOTANY" "NOTEVERY" "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT"
+     "MISMATCH" "MERGE")
+    (:number :helpers "NUMBERP" "REALP" "RATIONALP" "FLOATP" "TRUNCATE" "REM" "FLOOR" "ROUND"
+     "SIGNUM" "CONJUGATE" "RATIONALIZE" "ISQRT" "LCM" "LOGCOUNT" "LOGEQV" "LOGNAND" "LOGNOR"
+     "LOGANDC1" "LOGORC1" "LOGORC2" "LOGTEST" "BYTE-SIZE" "BYTE-POSITION" "MASK-FIELD"
+     "LDB-TEST" "DEPOSIT-FIELD" "DPB" "BOOLE" "FLOAT-RADIX"
+     "ENCODE-UNIVERSAL-TIME" "DECODE-UNIVERSAL-TIME" "RANDOM-STATE-P" "MAKE-RANDOM-STATE")
+    (:vector "ARRAYP" "ARRAY-RANK" "ARRAY-DIMENSION" "ARRAY-IN-BOUNDS-P" "ARRAY-ROW-MAJOR-INDEX"
+     "BIT-AND" "BIT-IOR" "BIT-XOR" "BIT-EQV" "BIT-NAND" "BIT-NOR" "BIT-ANDC1" "BIT-ANDC2"
+     "BIT-ORC1" "BIT-ORC2" "BIT-NOT" "ADJUST-ARRAY")
+    (:package "MERGE-PATHNAMES" "ENOUGH-NAMESTRING" "HOST-NAMESTRING"
+     "SPECIAL-OPERATOR-P" "COMPILED-FUNCTION-P" "GENTEMP" "FIND-ALL-SYMBOLS" "APROPOS-LIST"
+     "APROPOS" "SOFTWARE-TYPE" "SOFTWARE-VERSION" "MACHINE-INSTANCE" "MACHINE-VERSION"
+     "MACHINE-TYPE" "LONG-SITE-NAME" "SHORT-SITE-NAME" "FUNCTION-LAMBDA-EXPRESSION"
+     "FILE-AUTHOR" "UPGRADED-COMPLEX-PART-TYPE")
+    (:hash "SXHASH" "HASH-TABLE-REHASH-SIZE" "HASH-TABLE-REHASH-THRESHOLD")
+    (:input "UNREAD-CHAR" "LISTEN" "READ-CHAR-NO-HANG" "CLEAR-INPUT" "FILE-LENGTH"
+     "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P" "Y-OR-N-P" "YES-OR-NO-P"
+     "FILE-STRING-LENGTH" "STREAM-EXTERNAL-FORMAT")
+    (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK")
+    (:mop :helpers)
+    (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
+     "WRITE-TO-STRING" "CLEAR-OUTPUT" "DESCRIBE" "INSPECT" "ROOM" "DRIBBLE" "ED")))
+
+;;; Standard integer constants, with SBCL's values so host helpers agree.
+(defparameter *library-constants*
+  '(("BOOLE-CLR" 0) ("BOOLE-SET" 1) ("BOOLE-1" 2) ("BOOLE-2" 3) ("BOOLE-C1" 4)
+    ("BOOLE-C2" 5) ("BOOLE-AND" 6) ("BOOLE-IOR" 7) ("BOOLE-XOR" 8) ("BOOLE-EQV" 9)
+    ("BOOLE-NAND" 10) ("BOOLE-NOR" 11) ("BOOLE-ANDC1" 12) ("BOOLE-ANDC2" 13)
+    ("BOOLE-ORC1" 14) ("BOOLE-ORC2" 15)))
+
+(defun library-function-key (op)
+  (car (find-if (lambda (row) (member op (cdr row) :test #'equal)) *library-functions*)))
+
+(defun library-function-package (w op)
+  (case (library-function-key op)
+    (:sequence (world-sequence-package w))
+    (:number (world-number-package w))
+    (:mop (world-mop-package w))
+    (:stream (world-stream-package w))
+    (:vector (world-vector-package w))
+    (:hash (world-hash-package w))
+    (:package (world-package-library w))
+    (:condition (world-condition-package w))
+    (:input (world-input-package w))))
+
+(defun library-helper-names ()
+  (loop for row in *library-functions*
+        when (eq (cadr row) :helpers) append (cddr row)))
+
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :evaluator evaluator
                     :literal-validator (lambda (world value) (literal-graph world value))))
@@ -122,6 +194,10 @@
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
     (dolist (setting (append *io-defaults* *file-defaults*)) (export (intern (car setting) cl) cl))
+    (dolist (row *library-constants*) (export (intern (car row) cl) cl))
+    (dolist (row *library-functions*)
+      (dolist (name (cdr row))
+        (when (stringp name) (export (intern name cl) cl))))
     (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
                     "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING" "READ-PRESERVING-WHITESPACE"
                     "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"

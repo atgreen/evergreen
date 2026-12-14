@@ -215,6 +215,10 @@
     (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
     (import (intern "%CLOSE-OUTPUT" streams) packages)
+    ;; The printer reports conditions for ~A and names them for ~S.
+    (import (list (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)
+                  (intern "%REPORT" conditions))
+            streams)
     (import (intern "%WRITE-CDR" packages) sequences)
     (import (list (intern "%READ-CELL" packages) (intern "%CONDITION-P" conditions)
                   (intern "%BASIC-TYPEP" conditions) (intern "%CONDITION-FIELDS" conditions)

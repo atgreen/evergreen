@@ -96,6 +96,8 @@
                              ;; A general vector uses two of the u32 word count for metadata.
                              4294967294 4294967294 #x110000)
           do (setf (gethash (standard-name s name) (session-constants s)) value))
+    (loop for (name value) in *library-constants*
+          do (setf (gethash (standard-name s name) (session-constants s)) value))
     #+(or sbcl egcl-host)
     (when *target-runtime*
       (destructuring-bind (version fingerprint) *target-runtime*
