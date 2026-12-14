@@ -128,6 +128,8 @@
 (load "../tests/select.lisp")
 (load "../tests/profiles.lisp")
 (load "../bench/compile.lisp")
+(let ((start (compile-monotonic-ns)))
+  (assert (<= 0 start (compile-monotonic-ns))))
 (load "../tests/live.lisp")
 (load "../tests/assign.lisp")
 (compile-kernels (pathname (second sb-ext:*posix-argv*)))

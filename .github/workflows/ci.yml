@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+name: EGCL
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: egcl-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bootstrap:
+    name: Bootstrap and native execution (Linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the bootstrap host and fetch locked dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl
+          sbcl --version
+          rustc --version
+          cargo fetch --locked
+
+      - name: Check the cross-compiler and reference semantics
+        run: |
+          tests/bootstrap/run.sh
+          sbcl --noinform --script tests/abi.lisp
+          sbcl --noinform --script tests/tiering.lisp
+          sbcl --noinform --script tests/float.lisp
+
+      - name: Test the runtime, compiler worker and native templates
+        run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --test templates
+
+      - name: Compare the SBCL cross-build with two host-free EGCL rebuilds
+        run: tests/selfhost/rebuild.sh
+
+      - name: Exercise the standalone REPL, ASDF and profiling metadata
+        run: |
+          compiler/bootstrap/build-cold.sh --bundle
+          python3 tests/asdf/repl.py
+          python3 tests/asdf/diagnostics.py
+
+      - name: Exercise live promotion, OSR and deoptimization
+        run: |
+          compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+          python3 tests/asdf/live-entry.py
+          python3 tests/asdf/live-osr.py
