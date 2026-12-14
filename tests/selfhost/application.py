@@ -27,6 +27,25 @@ with tempfile.TemporaryDirectory() as work:
                           text=True, timeout=90)
     assert (repl.returncode, repl.stdout, repl.stderr) == (0, "NIL\n", ""), repl
 
+# Preserve identity and recursive policy, but never the saving owner's depth.
+with tempfile.TemporaryDirectory() as work:
+    source = Path(work) / "lock.lisp"
+    source.write_text("""
+(defparameter *lock* (egcl-thread:make-mutex :name "shared" :recursive t))
+(defparameter *alias* *lock*)
+(defun start ()
+  (when (and (eq *lock* *alias*)
+             (handler-case (egcl-thread:release-mutex *lock*) (error () t))
+             (egcl-thread:with-mutex (*lock* :waitp nil)
+               (egcl-thread:with-mutex (*alias* :waitp nil) t)))
+    (write-string "restored")))
+(defun main ()
+  (egcl-thread:grab-mutex *lock*)
+  (egcl-ext:save-lisp-and-die "lock" :executable t :application t :toplevel #'start))
+""")
+    run([binary, "--cold-file", image, source], 0, "")
+    run([Path(work) / "lock"], 0, "restored")
+
 for executable in (False, True):
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "app.lisp"

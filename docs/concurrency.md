@@ -5,7 +5,7 @@
 The public target is the 19 exports in Evergreen's `lib/boot.lisp` at
 `c0926876`. Use `EGCL-THREAD` with the compatibility nickname
 `EGCL-THREADS`, inheriting COMMON-LISP. Keep `EGCL-FIBER` separate.
-The first three rows are exposed in the bundled Lisp image.
+The bundled image exposes the lifecycle and synchronization interfaces below.
 
 | Interface | Required behavior |
 |---|---|
@@ -53,6 +53,22 @@ Identities are scoped to one runtime entry (the whole interactive
 session in the bundled REPL). When it ends, pending workers are cancelled
 at handoff, and the scope waits for native exits before freeing the heap.
 Do not persist thread handles or rely on unjoined workers for cleanup.
+
+### Mutex and condition state
+
+Lisp structures hold the name and recursion policy. A runtime entry
+keeps a table of held locks and a FIFO queue of condition waiters.
+The collector updates these Lisp identities when it moves an object.
+No native address, owner or waiter is stored in the Lisp structure.
+The table uses a linear scan of held locks, so the number of unlocked
+mutexes does not affect lookup cost.
+
+The scheduler guard protects registration and release as one operation.
+CONDITION-WAIT drops the full recursive depth. A notification removes
+the waiter from the queue. A timeout removes it only if still present.
+The waiter restores its original lock depth before returning in either
+case. Contended operations currently retry at cooperative yields, so
+waiting can consume CPU. WITH-MUTEX uses UNWIND-PROTECT for cleanup.
 
 ### Parked caller handoff
 

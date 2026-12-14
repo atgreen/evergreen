@@ -204,6 +204,44 @@ with tempfile.TemporaryDirectory() as directory:
         "(((99999 . 11) (99999 . 12) (99999 . 13) (99999 . 14)) 90)",
         "42", "T", ":CAUGHT", ":UNJOINED", "NIL"]
 
+    # Wait for both workers to release the lock before notifying. Yield
+    # inside a critical section to expose lost updates if exclusion fails.
+    assert run("""
+(defparameter *m* (egcl-thread:make-mutex :name "lock"))
+(defparameter *c* (egcl-thread:make-condition-variable))
+(list (egcl-thread:mutex-p *m*) (typep *m* 'egcl-thread:mutex) (egcl-thread:condition-variable-p *c*) (typep *c* 'egcl-thread:condition-variable))
+(multiple-value-list (egcl-thread:with-mutex (*m*) (values 1 2 3 4)))
+(handler-case (egcl-thread:with-mutex (*m*) (egcl-thread:with-mutex (*m* :waitp nil) :bad)) (error () :recursive))
+(catch 'done (egcl-thread:with-mutex (*m*) (throw 'done 42)))
+(egcl-thread:with-mutex (*m* :timeout 0) :free)
+(handler-case (egcl-thread:release-mutex *m*) (error () :wrong-owner))
+(egcl-thread:release-mutex *m* :if-not-owner :ignore)
+(egcl-thread:with-mutex (*m*) (egcl-thread:condition-wait *c* *m* :timeout 0.001))
+(defparameter *r* (egcl-thread:make-mutex :recursive t))
+(egcl-thread:with-mutex (*r*) (egcl-thread:with-mutex (*r*) (egcl-thread:condition-wait *c* *r* :timeout 0)))
+(egcl-thread:with-mutex (*m*) (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (egcl-thread:grab-mutex *m* :timeout 0.001)))))
+(defparameter *ready* 0)
+(defun waiter () (egcl-thread:with-mutex (*m*) (incf *ready*) (egcl-thread:condition-wait *c* *m* :timeout 5)))
+(defparameter *a* (egcl-thread:make-thread #'waiter))
+(defparameter *b* (egcl-thread:make-thread #'waiter))
+(loop until (egcl-thread:with-mutex (*m*) (= *ready* 2)) do (egcl-thread:thread-yield))
+(egcl-thread:condition-notify *c* 0)
+(egcl-thread:condition-notify *c*)
+(egcl-thread:condition-broadcast *c*)
+(list (egcl-thread:join-thread *a*) (egcl-thread:join-thread *b*))
+(handler-case (egcl-thread:condition-wait *c* *m*) (error () :owner))
+(handler-case (egcl-thread:condition-notify *c* -1) (type-error () :negative))
+(handler-case (egcl-thread:grab-mutex *c*) (type-error () :wrong-type))
+(handler-bind ((warning #'muffle-warning)) (egcl-thread:release-mutex *m* :if-not-owner :warn))
+(let ((i 0)) (egcl-thread:with-mutex ((progn (incf i) *m*)) i))
+(egcl-thread:with-mutex (*m*) (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (egcl-thread:with-mutex (*m* :waitp nil) :bad)))))
+(defun bump () (dotimes (i 20) (egcl-thread:with-mutex (*m*) (let ((n *ready*)) (egcl-thread:thread-yield) (setq *ready* (1+ n))))))
+(let ((x (egcl-thread:make-thread #'bump)) (y (egcl-thread:make-thread #'bump))) (egcl-thread:join-thread x) (egcl-thread:join-thread y) *ready*)
+""") == ["*M*", "*C*", "(T T T T)", "(1 2 3 4)", ":RECURSIVE", "42",
+        ":FREE", ":WRONG-OWNER", "NIL", "NIL", "*R*", "NIL", "NIL", "T",
+        "*READY*", "WAITER", "*A*", "*B*", "NIL", "0", "1", "1", "(T T)",
+        ":OWNER", ":NEGATIVE", ":WRONG-TYPE", "NIL", "1", "NIL", "T", "BUMP", "42"]
+
     # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
     # primitives as literals, symbolic designators and saved FASL entries.
     assert run("""

@@ -26,8 +26,16 @@ struct Record {
     parked: Vec<usize>,
 }
 
+struct Held {
+    key: usize,
+    owner: usize,
+    depth: usize,
+}
+
 #[derive(Default)]
 struct State {
+    locks: Vec<Held>,
+    waiters: Vec<(usize, usize)>,
     active: usize,
     last: usize,
     closing: bool,
@@ -60,7 +68,14 @@ impl Team {
     }
 
     pub fn trace(&self, mut visit: impl FnMut(&mut usize)) {
-        for record in self.state.lock().unwrap().threads.values_mut() {
+        let mut state = self.state.lock().unwrap();
+        for lock in &mut state.locks {
+            visit(&mut lock.key);
+        }
+        for (cv, _) in &mut state.waiters {
+            visit(cv);
+        }
+        for record in state.threads.values_mut() {
             visit(&mut record.name);
             if let Some(word) = &mut record.start {
                 visit(word);
@@ -351,6 +366,80 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             exec.nil
         }
         [14] => (micros() as usize) << 1,
+        // Slots 8..12 are tagged fixnums. Only held locks and registered
+        // waiters need native state. Trace their keys instead of hashing
+        // moving addresses or serializing pointers into Lisp structures.
+        &[16, key, recursive] => {
+            if let Some(lock) = state.locks.iter_mut().find(|l| l.key == key) {
+                if lock.owner != exec.thread_id {
+                    return exec.nil;
+                }
+                if recursive == exec.nil {
+                    return 2; // distinguish invalid recursion from contention
+                }
+                lock.depth += 1;
+            } else {
+                state.locks.push(Held {
+                    key,
+                    owner: exec.thread_id,
+                    depth: 1,
+                });
+            }
+            0
+        }
+        &[18, key] => {
+            let Some(i) = state
+                .locks
+                .iter()
+                .position(|l| l.key == key && l.owner == exec.thread_id)
+            else {
+                return exec.nil;
+            };
+            state.locks[i].depth -= 1;
+            if state.locks[i].depth == 0 {
+                state.locks.swap_remove(i);
+            }
+            0
+        }
+        &[20, cv, key] => {
+            let Some(i) = state
+                .locks
+                .iter()
+                .position(|l| l.key == key && l.owner == exec.thread_id)
+            else {
+                return exec.nil;
+            };
+            // Enqueue and unlock under one guard. The caller restores
+            // the entire recursive depth, including after a timeout.
+            state.waiters.push((cv, exec.thread_id));
+            state.locks.swap_remove(i).depth << 1
+        }
+        &[22, cancel] => {
+            match state
+                .waiters
+                .iter()
+                .position(|&(_, id)| id == exec.thread_id)
+            {
+                None => 2, // notified
+                Some(i) if cancel != exec.nil => {
+                    state.waiters.remove(i);
+                    0 // timed out
+                }
+                Some(_) => exec.nil,
+            }
+        }
+        &[24, cv, count] => {
+            let mut woke = 0;
+            state.waiters.retain(|&(key, _)| {
+                if key == cv && (count == exec.nil || woke < count) {
+                    woke += 2;
+                    false
+                } else {
+                    true
+                }
+            });
+            woke
+        }
         _ => {
             exec.pending = exec.type_error;
             exec.nil
