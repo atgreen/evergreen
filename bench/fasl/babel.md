@@ -859,3 +859,41 @@ gave a paired median ratio of 1.009 (range 0.973–1.063). On CPU 5,
 [21 cached pairs](babel-octets-pairs.csv) gave 1.0053 (95% bootstrap
 interval 0.9843–1.0173). These measurements support an allocation
 reduction. Neither shows a clear time improvement.
+
+### Packing native FASL sections once
+
+The compiler used to append every byte to a growing general vector
+and copy it again into a byte array. Retain each finished metadata
+and code vector alongside the object counts, compute the total length,
+then write directly to one packed array before opening the file.
+The section order, little-endian lengths, checksums and schema stay
+unchanged. Section vectors must remain immutable until the file is
+packed. This retains them for longer, so peak memory may depend on
+the distribution of section sizes.
+
+The following Linux x86-64 comparisons include both the short T1
+writers and section packing against 353e7f7. For [allocation counts](babel-sections-counts.csv)
+run instrument.py with `--emitter --allocations --collections` and
+profile.py as above, omitting the width markers. The baseline and
+combined runs used CPUs 6 and 7 respectively, so compare counts only.
+The clean request emitted 1,648 bodies. Including FINISH, emission
+cons allocation fell from 199,159,552 to 140,055,920 bytes. Across
+the process, collections fell from 157 to 130, including four and
+three major collections respectively. All six cached processes still
+collected eight times each.
+
+With fixed macro input order as above, [five clean pairs on CPU 4](babel-sections-builds.csv)
+gave median requests of 13.48 and 12.67 s. The paired median ratio
+was 0.927 (range 0.909–1.035). Other builds ran on the same host.
+A [second five pairs on CPU 3](babel-sections-builds-repeat.csv)
+gave 13.09 and 12.15 s, paired median ratio 0.923 (0.895–0.935).
+Each pair matched all 51 payloads. Both sets used the same ordering
+seed. These small samples describe the combined change and do not
+isolate section packing.
+
+On the original ports [21 cached CPU 5 pairs](babel-sections-pairs.csv)
+gave a median paired ratio of 1.0069 (95% bootstrap interval
+0.9836–1.0130), or 1.0066 (0.9840–1.0134) through first UTF-8 use.
+There is no clear cached improvement. In a [separate CPU 3 comparison](babel-sections-cpu3.csv)
+the five cached requests gave medians of 476.3 ms for EGCL and
+154.8 ms for SBCL. Single clean requests took 12.45 and 1.52 s.

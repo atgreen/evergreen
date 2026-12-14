@@ -38,12 +38,31 @@
                         (error "Invalid FASL checksum block"))
               i end)))))
 
-(defun fasl-section (out bytes)
-  (fasl-word out (length bytes))
-  (dotimes (i (length bytes)) (vector-push-extend (aref bytes i) out)))
+(defun pack-fasl-sections (sections)
+  ;; Each action owns its finished metadata and object vectors. The only
+  ;; standalone words are object counts. Size once before opening the file.
+  (let ((size 0))
+    (loop for item across sections do
+      (incf size 4)
+      (unless (integerp item) (incf size (length item))))
+    (unless (typep size '(unsigned-byte 32)) (error "FASL field overflow"))
+    (let ((out (make-array size :element-type '(unsigned-byte 8)))
+          (at 0))
+      (loop for item across sections do
+        (let* ((countp (integerp item))
+               (n (if countp item (length item))))
+          (unless (typep n '(unsigned-byte 32)) (error "FASL field overflow"))
+          (dotimes (i 4)
+            (setf (aref out at) (ldb (byte 8 (* 8 i)) n))
+            (incf at))
+          (unless countp
+            (dotimes (i n)
+              (setf (aref out at) (aref item i))
+              (incf at)))))
+      out)))
 
 (defun write-native-file (path builder)
-  (let ((data (fasl-octets builder)) (header (make-array 64 :adjustable t :fill-pointer 0)))
+  (let ((data (pack-fasl-sections builder)) (header (make-array 64 :adjustable t :fill-pointer 0)))
     (dolist (x (fasl-header)) (vector-push-extend x header))
     (loop for c across (egcl-ext::%build-fingerprint) do
       (vector-push-extend (char-code c) header))
@@ -95,9 +114,9 @@
                                         (if (eq op 'defvar)
                                             `(unless (boundp ',name) ,store) store))))))
                     (t (error "Unsupported native file action ~S" op)))))
-        (fasl-section out (encode-metadata (session-world s) action symbols))
-        (fasl-word out next)
-        (dolist (obj (nreverse objects)) (fasl-section out obj))))))
+        (vector-push-extend (encode-metadata (session-world s) action symbols) out)
+        (vector-push-extend next out)
+        (dolist (obj (nreverse objects)) (vector-push-extend obj out))))))
 
 (defun fasl-table (table)
   (let ((copy (make-hash-table :test (hash-table-test table))))
@@ -114,7 +133,7 @@
          (path (if supplied (compile-file-pathname input :output-file output-file)
                    (compile-file-pathname input)))
          (symbols (make-hash-table :test #'equal))
-         (data (make-array 1024 :adjustable t :fill-pointer 0))
+         (data (make-array 64 :adjustable t :fill-pointer 0))
          (root (copy-environment (session-root s))))
     (when (and (probe-file path)
                (equal (namestring *compile-file-truename*) (namestring (truename path))))

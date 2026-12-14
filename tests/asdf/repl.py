@@ -370,11 +370,21 @@ with tempfile.TemporaryDirectory() as directory:
   (let ((v (make-array {len(data)} :element-type '(unsigned-byte 8))))
     (assert (= (read-sequence v s) {len(data)}))
     (egcl.xc::fasl-checksum v)))""")
-    # The builder's fill pointer excludes unused capacity.
+    # An adjustable input's fill pointer excludes unused capacity.
     forms.append("""(egcl.xc::fasl-checksum
   (make-array 70000 :adjustable t :fill-pointer 65537 :initial-element 255))""")
     output = run("\n".join(forms) + "\n")
     assert output == [str(zlib.adler32(data)) for data in [*payloads, b"\xff" * 65537]], output
+    # Section lengths, standalone counts and octets share one packed buffer.
+    # Exclude spare capacity from both the section table and its contents.
+    output = run("""(let ((parts (make-array 8 :adjustable t :fill-pointer 0)))
+  (assert (zerop (length (egcl.xc::pack-fasl-sections parts))))
+  (vector-push-extend (make-array 9 :adjustable t :fill-pointer 2 :initial-element 255) parts)
+  (vector-push-extend 16909060 parts)
+  (vector-push-extend #() parts)
+  (coerce (egcl.xc::pack-fasl-sections parts) 'list))
+""")
+    assert output == ["(2 0 0 0 255 255 4 3 2 1 0 0 0 0)"], output
     # Chaining a partial block must respect the exact range and seed.
     output = run("""(let ((v (make-array 65537 :element-type '(unsigned-byte 8) :initial-element 255)))
   (list (egcl-prim:adler32-block v 1 65537 305419896)
