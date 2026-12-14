@@ -3,7 +3,7 @@
 
 ;;; Stage zero embeds the target sources for on-demand cold linking.
 (format t "(in-package #:egcl.xc)~%")
-(dolist (group '((reader "reader") (syntax "../compiler/bootstrap/reader") (package "packages" "pathnames" "system") (repl "repl") (mop "classes" "characters" "mop") (input "input") (number "numbers" "integers")
+(dolist (group '((reader "reader") (syntax "../compiler/bootstrap/reader") (package "packages" "pathnames" "system") (repl "repl") (mop "classes" "characters" "mop") (input "input") (number "numbers" "integers" "floats")
                  (sequence "case-table" "case" "sequences" "lists" "strings")
                  (condition "conditions") (stream "streams" "format") (hash "hash-tables") (vector "vectors" "arrays")))
   (format t "(defun cold-~A-source () ~S)~%" (first group)

@@ -19,6 +19,8 @@
 
 ;;; Divide X by Y and return the truncated quotient and the remainder.
 (defun %truncate-rationals (x y operation)
+  (when (or (floatp x) (floatp y))
+    (return-from %truncate-rationals (%truncate-floats x y operation)))
   (when (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
     (return-from %truncate-rationals (%truncate-integers x y)))
   (%check-division operation x y)
@@ -36,14 +38,14 @@
 
 (defun %floor (x &optional (y 1))
   (multiple-value-bind (q r) (%truncate-rationals x y 'floor)
-    (if (and (not (eql r 0)) (not (eq (%minusp r) (%minusp y))))
+    (if (and (not (zerop r)) (not (eq (%minusp r) (%minusp y))))
         (values (- q 1) (+ r y))
         (values q r))))
 
 ;;; Ties go to the even quotient.
 (defun %round (x &optional (y 1))
   (multiple-value-bind (q r) (%truncate-rationals x y 'round)
-    (if (eql r 0)
+    (if (zerop r)
         (values q r)
         (let* ((half (%abs r)) (rest (- (%abs y) half))
                (away (if (eql half rest) (eq (logand q 1) 1) (%less rest half))))
@@ -63,7 +65,6 @@
 (defun %conjugate (x)
   (if (%complexp x) (%complex (%realpart x) (- 0 (%imagpart x))) x))
 
-(defun %rationalize (x) (%require (%rationalp x)) x)
 
 (defun %isqrt (n)
   (%require (and (typep n 'fixnum) (not (%less n 0))))
@@ -206,4 +207,4 @@
 
 (defun %ceiling-rational (x y)
   (multiple-value-bind (q r) (%floor x y)
-    (if (eql r 0) (values q r) (values (+ q 1) (- r y)))))
+    (if (zerop r) (values q r) (values (+ q 1) (- r y)))))
