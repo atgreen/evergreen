@@ -203,12 +203,8 @@
                (let ((test (octet)) (n (uint)))
                  (when (or (> test 3) (oddp n)) (error "Invalid literal table"))
                  (list :table test (if narrow (short-edges n) (edges n)))))
-             (node ()
-               (ecase (octet)
-                 (14 (unless (typep (- end at) '(integer 2 4611686018427387903))
-                       (error "Truncated metadata at ~D" at))
-                     (prog1 (+ (aref bytes at) (aref high (aref bytes (1+ at))))
-                       (incf at 2)))
+             (node (tag)
+               (ecase tag
                  (15 (list :vector (short-edges (uint))))
                  (16 (table-node t))
                  (17 (symbol-node t))
@@ -239,8 +235,20 @@
       (setf count (uint))
       (when (zerop count) (error "Missing metadata root"))
       ;; A tag and a 16-bit integer are the shortest possible record.
-      (let ((nodes (items 'simple-vector count 3 #'node)))
-        (unless (= at end) (error "Trailing metadata"))
+      (let ((nodes (make-array (bound count 3))) (p at))
+        ;; Keep the cursor local through runs of short integers. Only
+        ;; variable-width records need to share it with the field readers.
+        (dotimes (i count)
+          (unless (typep (- end p) '(integer 3 4611686018427387903))
+            (error "Truncated metadata at ~D" p))
+          (let ((tag (aref bytes p)))
+            (if (eql tag 14)
+                (progn
+                  (setf (aref nodes i) (+ (aref bytes (1+ p))
+                                          (aref high (aref bytes (+ p 2)))))
+                  (incf p 3))
+                (setf at (1+ p) (aref nodes i) (node tag) p at))))
+        (unless (= p end) (error "Trailing metadata"))
         (dolist (node complexes)
           (dolist (i (cdr node))
             (let ((part (aref nodes i)))

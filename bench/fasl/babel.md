@@ -720,3 +720,30 @@ fell from [81.5 ms](babel-adler-block-phases.csv) to 69.1 ms.
 [Decode cons allocation](babel-symbol-cons.csv) fell from 5,120,864
 to 4,191,792 bytes. The cached process still collected eight times.
 Five collections took place during FASL loading, down from six.
+
+### Reading short integers in the metadata loop
+
+Grouping adjacent EMG1 records by tag within each Babel graph gave
+272,705 tag 14 integers in 60,830 runs. Of those integers, 218,478
+had an adjacent tag 14 record and 127,621 occurred in runs of at
+least 1,024. The longest run contained 15,023 integers. The reader
+keeps a local cursor for these records, checking each three-byte span
+against the current section. It passes the cursor to the other field
+readers when a different tag occurs.
+
+On Linux x86-64, [21 randomized CPU 3 pairs](babel-integer-pairs.csv)
+against cea2d4b reduced median cached ASDF time from 532.5 to 515.0 ms.
+The median paired ratio was 0.9690 with a 95% bootstrap interval of
+0.9609–0.9769. Including first UTF-8 use gave 536.7 and 519.2 ms,
+ratio 0.9700 (0.9610–0.9770). A separate build_pair.py run with
+one pair on CPU 6 checked all 51 files byte for byte except the build
+fingerprint. Both caches occupied 14,741,800 bytes.
+
+On CPU 5, instrumented median cached decoding fell from
+[69.1 ms](babel-symbol-phases.csv) to [51.5 ms](babel-integer-phases.csv).
+The instrumented clean process spent 4.81 s emitting code, 4.01 s
+building actions, 746 ms encoding metadata and 57 ms writing files.
+A [separate CPU 3 comparison](babel-integer-cpu3.csv) gave five-run
+cached medians of 523.0 ms for EGCL and 147.7 ms for SBCL, excluding
+startup. One clean compile and load took 13.25 and 1.47 s respectively.
+The single samples do not establish a compilation speedup.

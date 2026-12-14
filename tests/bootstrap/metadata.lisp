@@ -90,6 +90,18 @@
   (assert (handler-case (progn (decode-metadata w (subseq bytes 0 (1- (length bytes)))) nil)
             (error () t))))
 
+;; Switch from short integers to a longer record and back at a nonzero
+;; offset. The long record leaves enough slack for the initial minimum
+;; size check even when the final integer crosses the section boundary.
+(let* ((bytes #(99 69 77 71 49 5 0 0 0
+                14 0 0 14 255 255 8 1 0 0 0 14 0 1 14 255 0 99))
+       (end (1- (length bytes))))
+  (assert (equalp (decode-metadata nil bytes 1 end)
+                  #(0 65535 (:binary32 1) 256 255)))
+  (dolist (limit (list (- end 2) (1- end) (1+ end)))
+    (assert (handler-case (progn (decode-metadata nil bytes 1 limit) nil)
+              (error () t)))))
+
 ;; A truncated section cannot borrow even one valid byte from its neighbor.
 (let* ((w (make-world)) (bytes (encode-metadata w 42))
        (data (concatenate 'vector #(255) bytes #(255)))
