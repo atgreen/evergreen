@@ -9,6 +9,45 @@
          (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
     (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
 
+;; A guard authorizes the successful continuation, never a bypass or
+;; an independent OSR import. Both additions can still overflow.
+(flet ((compile-guards (ops)
+         (build-assigned-machine (test-core 3 4 ops) 925 1 :guard-fixnums t)))
+  (let* ((m (compile-guards '((1 :add 3 0 1) (2 :sub 3 3 1) (3 :return 3))))
+         (first (live-site m 1)))
+    (assert (zerop (machine-op-fixnum-mask first)))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 2))))
+    (setf (machine-op-fixnum-mask first) 1)
+    (allocation-must-fail m (machine-function-assignment m)))
+  (dolist (both '(nil t))
+    (let* ((m (compile-guards
+               `((1 :branch-nil 2 other) (2 :add 3 0 1) (3 :jump join)
+                 (4 :label other) ,(if both '(5 :sub 3 0 1) '(5 :copy 3 0))
+                 (6 :label join) (7 :sub 3 3 1) (8 :return 3))))
+           (use (live-site m 7)))
+      (assert (= (if both 3 0) (machine-op-fixnum-mask use)))
+      (unless both
+        (setf (machine-op-fixnum-mask use) 3)
+        ;; Forge the join facts too. The verifier must check the edge
+        ;; from the unchecked arm rather than trusting the annotation.
+        (setf (aref (machine-function-fixnum-entries m)
+                    (bb-index (at-site (machine-function-cfg m) 7)))
+              (machine-op-inputs use))
+        (allocation-must-fail m (machine-function-assignment m)))))
+  ;; An unchecked assignment replaces Y. Only the earlier result is
+  ;; still known to be a fixnum, even though Y has the same home.
+  (let ((m (compile-guards '((1 :add 3 0 1) (2 :copy 1 2)
+                             (3 :sub 3 3 1) (4 :return 3)))))
+    (assert (= 1 (machine-op-fixnum-mask (live-site m 3)))))
+  (let* ((core (test-core 3 4 '((1 :add 3 0 1) (2 :label head)
+                                (3 :sub 3 3 1) (4 :branch-nil 2 head) (5 :return 3))))
+         (normal (build-assigned-machine core 925 1 :guard-fixnums t))
+         (osr (build-osr-machine core 925 1 :x64 (register-bank :x64))))
+    (assert (= 3 (machine-op-fixnum-mask (live-site normal 3))))
+    (assert (zerop (machine-op-fixnum-mask (live-site osr 3))))
+    (setf (machine-op-fixnum-mask (live-site osr 3)) 3)
+    (allocation-must-fail osr (machine-function-assignment osr))))
+
 ;; Copying each sum into the next accumulator must cost no moves.
 ;; If the old accumulator is also returned, its interval interferes.
 (dolist (keep '(nil t))
@@ -206,6 +245,21 @@
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
+
+;; Use two additions so only the second operation can overflow for
+;; MAX-1 and 1. Both operands still have to be recoverable at that PC.
+(let* ((ops '((1 :add 2 0 1) (2 :add 2 2 1) (3 :return 2 1)))
+       (kind egcl.abi::+profile-tags+)
+       (batch `(:egcl-profile 1 (925 1 1 ,kind 10000 0 (1 400))
+                                (925 1 2 ,kind 10000 0 (1 400))))
+       (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t)))
+       (machine (build-profiled-machine (test-core 2 3 ops) 925 1 snapshot)))
+  (assert (equal '((1 :guard-add) (2 :guard-add)) (selected-guards machine)))
+  (assert (= 3 (machine-op-fixnum-mask (live-site machine 2))))
+  (egcl.abi::save-test "CHAIN-T1" 925 1 2 3 ops)
+  (save-assigned "CHAIN-PROVED" machine)
+  (setf (machine-op-fixnum-mask (live-site machine 2)) 0)
+  (save-assigned "CHAIN-CHECKED" machine))
 
 (loop for bank in '((2 3 6 7 8) nil (2) (12 13 14 2 8) (2 3 6 7 8)) for i from 0
       for *select-leaves* = (plusp i)

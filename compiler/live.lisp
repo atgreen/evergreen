@@ -191,7 +191,80 @@
                 do (setf (live-segment-stay-home part) t)))))
   plan)
 
+(defun fixnum-entry-seeds (machine block)
+  ;; A vector layout check has a nonempty tail in the entry contract.
+  (loop for name in (bb-parameters block)
+        for check = (assoc (ssa-name-variable name) (machine-function-entry-checks machine))
+        when (and check (null (cdr check)) (eq (ssa-name-kind name) :tagged))
+          collect name))
+
+(defun fixnum-success (op facts)
+  ;; Facts are about SSA definitions, never reusable frame slot numbers.
+  ;; Only the normal edge sees the result and the checked operands.
+  (let ((code (machine-op-opcode op)) (args (machine-op-inputs op))
+        (dst (first (machine-op-outputs op))))
+    (when (member code '(:guard-add :guard-sub))
+      (dolist (arg args) (pushnew arg facts)))
+    (when (and dst (or (member code '(:literal :guard-add :guard-sub :add :sub :logand))
+                       (and (eq code :copy) (member (first args) facts))))
+      (pushnew dst facts)))
+  facts)
+
+(defun incoming-fixnums (machine block exits)
+  ;; Start with the first reachable predecessor. A newly reached
+  ;; backedge can remove a fact, so don't change any checks until the
+  ;; solution stabilizes.
+  (cond ((eq block (cfg-entry (machine-function-cfg machine)))
+         (fixnum-entry-seeds machine block))
+        ((member block (machine-function-osr-headers machine)) nil)
+        (t
+         (let ((result :unseen))
+           (dolist (edge (bb-incoming block))
+             (when (member (arc-kind edge) '(:attempt :transfer :unwind :landing))
+               (return-from incoming-fixnums nil))
+             (let ((out (aref exits (bb-index (arc-from edge)))))
+               (unless (eq out :unseen)
+                 (setf result
+                       (loop for param in (bb-parameters block)
+                             for arg in (arc-arguments edge)
+                             when (and (member arg out)
+                                       (or (eq result :unseen) (member param result)))
+                               collect param))
+                 (unless result (return-from incoming-fixnums nil)))))
+           result))))
+
+(defun discharge-fixnum-guards (machine)
+  (let* ((blocks (machine-function-blocks machine))
+         (order (cfg-blocks (machine-function-cfg machine)))
+         (entries (make-array (length blocks) :initial-element :unseen))
+         (exits (make-array (length blocks) :initial-element :unseen))
+         (changed t))
+    (loop while changed do
+      (setf changed nil)
+      (dolist (block order)
+        (let* ((i (bb-index block)) (facts (incoming-fixnums machine block exits)))
+          (unless (equal facts (aref entries i))
+            (setf (aref entries i) facts changed t)
+            (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts)))
+            (setf (aref exits i) facts)))))
+    (setf (machine-function-fixnum-entries machine) entries)
+    (loop for ops across blocks for entry across entries do
+      (let ((facts entry))
+        (assert (not (eq facts :unseen)))
+        (dolist (op ops)
+          (when (member (machine-op-opcode op) '(:guard-add :guard-sub))
+            (loop for arg in (machine-op-inputs op) for bit from 0
+                  when (member arg facts) do
+                    (setf (machine-op-fixnum-mask op)
+                          (logior (ash 1 bit) (machine-op-fixnum-mask op)))))
+          (setf facts (fixnum-success op facts)))))))
+
 (defun attach-liveness (machine)
+  (when (loop for ops across (machine-function-blocks machine)
+              thereis (loop for op in ops
+                            thereis (or (plusp (machine-op-fixnum-mask op))
+                                        (member (machine-op-opcode op) '(:guard-add :guard-sub)))))
+    (discharge-fixnum-guards machine))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)

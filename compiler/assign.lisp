@@ -567,11 +567,53 @@ lets the overflow edge invert an in-place operation modulo word size."
                          (list (canonical-location (first (instruction-results inst)))
                                (list :reg (first (result-registers target)))))))))))
 
+(defun verify-fixnum-guards (machine)
+  ;; Check an inductive invariant instead of trusting the optimizer's
+  ;; fixed point. Every claimed block input needs a witness on EVERY
+  ;; edge. A skipped check can never serve as its own witness.
+  (let* ((cfg (machine-function-cfg machine))
+         (entries (machine-function-fixnum-entries machine))
+         (checks (machine-function-entry-checks machine)))
+    (dolist (block (cfg-blocks cfg))
+      (let* ((i (bb-index block)) (known (and entries (aref entries i))))
+        (dolist (name known)
+          (assert (and (member name (bb-parameters block)) (eq :tagged (ssa-name-kind name))))
+          (assert (not (member block (machine-function-osr-headers machine))))
+          (when (eq block (cfg-entry cfg))
+            (assert (and (eq :entry (ssa-name-origin name))
+                         (member (list (ssa-name-variable name)) checks :test #'equal)))))
+        (dolist (op (aref (machine-function-blocks machine) i))
+          (let* ((code (machine-op-opcode op)) (args (machine-op-inputs op))
+                 (mask (machine-op-fixnum-mask op)) (dst (first (machine-op-outputs op))))
+            (unless (zerop mask)
+              (assert (and (<= 1 mask 3) (= 2 (length args))
+                           (or (member code '(:guard-add :guard-sub))
+                               (and (eq code :template)
+                                    (member (instruction-op (machine-op-source op))
+                                            '(:exit-lt :exit-ge))))))
+              (loop for arg in args for bit from 0
+                    when (logbitp bit mask) do (assert (member arg known))))
+            (case code
+              ((:guard-add :guard-sub)
+               (loop for arg in args for bit from 0
+                     unless (logbitp bit mask) do (pushnew arg known))
+               (pushnew dst known))
+              ((:literal :add :sub :logand) (pushnew dst known))
+              (:copy (when (member (first args) known) (pushnew dst known))))))
+        (when entries
+          (dolist (edge (bb-outgoing block))
+            (let* ((to (arc-to edge)) (required (aref entries (bb-index to))))
+              (when required
+                (assert (not (member (arc-kind edge) '(:attempt :transfer :unwind :landing))))
+                (loop for param in (bb-parameters to) for arg in (arc-arguments edge)
+                      when (member param required) do (assert (member arg known)))))))))))
+
 (defun verify-assignment (machine allocation)
   ;; Symbolically execute moves and definition writes. Establish each
   ;; block's entry independently and prove each successor's contract
   ;; with the predecessor's actual arguments, including critical edges.
   (check-physical-ranges machine allocation)
+  (verify-fixnum-guards machine)
   (if (machine-function-single-runs machine)
       (verify-single-registers machine allocation)
       (assert (null (assignment-singles allocation))))

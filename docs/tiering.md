@@ -1174,6 +1174,35 @@ two allocatable registers, a suspended caller whose sole live list moves
 during the call, and a guard miss after allocation. The helper must allocate
 exactly once. The unspecialized template path remains available.
 
+### Reusing successful arithmetic guards in assigned T2
+
+After instruction selection and entry guard placement, [live.lisp](../compiler/live.lisp)
+computes which SSA values must be fixnums at each block entry. A
+successful guarded addition or subtraction establishes both input
+types and the result type. A generic operation can return a ratio, so
+its success provides no such evidence. Copies preserve known facts.
+Reusing a frame slot for a new definition gives it a new identity.
+
+Map outgoing arguments to the successor's parameters before taking
+the intersection at a join. Iterate until backedges stop changing
+the result. An unseen predecessor is distinct from a reachable path
+with no facts. Exceptional entries and every T1 OSR import start with
+no fixnum assumptions. Only then set the bits for redundant tests.
+
+[The assignment verifier](../compiler/assign.lisp) treats each block's
+input facts as a claim. It checks the entry guards, replays the checks
+still present, and requires every edge to supply every claimed fact.
+This also checks cyclic claims against the edges that enter the cycle.
+Keep the overflow branch and the original pre-operation recovery recipe
+even if both input tag tests disappear.
+
+The [native chain test](../runtime/tests/templates.rs) compares installed
+versions of two successive additions using identical profile feedback
+and placement. On Linux x86-64 the second addition went from 15 to 11
+decoded instructions when both tag tests were removed. The test forces
+a ratio on entry and an overflow at the second addition separately.
+These counts include the recovery sequence and do not measure elapsed time.
+
 ### Speculative loop facts
 
 The [flow pass](../compiler/facts.lisp) propagates inclusive fixnum

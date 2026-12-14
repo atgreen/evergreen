@@ -3,7 +3,8 @@
 (in-package #:egcl.xc)
 
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0))
-(defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks)
+(defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
+  osr-headers fixnum-entries)
 
 (defun tagged-operands (names)
   (remove-if-not (lambda (name) (eq :tagged (ssa-name-kind name))) names))

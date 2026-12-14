@@ -175,6 +175,7 @@ fn native_pipeline() {
     check_active_poll(&files);
     check_exit_records(&files);
     check_assigned_guards(&files);
+    check_guard_chain(&files);
     check_ssa(&files["SSA"], &files["ADD"]);
     check_offset(&files["SSA"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
@@ -1033,6 +1034,50 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     );
     assert_eq!(w.last_deopts, 0);
     assert_eq!(w.entry(caller), w.entry(base));
+}
+
+fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["CHAIN-T1"]).unwrap()).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (name, expected_tests) in [("CHAIN-CHECKED", 2), ("CHAIN-PROVED", 0)] {
+        let obj = verify(&files[name]).unwrap();
+        assert_eq!(obj.frame_exits(), 2);
+        let hot = w.install_specialized(obj, base, &[]).unwrap();
+        let pc = |site| {
+            w.metadata(hot)
+                .unwrap()
+                .resumes
+                .iter()
+                .find(|r| r.operation == site && r.phase == Phase::Before)
+                .unwrap()
+                .pc as usize
+        };
+        let text = &w.text(hot).unwrap()[pc(2)..pc(3)];
+        let ops: Vec<_> = Decoder::new(64, text, DecoderOptions::NONE)
+            .into_iter()
+            .map(|ins| ins.mnemonic())
+            .collect();
+        assert_eq!(
+            ops.iter().filter(|&&m| m == Mnemonic::Test).count(),
+            expected_tests
+        );
+        assert!(ops.contains(&Mnemonic::Jo) || ops.contains(&Mnemonic::Jno));
+        eprintln!(
+            "{name} second add has {} instructions, {expected_tests} tag tests",
+            ops.len()
+        );
+        assert_eq!(unsafe { w.invoke(hot, &[10, 4]) }.unwrap()[1], 18);
+        assert_eq!(w.last_deopts, 0);
+        assert_eq!(unsafe { w.invoke(hot, &[10, half]) }.unwrap()[1], 12);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(
+            unsafe { w.invoke(hot, &[isize::MAX as usize - 3, 2]) },
+            Err(4)
+        );
+        assert_eq!(w.last_deopts, 1);
+    }
 }
 
 fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {

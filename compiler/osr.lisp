@@ -4,6 +4,7 @@
 (defstruct osr-edge site label depth imports)
 
 (defun osr-entry-edge (machine region)
+  (assert (member (natural-loop-header region) (machine-function-osr-headers machine)))
   (let* ((header (natural-loop-header region))
          (inst (first (bb-instructions header)))
          (snapshot (instruction-before inst))
@@ -53,6 +54,9 @@
     (let* ((headers (mapcar #'natural-loop-header regions))
            (analysis (analyze-ranges cfg :unknown-entries headers))
            (machine (select-machine-function cfg regions analysis target t)))
+      ;; T1 may enter at any of these headers without executing a single
+      ;; dominating guard in this body.
+      (setf (machine-function-osr-headers machine) headers)
       (attach-assignment (attach-liveness machine) bank))))
 
 (defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
