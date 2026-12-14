@@ -1512,3 +1512,62 @@ A [separate CPU 3 comparison](babel-records-cpu3.csv) using babel.py
 on the original ports gave five-process cached medians of 381.23 ms
 for EGCL and 156.33 ms for SBCL. Single clean requests took 9.09 and
 1.56 s. All timings exclude executable startup.
+
+## T1 frame clearing
+
+Compare 73847b5 with paired stores and bulk clearing on Linux x86-64.
+The original cache contained 5,750,242 bytes of text. Across the 1,056
+bodies, objdump showed 88,997 stores in the runs of MOV RAX to
+RBP-relative homes following XOR EAX,EAX at entry. These seven-byte
+stores occupied 622,979 bytes. Count each run by matching 31 C0
+followed by consecutive 48 89 85 disp32 instructions in the EGC1 text.
+The new cache contained 5,328,632 bytes of text. Both builds had
+1,339,873 bytes of fixups and 1,081,399 bytes of states. The original
+ports allow some graph variation with macro expansion order.
+
+For example, in Babel's src/strings.fasl, CHECK-VECTOR-BOUNDS uses a
+192-byte frame. T1 saves three arguments, clears one unpaired home,
+then uses XORPS and ten MOVUPS stores. The whole body fell from 1,627
+to 1,542 bytes. STRING-TO-OCTETS fell from 6,821 to 6,397 bytes.
+For comparison, after ASDF loading the same ports, SBCL DISASSEMBLE
+reported 206 and 3,351 bytes respectively. The former saves the
+binding stack pointer and prepares a LENGTH call with no loop over
+tagged homes. SBCL's published instruction ranges and EGCL's complete
+entry and error paths have different boundaries. See the [entry
+benchmark](../calls/README.md#t1-frame-initialization-on-linux-x86-64)
+for timing isolated from file loading.
+
+On CPU 3, loader_pair.py --babel checked all 51 cache timestamps and
+both UTF-8 conversions. Each comparison uses 21 pairs. Intervals are
+bootstrap 95% intervals of the paired median after/before ratio.
+
+| Cached Babel | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-frame-pairs.csv) | 361.24 | 353.52 | 0.9631 (0.9596–0.9746) |
+| Through first use | 364.10 | 356.22 | 0.9630 (0.9595–0.9737) |
+| [Repeat](babel-frame-repeat.csv) | 402.38 | 397.36 | 0.9889 (0.9678–0.9980) |
+| Through first use | 405.49 | 400.36 | 0.9891 (0.9675–0.9987) |
+
+[Five clean pairs](babel-frame-clean.csv) on CPU 4 with the original
+ports and the schema 3 GNU time protocol gave median compile-and-load
+times of 9.42 and 8.99 s, paired ratio 0.952 (range 0.927–0.954).
+Peak clean RSS fell from 260,552 to 250,196 KiB. Other tests ran
+concurrently on separate CPUs. A [separate CPU 3 run](babel-frame-cpu3.csv)
+of babel.py gave five-process cached medians of 382.08 ms for EGCL
+and 155.88 ms for SBCL. Single clean requests took 9.01 and 1.60 s.
+
+Repeating the load-only probes sequentially on CPU 3 separates cached
+LOAD-SYSTEM from the first UTF-8 check. In all three [EGCL processes](babel-frame-load.csv)
+five collections occurred during the request and a sixth during first
+use. All were [minor collections](babel-frame-gc.csv). Sum phases per
+process before taking medians. The request spent 43.81 ms elapsed
+in GC, including 34.39 ms inside the 51 binary loads. First use spent
+another 22.52 ms in GC. The clean request collected 119 times,
+including one major collection, taking 829 ms of request time.
+
+In five [SBCL processes](babel-frame-sbcl.csv) the cached request
+collected three times, all outside LOAD-AS-FASL, taking 10.74 ms
+of GC CPU time at the median. The clean request collected 15 times
+and used 243 ms of GC CPU time. The SBCL probe ends before first use.
+Even excluding collection, EGCL spent 173 ms in the binary loader
+versus 66 ms for SBCL. Use the release rows above for total times.

@@ -440,3 +440,46 @@ python3 bench/named_layout.py build/named-layout.csv
 python3 bench/named_layout.py --report build/named-layout.csv
 python3 bench/test_report.py
 ```
+
+## T1 frame initialization on Linux x86-64
+
+Run from the new checkout. Create a separate baseline checkout at
+73847b5. The new example binary runs both sets of objects. Use the
+same CPU and omit hardware counters for these CPU-time measurements.
+
+```sh
+cargo build --release --offline --locked --example calls
+taskset -c 5 python3 bench/calls/frames.py "$before" . >frames.csv
+taskset -c 5 python3 bench/calls/frames.py "$before" . --sizes 7 8 9 31 383 384 >limits.csv
+```
+
+The ordinary TT named-call loop increments a fixnum once per call.
+Only the STEP1 frame size varies. The first argument and the increment
+must survive entry, and the loop must return the expected sum. Each
+trial warms the body and times at least 200 ms. An instrumented run
+separately verifies 257 entries. Divide CPU nanoseconds by operations
+within each process before taking medians. These synthetic local slots
+isolate clearing costs. See the [Babel trials](../fasl/babel.md) for
+application measurements.
+
+[Seven randomized blocks](frames-x64.csv) on one host gave the
+following medians in CPU ns per iteration. The third column uses
+[an experimental threshold](frames-rep-x64.csv) of 32 slots for
+REP STOSQ and scalar stores below that point.
+
+| Local slots | Original | REP at 32 | Paired stores from 8, REP at 384 |
+|---:|---:|---:|---:|
+| 32 | 3.98 | 8.15 | 2.42 |
+| 64 | 7.18 | 11.86 | 3.99 |
+| 128 | 13.72 | 14.73 | 7.36 |
+| 256 | 26.73 | 17.95 | 13.81 |
+| 512 | 52.50 | 23.98 | 24.21 |
+| 1023 | 104.21 | 36.54 | 37.10 |
+
+The REP experiment used its own paired control. Its ratio at 32 slots
+was 2.054, which rules out using REP across this range. In the final
+[boundary trials](frames-limits-x64.csv), median paired ratios at
+7, 8, 9, 31, 383 and 384 slots were 0.996, 0.778, 0.761, 0.620, 0.517
+and 0.559. At 384 slots the smaller encoding trades some throughput
+against the preceding size. These thresholds are tuning choices for
+this CPU. The ABI requires initialized tagged slots before a poll.

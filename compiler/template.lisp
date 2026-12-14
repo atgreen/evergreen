@@ -387,6 +387,33 @@
     (octets c #x48 #x8b #x40 (- +environment-offset+ +callable-tag+))
     (funcall store home 0)))
 
+(defun clear-local-homes (c first homes store ranged)
+  ;; RAX is zero. Clear [first, homes) without touching the padding,
+  ;; raw count, environment or arguments.
+  (let ((count (- homes first)))
+    (cond
+      ((< count 8)
+       (loop for i from first below homes do (funcall store i 0)))
+      ((< count 384)
+       ;; Pair stores on a 16-byte boundary. Both endpoints can be odd.
+       (when (oddp first) (funcall store first 0) (incf first))
+       (octets-3 c #x0f #x57 #xc0) ; xorps xmm0,xmm0
+       (loop for i from (+ first 2) to homes by 2 do
+         (if (<= i 16)
+             (octets-4 c #x0f #x11 #x45 (- 256 (* i +word+)))
+             (progn
+               (octets-3 c #x0f #x11 #x85) ; movups [rbp+disp32],xmm0
+               (little c (- (* i +word+)) 4))))
+       (when (oddp homes) (funcall store (1- homes) 0)))
+      (t
+       ;; Preserve RDI for the entry shuffle or rest helper. Ranged
+       ;; entries also need the original argument count back in RCX.
+       (octets c #x49 #x89 #xfb #x48 #x8d #xbd) ; r11=rdi, lea rdi,[rbp+disp32]
+       (little c (- (* +word+ homes)) 4)
+       (octets c #xb9) (little c count 4)
+       (octets c #xf3 #x48 #xab #x4c #x89 #xdf) ; rep stosq, rdi=r11
+       (when ranged (octets c #x48 #x8b #x0c #x24))))))
+
 (defun emit-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
                           &optional environment)
   ;; Keep a raw count at the frame bottom for the walker. The tagged
@@ -402,7 +429,8 @@
     (octets c #x48 #x8d #x04 #x09) ; lea rax, [rcx+rcx]
     (funcall store maximum 0)
     (octets c #x31 #xc0)
-    (loop for i from minimum below homes unless (or (= i maximum) (eql i environment)) do (funcall store i 0))
+    (loop for i from minimum below maximum do (funcall store i 0))
+    (clear-local-homes c (+ maximum (if environment 2 1)) homes store t)
     (let ((done (gensym)))
       (dotimes (i maximum)
         ;; An omitted register may contain arbitrary bits. No unprovided
@@ -1020,7 +1048,7 @@
               (emit-incoming c arity #'store-home)
               (when (< arity homes)
                 (emit #x31 #xc0)
-                (loop for i from arity below homes unless (eql i environment) do (store-home i 0)))))
+                (clear-local-homes c (if environment (1+ arity) arity) homes #'store-home nil))))
         (when *profile-t1* (emit-profile c +profile-entry+ 0))
         (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
         (loop for (id op . operands) in operations

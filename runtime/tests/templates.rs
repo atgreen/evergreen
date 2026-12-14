@@ -71,6 +71,7 @@ fn fixtures() -> HashMap<String, Vec<u8>> {
 #[test]
 fn native_pipeline() {
     let files = fixtures();
+    check_entry_clear(&files);
     check_layout_guard(&files["char-layout"]);
     check_values(&files);
     check_recovery(&files);
@@ -262,6 +263,44 @@ fn native_pipeline() {
             assert_eq!(changes.invoke(f, &[]).unwrap()[1], expected);
         }
     }
+}
+
+fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    for n in [7, 8, 9, 382, 383, 384, 385, 1021] {
+        let id = w
+            .install(verify(&files[&format!("CLEAR-{n}")]).unwrap())
+            .unwrap();
+        let code = w.text(id).unwrap();
+        assert_eq!(code.windows(3).any(|b| b == [0xf3, 0x48, 0xab]), n >= 384);
+        assert_eq!(
+            code.windows(3).any(|b| b == [0x0f, 0x57, 0xc0]),
+            (8..384).contains(&n)
+        );
+        for args in [&[42, 84][..], &[42][..]] {
+            // The poll walks all tagged homes including the unused ones.
+            let result = unsafe { w.invoke_values(id, args, Some(&mut [])) }.unwrap();
+            assert_eq!(
+                result,
+                [
+                    42,
+                    if args.len() == 2 { 84 } else { 0 },
+                    args.len() * 2,
+                    0,
+                    0
+                ]
+            );
+        }
+    }
+    let rest = w.install(verify(&files["CLEAR-REST"]).unwrap()).unwrap();
+    w.bind(0, rest).unwrap();
+    let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
+    let invoke = w.install(verify(&files["CLOSURE-542"]).unwrap()).unwrap();
+    // Capture a value in the home next to the count. The first incoming
+    // argument has to survive until the rest packet is saved.
+    let closure = unsafe { w.invoke_values(make, &[24], None) }.unwrap()[0];
+    let result = unsafe { w.invoke_values(invoke, &[closure, 36], Some(&mut [])) }.unwrap();
+    assert_eq!(result, [24, 36, 2, 0]);
 }
 
 fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact: bool) {

@@ -5,6 +5,15 @@
                        :if-exists :supersede)
     (write-sequence (emit-baseline definition revision arity homes operations minimum rest-p) out)))
 
+;; Include both endpoint parities and both transitions in the entry
+;; clear. An optional argument and its tagged count precede the locals.
+(loop for n in '(7 8 9 382 383 384 385 1021) do
+  (save-test (format nil "CLEAR-~D" n) 600 1 3 (+ 3 n)
+             `((1 :poll) (2 :return 0 1 2 3 ,(+ 2 n))) 1))
+(save-test "CLEAR-REST" 601 1 1 391
+           '((1 :environment 1) (2 :bind-values 2)
+             (3 :poll) (4 :return 1 2 0 390)) 0 t)
+
 (loop for n in '(1 2) do
   (save-test (format nil "add~D" n) 1 n 1 2
              `((1 :constant 1 ,n)
