@@ -215,7 +215,7 @@
               (build-expander s (first args) (rest args) nil)))
     (when loadp (record-action s form))))
 
-(defun build-modify-expander (s definition)
+(defun modify-binder-lambda (s definition)
   ;; Adapt Evergreen's DEFINE-MODIFY-MACRO argument forwarding. Let
   ;; the ordinary expander binder evaluate optional defaults and bind
   ;; supplied-p flags, but forward only the positional arguments and rest.
@@ -235,8 +235,16 @@
               ((symbolp spec) (push spec vars))
               ((and optional (consp spec) (symbolp (car spec))) (push (car spec) vars))
               (t (error "Invalid modifying macro parameter ~S" spec))))
-      (let ((bind (build-expander s (cons place parameters)
-                                  `((list* ,place ,@(nreverse vars) ,rest)) nil)))
-        (lambda (form env)
-          (let ((arguments (funcall bind form env)))
-            (expand-modification s (car arguments) env function (cdr arguments))))))))
+      (expander-lambda s (cons place parameters)
+                       `((list* ,place ,@(nreverse vars) ,rest)) nil))))
+
+(defun wrap-modify-expander (s function bind)
+  ;; A FASL stores the native binder. Resolve places in the loading session.
+  (lambda (form env)
+    (let ((arguments (funcall bind form env)))
+      (expand-modification s (car arguments) env function (cdr arguments)))))
+
+(defun build-modify-expander (s definition)
+  (let ((form (modify-binder-lambda s definition)))
+    (wrap-modify-expander s (second definition)
+                          (compile-helper s (second form) (cddr form)))))

@@ -67,6 +67,29 @@ with tempfile.TemporaryDirectory() as directory:
         "#<STANDARD-METHOD>", "#<STANDARD-METHOD>", "(:METHOD :GENERIC)",
         "CAPTURED", "*OLD*", "CAPTURED", "(1 2)",
     ], output
+    output = run("""(define-condition my-reader-error (simple-error reader-error) ())
+(handler-case (error 'my-reader-error :stream *standard-input* :format-control "bad")
+  (reader-error (c) (list (typep c 'parse-error) (typep c 'stream-error) (eq (stream-error-stream c) *standard-input*))))
+(handler-case (error 'program-error) (program-error () 42))
+""")
+    assert output[-2:] == ["(T T T)", "42"], output
+
+    # Load native modifier binders without source or a live compiler session.
+    provider = work / "modifier.lisp"
+    provider.write_text("""(declaim (special *modifier-value*))
+(define-modify-macro adjust (&optional (amount 1 supplied) &rest more) +)
+""")
+    assert run('(progn (compile-file "modifier.lisp") :compiled)\n') == [":COMPILED"]
+    provider.unlink()
+    output = run("""(load "modifier.fasl")
+(defun current-value () *modifier-value*)
+(let ((*modifier-value* 39))
+  (adjust *modifier-value*)
+  (adjust *modifier-value* 1 1)
+  (current-value))
+""")
+    assert output == ["T", "CURRENT-VALUE", "42"], output
+
     # A linked generic must retain callable identity, existing methods and
     # its original next-method chain across resident specialization.
     output = run("""(defparameter *saved* #'asdf:operation-done-p)
