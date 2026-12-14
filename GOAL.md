@@ -45,8 +45,8 @@ Preserve the following fundamental design decisions.
 
 1. Native execution
 
-   Tier 1 is an extremely fast template-based native compiler.
-   Tier 2 is an optimizing SSA compiler supporting profile-guided
+   T1 is an extremely fast template-based native compiler.
+   T2 is an optimizing SSA compiler supporting profile-guided
    optimization, speculative specialization, guarded inlining,
    deoptimization and on-stack replacement.
 
@@ -233,16 +233,50 @@ docs/compiler.md.
 Continue beyond individual milestones without waiting for routine
 approval.
 
+SPECULATIVE OPTIMIZATION IN T2
+
+Make ordinary undeclared Common Lisp competitive with carefully
+type-declared code. Start with general guard elimination on x86-64
+(eg2-wjsf). Use the original Evergreen compiler's structural facts
+and integer loop peeling designs as references. Keep EGCL's native
+T1 recovery points and shared calling convention.
+
+- Use profiles to predict operand types, layouts and call targets.
+  Only a static proof or a successful guard establishes a fact.
+  Specialize stable sites before SSA simplification so later passes
+  can fold operations, eliminate checks and keep values unboxed.
+  Keep mixed sites generic when specialization is unprofitable.
+- Track facts about individual SSA values on successful paths.
+  At joins, retain only facts guaranteed by every incoming path.
+  Recheck assumptions at alternate entries, including OSR. Have
+  the verifier independently justify every eliminated guard.
+- For example, in (let ((sum (+ x y))) (- sum y)), a successful
+  guarded fixnum addition proves that SUM and the same Y are fixnums.
+  The subtraction needs no further tag tests. Prove result ranges
+  separately and retain overflow checks wherever overflow is possible.
+- Move invariant guards out of hot loops when safe. Keep arithmetic
+  in registers across iterations. Consider peeling an initial
+  iteration when it establishes a narrower steady-state type.
+  Prove layout and bounds separately. Preserve moving-GC roots.
+- On a failed speculation, reconstruct all logical frames, including
+  inlined calls, and resume native T1 at the correct operation.
+  Rebox raw values as needed. Never repeat a committed effect.
+  Distinguish a miss before a call from a result guard after it.
+- Feed misses and invalidations back into tiering. Recompile with
+  revised assumptions or back off at unstable sites. Test that a
+  change in operand types cannot cause a persistent deopt loop.
+
 PERFORMANCE OBJECTIVES
 
 The central engineering objective is to produce a Common Lisp
 implementation capable of outperforming SBCL on meaningful workloads.
 
-Prioritize the time to load Babel from cached FASLs in a fresh
-ASDF-enabled process and use it for the first time. Next improve
-compilation speed. Measure an empty-cache build separately and
-attribute compiler, output and dependency load costs. Compare the
-same pinned library sources with SBCL using bench/fasl/babel.py.
+Prioritize T2 code quality and compiler throughput. Keep the time
+to load cached Babel FASLs and first use Babel in a fresh ASDF-enabled
+process as an end-to-end regression check. Measure an empty-cache
+build separately and attribute compiler, output and dependency load
+costs. Use bench/fasl/babel.py to compare EGCL and SBCL on the same
+pinned library sources.
 Keep the UTF-8 checks and verify cached files remain unchanged.
 
 Measure performance continuously, beginning with the earliest native
@@ -254,7 +288,11 @@ In particular:
 
 - Demonstrate negligible overhead at native tier boundaries.
 - Demonstrate genuine speculative optimization wins on ordinary
-  undeclared Lisp code.
+  undeclared Lisp code. Compare automatic promotion with speculation
+  enabled and disabled, and with optimized SBCL on matched inputs.
+  Report warmup, steady-state timings, executed checks, spills,
+  deoptimizations and recompilations. Inspect installed machine code.
+  Use forced T2 runs to diagnose differences.
 - Measure declared and undeclared workloads separately.
 - Measure CLOS dispatch, closures, generic arithmetic, sequence
   operations and allocation-intensive programs.
@@ -508,6 +546,9 @@ self-hosting, independently usable Common Lisp implementation that:
 - Runs (asdf:load-system :babel) at the EGCL prompt and calls Babel's
   public UTF-8 functions directly in that session, with cold and warm caches.
 - Supports both native compilation tiers and verified transitions.
+- Demonstrates redundant type-check elimination in straight-line
+  code and hot loops, with tests for type changes, overflow, OSR,
+  redefinition and exactly-once effects across deoptimization.
 - Passes the documented correctness and conformance gates.
 - Meets the documented platform and distribution requirements.
 - Loads and runs substantial real-world Common Lisp software.
