@@ -134,6 +134,12 @@ callable. Redefinition revokes each affected body before publishing
 the new binding. The fallback always names the original T1 text.
 Only a callable still pointing to the revoked body is redirected.
 A retired dependency cannot evict a newer independent version.
+
+The owner can also demote an individual candidate at a managed boundary.
+It compares the original callable's entry with the installed address of
+that exact candidate before restoring T1. Success advances the generation
+and invalidates pending tickets. A stale request leaves the current entry
+unchanged. Demotion preserves the old text and maps for stack walks.
 Per-use guards continue to check the current slot at each lookup.
 
 This is an owner-mediated protocol. The window stays on its owner

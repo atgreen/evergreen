@@ -898,6 +898,15 @@ fn check_publication(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.entry(third), original);
     assert_eq!(w.entry(base), w.entry(newer));
     assert_ne!(w.entry(newer), original);
+    // A delayed guard miss for an older version cannot demote a newer one.
+    assert_eq!(w.demote(third), Err(LoadError::Stale));
+    assert_eq!(w.entry(base), w.entry(newer));
+    let pending = w.begin_compilation(1, base, &[]).unwrap();
+    w.demote(newer).unwrap();
+    assert_eq!(w.entry(base), original);
+    assert_eq!(w.demote(newer), Err(LoadError::Stale));
+    assert_eq!(w.promote(pending, newer), Err(LoadError::Stale));
+    assert_eq!(w.demote(base), Err(LoadError::Resume));
 }
 
 fn check_active_poll(files: &HashMap<String, Vec<u8>>) {

@@ -118,6 +118,29 @@ impl Window {
         self.install_at_offset(obj, Some(job.owner), &observed, offset)
     }
 
+    /// Back off a published specialization at a managed boundary. Only
+    /// redirect the original callable if it still selects this exact body.
+    /// Keep its executable memory and metadata alive like any older version.
+    pub fn demote(&mut self, candidate: usize) -> Result<(), LoadError> {
+        let target = self.bodies.get(candidate).ok_or(LoadError::Bounds)?;
+        let baseline = target.version.baseline.ok_or(LoadError::Resume)?;
+        let owner = &self.bodies[baseline];
+        let base = self.base.as_ptr().addr();
+        owner
+            .callable
+            .entry
+            .compare_exchange(
+                base + target.start,
+                base + owner.start,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .map_err(|_| LoadError::Stale)?;
+        owner.version.advance();
+        super::events::record("demotion", candidate);
+        Ok(())
+    }
+
     /// Commit a sealed, registered body. Exclusive window access serializes
     /// the final check with redefinition, including rebinds at managed polls.
     pub fn promote(&mut self, job: Compilation, candidate: usize) -> Result<(), LoadError> {
