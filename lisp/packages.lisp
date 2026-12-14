@@ -43,19 +43,94 @@
       (error 'type-error :datum function :expected-type '(or function symbol)))
     (or (%thread-op 1 thunk name) (error "Could not start native thread"))))
 
-(defun %join-thread (thread &key timeout)
+(defun %timeout-start (timeout)
   (unless (or (null timeout) (and (realp timeout) (not (minusp timeout))))
     (error 'type-error :datum timeout :expected-type '(or null (real 0))))
+  (and timeout (%thread-op 7)))
+
+(defun %expired (start timeout)
+  (and timeout (>= (/ (- (%thread-op 7) start) 1000000) timeout)))
+
+(defun %join-thread (thread &key timeout)
   (when (eq thread (%current-thread)) (error "Cannot join the current thread"))
-  (let ((start (%thread-op 7)))
+  (let ((start (%timeout-start timeout)))
     (loop
       (let ((status (%thread-op 2 thread)))
         (cond ((null status) (error "Unknown or already joined thread"))
               ((eq status 1) (return (values (%thread-op 5 thread) t)))
               ((eq status 2) (%thread-op 5 thread) (error "Native thread failed"))
-              ((and timeout (>= (/ (- (%thread-op 7) start) 1000000) timeout))
+              ((%expired start timeout)
                (return (values nil nil)))
               (t (%thread-yield)))))))
+
+;;; Keep durable metadata on the Lisp heap. Ownership and wait queues
+;;; live only for this execution, so restored locks start unlocked.
+(defstruct (%mutex (:constructor %new-mutex (name recursive)) (:copier nil))
+  name recursive)
+(defstruct (%condition-variable (:constructor %new-condition-variable (name)) (:copier nil))
+  name)
+
+(defun %make-mutex (&key name recursive)
+  (unless (or (null name) (stringp name))
+    (error 'type-error :datum name :expected-type '(or null string)))
+  (%new-mutex name recursive))
+
+(defun %make-condition-variable (&key name)
+  (unless (or (null name) (stringp name))
+    (error 'type-error :datum name :expected-type '(or null string)))
+  (%new-condition-variable name))
+
+(defun %check-mutex (mutex)
+  (unless (%mutex-p mutex)
+    (error 'type-error :datum mutex :expected-type 'egcl-thread:mutex)))
+
+(defun %check-cv (cv)
+  (unless (%condition-variable-p cv)
+    (error 'type-error :datum cv :expected-type 'egcl-thread:condition-variable)))
+
+(defun %grab-mutex (mutex &key (waitp t) timeout)
+  (%check-mutex mutex)
+  (let ((start (%timeout-start timeout)))
+    (loop
+      (let ((status (%thread-op 8 mutex (%mutex-recursive mutex))))
+        (when (eq status 1) (error "Recursive acquisition of a nonrecursive mutex"))
+        (when status (return t)))
+      (when (or (not waitp) (%expired start timeout)) (return nil))
+      (%thread-yield))))
+
+(defun %release-mutex (mutex &key (if-not-owner :error))
+  (%check-mutex mutex)
+  (unless (member if-not-owner '(:error :warn :ignore))
+    (error 'type-error :datum if-not-owner :expected-type '(member :error :warn :ignore)))
+  (unless (%thread-op 9 mutex)
+    (case if-not-owner
+      (:error (error "Current thread does not own the mutex"))
+      (:warn (warn "Current thread does not own the mutex"))))
+  nil)
+
+(defun %condition-wait (cv mutex &key timeout)
+  (%check-cv cv)
+  (%check-mutex mutex)
+  (let* ((start (%timeout-start timeout))
+         (depth (%thread-op 10 cv mutex)))
+    (unless depth (error "Condition wait requires ownership of the mutex"))
+    (unwind-protect
+         (loop
+           (let ((status (%thread-op 11 (%expired start timeout))))
+             (when status (return (eq status 1))))
+           (%thread-yield))
+      (%thread-op 11 t)
+      (dotimes (i depth) (%grab-mutex mutex)))))
+
+(defun %condition-notify (cv &optional (count 1))
+  (%check-cv cv)
+  (unless (and (integerp count) (not (minusp count)))
+    (error 'type-error :datum count :expected-type '(integer 0)))
+  (%thread-op 12 cv (min count most-positive-fixnum)))
+
+(defun %condition-broadcast (cv)
+  (%check-cv cv)
+  (%thread-op 12 cv nil))
 
 (defun %bridge-request (backend request) (%native-request backend request))
 (defun %getenv (name) (%env-read name))
