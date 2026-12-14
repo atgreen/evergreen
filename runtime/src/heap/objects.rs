@@ -12,6 +12,9 @@ use crate::{
 use std::collections::{HashMap, HashSet};
 
 const BUDGET: usize = 64 * 1024;
+const COMPILER_NURSERY: usize = 8 << 20;
+const MIN_PROMOTION: usize = 32 << 20;
+const MAX_PROMOTION: usize = 128 << 20;
 const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
 
 #[derive(Clone, Copy, Default)]
@@ -108,7 +111,7 @@ pub(crate) struct Objects {
     pub(super) old: HashMap<usize, Object>,
     pub(super) sizes: HashMap<u32, u32>,
     pub(super) dirty: HashSet<(usize, usize)>,
-    pub(super) budget: Option<usize>,
+    compiler_promotion_budget: Option<usize>,
     allocated: usize,
     promoted: usize,
     pub string_moves: usize,
@@ -293,12 +296,31 @@ impl Objects {
         Some(value)
     }
 
+    pub(super) fn configure_compiler(&mut self) {
+        self.compiler_promotion_budget = Some(MIN_PROMOTION);
+    }
+
+    pub(super) fn compiler_heap(&self) -> bool {
+        self.compiler_promotion_budget.is_some()
+    }
+
     pub fn due(&self) -> bool {
-        self.allocated >= self.budget.unwrap_or(BUDGET) || self.major_due()
+        let nursery = if self.compiler_heap() {
+            COMPILER_NURSERY
+        } else {
+            BUDGET
+        };
+        self.allocated >= nursery || self.major_due()
     }
 
     pub(super) fn major_due(&self) -> bool {
-        self.promoted >= self.budget.unwrap_or(BUDGET)
+        self.promoted >= self.compiler_promotion_budget.unwrap_or(BUDGET)
+    }
+
+    pub(super) fn account_promoted_conses(&mut self, count: usize) {
+        if self.compiler_heap() {
+            self.promoted += count * super::STRIDE;
+        }
     }
 
     pub(super) fn string_bytes(&self) -> usize {
@@ -454,15 +476,27 @@ impl Objects {
         Some(())
     }
 
-    pub(super) fn sweep(&mut self, marked: &HashSet<usize>, hashes: &mut HashMap<usize, u32>) {
-        self.old.retain(|key, _| {
+    pub(super) fn sweep(
+        &mut self,
+        marked: &HashSet<usize>,
+        hashes: &mut HashMap<usize, u32>,
+        live_cons_bytes: usize,
+    ) {
+        let mut live = live_cons_bytes;
+        self.old.retain(|key, object| {
             if marked.contains(key) {
+                live += object.bytes();
                 return true;
             }
             hashes.remove(key);
             false
         });
         self.dirty.retain(|(word, _)| marked.contains(word));
+        // Amortize full scans over approximately one live old generation
+        // of new promotions. Cap growth even for large compiler sessions.
+        if self.compiler_heap() {
+            self.compiler_promotion_budget = Some(live.clamp(MIN_PROMOTION, MAX_PROMOTION));
+        }
         self.promoted = 0;
     }
 }
@@ -479,7 +513,6 @@ impl Copies {
         &mut self,
         space: &mut Objects,
         value: usize,
-        hashes: &mut HashMap<usize, u32>,
         work: &mut Vec<super::Destination>,
     ) -> usize {
         let Some(source) = space.young(value) else {
@@ -502,9 +535,6 @@ impl Copies {
         } else {
             self.survivors.insert(target, copy);
         }
-        if let Some(hash) = hashes.remove(&value) {
-            hashes.insert(target, hash);
-        }
         self.forward.insert(value, target);
         target
     }
@@ -513,12 +543,11 @@ impl Copies {
         self.survivors.contains_key(&word)
     }
 
-    pub fn finish(self, space: &mut Objects, hashes: &mut HashMap<usize, u32>) {
-        if !hashes.is_empty() {
-            for key in space.fresh.keys().chain(space.survivors.keys()) {
-                hashes.remove(key);
-            }
-        }
+    pub fn forwarded(&self, word: usize) -> Option<usize> {
+        self.forward.get(&word).copied()
+    }
+
+    pub fn finish(self, space: &mut Objects) {
         space.fresh.clear();
         space.allocated = 0;
         space.survivors = self.survivors;
@@ -571,6 +600,24 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn compiler_separates_allocation_from_promotion_pressure() {
+        let mut objects = super::Objects::default();
+        objects.configure_compiler();
+        objects.allocated = super::COMPILER_NURSERY;
+        assert!(objects.due());
+        assert!(!objects.major_due());
+        objects.allocated = 0;
+        for live in [0, 64 << 20, 256 << 20, 0] {
+            objects.sweep(&Default::default(), &mut Default::default(), live);
+            let limit = live.clamp(super::MIN_PROMOTION, super::MAX_PROMOTION);
+            objects.account_promoted_conses(limit / super::super::STRIDE - 1);
+            assert!(!objects.due());
+            objects.account_promoted_conses(1);
+            assert!(objects.major_due());
+        }
+    }
 
     #[test]
     fn symbol_traces_strings_and_preserves_raw_linkage() {

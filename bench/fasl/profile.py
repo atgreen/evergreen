@@ -1,4 +1,5 @@
 """Profile direct Alexandria or ASDF Babel in an instrumented build."""
+import argparse
 import csv
 from pathlib import Path
 import subprocess
@@ -8,8 +9,22 @@ from time import perf_counter_ns
 
 from alexandria import FILES, ROOT, SOURCE
 
-babel = sys.argv[2:] == ["--babel"]
-binary = Path(sys.argv[1]).resolve() / "target/release/egcl-asdf"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("lab", type=Path)
+parser.add_argument("--babel", action="store_true")
+parser.add_argument("--collections", type=argparse.FileType("w"))
+parser.add_argument("--allocations", type=argparse.FileType("w"))
+args = parser.parse_args()
+if args.allocations:
+    cons = csv.writer(args.allocations, lineterminator="\n")
+    cons.writerow(["mode", "sample", "phase", "cons_bytes"])
+babel = args.babel
+if args.collections:
+    gc = csv.writer(args.collections, lineterminator="\n")
+    gc.writerow(("mode sample major cons_bytes object_bytes promoted_before hashes roots "
+                 "copied promoted cards sweep_ns setup_ns roots_ns cards_ns trace_ns "
+                 "hash_ns finish_ns total_ns").split())
+binary = args.lab.resolve() / "target/release/egcl-asdf"
 out = csv.writer(sys.stdout, lineterminator="\n")
 out.writerow(["mode", "sample", "phase", "ns", "calls"])
 
@@ -37,6 +52,12 @@ def run(work, mode, sample):
         raise RuntimeError(p)
     out.writerow([mode, sample, "wall", elapsed, 1])
     for line in p.stderr.splitlines():
+        if args.collections and line.startswith("gc "):
+            gc.writerow([mode, sample, *line.split()[1:]])
+            continue
+        if args.allocations and line.startswith("cons "):
+            cons.writerow([mode, sample, *line.split()[1:]])
+            continue
         key, ns, calls = line.split()
         assert key.startswith("startup."), line
         out.writerow([mode, sample, key.split(".")[1], ns, calls])

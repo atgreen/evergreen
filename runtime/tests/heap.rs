@@ -33,6 +33,29 @@ fn preserve_cycles_aliases_and_hashes() {
 }
 
 #[test]
+fn weak_hash_keys_do_not_follow_reused_nursery_addresses() {
+    let mut heap = ConsSpace::new(4);
+    let dead = heap.cons(2, 4).unwrap();
+    let dead_hash = heap.identity_hash(dead).unwrap();
+    let mut roots = [heap.cons(6, 8).unwrap(), heap.string("live").unwrap()];
+    let hashes = roots.map(|key| heap.identity_hash(key).unwrap());
+    // Duplicate lookups must leave just one weak record per key.
+    assert_eq!(roots.map(|key| heap.identity_hash(key).unwrap()), hashes);
+    heap.collect(&mut roots, false).unwrap();
+    assert_eq!(roots.map(|key| heap.identity_hash(key).unwrap()), hashes);
+    let transient = heap.string("unreachable").unwrap();
+    heap.identity_hash(transient).unwrap();
+    let report = heap.collect(&mut roots, false).unwrap();
+    assert_eq!((report.promoted, report.string_moves), (1, 1));
+    assert_eq!(roots.map(|key| heap.identity_hash(key).unwrap()), hashes);
+    let reused = heap.cons(10, 12).unwrap();
+    assert_eq!(reused, dead);
+    assert_ne!(heap.identity_hash(reused).unwrap(), dead_hash);
+    heap.collect(&mut roots, true).unwrap();
+    assert_eq!(roots.map(|key| heap.identity_hash(key).unwrap()), hashes);
+}
+
+#[test]
 fn remember_both_promotion_and_mutation() {
     let mut h = ConsSpace::new(8);
     let nil = h.nil();
@@ -60,10 +83,13 @@ fn reject_before_moving_if_promotion_cannot_fit() {
     let mut roots = [h.cons(2, 4).unwrap(), h.cons(6, 8).unwrap()];
     h.collect(&mut roots, false).unwrap();
     let saved = roots;
+    let hashes = roots.map(|key| h.identity_hash(key).unwrap());
     assert_eq!(h.collect(&mut roots, false), Err(PromotionFailure));
     assert_eq!(roots, saved);
+    assert_eq!(roots.map(|key| h.identity_hash(key).unwrap()), hashes);
     assert_eq!(h.fields(roots[1]), Some((6, 8)));
     h.collect(&mut roots[..1], false).unwrap();
+    assert_eq!(h.identity_hash(roots[0]), Some(hashes[0]));
     assert_eq!(h.fields(roots[0]), Some((2, 4)));
 }
 

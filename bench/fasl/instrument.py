@@ -76,3 +76,62 @@ change(src / "code.rs", "let helpers = context.helpers.as_deref();",
        'let _timer = crate::timing::enter("slow_poll"); let helpers = context.helpers.as_deref();')
 change(src / "heap.rs", "// No forwarding or root mutation until every possible promotion fits.",
        'let _timer = crate::timing::gc();')
+
+if "--collections" in sys.argv[2:]:
+    heap = src / "heap.rs"
+    for field in ("allocated", "promoted"):
+        change(src / "heap/objects.rs", f"    {field}: usize,", f"    pub(super) {field}: usize,")
+    change(heap, "let _timer = crate::timing::gc();", """let _timer = crate::timing::gc();
+        let start = std::time::Instant::now();
+        let cons_bytes = (self.next - self.survivors) * STRIDE;
+        let object_bytes = self.objects.allocated;
+        let promoted = self.objects.promoted;
+        let hash_count = self.hashes.len();
+        let root_count = roots.len();
+        let mut swept = false;""")
+    change(heap, "let needed = self.sweep(roots);", "swept = true; let needed = self.sweep(roots);")
+    change(heap, "let previous_moves = self.objects.string_moves;",
+           "let sweep_end = start.elapsed(); let previous_moves = self.objects.string_moves;")
+    change(heap, "for slot in roots {", "let setup_end = start.elapsed(); for slot in roots {")
+    change(heap, "for i in 0..self.cards.len() {",
+           "let roots_end = start.elapsed(); for i in 0..self.cards.len() {")
+    change(heap, "while let Some(dest) = evacuation.work.pop() {",
+           "let cards_end = start.elapsed(); while let Some(dest) = evacuation.work.pop() {")
+    change(heap, "// Drop dead hash entries before any address can be reused.",
+           "let trace_end = start.elapsed();")
+    change(heap, "evacuation.stats.vector_moves += evacuation.objects.packed_moves;",
+           "let hash_end = start.elapsed(); evacuation.stats.vector_moves += evacuation.objects.packed_moves;")
+    change(heap, "Ok(evacuation.stats)", """let finish = start.elapsed();
+        eprintln!("gc {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+            swept as u8, cons_bytes, object_bytes, promoted, hash_count, root_count,
+            evacuation.stats.copied, evacuation.stats.promoted, evacuation.stats.scanned_cards,
+            sweep_end.as_nanos(), (setup_end-sweep_end).as_nanos(), (roots_end-setup_end).as_nanos(),
+            (cards_end-roots_end).as_nanos(), (trace_end-cards_end).as_nanos(),
+            (hash_end-trace_end).as_nanos(), (finish-hash_end).as_nanos(), finish.as_nanos());
+        Ok(evacuation.stats)""")
+
+if "--allocations" in sys.argv[2:]:
+    # Managed consing is published in batches. Charge each batch to the
+    # innermost marker, including when it was flushed by a poll.
+    change(src / "heap.rs", "self.next += (next - start) / STRIDE;",
+           "crate::timing::allocate(next - start); self.next += (next - start) / STRIDE;")
+    change(src / "heap.rs", "self.next += 1;",
+           "crate::timing::allocate(STRIDE); self.next += 1;")
+    change(src / "timing.rs", "pub fn report() {", """thread_local! {
+    static ALLOCATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CONS: RefCell<BTreeMap<&'static str, usize>> = RefCell::new(BTreeMap::new());
+}
+pub fn allocate(bytes: usize) {
+    ALLOCATED.set(ALLOCATED.get() + bytes);
+}
+fn charge() {
+    let phase = STACK.with_borrow(|stack| stack.last().map_or("other", |(name, _)| *name));
+    CONS.with_borrow_mut(|map| *map.entry(phase).or_default() += ALLOCATED.replace(0));
+}
+pub fn report() {
+    charge();
+    CONS.with_borrow(|map| {
+        for (phase, bytes) in map { eprintln!("cons {phase} {bytes}"); }
+    });""")
+    change(src / "timing.rs", "pub fn mark(index: usize) {",
+           "pub fn mark(index: usize) { charge();")

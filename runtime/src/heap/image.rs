@@ -198,7 +198,9 @@ impl ConsSpace {
             .to_vec();
         let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
         let mut heap = Self::with_old_capacity(self.young.len(), self.old.capacity());
-        heap.objects.budget = self.objects.budget;
+        if self.objects.compiler_heap() {
+            heap.objects.configure_compiler();
+        }
         heap.serial = words[8] as u32;
         drop(words);
         // The first external is NIL, which belongs to the replacement heap.
@@ -318,6 +320,7 @@ mod tests {
             .unwrap();
         std::fs::remove_file(path).unwrap();
         let mut h = ConsSpace::new(16);
+        h.objects.configure_compiler();
         let text = h.string("Evergreen").unwrap();
         let cell = h.cons(text, h.nil()).unwrap();
         let vector = h.vector(2, cell).unwrap();
@@ -354,6 +357,8 @@ mod tests {
         assert!(load(0x4007, "different").is_err());
         let (mut first, mut a, code) = load(0x4007, "same").unwrap();
         let (other, b, _) = load(0x5007, "same").unwrap();
+        assert!(first.objects.compiler_heap());
+        assert!(first.young_hashes.is_empty());
         assert_eq!(code, b"code");
         assert_ne!(a[0], b[0]);
         assert_ne!(a[1], b[1]);

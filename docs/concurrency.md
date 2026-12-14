@@ -74,7 +74,13 @@ promote on second survival and transfer identity hashes on each move. A
 major collection sweeps unreachable old objects. Strings have no outgoing
 edges. Vectors and instances join conses on the evacuation work list after publishing
 their forwarding addresses, so cycles and shared descendants survive.
-From-space remains allocated until forwarding is complete.
+From-space remains allocated until forwarding is complete. The first
+identity hash assignment for a young key also records its address in a
+weak list. After tracing, visit just that list to move or discard the
+hash entries. Retain only keys copied into the next nursery. Promotions
+and restored objects use the old-space table until the next full trace.
+This list never contributes roots, and a failed promotion preflight
+leaves it intact.
 
 A vector or instance card covers 512 bytes counted from its header. The remembered
 set holds pairs of old object address and card index. A minor collection
@@ -90,6 +96,15 @@ register tier currently resumes the baseline at a requested poll.
 Units with cons allocation still force a collection at every mapped poll.
 All tagged homes in a suspended frame count as roots, so a dead temporary
 can survive until that home is overwritten or the frame returns.
+
+Compiler windows, including restored ASDF executables, have a separate
+policy. Each cons semispace holds at least 4 MiB. The fresh object
+threshold is 8 MiB. The first full trace is requested after 32 MiB of
+promotions across both allocation paths. Subsequent promotion budgets
+equal live old payload bytes at the last sweep, clamped to 32–128 MiB.
+These thresholds control scheduling only. Explicit full collections
+and the capacity check before evacuation take precedence. The
+[measurements](../bench/fasl/gc.md) include peak memory and pauses.
 
 Run `cargo test --offline --test heap --test templates --test preview`.
 This covers the single-mutator collector. Other layouts, general SSA packet recovery,

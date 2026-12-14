@@ -69,6 +69,9 @@ pub struct ConsSpace {
     free: Vec<usize>,
     cards: Vec<AtomicU8>,
     hashes: HashMap<usize, u32>,
+    // Weak keys in from-space. Track each on first assignment only.
+    // Old, mapped and pinned keys stay in the main table across minors.
+    young_hashes: Vec<usize>,
     serial: u32,
 }
 
@@ -80,7 +83,7 @@ impl ConsSpace {
     pub(crate) fn compiler(minimum: usize) -> Self {
         let cells = minimum.max((4 << 20) / STRIDE);
         let mut heap = Self::program(cells);
-        heap.objects.budget = Some(8 << 20);
+        heap.objects.configure_compiler();
         heap
     }
 
@@ -105,6 +108,7 @@ impl ConsSpace {
             free: Vec::new(),
             cards: Vec::new(),
             hashes: HashMap::new(),
+            young_hashes: Vec::new(),
             serial: 0,
         }
     }
@@ -272,6 +276,9 @@ impl ConsSpace {
     }
     pub(crate) fn ensure_hash(&mut self, v: usize) -> u32 {
         *self.hashes.entry(v).or_insert_with(|| {
+            if index(&self.young[..self.next], v).is_some() || self.objects.is_young(v) {
+                self.young_hashes.push(v);
+            }
             self.serial = self.serial.wrapping_add(1).max(1);
             self.serial.wrapping_mul(0x9e3779b9)
         })
@@ -329,7 +336,6 @@ impl ConsSpace {
             };
             work.extend([a, d]);
         }
-        self.objects.sweep(&objects, &mut self.hashes);
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
         }
@@ -345,6 +351,9 @@ impl ConsSpace {
                 self.free.push(i);
             }
         }
+        let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
+        self.objects
+            .sweep(&objects, &mut self.hashes, live_cons_bytes);
         seen[..self.survivors].iter().filter(|&&x| x).count()
     }
 
@@ -404,17 +413,26 @@ impl ConsSpace {
             }
         }
         // Drop dead hash entries before any address can be reused.
-        if !self.hashes.is_empty() {
-            for (i, &dest) in evacuation.forward.iter().enumerate() {
-                if dest == 0 {
-                    self.hashes.remove(&word(&self.young[i]));
-                }
+        // All destinations are published and all sources still exist.
+        // A promoted key keeps its hash but leaves the young set.
+        self.young_hashes.retain_mut(|key| {
+            let hash = self.hashes.remove(key).expect("assigned young hash");
+            let dest = match index(&self.young[..self.next], *key) {
+                Some(i) => evacuation.forward[i],
+                None => evacuation.objects.forwarded(*key).unwrap_or(0),
+            };
+            if dest == 0 {
+                return false;
             }
-        }
+            self.hashes.insert(dest, hash);
+            *key = dest;
+            index(&self.spare[..evacuation.stats.copied], dest).is_some()
+                || evacuation.objects.contains(dest)
+        });
         evacuation.stats.vector_moves += evacuation.objects.packed_moves;
-        evacuation
-            .objects
-            .finish(&mut self.objects, &mut self.hashes);
+        self.objects
+            .account_promoted_conses(evacuation.stats.promoted);
+        evacuation.objects.finish(&mut self.objects);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
         self.spare[..self.next].fill(Pair(usize::MAX, usize::MAX));
@@ -454,9 +472,7 @@ struct Evacuation {
 impl Evacuation {
     fn copy(&mut self, h: &mut ConsSpace, v: usize) -> usize {
         let Some(i) = h.nursery(v) else {
-            return self
-                .objects
-                .copy(&mut h.objects, v, &mut h.hashes, &mut self.work);
+            return self.objects.copy(&mut h.objects, v, &mut self.work);
         };
         if self.forward[i] != 0 {
             return self.forward[i];
@@ -474,9 +490,6 @@ impl Evacuation {
             word(&h.spare[j])
         };
         self.forward[i] = target;
-        if let Some(hash) = h.hashes.remove(&v) {
-            h.hashes.insert(target, hash);
-        }
         target
     }
 
