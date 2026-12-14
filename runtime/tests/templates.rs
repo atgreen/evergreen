@@ -769,6 +769,7 @@ fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
 fn check_publication(files: &HashMap<String, Vec<u8>>) {
     check_direct_recursion(files);
     check_frameless_return(files);
+    check_sparse_return_maps(files);
     let body = |name: &str| verify(&files[name]).unwrap();
     let mut w = Window::reserve(3).unwrap();
     let old = w.install(body("add1")).unwrap();
@@ -1036,6 +1037,44 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     );
     assert_eq!(w.last_deopts, 0);
     assert_eq!(w.entry(caller), w.entry(base));
+}
+
+fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["ROOT-CALLER"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    assert_eq!(word(52), 0x8000_0002);
+    let masks = 60 + 12 * word(48) + 8;
+    for (pos, value) in [(52, 2u32), (masks, 16), (masks + 4, 1 << 31)] {
+        let mut bad = obj.clone();
+        bad[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(verify(&bad).is_err());
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
+    w.bind(0, poll).unwrap();
+    let caller = w.install(verify(obj).unwrap()).unwrap();
+    assert_eq!(w.metadata(caller).unwrap().return_masks, [2, 4]);
+    let dense = w.install(verify(&files["ROOT-DENSE"]).unwrap()).unwrap();
+    assert!(w.metadata(dense).unwrap().return_masks.is_empty());
+    let nil = w.conses.nil();
+    let x = w.conses.cons(42, nil).unwrap();
+    let y = w.conses.cons(84, nil).unwrap();
+    let results = unsafe { w.invoke_values(caller, &[x, y], Some(&mut [])) }.unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(w.conses.fields(results[0]), Some((42, nil)));
+    assert_eq!(w.conses.fields(results[1]), Some((84, nil)));
+
+    let base = w.install(verify(&files["ROOT-EXIT-T1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["ROOT-EXIT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(w.metadata(hot).unwrap().return_masks, [2]);
+    let half = w.numbers.rational(1, 2).unwrap();
+    let pair = w.conses.cons(86, nil).unwrap();
+    let results = unsafe { w.invoke_values(hot, &[half, pair], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(w.conses.fields(results[0]), Some((86, nil)));
+    assert_eq!(results[1], 2); // 1/2 + 1/2 as a tagged fixnum
 }
 
 fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {

@@ -591,6 +591,7 @@ impl Unit {
             frame,
             polls: pcs(Site::Poll),
             returns: pcs(Site::Return),
+            return_masks: vec![],
             rest_start: self.has_rest.then(|| self.arity - 1),
             checkpoints: vec![],
             resumes: resume_points(code, records)?,

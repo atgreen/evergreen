@@ -1046,6 +1046,26 @@ remains open under eg2-n1l. The native feedback test trains T1 callers
 and a looping child, compiles the observed paths, then checks early
 returns, moving collection, prior special writes and redefinition.
 
+### Sparse suspended callers on Linux x86-64
+
+For small fixed frames with ordinary named calls, the assigned backend
+can omit clearing local homes on entry. It uses the same barrier point
+as assignment verification. A tagged SSA segment spanning the call
+clobber must survive in its canonical home. Set that bit in the
+[return mask](abi.md#roots-host-calls-and-lifetime). An argument dying
+at the call belongs to the callee. The result has yet to arrive. For
+recursive Fibonacci the first call retains N in slot 0 and the second
+retains the first result in slot 4.
+
+Require that only arguments are live at entry and every emitted call
+has an SSA block. Restrict operations to arithmetic, simple data moves,
+branches, calls and returns. Keep dense frames for other operations,
+polls, inline frames, OSR, entry guards, forced exits, return barriers
+and profiling instrumentation. A guard miss first repairs any destructive
+arithmetic and restores live recipe sources. Only then may it zero all
+remaining T1 homes before switching to a dense scan. Spills outside the
+resumed frame disappear when the frame is resized.
+
 ### Register-only returns on Linux x86-64
 
 Assigned T2 can recognize a leading fixnum literal, a comparison

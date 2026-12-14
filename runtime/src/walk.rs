@@ -29,7 +29,7 @@ pub(crate) unsafe fn visit<'a>(
         if !fp.is_multiple_of(16) || fp >= host_fp {
             return Err(());
         }
-        let meta = registry
+        let (meta, mask) = registry
             .clone()
             .find_map(|range| {
                 let offset = u32::try_from(pc.checked_sub(range.start)?).ok()?;
@@ -38,7 +38,13 @@ pub(crate) unsafe fn visit<'a>(
                 } else {
                     &range.metadata.returns
                 };
-                sites.binary_search(&offset).ok().map(|_| range.metadata)
+                let index = sites.binary_search(&offset).ok()?;
+                let mask = if parent_size.is_some() && !range.metadata.return_masks.is_empty() {
+                    Some(*range.metadata.return_masks.get(index)?)
+                } else {
+                    None
+                };
+                Some((range.metadata, mask))
             })
             .ok_or(())?;
         if parent_size.is_some_and(|n| n != meta.frame.size as usize) {
@@ -48,7 +54,9 @@ pub(crate) unsafe fn visit<'a>(
         // prologue reserves exactly that frame before reaching a mapped PC.
         let base = std::ptr::with_exposed_provenance_mut::<usize>(fp);
         for i in 1..=meta.frame.tagged_end / 8 {
-            locations.push(base.wrapping_sub(i as usize));
+            if mask.is_none_or(|bits| bits & (1 << (i - 1)) != 0) {
+                locations.push(base.wrapping_sub(i as usize));
+            }
         }
         // FP+0 and FP+8 are the saved frame pointer and return address.
         let next = unsafe { base.read() };

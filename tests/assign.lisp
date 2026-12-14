@@ -295,6 +295,27 @@
                                  (30 :return 0) (40 :label slow) (50 :poll) (60 :return 1)))
                 928 1))
 
+;; The first call must preserve Y, the second must preserve the first
+;; result. The callee evacuates the nursery at each poll in this test.
+(egcl.abi::save-test "ROOT-POLL" 929 1 1 1 '((1 :poll) (2 :return 0)))
+(save-assigned "ROOT-CALLER"
+               (build-assigned-machine
+                (test-core 2 4 '((1 :call 2 0 0) (2 :call 3 0 1) (3 :return 2 3)))
+                930 1))
+
+;; The second call is emitted but has no reachable SSA interval.
+(save-assigned "ROOT-DENSE"
+               (build-assigned-machine
+                (test-core 1 2 '((1 :call 1 0 0) (2 :return 1)
+                                 (3 :call 1 0 0) (4 :return 1)))
+                932 1))
+
+;; A failed arithmetic guard resumes in a dense frame before the poll.
+(let ((ops '((1 :add 3 0 0) (2 :call 4 0 3) (3 :return 1 4))))
+  (egcl.abi::save-test "ROOT-EXIT-T1" 931 1 2 7 ops)
+  (save-assigned "ROOT-EXIT-T2"
+                 (build-assigned-machine (test-core 2 7 ops) 931 1 :guard-fixnums t)))
+
 ;; A poll can change the named binding between entry and recursion.
 (let* ((ops '((1 :constant 1 1) (2 :branch-real-ge 0 1 again) (3 :return 0)
               (4 :label again) (5 :poll) (6 :constant 1 1) (7 :sub 2 0 1)

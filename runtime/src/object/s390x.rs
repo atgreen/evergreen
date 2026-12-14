@@ -971,6 +971,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             rest_start,
             frame,
             returns,
+            return_masks: vec![],
             polls,
             resumes,
         },

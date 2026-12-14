@@ -210,7 +210,7 @@
       (unless (and (machine-op-no-overflow op) (= 3 (machine-op-fixnum-mask op)))
         (list fail repair (third key) recipe)))))
 
-(defun emit-guard-exit (stub cfg c load store inline-encoder exits)
+(defun emit-guard-exit (stub cfg c load store inline-encoder exits return-roots)
   (destructuring-bind (fail repair id recipe) stub
     ;; Only overflow can have destroyed a live input. Tag misses
     ;; arrive with both originals intact and must skip this repair.
@@ -229,6 +229,15 @@
              (egcl.abi::reference c 0 (gethash source exits)))
             (t
              (restore-tagged-homes c core recipe load store)
+             ;; The T1 walker scans every home. Fill holes only after
+             ;; restoring all sources (including spills and registers).
+             (when return-roots
+               (egcl.abi::octets c #x31 #xc0)
+               (dotimes (i (core-function-homes core))
+                 (unless (assoc i (frame-recipe-sources recipe))
+                   (if (< i 16)
+                       (egcl.abi::octets c #x48 #x89 #x45 (- 256 (* 8 (1+ i))))
+                       (funcall store i 0)))))
              (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
              (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))))
 
@@ -446,6 +455,45 @@
   (egcl.abi::reference c 0 transfer)
   t)
 
+(defvar *sparse-return-roots* t)
+
+(defun x64-return-roots (machine ops total forwards)
+  ;; At an all-register clobber VERIFY-ASSIGNMENT keeps precisely the
+  ;; canonical homes of segments spanning the barrier. A call input
+  ;; dying at the barrier is already owned by the callee.
+  (let* ((cfg (machine-function-cfg machine))
+         (arity (core-function-arity (cfg-core cfg)))
+         (live (machine-function-liveness machine))
+         (roots (make-hash-table)))
+    (when (and *sparse-return-roots* (<= total 32) (< arity total)
+               (every (lambda (name) (< (ssa-name-variable name) arity))
+                      (tagged-operands (cfg-initial cfg)))
+               (every (lambda (form)
+                        (member (second form)
+                                '(:constant :copy :add :sub :logand :branch-real-ge
+                                  :exit-ge :exit-lt :branch-eq :label :jump :call :return)))
+                      ops))
+      (loop for block across (machine-function-blocks machine) for index from 0 do
+        (dolist (op block)
+          (let ((inst (machine-op-source op)))
+            (when (eq (instruction-op inst) :call)
+              (let* ((id (instruction-id inst))
+                     (point (1+ (gethash op (live-plan-positions live))))
+                     (mask 0))
+                (assert (member :all (machine-op-clobbers op)))
+                (loop for (name . segment) in
+                      (live-block-segments (aref (live-plan-blocks live) index))
+                      when (< (live-segment-start segment) point (live-segment-end segment))
+                        do (let ((home (ssa-name-variable name)))
+                             (assert (not (eql home (and forwards (gethash id forwards)))))
+                             (setf mask (logior mask (ash 1 home)))))
+                (setf (gethash id roots) mask))))))
+      ;; Core may retain unreachable calls that have no SSA block.
+      ;; The object directory still needs an entry for each emitted PC.
+      (when (and (plusp (hash-table-count roots))
+                 (= (hash-table-count roots) (count :call ops :key #'second)))
+        roots))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
                                     return-barriers inline-encoder osr-entries)
   (assert (eq :x64 (machine-function-target machine)))
@@ -465,7 +513,11 @@
          (direct (and self-sites (not (or force-exit return-barriers inline-encoder osr-entries
                                           (cfg-origins cfg) (core-function-minimum core)
                                           egcl.abi::*profile-t1*))))
-         (forwards (and direct (x64-call-forwards machine schedule ops self-sites))))
+         (forwards (and direct (x64-call-forwards machine schedule ops self-sites)))
+         (return-roots
+           (unless (or checks force-exit return-barriers inline-encoder osr-entries
+                       (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)
+             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
     (when (or checks (cfg-origins cfg))
       (assert (not (or osr-entries force-exit))))
     ;; Inline misses reconstruct logical frames directly for each copy.
@@ -507,7 +559,7 @@
                        (let ((done (gensym)))
                          (egcl.abi::octets c #xe9)
                          (egcl.abi::reference c 0 done)
-                         (emit-guard-exit stub cfg c load store inline-encoder exits)
+                         (emit-guard-exit stub cfg c load store inline-encoder exits return-roots)
                          (egcl.abi::mark-label c done))
                        (when stub (push stub guard-stubs))))
                  (encode-assigned-operation machine op c load store)))
@@ -627,7 +679,7 @@
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))
-                    (emit-guard-exit stub cfg c load store inline-encoder exits))
+                    (emit-guard-exit stub cfg c load store inline-encoder exits return-roots))
                   (loop for (miss done site kind transfer b) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     (egcl.abi::mark-label c miss)
@@ -658,4 +710,4 @@
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
          (x64-early-return ops (core-function-arity core) cfg schedule))
-       (when direct #'self-dispatch)))))
+       (when direct #'self-dispatch) return-roots))))

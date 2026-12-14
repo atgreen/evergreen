@@ -64,6 +64,23 @@ The [condition library](conditions.md) builds handler and restart behavior on th
 
 ## Roots, host calls and lifetime
 
+Linux x86-64 bootstrap objects can carry sparse return maps. Bit 31 of
+the call count selects an extra array of little-endian 32-bit masks
+after the PC array and before the resume directory. The low 31 bits
+count both arrays. Bit i selects the tagged word at RBP − 8(i + 1).
+Zero is a valid empty root set. With the flag clear, retain the dense
+scan of every tagged word. An older loader sees an impossibly large
+count and rejects the object on length. This is an extension of the
+internal object transport, independent of FASL container records.
+
+Require at least one return, fixed arity, at most 32 tagged words,
+no polls and no set bits above the tagged extent. Verify the PC list
+against the decoded calls as usual. The trusted producer proves the
+contents of each mask by SSA liveness and assignment replay. During a
+walk, binary search the suspended caller's return PC and use the mask
+at the same index. Frame extent, argument cleanup and unwind rules stay
+unchanged. Unselected slots may contain uninitialized data.
+
 Cooperative safepoints only. Poll at bounded backedges, entry after root publication, allocation slow paths and blocking transitions. No asynchronous stack scanning of partially shuffled arguments. Suspended caller maps keyed by exact return PC exclude outgoing arguments. The active callee owns incoming slots until dead or copied. A caller needing a value after return keeps another mapped home. Poll stubs spill live registers to writable storage. All allocatable Lisp registers are caller-saved. Spill live tagged values across calls to mapped stack slots. Only the active poll needs writable register homes. Reload relocated values after resumption. The host adapter separately preserves host ABI registers. Require a measured speedup before considering any preserved Lisp register class.
 
 Each code object owns instruction ranges, ABI version, frame size, stack offsets, map PCs, tagged slots and registers, control landing table, literal handles, source spans and tier. Reject bad ranges, overlapping storage, unsupported registers and missing maps before RX publication. Root execution globals, bindings, packets, handler and restart closures, literal tables, compiler handles and host transitions. Never embed movable addresses in text. Use the copying nursery and card barrier in [the heap design](concurrency.md) from the first collecting implementation.

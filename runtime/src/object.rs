@@ -94,6 +94,8 @@ pub struct Metadata {
     pub rest_start: Option<u32>,
     pub frame: Frame,
     pub returns: Vec<u32>,
+    /// Empty for dense frames, otherwise one tagged-home bitmap per return PC.
+    pub return_masks: Vec<u32>,
     pub polls: Vec<u32>,
     pub resumes: Vec<Resume>,
 }
@@ -436,7 +438,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let encoded = r.word()?;
     let compact = encoded & 0x8000_0000 != 0;
     let fixes = encoded & 0x7fff_ffff;
-    let calls = r.word()?;
+    let call_header = r.word()?;
+    let sparse = call_header & 0x8000_0000 != 0;
+    let calls = call_header & 0x7fff_ffff;
+    if sparse && (ranged || homes > 32 || calls == 0) {
+        return Err(LoadError::Format);
+    }
     let states = r.word()?;
     if definition == 0
         || revision == 0
@@ -449,8 +456,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         return Err(LoadError::Format);
     }
     let stride = if compact { 5 } else { 12 };
-    let required =
-        stride * (u64::from(fixes) + u64::from(states)) + 4 * u64::from(calls) + u64::from(len);
+    let required = stride * (u64::from(fixes) + u64::from(states))
+        + (if sparse { 8 } else { 4 }) * u64::from(calls)
+        + u64::from(len);
     if required != r.0.len() as u64 {
         return Err(LoadError::Bounds);
     }
@@ -834,6 +842,29 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             live: &live,
         });
     }
+    let mut return_masks = Vec::new();
+    let mut selected = Vec::new();
+    if sparse {
+        if !polls.is_empty() {
+            return Err(LoadError::Format);
+        }
+        for _ in &returns {
+            let mask = r.word()?;
+            if u64::from(mask) >> homes != 0 {
+                return Err(LoadError::Format);
+            }
+            return_masks.push(mask);
+            selected.push(
+                live.iter()
+                    .enumerate()
+                    .filter_map(|(i, &loc)| (mask & (1 << i) != 0).then_some(loc))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for (map, slots) in maps.iter_mut().zip(&selected) {
+            map.live = slots;
+        }
+    }
     verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::new();
     let mut keys = ResumeKeys::new(states);
@@ -1176,6 +1207,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             rest_start,
             frame,
             returns,
+            return_masks,
             polls,
             resumes,
         },

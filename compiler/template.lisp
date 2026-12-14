@@ -5,7 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
-  labels fixups calls resumes profile-stubs)
+  labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
 (defconstant +sample-increment+ 1013904223)
@@ -942,7 +942,8 @@
                      (loop for row in (body-code-resumes c)
                            always (and (typep (first row) '(unsigned-byte 16))
                                        (typep (second row) '(unsigned-byte 8))))))
-         (start (+ 60 (* 4 calls) (* (if small 5 12) (+ fixups resumes))))
+         (masks (body-code-return-masks c))
+         (start (+ 60 (* 4 (+ calls (length masks))) (* (if small 5 12) (+ fixups resumes))))
          (obj (make-array (+ start (pc c)) :element-type '(unsigned-byte 8)))
          (pos 0) (high (byte 8 8)))
     (labels ((word32 (x)
@@ -972,7 +973,8 @@
                                     (ash (if (> arity +stack-argument-limit+)
                                              1 (max 0 (- arity 6))) 16)))
                   (pc c)
-                  (if small (logior #x80000000 fixups) fixups) calls resumes))
+                  (if small (logior #x80000000 fixups) fixups)
+                  (if masks (logior #x80000000 calls) calls) resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (triple offset kind
                        (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
@@ -980,6 +982,9 @@
                                (error "Undefined label ~S" value))
                            value)))
       (mapc #'word32 (reverse (body-code-calls c)))
+      (when masks
+        (assert (= calls (length masks)))
+        (mapc #'word32 (reverse masks)))
       (loop for (id kind offset) in (reverse (body-code-resumes c))
             do (triple id kind offset))
       (assert (= pos start))
@@ -998,9 +1003,22 @@
 (defvar *reuse-entry-test* t "Reuse the entry comparison on the framed fixnum path.")
 (defvar *defer-entry-literal* t "Materialize a dead comparison literal only on a tag miss.")
 
+(defun record-core-map (c contract operands prior-maps op id return-roots)
+  (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
+    (unless (eq point
+                (unless (eq maps prior-maps)
+                  (assert (eq (rest maps) prior-maps))
+                  (if (logbitp 31 (first maps)) :poll :call)))
+      (error "Wrong safepoint map for ~S at ~D" op id))
+    (when (and return-roots point)
+      (assert (eq point :call))
+      (push (or (gethash id return-roots) (error "Missing roots at ~D" id))
+            (body-code-return-masks c)))
+    (after-call-p contract point)))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch)
+                        self-dispatch return-roots)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1125,7 +1143,7 @@
               (spill-environment c environment #'store-home)
               (dotimes (i (min 6 arity)) (store-home i (aref args i)))
               (emit-incoming c arity #'store-home)
-              (when (< arity homes)
+              (when (and (not return-roots) (< arity homes))
                 (emit #x31 #xc0)
                 (clear-local-homes c (if environment (1+ arity) arity) homes #'store-home nil))))
         (when *profile-t1* (emit-profile c +profile-entry+ 0))
@@ -1637,13 +1655,8 @@
              (assert (null operands))
              (emit-saved-results c)
              (epilogue #xf8)))
-          (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
-            (unless (eq point
-                        (unless (eq maps prior-maps)
-                          (assert (eq (rest maps) prior-maps))
-                          (if (logbitp 31 (first maps)) :poll :call)))
-              (error "Wrong safepoint map for ~S at ~D" op id))
-            (when (after-call-p contract point) (resume id 1)))
+          (when (record-core-map c contract operands prior-maps op id return-roots)
+            (resume id 1))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       ;; Resolve symbols only after argument evaluation and packing.

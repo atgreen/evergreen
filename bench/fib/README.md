@@ -281,6 +281,32 @@ speed-3 SBCL on the same undeclared source.
 | CPU ms | 1.966 | 1.959 | 1.635 |
 | Wall ms | 1.980 | 1.980 | 1.641 |
 
+### Sparse return maps
+
+Run `python3 bench/fib/auto.py 6 --roots > build/roots.csv` and
+`python3 bench/fib/pairs.py build/roots.csv`. The dense control sets
+`EGCL_DENSE_RETURNS=1`, as do earlier paired experiments. Both arms
+defer the literal. The sparse listing must report return masks 0x1
+and 0x10 and omit the frame-clearing MOVUPS instructions.
+
+In the [Linux x86-64 run](auto-roots-x64.csv), the integer path
+skipped seven instructions per internal invocation. Count 0006–0010,
+0017–003e, 026c–0273 and 007e–0153 inclusive, giving 57 instructions
+and 20,339,849 total for FIB(27), down from 22,564,519. Moving the
+initialization to the four cold exits grew text from 543 to 632 bytes.
+The two masks take eight additional bytes in the object.
+
+| Median of process medians | Dense | Sparse | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 1.944 | 1.855 | 1.635 |
+| Wall ms | 1.982 | 1.877 | 1.641 |
+
+Sparse won five of eight pairs. The median paired CPU ratio was
+0.952. The first sparse process took 4.556 ms versus 1.949 ms for
+its partner at offset zero. Keeping all processes yields a geometric
+CPU ratio of 1.073 with a descriptive placement bootstrap interval
+[0.927, 1.357]. This run does not establish a timing win.
+
 ## Declared argument with forced compilation
 
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the
