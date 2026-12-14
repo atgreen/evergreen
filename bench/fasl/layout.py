@@ -56,16 +56,17 @@ def records(data):
     assert pos == len(data)
 
 
-def graph_sizes(data, bodies):
+def graph_sizes(data, bodies, ir=None):
     """Count action-local records reachable only through Core fields.
 
     Charge symbol spellings to their defining graph, even when a later
     action refers to one through the file dictionary.
     """
-    edges, sizes = [], []
+    edges, sizes, kinds = [], [], []
     for record, refs in records(data):
         edges.append(refs)
         sizes.append(len(record))
+        kinds.append(record[0])
 
     # The action is (kind name bodies). Each body is #(pools core).
     _, tail = edges[0]
@@ -89,11 +90,31 @@ def graph_sizes(data, bodies):
         assert len(edges[core]) == 9
         edges[i] = (pools,)
         cores.append(core)
-    exclusive = reachable(cores) - reachable([0])
+    live = reachable([0])
+    exclusive = reachable(cores) - live
+    if ir is not None:
+        # Measure the storage cost of the flat instruction vectors separately
+        # from their operands. Count node IDs once within each action graph.
+        words = {edges[i][4] for i in cores}
+        targets = {j for i in words for j in edges[i]}
+        ir["bodies"] += bodies
+        ir["vectors"] += len(words)
+        ir["vectors_reachable_without_core"] += len(words & live)
+        ir["targets"] += len(targets)
+        ir["targets_reachable_without_core"] += len(targets & live)
+        for j in targets & live:
+            ir[f"shared_targets_tag_{kinds[j]}"] += 1
+        for i in words:
+            assert kinds[i] in (6, 15)
+            ir["wire_bytes"] += sizes[i]
+            ir["slot_bytes"] += 8 * len(edges[i])
+            ir["narrow_slots" if kinds[i] == 15 else "wide_slots"] += len(edges[i])
+            for j in edges[i]:
+                ir[f"slots_to_tag_{kinds[j]}"] += 1
     return sum(sizes[i] for i in exclusive)
 
 
-def layout(files):
+def layout(files, ir=None):
     totals = Counter()
     for path in files:
         data = path.read_bytes()
@@ -108,7 +129,7 @@ def layout(files):
             bodies, = unpack_from("<I", data, pos)
             pos += 4
             totals["framing"] += 8 + 4 * bodies
-            core = graph_sizes(graph, bodies)
+            core = graph_sizes(graph, bodies, ir)
             totals["core_only"] += core
             totals["other_graph"] += length - core
             for _ in range(bodies):

@@ -1217,3 +1217,66 @@ over five processes each. Single clean requests took 9.39 and 1.70 s.
 matched all 51 payloads after fingerprint normalization. The medians
 were 9.58 and 9.29 s, paired ratio 0.957 (range 0.929–0.991).
 Both builds sped up over the series. Concurrent tests used other CPUs.
+
+## Separating FASL loading from the surrounding request
+
+Repeat the three-loader commands above on CPU 3. The [release runs](babel-load-three.csv)
+use EGCL at d53cf4a (same runtime as 906d5df), SBCL 2.6.10 and the
+same Evergreen 0.0.11 saved image identified above. All passed the UTF-8
+check and reused 51 unchanged files. Each clean result is one observation.
+
+| Implementation | Clean request | Median of five cached requests |
+|---|---:|---:|
+| EGCL | 9.10 s | 392.58 ms |
+| SBCL | 1.46 s | 148.18 ms |
+| Evergreen bytecode | 2.06 s | 965.33 ms |
+
+Use separate instrumented runs to locate the difference. Both boundaries
+start with an open stream and include initialization. EGCL has consumed
+the first byte. SBCL's LOAD-AS-FASL runs LOAD-FASL-GROUP repeatedly until
+EOF. The probe wraps the outermost call so nested loads count once in
+elapsed time. SBCL's internal real-time clock ticks in roughly 1 ms
+steps here, so use the sums across files.
+
+| Cached request, median | [EGCL, three runs](babel-load-egcl.csv) | [SBCL, five runs](babel-load-sbcl.csv) |
+|---|---:|---:|
+| Inside the 51 binary loads including GC | 255.83 ms | 68 ms |
+| Outside binary loads including GC | 143.02 ms | 83 ms |
+| Collections inside / outside loads | 4 / 2 | 0 / 3 |
+
+Sum phases within each process before taking medians. EGCL's request.load
+excludes request.gc_load. The latter took 54.19 ms at the median. All
+six [collections](babel-load-gc.csv) were minor. SBCL's after-GC hook
+ran three times outside LOAD-AS-FASL, with 11.33 ms of GC CPU time over
+the request. EGCL reports elapsed time. The clean requests had 126 and
+15 collections respectively. The gap inside the binary loaders persists
+even excluding EGCL's collector (201.64 ms versus 68 ms). The clean
+request difference lies mostly outside the 51 loads.
+
+The extended --layout report counts 1,056 distinct flat Core vectors
+across 1,056 bodies. Their records take 1,460,068 bytes on disk.
+727,294 narrow and 50 wide edges occupy 5,818,752 bytes in tagged
+slots, excluding headers and anything they reference. This is payload
+accounting, not a measured RSS reduction. None of these vectors are
+reachable after disconnecting Core. Of 125,209 distinct edge targets
+counted by action-local ID, 2,466 remain reachable, including 1,989
+small integers, six symbol descriptions and 471 symbol dictionary
+references. A deferred decoder must preserve the symbol identities
+resolved at load time, even if package bindings change before promotion.
+
+Run the probes in addition to the release comparison. The SBCL rows
+come from BABEL-PROBE lines in order, starting with the clean request.
+The EGCL load-only probe keeps polls and code installation in their
+enclosing scopes. The collector timer starts after root enumeration.
+
+```sh
+taskset -c 3 python3 bench/fasl/babel.py --sbcl-profile sbcl 2>build/sbcl-load.log
+grep '^BABEL-PROBE ' build/sbcl-load.log
+lab=$(mktemp -d "$PWD/build/loadonly.XXXXXXXX")
+git archive HEAD | tar -x -C "$lab"
+python3 bench/fasl/instrument.py "$lab" --request --load-only --collections
+(cd "$lab" && compiler/bootstrap/build-asdf-repl.sh)
+taskset -c 3 python3 bench/fasl/profile.py "$lab" --babel --request \
+  --collections "$lab/gc.csv" >"$lab/time.csv"
+python3 bench/fasl/collections_report.py egcl="$lab/gc.csv"
+```

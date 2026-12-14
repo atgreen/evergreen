@@ -8,6 +8,7 @@ src = lab / "runtime/src"
 timer = Path(__file__).resolve().parents[1] / "startup/timer.rs"
 phases = ["end"]
 request = "--request" in sys.argv[2:]
+load_only = "--load-only" in sys.argv[2:]
 
 
 def change(path, old, new):
@@ -17,6 +18,8 @@ def change(path, old, new):
 
 
 def measure(name, form, path="fasl", *, multiple=False):
+    if load_only and name != "load":
+        return
     # The noncollecting adapter never accepts a fixnum for a code vector.
     # Probe-only positive operation indices push timers, zero pops one.
     phases.append(name)
@@ -204,15 +207,20 @@ if "--actions" in sys.argv and "--initializers" in sys.argv:
         }""")
 change(src / "bin/egcl/main.rs", "let result = native::run();",
        "let result = native::run(); egcl_runtime::timing::report();")
+# In load-only mode keep installation and slow polls in their enclosing
+# scope. Only collector time has a separate timer.
+install_timer = '' if load_only else (
+    'let _timer = crate::timing::enter(if pools == heap.nil() {"preflight"} else {"install"});')
 change(src / "code/helpers.rs", "arena.install(heap, code, pools, bounds)", """
         if code == 0 {
             crate::timing::mark(pools >> 1);
             return Ok(heap.nil());
         }
-        let _timer = crate::timing::enter(if pools == heap.nil() {"preflight"} else {"install"});
+        """ + install_timer + """
         arena.install(heap, code, pools, bounds)""")
-change(src / "code.rs", "let helpers = context.helpers.as_deref();",
-       'let _timer = crate::timing::enter("slow_poll"); let helpers = context.helpers.as_deref();')
+if not load_only:
+    change(src / "code.rs", "let helpers = context.helpers.as_deref();",
+           'let _timer = crate::timing::enter("slow_poll"); let helpers = context.helpers.as_deref();')
 change(src / "heap.rs", "// No forwarding or root mutation until every possible promotion fits.",
        'let _timer = crate::timing::gc();')
 
