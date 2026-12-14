@@ -42,6 +42,47 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # A nested DEFUN publishes only when reached. Keep its captured state
+    # alive through collection and retain the old callable across redefinition.
+    assert run("""
+(unless (fboundp 'compile-file-pathname) (defun compile-file-pathname (pathname) (make-pathname :defaults pathname :type "o")))
+(defun existing () 11)
+(unless (fboundp 'existing) (defun existing () 12))
+(existing)
+(defmacro install-adder (name) `(defun ,name (&optional (n 1)) "documentation" (return-from ,name (incf total n))))
+(defun install (total) (install-adder adder))
+(install 40)
+(defun invoke () (adder))
+(dotimes (i 300000) (cons i i))
+(invoke)
+(defparameter *saved* #'adder)
+(install 10)
+(list (invoke) (funcall *saved*))
+(fmakunbound 'adder)
+(fboundp 'adder)
+(install 20)
+(invoke)
+(let ((x 2)) (defun (setf writable) (v) (+ x v)))
+(funcall #'(setf writable) 40)
+""") == [
+        "NIL", "EXISTING", "NIL", "11", "INSTALL-ADDER", "INSTALL", "ADDER",
+        "INVOKE", "NIL", "41", "*SAVED*", "ADDER", "(11 42)", "ADDER",
+        "NIL", "ADDER", "21", "(SETF WRITABLE)", "42",
+    ]
+
+    fallback = work / "fallback.lisp"
+    fallback.write_text("(let ((base 40)) (unless (fboundp 'fallback) "
+                        "(defun fallback (x) (+ base x))))")
+    assert run("""(progn (compile-file "fallback.lisp") (fboundp 'fallback))""") == ["NIL"]
+    fallback.unlink()
+    assert run("""
+(load "fallback.fasl")
+(fallback 2)
+(defun fallback (x) x)
+(load "fallback.fasl")
+(fallback 2)
+""") == ["T", "42", "FALLBACK", "T", "2"]
+
     # Query the global environment even from code installed before a
     # definition. A writer has its own cell and local functions do not count.
     assert run("""

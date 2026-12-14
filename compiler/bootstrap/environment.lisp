@@ -154,7 +154,18 @@
 
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
-    (cond ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
+    (cond ((and (eq op (standard-name s "DEFUN"))
+                (world-package-library (session-world s)))
+           ;; Top-level definitions have their own compile/load protocol.
+           ;; Here only executing this expression installs the global binding.
+           (destructuring-bind (operator name parameters &rest body) form
+             (declare (ignore operator))
+             (check-target-function-name s name)
+             `(,(intern "%PUBLISH-FUNCTION" (world-package-library (session-world s)))
+               ',name
+               (function (lambda ,parameters
+                           ,@(named-function-body name body (standard-name s "BLOCK")))))))
+          ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
            (local-function-form s form))
           ((null functions) form)
           ((eq op 'function)
