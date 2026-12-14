@@ -115,6 +115,24 @@ with tempfile.TemporaryDirectory() as directory:
     custom.unlink()
     assert run('(load "answer.fasl")\n(read-answer)') == ["T", "42"]
 
+    # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
+    # primitives as literals, symbolic designators and saved FASL entries.
+    assert run("""
+(mapcar #'fboundp '(aref row-major-aref svref char schar))
+(defun my-aref (a &rest args) (apply #'aref a args))
+(my-aref #(11 42) 1)
+(handler-case (my-aref #(11) 1) (type-error () :bounds))
+(funcall #'aref #(42) 0)
+(apply 'aref #(42) '(0))
+(mapcar (lambda (fn) (funcall fn #(11 42) 1)) (list #'aref #'row-major-aref #'svref))
+(mapcar (lambda (fn) (char-code (funcall fn "ab" 1))) (list #'char #'schar))
+""") == ["(T T T T T)", "MY-AREF", "42", ":BOUNDS", "42", "42", "(42 42 42)", "(98 98)"]
+    access = work / "access.lisp"
+    access.write_text("(defun access (a &rest args) (apply #'aref a args))")
+    run('(compile-file "access.lisp")')
+    access.unlink()
+    assert run('(load "access.fasl")\n(access #(11 42) 1)') == ["T", "42"]
+
     # The resident REPL catches ERROR. Explicit debugger entry bypasses
     # handlers and lets the hook select a restart before unwinding.
     session = subprocess.run([binary], cwd=work, env=env, text=True, input="""
