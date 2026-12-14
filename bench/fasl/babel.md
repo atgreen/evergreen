@@ -575,3 +575,30 @@ decode and materialization times of 99 and 78 ms, respectively,
 compared with [130 and 97 ms](babel-operands-phases.csv) earlier.
 Both runs collected 11 times per process. These phase observations
 are unpaired. Other work ran on separate CPUs.
+
+## Collector forwarding and address lookup
+
+The [collector experiments](gc.md#remembering-survivor-edges-during-forwarding)
+measure each change independently against its immediate predecessor.
+A separate [CPU 3 comparison](babel-address-cpu3.csv) used the commands
+above on the pinned ports with both changes enabled. The five fresh
+cached loads gave medians of 642 ms for EGCL and 155 ms for SBCL.
+Including the first conversion gave 647 and 156 ms. One empty-cache
+request per implementation took 14.33 and 1.58 s. Concurrent clean
+builds ran on another CPU. These requests exclude process startup.
+
+During the [instrumented CPU 5 build](babel-address-phases.csv),
+exclusive T1 emission took 4.63 s, action construction 3.92 s,
+metadata encoding 704 ms and output including the checksum 107 ms.
+GC took 2.10 s including 68 ms inside loads. The source and process
+timers accounted for another 607 ms and 1.54 s. Each of the 51
+dependency and target loads is included in this build. The phase
+timers and collector probe use different boundaries around GC.
+
+[Five clean pairs](babel-address-builds.csv) on CPU 4 compared
+a8cf06d with both collector changes using build_pair.py. Median
+empty-cache ASDF time fell from 15.894 to 14.101 s. The median
+paired ratio was 0.8872 (observed range 0.8808–0.8925). The small
+sample gives limited precision. Every pair matched all 51 FASLs
+after excluding the compiler fingerprint. No source changes or
+mapping-order controls were used.

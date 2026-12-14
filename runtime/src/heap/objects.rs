@@ -10,6 +10,34 @@ use crate::{
     verify::header,
 };
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+// Only runtime-owned tagged addresses are inserted into these maps.
+// Use the SplitMix64 finalizer to mix alignment and regular allocation
+// strides into both the bucket index and the high hash bits.
+#[derive(Default)]
+pub(super) struct AddressHasher(u64);
+
+impl Hasher for AddressHasher {
+    fn write_usize(&mut self, value: usize) {
+        let x = value as u64;
+        let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        self.0 = x ^ (x >> 31);
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.write_usize(usize::from_ne_bytes(
+            bytes.try_into().expect("address word"),
+        ));
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
 const COMPILER_NURSERY: usize = 8 << 20;
@@ -106,9 +134,9 @@ impl Object {
 
 #[derive(Default)]
 pub(crate) struct Objects {
-    fresh: HashMap<usize, Object>,
-    survivors: HashMap<usize, Object>,
-    pub(super) old: HashMap<usize, Object>,
+    fresh: AddressMap<Object>,
+    survivors: AddressMap<Object>,
+    pub(super) old: AddressMap<Object>,
     pub(super) sizes: HashMap<u32, u32>,
     pub(super) dirty: HashSet<(usize, usize)>,
     compiler_promotion_budget: Option<usize>,
@@ -506,9 +534,9 @@ impl Objects {
 
 #[derive(Default)]
 pub(super) struct Copies {
-    forward: HashMap<usize, usize>,
+    forward: AddressMap<usize>,
     pub(super) packed_moves: usize,
-    survivors: HashMap<usize, Object>,
+    survivors: AddressMap<Object>,
 }
 
 impl Copies {
@@ -605,6 +633,30 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn aligned_addresses_mix_bucket_and_control_bits() {
+        use std::hash::BuildHasher;
+
+        let mut map = super::AddressMap::default();
+        for stride in [16, 64, 4096] {
+            let mut buckets = [false; 256];
+            let mut controls = [false; 128];
+            for i in 0..4096 {
+                let address = 0x1000_0000 + i * stride + super::HEAP_TAG as usize;
+                let hash = map.hasher().hash_one(address);
+                buckets[hash as u8 as usize] = true;
+                controls[(hash >> 57) as usize] = true;
+                map.insert(address, i);
+            }
+            assert!(buckets.into_iter().all(|seen| seen));
+            assert!(controls.into_iter().all(|seen| seen));
+            for (address, &index) in &map {
+                assert_eq!(map.get(address), Some(&index));
+            }
+            map.clear();
+        }
+    }
 
     #[test]
     fn compiler_separates_allocation_from_promotion_pressure() {

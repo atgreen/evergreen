@@ -177,3 +177,28 @@ processes fell from 180 to 170 ms. Each collected 11 times. Median
 worklist tracing fell from 134 to 125 ms. The single cold build in
 each probe collected 163 times and spent 3.28 and 2.94 s in GC.
 These phase comparisons are unpaired.
+
+## Mixing aligned object addresses
+
+Variable-size allocation, slot writes and collection all look up
+objects by tagged address. The fresh, survivor, old and forwarding
+maps now mix a single machine word with the SplitMix64 finalizer.
+The change is confined to addresses assigned by the runtime. The
+distribution test checks the low eight and high seven bits for
+allocations spaced 16, 64 and 4096 bytes apart.
+
+Against 2ffa91c, [21 cached Babel pairs](babel-address-pairs.csv)
+on Linux x86-64 CPU 3 gave medians of 723 and 629 ms. The median
+paired ratio was 0.8846 with a 95% interval of 0.8701–0.8915. First
+use including the UTF-8 check fell from 728 to 633 ms. Both caches
+contained 15,045,781 bytes. All samples are included, including a
+slow first pair during concurrent testing.
+
+In the [CPU 5 collection probe](babel-address-collections.csv) with
+allocation instrumentation enabled, median cached collector time
+fell from 170 to 114 ms across three processes. Each collected 11
+times and promoted 72,698 cons cells. Worklist tracing fell from
+125 to 78 ms. The two single clean builds collected 163 times each,
+including five major collections. GC took 2.94 and 2.07 seconds.
+These unpaired probes use elapsed time and include other activity
+on the machine. See also the [exclusive timings](babel-address-phases.csv).
