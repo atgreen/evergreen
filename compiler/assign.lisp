@@ -313,6 +313,14 @@ lets the overflow edge invert an in-place operation modulo word size."
     (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))
     (:s390x (list egcl.abi::+s390x-results-0+ egcl.abi::+s390x-results-1+ egcl.abi::+s390x-results-2+))))
 
+(defun higher-priority-p (a b)
+  ;; Compare weight per live position without allocating ratios.
+  (> (* (car a) (cdr b)) (* (car b) (cdr a))))
+
+(defun valid-register-bank-p (machine bank)
+  (let ((allowed (register-bank (machine-function-target machine))))
+    (every (lambda (r) (member r allowed)) bank)))
+
 (defun assign-fragments (machine bank)
   ;; Prefer a single register across profitable pieces connected by
   ;; phis. Split at existing cuts when no one register covers them.
@@ -326,7 +334,7 @@ lets the overflow edge invert an in-place operation modulo word size."
                                       :splits (make-hash-table) :edges (make-hash-table)))
          (results (result-registers (machine-function-target machine)))
          groups spills returns)
-    (assert (and (subsetp bank (register-bank (machine-function-target machine)))
+    (assert (and (valid-register-bank-p machine bank)
                  (= (length bank) (length (remove-duplicates bank)))))
     ;; Priority order is unrelated to program order. Index each used
     ;; register by live position, including holes between family members.
@@ -334,14 +342,19 @@ lets the overflow edge invert an in-place operation modulo word size."
                (let ((bits (aref occupied (second location))))
                  (or (null bits)
                      (loop for piece in pieces
-                           never (position 1 (the simple-bit-vector bits)
+                           never (position 1 #+egcl bits #-egcl (the simple-bit-vector bits)
                                            :start (fragment-start piece)
                                            :end (fragment-end piece))))))
              (place (location piece)
                (let* ((r (second location))
                       (bits (or (aref occupied r)
                                 (setf (aref occupied r)
-                                      (make-array width :element-type 'bit :initial-element 0)))))
+                                      (make-array width #-egcl :element-type #-egcl 'bit :initial-element 0)))))
+                 ;; The bootstrap vector library has no packed bits yet.
+                 #+egcl
+                 (loop for i from (fragment-start piece) below (fragment-end piece)
+                       do (setf (aref bits i) 1))
+                 #-egcl
                  (fill (the simple-bit-vector bits) 1
                        :start (fragment-start piece) :end (fragment-end piece))
                  (setf (fragment-location piece) location)))
@@ -385,12 +398,12 @@ lets the overflow edge invert an in-place operation modulo word size."
             (setf active (stable-sort active #'< :key #'fragment-start))
             (loop for (a b) on active while b do (assert (not (fragments-conflict-p a b)))))
           (when active
-            (push (cons (/ (loop for f in active sum (fragment-weight f))
+            (push (cons (cons (loop for f in active sum (fragment-weight f))
                            (loop for f in active sum (- (fragment-end f) (fragment-start f))))
                         active)
                   groups))))
       (let ((ties (when *prefer-ties* (tie-preferences machine allocation groups))))
-        (loop for (priority . pieces) in (stable-sort (nreverse groups) #'> :key #'car)
+        (loop for (priority . pieces) in (stable-sort (nreverse groups) #'higher-priority-p :key #'car)
               unless (fragment-location (first pieces)) do
                 (let* ((chain (and ties (gethash (first pieces) ties)))
                        (try (and chain (> (car chain) (length pieces))))
@@ -507,7 +520,7 @@ lets the overflow edge invert an in-place operation modulo word size."
   (let* ((live (machine-function-liveness machine))
          (occupied (make-hash-table :test #'equal))
          (bank (assignment-bank allocation)))
-    (assert (subsetp bank (register-bank (machine-function-target machine))))
+    (assert (valid-register-bank-p machine bank))
     (dolist (range (live-plan-intervals live))
       (let* ((name (live-interval-name range))
              (parts (gethash name (assignment-fragments allocation))))

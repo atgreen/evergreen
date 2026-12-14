@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as directory:
         for line in p.stderr.splitlines():
             if line.startswith("T2\t"):
                 _, slot, rev, mode, name = line.split("\t")
-                assert rev == "1" and mode == "forced-stack", line
+                assert rev == "1" and mode == "forced-assigned", line
                 published[json.loads(name)] = int(slot)
                 continue
             tier, slot, rev, op, kind, hits, name = line.split("\t")

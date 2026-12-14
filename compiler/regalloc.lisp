@@ -78,6 +78,7 @@
   (loop with bits = 0 for i in homes do (setf bits (logior bits (ash 1 i)))
         finally (return bits)))
 
+#-egcl
 (defun branch-target (node)
   (when (member (ssa-node-op node) '(:jump :exit-ge :branch-nil :branch-eq :fixnum-add))
     (ssa-node-immediate node)))
@@ -87,6 +88,7 @@
                :call :format :structure :key-call :process-env :install-code :symbol-cell :vector-call
                :store :svstore :char-store :schar-store :forward-call :save-call :bind-values :pop-value :extend-values :nth-value :save-values :pack-arguments :combine-values)))
 
+#-egcl
 (defun solve-liveness (g nodes)
   ;; Home indices identify corresponding phi arguments on each edge.
   ;; A failing checked operation does not kill its old destination.
@@ -120,6 +122,7 @@
               do (setf (aref before i) live changed t)))
     before))
 
+#-egcl
 (defun allocate-registers (g target &key (bank (register-bank target)) inline-sites)
   "Assign register fragments, spill homes and literals at each program point.
 INLINE-SITES names validated call IDs that have no machine call on success."
@@ -247,6 +250,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
                 result))))
     (make-register-plan :target target :bank bank :placements (nreverse result) :live-in live)))
 
+#-egcl
 (defun verify-register-plan (g plan)
   "Symbolically replay each allocation boundary, including loop backedges.
 Start from distinct home tokens. A legal register number alone cannot show

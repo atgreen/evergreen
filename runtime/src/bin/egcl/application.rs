@@ -30,7 +30,7 @@ pub(super) fn force_t2(w: &mut Window, names: &[String], request: &str) -> Resul
     for name in request.split(',') {
         let slot = resolve(name)?;
         let (definition, revision) = compile_linked(w, compiler, slot, name)?;
-        eprintln!("T2\t{definition}\t{revision}\tforced-stack\t{name:?}");
+        eprintln!("T2\t{definition}\t{revision}\tforced-assigned\t{name:?}");
     }
     // Compiler activity belongs to a separate epoch from the application.
     w.drain_profiles();

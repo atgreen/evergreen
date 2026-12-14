@@ -13,6 +13,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--ranges", action="store_true", help="run loop and range analysis")
 mode.add_argument("--select", action="store_true", help="select both targets and emit x86-64")
+mode.add_argument("--assign", action="store_true", help="assign and verify all x86-64 bodies")
 args = parser.parse_args()
 here = Path(__file__).resolve().parent
 binary = here.parents[1] / "target/release/egcl"
@@ -24,19 +25,25 @@ with binary.open("rb") as f:
     magic, _, _, _, _, definitions = struct.unpack("<8s4QI", f.read(44))
     assert magic == b"EGUNIT02"
 
-source = "select.lisp" if args.select else "ranges.lisp" if args.ranges else "ssa.lisp"
+source = ("assign.lisp" if args.assign else "select.lisp" if args.select else
+          "ranges.lisp" if args.ranges else "ssa.lisp")
 with tempfile.TemporaryDirectory() as directory:
     p = subprocess.run([binary], cwd=directory, env=dict(PATH="/nonexistent", HOME=directory),
                        text=True, input=(here / source).read_text(),
-                       capture_output=True, timeout=600, check=True)
+                       capture_output=True, timeout=1800 if args.assign else 600, check=True)
 result = re.fullmatch(r"\((\d+) (\d+) (\d+) (\d+)\)\n", p.stdout)
 assert result, (p.stdout, p.stderr[:500])
 count, a, b, c = map(int, result.groups())
 assert count == definitions and count > 0
 passes = ["COMPUTE-LIVENESS", "PLACE-PHIS", "RENAME-CFG", "VERIFY-CFG-SSA"]
-if args.ranges or args.select:
+if args.ranges or args.select or args.assign:
     passes += ["BUILD-ANALYZED-SSA", "BUILD-LOOP-SSA", "DISCOVER-LOOPS", "ANALYZE-RANGES"]
-if args.select:
+if args.assign:
+    wide, registers, size = a, b, c
+    assert wide > 0 and registers > 0 and size > count
+    passes += ["COMPUTE-LIVE-PLAN", "ASSIGN-FRAGMENTS", "EMIT-ASSIGNED-X64"]
+    summary = f"{wide} wide frames, {registers} register fragments, {size} verified x64 object bytes"
+elif args.select:
     x64, arm64, size = a, b, c
     assert x64 > 0 and arm64 > 0 and size > count
     passes.append("EMIT-SELECTED-STACK")

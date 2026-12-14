@@ -171,6 +171,7 @@ python3 tests/asdf/ssa.py
 python3 tests/asdf/range-limits.py
 python3 tests/asdf/ssa.py --ranges
 python3 tests/asdf/ssa.py --select
+python3 tests/asdf/ssa.py --assign
 ```
 
 `target/release/egcl` counts entries and loop backedges in
@@ -254,7 +255,13 @@ Linux x86-64 build this covered 5,043 graphs and 209,146 blocks, including
 loop entries, discovers natural loops and propagates fixnum intervals.
 The selection probe runs both selectors on every graph, emits x86-64
 objects with stack allocation and checks each with the runtime verifier.
-The forced path uses this same x86-64 emitter synchronously.
+The assignment probe runs liveness, live-range splitting and register
+allocation on each graph and installs each emitted object for verification.
+It counts fragments assigned to registers and includes wide frames.
+Forced and automatic resident T2 use this x86-64 register allocator.
+The resident allocator uses ordinary vectors for occupancy until packed
+bit vectors are available. It compares weights per live position by
+cross multiplication, preserving exact priority and stable tie order.
 
 ### Automatic promotion in the saved REPL
 

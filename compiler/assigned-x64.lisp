@@ -844,3 +844,11 @@
                    (core-function-minimum core) egcl.abi::*profile-t1*)
          (x64-early-return ops (core-function-arity core) cfg schedule))
        (when direct #'self-dispatch) return-roots result-registers))))
+
+#+egcl
+(defun compile-linked-t2 (definition revision)
+  ;; The restored unit owns the pools referenced by this object.
+  (let ((core (linked-core definition revision)))
+    (when core
+      (coerce (emit-assigned-x64 (build-assigned-machine core definition revision))
+              'simple-vector))))

@@ -246,11 +246,3 @@
      (core-function-arity core) (core-function-homes core)
      (core-function-operations core) (core-function-minimum core) (core-function-rest-p core)
      (machine-function-sites machine) #'encode-stack-operation layout)))
-
-#+egcl
-(defun compile-linked-t2 (definition revision)
-  ;; The restored unit owns the pools referenced by this object.
-  (let ((core (linked-core definition revision)))
-    (when core
-      (coerce (emit-selected-stack (build-selected-ssa core definition revision))
-              'simple-vector))))
