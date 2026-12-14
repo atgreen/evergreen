@@ -75,6 +75,7 @@ establish facts on entry and subsequent writes kill them in the flow pass."
             when (< i arity) do
               (setf (aref guards i)
                     (cond ((eq spec 'fixnum) (fix-range))
+                          ((eq spec 'function) nil)
                           ((eq (car spec) 'integer)
                            (if (every (lambda (x) (typep x '(signed-byte 31))) (cdr spec))
                                (apply #'fix-range (cdr spec)) (fix-range)))

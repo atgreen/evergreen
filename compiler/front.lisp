@@ -477,7 +477,7 @@ slots. Assign each ID before following any edge, including backedges."
                    ((typep value '(signed-byte 63)) (new :constant value))
                    (t (error "Unsupported seed literal ~S" value))))
            (check-type-spec (spec)
-             (unless (or (eq spec 'fixnum)
+             (unless (or (eq spec 'function) (eq spec 'fixnum)
                          (and (consp spec)
                               (case (first spec)
                                 (integer (and (= 3 (length spec))

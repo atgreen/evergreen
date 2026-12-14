@@ -106,6 +106,12 @@
   (destructuring-bind (op a b safe) case
     (assert (eq safe (nth-value 1 (numeric-range op (cons a a) (cons b b)))))))
 
+;; A FUNCTION declaration gives no numeric or vector entry guard.
+(let* ((s (new-session)) (w (session-world s))
+       (core (with-input-from-string (in "(defun callback (p) (declare (type function p)) p)")
+               (lower-seed s (read-target w in) nil))))
+  (assert (equalp #(nil) (entry-guards (build-ssa core 216 1)))))
+
 ;; Declarations guide specialization. Even out-of-range tagged inputs must
 ;; recover at the entry PC before using those facts to remove guards.
 (let* ((s (new-session)) (w (session-world s))
