@@ -196,6 +196,18 @@ with tempfile.TemporaryDirectory() as directory:
     assert output == ["BYTE-KINDS", "BYTE-SUM", "299", "(NIL NIL NIL T T T NIL T)",
                       "(T T T T T T T T)", "(T T T T T T NIL NIL)",
                       "(NIL NIL NIL NIL NIL NIL NIL NIL)", "DYNAMIC-KIND", "(T NIL T NIL)"], output
+    conditions = work / "conditions.lisp"
+    conditions.write_text("""(defun recover ()
+  (restart-case
+      (handler-bind ((error (lambda (c) (declare (ignore c)) (invoke-restart 'retry))))
+        (error "retry"))
+    (retry () :recovered)))
+(defun caught () (handler-case (error "bad") (error () :caught)))
+""")
+    assert run('(progn (compile-file "conditions.lisp") :compiled)') == [":COMPILED"]
+    conditions.unlink()
+    output = run('(load "conditions.fasl")\n(caught)\n(recover)\n')
+    assert output == ["T", ":CAUGHT", ":RECOVERED"], output
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))

@@ -47,7 +47,10 @@
                      (flet ((redirect (sym)
                               (let ((index (position (find-symbol (symbol-name sym) pkg) pool)))
                                 (when (and index (aref pool index))
-                                  (setf (aref pool index) sym)))))
+                                  ;; Private image symbols have no portable
+                                  ;; package identity. Link by name on LOAD.
+                                  (setf (aref pool index)
+                                        (if collect-body (symbol-name sym) sym))))))
                        (redirect (egcl-prim::library-helper "%UNBOUND"))
                        (redirect (egcl-prim::library-helper "*HANDLERS*"))
                        (redirect (egcl-prim::library-helper "*RESTARTS*"))

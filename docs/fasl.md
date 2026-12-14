@@ -31,6 +31,11 @@ previous local body. Native bytes contain relocation indices.
 The last object implements the action. Package and package-selection
 actions have no bodies.
 
+In the symbol pool, strings import the image's private condition stack
+symbols and unbound marker. LOAD resolves these four names against the
+executing image. An ordinary uninterned symbol keeps its own identity,
+even if its printed name matches a stack variable.
+
 LOAD checks the envelope, checksum, graph edges and native objects
 before running the first action. It resolves symbols in action order,
 checks Core operands, then installs code through the compiler arena.
