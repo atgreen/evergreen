@@ -687,6 +687,12 @@ slots. Assign each ID before following any edge, including backedges."
            (named-body (xs scope context)
              (implicit-block (or local-name (if (consp name) (second name) name))
                              context (lambda () (in-context xs scope context))))
+           (free-variable-p (symbol)
+             ;; Resident code can run before a later DEFVAR, or never run
+             ;; at all. Resolve the value at execution without proclaiming
+             ;; the name special in subsequent lexical bindings.
+             (and helper-slot (world-resident (session-world s))
+                  (symbolp symbol) (not (known-constant-p s symbol))))
            (special-read (index)
              (if helper-slot
                  (new :call (funcall helper-slot :read) (new :symbol index))
@@ -843,6 +849,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (typep x 'single-float) (typep x 'double-float))
                 (constant x))
                ((and (atom x) (gethash x (world-pathname-literals (session-world s)))) (constant x))
+               ((free-variable-p x) (special-read (symbol-index s x)))
                ((atom x) (error "Unknown seed expression ~S" x))
                ((eq (car x) *local-lambda*) (lift-lambda (cdr x) vars (second x)))
                ((eq (car x) 'lambda) (lift-lambda x vars))
@@ -1111,7 +1118,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (return-from expanded-expr
                           (apply #'new :call (cdr slot) (expr rhs vars) saved)))))
                   (let ((dst (or (assoc place vars)
-                                 (and (globally-special-p s place)
+                                 (and (or (globally-special-p s place) (free-variable-p place))
                                       (list place :special (symbol-index s place))))))
                     (unless dst (error "Unsupported seed place ~S" place))
                     (let ((src (expr rhs vars)))
