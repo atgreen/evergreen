@@ -1,0 +1,54 @@
+"""Compare fresh Babel builds and require matching EGF payloads."""
+import argparse
+import csv
+from pathlib import Path
+import random
+import sys
+import tempfile
+import zlib
+
+from babel import trial
+
+
+def build(binary, home):
+    times = trial(binary, home)
+    files = {}
+    for path in home.rglob("*.fasl"):
+        data = path.read_bytes()
+        if (data[:4] != b"\0EGF" or int.from_bytes(data[44:48], "little") != len(data) - 52
+                or int.from_bytes(data[48:52], "little") != zlib.adler32(data[52:])):
+            raise ValueError(f"Invalid native FASL {path}")
+        # Each image carries its own compiler fingerprint at bytes 12..43.
+        fingerprint = data[12:44].decode("ascii")
+        key = str(path.relative_to(home)).replace(fingerprint, "<build>", 1)
+        files[key] = data[:12] + data[44:]
+    if len(files) != 51:
+        raise ValueError(f"Expected 51 Babel files, got {len(files)}")
+    return times, files
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--pairs", type=int, default=5)
+    args = parser.parse_args()
+    rng = random.Random(2026)
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow("sample build ready_ms asdf_ms check_ms files".split())
+    for i in range(1, args.pairs + 1):
+        results = {}
+        for name in rng.sample(["before", "after"], k=2):
+            with tempfile.TemporaryDirectory() as directory:
+                times, files = build(getattr(args, name).resolve(), Path(directory))
+            results[name] = files
+            writer.writerow([i, name, *times, len(files)])
+            sys.stdout.flush()
+        if results["before"] != results["after"]:
+            a, b = results["before"], results["after"]
+            mismatch = next(k for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k))
+            raise ValueError(f"Different FASL paths or contents in pair {i} at {mismatch}")
+
+
+if __name__ == "__main__":
+    main()

@@ -392,3 +392,75 @@ The median paired ratio was 0.9767 with 95% bootstrap interval
 [0.9721, 0.9813]. Both caches totaled 19,349,047 bytes.
 Setup took 21.27 and 20.37 seconds with concurrent work on other
 CPUs. Compare within each series because system load varied.
+
+## T1 byte emission
+
+The x86-64 writer used LDB with a fresh BYTE specifier for each
+octet. On EGCL each specifier occupied a 16-byte cons. Writing the
+low byte first and shifting the remaining word still allocated
+because ASH called BYTE internally. Passing position and size
+directly to the same extraction routine as LDB eliminated the
+remaining allocation. Arithmetic shift preserves sign extension.
+
+The [allocation probe](babel-writer-counts.csv) adds `--emitter`
+to instrument.py with both allocation and collection flags. Use
+this revision of instrument.py on each disposable tree. The
+intermediate build changes only compiler/template.lisp from
+3a78ed7. Use the counts because the inner markers affect timing
+and some runs shared CPU time with other builds. The OCTETS marker
+starts after binding its rest argument.
+
+| Babel clean build | 3a78ed7 | Writers only | Writers and ASH |
+|---|---:|---:|---:|
+| LITTLE cons bytes | 48,382,336 | 12,735,904 | 0 |
+| WORD32 cons bytes | 100,329,920 | 35,807,232 | 0 |
+| All emission cons bytes | 350,658,400 | 250,489,280 | 201,868,960 |
+| Process collections | 206 | 183 | 174 |
+
+The totals include EMIT, FINISH, LITTLE, OCTETS and WORD32.
+Each build emitted 1,648 bodies with 755,974 LITTLE calls and
+1,567,655 WORD32 calls. The cached process still collected 13
+times with the combined change.
+
+For uninstrumented measurements run the following commands in
+separate shells with the two saved ASDF executables. The before
+binary is 3a78ed7. Both measurements include the UTF-8 check in
+a separate column.
+
+```sh
+taskset -c 5 python3 bench/fasl/build_pair.py "$before" "$after"
+taskset -c 3 python3 bench/fasl/loader_pair.py --babel "$before" "$after"
+```
+
+[Cached loading](babel-writer-pairs.csv) fell from a median 973.971
+to 953.718 ms across 21 pairs. The paired median ratio was 0.9887
+with 95% bootstrap interval [0.9770, 0.9919]. Including the first
+conversion gave 0.9880 [0.9760, 0.9908]. Reusing Babel's FASLs
+still involved 61 T1 emissions in the instrumented process. The
+load benchmark includes fresh REPL requests and initialization.
+This small change is within the range where code placement matters.
+
+In [five randomized clean-build pairs](babel-writer-builds.csv)
+the median ASDF request fell from 20.69 to 19.22 seconds. The
+median paired ratio was 0.914 with observations from 0.898 to
+0.931. This small sample is descriptive. Each pair produced 51
+matching native FASLs. The driver verifies the checksums, removes
+only the image fingerprint from the header and normalizes the
+corresponding cache path component. It compares all remaining
+bytes, including metadata, native instructions and fixups.
+
+A separate [same-CPU comparison](babel-writer-cpu3.csv) with
+SBCL on CPU 3 gave a median of 941 ms for EGCL and 160 ms for
+SBCL across five fresh cached processes each. The single builds
+took 18.87 and 1.63 seconds respectively. Other processes ran on
+different CPUs. These are ASDF measurements on the pinned ports,
+with one UTF-8 workload. The full source-free release comparison
+remains open.
+
+In a [CPU 4 phase run](babel-writer-phases.csv) without inner
+emitter probes, the clean process took 19.00 seconds. Exclusive
+times included 5.98 s constructing load actions, 4.86 s emitting
+T1 code, 3.01 s collecting garbage, 1.32 s encoding metadata and
+0.14 s checksumming and writing output. The cached processes spent
+roughly 190 ms decoding metadata and 97 ms materializing it. These
+probes include startup and first use in process wall time.

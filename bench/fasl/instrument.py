@@ -19,9 +19,11 @@ def measure(name, form, path="fasl"):
     # The noncollecting adapter never accepts a fixnum for a code vector.
     # Probe-only positive operation indices push timers, zero pops one.
     phases.append(name)
+    # SBCL also loads the template source and has no EGCL-PRIM package.
+    guard = "#+egcl " if path == "../template" else ""
     change(lab / f"compiler/bootstrap/{path}.lisp", form,
-           f"(progn (egcl-prim:install-code 0 {len(phases)-1}) "
-           f"(prog1 {form} (egcl-prim:install-code 0 0)))")
+           f"(progn {guard}(egcl-prim:install-code 0 {len(phases)-1}) "
+           f"(prog1 {form} {guard}(egcl-prim:install-code 0 0)))")
 
 
 measure("read", "(read-sequence data file)")
@@ -42,6 +44,23 @@ measure("action_build", "(fasl-action s form data)")
 measure("encode", "(encode-metadata (session-world s) action)")
 measure("emit", "(emit-seed core 1 1)", "helpers")
 measure("write", "(write-native-file path data)")
+
+if "--emitter" in sys.argv[2:]:
+    # Mark the whole finalization pass and its inner byte loop separately.
+    # OCTETS has already bound its &rest list on entry to the marker.
+    measure("finish", "(finish-object c definition revision frame homes arity minimum rest-p)",
+            "../template")
+    # Use the same boundaries for both revisions of these two loops.
+    template = (lab / "compiler/template.lisp").read_text()
+    for name, start, stop in (("word32", "(flet ((word32 (x)", "      (mapc #'word32"),
+                              ("little", "(defun little (code value width)", "(defun little-tagged")):
+        begin = template.index("(dotimes", template.index(start))
+        # Both loops end immediately before the two enclosing closes.
+        body = template[begin:template.index(stop, begin)].rstrip()[:-2]
+        assert body.count("(") == body.count(")")
+        measure(name, body, "../template")
+    measure("octets", "(dolist (b bytes) (vector-push-extend b (body-code-bytes code)))",
+            "../template")
 
 if "--imports" in sys.argv[2:]:
     # Observe the named path separately from local and special imports.

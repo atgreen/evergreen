@@ -23,8 +23,13 @@
   (declare (dynamic-extent bytes))
   (dolist (b bytes) (vector-push-extend b (body-code-bytes code))))
 (defun little (code value width)
+  ;; Arithmetic shift sign-extends negative displacements. Stop shifting
+  ;; once only padding remains, without constructing a BYTE per octet.
   (let ((bytes (body-code-bytes code)))
-    (dotimes (i width) (vector-push-extend (ldb (byte 8 (* 8 i)) value) bytes))))
+    (dotimes (i width)
+      (vector-push-extend (logand value 255) bytes)
+      (unless (or (eql value 0) (eql value -1))
+        (setf value (ash value -8))))))
 (defun little-tagged-difference (code value &optional (base 0))
   ;; Emit 2*(value-base) modulo 2^64. A target fixnum can hold either
   ;; half, but neither the unsigned span nor the tagged limit in general.
@@ -809,8 +814,9 @@
     (flet ((word32 (x)
              (check-type x (unsigned-byte 32))
              (dotimes (i 4)
-               (setf (aref obj pos) (ldb (byte 8 (* 8 i)) x))
-               (incf pos))))
+               (setf (aref obj pos) (logand x 255))
+               (incf pos)
+               (unless (eql x 0) (setf x (ash x -8))))))
       (mapc #'word32
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+

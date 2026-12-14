@@ -1,6 +1,16 @@
 (in-package #:egcl.abi)
 
 (defun main ()
+  ;; Compare truncation and sign extension with an independent LDB
+  ;; for every emitted byte, including widths beyond a target fixnum.
+  (dolist (n '(0 1 -1 255 -256 256 -257 4294967295
+               -4611686018427387904 4611686018427387903))
+    (dotimes (width 10)
+      (let ((out (make-body-code)))
+        (little out n width)
+        (assert (= (pc out) width))
+        (dotimes (i width)
+          (assert (= (aref (body-code-bytes out) i) (ldb (byte 8 (* 8 i)) n)))))))
   (let ((code (make-body-code)))
     (octets code #x48 #x83 #xc0 #x02)
     (little code #x1234abcd 4)

@@ -119,10 +119,8 @@
                  (typep position '(integer 0 4611686018427387903))))
   (cons size position))
 
-(defun %ldb (spec number)
-  (%require (typep number 'fixnum))
-  (let ((size (car spec)) (position (cdr spec))
-        (mask 1) (result 0) (weight 1))
+(defun %extract-bits (size position number)
+  (let ((mask 1) (result 0) (weight 1))
     ;; Sign extension repeats bit 62. Avoid constructing positive 2^62.
     (when (%less 62 position) (setf position 62))
     (dotimes (i position)
@@ -136,6 +134,10 @@
       (unless (eq mask -4611686018427387904)
         (setf mask (if (eq mask 2305843009213693952) -4611686018427387904 (+ mask mask)))))
     result))
+
+(defun %ldb (spec number)
+  (%require (typep number 'fixnum))
+  (%extract-bits (car spec) (cdr spec) number))
 
 (defun %min (x &rest more)
   (%require (typep x 'fixnum))
@@ -174,8 +176,12 @@
   (cond ((eq x 0) 0)
         ((%less count -61) (if (%less x 0) -1 0))
         ((%less count 0)
-         (let ((spec (%byte (+ 62 count) (- 0 count))))
-           (if (%less x 0) (%lognot (%ldb spec (%lognot x))) (%ldb spec x))))
+         ;; The count check bounds both fields. Pass them directly so a
+         ;; right shift never has to allocate a transient byte specifier.
+         (let ((size (+ 62 count)) (position (- 0 count)))
+           (if (%less x 0)
+               (%lognot (%extract-bits size position (%lognot x)))
+               (%extract-bits size position x))))
         (t (dotimes (i count) (setf x (+ x x))) x)))
 
 ;;; Keep magnitudes negative so the most negative fixnum is representable.
