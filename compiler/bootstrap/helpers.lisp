@@ -34,12 +34,20 @@
                          (setf (gethash name links) (cons fn nil)))))
           (or (cdr cell)
               (setf (cdr cell)
-                    (lambda (&rest args)
-                      (let ((callee (or (car cell)
-                                        (and (world-resident (session-world s))
-                                             (fdefinition name)))))
-                        (unless callee (error "Undefined compile-time function ~S" name))
-                        (apply callee args)))))))))
+                    (let* ((writer (consp name)) (base (if writer (second name) name)))
+                      ;; The compiler already validated the function name.
+                      ;; Read the current binding on every call so DEFUN and
+                      ;; FMAKUNBOUND remain visible through existing code.
+                      (lambda (&optional (a nil ap) (b nil bp) &rest more)
+                        (let ((callee (or (car cell)
+                                          (and (world-resident (session-world s))
+                                               (or (egcl-prim::library-helper "%READ-FUNCTION" base writer)
+                                                   (fdefinition name))))))
+                          (unless callee (error "Undefined compile-time function ~S" name))
+                          (cond (more (apply callee a b more))
+                                (bp (funcall callee a b))
+                                (ap (funcall callee a))
+                                (t (funcall callee))))))))))))
 
 #+egcl
 (defun link-resident-structures (s core)

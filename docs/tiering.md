@@ -378,6 +378,16 @@ python3 bench/arithmetic/resident.py --saved-caller
 python3 bench/arithmetic/resident.py
 ```
 
+On Linux, run `python3 bench/arithmetic/links.py [binary]` with that
+same profiled image to compare T1 call costs. Each process times a saved
+caller, a REPL caller using the UIOP function by name, a REPL caller
+given the function as an argument, and local addition. The script pins
+one CPU, shuffles the order, and reports median main-thread CPU time
+after one warmup round. The FDEFINITION count shows whether named calls
+still run the general name lookup on every iteration. Reading the
+function cell directly still observes redefinitions. Passing a function
+object explicitly instead keeps the original function.
+
 A sampled arithmetic operation dominated by the loop's body successor
 can justify considering its signed exit test for optimization. This
 decision only estimates traffic. The compiler separately traverses

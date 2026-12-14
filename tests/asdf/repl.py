@@ -42,6 +42,39 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Installed callers must follow replacement and removal, including
+    # setter names, missing optional arguments, NIL values and rest tails.
+    assert run("""
+(defun link-me (&rest args) (values (length args) args))
+(defun link-client ()
+  (list (multiple-value-list (link-me))
+        (multiple-value-list (link-me nil))
+        (multiple-value-list (link-me 1 nil))
+        (multiple-value-list (link-me 1 nil 3 4 5 6 7))))
+(link-client)
+(defun link-me (&rest args) (values :again (length args)))
+(link-client)
+(fmakunbound 'link-me)
+(handler-case (link-client) (undefined-function () :gone))
+(defun link-me (&rest args) (values :back (length args)))
+(link-client)
+(defun (setf link-slot) (v x) (list v x))
+(defun link-write (v x) (funcall #'(setf link-slot) v x))
+(link-write nil 2)
+(defun (setf link-slot) (v x) (list x v))
+(link-write nil 2)
+(defun link-saved (n) (uiop/launch-program::%signal-to-exit-code n))
+(link-saved 7)
+(defun uiop/launch-program::%signal-to-exit-code (n) (- n 10))
+(link-saved 7)
+""") == [
+        "LINK-ME", "LINK-CLIENT", "((0 NIL) (1 (NIL)) (2 (1 NIL)) (7 (1 NIL 3 4 5 6 7)))",
+        "LINK-ME", "((:AGAIN 0) (:AGAIN 1) (:AGAIN 2) (:AGAIN 7))", "LINK-ME", ":GONE",
+        "LINK-ME", "((:BACK 0) (:BACK 1) (:BACK 2) (:BACK 7))",
+        "(SETF LINK-SLOT)", "LINK-WRITE", "(NIL 2)", "(SETF LINK-SLOT)", "(2 NIL)",
+        "LINK-SAVED", "135", "UIOP/LAUNCH-PROGRAM::%SIGNAL-TO-EXIT-CODE", "-3",
+    ]
+
     # Reader macros run at compile time. A later process can load the
     # resulting code without the source or the temporary readtable.
     custom = work / "answer.lisp"

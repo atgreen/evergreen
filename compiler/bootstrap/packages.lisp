@@ -276,6 +276,8 @@
             (declare (ignore env))
             (let ((arg (second form)))
               (cond
+                ((equal arg "%READ-FUNCTION")
+                 (cons (intern arg (world-package-library w)) (cddr form)))
                 ((equal arg "%FILL-LITERAL-TABLE")
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)
