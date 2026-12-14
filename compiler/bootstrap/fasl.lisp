@@ -261,7 +261,11 @@
                                (if (and (not (eq :combine (egcl.abi::core-contract-packet schema)))
                                         (loop for role in roles
                                               always (member role '(:dst :src :imm :u32 :inputs))))
-                                   (cons :direct roles)
+                                   ;; Fixed forms avoid a role walk per instruction.
+                                   (cond ((equal roles '(:dst :src)) :two-homes)
+                                         ((equal roles '(:dst :src :src)) :three-homes)
+                                         ((equal roles '(:dst :imm)) :home-immediate)
+                                         (t (cons :direct roles)))
                                    schema)))))))
         (dotimes (i count)
           (let* ((body (fields (aref (second bodies) i) 2))
@@ -298,7 +302,19 @@
                       (error "Invalid FASL instruction"))
                     (let ((schema (contract (token (+ at 2)))) (arity (- n 2)))
                       (incf at 3)
-                      (if (consp schema)
+                      (cond
+                        ((or (eq schema :two-homes) (eq schema :three-homes)
+                             (eq schema :home-immediate))
+                         (unless (eq arity (if (eq schema :three-homes) 3 2))
+                           (error "Invalid fixed Core operand count"))
+                         (egcl.abi::check-core-home (token at) homes)
+                         (let ((second (token (1+ at))))
+                           (unless (eq schema :home-immediate)
+                             (egcl.abi::check-core-home second homes)))
+                         (when (eq schema :three-homes)
+                           (egcl.abi::check-core-home (token (+ at 2)) homes))
+                         (incf at arity))
+                        ((consp schema)
                           (let ((limit (+ at arity)))
                             (dolist (role (cdr schema))
                               (if (eq role :inputs)
@@ -314,8 +330,8 @@
                                       (otherwise
                                        (egcl.abi::check-core-home (token at) homes)))
                                     (incf at))))
-                            (unless (eq at limit) (error "Surplus Core operands")))
-                          (progn
+                            (unless (eq at limit) (error "Surplus Core operands"))))
+                        (t
                             (loop while (typep (- arity (length scratch)) '(integer 0 4294967295)) do
                               (vector-push-extend (cons nil (aref scratch (1- (length scratch)))) scratch))
                             (let ((args (aref scratch arity)))

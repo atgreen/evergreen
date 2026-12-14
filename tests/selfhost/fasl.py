@@ -72,13 +72,18 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     # wrong operand count must fail even when no T2 code is requested.
     opcode = b"\x11\x07\0\0\0KEYWORD\x04\0\0\0COPY"
     at = original.index(opcode) + len(opcode) - 4
+    start = original.rindex(b"EMG1", 0, at)
     assert original[56:at].count(b"EMG1") > 1
 
     def bad_operands(name, replacement, index=None, token=None):
         damaged = bytearray(original)
-        damaged[at:at + 4] = replacement
         if index is not None:
             damaged[index:index + 2] = token.to_bytes(2, "little")
+        damaged[at - 4:at + 4] = len(replacement).to_bytes(4, "little") + replacement
+        if len(replacement) != 4:
+            for where in (44, start - 4):
+                size = int.from_bytes(original[where:where + 4], "little")
+                damaged[where:where + 4] = (size + len(replacement) - 4).to_bytes(4, "little")
         damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
         (consumer / name).write_bytes(damaged)
 
@@ -86,7 +91,6 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     bad_operands("missing", b"CONS")
     sys.path.insert(0, str(root / "bench/fasl"))
     from layout import records
-    start = original.rindex(b"EMG1", 0, at)
     graph = original[start:start + int.from_bytes(original[start - 4:start], "little")]
     nodes = list(records(graph))
     copy_id = next(i for i, (record, _) in enumerate(nodes) if record == opcode)
@@ -106,6 +110,9 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     assert all(ids[pos + j] < 32768 for j in (1, 2))
     dst = base + 2 * (pos + 1)
     bad_operands("home", b"COPY", dst, copy_token)
+    bad_operands("source-home", b"COPY", dst + 2, copy_token)
+    # Opaque immediates still require a valid dictionary reference.
+    bad_operands("immediate", b"SYMBOL", dst + 2, 32768 + len(edges[dictionary]))
     bad_operands("unsigned", b"CALL", dst + 2, copy_token)
     bad_operands("dictionary", b"COPY", dst, 32768 + len(edges[dictionary]))
     # Extend only the octet payload by one byte. Keep the graph, file
@@ -161,7 +168,8 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
 (defun main ()
   (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object"
                   "width" "fix-kind" "state-kind"
-                  "surplus" "missing" "home" "unsigned" "dictionary" "odd" BAD-NODES))
+                  "surplus" "missing" "home" "source-home" "immediate"
+                  "unsigned" "dictionary" "odd" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")

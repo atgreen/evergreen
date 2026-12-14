@@ -1571,3 +1571,32 @@ of GC CPU time at the median. The clean request collected 15 times
 and used 243 ms of GC CPU time. The SBCL probe ends before first use.
 Even excluding collection, EGCL spent 173 ms in the binary loader
 versus 66 ms for SBCL. Use the release rows above for total times.
+
+## Fixed operand shapes during Core validation
+
+Compare 781aaa3 and the fixed role checks on Linux x86-64. The
+file-local opcode cache classifies contracts with two homes, three
+homes, or one destination and an immediate. These include COPY, CONS
+and SYMBOL. Every token still passes dictionary validation, including
+opaque immediates. No changes to IR storage or the wire format.
+
+Using instrument.py --request and profile.py --babel --request on
+CPU 5, the median time to check Core across 779 actions fell from
+[27.77 ms](babel-roles-before.csv) to [18.05 ms](babel-roles-after.csv)
+in three cached processes per build. Separate release runs on CPU 3
+used loader_pair.py --babel with 21 pairs each on the original ports.
+Each cached process reused 51 files and checked both UTF-8 conversions.
+Intervals are bootstrap 95% intervals of the median paired ratio.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-roles-pairs.csv) | 371.39 | 358.92 | 0.9762 (0.9525–0.9835) |
+| Through first use | 374.20 | 361.60 | 0.9765 (0.9527–0.9838) |
+| [Repeat](babel-roles-repeat.csv) | 380.85 | 373.61 | 0.9902 (0.9604–1.0068) |
+| Through first use | 383.82 | 376.53 | 0.9906 (0.9607–1.0071) |
+
+The repeat is inconclusive for total time. [Five clean pairs](babel-roles-clean.csv)
+on CPU 4 using build_pair.py with the fixed mapping order matched
+all 51 normalized payloads in every pair. Clean medians were 8.39
+and 8.42 seconds, paired ratio 0.995 (range 0.927–1.027). Other
+builds and tests ran on separate CPUs. No compilation win established.
