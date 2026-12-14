@@ -81,3 +81,48 @@ ran concurrently. The hot time excludes its 24.1 s training image
 and the training workload. These are observations with different
 contention, unsuitable for ranking build speed. Both T2 images passed
 the complete tests/asdf/repl.py suite.
+
+A [second stack build on CPU 4](prebuilt-stack-repeat.csv) selected the
+same number of definitions and changed the same number of objects. Its
+cached wall ratios were 1.0119 [0.9357, 1.1197] and 1.0094 [0.9288,
+1.1365]. Process CPU ratios were 1.0046 [0.9912, 1.0125] and 1.0000
+[0.9899, 1.0089]. Host load varied during both runs. The small process
+CPU improvement in the first all-T2 series did not repeat.
+
+The audit also groups training counts by whether the entire linked
+object differs from its T1 counterpart. In the first stack build, the
+hot policy changed bodies covering 1,128,292 of 13,509,496 entries
+and 4,867,629 of 7,577,947 backedges. Counts describe frequency only.
+A different object may still execute the same instructions on a given
+path, and a single backedge can represent substantial work.
+
+## Supplemental register allocation probe
+
+A separate local snapshot added the in-progress resident register
+allocator to both control and test images. This was an exploratory
+measurement outside the committed stack build. Do not compare absolute
+times between snapshots. The allocator sources were still being edited.
+The snapshot used Git blobs 84868c4 for assign.lisp, 41b700a for
+assigned-x64.lisp, a77890a for regalloc.lisp and 326596a for select.lisp.
+It included the bootstrap REMOVE fix from 21ba63e. These working-tree
+blobs may be unavailable in a fresh clone. Once the resident compiler
+includes assigned-x64, the same builder detects it from build-cold.sh.
+
+The training run selected 344 of 6,388 definitions. The hot image
+changed 234 objects covering 7,361,140 of 13,508,528 entries and
+7,376,702 of 7,578,886 backedges. The T1 and hot executable sizes
+were 32,580,048 and 32,580,368 bytes. Building the latter took 44.8 s
+after training. It passed tests/asdf/repl.py.
+
+[21 paired cached loads](prebuilt-assigned-hot.csv) using loader_pair.py
+--babel on CPU 4 took 310.13 ms for T1 and 309.63 ms for hot T2. The
+paired wall ratio was 0.9947 [0.9916, 1.0066]. Including the UTF-8
+check gave 0.9945 [0.9918, 1.0068]. Even with broader coverage this
+does not establish a load-time win.
+
+The supplemental all-assigned build exceeded 14 minutes. Two short
+perf samples during compilation showed 47–49% of user cycles in
+control dispatch. Mapping anonymous code pages back to compiler.cold
+showed FRAGMENT-AT, fragment accessors and numeric comparisons in
+both samples. These observations concern building the executable,
+not loading Babel. Track the repeated linear searches in eg2-gfib.

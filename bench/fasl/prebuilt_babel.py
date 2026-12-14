@@ -20,6 +20,7 @@ def audit(lab):
     mask = (lab / "mask").read_text()
     assert len(mask) == len(t1) and set(mask) == {"0", "1"}
     assert hot == [all_t2[i] if bit == "1" else t1[i] for i, bit in enumerate(mask)]
+    sites = [line.split("\t") for line in (lab / "heat.tsv").read_text().splitlines()]
     for mode in ("t1", "all", "hot"):
         # MAKE-ACTION-STATUS is reached on a real ASDF load. Its saved
         # function must retain the old definition after rebinding.
@@ -34,10 +35,15 @@ def audit(lab):
 """, check=True)
             assert not result.stderr and result.stdout.splitlines()[-1] == "(T :REPLACEMENT)", result
     for policy, bodies in (("all", all_t2), ("hot", hot)):
-        changed = [i for i, body in enumerate(bodies) if body != t1[i]]
+        changed = {i for i, body in enumerate(bodies) if body != t1[i]}
         asdf = [i for i in changed if (schema[3][i][0][0] or b"").startswith((b"ASDF/", b"UIOP/"))]
         print(policy, len(changed), "different objects including", len(asdf), "ASDF/UIOP", file=sys.stderr)
         assert changed
+        for kind in ("entry", "backedge"):
+            counts = [(int(slot)-1, int(n)) for _, slot, _, _, k, n, _ in sites if k == kind]
+            total = sum(n for _, n in counts)
+            covered = sum(n for i, n in counts if i in changed)
+            print(policy, kind, covered, "of", total, "in changed objects", file=sys.stderr)
 
 
 def trial(binary, home):
