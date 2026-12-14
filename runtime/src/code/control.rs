@@ -89,6 +89,14 @@ struct Record {
 }
 
 #[derive(Default)]
+pub(super) struct Local {
+    tokens: Tokens,
+    bindings: Table,
+    records: Vec<Record>,
+    target: usize,
+}
+
+#[derive(Default)]
 pub(super) struct Chain<'a> {
     tokens: Tokens,
     bindings: Table,
@@ -114,6 +122,15 @@ impl<'a> Chain<'a> {
             symbols,
             ..Self::default()
         }
+    }
+
+    // Only one native stack owns the shared chain at a time. Leave the
+    // globals and property lists in place when switching execution.
+    pub(super) fn swap_local(&mut self, local: &mut Local) {
+        std::mem::swap(&mut self.tokens, &mut local.tokens);
+        std::mem::swap(&mut self.bindings, &mut local.bindings);
+        std::mem::swap(&mut self.records, &mut local.records);
+        std::mem::swap(&mut self.target, &mut local.target);
     }
 
     fn index(&self, symbol: usize) -> Option<usize> {

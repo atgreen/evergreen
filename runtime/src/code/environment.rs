@@ -139,6 +139,9 @@ pub(super) unsafe extern "C" fn access(
 ) -> usize {
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if mode == 33 {
+        return unsafe { super::team::operation(exec, args) };
+    }
     if matches!(mode, 31 | 32) {
         return unsafe { super::threads::request(exec, mode, args) };
     }

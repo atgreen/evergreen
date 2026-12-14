@@ -36,6 +36,20 @@
              (10 :read-special 2 0) (11 :unbind-special)
              (12 :bind-values 3) (13 :read-special 5 0)
              (14 :return 1 2 3 4 5)))
+;; Force GC with a queued closure, a parked worker and a completed result.
+(save-test "TEAM-PARK" 607 1 4 8
+           '((1 :bind-special 2 0) (2 :save-values 3)
+             (3 :constant 4 1) (4 :process-env 5 33 4 0 1)
+             (5 :constant 0 0) (6 :constant 2 0) (7 :constant 3 0)
+             (8 :constant 4 6) (9 :process-env 6 33 4) (10 :poll)
+             (11 :process-env 6 33 4) (12 :poll) (13 :poll)
+             (14 :constant 4 5) (15 :process-env 4 33 4 5)
+             (16 :read-special 2 0) (17 :unbind-special)
+             (18 :bind-values 3) (19 :read-special 7 0)
+             (20 :return 1 2 3 4 7)))
+(save-test "TEAM-CHILD" 608 1 0 3
+           '((1 :environment 0) (2 :constant 1 6) (3 :process-env 2 33 1)
+             (4 :poll) (5 :constant 1 123) (6 :write-special 1 0) (7 :return 0)))
 (save-test "THREAD-CHILD" 605 1 0 2
            '((1 :environment 0) (2 :poll) (3 :constant 1 123)
              (4 :write-special 1 0) (5 :return 0)))

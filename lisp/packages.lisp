@@ -24,6 +24,39 @@
   (let ((text (%event-control "json")))
     (if stream (progn (write-line text stream) nil) text)))
 
+;;; EGCL-THREAD lifecycle. Handles are opaque runtime identities. A status
+;;; of zero is live, one is a normal return and two is a failed worker.
+(defun %current-thread () (%thread-op 0))
+(defun %thread-name (thread) (%thread-op 3 thread))
+(defun %thread-alive-p (thread) (eq (%thread-op 2 thread) 0))
+(defun %thread-yield () (%thread-op 6))
+(defun %all-threads ()
+  (let ((threads (list 0)) (id 0))
+    (loop while (setq id (%thread-op 4 id)) do (push id threads))
+    (nreverse threads)))
+
+(defun %make-thread (function &key name)
+  (unless (or (null name) (stringp name))
+    (error 'type-error :datum name :expected-type '(or null string)))
+  (let ((thunk (if (symbolp function) (symbol-function function) function)))
+    (unless (functionp thunk)
+      (error 'type-error :datum function :expected-type '(or function symbol)))
+    (or (%thread-op 1 thunk name) (error "Could not start native thread"))))
+
+(defun %join-thread (thread &key timeout)
+  (unless (or (null timeout) (and (realp timeout) (not (minusp timeout))))
+    (error 'type-error :datum timeout :expected-type '(or null (real 0))))
+  (when (eq thread (%current-thread)) (error "Cannot join the current thread"))
+  (let ((start (%thread-op 7)))
+    (loop
+      (let ((status (%thread-op 2 thread)))
+        (cond ((null status) (error "Unknown or already joined thread"))
+              ((eq status 1) (return (values (%thread-op 5 thread) t)))
+              ((eq status 2) (%thread-op 5 thread) (error "Native thread failed"))
+              ((and timeout (>= (/ (- (%thread-op 7) start) 1000000) timeout))
+               (return (values nil nil)))
+              (t (%thread-yield)))))))
+
 (defun %bridge-request (backend request) (%native-request backend request))
 (defun %getenv (name) (%env-read name))
 
