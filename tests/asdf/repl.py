@@ -23,6 +23,32 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # A registered private helper goes directly into the loaded call pool.
+    fixed = work / "fixed.lisp"
+    fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))
+""")
+    assert run('(progn (compile-file "fixed.lisp") :compiled)') == [":COMPILED"]
+    fixed.unlink()
+    output = run("""(load "fixed.fasl")
+(in-package :egcl.xc)
+(let* ((s (resident-session)) (w (session-world s))
+       (key (intern "%PUT" (world-hash-package w)))
+       (fn (gethash key (session-helpers s)))
+       (links (aref (nth-value 1 (loaded-core #'cl-user::store-one)) 0)))
+  (list (functionp fn) (length links) (eq fn (aref links 0))))
+""")
+    assert output[-1] == "(T 1 T)", output
+    # A similarly named user package still needs a late-bound call site.
+    output = run("""(defpackage #:egcl.xc.99999 (:use #:cl))
+(in-package #:egcl.xc.99999)
+(defun %put (x) (1+ x))
+(defun caller (x) (%put x))
+(defparameter *original* #'%put)
+(defun %put (x) (+ x 2))
+(list (caller 40) (funcall *original* 40))
+""")
+    assert output[-1] == "(42 41)", output
+
     # Compact and full-width names must retain exact spelling in a
     # fresh process, including two distinct private symbols.
     names = work / "names.lisp"

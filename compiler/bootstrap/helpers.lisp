@@ -7,9 +7,24 @@
   (vector 1 symbol value))
 
 #+egcl
+(defun private-library-name-p (w name)
+  ;; The resident registry includes physical bootstrap packages for
+  ;; FASL imports. User packages can have similar names.
+  (let ((pkg (and (symbolp name) (symbol-package name))))
+    (and pkg
+         (or (eq pkg (world-hash-package w)) (eq pkg (world-number-package w))
+             (eq pkg (world-sequence-package w)) (eq pkg (world-vector-package w))
+             (eq pkg (world-package-library w)) (eq pkg (world-stream-package w))
+             (eq pkg (world-input-package w)) (eq pkg (world-condition-package w))
+             (eq pkg (world-mop-package w)) (eq pkg (world-reader-package w))))))
+
+#+egcl
 (defun helper-callable (s name)
   (let ((fn (gethash name (session-helpers s))))
-    (if (not (source-function-name-p s name))
+    ;; Only registered private helpers have fixed entries. Other library
+    ;; names can still require the FDEFINITION fallback in a resident image.
+    (if (or (and fn (private-library-name-p (session-world s) name))
+            (not (source-function-name-p s name)))
         fn
         (let* ((links (session-helper-links s))
                (cell (or (gethash name links)

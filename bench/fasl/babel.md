@@ -928,3 +928,38 @@ Together these two forms account for 94.5% of EXECUTE cons bytes.
 Both perform repeated hash table writes. The second also computes
 shifts and comparisons. The probe does not separate their individual
 costs. No library sources were changed for these measurements.
+
+### Direct links for registered private helpers
+
+The resident package registry makes the physical bootstrap packages
+visible to the loader. HELPER-CALLABLE consequently treated their
+registered entries like redefinable user functions. Its forwarding
+closure built an argument list and called APPLY on every invocation.
+A fresh process loading a compiled GETHASH writer now finds the
+registered %PUT function itself in its call pool. Only registered
+private entries qualify, by package identity. Other calls retain
+late binding and the resident FDEFINITION fallback.
+
+With the initializer probe above on CPU 6, [three cached processes
+per binary](babel-direct-actions.csv) against 84935d1 showed the
+following counts on Linux x86-64.
+
+| Cached Babel | Before | Direct |
+|---|---:|---:|
+| First enc-jpn form, cons bytes | 2,255,808 | 192 |
+| Second enc-jpn form, cons bytes | 3,862,480 | 440,256 |
+| Whole process, cons bytes | 27,849,152 | 21,859,904 |
+| Whole process, collections | 8 | 7 |
+
+The two forms together used 92.8% fewer cons bytes. These counts
+exclude other heap allocations such as hash entries and bucket arrays.
+The second form still computes shifts and comparisons on each pass.
+
+Two CPU 3 runs of 21 randomized cached pairs on the original ports
+used the same ordering seed. The [first](babel-direct-pairs.csv)
+gave medians of 482.0 and 475.3 ms, median paired ratio 0.9934
+(95% bootstrap interval 0.9780–1.0033). The [repeat](babel-direct-repeat.csv)
+gave 484.1 and 472.4 ms, ratio 0.9855 (0.9693–1.0040). Neither
+interval excludes 1.0. [Five clean pairs](babel-direct-builds.csv)
+on CPU 4 with the fixed macro input order above matched all 51
+payloads and gave a ratio of 0.999 (range 0.955–1.033).
