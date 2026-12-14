@@ -315,6 +315,10 @@
       (install-list-helpers s #'helper)
       (install-numeric-helpers #'helper)
       (install-scan-helpers s #'helper)
+      ;; Table rows whose arguments are plain data share host semantics.
+      (dolist (name (library-helper-names))
+        (let ((sym (find-symbol name "COMMON-LISP")))
+          (when (and sym (fboundp sym)) (helper name (symbol-function sym)))))
       (helper "REDUCE" #'reduce)
       (helper "SUBSTITUTE" #'substitute)
       (helper "READ-FROM-STRING"

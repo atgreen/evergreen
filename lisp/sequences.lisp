@@ -795,3 +795,4 @@
 (defun %string-trim (bag text) (%trim-string bag text t t))
 (defun %string-left-trim (bag text) (%trim-string bag text t nil))
 (defun %string-right-trim (bag text) (%trim-string bag text nil t))
+

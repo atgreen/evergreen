@@ -154,7 +154,8 @@ slots. Assign each ID before following any edge, including backedges."
     (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
       (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
+           (pkg (cond ((library-function-key op) (library-function-package w op))
+                      ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
                       ((equal op "ARRAY-DISPLACEMENT") (world-vector-package w))
                       ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
                                     "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
