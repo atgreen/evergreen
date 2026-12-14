@@ -433,8 +433,12 @@ Build the profiled loop-worker bundle above and run
 `python3 tests/asdf/live-osr.py`. The test checks partial T1 heat,
 one entry side effect, inherited values, float deoptimization and
 a moving GC during the imported loop. `python3 bench/arithmetic/osr.py`
-times a single long call per process after worker startup. It alternates
-fixed and adaptive policies, checking the OSR trace and T1 count.
+times a single long call per process after worker startup where enabled.
+It runs all six orderings of profiled T1, fixed and adaptive modes.
+Check the OSR trace and T1 count, and measure elapsed time and per-thread
+Linux scheduler CPU time over the invocation. These measurements exclude
+worker startup, and fixed-policy compilation can finish after the timed
+call ends.
 
 ### Speculative arithmetic in the background worker
 

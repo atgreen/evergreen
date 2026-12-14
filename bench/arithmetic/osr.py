@@ -3,6 +3,7 @@
 
 """Measure the first long call after worker startup in a profiled loop-worker bundle."""
 import argparse
+from itertools import permutations
 from pathlib import Path
 import select
 from statistics import median
@@ -14,11 +15,18 @@ name = "LOOP-WORKER::ACCUMULATE-STEP"
 trips = 100_000_000
 
 
+def cpu(proc):
+    # The worker stays alive until :quit. Keep its CPU separate from
+    # the main thread even when the kernel schedules them concurrently.
+    tasks = Path(f"/proc/{proc.pid}/task")
+    return {int(p.name): int((p / "schedstat").read_text().split()[0]) for p in tasks.iterdir()}
+
+
 def trial(binary, mode):
     with tempfile.TemporaryDirectory() as home, tempfile.TemporaryFile(mode="w+") as err, \
             subprocess.Popen([binary], cwd=home, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=err, text=True, env=dict(HOME=home, PATH="/nonexistent",
-                                                             EGCL_AUTO_T2=mode)) as proc:
+                                                             EGCL_AUTO_T2="" if mode == "t1" else mode)) as proc:
         def call(form):
             print(form, file=proc.stdin, flush=True)
             assert select.select([proc.stdout], [], [], 60)[0], form
@@ -29,13 +37,18 @@ def trial(binary, mode):
         try:
             assert call("(dotimes (i 1024) (asdf:asdf-version))") == "NIL"
             deadline = time.monotonic() + 30
-            while call("(egcl-ext:function-tier 'asdf:asdf-version)") != "2":
+            while mode != "t1" and call("(egcl-ext:function-tier 'asdf:asdf-version)") != "2":
                 assert time.monotonic() < deadline
                 time.sleep(0.005)
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
+            before = cpu(proc)
             start = time.monotonic_ns()
             result = call(f"({name} {trips} 7 3)")
             elapsed = time.monotonic_ns() - start
+            after = cpu(proc)
+            assert before.keys() == after.keys()
+            owner = after[proc.pid] - before[proc.pid]
+            other = sum(after.values()) - sum(before.values()) - owner
             assert result == str(3 * trips + 7), result
             proc.communicate(":quit\n", timeout=30)
             assert proc.returncode == 0
@@ -48,14 +61,17 @@ def trial(binary, mode):
         assert any(r[0] == "OSR" for r in rows) == (mode == "adaptive"), rows
         assert (0 < count < trips) if mode == "adaptive" else (count == trips), rows
         print(mode, "T1 backedges", count, "ns/iteration", round(elapsed / trips, 3), flush=True)
-        return elapsed / trips
+        return elapsed / trips, owner / trips, other / trips
 
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path, nargs="?",
                     default=Path(__file__).resolve().parents[2] / "target/release/egcl")
 args = parser.parse_args()
-times = {"adaptive": [], "background": []}
-for mode in ("adaptive", "background", "background", "adaptive") * 3:
-    times[mode].append(trial(args.binary.resolve(), mode))
-print("Median ns/iteration", {key: median(row) for key, row in times.items()})
+times = {"adaptive": [], "background": [], "t1": []}
+for order in permutations(times):
+    for mode in order:
+        times[mode].append(trial(args.binary.resolve(), mode))
+for mode, rows in times.items():
+    print(mode, "median wall, main CPU, other CPU ns/iteration",
+          *(round(median(column), 3) for column in zip(*rows)))

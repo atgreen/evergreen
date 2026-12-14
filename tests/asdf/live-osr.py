@@ -52,6 +52,16 @@ with tempfile.TemporaryDirectory() as home:
             end = kinds.index("promotion", start)
             assert any(e["kind"] == "gc-moved" and e["value"] > 0
                        for e in events[start:end]), kinds[:40]
+            # Remove the running definition on the very first trip after
+            # submission. Even a ready result cannot be taken until the
+            # following checkpoint. Keep the old callable for inspection.
+            assert call("(defparameter *saved-loop* #'loop-worker::signal-loop)") == "*SAVED-LOOP*"
+            assert call("(defun uiop/launch-program::%signal-to-exit-code (x) "
+                        "(when (= x 16384) (fmakunbound 'loop-worker::signal-loop)) "
+                        "(+ x 1))") == "UIOP/LAUNCH-PROGRAM::%SIGNAL-TO-EXIT-CODE"
+            assert call("(funcall *saved-loop* 2000000 0)") == "2000000"
+            assert call("(list (egcl-ext:function-tier 'loop-worker::signal-loop) "
+                        "(egcl-ext:function-tier *saved-loop*))") == "(NIL 1)"
             p.communicate(":quit\n", timeout=30)
             assert p.returncode == 0
         finally:
@@ -62,6 +72,9 @@ with tempfile.TemporaryDirectory() as home:
         assert any(line.startswith("OSR\t") and "LOOP-WORKER::ALLOCATE-LOOP" in line for line in lines)
         assert any(line.startswith("T2-backoff\t") and name in line for line in lines)
         rows = [line.rstrip().split("\t") for line in lines if name in line]
+        stale = [line.split("\t") for line in lines if "LOOP-WORKER::SIGNAL-LOOP" in line]
+        assert not any(r[0] == "OSR" for r in stale), stale
+        assert [r[5] for r in stale if r[0] == "T1" and r[4] == "backedge"] == ["2000000"], stale
         [event] = [r for r in rows if r[0] == "OSR"]
         [entry] = [r for r in rows if r[0] == "T1" and r[4] == "entry"]
         [edge] = [r for r in rows if r[0] == "T1" and r[4] == "backedge"]
