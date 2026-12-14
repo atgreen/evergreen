@@ -1643,7 +1643,12 @@ slots. Assign each ID before following any edge, including backedges."
                  (tag-kind s name #'second)
                  (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR") :test #'equal))
              (body (list x) (list name x)))
-            ((member name '(cons eq)) (body (list x y) (list name x y)))))))
+            ;; Array access currently supports one subscript. Use the
+            ;; direct operator in each adapter to preserve its checks.
+            ((or (member name '(cons eq))
+                 (member (symbol-name name)
+                         '("AREF" "ROW-MAJOR-AREF" "SVREF" "CHAR" "SCHAR") :test #'equal))
+             (body (list x y) (list name x y)))))))
 
 (defun forward-result-calls (core)
   ;; No intervening cleanup, binding restoration or poll needs a saved

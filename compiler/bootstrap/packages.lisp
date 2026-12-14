@@ -497,6 +497,8 @@
       (helper "REPLACE" #'replace)
       (helper "AREF" #'aref)
       (helper "ROW-MAJOR-AREF" #'row-major-aref)
+      (helper "SVREF" #'svref)
+      (helper "SCHAR" #'schar)
       (helper "ARRAY-DIMENSIONS" #'array-dimensions)
       (helper "ARRAY-DISPLACEMENT" #'array-displacement)
       (helper "ARRAY-TOTAL-SIZE" #'array-total-size)
