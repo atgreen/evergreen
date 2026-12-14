@@ -400,7 +400,10 @@ because the counter address must also match the saved body.
 
 The first notification in each invocation records activity. On a later
 one the adaptive owner can submit retained Core to the background
-compiler, including EGCL library functions. The worker uses its own
+compiler, including EGCL library functions. Wait for the worker to finish
+restoring before admitting these jobs. This keeps startup lookups from
+occupying the only queue slot when a short first input qualifies for
+boundary promotion. The worker uses its own
 heap and compiles without arithmetic observations. Subsequent visits
 of that definition can install a verified result if the epoch, callable,
 T1 entry and signature still match. Reject recovery exits and speculative

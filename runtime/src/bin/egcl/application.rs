@@ -9,6 +9,10 @@ use std::{
     io::{self, Seek, SeekFrom},
     os::unix::fs::OpenOptionsExt,
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[path = "policy.rs"]
@@ -145,6 +149,7 @@ fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
 type Response = Result<Vec<u8>, String>;
 
 pub(super) struct Worker {
+    restored: Arc<AtomicBool>,
     requests: std::sync::mpsc::Receiver<Request>,
     results: std::sync::mpsc::Sender<Response>,
 }
@@ -156,6 +161,7 @@ impl Worker {
             .iter()
             .position(|n| n == "EGCL.XC::COMPILE-LINKED-OSR");
         let helper = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-T2");
+        self.restored.store(true, Ordering::Release);
         while let Ok(request) = self.requests.recv() {
             let result = match request {
                 Request::Osr(site) => osr
@@ -202,6 +208,7 @@ struct Pending {
 // Keep the ticket and all managed pointers on the application thread.
 // A single outstanding request bounds both queues, including on shutdown.
 struct Background {
+    restored: Arc<AtomicBool>,
     sender: Option<std::sync::mpsc::Sender<Request>>,
     results: std::sync::mpsc::Receiver<Response>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -221,7 +228,12 @@ impl Background {
         };
         let (sender, requests) = std::sync::mpsc::channel();
         let (results, receiver) = std::sync::mpsc::channel();
-        let worker = Worker { requests, results };
+        let restored = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            restored: restored.clone(),
+            requests,
+            results,
+        };
         let thread = std::thread::Builder::new()
             .name("egcl-t2".into())
             .stack_size(16 * 1024 * 1024)
@@ -232,6 +244,7 @@ impl Background {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            restored,
             sender: Some(sender),
             results: receiver,
             thread: Some(thread),
@@ -411,10 +424,51 @@ fn eligible(name: &str) -> bool {
     name.contains("::") && !name.starts_with("EGCL-") && !name.starts_with("EGCL.")
 }
 
+#[test]
+fn live_entry_leaves_the_queue_free_until_worker_restore() {
+    let (sender, requests) = std::sync::mpsc::channel();
+    let restored = Arc::new(AtomicBool::new(false));
+    let mut owner = ResidentTiering {
+        compiler: 0,
+        adaptive: Some(Policy::new(std::time::Instant::now())),
+        background: Some(Background {
+            restored: restored.clone(),
+            sender: Some(sender),
+            results: std::sync::mpsc::channel().1,
+            thread: Some(std::thread::spawn(|| {})),
+            pending: None,
+            live: None,
+            guarded: Vec::new(),
+        }),
+        attempted: Default::default(),
+        helper_input: None,
+        attempted_helpers: Default::default(),
+    };
+    let request = LiveRequest {
+        definition: 40,
+        revision: 1,
+        operation: None,
+        epoch: 1,
+    };
+    let name = "EGCL-HASH::%EQL";
+    assert!(owner.check(request, name).is_none());
+    assert!(matches!(
+        requests.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    restored.store(true, Ordering::Release);
+    assert!(owner.check(request, name).is_none());
+    assert!(matches!(requests.try_recv(), Ok(Request::Linked(40, 1, _))));
+}
+
 impl LiveWorker for ResidentTiering {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
         let bg = self.background.as_mut()?;
-        if bg.pending.is_some()
+        // Startup lookups can outlive the first input's entire heat
+        // window. Keep the single queue slot free for a boundary job
+        // while the worker is restoring its image.
+        if (request.operation.is_none() && !bg.restored.load(Ordering::Acquire))
+            || bg.pending.is_some()
             || !(eligible(name) || (request.operation.is_none() && name.starts_with("EGCL-")))
             || self.attempted.contains(&request.definition)
         {
