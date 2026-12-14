@@ -158,3 +158,24 @@
 
 ;;; Output is unbuffered, so there is nothing to discard.
 (defun %clear-output (&optional stream) (declare (ignore stream)) nil)
+
+;;; Minimal environment inspection. There is no inspector or editor.
+(defun %describe (object &optional stream)
+  (let ((dest (%print-destination stream)))
+    (%format dest "~&~S~%  [~A]~%" object (type-of object)))
+  (values))
+
+(defun %inspect (object) (%describe object))
+
+(defun %room (&optional (verbosity :default))
+  (declare (ignore verbosity))
+  (%format t "~&Heap statistics are not available.~%")
+  (values))
+
+(defun %dribble (&optional pathname)
+  (declare (ignore pathname))
+  (values))
+
+(defun %ed (&optional x)
+  (declare (ignore x))
+  (error "ED is not supported."))

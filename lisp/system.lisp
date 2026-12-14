@@ -67,3 +67,23 @@
         (t nil)))
 (defun %long-site-name () nil)
 (defun %short-site-name () nil)
+
+;;; Native functions keep no source, so the lambda expression is unknown.
+(defun %function-lambda-expression (function)
+  (%require (functionp function))
+  (values nil t nil))
+
+(defun %file-author (pathspec)
+  (probe-file pathspec)
+  nil)
+
+;;; Complex parts are rationals, single floats or double floats.
+(defun %upgraded-complex-part-type (typespec &optional environment)
+  (declare (ignore environment))
+  (let ((head (if (consp typespec) (car typespec) typespec)))
+    (cond ((%member-test head '(single-float short-float) (lambda (a b) (eq a b))) 'single-float)
+          ((%member-test head '(double-float long-float) (lambda (a b) (eq a b))) 'double-float)
+          ((%member-test head '(integer fixnum bit ratio rational mod signed-byte unsigned-byte)
+                         (lambda (a b) (eq a b)))
+           'rational)
+          (t 'real))))

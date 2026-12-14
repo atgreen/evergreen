@@ -313,3 +313,16 @@
 
 (defun %y-or-n-p (&optional control &rest args) (%ask control args "y" "n"))
 (defun %yes-or-no-p (&optional control &rest args) (%ask control args "yes" "no"))
+
+;;; Files are UTF-8 without a byte order mark.
+(defun %file-string-length (stream object)
+  (declare (ignore stream))
+  (if (characterp object)
+      (%utf-8-length object)
+      (let ((n 0))
+        (dotimes (i (length object) n)
+          (setf n (+ n (%utf-8-length (char object i))))))))
+
+(defun %stream-external-format (stream)
+  (declare (ignore stream))
+  :utf-8)
