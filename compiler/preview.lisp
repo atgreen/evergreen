@@ -212,7 +212,7 @@
                   (intern "%INPUT-DIRECTION" inputs) (intern "%INPUT-CLOSED" inputs) (intern "%OUTPUT-CLOSED" streams)
                   (intern "%TABLE-VALUES" hashes)) packages)
     (import (list (intern "%STREAM-ENDPOINT" packages) (intern "%CLOSE-WRAPPER" packages)
-                  (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages)) inputs)
+                  (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages) (intern "%EMBEDDED-ENTRY" packages)) inputs)
     (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
     (import (intern "%CLOSE-OUTPUT" streams) packages)

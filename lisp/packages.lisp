@@ -11,6 +11,17 @@
       (push name *modules*)))
   t)
 
+(defun %events-start () (%event-control "start") t)
+(defun %events-stop () (%event-control "stop") nil)
+(defun %events-reset () (%event-control "reset") nil)
+(defun %events-count () (values (parse-integer (%event-control "count"))))
+(defun %events-report () (write-string (%event-control "report") *trace-output*) nil)
+(defun %events-summary () (write-string (%event-control "summary") *trace-output*) nil)
+(defun %events-json (&optional (stream *trace-output*))
+  (let ((text (%event-control "json")))
+    (if stream (progn (write-line text stream) nil) text)))
+
+(defun %bridge-request (backend request) (%native-request backend request))
 (defun %getenv (name) (%env-read name))
 
 (defun %setenv (name value &optional (overwrite t))

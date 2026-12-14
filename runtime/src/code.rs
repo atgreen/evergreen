@@ -1,6 +1,8 @@
 //! Single-mutator Linux bootstrap code window.
+mod bridge;
 mod control;
 mod environment;
+mod events;
 mod files;
 mod helpers;
 mod image;
@@ -153,6 +155,7 @@ struct Execution {
     poll_requested: bool,
     compiler_id: u64,
     inputs: *mut std::ffi::c_void,
+    bridges: bool,
 }
 
 const _: () = {
@@ -533,6 +536,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         let helpers = context.helpers.as_deref();
         let mut failure = 0;
         let mut collect = |slots: &mut [usize]| {
+            let started = events::begin();
             // Managed execution is suspended. The entry adapter owns the
             // unique borrow of the heap for the duration of this call.
             let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
@@ -600,6 +604,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 for (root, moved) in chain.roots().zip(rewritten) {
                     *root = *moved;
                 }
+                events::finish("gc-moved", context.moved, started);
             } else {
                 failure = exec.storage_error;
             }
@@ -754,6 +759,7 @@ pub struct Window {
     file_output: bool,
     file_management: bool,
     subprocesses: bool,
+    bridges: bool,
     compiler_id: u64,
     inputs: files::Inputs,
 }
@@ -887,6 +893,7 @@ impl Window {
             file_output: false,
             file_management: false,
             subprocesses: false,
+            bridges: false,
             compiler_id: 0,
             inputs: Default::default(),
         };
@@ -1768,6 +1775,7 @@ impl Window {
             file_output: self.file_output,
             file_management: self.file_management,
             subprocesses: self.subprocesses,
+            bridges: self.bridges,
             compiler_id: self.compiler_id,
             inputs: (&mut self.inputs as *mut files::Inputs).cast(),
             inline_entry: 0,
@@ -1810,6 +1818,9 @@ impl Window {
         }
         // An escaping transfer can abandon pending consumers.
         self.packets.reset();
+        if exec.deopts != 0 {
+            events::record("deopts-at-return", exec.deopts);
+        }
         self.last_deopts = exec.deopts;
         self.conses.advance(exec.cons_next);
         if status == 0 {

@@ -181,7 +181,8 @@
                           (eq if-does-not-exist :create)
                           (member if-exists '(nil :error :append :supersede :overwrite)))))
       (error 'file-error :pathname path))
-    (let ((handle (if input (%open-input name)
+    (when (and (not input) (%embedded-entry name)) (error 'file-error :pathname path))
+    (let ((handle (if input (%open-input (or (second (%embedded-entry name)) name))
                       (%open-output name
                          (case if-exists (:append 1) (:supersede 2) (:overwrite 3) (t 0))
                          (if (eq direction :io) 1 0)))))

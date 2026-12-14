@@ -6,10 +6,31 @@ use std::{
     io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
 };
 
+enum Source {
+    Disk(File),
+    Embedded(std::io::Cursor<Vec<u8>>),
+}
+impl Read for Source {
+    fn read(&mut self, dst: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Disk(f) => f.read(dst),
+            Self::Embedded(c) => c.read(dst),
+        }
+    }
+}
+impl Seek for Source {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::Disk(f) => f.seek(to),
+            Self::Embedded(c) => c.seek(to),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Inputs {
     serial: usize,
-    open: HashMap<usize, BufReader<File>>,
+    open: HashMap<usize, BufReader<Source>>,
 }
 
 impl Inputs {
@@ -27,7 +48,7 @@ impl Inputs {
         if file.metadata().ok()?.is_dir() {
             return None;
         }
-        self.register(file)
+        self.register(Source::Disk(file))
     }
 
     pub(super) fn output(
@@ -51,7 +72,7 @@ impl Inputs {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         match options.open(path) {
-            Ok(file) => self.register(file),
+            Ok(file) => self.register(Source::Disk(file)),
             Err(e) if policy == 0 && e.kind() == ErrorKind::AlreadyExists => {
                 Some((-1isize as usize) << 1)
             }
@@ -66,7 +87,10 @@ impl Inputs {
             let position = stream.stream_position().ok()?;
             stream.seek(SeekFrom::Start(position)).ok()?;
         }
-        stream.get_mut().write_all(bytes).ok()?;
+        let Source::Disk(file) = stream.get_mut() else {
+            return None;
+        };
+        file.write_all(bytes).ok()?;
         Some(id)
     }
 
@@ -105,7 +129,12 @@ impl Inputs {
         Some((ch as usize) << 1)
     }
 
-    fn register(&mut self, file: File) -> Option<usize> {
+    pub(super) fn embedded(&mut self, data: &[u8]) -> Option<usize> {
+        // A cursor owns its bytes even if a collection moves the backing vector.
+        self.register(Source::Embedded(std::io::Cursor::new(data.to_vec())))
+    }
+
+    fn register(&mut self, file: Source) -> Option<usize> {
         self.serial = self
             .serial
             .checked_add(2)

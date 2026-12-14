@@ -336,7 +336,14 @@ pub(super) unsafe extern "C" fn install(
         let (0, &[code, pools, ref bounds @ ..]) = (mode, args) else {
             return Err(LoadError::Format);
         };
-        arena.install(heap, code, pools, bounds)
+        let started = super::events::begin();
+        let installed = arena.install(heap, code, pools, bounds)?;
+        super::events::finish(
+            "install",
+            heap.objects.octet_slice(code).map_or(0, |b| b.len()),
+            started,
+        );
+        Ok(installed)
     })();
     result.unwrap_or_else(|error| {
         exec.pending = if error == LoadError::Memory {

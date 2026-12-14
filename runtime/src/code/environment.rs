@@ -194,6 +194,28 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (28, &[command]) = (mode, args) {
+        let Some(command) = text(command) else {
+            return exec.nil;
+        };
+        let result = super::events::control(&command);
+        return allocation_result(exec, heap.string(&result), heap.objects.due());
+    }
+    if let (27, &[backend, request]) = (mode, args) {
+        let result = text(backend)
+            .filter(|_| exec.bridges)
+            .zip(text(request))
+            .and_then(|(name, request)| super::bridge::call(&name, &request));
+        return allocation_result(
+            exec,
+            heap.string(
+                result
+                    .as_deref()
+                    .unwrap_or("EBridge disabled or unavailable"),
+            ),
+            heap.objects.due(),
+        );
+    }
     if let (26, &[path]) = (mode, args) {
         let Some(name) = text(path) else {
             exec.pending = exec.type_error;
@@ -357,7 +379,10 @@ pub(super) unsafe extern "C" fn access(
                 .and_then(|v| v.get_mut(start >> 1..end >> 1))
                 .and_then(|bytes| inputs.read_into(id, bytes))
                 .map(|n| start + (n << 1)),
-            (7, &[path]) => text(path).and_then(|s| inputs.open(s)),
+            (7, &[path]) => match heap.objects.octet_slice(path) {
+                Some(bytes) => inputs.embedded(bytes),
+                None => text(path).and_then(|s| inputs.open(s)),
+            },
             (20, &[path, policy, direction]) if exec.file_output => {
                 text(path).and_then(|s| inputs.output(s, policy, direction))
             }

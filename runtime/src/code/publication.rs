@@ -141,6 +141,7 @@ impl Window {
             .callable
             .entry
             .store(self.base.as_ptr().addr() + target.start, Ordering::Release);
+        super::events::record("promotion", candidate);
         Ok(())
     }
 }

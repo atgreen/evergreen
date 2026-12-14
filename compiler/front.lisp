@@ -145,7 +145,7 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding (condition-symbol s (symbol-name name))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
+               (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "BRIDGE-REQUEST" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
@@ -308,7 +308,9 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%UNLINK" packages)
                                                 (intern "%RENAME" packages)
                                                 (intern "%TTY-INPUT" input)
-                                                (intern "%DIRECTORY-ENTRIES" packages))))))))
+                                                (intern "%DIRECTORY-ENTRIES" packages)
+                                                (intern "%NATIVE-REQUEST" packages)
+                                                (intern "%EVENT-CONTROL" packages))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

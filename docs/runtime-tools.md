@@ -1,0 +1,148 @@
+# Recording events, embedding files and calling Java and Python
+
+These examples use the Linux x86-64 ASDF REPL built by
+`compiler/bootstrap/build-cold.sh --bundle`. Recording and embedding are
+built in. The Java and Python systems are optional.
+
+## Find where time went
+
+Start before the workload and stop before printing results. In the REPL,
+each form itself requires compilation, so an empty experiment can include
+code installation.
+
+```lisp
+(egcl-ext:events-reset)
+(egcl-ext:events-start)
+(asdf:load-system :egcl-python)
+(py:call "math.sqrt" 9)
+(egcl-ext:events-stop)
+(egcl-ext:events-count)
+(egcl-ext:events-summary)
+(egcl-ext:events-report)
+(egcl-ext:events-json)
+```
+
+The summary gives counts and summed durations. The report lists events in
+completion order. Both use `*trace-output*`. Pass NIL to
+`(egcl-ext:events-json nil)` for a string. JSON contains `dropped` and
+`events`. Each event has a completion time `ns` on a monotonic clock,
+`duration_ns`, `kind` and `value`. Point events have zero duration.
+
+| Kind | Value | Time measured |
+|---|---|---|
+| install | Native object bytes | Successful resident code installation, excluding Lisp compilation |
+| gc-moved | Moved objects reported by the collector | Collection callback including root updates, excluding the outer stack walk |
+| python, jvm | Protocol field count | Native bridge dispatch, including argument conversion inside the bridge |
+| promotion | Candidate body index | Publication point |
+| osr | Target body index | Successful loop entry |
+| transition | Operation ID | Explicit recovery transition |
+| deopts-at-return | Number of exits | Return to runtime, aggregated across that invocation |
+
+A Java expression can involve several JNI requests, including boxing and
+output drains. Counts describe the boundary, not the number of Lisp forms.
+The log is local to the calling native thread and keeps the newest 4,096
+events. Stop preserves the log. Reset clears it and restarts its clock,
+preserving the recording state. No events are saved in the image.
+
+## Carry a file in an executable
+
+Use an absolute virtual name and a source file accessible during the build.
+Omitting the second argument reads the file at the virtual name itself.
+
+```lisp
+(egcl-ext:embed-file "/app/greeting.txt" "greeting.txt")
+(egcl-ext:embedded-files)
+(egcl-ext:embedded-file-p "/app/greeting.txt")
+(with-open-file (in "/app/greeting.txt")
+  (read-line in))
+```
+
+Call `embed-file` before `egcl-ext:save-lisp-and-die`. An ordinary Lisp
+build file loaded by ASDF can make the call. The original Evergreen
+`:embedded-file` and `:embedded-tree` component classes are unavailable.
+
+The saved image holds an octet vector and source modification time for
+each exact path. Lisp OPEN checks these entries before disk. PROBE-FILE,
+TRUENAME and FILE-WRITE-DATE recognize them. Each open stream has an
+independent, read-only copy and cursor. UTF-8 and binary input use the
+same stream operations as disk files. Directory enumeration, foreign code
+and child processes see only the host filesystem. This mechanism does
+not hide data from someone who can read the executable.
+
+## Optional in-process bridges
+
+From the checkout root, set JAVA_HOME to a JDK with JNI headers and
+choose a CPython installation with development headers, a shared library
+on the loader path and a matching python3-config. Tested with OpenJDK 25
+and CPython 3.14 on glibc Linux.
+
+```sh
+export JAVA_HOME=/usr/lib/jvm/java-openjdk
+make -C lib/egcl-jvm
+make -C lib/egcl-python PYTHON=/usr/bin/python3
+export EGCL_JVM_BRIDGE="$PWD/lib/egcl-jvm/build/libegcl_jvm.so"
+export EGCL_PYTHON_BRIDGE="$PWD/lib/egcl-python/build/libegcl_python.so"
+export XDG_CACHE_HOME="$PWD/build/bridge-cache"
+mkdir -p "$XDG_CACHE_HOME"
+export CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/lib/\") :ignore-inherited-configuration)"
+./target/release/egcl
+```
+
+Set only the bridge variables you need. They select trusted native
+libraries by absolute path at process startup. Enabling either disables
+Lisp environment writes because guest threads can read the environment.
+The CLI loads the selected library on first use. Calls are synchronous,
+run in the same process and have its full permissions. No Lisp heap
+addresses are passed to the guest. The private protocol copies UTF-8
+fields and rejects embedded NUL arguments.
+
+### Python
+
+```lisp
+(asdf:load-system :egcl-python)
+(py:call "math.sqrt" 9)                    ; 3.0d0
+(py:exec "p = type('Point', (), {})()")
+(let ((p (py:resolve "__main__.p")))
+  (unwind-protect
+       (progn (setf (py:getattr p "x") 10)
+              (py:getattr p "x"))
+    (py:release p)))
+(handler-case (py:call "math.sqrt" -1)
+  (py:exception (e) (py:exception-kind e))) ; "ValueError"
+```
+
+PY also supports IMPORT, CALL-METHOD, TYPEP, OBJECTP and STR.
+NIL goes to None. False and None both return NIL. Fixnum-sized integers,
+finite floats and ordinary strings return by value. Explicitly release
+other Python objects. CPython stays initialized for the process lifetime.
+
+### Java
+
+```lisp
+(asdf:load-system :egcl-jvm)
+(defparameter *vm* (java:start-jvm :options '("-Xmx128m")))
+(java:static "java.lang.Math" "max" 21 42)
+(egcl-jvm:call-static "java.lang.Integer" "parseInt" "(Ljava/lang/String;)I" "42")
+(java:with-scope ()
+  (let ((s (java:new "java.lang.StringBuilder")))
+    (java:call s "append" "λ😀")
+    (java:call s "toString")))
+(java:stop-jvm *vm*)
+```
+
+JAVA selects overloads. EGCL-JVM accepts explicit descriptors. Use
+JAVA:WITH-SCOPE or release references explicitly before shutdown. Use
+JAVA:+NULL+ for Java null. A stopped JVM cannot restart in the same process.
+
+The JNI implementation, Java reflection helpers and much of the Lisp API
+come from Evergreen's lib/egcl-jvm at c0926876. The Python implementation
+adapts its PY calling convention. Neither bridge currently exports Lisp
+callbacks or automatically releases abandoned proxies. Never save live
+guest objects or sessions in an image. Their IDs belong to one process.
+
+## Check the examples
+
+After building the REPL and both bridges, with JAVA_HOME set, run
+`python3 tests/asdf/bridges.py` for cold and cached systems plus event
+validation. Run `python3 tests/selfhost/embedded.py` to build a separate
+executable, delete its inputs and check its binary and character reads.

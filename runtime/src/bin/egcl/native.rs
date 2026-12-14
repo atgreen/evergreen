@@ -892,7 +892,9 @@ fn execute(
     }
     // SAFETY: The bootstrap CLI runs on one thread. Its stage-zero
     // compiler is a separate process, with a separate environment.
-    unsafe { w.enable_environment_writes() };
+    if !unsafe { w.configure_bridges() } {
+        unsafe { w.enable_environment_writes() };
+    }
     w.enable_directory_changes();
     w.enable_directory_removal();
     w.enable_directory_creation();

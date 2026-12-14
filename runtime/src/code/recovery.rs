@@ -185,6 +185,7 @@ pub(super) unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: 
     let route = ctx.route.as_deref_mut().unwrap();
     let next = &route.steps[route.events.len()];
     let packet_depth = unsafe { (*(*exec).packets.cast::<super::Packets>()).depth() };
+    super::events::record("transition", next.step.operation as usize);
     route.events.push(Event {
         from: next.from,
         step: next.step,
@@ -419,6 +420,7 @@ unsafe fn admit(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         osr.stats.refused = refused;
         return 0;
     }
+    super::events::record("osr", osr.target);
     osr.stats.entries += 1;
     osr.stats.moved += ctx.moved;
     osr.stats.packet_moves += ctx.packet_moves;
