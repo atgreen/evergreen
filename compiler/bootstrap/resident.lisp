@@ -168,7 +168,7 @@
   (let ((results (multiple-value-list (process-top-level s form t nil))))
     (when (consp form)
       (case (car form)
-        ((defun defmacro defparameter defvar defconstant) (setf results (list (second form))))
+        ((defun defmacro deftype defparameter defvar defconstant) (setf results (list (second form))))
         (in-package (setf *package* (world-current (session-world s))
                           results (list *package*)))))
     (setf *** ** ** * * (first results))

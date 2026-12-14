@@ -161,6 +161,25 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output == ["(10 0 (10 2))", "(3 (2 4))", "(:BOUNDS 0)", ":BOUNDS",
                       "SEQUENCE-KIND", "(T T NIL)"], output
+    output = run("""(deftype scalar-char () 'character)
+(deftype byte-alias () '(unsigned-byte 8))
+(let* ((n 0) (a (make-array 3 :element-type 'byte-alias))
+       (b (make-array 2 :element-type 'byte-alias :displaced-to a))
+       (c (make-array 3 :element-type 'byte-alias :fill-pointer 1))
+       (d (make-array 3 :element-type 'byte-alias :adjustable t)))
+  (list (typep (progn (incf n) a) '(simple-array byte-alias (3))) n
+        (typep b '(simple-array byte-alias (*))) (typep b '(array byte-alias 1))
+        (typep c '(vector byte-alias 3)) (typep c '(simple-array * (*)))
+        (typep d 'simple-array) (typep a '(simple-array t (*)))
+        (typep "abc" '(simple-array scalar-char (*))) (typep "abc" '(vector scalar-char 2))
+        (typep 3 '(simple-array * (*)))))
+""")
+    assert output == ["SCALAR-CHAR", "BYTE-ALIAS", "(T 1 NIL T T NIL NIL NIL T NIL NIL)"], output
+    output = run("""(defun code-in-range (x) (typep x '(mod 1114112)))
+(mapcar #'code-in-range '(-1 0 1114111 1114112 nil))
+(locally (let ((x 0)) (declare (type (mod 1) x)) (typep x '(mod 1))))
+""")
+    assert output == ["CODE-IN-RANGE", "(NIL T T NIL NIL)", "T"], output
     derived = work / "derived.lisp"
     derived.write_text("""(deftype axis-index (&optional (limit 8))
   `(integer 0 (,limit)))
