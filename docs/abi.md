@@ -694,7 +694,9 @@ for the [shared source](../tests/bootstrap/control.lisp).
 
 BLOCK and TAGBODY use opaque, process-unique immediate tokens in hidden
 tagged homes. Lookup requires a matching live record in this execution.
-The issuing counter fails on exhaustion. GO carries a checked tag index,
+Each execution reserves disjoint batches of up to 1,024 even tokens
+on demand. Unused tokens expire with the execution. The last reservation
+can be partial and the issuing counter fails on exhaustion. GO carries a checked tag index,
 retains its target record across reentry and polls at the label. RETURN-FROM
 consumes its record and delivers a packet. The compiler captures the selected
 token in the closure environment and keeps the GO index in Core. Nested

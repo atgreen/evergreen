@@ -17,10 +17,58 @@ const GO_BASE: usize = 1 << 31;
 
 // Opaque even immediates fit a tagged home. Never recycle a token, even
 // across independent executions that reuse the same native frame address.
-fn next_token() -> Option<usize> {
-    static NEXT: AtomicUsize = AtomicUsize::new(2);
-    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(2))
-        .ok()
+static NEXT_TOKEN: AtomicUsize = AtomicUsize::new(2);
+
+#[derive(Default)]
+struct Tokens {
+    next: usize,
+    end: usize,
+}
+
+impl Tokens {
+    // A chain belongs to one execution. Reserve a disjoint range on the
+    // first lexical target and discard any unused suffix on return.
+    fn issue(&mut self, global: &AtomicUsize) -> Option<usize> {
+        if self.next == self.end {
+            self.refill(global)?;
+        }
+        let token = self.next;
+        self.next += 2;
+        Some(token)
+    }
+
+    #[cold]
+    fn refill(&mut self, global: &AtomicUsize) -> Option<()> {
+        const LIMIT: usize = usize::MAX - 1;
+        let end = |n: usize| n.saturating_add(2 * 1024).min(LIMIT);
+        self.next = global
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < LIMIT).then(|| end(n))
+            })
+            .ok()?;
+        self.end = end(self.next);
+        Some(())
+    }
+}
+
+#[test]
+fn lexical_tokens_are_disjoint_even_at_exhaustion() {
+    let global = AtomicUsize::new(2);
+    let mut first = Tokens::default();
+    let mut second = Tokens::default();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..2050 {
+        for range in [&mut first, &mut second] {
+            let token = range.issue(&global).unwrap();
+            assert!(token > 0 && token.is_multiple_of(2) && seen.insert(token));
+        }
+    }
+    let limit = AtomicUsize::new(usize::MAX - 5);
+    let mut last = Tokens::default();
+    assert_eq!(last.issue(&limit), Some(usize::MAX - 5));
+    assert_eq!(Tokens::default().issue(&limit), None);
+    assert_eq!(last.issue(&limit), Some(usize::MAX - 3));
+    assert_eq!(last.issue(&limit), None);
 }
 
 enum Kind {
@@ -42,6 +90,7 @@ struct Record {
 
 #[derive(Default)]
 pub(super) struct Chain<'a> {
+    tokens: Tokens,
     bindings: Table,
     globals: &'a mut [AtomicUsize],
     plists: &'a mut [usize],
@@ -578,7 +627,11 @@ pub(super) unsafe extern "C" fn control(
             });
         }
         CTRL_TARGET => {
-            if let Some(token) = next_token().filter(|_| chain.records.try_reserve(1).is_ok()) {
+            if let Some(token) = chain
+                .tokens
+                .issue(&NEXT_TOKEN)
+                .filter(|_| chain.records.try_reserve(1).is_ok())
+            {
                 chain.records.push(Record {
                     owner,
                     depth: packets.depth(),
