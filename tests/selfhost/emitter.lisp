@@ -1,6 +1,20 @@
 (in-package #:egcl.abi)
 
 (defun main ()
+  ;; Cross the initial capacity in the middle of each short write.
+  (dolist (width '(2 3 4 5))
+    (let ((out (make-body-code)))
+      (dotimes (i 127) (octets out i))
+      (ecase width
+        (2 (octets-2 out 255 0))
+        (3 (octets-3 out 255 0 128))
+        (4 (octets-4 out 255 0 128 1))
+        (5 (octets-5 out 255 0 128 1 254)))
+      (assert (= (pc out) (+ 127 width)))
+      (assert (= (aref (body-code-bytes out) 126) 126))
+      (dotimes (i width)
+        (assert (= (aref (body-code-bytes out) (+ 127 i))
+                   (nth i '(255 0 128 1 254)))))))
   ;; Compare truncation and sign extension with an independent LDB
   ;; for every emitted byte, including widths beyond a target fixnum.
   (dolist (n '(0 1 -1 255 -256 256 -257 4294967295

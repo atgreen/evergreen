@@ -90,8 +90,20 @@ if "--emitter" in sys.argv[2:]:
         body = template[begin:template.index(stop, begin)].rstrip()[:-2]
         assert body.count("(") == body.count(")")
         measure(name, body, "../template")
-    measure("octets", "(dolist (b bytes) (vector-push-extend b (body-code-bytes code)))",
-            "../template")
+    if "--widths" in sys.argv[2:]:
+        # Separate the local EMIT in EMIT-BASELINE from the global OCTETS.
+        # Use the counters only. Walking BYTES perturbs the timings.
+        for name, dest in (("local", "c"), ("octets", "code")):
+            base = len(phases)
+            phases.extend(f"{name}_{i}" for i in range(32))
+            phases.append(f"{name}_32plus")
+            loop = f"(dolist (b bytes) (vector-push-extend b (body-code-bytes {dest})))"
+            change(lab / "compiler/template.lisp", loop,
+                   f"(progn #+egcl (egcl-prim:install-code 0 (+ {base} (let ((n (length bytes))) (if (< n 32) n 32)))) "
+                   f"(prog1 {loop} #+egcl (egcl-prim:install-code 0 0)))")
+    else:
+        measure("octets", "(dolist (b bytes) (vector-push-extend b (body-code-bytes code)))",
+                "../template")
 
 if "--imports" in sys.argv[2:]:
     # Observe the named path separately from local and special imports.

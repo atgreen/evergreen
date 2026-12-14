@@ -827,3 +827,35 @@ combined change reduced median cached time from 489.4 to 470.8 ms in
 five-run cached medians of 462.0 ms for EGCL and 150.1 ms for SBCL.
 Single clean requests including compilation took 12.83 and 1.51 s.
 All request times exclude startup.
+
+### Short x86-64 writes in T1
+
+A [width probe](babel-octets-widths.csv) on a clean Babel build found
+1,031,803 calls to the local EMIT in EMIT-BASELINE and 81,312 to the
+global OCTETS. The three-byte home instruction and two-byte conditional
+branch prefix were particularly frequent. Use instrument.py with
+`--emitter --widths --allocations --collections` in disposable trees
+and profile.py with `--babel --allocations FILE --collections FILE`.
+Count calls from the build rows only. Markers run after binding the
+arguments and walking the list affects both allocation and time.
+
+Fixed-argument Lisp writers for the frequent instructions left 79,253
+local variadic calls. The global writer is unchanged. At 16 bytes per
+cons, summing width times calls gives 63,381,664 and 4,304,400 bytes
+of local rest lists. The emitter test grows each destination midway
+through a write and checks every appended byte.
+
+With the original ports, compare_metadata.py isolated one difference
+in 779 actions against 353e7f7. As above, action 10 of strings.fasl
+depends on Babel's hash iteration order. For build_pair.py only, copy
+the pinned ports into a disposable checkout, sort the default encodings
+of INSTANTIATE-CONCRETE-MAPPINGS there as described above, and run that
+checkout's driver against both binaries. All 51 files matched in every
+pair after the driver's fingerprint normalization, including the graph,
+native text and fixups. Keep the original ports for loader_pair.py.
+
+On Linux x86-64 CPU 3, [five clean pairs](babel-octets-builds.csv)
+gave a paired median ratio of 1.009 (range 0.973–1.063). On CPU 5,
+[21 cached pairs](babel-octets-pairs.csv) gave 1.0053 (95% bootstrap
+interval 0.9843–1.0173). These measurements support an allocation
+reduction. Neither shows a clear time improvement.

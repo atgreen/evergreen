@@ -22,6 +22,36 @@
 (defun octets (code &rest bytes)
   (declare (dynamic-extent bytes))
   (dolist (b bytes) (vector-push-extend b (body-code-bytes code))))
+
+;; Avoid building rest lists for the frequent short writes. Read the
+;; destination once, after evaluating all operands as in OCTETS.
+(defun octets-2 (code a b)
+  (let ((out (body-code-bytes code)))
+    (vector-push-extend a out)
+    (vector-push-extend b out)
+    nil))
+(defun octets-3 (code a b c)
+  (let ((out (body-code-bytes code)))
+    (vector-push-extend a out)
+    (vector-push-extend b out)
+    (vector-push-extend c out)
+    nil))
+(defun octets-4 (code a b c d)
+  (let ((out (body-code-bytes code)))
+    (vector-push-extend a out)
+    (vector-push-extend b out)
+    (vector-push-extend c out)
+    (vector-push-extend d out)
+    nil))
+(defun octets-5 (code a b c d x)
+  (let ((out (body-code-bytes code)))
+    (vector-push-extend a out)
+    (vector-push-extend b out)
+    (vector-push-extend c out)
+    (vector-push-extend d out)
+    (vector-push-extend x out)
+    nil))
+
 (defun little (code value width)
   ;; Arithmetic shift sign-extends negative displacements. Stop shifting
   ;; once only padding remains, without constructing a BYTE per octet.
@@ -881,13 +911,13 @@
                (assert (< home homes))
                (little c (- (* +word+ (1+ home))) 4))
              (memory (opcode reg home)
-               (emit (if (< reg 8) #x48 #x4c) opcode
-                     (logior #x85 (ash (logand reg 7) 3)))
+               (octets-3 c (if (< reg 8) #x48 #x4c) opcode
+                         (logior #x85 (ash (logand reg 7) 3)))
                (disp home))
              (load-home (reg home) (memory #x8b reg home))
              (store-home (home reg) (memory #x89 reg home))
              (branch (condition target)
-               (if condition (emit #x0f condition) (emit #xe9))
+               (if condition (octets-2 c #x0f condition) (emit #xe9))
                (reference c 0 target))
              (invoke (target cleanup)
                ;; R11 is scratch even with all six argument registers live.
@@ -919,17 +949,18 @@
                (let ((return (gensym)))
                  ;; The execution owns this helper slot. Load the call
                  ;; address only when the poll requests service.
-                 (emit #x49 #x83 #x7f +exec-poll+ 0)
+                 (octets-5 c #x49 #x83 #x7f +exec-poll+ 0)
                  (branch #x84 disabled)
-                 (emit #x49 #x8b #x47 +exec-poll+)
+                 (octets-4 c #x49 #x8b #x47 +exec-poll+)
                  (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
-                 (emit #x4c #x89 #xff #x48 #x89 #xee ; exec and FP
-                       #x48 #x8d #x15)               ; exact return PC
+                 (octets-3 c #x4c #x89 #xff) ; exec
+                 (octets-3 c #x48 #x89 #xee) ; FP
+                 (octets-3 c #x48 #x8d #x15) ; exact return PC
                  (reference c 3 return)
-                 (emit #xff #xd0)
+                 (octets-2 c #xff #xd0)
                  (mark-label c return)
                  (push (logior #x80000000 (pc c)) (body-code-calls c))
-                 (emit #x85 #xc0)
+                 (octets-2 c #x85 #xc0)
                  (branch #x85 transfer)
                  ;; A slow allocation resumes before the bump. All tagged
                  ;; inputs are still in their collector-updated homes.
@@ -946,7 +977,7 @@
                (emit #xbe)
                (little c tail 4)
                (helper +exec-prepare+)
-               (emit #x85 #xc0)
+               (octets-2 c #x85 #xc0)
                (branch #x85 exhausted))
              (epilogue (flag)
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
@@ -1013,7 +1044,7 @@
                  (branch #x84 done)
                  (emit #x4c #x89 #xff #x48 #x89 #xee #x48 #x8d #x15)
                  (reference c (ecase phase (:before 7) (:after-call 8)) return)
-                 (emit #xff #xd0)
+                 (octets-2 c #xff #xd0)
                  (mark-label c return)
                  (push (logior #x80000000 (pc c)) (body-code-calls c))
                  (emit #x48 #x83 #xf8 1)
@@ -1046,7 +1077,7 @@
                (store-home dst 0)))
             (:nil
              (destructuring-bind (dst) operands
-               (emit #x49 #x8b #x47 +exec-nil+)
+               (octets-4 c #x49 #x8b #x47 +exec-nil+)
                (store-home dst 0)))
             (:tag-test
              (destructuring-bind (dst src truth kind) operands
@@ -1068,12 +1099,12 @@
             (:branch-nil
              (destructuring-bind (src target) operands
                (load-home 0 src)
-               (emit #x49 #x3b #x47 +exec-nil+)
+               (octets-4 c #x49 #x3b #x47 +exec-nil+)
                (decision #x84 target id)))
             (:check-end
              (destructuring-bind (src) operands
                (load-home 0 src)
-               (emit #x49 #x3b #x47 +exec-nil+)
+               (octets-4 c #x49 #x3b #x47 +exec-nil+)
                (branch #x85 bad-arity)))
             ((:car :cdr :require-cons)
              (destructuring-bind (dst src) (if (eq op :require-cons) (cons nil operands) operands)
@@ -1081,7 +1112,7 @@
                (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
                (branch #x85 bad-list)
                (cond ((eq op :require-cons)
-                      (emit #x49 #x3b #x47 +exec-nil+)
+                      (octets-4 c #x49 #x3b #x47 +exec-nil+)
                       (branch #x84 bad-arity))
                      (t
                       (emit #x48 #x8b #x40
@@ -1091,22 +1122,22 @@
             (:cons
              (destructuring-bind (dst car cdr) operands
                ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-               (emit #x49 #x8b #x47 +exec-cons-next+
-                     #x49 #x3b #x47 +exec-cons-end+)
+               (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
+               (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
                (let ((ready (gensym)))
                  (branch #x85 ready)
                  (poll exhausted id)
                  ;; Reload the new semispace and all operands after collection.
-                 (emit #x49 #x8b #x47 +exec-cons-next+
-                       #x49 #x3b #x47 +exec-cons-end+)
+                 (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
+                 (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
                  (branch #x84 exhausted)
                  (mark-label c ready))
                (load-home 2 car)
-               (emit #x48 #x89 #x10)
+               (octets-3 c #x48 #x89 #x10)
                (load-home 2 cdr)
-               (emit #x48 #x89 #x50 +cdr-offset+
-                     #x49 #x83 #x47 +exec-cons-next+ +alignment+
-                     #x48 #x83 #xc0 +list-tag+)
+               (octets-4 c #x48 #x89 #x50 +cdr-offset+)
+               (octets-5 c #x49 #x83 #x47 +exec-cons-next+ +alignment+)
+               (octets-4 c #x48 #x83 #xc0 +list-tag+)
                (store-home dst 0)))
             (:numeric-failure (branch nil bad-number))
             ((:rational-divide :rational-numerator :rational-denominator)
@@ -1208,7 +1239,7 @@
                  ;; All surrogate code points share the same high bits.
                  (emit #x41 #x89 #xc3 #x41 #xc1 #xeb 12 #x41 #x83 #xfb 27)
                  (branch #x85 scalar)
-                 (emit #x49 #x8b #x47 +exec-nil+)
+                 (octets-4 c #x49 #x8b #x47 +exec-nil+)
                  (branch nil done)
                  (mark-label c scalar)
                  (emit #xc1 #xe0 3 #x0c +character-tag+)
@@ -1352,16 +1383,16 @@
             (:push-catch
              (destructuring-bind (tag landing) operands
                (control +ctrl-catch+ tag landing)
-               (emit #x85 #xc0) (branch #x85 transfer)))
+               (octets-2 c #x85 #xc0) (branch #x85 transfer)))
             ((:pop-catch :pop-target) (control +ctrl-pop+))
             (:push-cleanup
              (destructuring-bind (landing) operands
                (control +ctrl-protect+ nil landing)
-               (emit #x85 #xc0) (branch #x85 transfer)))
+               (octets-2 c #x85 #xc0) (branch #x85 transfer)))
             (:begin-cleanup (control +ctrl-begin+))
             (:end-cleanup
              (control +ctrl-end+)
-             (emit #x85 #xc0) (branch #x85 transfer))
+             (octets-2 c #x85 #xc0) (branch #x85 transfer))
             (:throw
              (destructuring-bind (tag) operands
                (control +ctrl-throw+ tag)
@@ -1396,7 +1427,7 @@
              (when (eq op :inline-publish) (assert shuffle))
              (assert (< (length operands) +count-limit+))
              (when (eq op :save-values) (prepare 0))
-             (unless operands (emit #x49 #x8b #x47 +exec-nil+))
+             (unless operands (octets-4 c #x49 #x8b #x47 +exec-nil+))
              (emit-result-tail c (cdddr operands) #'prepare #'load-home)
              (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                (loop for src in operands
@@ -1422,7 +1453,7 @@
       ;; Preserve RCX and the six argument registers until CALL.
       (loop for (miss . entry) in symbol-calls do
         (mark-label c miss)
-        (emit #x49 #x3b #x47 +exec-nil+)
+        (octets-4 c #x49 #x3b #x47 +exec-nil+)
         (branch #x84 unbound-call)
         (emit #x41 #x83 #xfb +heap-tag+) ; R11D still contains the low tag
         (branch #x85 bad-call)
