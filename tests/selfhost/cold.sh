@@ -180,7 +180,8 @@ file forward.lisp >actual
 diff -u <(printf '1\n2\n3\n') actual
 echo '(eval-when (:compile-toplevel) (call-missing))' >>forward.lisp
 if file forward.lisp >actual 2>trace; then exit 1; fi
-grep -Fq 'Undefined compile-time function UNAVAILABLE' trace || { cat trace >&2; exit 1; }
+# The name prints relative to *PACKAGE*, so it may carry a package prefix.
+grep -Eq 'Undefined compile-time function ([^ ]*::?)?UNAVAILABLE' trace || { cat trace >&2; exit 1; }
 cat >readtime.lisp <<'LISP'
 (eval-when (:compile-toplevel)
   (defun answer () 42))
@@ -394,7 +395,8 @@ check '(1 :OK 3)' "(lambda () '(1 :ok 3))"
 check '"λ"' '(lambda (n) (if (eq n 0) "λ" "bad"))' 0
 reject 'Target read-time evaluation disabled' '(lambda () #.42)'
 reject 'Destructuring mismatch' '(lambda () (macrolet ((m (x) x)) (m)))'
-reject 'Unknown seed callee MISSING' '(lambda (x) (missing x))' 2
+reject 'Unknown seed callee' '(lambda (x) (missing x))' 2
+grep -Eq 'Unknown seed callee ([^ ]*::?)?MISSING' error || { cat error >&2; exit 1; }
 reject 'wrong entry argument count' '(lambda (x) x)'
 reject 'Expected one lambda expression' '(lambda (x) x) 0' 2
 reject 'Unknown seed expression' '(lambda (x) y)' 17
