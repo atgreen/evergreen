@@ -163,6 +163,15 @@
                   (let ((temp (gensym)) (store (gensym)))
                     (values (list temp) (list table) (list store)
                             (list setter temp store) (list op temp)))))))
+      ;; Logical hosts belong to the target, so the host has no helper.
+      (let ((setter (intern "%SET-LOGICAL-PATHNAME-TRANSLATIONS" pkg)))
+        (setf (gethash (standard-name s "LOGICAL-PATHNAME-TRANSLATIONS") (session-place-expanders s))
+              (lambda (form env)
+                (declare (ignore env))
+                (destructuring-bind (op host) form
+                  (let ((temp (gensym)) (store (gensym)))
+                    (values (list temp) (list host) (list store)
+                            (list setter temp store) (list op temp)))))))
       (let ((putf (intern "%PUTF" pkg)))
         #+(or sbcl egcl-host)
         (setf (gethash putf (session-helpers s))

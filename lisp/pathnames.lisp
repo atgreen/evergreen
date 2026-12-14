@@ -4,8 +4,9 @@
 ;;; Unix physical pathnames own both the original spelling and their
 ;;; components. A constructed pathname can distinguish NIL from :NEWEST
 ;;; even though that distinction has no Unix namestring syntax.
-(defstruct (%path (:constructor %new-path (text split directory name type version)) (:copier nil))
-  text split directory name type version)
+(defstruct (%path (:constructor %new-path (text split directory name type version &optional host))
+                  (:copier nil))
+  text split directory name type version host)
 
 (defun %pathnamep (object) (%path-p object))
 
@@ -54,6 +55,9 @@
 
 (defun %pathname (designator)
   (cond ((%pathnamep designator) designator)
+        ((and (stringp designator) (%logical-prefix designator))
+         (%parse-logical (%logical-prefix designator) designator
+                         (1+ (position #\: designator))))
         ((stringp designator)
          (let* ((text (copy-seq designator)) (n (length text))
                 (split 0) (dot nil) (parts nil) (root nil))
@@ -88,8 +92,7 @@
 
 (defun %pathname-host (path &key (case :local))
   (%require (member case '(:common :local)))
-  (%pathname path)
-  :unspecific)
+  (or (%path-host (%pathname path)) :unspecific))
 
 (defun %pathname-device (path &key (case :local))
   (%require (member case '(:common :local)))
@@ -141,6 +144,16 @@
 
 (defun %make-pathname (&key host device (directory nil dirp) (name nil namep)
                             (type nil typep) (version nil versionp) defaults (case :local))
+  (let* ((base (when defaults (%pathname defaults)))
+         (logical (cond ((%logical-host-p host) (string-upcase host))
+                        ((and (null host) base) (%path-host base)))))
+    (when logical
+      (return-from %make-pathname
+        (%make-logical logical
+                       (%directory-parts (if (or dirp (null base)) directory (%path-directory base)))
+                       (if (or namep (null base)) name (%path-name base))
+                       (if (or typep (null base)) type (%path-type base))
+                       (if (or versionp (null base)) version (%path-version base))))))
   (%require (and (member host '(nil :unspecific)) (member device '(nil :unspecific))
                  (eq case :local)))
   (let* ((base (when defaults (%pathname defaults)))
@@ -302,6 +315,12 @@
   ;; Every character in a physical Unix namestring belongs to the path.
   ;; Defaults select a host, never directory or filename components.
   (declare (ignore defaults junk-allowed))
+  (when (and (%logical-host-p host) (stringp thing))
+    (let* ((limit (or end (length thing)))
+           (text (subseq thing start limit))
+           (colon (and (%logical-prefix text) (position #\: text))))
+      (return-from %parse-namestring
+        (values (%parse-logical (string-upcase host) text (if colon (1+ colon) 0)) limit))))
   (when (and host (not (eq host :unspecific)))
     (error 'parse-error))
   (if (%pathnamep thing)
@@ -322,9 +341,6 @@
     (%pathname (if (eql (char home (1- (length home))) #\/)
                    home (concatenate 'string home "/")))))
 
-(defun %translate-logical-pathname (designator)
-  ;; Unix physical designators require no translation.
-  (%pathname designator))
 
 (defun %realize-paths (plan)
   ;; One namestring cell per reader object, shared across all literal
@@ -355,7 +371,7 @@
       text))
 
 (defun %physical-filename (designator)
-  (let* ((path (%pathname designator))
+  (let* ((path (%translate-logical-pathname designator))
          (defaults *default-pathname-defaults*)
          (prefix (if (or (eq (car (%path-directory path)) :absolute) (null defaults))
                      "" (%directory-namestring defaults))))
@@ -539,7 +555,7 @@
 
 #+egcl
 (defun %directory (designator)
-  (let* ((pattern (%pathname designator))
+  (let* ((pattern (%translate-logical-pathname designator))
          (parts (%path-directory pattern))
          (root (if (eq (car parts) :absolute) "/"
                    (%directory-namestring *default-pathname-defaults*)))
@@ -610,7 +626,9 @@
          (name (or (%path-name p) (%path-name d)))
          (version (cond ((%path-name p) (or (%path-version p) default-version))
                         (t (or (%path-version p) (%path-version d))))))
-    (%make-pathname :directory dir :name name
+    ;; A logical host comes from the pathname, or else from the defaults.
+    (%make-pathname :host (or (%path-host p) (%path-host d))
+                    :directory dir :name name
                     :type (or (%path-type p) (%path-type d))
                     :version (if name version nil))))
 
@@ -623,4 +641,176 @@
         (subseq text n)
         text)))
 
-(defun %host-namestring (pathname) (%pathname pathname) "")
+(defun %host-namestring (pathname) (or (%path-host (%pathname pathname)) ""))
+
+;;; Logical pathnames. A logical pathname is a %PATH whose HOST is the
+;;; upcased host name. Its components are upcased words, and its text
+;;; is the canonical HOST:DIR;DIR;NAME.TYPE.VERSION namestring.
+;;; Library units cannot own global variables, so the hosts and their
+;;; translations live on this private symbol's property list.
+(defun %logical-hosts () (get '%logical-pathnames 'hosts))
+
+(defun %logical-entry (host)
+  (loop for entry in (%logical-hosts)
+        when (string= (car entry) host) return entry))
+
+(defun %logical-host-p (host)
+  (and (stringp host) (%logical-entry (string-upcase host)) t))
+
+(defun %word-char-p (ch)
+  (or (alphanumericp ch) (eql ch #\-) (eql ch #\*)))
+
+;;; The host prefix of TEXT when it names a defined logical host.
+(defun %logical-prefix (text)
+  (let ((colon (position #\: text)))
+    (when (and colon (plusp colon)
+               (loop for i below colon always (%word-char-p (char text i))))
+      (let ((host (string-upcase (subseq text 0 colon))))
+        (when (%logical-entry host) host)))))
+
+(defun %logical-word (text directoryp)
+  (let ((word (string-upcase text)))
+    (unless (loop for i below (length word) always (%word-char-p (char word i)))
+      (error 'parse-error))
+    (cond ((equal word "*") :wild)
+          ((and directoryp (equal word "**")) :wild-inferiors)
+          ((position #\* word) (%new-pattern word))
+          (t word))))
+
+(defun %logical-part-text (part)
+  (cond ((stringp part) part)
+        ((eq part :wild) "*")
+        ((eq part :wild-inferiors) "**")
+        ((%pattern-p part) (%pattern-text part))
+        (t (error 'type-error :datum part :expected-type 'string))))
+
+;;; Canonical text and the offset where the file part begins.
+(defun %logical-text (host directory name type version)
+  (let* ((prefix (with-output-to-string (out)
+                   (write-string host out)
+                   (write-char #\: out)
+                   (when (eq (car directory) :relative) (write-char #\; out))
+                   (dolist (part (cdr directory))
+                     (write-string (%logical-part-text part) out)
+                     (write-char #\; out))))
+         (text (with-output-to-string (out)
+                 (write-string prefix out)
+                 (when name (write-string (%logical-part-text name) out))
+                 (when (and type (not (eq type :unspecific)))
+                   (write-char #\. out)
+                   (write-string (%logical-part-text type) out)
+                   (when (and version (not (eq version :unspecific)))
+                     (write-char #\. out)
+                     (cond ((eq version :wild) (write-char #\* out))
+                           ((eq version :newest) (write-string "NEWEST" out))
+                           (t (princ version out))))))))
+    (values text (length prefix))))
+
+(defun %logical-component (part)
+  (cond ((stringp part) (string-upcase part))
+        ((%pattern-p part) (%new-pattern (string-upcase (%pattern-text part))))
+        (t part)))
+
+(defun %make-logical (host directory name type version)
+  (let ((directory (cons (or (car directory) :absolute)
+                         (mapcar (lambda (part) (%logical-component part)) (cdr directory))))
+        (name (%logical-component name)) (type (%logical-component type)))
+    (multiple-value-bind (text split) (%logical-text host directory name type version)
+      (%new-path text split directory name type version host))))
+
+;;; Parse TEXT from START as a logical namestring on HOST.
+(defun %parse-logical (host text start)
+  (let* ((end (length text)) (relative (and (< start end) (eql (char text start) #\;)))
+         (i (if relative (1+ start) start)) (parts nil))
+    (loop for semi = (position #\; text :start i)
+          while semi do
+            (push (%logical-word (subseq text i semi) t) parts)
+            (setf i (1+ semi)))
+    (let* ((file (subseq text i))
+           (dot1 (position #\. file))
+           (dot2 (and dot1 (position #\. file :start (1+ dot1))))
+           (name (when (plusp (or dot1 (length file)))
+                   (%logical-word (subseq file 0 (or dot1 (length file))) nil)))
+           (type (when dot1 (%logical-word (subseq file (1+ dot1) (or dot2 (length file))) nil)))
+           (version (when dot2
+                      (let ((v (string-upcase (subseq file (1+ dot2)))))
+                        (cond ((equal v "*") :wild)
+                              ((equal v "NEWEST") :newest)
+                              ((and (plusp (length v)) (loop for c across v always (digit-char-p c)))
+                               (parse-integer v))
+                              (t (error 'parse-error)))))))
+      (%make-logical host (cons (if relative :relative :absolute) (nreverse parts))
+                     name type version))))
+
+(defun %logical-pathname (designator)
+  (let ((path (if (stringp designator)
+                  (let ((host (%logical-prefix designator)))
+                    (unless host (error 'type-error :datum designator :expected-type 'logical-pathname))
+                    (%parse-logical host designator (1+ (position #\: designator))))
+                  (%pathname designator))))
+    (unless (%path-host path)
+      (error 'type-error :datum designator :expected-type 'logical-pathname))
+    path))
+
+(defun %logical-pathname-translations (host)
+  (let ((entry (%logical-entry (string-upcase (if (%pathnamep host) (%path-host host) host)))))
+    (unless entry (error "~S is not a defined logical host" host))
+    (copy-list (cdr entry))))
+
+;;; Each translation is (FROM TO). FROM may omit the host, and TO is a
+;;; physical or logical pathname designator.
+(defun %set-logical-pathname-translations (host translations)
+  (let* ((name (string-upcase host))
+         (entry (or (%logical-entry name)
+                    (let ((fresh (list name)))
+                      (setf (get '%logical-pathnames 'hosts) (cons fresh (%logical-hosts)))
+                      fresh))))
+    (setf (cdr entry)
+          (loop for (from to) in translations
+                collect (list (if (stringp from)
+                                  (let ((colon (position #\: from)))
+                                    (%parse-logical name from (if (and colon (%logical-prefix from))
+                                                                  (1+ colon) 0)))
+                                  from)
+                              (%pathname to))))
+    translations))
+
+(defun %load-logical-pathname-translations (host)
+  (if (%logical-entry (string-upcase host)) nil
+      (error "No translations are known for logical host ~S" host)))
+
+(defun %downcased-part (part)
+  (cond ((stringp part) (string-downcase part))
+        ((%pattern-p part) (%new-pattern (string-downcase (%pattern-text part))))
+        (t part)))
+
+;;; Logical names are case-insensitive and Unix spells them in lower
+;;; case, as SBCL does. Match and translate a lower-case copy.
+(defun %downcased-path (path)
+  (%make-pathname :directory (cons (car (%path-directory path))
+                                   (mapcar (lambda (part) (%downcased-part part))
+                                           (cdr (%path-directory path))))
+                  :name (%downcased-part (%path-name path))
+                  :type (%downcased-part (%path-type path))
+                  :version (%path-version path)))
+
+(defun %translate-logical-pathname (designator &key)
+  (let ((path (if (stringp designator)
+                  (let ((host (%logical-prefix designator)))
+                    (if host (%parse-logical host designator (1+ (position #\: designator)))
+                        (%pathname designator)))
+                  (%pathname designator))))
+    (unless (%path-host path) (return-from %translate-logical-pathname path))
+    (let ((source (%downcased-path path)))
+      (loop for (from to) in (cdr (%logical-entry (%path-host path))) do
+        (let ((pattern (%downcased-path from)))
+          (when (%pathname-match-p source pattern)
+            (let ((result (%translate-pathname source pattern
+                                               (if (%path-host to) (%downcased-path to) to))))
+              (return-from %translate-logical-pathname
+                (if (%path-host to)
+                    (%translate-logical-pathname
+                     (%make-logical (%path-host to) (%path-directory result) (%path-name result)
+                                    (%path-type result) (%path-version result)))
+                    result))))))
+      (error 'file-error :pathname path))))

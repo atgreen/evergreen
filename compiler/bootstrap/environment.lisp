@@ -357,9 +357,14 @@
                       (assoc type (world-class-plans (session-world s))))
                   (list (if host '%class-instance-p (mop-symbol s "%CLASS-INSTANCE-P"))
                         value (list 'quote type)))
-                 ;; The physical library has no logical hosts yet.
+                 ;; A logical pathname is a pathname with a named host.
                  ((eq type (named "LOGICAL-PATHNAME"))
-                  (list 'progn value nil))
+                  (if host
+                      `(typep ,value 'logical-pathname)
+                      (let ((key (gensym)))
+                        `(let ((,key ,value))
+                           (and (,(named "PATHNAMEP") ,key)
+                                (,(named "STRINGP") (,(named "PATHNAME-HOST") ,key)))))))
                  ((member type (list (named "TWO-WAY-STREAM") (named "SYNONYM-STREAM")
                                      (named "CONCATENATED-STREAM") (named "BROADCAST-STREAM")))
                   (let ((name (symbol-name type)))
