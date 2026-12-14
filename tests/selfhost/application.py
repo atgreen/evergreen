@@ -54,13 +54,16 @@ for executable in (False, True):
         command = [app] if executable else [binary, "--image", app]
         for arg in ["first", "second λ"]:
             run([*command, "--", arg], 42, arg)
-        if not executable:
-            clean = app.read_bytes()
-            for offset, message in [(40, "damaged application code"), (-1, "damaged core")]:
-                damaged = bytearray(clean)
-                damaged[offset] ^= 1
-                app.write_bytes(damaged)
-                result = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
-                                        capture_output=True, text=True, timeout=30)
-                assert result.returncode == 1 and not result.stdout and message in result.stderr, result
+        clean = app.read_bytes()
+        start = int.from_bytes(clean[-16:-8], "little") if executable else 0
+        assert clean[start:start + 8] == b"EGUNIT02"
+        for offset, message in [(start + 40, "damaged application code"),
+                                (-17 if executable else -1, "damaged core"),
+                                (start + 31, "invalid application header")]:
+            damaged = bytearray(clean)
+            damaged[offset] ^= 1
+            app.write_bytes(damaged)
+            result = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
+                                    capture_output=True, text=True, timeout=30)
+            assert result.returncode == 1 and not result.stdout and message in result.stderr, result
 print("Native application image and executable passed.")

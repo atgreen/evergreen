@@ -2,6 +2,20 @@
 use super::{ConsSpace, Execution, PackedString, Window, allocation_result};
 use std::ffi::{CString, c_char};
 
+#[test]
+fn mapped_runtime_preserves_the_bytewise_cache_key() {
+    use std::hash::{DefaultHasher, Hasher};
+    let bytes = std::fs::read("/proc/self/exe").unwrap();
+    let mapped = Window::executable_bytes().unwrap();
+    assert!(bytes == mapped.as_ref());
+    let mut hash = DefaultHasher::new();
+    hash.write(&bytes);
+    assert_eq!(
+        Window::build_fingerprint(42),
+        Some(format!("{:016x}{:016x}", hash.finish(), 42))
+    );
+}
+
 unsafe extern "C" {
     fn setenv(name: *const c_char, value: *const c_char, overwrite: i32) -> i32;
     fn unsetenv(name: *const c_char) -> i32;
@@ -26,6 +40,11 @@ impl Window {
             .then(|| u64::from_le_bytes(footer[..8].try_into().unwrap())))
     }
 
+    /// Read-only view of the running executable, including any saved image.
+    pub fn executable_bytes() -> Option<impl AsRef<[u8]>> {
+        crate::heap::storage::Executable::open()
+    }
+
     /// Cache partition only. FASL readers must still validate the ABI.
     pub fn build_fingerprint(compiler_id: u64) -> Option<String> {
         use std::{
@@ -40,10 +59,14 @@ impl Window {
             let len = Self::application_offset(&mut file)
                 .ok()?
                 .unwrap_or(file.metadata().ok()?.len());
-            file.rewind().ok()?;
-            let mut binary = Vec::new();
-            file.take(len).read_to_end(&mut binary).ok()?;
-            hash.write(&binary);
+            if let Some(binary) = Self::executable_bytes() {
+                hash.write(binary.as_ref().get(..usize::try_from(len).ok()?)?);
+            } else {
+                file.rewind().ok()?;
+                let mut binary = Vec::new();
+                file.take(len).read_to_end(&mut binary).ok()?;
+                hash.write(&binary);
+            }
             let _ = BINARY.set(hash.finish());
         }
         Some(format!("{:016x}{compiler_id:016x}", BINARY.get()?))

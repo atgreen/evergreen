@@ -731,6 +731,13 @@ and a footer with its offset. Build identity covers the runtime prefix.
 The separate image begins with EGUNIT02, compiler identity, entry ordinal,
 code length and checksum, followed by the native unit and 16-byte-aligned
 heap. Checksums detect accidental damage. **Only load trusted files.**
+On Linux the loader reads the runtime fingerprint and embedded unit
+from read-only private mappings of /proc/self/exe. The running executable
+is protected against writes. The loader keeps a buffered fallback and
+always copies the native unit for external --image files. The checksum,
+object verifier, linker and RX installation still run on every launch.
+The heap has its own private writable mapping for relocation.
+
 Saving a live REPL with its incremental compiler and saving T2 code are
 outside this file-unit path. Run `python3 tests/selfhost/application.py
 build/compiler.cold` to check both formats.

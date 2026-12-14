@@ -1,5 +1,27 @@
 # Mapped REPL startup on Linux x86-64
 
+## Read the saved executable through private mappings
+
+Run `python3 bench/startup/saved.py 6 BEFORE AFTER` with 8efcb84
+and the mapped build of `target/release/egcl-asdf`. For the original
+Evergreen comparison use `/usr/local/bin/egcl` as BEFORE and append
+`--evergreen`. Each binary reports ASDF 3.3.7 on its warmup run.
+The measurement starts a fresh process with warm filesystem cache,
+pipes in `(+ 3 4)` and waits through exit. Both experiments alternate
+launch order, check every answer and include all 16 pairs.
+
+| Before | Before ms | Mapped ms | Median paired ratio | Mapped wins |
+|---|---:|---:|---:|---:|
+| [8efcb84](saved-map-total-x64.csv) | 99.06 | 76.01 | 0.770 | 15/16 |
+| [Evergreen 0.0.11](saved-map-evergreen-x64.csv) | 85.10 | 75.72 | 0.890 | 16/16 |
+
+The mapped build reduced median minor faults from 17,996 to 10,700
+against 8efcb84. It hashes the runtime prefix and checks the embedded
+unit without copying either into a temporary vector. The code still
+gets relocated and copied into the execution window. The installed
+musl Evergreen binary has different build settings and prints a banner
+and prompts. This comparison measures the actual CLI configurations.
+
 ## Reuse heap storage on restore
 
 Run `python3 bench/startup/saved.py 6 BEFORE AFTER` with fresh ASDF

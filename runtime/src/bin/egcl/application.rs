@@ -149,6 +149,9 @@ impl Restore {
 }
 
 pub(super) fn start(mut file: File, offset: u64) -> Completion {
+    // Only the embedded unit belongs to the running ELF. External --image
+    // files still use a private copy for verification and linking.
+    let executable = (offset != 0).then(Window::executable_bytes).flatten();
     let read = (|| -> io::Result<_> {
         let end = file
             .metadata()?
@@ -159,15 +162,27 @@ pub(super) fn start(mut file: File, offset: u64) -> Completion {
         file.read_exact(&mut header)?;
         let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
         let (compiler, entry, len) = (word(8), word(16), word(24));
-        if &header[..8] != MAGIC || len > end.saturating_sub(file.stream_position()?) {
-            return Err(io::Error::other("invalid application header"));
-        }
-        let mut code = vec![0; len as usize];
-        file.read_exact(&mut code)?;
+        let start = file.stream_position()?;
+        let limit = start
+            .checked_add(len)
+            .filter(|&limit| &header[..8] == MAGIC && limit <= end)
+            .ok_or_else(|| io::Error::other("invalid application header"))?;
+        let code = if let Some(bytes) = &executable {
+            std::borrow::Cow::Borrowed(
+                bytes
+                    .as_ref()
+                    .get(start as usize..limit as usize)
+                    .ok_or_else(|| io::Error::other("invalid application range"))?,
+            )
+        } else {
+            let mut code = vec![0; len as usize];
+            file.read_exact(&mut code)?;
+            std::borrow::Cow::Owned(code)
+        };
         if checksum(compiler, entry, &code) != word(32) {
             return Err(io::Error::other("damaged application code"));
         }
-        let aligned = file.stream_position()?.next_multiple_of(16);
+        let aligned = limit.next_multiple_of(16);
         file.seek(SeekFrom::Start(aligned))?;
         Ok((
             code,

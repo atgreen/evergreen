@@ -65,6 +65,10 @@ pub(crate) struct Mapping {
 impl Mapping {
     // Safety: the file must remain unchanged until the last range is dropped.
     pub(super) unsafe fn open(file: &std::fs::File) -> Result<Arc<Self>, String> {
+        Self::map(file, 3)
+    }
+
+    fn map(file: &std::fs::File, prot: i32) -> Result<Arc<Self>, String> {
         use std::os::fd::AsRawFd;
         unsafe extern "C" {
             fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64)
@@ -74,7 +78,7 @@ impl Mapping {
         if len == 0 || len > isize::MAX as usize {
             return Err("invalid core size".into());
         }
-        let p = unsafe { mmap(std::ptr::null_mut(), len, 3, 2, file.as_raw_fd(), 0) };
+        let p = unsafe { mmap(std::ptr::null_mut(), len, prot, 2, file.as_raw_fd(), 0) };
         if p.addr() == usize::MAX || p.is_null() {
             return Err("core mmap failed".into());
         }
@@ -102,6 +106,26 @@ impl Mapping {
             offset,
             count,
         }))
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) struct Executable(Arc<Mapping>);
+
+#[cfg(target_os = "linux")]
+impl Executable {
+    pub(crate) fn open() -> Option<Self> {
+        let file = std::fs::File::open("/proc/self/exe").ok()?;
+        Mapping::map(&file, 1).ok().map(Self)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl AsRef<[u8]> for Executable {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: Linux excludes writers to the running executable. This
+        // private read-only mapping stays live for the borrow of self.
+        unsafe { std::slice::from_raw_parts(self.0.base as *const u8, self.0.len) }
     }
 }
 #[cfg(target_os = "linux")]
