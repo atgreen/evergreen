@@ -108,6 +108,15 @@ with tempfile.TemporaryDirectory() as directory:
 (splice-values ((+ 1 1) 3 4))
 """)
     assert output[-2:] == ["(1 . 5)", "(1 2 3 4 . 5)"], output
+    output = run("""(loop while t do (return 42))
+(+ 2 (loop while t do (return 40)))
+(multiple-value-list (loop while t do (return (values 1 2))))
+(block nil (loop while t do (return 1)) 42)
+(loop for i below 5 do (when (= i 2) (return i)) finally (return 8))
+(dotimes (i 5) (when (= i 2) (return i)))
+(loop while nil do (return 1))
+""")
+    assert output == ["42", "42", "(1 2)", "42", "2", "2", "NIL"], output
     literals = work / "literals.lisp"
     literals.write_text("""(defun literal-words ()
   (list most-negative-fixnum most-positive-fixnum

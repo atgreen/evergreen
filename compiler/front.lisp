@@ -558,17 +558,16 @@ slots. Assign each ID before following any edge, including backedges."
                                         (binding-body (list* 'let names body) vars
                                                       (if cleanup :save context) homes)))
                    (when cleanup (emit :return-saved))))))
-           (named-body (xs scope context)
-             ;; Create DEFUN's implicit block only if a RETURN-FROM needs
-             ;; it. Parameter initializers are outside the block. Preserve
-             ;; the ordinary tail path when the token is never requested.
-             (let ((token nil) (before ops)
-                   (block-name (or local-name (if (consp name) (second name) name))))
+           (implicit-block (block-name context thunk)
+             ;; DEFUN and direct loops need a landing pad only when
+             ;; RETURN-FROM requests the token. Keep the ordinary tail
+             ;; path and primary result untouched in the common case.
+             (let ((token nil) (before ops) (result nil))
                (push (cons block-name (lambda () (or token (setf token (prog1 next (incf next))))))
                      blocks)
-               (in-context xs scope context)
+               (setf result (funcall thunk))
                (pop blocks)
-               (when token
+               (if (null token) result
                  (let ((body (nreverse (ldiff ops before)))
                        (landing (gensym)) (normal (gensym)))
                    (setf ops before)
@@ -581,10 +580,16 @@ slots. Assign each ID before following any edge, including backedges."
                         (emit :jump normal))
                        (:return-saved (emit :jump normal))
                        (otherwise (push op ops))))
+                   (unless context (emit :save-values result))
                    (emit :label normal)
                    (emit :pop-target)
                    (emit :label landing)
-                   (when (eq context :return) (emit :return-saved))))))
+                   (case context
+                     (:return (emit :return-saved))
+                     ((nil) (new :bind-values)))))))
+           (named-body (xs scope context)
+             (implicit-block (or local-name (if (consp name) (second name) name))
+                             context (lambda () (in-context xs scope context))))
            (special-read (index)
              (if helper-slot
                  (new :call (funcall helper-slot :read) (new :symbol index))
@@ -668,10 +673,12 @@ slots. Assign each ID before following any edge, including backedges."
              (or (eq op (standard-name s "DOTIMES")) (eq op *primitive-loop*)
                  (eq op (standard-name s "LOOP"))))
            (counted-form (x vars context)
-             (if (eq (car x) (standard-name s "DOTIMES"))
-                 (destructuring-bind ((i n &optional result) &rest body) (cdr x)
-                   (counted i n result body vars context))
-                 (loop-form x vars context)))
+             (implicit-block nil context
+               (lambda ()
+                 (if (eq (car x) (standard-name s "DOTIMES"))
+                     (destructuring-bind ((i n &optional result) &rest body) (cdr x)
+                       (counted i n result body vars context))
+                     (loop-form x vars context)))))
            (loop-form (x vars context)
              ;; LOOP WHILE test DO form, with a mapped poll at each header.
              (when (and (= (length x) 5) (symbolp (second x)) (symbolp (fourth x))
