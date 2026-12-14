@@ -58,6 +58,7 @@
   ;; redefinition. Previously captured function objects remain callable.
   (let ((link (gethash name (session-helper-links s))))
     (when link (setf (car link) nil)))
+  (when (session-function-publisher s) (fmakunbound name))
   (remhash name (session-helper-generics s))
   (remhash name (session-helpers s))
   (when (remhash name (session-macros s))
@@ -74,6 +75,7 @@
       (case name
         (car #'car) (cdr #'cdr) (cons #'cons) (list #'list)
         (eq #'eq) (not #'not) (+ #'+) (- #'-))
+      (and (world-resident (session-world s)) (fdefinition name))
       (error 'undefined-function :name name)))
 
 (defun target-implementation-type () "Evergreen Common Lisp")

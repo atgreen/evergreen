@@ -56,8 +56,8 @@
     (sort (delete-duplicates items :test #'eq) #'string< :key #'symbol-name)))
 
 (defun rename-target-package (w designator name &optional nicknames)
-  ;; Host packages retain their private gensym names. Change only the
-  ;; target registry, after checking every requested alias for conflicts.
+  ;; Cross-compiler packages retain private names. In a resident session
+  ;; keep the live package and the compiler registry in sync.
   (let* ((pkg (required-target-package w designator))
          (old (public-package-name w pkg))
          (names (mapcar (lambda (x) (copy-seq (string x))) (cons name nicknames))))
@@ -66,6 +66,7 @@
     (dolist (key names)
       (let ((owner (target-find-package w key)))
         (when (and owner (not (eq owner pkg))) (error 'package-error :package pkg))))
+    (when (world-resident w) (rename-package pkg (car names) (cdr names)))
     (dolist (key (cons old (target-nicknames w pkg))) (remhash key (world-packages w)))
     (dolist (key names) (setf (gethash key (world-packages w)) pkg))
     (setf (gethash pkg (world-names w)) (car names))
@@ -82,7 +83,10 @@
         (names (mapcar (lambda (key) (copy-seq (string key))) (cons name nicknames))))
     (dolist (key names)
       (when (target-find-package w key) (error 'package-error :package key)))
-    (let ((pkg (make-private-package w)) (done nil))
+    (let ((pkg (if (world-resident w)
+                   (make-package (car names) :nicknames (cdr names) :use nil)
+                   (make-private-package w)))
+          (done nil))
       (unwind-protect
            (progn
              (use-package parents pkg)
@@ -100,7 +104,6 @@
     (when (or (member pkg (list (lookup-package w "CL") (find-package :keyword)))
               (package-used-by-list pkg))
       (error 'package-error :package pkg))
-    ;; Only private host packages created for this world reach DELETE-PACKAGE.
     (delete-package pkg)
     (dolist (key (cons name aliases)) (remhash key (world-packages w)))
     (setf (gethash pkg (world-names w)) nil)

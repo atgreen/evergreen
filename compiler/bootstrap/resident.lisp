@@ -9,6 +9,7 @@
   (let ((publish (private-helper-symbol (session-world s) "%PUBLISH-FUNCTION"))
         (link (gethash name (session-helper-links s))))
     (funcall (gethash publish (session-helpers s)) name body)
+    (setf (gethash name (session-functions s)) :loaded)
     (remhash name (session-helpers s))
     (when link (setf (car link) nil)))
   name)
@@ -31,18 +32,30 @@
     (install-resident-macro s definition))
   (setf *pending-macros* nil (world-current (session-world s)) *package*))
 
-(defun load-forms (s input)
-  (let* ((w (session-world s))
-         (previous (world-current w)) (*active-compile-session* s)
-         (end (gensym)))
+(defun call-with-source-reader (s fn)
+  ;; LOAD and COMPILE-FILE share a world, but a nested file can have
+  ;; different compile-time helpers. Restore the enclosing reader on exit.
+  (let* ((w (session-world s)) (*active-compile-session* s)
+         (previous (world-current w)) (evaluator (world-evaluator w))
+         (validator (world-literal-validator w)))
     (unwind-protect
          (progn
-           (when (world-resident w) (prepare-resident-input s))
-           (loop for form = (read-target w input nil end)
-                 until (eq form end) do
-                   (process-top-level s form t nil)
-                   (setf *package* (world-current w))))
-      (setf (world-current w) previous)))
+           (setf (world-current w) *package*
+                 (world-evaluator w) (lambda (form) (funcall (compile-helper s nil (list form))))
+                 (world-literal-validator w) #'literal-graph)
+           (funcall fn))
+      (setf (world-current w) previous (world-evaluator w) evaluator
+            (world-literal-validator w) validator))))
+
+(defun load-forms (s input)
+  (call-with-source-reader
+   s (lambda ()
+       (let ((w (session-world s)) (end (gensym)))
+         (when (world-resident w) (prepare-resident-input s))
+         (loop for form = (read-target w input nil end)
+               until (eq form end) do
+                 (process-top-level s form t nil)
+                 (setf *package* (world-current w))))))
   t)
 
 (defun load-source (source &rest keys)

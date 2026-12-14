@@ -718,8 +718,15 @@ package and readtable and restore the reader's current package on exit.
 Compile-time LOAD uses the compilation session instead. The native
 regression in `tests/selfhost/load.py` runs with no host tools on PATH.
 
-This path does not yet load binary FASLs or publish new functions to
-all prelinked callers. It inherits the helper compiler's restrictions
+During source LOAD and COMPILE-FILE, the reader evaluates `#.` with
+the current session's T1 compiler and checks the resulting literal.
+Binding `*READ-EVAL*` to NIL disables evaluation. Nested reads restore
+the enclosing evaluator and literal validator on exit. Resident package
+creation and renaming update the running image. FDEFINITION falls back
+to that image after checking the session's own definitions.
+
+LOAD also accepts [native FASLs](fasl.md) from the same build. It cannot
+yet publish new functions to all prelinked callers. It inherits the helper compiler's restrictions
 on definitions such as DEFSTRUCT. Full external format support, printing
 each form's results and general file stream input remain incomplete.
 

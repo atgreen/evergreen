@@ -88,11 +88,10 @@
 (defun compile-source (input &key (output-file nil supplied) (verbose *compile-verbose*)
                              (print *compile-print*) (external-format :default))
   (unless (member external-format '(:default :utf-8)) (error "Unsupported source encoding"))
-  (let* ((parent (resident-session)) (s (copy-session parent)) (w (session-world s))
+  (let* ((parent (resident-session)) (s (copy-session parent))
          (*compile-file-pathname* (pathname input)) (*compile-file-truename* (truename input))
          (*package* *package*) (*readtable* *readtable*) (*active-compile-session* s)
          (*compile-print* print) (*compile-verbose* verbose)
-         (previous (world-current w))
          (path (if supplied (compile-file-pathname input :output-file output-file)
                    (compile-file-pathname input)))
          (data (make-array 1024 :adjustable t :fill-pointer 0))
@@ -112,12 +111,11 @@
           (session-actions s) (make-array 16 :adjustable t :fill-pointer 0)
           (session-load-initializer s) (lambda (body id) (declare (ignore id)) (list :initialize body))
           (session-on-action s) (lambda (form id) (declare (ignore id)) (fasl-action s form data)))
-    (unwind-protect
+    (call-with-source-reader
+     s (lambda ()
          (with-open-file (file input :element-type '(unsigned-byte 8))
-           (setf (world-current w) *package*)
            (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-           (with-input-from-string (in (source-text file)) (process-source s in)))
-      (setf (world-current w) previous))
+           (with-input-from-string (in (source-text file)) (process-source s in)))))
     (write-native-file path data)
     (values (truename path) nil nil)))
 

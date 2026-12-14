@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     # relocation, without the original source or compilation session.
     source = producer / "consumer.lisp"
     source.write_text(source.read_text().replace(
-        "(add-offset 41)", '(values (parse-integer (format nil "~D" (add-offset 41))))'))
+        "(add-offset 41)", '(values (parse-integer (format nil "~D" (add-offset #.(+ 40 1)))))'))
     run(producer, """
 (defun main ()
   (multiple-value-bind (output warnings failure) (compile-file "package.lisp")
