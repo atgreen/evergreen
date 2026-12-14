@@ -94,6 +94,12 @@ pub(super) unsafe fn request(exec: &mut Execution, mode: u32, args: &[usize]) ->
         exec.pending = exec.storage_error;
         return exec.nil;
     };
+    if exec.thread_id != 0
+        || unsafe { exec.team.cast::<super::team::Team>().as_ref() }.is_some_and(|t| t.busy())
+    {
+        exec.pending = exec.storage_error;
+        return exec.nil;
+    }
     match (mode, args) {
         (31, &[callable]) if ctx.handoff.is_none() && ctx.route.is_none() => {
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
@@ -203,6 +209,7 @@ pub(super) unsafe fn dispatch(
         literal_roots: ctx.literal_roots,
     };
     let mut child = Execution {
+        team: std::ptr::null(),
         scratch: child_packets.scratch.as_mut_ptr(),
         capacity: 0,
         packets: std::ptr::from_mut(&mut child_packets).cast(),

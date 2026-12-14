@@ -5,8 +5,7 @@
 The public target is the 19 exports in Evergreen's `lib/boot.lisp` at
 `c0926876`. Use `EGCL-THREAD` with the compatibility nickname
 `EGCL-THREADS`, inheriting COMMON-LISP. Keep `EGCL-FIBER` separate.
-The scoped Rust entry below is an internal step. It does not expose
-this Lisp package.
+The first three rows are exposed in the bundled Lisp image.
 
 | Interface | Required behavior |
 |---|---|
@@ -32,6 +31,28 @@ walks its own stack at GC. Rust prevents the parent from using the
 window before the scope ends. This tests closure relocation in isolation.
 Concurrent Lisp callers require independent execution state and a GC
 rendezvous covering every live stack, including blocked joiners.
+
+### Native thread lifecycle
+
+Each MAKE-THREAD starts a scoped OS worker with a private stack, value
+packets and dynamic bindings. The worker and its parent share lexical
+objects and global cells. Both can make progress before JOIN-THREAD.
+They take turns accessing the heap. A mapped poll after a 500 µs slice
+or an explicit THREAD-YIELD transfers ownership in round-robin order.
+A blocking host call can therefore delay every worker. This stage does
+not provide parallel Lisp execution, and workers skip live compilation.
+
+Before giving up the heap, the current worker flushes its allocation
+cursor and publishes its tagged stack slots and dynamic roots. GC traces
+these alongside queued closures, names and unconsumed results. The
+resuming worker restores the relocated values and reloads its cursor.
+A timed join yields and checks a monotonic clock. A successful join
+consumes the record, so a second join signals an error.
+
+Identities are scoped to one runtime entry (the whole interactive
+session in the bundled REPL). When it ends, pending workers are cancelled
+at handoff, and the scope waits for native exits before freeing the heap.
+Do not persist thread handles or rely on unjoined workers for cleanup.
 
 ### Parked caller handoff
 

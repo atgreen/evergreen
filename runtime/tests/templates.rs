@@ -307,11 +307,16 @@ fn native_pipeline() {
 }
 
 fn check_parked_parent(files: &HashMap<String, Vec<u8>>) {
+    check_handoff(files, "TEAM-CHILD", "TEAM-PARK");
+    check_handoff(files, "THREAD-CHILD", "THREAD-PARK");
+}
+
+fn check_handoff(files: &HashMap<String, Vec<u8>>, worker: &str, caller: &str) {
     let mut w = Window::with_symbols(1, 1).unwrap();
-    let child = w.install(verify(&files["THREAD-CHILD"]).unwrap()).unwrap();
+    let child = w.install(verify(&files[worker]).unwrap()).unwrap();
     w.bind(0, child).unwrap();
     let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
-    let parent = w.install(verify(&files["THREAD-PARK"]).unwrap()).unwrap();
+    let parent = w.install(verify(&files[caller]).unwrap()).unwrap();
     let pairs = [2, 4, 6, 8, 10].map(|v| w.conses.cons(v, 42).unwrap());
     let closure = unsafe { w.invoke_values(make, &[pairs[3]], None) }.unwrap()[0];
     let mut outside = [pairs[4]];
@@ -331,6 +336,9 @@ fn check_parked_parent(files: &HashMap<String, Vec<u8>>) {
     }
 
     // An unmatched transfer on the child cannot bypass parent writeback.
+    if caller == "TEAM-PARK" {
+        return;
+    }
     let escape = w.install(verify(&files["THREAD-ESCAPE"]).unwrap()).unwrap();
     w.bind(0, escape).unwrap();
     let closure = unsafe { w.invoke_values(make, &[12], None) }.unwrap()[0];

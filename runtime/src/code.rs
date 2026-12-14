@@ -15,6 +15,7 @@ pub use live::{LiveRequest, LiveWorker};
 mod packets;
 mod perf;
 mod publication;
+mod team;
 mod text;
 mod threads;
 pub use publication::Compilation;
@@ -165,6 +166,11 @@ struct Execution {
     inputs: *mut std::ffi::c_void,
     bridges: bool,
     native_libraries: bool,
+    team: *const (),
+    scope: *const (),
+    thread_id: usize,
+    yield_now: bool,
+    slice_end: u64,
 }
 
 const _: () = {
@@ -530,6 +536,14 @@ struct PollContext<'a> {
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+    let status = unsafe { collect_at_poll(exec, fp, pc) };
+    if status == 0 && !unsafe { (*exec).team.is_null() } {
+        return unsafe { team::schedule(&mut *exec, fp, pc) };
+    }
+    status
+}
+
+unsafe fn collect_at_poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Called synchronously from a mapped poll with the adapter's execution.
     let exec = unsafe { &mut *exec };
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
@@ -580,6 +594,11 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                     .map(threads::Handoff::root)
                     .map(|v| *v),
             );
+            let team_start = roots.len();
+            let team = unsafe { exec.team.cast::<team::Team>().as_ref() };
+            if let Some(team) = team {
+                team.trace(|root| roots.push(*root));
+            }
             let literal_start = roots.len();
             // Native code only reads this RW table while the visitor is inactive.
             let literals = unsafe { &mut *context.literal_roots };
@@ -621,6 +640,11 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                     .copy_from_slice(&roots[slots.len()..handoff_start]);
                 if let Some(value) = context.handoff.as_mut().map(threads::Handoff::root) {
                     *value = roots[handoff_start];
+                }
+                if let Some(team) = team {
+                    let mut updated = roots[team_start..literal_start].iter();
+                    team.trace(|root| *root = *updated.next().unwrap());
+                    assert!(updated.next().is_none());
                 }
                 literals.copy_from_slice(&roots[literal_start..helper_start]);
                 if let Some(arena) = helpers {
@@ -1883,6 +1907,11 @@ impl Window {
             .is_some_and(|ctx| force || ctx.route.is_some() || self.conses.objects.due());
         let requested = poll_requested || context.as_ref().is_some_and(|ctx| ctx.keep_armed);
         let mut exec = Execution {
+            team: std::ptr::null(),
+            scope: std::ptr::null(),
+            thread_id: 0,
+            yield_now: false,
+            slice_end: 0,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),
@@ -1950,7 +1979,7 @@ impl Window {
         };
         // Prefix, padded argv and execution remain live through the synchronous call.
         let status = unsafe {
-            egcl_enter(
+            team::enter(
                 &mut exec,
                 callable,
                 args.len(),

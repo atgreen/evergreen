@@ -172,6 +172,38 @@ with tempfile.TemporaryDirectory() as directory:
 (worker-answer 40)
 """) == ["*CHILD-VALUE*", "((42) 17 42)", "NIL", "42", "WORKER-ANSWER", "42"]
 
+    # Timeout leaves the worker joinable. A NIL result is distinguishable
+    # from a timeout. The final unjoined worker must not keep the CLI alive.
+    assert run("""
+(eq (find-package :egcl-thread) (find-package :egcl-threads))
+(egcl-thread:current-thread)
+(egcl-thread:all-threads)
+(defparameter *gate* (list nil))
+(defparameter *child* (egcl-thread:make-thread (lambda () (loop until (car *gate*) do (egcl-thread:thread-yield)) (values (list (not (eq 0 (egcl-thread:current-thread))) 42) 99)) :name "answer"))
+(list (egcl-thread:thread-name *child*) (egcl-thread:thread-alive-p *child*) (length (egcl-thread:all-threads)))
+(multiple-value-list (egcl-thread:join-thread *child* :timeout 0))
+(multiple-value-list (egcl-thread:join-thread *child* :timeout 0.005))
+(setf (car *gate*) t)
+(multiple-value-list (egcl-thread:join-thread *child* :timeout 2))
+(egcl-thread:thread-alive-p *child*)
+(multiple-value-list (egcl-thread:join-thread (egcl-thread:make-thread (lambda () nil))))
+(defun worker-function () 42)
+(multiple-value-list (egcl-thread:join-thread (egcl-thread:make-thread 'worker-function)))
+(handler-case (egcl-thread:join-thread (egcl-thread:current-thread)) (error () :self))
+(handler-case (egcl-thread:join-thread *child* :timeout -1) (type-error () :invalid))
+(defvar *local* 10)
+(defun spawn (n) (egcl-thread:make-thread (lambda () (let ((*local* (+ n *local*)) (x nil)) (dotimes (i 100000) (setq x (cons i *local*)) (when (= (mod i 20000) 0) (egcl-thread:thread-yield))) x))))
+(let ((*local* 90)) (list (mapcar #'egcl-thread:join-thread (mapcar #'spawn '(1 2 3 4))) *local*))
+(egcl-thread:join-thread (egcl-thread:make-thread (lambda () (egcl-thread:join-thread (egcl-thread:make-thread (lambda () 42))))))
+(handler-case (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (error "bad")))) (error () :caught))
+(progn (egcl-thread:make-thread (lambda () (loop (egcl-thread:thread-yield)))) :unjoined)
+(egcl-thread:thread-yield)
+""") == ["T", "0", "(0)", "*GATE*", "*CHILD*", '("answer" T 2)',
+        "(NIL NIL)", "(NIL NIL)", "T", "((T 42) T)", "NIL", "(NIL T)",
+        "WORKER-FUNCTION", "(42 T)", ":SELF", ":INVALID", "*LOCAL*", "SPAWN",
+        "(((99999 . 11) (99999 . 12) (99999 . 13) (99999 . 14)) 90)",
+        "42", "T", ":CAUGHT", ":UNJOINED", "NIL"]
+
     # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
     # primitives as literals, symbolic designators and saved FASL entries.
     assert run("""
