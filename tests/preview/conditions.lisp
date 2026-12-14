@@ -56,6 +56,31 @@
 
 (defun read-head (x) (car x))
 
+(defun array-failures ()
+  (let* ((base (vector 10 20 30 40 50))
+         (view (make-array 3 :displaced-to base :displaced-index-offset 1))
+         (sub (make-array 2 :displaced-to view :displaced-index-offset 1 :fill-pointer 0))
+         (bad (list :index)) (calls 0))
+    (values
+     (handler-case (aref (progn (incf calls) bad) (incf calls))
+       (type-error (c)
+         (list (eq bad (type-error-datum c)) (type-error-expected-type c) calls)))
+     (mapcar (lambda (i)
+               (handler-case (aref sub i)
+                 (type-error (c)
+                   (list (type-error-datum c) (type-error-expected-type c)))))
+             '(-1 0 1 2))
+     (handler-case (row-major-aref sub bad)
+       (type-error (c) (eq bad (type-error-datum c))))
+     (handler-case (char sub 0)
+       (type-error (c)
+         (list (eq sub (type-error-datum c)) (type-error-expected-type c))))
+     (handler-case (char "λ" bad)
+       (type-error (c)
+         (list (eq bad (type-error-datum c)) (type-error-expected-type c))))
+     (handler-case (aref (make-array 2 :element-type 'bit :initial-element 0) 2)
+       (type-error (c) (type-error-expected-type c))))))
+
 (defun svref-failures ()
   (let ((calls 0) (bad (list 17)) (v (vector 42)))
     (values

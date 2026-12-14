@@ -69,6 +69,12 @@ owner and SIMPLE-VECTOR. T2 includes local unwind edges for every linked
 guard so a handler sees assignments made while evaluating the arguments.
 The valid path has no extra call or safepoint.
 
+AREF, ROW-MAJOR-AREF and CHAR report ARRAY or STRING for a bad owner
+on x86-64. Resolving displacement may replace both operands with the
+backing vector and an adjusted index. On failure the compiler reloads
+the original arguments from their frame homes. The index bound is the
+original array's total size, independent of its fill pointer.
+
 ## Restart support in the compiler preview
 
 The [restart regression](../tests/preview/restarts.lisp) runs in T1 and

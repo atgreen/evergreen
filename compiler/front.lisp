@@ -218,7 +218,9 @@ slots. Assign each ID before following any edge, including backedges."
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
                         (:code-char "%CODE-TYPE-ERROR")
-                        (:svref "%SVREF-ERROR"))))
+                        (:svref "%SVREF-ERROR")
+                        (:aref "%AREF-ERROR")
+                        (:char "%CHAR-ERROR"))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
@@ -942,7 +944,8 @@ slots. Assign each ID before following any edge, including backedges."
                         ((eq op (standard-name s "MAKE-STRING")) (make-array-call args vars t))
                         ((eq op (standard-name s "ROW-MAJOR-AREF"))
                          (destructuring-bind (array index) args
-                           (apply #'new :aref (inputs (list array index) vars))))
+                           (destructuring-bind (owner subscript) (inputs (list array index) vars)
+                             (checked-read :aref owner subscript))))
                         ((eq op (standard-name s "SVREF"))
                          (destructuring-bind (vector index) args
                            (destructuring-bind (owner subscript) (inputs (list vector index) vars)
@@ -1103,12 +1106,12 @@ slots. Assign each ID before following any edge, including backedges."
                         (setf ops prior save (new :copy lhs) ops (nconc later ops))))
                     (when (eq (car x) (standard-name s "SCHAR"))
                       (new :vector-call :require (new :tag-test (or save lhs) (constant t) :simple-string)))
-                    (new (cond ((eq (car x) '+) :add)
-                               ((eq (car x) '-) :sub)
-                               ((eq (car x) (standard-name s "AREF")) :aref)
-                               ((eq (car x) (standard-name s "LOGAND")) :logand)
-                               (t :char))
-                         (or save lhs) rhs))))
+                    (let ((left (or save lhs)))
+                      (cond ((eq (car x) '+) (new :add left rhs))
+                            ((eq (car x) '-) (new :sub left rhs))
+                            ((eq (car x) (standard-name s "LOGAND")) (new :logand left rhs))
+                            ((eq (car x) (standard-name s "AREF")) (checked-read :aref left rhs))
+                            (t (checked-read :char left rhs)))))))
                ((member (car x) '(car cdr))
                 (destructuring-bind (src) (cdr x)
                   (checked-read (if (eq (car x) 'car) :car :cdr) (expr src vars))))
@@ -1606,7 +1609,7 @@ slots. Assign each ID before following any edge, including backedges."
 (defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :svref)
+                     (loop for op in '(:car :cdr :char-code :code-char :svref :aref :char)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (layouts (session-layouts session))
@@ -1668,10 +1671,10 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :svref)
+            ((:car :cdr :char-code :code-char :svref :aref :char)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
-                 (setf (cdr (if (eq (second op) :svref) (cddddr op) (cdddr op)))
+                 (setf (cdr (if (member (second op) '(:svref :aref :char)) (cddddr op) (cdddr op)))
                        (list slot)))))))))))
 
 (defun trip-profile-sites (core)

@@ -1568,13 +1568,15 @@
              (control +ctrl-throw+ tag)
              (s390-branch c 15 transfer)))
           (:aref
-           (destructuring-bind (dst array index) operands
+           (destructuring-bind (dst array index &optional failure) operands
+             (declare (ignore failure))
              (load-home 2 array)
              (when (eq t *profile-t1*) (s390-profile c +profile-layout+ id))
              (s390-vector-access c :aref (lambda () (load-home 8 index)) bad-list :strings t)
              (store-home dst 2)))
           (:char
-           (destructuring-bind (dst owner index) operands
+           (destructuring-bind (dst owner index &optional failure) operands
+             (declare (ignore failure))
              (load-home 2 owner)
              (s390-string-ref c (lambda () (load-home 8 index)) bad-list)
              (store-home dst 2)))

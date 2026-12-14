@@ -2231,6 +2231,33 @@ fn symbol_designators() {
 }
 
 #[test]
+fn array_read_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = concat!(
+        "(T ARRAY 2)\n",
+        "((-1 (INTEGER 0 (2))) 30 40 (2 (INTEGER 0 (2))))\n",
+        "T\n(T STRING)\n(T (INTEGER 0 (1)))\n(INTEGER 0 (2))\n",
+    );
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "array-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn svref_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

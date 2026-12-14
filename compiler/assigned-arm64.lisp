@@ -841,7 +841,8 @@
                      (move (list :slot (first args)) '(:reg 0))))
                   (:aref
                    (when baseline (resume-label (list def rev id :before)))
-                   (destructuring-bind (dst owner index) args
+                   (destructuring-bind (dst owner index &optional failure) args
+                     (declare (ignore failure))
                      (load-into 0 (list :slot owner))
                      (load-into 9 (list :slot index))
                      (array-load nil (label array-error))

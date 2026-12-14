@@ -120,10 +120,24 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
+(defun %index-error (owner index)
+  ;; Displacement and fill pointers do not change the array dimension.
+  (error 'type-error :datum index :expected-type (list 'integer 0 (list (array-total-size owner)))))
+
+(defun %aref-error (owner index)
+  (unless (arrayp owner)
+    (error 'type-error :datum owner :expected-type 'array))
+  (%index-error owner index))
+
+(defun %char-error (owner index)
+  (unless (stringp owner)
+    (error 'type-error :datum owner :expected-type 'string))
+  (%index-error owner index))
+
 (defun %svref-error (owner index)
   (unless (simple-vector-p owner)
     (error 'type-error :datum owner :expected-type 'simple-vector))
-  (error 'type-error :datum index :expected-type (list 'integer 0 (list (length owner)))))
+  (%index-error owner index))
 
 (defun %character-type-error (datum)
   (error 'type-error :datum datum :expected-type 'character))

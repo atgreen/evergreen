@@ -5,7 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
-  unary-failures svref-failures
+  unary-failures svref-failures read-failures
   labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -847,6 +847,41 @@
                 (emit-array-payload c +simple-vector-layout+))))
       (mark-label c done))))
 
+(defun emit-indexed-read (c op id operands load-home store-home fallback)
+  (destructuring-bind (dst owner &optional index slot) operands
+    (funcall load-home 0 owner)
+    (when (and (eq op :aref) (eq t *profile-t1*))
+      (emit-profile c +profile-layout+ id))
+    (let ((miss fallback))
+      (when (and slot (not (eq op :svref)))
+        (setf miss (gensym))
+        (push (list miss slot owner index) (body-code-read-failures c)))
+      (flet ((subscript () (funcall load-home 11 index)))
+        (if (eq op :char)
+            (emit-string-ref c #'subscript miss)
+            (emit-vector-access c op #'subscript miss :strings (eq op :aref)
+                                :svref-slot (and (eq op :svref) slot)))))
+    (funcall store-home dst 0)))
+
+(defun emit-read-failures (c transfer return-roots load-home)
+  ;; Displacement can overwrite both RAX and R11. Recover the original
+  ;; tagged operands only on failure and share dispatch for each link.
+  (let ((targets nil))
+    (loop for (label slot owner index) in (body-code-read-failures c) do
+      (assert (null return-roots))
+      (mark-label c label)
+      (funcall load-home +x64-args-0+ owner)
+      (funcall load-home +x64-args-1+ index)
+      (let ((target (assoc slot targets)))
+        (if target
+            (progn (octets c #xe9) (reference c 0 (cdr target)))
+            (let ((call (gensym)))
+              (push (cons slot call) targets)
+              (mark-label c call)
+              (octets-5 c #xb9 2 0 0 0)
+              (emit-named-dispatch c slot transfer)
+              (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))))))
+
 (defun emit-vector-call (c mode inputs homes failure transfer)
   (flet ((load-input (reg h)
            (assert (<= 0 h (1- homes)))
@@ -1485,11 +1520,8 @@
                (let ((miss (unary-failure-label c 0 failure bad-list)))
                  (if (eq op :char-code) (emit-char-code c miss) (emit-code-char c miss)))
                (store-home dst 0)))
-            (:char
-             (destructuring-bind (dst owner index) operands
-               (load-home 0 owner)
-               (emit-string-ref c (lambda () (load-home 11 index)) bad-list)
-               (store-home dst 0)))
+            ((:char :aref :svref :array-size)
+             (emit-indexed-read c op id operands #'load-home #'store-home bad-list))
             (:u16le
              (destructuring-bind (dst array index) operands
                (let ((miss (gensym)) (done (gensym)))
@@ -1509,12 +1541,6 @@
                  (emit #x49 #x8b #x47 +exec-nil+)
                  (mark-label c done)
                  (store-home dst 0))))
-            (:aref
-             (destructuring-bind (dst array index) operands
-               (load-home 0 array)
-               (when (eq t *profile-t1*) (emit-profile c +profile-layout+ id))
-               (emit-vector-access c :aref (lambda () (load-home 11 index)) bad-list :strings t)
-               (store-home dst 0)))
             (:constant
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))
@@ -1553,11 +1579,6 @@
                (branch #x85 slow)
                (emit #x48 #x01 #xd0)
                (branch #x80 slow)
-               (store-home dst 0)))
-            ((:array-size :svref)
-             (destructuring-bind (dst owner &optional index failure) operands
-               (load-home 0 owner)
-               (emit-vector-access c op (lambda () (load-home 11 index)) bad-list :svref-slot failure)
                (store-home dst 0)))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
@@ -1703,6 +1724,7 @@
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)
+      (emit-read-failures c transfer return-roots #'load-home)
       ;; Resolve symbols only after argument evaluation and packing.
       ;; Preserve RCX and the six argument registers until CALL.
       (loop for (miss . entry) in symbol-calls do

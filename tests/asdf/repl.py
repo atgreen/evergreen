@@ -74,7 +74,9 @@ with tempfile.TemporaryDirectory() as directory:
 (defun tail-cell (x) (cdr x))
 (defun character-list (x) (list (code-char x)))
 (defun code-list (x) (list (char-code x)))
-(defun read-vector (v i) (svref v i))""")
+(defun read-vector (v i) (svref v i))
+(defun read-array (v i) (aref v i))
+(defun read-character (v i) (char v i))""")
     run('(compile-file "reads.lisp")')
     reads.unlink()
     assert run("""(load "reads.fasl")
@@ -84,7 +86,9 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (code-list 42) (type-error (c) (type-error-expected-type c)))
 (handler-case (read-vector :wrong 0) (type-error (c) (type-error-datum c)))
 (handler-case (read-vector (vector 1 2) 2) (type-error (c) (type-error-expected-type c)))
-""") == ["T", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))"]
+(handler-case (read-array :bad 0) (type-error (c) (type-error-expected-type c)))
+(handler-case (read-character "λ" :bad) (type-error (c) (type-error-datum c)))
+""") == ["T", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD"]
 
     fixed = work / "fixed.lisp"
     fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))
