@@ -71,7 +71,10 @@ with tempfile.TemporaryDirectory() as directory:
             assert call(f"({name} 10 1 2)") == "21"
             assert call(f"(egcl-ext:function-tier '{name})") == "2"
             assert call(f"({name} 10 1 1.5)") == "16.0"
-            assert call("(symbol-value 'loop-worker::*calls*)") == "3"
+            assert call("loop-worker::*calls*") == "3"
+            assert call("(let ((loop-worker::*calls* 40)) "
+                        "(loop-worker::accumulate-step 0 7 9) loop-worker::*calls*)") == "41"
+            assert call("loop-worker::*calls*") == "3"
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
             # The caller and its separately compiled UIOP callee must
             # both become eligible without a forced compilation request.

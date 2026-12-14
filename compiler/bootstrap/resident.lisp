@@ -6,6 +6,7 @@
 (defvar *resident-session* nil)
 (defvar *pending-macros* nil)
 (defvar *linked-core* nil)
+(defvar *linked-specials* nil)
 
 (defun unpack-core-fields (name fields)
   (let ((words (aref fields 4)) (at 0) (ops nil))
@@ -53,6 +54,7 @@
           (setf (gethash pkg (world-names w)) (package-name pkg))
           (dolist (name (cons (package-name pkg) (package-nicknames pkg)))
             (setf (gethash name (world-packages w)) pkg)))
+        (dolist (name *linked-specials*) (declare-target-special s name))
         (setf (session-function-publisher s) #'publish-loaded-function
               (world-resident w) t
               (world-feature-reader w) (lambda () *features*)

@@ -204,6 +204,14 @@
                                               `(,(mop-symbol s "%REGISTER-GENERIC")
                                                 (function ,(or (library-binding s name) name))
                                                 ',(generic-plan-state plan)) nil))))
+                                 ;; The new resident session needs declarations,
+                                 ;; including DEFVARs without initializers. The
+                                 ;; values themselves stay in the saved cells.
+                                 (when (session-load-specials source)
+                                   (define (initializer
+                                            (list (standard-name s "SETF")
+                                                  (intern "*LINKED-SPECIALS*" (lookup-package world "EGCL.XC"))
+                                                  (list 'quote (session-load-specials source))) nil)))
                                  (when heat
                                    (setf archive (vector 1 nil))
                                    (define (initializer
