@@ -366,7 +366,46 @@
             (%invoke-chain name methods descriptor sorted primary nil args)
           (%run-auxiliary (%select sorted :after) args)))))
 
+;; Keep four receiver classes per method set. Store class identities in
+;; traced slots. A replacement method list starts a fresh profile.
+(defun %receiver-profile (name)
+  (get (if (consp name) (second name) name)
+       (if (consp name) '%writer-receivers '%receivers)))
+
+(defun %observe-receiver (name methods receiver)
+  (let ((profile (%receiver-profile name)))
+    (unless (and profile (eq methods (aref profile 0)))
+      (setf profile (vector methods 0 0 nil nil nil nil 0 0 0 0)
+            (get (if (consp name) (second name) name)
+                 (if (consp name) '%writer-receivers '%receivers)) profile))
+    (incf (aref profile 1))
+    (let ((class (if (%instance-p receiver) (%instance-class receiver)
+                     (ignore-errors (%class-of receiver)))))
+      (when class
+        (dotimes (i 4)
+          (let ((key (aref profile (+ 3 i))))
+            (when (or (null key) (eq key class))
+              (unless key
+                (setf (aref profile (+ 3 i)) class)
+                (incf (aref profile 2)))
+              (incf (aref profile (+ 7 i)))
+              (return))))))))
+
+(defun %generic-receiver-profile-count (name)
+  (let ((p (%receiver-profile name))) (if p (aref p 1) 0)))
+
+(defun %generic-receiver-profile-distinct-count (name)
+  (let ((p (%receiver-profile name))) (if p (aref p 2) 0)))
+
+(defun %generic-receiver-profile (name)
+  (let ((p (%receiver-profile name)) (rows nil))
+    (when p
+      (dotimes (i (aref p 2))
+        (push (list (class-name (aref p (+ 3 i))) (aref p (+ 7 i))) rows)))
+    (nreverse rows)))
+
 (defun %dispatch (name methods descriptor args)
+  (when (and args name) (%observe-receiver name methods (car args)))
   (let ((sorted (%applicable-methods methods args descriptor)))
     (if (not sorted) (error "No applicable method for ~A" name))
     ;; Applicability and keyword checks are complete. A lone primary

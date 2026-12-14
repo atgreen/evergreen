@@ -7,6 +7,7 @@ mod files;
 mod helpers;
 mod image;
 mod packets;
+mod perf;
 mod publication;
 mod text;
 pub use publication::Compilation;
@@ -669,6 +670,8 @@ const _: () = {
 };
 
 struct Body {
+    name: Option<String>,
+    counter: Option<NonNull<profile::Counts>>,
     version: publication::Version,
     start: usize,
     len: usize,
@@ -1540,7 +1543,21 @@ impl Window {
             guard_slots.push((slot, None));
             self.dependents.entry(slot).or_default().push(id);
         }
+        let name = baseline.and_then(|id| self.bodies[id].name.clone());
+        let counter = self
+            .profiles
+            .get(&profile::Site {
+                definition: obj.metadata.definition,
+                revision: obj.metadata.revision,
+                operation: 0,
+                kind: PROFILE_ENTRY,
+            })
+            .map(|offset| unsafe {
+                NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
+            });
         self.bodies.push(Body {
+            name,
+            counter,
             version: publication::Version::new(baseline, guard_slots),
             revocation,
             start,
@@ -1550,7 +1567,21 @@ impl Window {
             callable,
             metadata: obj.metadata,
         });
+        if let Some(label) = self.bodies[id].name.as_ref() {
+            perf::publish("T2", label, self.text(id).unwrap());
+        }
         Ok(id)
+    }
+
+    pub fn name_body(&mut self, id: usize, name: &str) {
+        let Some(body) = self.bodies.get_mut(id) else {
+            return;
+        };
+        if body.name.is_none() {
+            body.name = Some(name.to_owned());
+            let tier = if body.specialized { "T2" } else { "T1" };
+            perf::publish(tier, name, self.text(id).unwrap());
+        }
     }
 
     fn callable(&self, id: usize) -> Result<usize, LoadError> {

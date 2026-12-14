@@ -248,8 +248,33 @@
       (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
     (if writer (second name) name)))
 
+(defun %diagnostic-body (name)
+  (if (functionp name) name
+      (%read-function (%function-base name) (consp name))))
+
+(defun %function-tier (name)
+  (%native-body (%diagnostic-body name) 0))
+
+(defun %function-invoke-count (name)
+  (%native-body (%diagnostic-body name) 1))
+
+(defun %explain-optimization (name)
+  (let* ((body (%diagnostic-body name))
+         (tier (%native-body body 0))
+         (calls (%native-body body 1)))
+    (list :tier tier :invocations calls :code-bytes (%native-body body 2)
+          :reason (cond ((not body) :undefined)
+                        ((not tier) :untracked-callable)
+                        ((eq tier 2) :optimized)
+                        ((eq (%native-body body 3) 1) :resident-t1-only)
+                        ((not calls) :entry-counter-disabled)
+                        (t :baseline-installed)))))
+
 (defun %publish-function (name body)
   (let ((symbol (%function-base name)) (writer (consp name)))
+    (%native-body body (concatenate 'string (if writer "SETF-" "")
+                                   (if (symbol-package symbol) (package-name (symbol-package symbol)) "#")
+                                   "::" (symbol-name symbol)))
     (%restore-function symbol writer body)
     (unless (eq body (%read-function symbol writer))
       (error "Cannot publish function ~S" name)))

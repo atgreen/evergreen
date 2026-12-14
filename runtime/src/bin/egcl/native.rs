@@ -887,6 +887,9 @@ fn execute(
         local = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
         (&mut local, (0..count).collect())
     };
+    for (&id, name) in bodies.iter().zip(&names) {
+        w.name_body(id, name);
+    }
     for (symbol, slot, writer) in links {
         w.link_function(symbol, slot, writer).map_err(load_error)?;
     }

@@ -1112,6 +1112,8 @@ impl Window {
                 version: (u64::from(definition) << 32) | u64::from(revision),
             });
             self.bodies.push(Body {
+                name: None,
+                counter: None,
                 start: start + offset,
                 len,
                 osr_baseline: (osr && offset == 0).then_some(id + 1),

@@ -146,3 +146,55 @@ After building the REPL and both bridges, with JAVA_HOME set, run
 `python3 tests/asdf/bridges.py` for cold and cached systems plus event
 validation. Run `python3 tests/selfhost/embedded.py` to build a separate
 executable, delete its inputs and check its binary and character reads.
+
+## Inspect a running definition
+
+```lisp
+(defun sq (x) (* x x))
+(sq 3)
+(sq 4)
+(egcl-ext:explain-optimization 'sq)
+(egcl-ext:function-invoke-count #'sq)  ; 2
+(egcl-ext:function-tier 'sq)           ; 1
+```
+
+EXPLAIN-OPTIMIZATION returns a plist with :TIER, :INVOCATIONS,
+:CODE-BYTES and :REASON. :RESIDENT-T1-ONLY means the resident helper
+compiler only installs T1 bodies. :BASELINE-INSTALLED means the primary
+entry still points to T1. :OPTIMIZED means the active entry points to T2.
+The query reports current publication state, not the history of individual
+optimization passes. :ENTRY-COUNTER-DISABLED indicates a build without
+entry instrumentation. Unknown names and untracked closures have no
+counts. T1 counters saturate at 2^32−1 and measure heat since the last
+drain. T2 calls do not increase T1 heat. A saved function object retains
+its own counter after a redefinition.
+
+For a generic function G, use these calls to inspect first-argument
+dispatches and the first four receiver classes observed.
+
+```lisp
+(egcl-ext:generic-receiver-profile 'g)
+(egcl-ext:generic-receiver-profile-count 'g)
+(egcl-ext:generic-receiver-profile-distinct-count 'g)
+```
+
+Each row contains a class name and hit count. The total includes other
+classes. The first dispatch after method replacement starts fresh.
+These observations alone do not authorize speculative inlining.
+
+## Linux perf
+
+Set EGCL_PERF_MAP=1 to create /tmp/perf-PID.map and
+EGCL_PERF_JITDUMP=1 to create jit-PID.dump in the working directory.
+Both also accept a fresh filename. Existing files are never overwritten.
+Use a local executable filesystem so perf can see the jitdump marker.
+
+```sh
+EGCL_PERF_JITDUMP=1 EGCL_PERF_MAP=1 perf record -k 1 -e cpu-clock:u -- ./target/release/egcl < workload.lisp
+perf inject --jit -i perf.data -o annotated.data
+perf report --stdio -i annotated.data
+```
+
+Labels include the tier and Lisp name. A new definition gets a new
+address range. Anonymous helpers without a published name are omitted.
+Run `python3 tests/asdf/diagnostics.py` to compare all emitted records.

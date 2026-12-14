@@ -194,6 +194,65 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (29, &[function, query]) = (mode, args) {
+        let Some(ctx) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
+            return exec.nil;
+        };
+        let matches = |body: &super::Body| {
+            std::ptr::from_ref(&*body.callable).addr() | crate::abi::CALLABLE_TAG as usize
+                == function
+        };
+        let bodies = if let Some(arena) = ctx.helpers.as_deref_mut()
+            && let Some(id) = arena.code.bodies.iter().rposition(matches)
+        {
+            if let Some(name) = text(query) {
+                arena.code.name_body(id, &name);
+                return function;
+            }
+            &arena.code.bodies[..]
+        } else {
+            ctx.bodies
+        };
+        let Some(owner) = bodies.iter().rev().find(|b| matches(b)) else {
+            return exec.nil;
+        };
+        let active = owner
+            .callable
+            .entry
+            .load(std::sync::atomic::Ordering::Acquire);
+        let current = bodies
+            .iter()
+            .rev()
+            .find(|b| {
+                b.specialized
+                    && b.callable.entry.load(std::sync::atomic::Ordering::Acquire) == active
+            })
+            .unwrap_or(owner);
+        return match query {
+            0 => {
+                if current.specialized {
+                    4
+                } else {
+                    2
+                }
+            }
+            // Single mutator. The aligned counter is pinned outside GC space.
+            2 => owner
+                .counter
+                .map_or(exec.nil, |p| unsafe { ((*p.as_ptr()).heat as usize) << 1 }),
+            4 => current.len << 1,
+            6 => {
+                if owner.version.baseline.is_none()
+                    && std::ptr::eq(bodies.as_ptr(), ctx.bodies.as_ptr())
+                {
+                    0
+                } else {
+                    2
+                }
+            }
+            _ => exec.nil,
+        };
+    }
     if let (28, &[command]) = (mode, args) {
         let Some(command) = text(command) else {
             return exec.nil;
