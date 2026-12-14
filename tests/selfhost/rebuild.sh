@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 compiler/bootstrap/build-cold.sh "$out/cross" "$out/compiler.lisp"
-bin=$PWD/target/release/egcl
+bin=$PWD/target/release/egcl-bootstrap
 cp -f tests/selfhost/cold-links.lisp "$out/links.lisp"
 # A real extra function changes the compiler image without changing
 # the implementation version or the executable.

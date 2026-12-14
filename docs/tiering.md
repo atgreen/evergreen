@@ -153,7 +153,7 @@ Inline direct lexical bodies and guarded named calls. For closures guard code id
 
 ### Saved ASDF application profiles
 
-On Linux x86-64, build a separate instrumented REPL and run the probe with
+On Linux x86-64, build an instrumented REPL and run the probe with
 
 ```sh
 compiler/bootstrap/build-asdf-repl.sh --profile
@@ -165,13 +165,14 @@ python3 tests/asdf/ssa.py --ranges
 python3 tests/asdf/ssa.py --select
 ```
 
-`target/release/egcl-asdf-profile` counts entries and loop backedges in
+`target/release/egcl` counts entries and loop backedges in
 the linked T1 unit, including ASDF, UIOP and the resident compiler.
 Transient helpers and subsequently loaded bodies are outside this unit.
 Each process links fresh counters. On return the runtime prints nonzero
 sites to stderr in tab-separated columns (T1, definition, revision, Core
 operation, kind, count, quoted name). Compare counts within one build.
-The ordinary `egcl-asdf` build leaves instrumentation off.
+Run `compiler/bootstrap/build-cold.sh` again to replace the instrumented
+`egcl` with the ordinary build.
 
 The probe starts a fresh process per row, loads the system definition
 once, calls LOAD-SYSTEM and checks the two-file system returns 42. Only
@@ -194,7 +195,7 @@ To force those two functions into T2 before the REPL starts, run
 
 ```sh
 EGCL_FORCE_T2='ASDF/COMPONENT::FIND-COMPONENT,ASDF/SESSION::SESSION-CACHE' \
-  target/release/egcl-asdf-profile
+  target/release/egcl
 ```
 
 This diagnostic takes comma-separated exact linked names. Each name must

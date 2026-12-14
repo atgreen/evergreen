@@ -208,7 +208,7 @@ mkdir -p build/babel-ports
 cp -f tests/asdf/ports/ocicl.csv build/babel-ports/
 (cd build/babel-ports && OCICL_LOCAL_ONLY=1 ocicl install)
 export CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/build/babel-ports/ocicl/\") :ignore-inherited-configuration)"
-target/release/egcl-asdf
+target/release/egcl
 ```
 
 Enter `(asdf:load-system :babel)` and then the remaining forms in

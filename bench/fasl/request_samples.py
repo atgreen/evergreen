@@ -72,7 +72,7 @@ def main():
         files = cache(home)
         assert len(files) == 51
         for i in range(args.samples):
-            counts = record(tree / "native/target/release/egcl-asdf", home, args.event)
+            counts = record(tree / "native/target/release/egcl", home, args.event)
             assert cache(home) == files
             for (image, symbol), n in counts.most_common():
                 out.writerow([i, image, symbol, n])

@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as home:
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
     for phase in ("cold", "warm"):
         start = time.monotonic()
-        result = subprocess.run([root / "target/release/egcl-asdf"], cwd=home, env=env,
+        result = subprocess.run([root / "target/release/egcl"], cwd=home, env=env,
                                 input=probe + source, text=True, capture_output=True, timeout=300)
         if result.returncode or result.stderr or result.stdout.splitlines() != expected:
             raise RuntimeError(phase, result)

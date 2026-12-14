@@ -3,6 +3,12 @@ name = "egcl-runtime"
 version = "0.1.0"
 edition = "2024"
 publish = false
+autobins = false
+
+# Keep Cargo builds separate from the CLI with its bundled heap.
+[[bin]]
+name = "egcl-bootstrap"
+path = "src/bin/egcl/main.rs"
 
 [target.'cfg(all(target_arch = "x86_64", target_os = "linux"))'.dependencies]
 iced-x86 = { version = "1.21.0", default-features = false, features = ["decoder", "nasm", "std"] }

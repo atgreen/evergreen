@@ -8,7 +8,7 @@ import tempfile
 import zlib
 
 here = Path(__file__).resolve().parent
-binary = here.parents[1] / "target/release/egcl-asdf"
+binary = here.parents[1] / "target/release/egcl"
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
@@ -16,6 +16,18 @@ with tempfile.TemporaryDirectory() as directory:
                XDG_CONFIG_DIRS=str(work / "etc"), XDG_DATA_DIRS=str(work / "share"))
     for name in ["egcl-asdf-probe.asd", "package.lisp", "consumer.lisp"]:
         shutil.copyfile(here / name, work / name)
+
+    # The same movable executable must still dispatch runtime flags.
+    standalone = work / "renamed-egcl"
+    shutil.copy2(binary, standalone)
+    version = subprocess.run([standalone, "--version"], cwd=work, env=env, input="",
+                             text=True, capture_output=True, check=True, timeout=10)
+    assert version.stdout.startswith("Evergreen Common Lisp "), version
+    for flags in ([], ["--repl"]):
+        result = subprocess.run([standalone, *flags], cwd=work, env=env, text=True,
+                                input="(asdf:asdf-version)\n", capture_output=True,
+                                check=True, timeout=10)
+        assert result.stdout == '"3.3.7"\n' and not result.stderr, result
 
     def run(forms):
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,

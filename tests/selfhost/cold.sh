@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
-compiler/bootstrap/build-cold.sh "$out/image"
+compiler/bootstrap/build-cold.sh --bundle "$out/image"
 bin=$PWD/target/release/egcl
 # A newly allocated literal must be rewritten in the installed body.
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"

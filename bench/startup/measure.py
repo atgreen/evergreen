@@ -9,7 +9,7 @@ from time import perf_counter_ns
 
 
 def sample(name):
-    command = [lab / name / "target/release/egcl", "--repl", image, lab / (name + ".core")]
+    command = [lab / name / "target/release/egcl-bootstrap", "--repl", image, lab / (name + ".core")]
     start = perf_counter_ns()
     process = subprocess.Popen(command, env={"PATH": "/nonexistent"}, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)

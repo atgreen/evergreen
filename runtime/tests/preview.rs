@@ -17,7 +17,7 @@ fn checked_output(args: &[&str], expected: Result<&str, &str>) -> (String, Strin
 
 fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> (String, String) {
     // The binary must find its compiler independently of the checkout cwd.
-    let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
+    let result = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
         .args(args)
         .env("EGCL_GC_STRESS", if force { "1" } else { "0" })
         .current_dir(std::env::temp_dir())
@@ -54,7 +54,7 @@ fn typed_early_return() {
         assert!(trace.contains("entry=FIB definitions=1 "), "{trace}");
         assert!(trace.contains("deoptimizations=0 "));
     }
-    let listing = Command::new(env!("CARGO_BIN_EXE_egcl"))
+    let listing = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
         .args([
             "--tier",
             "allocated",
@@ -90,7 +90,7 @@ fn paired_promotions() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/real-fib.lisp"
     );
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_egcl"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"));
     cmd.env("EGCL_DUMP_PROMOTIONS", "1")
         .env("EGCL_STORE_CALL_RESULTS", "1")
         .env("EGCL_T2_OFFSET", "16")
@@ -131,7 +131,7 @@ fn automatic_arithmetic_promotion() {
         ("auto-generic", "0", false, 0, 0),
     ] {
         // Short run exceeds 1024 entries but lacks enough type evidence.
-        let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        let output = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
             .env("EGCL_DUMP_PROMOTIONS", "1")
             .env("EGCL_DISABLE_DIRECT_SELF_CALLS", disabled)
             .env("EGCL_DISABLE_ENTRY_REUSE", "0")
@@ -225,7 +225,7 @@ fn comparison_respects_notinline() {
         ("(if (< 1 2) 3 4)", false),
         ("(locally (declare (notinline <)) (if (< 1 2) 3 4))", true),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        let output = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
             .args(["--tier", "T1", "--disassemble", "--eval", form])
             .output()
             .unwrap();
@@ -245,7 +245,7 @@ fn installed_code_listing() {
         ("x86-64", "+0000:  push rbp", "  db ")
     };
     for tier in ["T1", "allocated"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        let output = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
             .args(["--tier", tier, "--disassemble", "--script", SUM])
             .output()
             .unwrap();
@@ -262,7 +262,7 @@ fn installed_code_listing() {
     }
     // The private error boundary is a different entry. Listing must
     // select MAIN and must never execute its failing code.
-    let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+    let output = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
         .args(["--disassemble", "--eval", "(error \"do not execute\")"])
         .output()
         .unwrap();

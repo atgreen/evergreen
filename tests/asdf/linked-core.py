@@ -5,10 +5,10 @@ import subprocess
 import tempfile
 
 here = Path(__file__).resolve().parent
-binary = here.parents[1] / "target/release/egcl-asdf-profile"
+binary = here.parents[1] / "target/release/egcl"
 image = binary.read_bytes()
 start, magic = struct.unpack_from("<Q8s", image, -16)
-assert magic == b"EGCLAPP1"
+assert magic == b"EGCLREP1"
 magic, _, _, length, _ = struct.unpack_from("<8s4Q", image, start)
 assert magic == b"EGUNIT02"
 unit = image[start + 40:start + 40 + length]

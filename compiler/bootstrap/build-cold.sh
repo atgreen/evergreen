@@ -3,12 +3,20 @@
 # Stage zero uses SBCL. No source or host Lisp is needed to run the image.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+heat=0
+bundle=0
+if [[ ${1:-} == --bundle ]]; then bundle=1; shift; fi
+if [[ ${1:-} == --profile ]]; then
+    [[ $# == 1 ]] || { echo "usage: $0 --profile" >&2; exit 2; }
+    heat=1
+    shift
+fi
 image=${1:-build/compiler.cold}
 mkdir -p "$(dirname "$image")"
 # Same filesystem for atomic replacement of live private mappings.
 out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
-cargo build --release --locked --offline --bin egcl
+cargo build --release --locked --offline --bin egcl-bootstrap
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
 cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
@@ -24,7 +32,27 @@ cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
 if [[ -n ${2:-} ]]; then
     (set -C; cat "$out/unit.lisp" >"$2")
 fi
-target/release/egcl --build-cold "$out/unit.lisp" "$out/image"
-env -i PATH=/nonexistent target/release/egcl --dump-core "$out/image" "$out/core"
+target/release/egcl-bootstrap --build-cold "$out/unit.lisp" "$out/image"
+env -i PATH=/nonexistent target/release/egcl-bootstrap --dump-core "$out/image" "$out/core"
 mv -f -- "$out/image" "$image"
 mv -f -- "$out/core" "$image.core"
+
+# Explicit image builds are intermediate stages for bootstrap tests.
+if [[ $# == 0 || $bundle == 1 ]]; then
+    root=$PWD
+    image=$(realpath "$image")
+    work=$(mktemp -d "$root/target/release/.asdf-repl.XXXXXXXX")
+    trap 'rm -rf -- "$out" "$work"' EXIT
+    cat lisp/asdf.lisp compiler/bootstrap/asdf-repl.lisp >"$work/repl.lisp"
+    (
+        cd "$work"
+        env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" \
+            "$root/target/release/egcl-bootstrap" --cold-file "$image" repl.lisp
+        # Mark only this private output as CLI-capable. Saved applications
+        # still get every argument. Never patch Cargo's hard-linked binary.
+        [[ $(tail -c 8 egcl-asdf) == EGCLAPP1 ]]
+        printf EGCLREP1 | dd of=egcl-asdf bs=1 seek="$(($(stat -c %s egcl-asdf) - 8))" \
+            conv=notrunc,fsync status=none
+        mv -f egcl-asdf "$root/target/release/egcl"
+    )
+fi

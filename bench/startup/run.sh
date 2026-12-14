@@ -17,7 +17,7 @@ for name in before after before-probe after-probe; do
     if [[ $name == *-probe ]]; then
         python3 bench/startup/instrument.py "$dir"
     fi
-    (cd "$dir" && cargo build --release --locked --offline --bin egcl >&2)
-    env -i PATH=/nonexistent "$dir/target/release/egcl" --dump-core "$image" "$lab/$name.core" >&2
+    (cd "$dir" && cargo build --release --locked --offline --bin egcl-bootstrap >&2)
+    env -i PATH=/nonexistent "$dir/target/release/egcl-bootstrap" --dump-core "$image" "$lab/$name.core" >&2
 done
 python3 bench/startup/measure.py "$lab" "$image" "${1:-16}"

@@ -11,7 +11,7 @@ request includes dependency loading and initialization.
 
 ```sh
 compiler/bootstrap/build-asdf-repl.sh
-taskset -c 3 python3 bench/fasl/babel.py target/release/egcl-asdf
+taskset -c 3 python3 bench/fasl/babel.py target/release/egcl
 taskset -c 3 python3 bench/fasl/babel.py sbcl
 ```
 
@@ -197,7 +197,7 @@ the same ports as above. The older Evergreen binary must be the saved
 image with support for REQUIRE of ASDF. No user init files are loaded.
 
 ```sh
-taskset -c 3 python3 bench/fasl/babel.py --layout target/release/egcl-asdf
+taskset -c 3 python3 bench/fasl/babel.py --layout target/release/egcl
 taskset -c 3 python3 bench/fasl/babel.py sbcl
 taskset -c 3 python3 bench/fasl/babel.py --evergreen ~/git/evergreen/target/egcl
 ```

@@ -29,6 +29,12 @@ impl Window {
 
     /// An application appends its image to the unmodified Linux runtime.
     pub fn application_offset(file: &mut std::fs::File) -> std::io::Result<Option<u64>> {
+        Ok(Self::application_footer(file)?.map(|(offset, _)| offset))
+    }
+
+    /// The bundled REPL accepts runtime flags. Saved user applications
+    /// always own argv, even when renamed or invoked with --help.
+    pub fn application_footer(file: &mut std::fs::File) -> std::io::Result<Option<(u64, bool)>> {
         use std::io::{Read, Seek, SeekFrom};
         if file.metadata()?.len() < 16 {
             return Ok(None);
@@ -36,8 +42,15 @@ impl Window {
         file.seek(SeekFrom::End(-16))?;
         let mut footer = [0; 16];
         file.read_exact(&mut footer)?;
-        Ok((&footer[8..] == b"EGCLAPP1")
-            .then(|| u64::from_le_bytes(footer[..8].try_into().unwrap())))
+        let repl = match &footer[8..] {
+            b"EGCLAPP1" => false,
+            b"EGCLREP1" => true,
+            _ => return Ok(None),
+        };
+        Ok(Some((
+            u64::from_le_bytes(footer[..8].try_into().unwrap()),
+            repl,
+        )))
     }
 
     /// Read-only view of the running executable, including any saved image.

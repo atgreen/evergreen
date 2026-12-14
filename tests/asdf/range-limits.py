@@ -3,7 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egcl-asdf-profile"
+binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 lo, hi = -(1 << 62), (1 << 62) - 1
 points = [lo, lo + 1, lo + 4, -2, -1, 0, 1, 2, hi - 4, hi - 1, hi]
 forms = [f"""(let ((a (cons {x} {x})))

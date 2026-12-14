@@ -52,9 +52,12 @@ for executable in (False, True):
         run([binary, "--cold-file", image, source], 0, "savingcleanup")
         source.unlink()
         command = [app] if executable else [binary, "--image", app]
-        for arg in ["first", "second λ"]:
+        for arg in ["first", "second λ", "--version"]:
             run([*command, "--", arg], 42, arg)
         clean = app.read_bytes()
+        if executable:
+            assert clean[-8:] == b"EGCLAPP1"
+            run([app, "--version"], 42, "--version")
         start = int.from_bytes(clean[-16:-8], "little") if executable else 0
         assert clean[start:start + 8] == b"EGUNIT02"
         for offset, message in [(start + 40, "damaged application code"),

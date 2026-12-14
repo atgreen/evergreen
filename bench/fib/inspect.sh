@@ -3,7 +3,7 @@
 set -eu
 out=build/fib
 mkdir -p "$out"
-cargo build --release --offline --bin egcl
+cargo build --release --offline --bin egcl-bootstrap
 src=bench/fib/fib.lisp
 sbcl --version
 sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$src" \
@@ -14,11 +14,11 @@ sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$src" \
                   (sb-kernel::%simple-fun-text-len f))))" >"$out/sbcl.asm"
 head -1 "$out/sbcl.asm"
 for tier in T1 T2 allocated; do
-    target/release/egcl --tier "$tier" --disassemble --entry fib --script "$src" >"$out/$tier.asm"
-    target/release/egcl --tier "$tier" --trace --entry fib --script "$src" 20 \
+    target/release/egcl-bootstrap --tier "$tier" --disassemble --entry fib --script "$src" >"$out/$tier.asm"
+    target/release/egcl-bootstrap --tier "$tier" --trace --entry fib --script "$src" 20 \
         >"$out/$tier.out" 2>"$out/$tier.trace"
     grep -qx 6765 "$out/$tier.out"
     head -1 "$out/$tier.asm"
 done
-target/release/egcl --profile --entry fib --script "$src" 20 >"$out/profile.out" 2>"$out/profile.log"
+target/release/egcl-bootstrap --profile --entry fib --script "$src" 20 >"$out/profile.out" 2>"$out/profile.log"
 grep -qx 6765 "$out/profile.out"

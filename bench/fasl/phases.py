@@ -22,7 +22,7 @@ def trial(tree, home, engine, mode, cpu):
     registry = ROOT / "build/babel-ports/ocicl"
     env = dict(HOME=str(home), LANG="C.UTF-8", PATH=os.environ["PATH"] if sbcl else "/nonexistent",
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
-    cmd = [tree / mode / "target/release/egcl-asdf"]
+    cmd = [tree / mode / "target/release/egcl"]
     if sbcl:
         cmd = [*SBCL, "--eval", "(require :asdf)"]
         if timed:

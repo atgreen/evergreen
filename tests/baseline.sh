@@ -15,7 +15,7 @@ done
 tests/bootstrap/run.sh
 cargo test --offline --locked
 cargo test --offline --locked --release
-cargo build --offline --locked --release --bin egcl
+cargo build --offline --locked --release --bin egcl-bootstrap
 tests/bootstrap/native-structures.sh
 
 # Run every call path including the independent counting builds. Use the

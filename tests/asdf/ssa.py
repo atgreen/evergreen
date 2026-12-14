@@ -12,11 +12,11 @@ mode.add_argument("--ranges", action="store_true", help="run loop and range anal
 mode.add_argument("--select", action="store_true", help="select both targets and emit x86-64")
 args = parser.parse_args()
 here = Path(__file__).resolve().parent
-binary = here.parents[1] / "target/release/egcl-asdf-profile"
+binary = here.parents[1] / "target/release/egcl"
 with binary.open("rb") as f:
     f.seek(-16, 2)
     start, magic = struct.unpack("<Q8s", f.read(16))
-    assert magic == b"EGCLAPP1"
+    assert magic == b"EGCLREP1"
     f.seek(start)
     magic, _, _, _, _, definitions = struct.unpack("<8s4QI", f.read(44))
     assert magic == b"EGUNIT02"

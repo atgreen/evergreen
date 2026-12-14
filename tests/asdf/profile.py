@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 here = Path(__file__).resolve().parent
-binary = here.parents[1] / "target/release/egcl-asdf-profile"
+binary = here.parents[1] / "target/release/egcl"
 threshold = {"entry": 1024, "backedge": 16384}
 
 

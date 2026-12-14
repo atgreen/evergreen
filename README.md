@@ -38,29 +38,25 @@ CL-USER> (values (bump 41) (bump 0))
 1
 ```
 
-The build also writes `build/compiler.cold.core`. The REPL maps the
-initialized compiler and library heaps from this file. Use `--repl IMAGE`
-to select a different cold image, or `--repl IMAGE CORE` to require a
-specific core. Rebuild after changing the runtime. Without a matching
-adjacent core EGCL compiles the libraries from scratch. If the file is
-missing, EGCL tries to save the initialized libraries before evaluating
-your first form so later launches can reuse them.
-See [mapped cores](docs/preview.md#mapped-repl-cores) for details.
+The default executable includes ASDF, UIOP and the resident T1 compiler.
+Copy just `target/release/egcl` to another directory and run it with
+no arguments or with `--repl`. Both start the bundled session without
+a host Lisp, source tree or adjacent core.
+
+The build also writes `build/compiler.cold` and its mapped `.core`
+for bootstrap checks. To start without ASDF, use
+`target/release/egcl --repl build/compiler.cold`. See
+[mapped cores](docs/preview.md#mapped-repl-cores) for details.
+A direct Cargo build produces the internal `egcl-bootstrap` runtime. Rerun
+`compiler/bootstrap/build-cold.sh` after changing the runtime to
+include the saved Lisp system again.
 
 Terminal prompts use the shortest package nickname. Piped input has
 no prompts. Use EOF or `:quit` on its own line to exit. The REPL runs
 without SBCL and leaves input editing to your terminal or front end.
 Use trusted inputs only. See [current limits](docs/preview.md#interactive-sessions).
 
-### Start with ASDF and UIOP loaded
-
-Build the standalone executable once on x86-64 Linux. This also builds
-the ordinary REPL.
-
-```sh
-compiler/bootstrap/build-asdf-repl.sh
-target/release/egcl-asdf
-```
+### Use ASDF and UIOP
 
 ```lisp
 CL-USER> (asdf:asdf-version)
@@ -78,7 +74,7 @@ After [installing the pinned EGCL ports](tests/asdf/README.md#babel-in-the-saved
 start the ASDF REPL from the repository root with their source registry.
 
 ```sh
-CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/build/babel-ports/ocicl/\") :ignore-inherited-configuration)" target/release/egcl-asdf
+CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/build/babel-ports/ocicl/\") :ignore-inherited-configuration)" target/release/egcl
 ```
 
 ```lisp
@@ -96,7 +92,7 @@ On Linux x86-64 with Rust and SBCL, try
 
 ```sh
 cargo fetch --locked  # once for the x86-64 disassembler dependencies
-cargo build --release --offline --locked --bin egcl
+compiler/bootstrap/build-cold.sh
 target/release/egcl --eval '(+ 40 2)'
 target/release/egcl --tier T2 --trace --script tests/preview/sum.lisp 100
 ```

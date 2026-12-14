@@ -64,7 +64,7 @@ def instrument(lab):
 
 
 def measure(lab):
-    exe = lab.resolve() / "target/release/egcl-asdf"
+    exe = lab.resolve() / "target/release/egcl"
     registry = ROOT / "build/babel-ports/ocicl"
     forms = """(asdf:load-system :babel)
 (egcl-prim:install-code 0 0)

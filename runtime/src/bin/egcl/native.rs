@@ -1333,7 +1333,10 @@ fn process_cpu_ns() -> u64 {
 
 pub(super) fn run() -> Completion {
     let mut runtime = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
-    if let Some(offset) = Window::application_offset(&mut runtime).map_err(|e| e.to_string())? {
+    if let Some((offset, repl)) =
+        Window::application_footer(&mut runtime).map_err(|e| e.to_string())?
+        && (!repl || env::args_os().len() == 1 || env::args_os().skip(1).eq(["--repl"]))
+    {
         return application::start(runtime, offset);
     }
     let mut args = env::args().skip(1);

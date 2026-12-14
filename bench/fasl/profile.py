@@ -34,7 +34,7 @@ if args.collections:
     gc.writerow(("mode sample major cons_bytes object_bytes promoted_before hashes roots "
                  "copied promoted cards sweep_ns setup_ns roots_ns cards_ns trace_ns "
                  "hash_ns finish_ns total_ns fresh_count survivor_count fresh_ns survivor_ns").split())
-binary = args.lab.resolve() / "target/release/egcl-asdf"
+binary = args.lab.resolve() / "target/release/egcl"
 out = csv.writer(sys.stdout, lineterminator="\n")
 out.writerow(["mode", "sample", "phase", "ns", "calls"])
 

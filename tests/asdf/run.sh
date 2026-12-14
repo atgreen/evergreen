@@ -597,8 +597,8 @@ LISP
         implementation="Evergreen Common Lisp"
         command=(env PATH=/nonexistent "$bin" --cold-file "$image" native.lisp) ;;
   egcl) implementation="Evergreen Common Lisp"
-        cargo build --offline --locked --release --manifest-path "$root/Cargo.toml" --bin egcl
-        command=("$root/target/release/egcl" --tier "${TIER:-T1}" --provider "$root/lisp/asdf.lisp" --script check.lisp) ;;
+        cargo build --offline --locked --release --manifest-path "$root/Cargo.toml" --bin egcl-bootstrap
+        command=("$root/target/release/egcl-bootstrap" --tier "${TIER:-T1}" --provider "$root/lisp/asdf.lisp" --script check.lisp) ;;
   sbcl) implementation=SBCL
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'

@@ -37,7 +37,7 @@ fn install_target_emitted_increment() {
         String::from_utf8_lossy(&reference.stderr)
     );
     for tier in ["T1", "allocated"] {
-        let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        let result = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
             .args(["--tier", tier, "--script"])
             .arg(&path)
             .output()
@@ -77,7 +77,7 @@ fn reuse_temporaries_within_one_region() {
         "(setf x (+ x 1)) ".repeat(600)
     );
     for tier in ["T1", "allocated"] {
-        let result = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        let result = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
             .args(["--tier", tier, "--eval", &expr])
             .output()
             .unwrap();

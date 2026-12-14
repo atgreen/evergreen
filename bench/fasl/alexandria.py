@@ -48,7 +48,7 @@ def trial(impl, home, phase, binary=None):
         asdf = ["--load", ROOT / "lisp/asdf.lisp"] if impl == "sbcl-local" else ["--eval", "(require :asdf)"]
         cmd = [*SBCL, *asdf, "--eval", DRIVER, "--quit"]
     else:
-        cmd = [binary or ROOT / "target/release/egcl-asdf"]
+        cmd = [binary or ROOT / "target/release/egcl"]
     start = time.perf_counter_ns()
     with subprocess.Popen(cmd, cwd=home, env=env, stdin=-1, stdout=-1, stderr=-1, bufsize=0) as p:
         try:

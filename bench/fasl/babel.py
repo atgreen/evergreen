@@ -52,7 +52,7 @@ def trial(binary, home, evergreen=False, sbcl_profile=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", help="egcl-asdf executable or sbcl")
+    parser.add_argument("binary", help="egcl executable or sbcl")
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--evergreen", action="store_true", help="use the older bytecode image")
     options.add_argument("--layout", action="store_true", help="report EGCL native cache bytes on stderr")
