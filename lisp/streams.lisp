@@ -179,3 +179,85 @@
 (defun %ed (&optional x)
   (declare (ignore x))
   (error "ED is not supported."))
+
+;;; Pretty printer interface. Output is never pretty printed, so there
+;;; is no logical block and the layout directives have no effect.
+(defun %pprint-list (stream list colon-p)
+  (let ((dest (%print-destination stream)))
+    (if (listp list)
+        (progn
+          (when colon-p (%format dest "("))
+          (let ((first t))
+            (dolist (x list)
+              (unless first (%format dest " "))
+              (setf first nil)
+              (%format dest "~S" x)))
+          (when colon-p (%format dest ")")))
+        (%format dest "~S" list))
+    nil))
+
+(defun %pprint-fill (stream list &optional (colon-p t) at-sign-p)
+  (declare (ignore at-sign-p))
+  (%pprint-list stream list colon-p))
+(defun %pprint-linear (stream list &optional (colon-p t) at-sign-p)
+  (declare (ignore at-sign-p))
+  (%pprint-list stream list colon-p))
+(defun %pprint-tabular (stream list &optional (colon-p t) at-sign-p (tabsize 16))
+  (declare (ignore at-sign-p tabsize))
+  (%pprint-list stream list colon-p))
+
+(defun %pprint-newline (kind &optional stream)
+  (declare (ignore stream))
+  (unless (member kind '(:linear :fill :miser :mandatory))
+    (error 'type-error :datum kind :expected-type '(member :linear :fill :miser :mandatory)))
+  nil)
+
+(defun %pprint-indent (relative-to n &optional stream)
+  (declare (ignore n stream))
+  (unless (member relative-to '(:block :current))
+    (error 'type-error :datum relative-to :expected-type '(member :block :current)))
+  nil)
+
+(defun %pprint-tab (kind colnum colinc &optional stream)
+  (declare (ignore colnum colinc stream))
+  (unless (member kind '(:line :section :line-relative :section-relative))
+    (error 'type-error :datum kind
+                       :expected-type '(member :line :section :line-relative :section-relative)))
+  nil)
+
+;;; A dispatch table maps each type specifier to (FUNCTION . PRIORITY).
+(defstruct (%pprint-table (:constructor %new-pprint-table ()) (:copier nil))
+  (entries nil))
+
+(declaim (special *print-pprint-dispatch*))
+(defun %current-pprint-table ()
+  (if (%pprint-table-p *print-pprint-dispatch*)
+      *print-pprint-dispatch*
+      (setf *print-pprint-dispatch* (%new-pprint-table))))
+
+(defun %copy-pprint-dispatch (&optional (table nil supplied))
+  (let ((source (if supplied table (%current-pprint-table)))
+        (copy (%new-pprint-table)))
+    (when source
+      (%require (%pprint-table-p source))
+      (setf (%pprint-table-entries copy) (copy-alist (%pprint-table-entries source))))
+    copy))
+
+(defun %set-pprint-dispatch (type function &optional (priority 0) (table nil supplied))
+  (let* ((target (if supplied table (%current-pprint-table)))
+         (rest (remove type (%pprint-table-entries target) :key (lambda (e) (car e)) :test (lambda (a b) (equal a b)))))
+    (setf (%pprint-table-entries target)
+          (if function (acons type (cons function priority) rest) rest))
+    nil))
+
+(defun %default-pprint (stream object) (%prin1 object stream))
+
+(defun %pprint-dispatch (object &optional (table nil supplied))
+  (let ((best nil))
+    (dolist (entry (%pprint-table-entries (if supplied table (%current-pprint-table))))
+      (when (and (typep object (car entry))
+                 (or (null best) (> (cddr entry) (cddr best))))
+        (setf best entry)))
+    (if best
+        (values (cadr best) t)
+        (values #'%default-pprint nil))))

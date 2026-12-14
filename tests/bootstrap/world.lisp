@@ -70,7 +70,7 @@
   (assert (eq (car (probe-read "'x")) 'quote))
   (assert (not (eq (probe-read "typep") 'cl:typep)))
   (assert (eq (probe-read "cl:typep") 'typep))
-  (assert (cl:handler-case (cl:progn (probe-read "cl:sxhash") nil) (error () t)))
+  (assert (cl:handler-case (cl:progn (probe-read "cl:make-instances-obsolete") nil) (error () t)))
   (assert (eq (probe-read "common-lisp:call-arguments-limit") 'call-arguments-limit))
   (assert (cl:typep 128 'fixnum))
   (assert (equal (funcall expander (probe-read "'128"))

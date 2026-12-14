@@ -211,7 +211,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
                                     "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
                        (world-hash-package w)))))
-      (when pkg (intern (concatenate 'string "%" op) pkg)))))
+      (when pkg (intern (library-private-name op) pkg)))))
 
 (defun unary-error-name (s op)
   (condition-symbol s (ecase op

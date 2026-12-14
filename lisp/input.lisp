@@ -24,6 +24,9 @@
   (when (%input-closed stream) (error 'stream-error :stream stream)))
 
 (defun %file-position (stream &optional position)
+  ;; An echo stream has no position of its own.
+  (when (and (not (%input-p stream)) (%echo-p stream))
+    (return-from %file-position nil))
   (%check-open stream)
   (when (%input-standard stream) (return-from %file-position nil))
   (let ((source (%input-source stream)))
@@ -57,9 +60,25 @@
             (%input-end stream) (length line))))
   (not (eq (%input-cursor stream) (%input-end stream))))
 
+(defun %echo-p (stream) (eq (type-of stream) 'echo-stream))
+
+;;; Echo what was consumed. A peeked character is echoed when it is read.
+(defun %echo-element (stream operation kind errorp value)
+  (let* ((in (echo-stream-input-stream stream))
+         (x (case operation
+              (:peek (%peek-char kind in nil))
+              (:byte (%read-byte in nil))
+              (otherwise (%read-char in nil)))))
+    (cond ((null x) (%eof stream errorp value))
+          ((eq operation :peek) x)
+          ((eq operation :byte) (write-byte x (echo-stream-output-stream stream)) x)
+          (t (write-char x (echo-stream-output-stream stream)) x))))
+
 (defun %joined-element (stream operation kind errorp value)
   ;; EOF on a constituent advances the wrapper. NIL cannot be a character
   ;; or octet, so it remains distinct from the caller's EOF value.
+  (when (%echo-p stream)
+    (return-from %joined-element (%echo-element stream operation kind errorp value)))
   (loop for inputs = (concatenated-stream-streams stream)
         while inputs do
           (let* ((first (car inputs))
@@ -213,6 +232,13 @@
          (octets (and (%input-p stream) (%input-binary stream)))
          (tail nil))
     (%require (and (integerp start) (integerp limit) (<= 0 start) (<= start limit) (<= limit n)))
+    (when (and (not (%input-p stream)) (%echo-p stream))
+      (loop while (< i limit) do
+        (let ((x (%read-char stream nil)))
+          (unless x (return-from %read-sequence i))
+          (if (listp seq) (setf (nth i seq) x) (setf (aref seq i) x))
+          (setf i (+ i 1))))
+      (return-from %read-sequence i))
     (unless (%input-p stream)
       (loop while (< i limit) for inputs = (concatenated-stream-streams stream)
             while inputs do
@@ -246,7 +272,8 @@
 (defun %unread-char (ch &optional stream)
   (let ((in (%input-endpoint stream)))
     (if (not (%input-p in))
-        (%unread-char ch (car (concatenated-stream-streams in)))
+        (%unread-char ch (if (%echo-p in) (echo-stream-input-stream in)
+                             (car (concatenated-stream-streams in))))
         (let ((source (%input-source in)))
           (%check-character-input in)
           (if (integerp source)
@@ -259,7 +286,8 @@
 ;;; Only buffered standard input is known to be ready without blocking.
 (defun %listen (&optional stream)
   (let ((in (%input-endpoint stream)))
-    (cond ((not (%input-p in))
+    (cond ((and (not (%input-p in)) (%echo-p in)) (%listen (echo-stream-input-stream in)))
+          ((not (%input-p in))
            (let ((inputs (concatenated-stream-streams in)))
              (and inputs (%listen (car inputs)))))
           ((%input-standard in) (not (eq (%input-cursor in) (%input-end in))))

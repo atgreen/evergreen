@@ -196,3 +196,7 @@
         (words (make-array 56)))
     (dotimes (i 56) (setf (aref words i) (aref source i)))
     (%wrap-random-state words)))
+
+(defun %ceiling-rational (x y)
+  (multiple-value-bind (q r) (%floor x y)
+    (if (eql r 0) (values q r) (values (+ q 1) (- r y)))))

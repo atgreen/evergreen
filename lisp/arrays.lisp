@@ -1,46 +1,55 @@
 ;;; Array functions for the target vector library. The runtime has
-;;; rank-one arrays only, so every array is a vector here.
+;;; rank-one arrays only, so every array is a vector here. Like
+;;; vectors.lisp, use TYPEP ranges rather than generic comparisons: the
+;;; preview linker loads the number library before this one.
+
+(defun %below (a b)
+  (typep (- b a) '(integer 1 4611686018427387903)))
 
 (defun %arrayp (x) (%vectorp x))
 (defun %array-rank (array) (%require (%vectorp array)) 1)
 
 (defun %array-dimension (array axis)
-  (%require (eql axis 0))
+  (%require (eq axis 0))
   (array-total-size array))
 
 (defun %array-in-bounds-p (array &rest subscripts)
   (%require (%vectorp array))
-  (%require (eql (length subscripts) 1))
+  (%require (eq (length subscripts) 1))
   (let ((i (car subscripts)))
-    (and (typep i 'fixnum) (not (< i 0)) (< i (array-total-size array)))))
+    (if (and (typep i '(integer 0 4294967293)) (%below i (array-total-size array))) t nil)))
 
 (defun %array-row-major-index (array &rest subscripts)
   (%require (apply #'%array-in-bounds-p array subscripts))
   (car subscripts))
 
-;;; Bit-array operations. A RESULT of T reuses BIT-ARRAY-1.
-(defun %bit-operation (op a b result)
-  (%require (and (bit-vector-p a) (bit-vector-p b) (eql (length a) (length b))))
+;;; Bit-array operations. TABLE lists the result bit for the operand
+;;; pairs 00, 01, 10 and 11. A RESULT of T reuses BIT-ARRAY-1.
+(defun %bit-operation (table a b result)
+  (%require (and (bit-vector-p a) (bit-vector-p b) (eq (length a) (length b))))
   (let ((out (cond ((eq result t) a)
-                   (result (%require (and (bit-vector-p result) (eql (length result) (length a))))
+                   (result (%require (and (bit-vector-p result) (eq (length result) (length a))))
                            result)
                    (t (make-array (length a) :element-type 'bit)))))
     (dotimes (i (length a))
       (let ((x (aref a i)) (y (aref b i)))
-        (setf (aref out i) (logand 1 (boole op x y)))))
+        (setf (aref out i)
+              (if (eq x 0)
+                  (if (eq y 0) (first table) (second table))
+                  (if (eq y 0) (third table) (fourth table))))))
     out))
 
-(defun %bit-and (a b &optional result) (%bit-operation boole-and a b result))
-(defun %bit-ior (a b &optional result) (%bit-operation boole-ior a b result))
-(defun %bit-xor (a b &optional result) (%bit-operation boole-xor a b result))
-(defun %bit-eqv (a b &optional result) (%bit-operation boole-eqv a b result))
-(defun %bit-nand (a b &optional result) (%bit-operation boole-nand a b result))
-(defun %bit-nor (a b &optional result) (%bit-operation boole-nor a b result))
-(defun %bit-andc1 (a b &optional result) (%bit-operation boole-andc1 a b result))
-(defun %bit-andc2 (a b &optional result) (%bit-operation boole-andc2 a b result))
-(defun %bit-orc1 (a b &optional result) (%bit-operation boole-orc1 a b result))
-(defun %bit-orc2 (a b &optional result) (%bit-operation boole-orc2 a b result))
-(defun %bit-not (a &optional result) (%bit-operation boole-c1 a a result))
+(defun %bit-and (a b &optional result) (%bit-operation '(0 0 0 1) a b result))
+(defun %bit-ior (a b &optional result) (%bit-operation '(0 1 1 1) a b result))
+(defun %bit-xor (a b &optional result) (%bit-operation '(0 1 1 0) a b result))
+(defun %bit-eqv (a b &optional result) (%bit-operation '(1 0 0 1) a b result))
+(defun %bit-nand (a b &optional result) (%bit-operation '(1 1 1 0) a b result))
+(defun %bit-nor (a b &optional result) (%bit-operation '(1 0 0 0) a b result))
+(defun %bit-andc1 (a b &optional result) (%bit-operation '(0 1 0 0) a b result))
+(defun %bit-andc2 (a b &optional result) (%bit-operation '(0 0 1 0) a b result))
+(defun %bit-orc1 (a b &optional result) (%bit-operation '(1 1 0 1) a b result))
+(defun %bit-orc2 (a b &optional result) (%bit-operation '(1 0 1 1) a b result))
+(defun %bit-not (a &optional result) (%bit-operation '(1 1 0 0) a a result))
 
 ;;; Adjustable vectors change in place. Other arrays are copied.
 (defun %adjust-array (array dimensions &key (element-type nil type-p)
@@ -49,7 +58,7 @@
                                           (fill-pointer nil fill-p)
                                           displaced-to (displaced-index-offset 0))
   (%require (null displaced-to))
-  (%require (eql displaced-index-offset 0))
+  (%require (eq displaced-index-offset 0))
   (let* ((size (if (consp dimensions)
                    (progn (%require (null (cdr dimensions))) (car dimensions))
                    dimensions))
@@ -59,10 +68,10 @@
     (%require (typep size '(integer 0 4294967293)))
     (if contents-p
         (%initialize storage initial-contents)
-        (dotimes (i (if (< old size) old size))
+        (dotimes (i (if (%below old size) old size))
           (setf (aref storage i) (aref array i))))
     (let ((fill (cond ((not fill-p) (if (%array-has-fill-pointer-p array)
-                                         (let ((f (fill-pointer array))) (if (< size f) size f))
+                                         (let ((f (fill-pointer array))) (if (%below size f) size f))
                                          nil))
                       ((eq fill-pointer t) size)
                       (t fill-pointer))))

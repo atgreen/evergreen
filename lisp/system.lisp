@@ -87,3 +87,17 @@
                          (lambda (a b) (eq a b)))
            'rational)
           (t 'real))))
+
+;;; Modules are files. Without PATHNAMES, ask ASDF when it is loaded.
+(declaim (special *modules*))
+(defun %require-module (module &optional pathnames)
+  (let ((name (string module)))
+    (unless (%member-test name *modules* (lambda (a b) (string= a b)))
+      (cond (pathnames
+             (dolist (path (if (listp pathnames) pathnames (list pathnames)))
+               ;; LOAD is %LOAD-SOURCE here, present only with the resident compiler.
+               (funcall (fdefinition (quote %load-source)) path)))
+            ((find-package "ASDF")
+             (funcall (intern "REQUIRE-SYSTEM" "ASDF") name))
+            (t (error "Don't know how to REQUIRE ~A" name))))
+    nil))

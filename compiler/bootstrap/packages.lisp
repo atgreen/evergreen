@@ -244,15 +244,6 @@
             (declare (ignore env))
             (let ((arg (second form)))
               (cond
-                ((eq (third form) :standard)
-                 ;; The host's :HELPERS subset excludes functions with
-                 ;; target-specific semantics. Native code can name their
-                 ;; target implementations directly.
-                 (cons (standard-name s "PROGN")
-                       (loop for row in *library-functions* append
-                         (loop for name in (cdr row) when (stringp name) collect
-                           (list arg name (list (standard-name s "FUNCTION")
-                                                (standard-name s name)))))))
                 ((equal arg "%FILL-LITERAL-TABLE")
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((equal arg "%REPORT")
@@ -366,10 +357,19 @@
       (install-list-helpers s #'helper)
       (install-numeric-helpers #'helper)
       (install-scan-helpers s #'helper)
-      ;; Table rows whose arguments are plain data share host semantics.
+      ;; Library table functions share host semantics at compile time.
       (dolist (name (library-helper-names))
         (let ((sym (find-symbol name "COMMON-LISP")))
           (when (and sym (fboundp sym)) (helper name (symbol-function sym)))))
+      ;; Resolve symbol designators among higher-order arguments.
+      (dolist (name (library-helper-names t))
+        (let ((sym (find-symbol name "COMMON-LISP")))
+          (when (and sym (fboundp sym))
+            (let ((fn (symbol-function sym)))
+              (helper name (lambda (&rest args)
+                             (apply fn (mapcar (lambda (x) (if (and x (symbolp x) (not (keywordp x)))
+                                                               (helper-designator s x) x))
+                                               args))))))))
       (helper "REDUCE" #'reduce)
       (helper "SUBSTITUTE" #'substitute)
       (helper "READ-FROM-STRING"

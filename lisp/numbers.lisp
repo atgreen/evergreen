@@ -123,17 +123,15 @@
   (%extract-bits (car spec) (cdr spec) number))
 
 (defun %min (x &rest more)
-  (%require (typep x 'fixnum))
+  (unless more (%real-compare x x))
   (dolist (y more)
-    (%require (typep y 'fixnum))
-    (when (%less y x) (setf x y)))
+    (when (eq (%real-compare y x) -1) (setf x y)))
   x)
 
 (defun %max (x &rest more)
-  (%require (typep x 'fixnum))
+  (unless more (%real-compare x x))
   (dolist (y more)
-    (%require (typep y 'fixnum))
-    (when (%less x y) (setf x y)))
+    (when (eq (%real-compare x y) -1) (setf x y)))
   x)
 
 (defun %lognot (x) (- -1 x))
@@ -178,6 +176,9 @@
   (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
 
 (defun %ceiling (x &optional (y 1))
+  #+egcl
+  (unless (and (typep x 'fixnum) (typep y 'fixnum))
+    (return-from %ceiling (%ceiling-rational x y)))
   (multiple-value-bind (q r) (%division x y)
     (let ((rem (if (%plusp x) (- 0 r) r)))
       (cond ((eq (%less x 0) (%less y 0))

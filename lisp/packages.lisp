@@ -634,6 +634,7 @@
         ((%concatenated-stream-p x) 'concatenated-stream)
         ((%broadcast-stream-p x) 'broadcast-stream)
         ((%two-way-stream-p x) 'two-way-stream)
+        ((%echo-stream-p x) 'echo-stream)
         ((%synonym-stream-p x) 'synonym-stream)
         ((%readtable-p x) 'readtable)
         ((symbolp x) (if (keywordp x) 'keyword 'symbol))
@@ -661,7 +662,7 @@
   (%home-path (%getenv "HOME") host))
 
 (defun %streamp (x)
-  (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x)
+  (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x) (%echo-stream-p x)
       (%concatenated-stream-p x) (%broadcast-stream-p x)))
 
 (defstruct (%concatenated-stream (:constructor %join-inputs (streams)) (:copier nil))
@@ -687,6 +688,10 @@
 (defstruct (%two-way-stream (:constructor %pair-streams (input-stream output-stream)) (:copier nil))
   input-stream output-stream closed)
 
+;;; Input operations on an echo stream copy what they read to its output.
+(defstruct (%echo-stream (:constructor %pair-echo (input-stream output-stream)) (:copier nil))
+  input-stream output-stream closed)
+
 (defstruct (%synonym-stream (:constructor %alias-stream (symbol)) (:copier nil))
   symbol closed)
 
@@ -699,6 +704,7 @@
              ((%output-p stream) (%output-closed stream))
              ((%synonym-stream-p stream) (%synonym-stream-closed stream))
              ((%two-way-stream-p stream) (%two-way-stream-closed stream))
+             ((%echo-stream-p stream) (%echo-stream-closed stream))
              ((%concatenated-stream-p stream) (%concatenated-stream-closed stream))
              ((%broadcast-stream-p stream) (%broadcast-stream-closed stream))
              (t (error 'type-error :datum stream :expected-type 'stream)))))
@@ -717,9 +723,13 @@
              (push stream seen)
              (setf stream (if input (%two-way-stream-input-stream stream)
                               (%two-way-stream-output-stream stream))))
+            ((and (%echo-stream-p stream) (not input))
+             (when (%echo-stream-closed stream) (error 'stream-error :stream stream))
+             (push stream seen)
+             (setf stream (%echo-stream-output-stream stream)))
             ((if (%input-p stream)
                  (not (eq (%input-direction stream) (if input :output :input)))
-                 (if input (%concatenated-stream-p stream)
+                 (if input (or (%concatenated-stream-p stream) (%echo-stream-p stream))
                      (or (%output-p stream) (%broadcast-stream-p stream))))
              (unless (or probe (%open-stream-p stream)) (error 'stream-error :stream stream))
              (return stream))
@@ -735,9 +745,15 @@
   (unless (%output-stream-p output) (error 'stream-error :stream output))
   (%pair-streams input output))
 
+(defun %make-echo-stream (input output)
+  (unless (%input-stream-p input) (error 'stream-error :stream input))
+  (unless (%output-stream-p output) (error 'stream-error :stream output))
+  (%pair-echo input output))
+
 (defun %close-wrapper (stream)
   ;; Composite streams do not own their constituents.
   (cond ((%two-way-stream-p stream) (setf (%two-way-stream-closed stream) t))
+        ((%echo-stream-p stream) (setf (%echo-stream-closed stream) t))
         ((%synonym-stream-p stream) (setf (%synonym-stream-closed stream) t))
         ((%broadcast-stream-p stream) (setf (%broadcast-stream-closed stream) t))
         ((%concatenated-stream-p stream) (setf (%concatenated-stream-closed stream) t))
