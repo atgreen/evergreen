@@ -194,15 +194,78 @@ pub(super) unsafe extern "C" fn symbol_cell(
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
     if let (9 | 11, &[symbol, writer]) | (10 | 11, &[symbol, writer, _]) = (mode, args) {
-        let Some(index) = chain.index(symbol) else {
-            return exec.nil;
-        };
-        let address = if writer == exec.nil {
-            chain.symbols[index].linkage
-        } else {
-            chain.writers.get(index).copied().unwrap_or(0)
-        };
-        if address == 0 {
+        let pinned = chain.index(symbol);
+        let setter = writer != exec.nil;
+        let address = pinned.map_or(0, |index| {
+            if setter {
+                chain.writers.get(index).copied().unwrap_or(0)
+            } else {
+                chain.symbols[index].linkage.load(Ordering::Acquire)
+            }
+        });
+        // A prelinked slot always belongs to the primary window. Names
+        // introduced by LOAD instead get stable storage in its helper arena.
+        let context = unsafe { exec.context.cast::<super::PollContext>().as_mut() };
+        let static_slot = address != 0
+            && context.as_ref().is_none_or(|ctx| {
+                ctx.bindings
+                    .as_ptr_range()
+                    .contains(&std::ptr::with_exposed_provenance(address))
+            });
+        let helper_body = mode == 11
+            && args.len() == 3
+            && context
+                .as_ref()
+                .and_then(|ctx| ctx.helpers.as_ref())
+                .is_some_and(|arena| {
+                    arena.code.bodies.iter().any(|b| {
+                        std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == args[2]
+                    })
+                });
+        if !static_slot {
+            let Some(arena) = context.and_then(|ctx| ctx.helpers.as_deref_mut()) else {
+                return exec.nil;
+            };
+            let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+            let mut link = if pinned.is_none() {
+                let Some(link) = heap.objects.symbol_link(symbol) else {
+                    return exec.nil;
+                };
+                Some(link)
+            } else {
+                None
+            };
+            let mut key = link.as_deref().copied().unwrap_or(symbol);
+            if helper_body && !arena.functions.contains_key(&key) {
+                let pair = Box::<[AtomicUsize; 2]>::default();
+                let first = pair.as_ptr().expose_provenance();
+                if let Some(raw) = link.take() {
+                    *raw = first;
+                    key = first;
+                } else if let Some(index) = pinned {
+                    let _ = chain.symbols[index].linkage.compare_exchange(
+                        0,
+                        first,
+                        Ordering::Release,
+                        Ordering::Relaxed,
+                    );
+                }
+                arena.functions.insert(key, pair);
+            }
+            let Some(pair) = arena.functions.get(&key) else {
+                return exec.nil;
+            };
+            let cell = &pair[usize::from(setter)];
+            if helper_body {
+                cell.store(args[2], Ordering::Release);
+            } else if mode == 10 {
+                cell.store(0, Ordering::Release);
+            } else if mode == 9 {
+                let value = cell.load(Ordering::Acquire);
+                if value != 0 {
+                    return value;
+                }
+            }
             return exec.nil;
         }
         // SAFETY: link_function exposes only checked, aligned slots
@@ -213,7 +276,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
             return exec.nil;
         }
         // The context and linkage slice belong to this synchronous entry.
-        let Some(context) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
+        let Some(context) = context else {
             if mode != 9 {
                 exec.pending = exec.storage_error;
             }
@@ -230,33 +293,34 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 callable
             };
         }
-        let replacement =
-            if mode == 10 {
-                if removed.is_some() {
-                    return exec.nil;
-                }
-                let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-                if heap.objects.layout(args[2]) != Some(CALLABLE_LAYOUT) {
-                    exec.pending = exec.type_error;
-                    return exec.nil;
-                }
-                args[2]
-            } else if let Some(&body) = args.get(2) {
-                // Replacement DEFUNs are immutable compiled bodies, never
-                // movable closures or values supplied by Lisp programs.
-                if !context.bodies.iter().any(|b| {
+        let replacement = if mode == 10 {
+            if removed.is_some() {
+                return exec.nil;
+            }
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            if heap.objects.layout(args[2]) != Some(CALLABLE_LAYOUT) {
+                exec.pending = exec.type_error;
+                return exec.nil;
+            }
+            args[2]
+        } else if let Some(&body) = args.get(2) {
+            // Replacement DEFUNs are immutable compiled bodies, never
+            // movable closures or values supplied by Lisp programs.
+            if !helper_body
+                && !context.bodies.iter().any(|b| {
                     std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == body
-                }) {
-                    exec.pending = exec.type_error;
-                    return exec.nil;
-                }
-                body
-            } else {
-                let Some(record) = removed else {
-                    return exec.nil;
-                };
-                record.original
+                })
+            {
+                exec.pending = exec.type_error;
+                return exec.nil;
+            }
+            body
+        } else {
+            let Some(record) = removed else {
+                return exec.nil;
             };
+            record.original
+        };
         super::publish(
             slot,
             epoch,

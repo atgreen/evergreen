@@ -602,7 +602,7 @@ struct Symbol {
     header: u64,
     // The pinned slot belongs to this window. Rebinding publishes a
     // new callable in the slot without changing the symbol.
-    linkage: usize,
+    linkage: AtomicUsize,
 }
 
 // All publication occurs on the single mutator, including cooperative
@@ -781,7 +781,7 @@ impl Window {
             symbols: (0..symbols)
                 .map(|_| Symbol {
                     header: header(SYMBOL_LAYOUT, 2).unwrap(),
-                    linkage: 0,
+                    linkage: AtomicUsize::new(0),
                 })
                 .collect(),
             plists: vec![conses.nil(); symbols + 1].into_boxed_slice(),
@@ -971,7 +971,7 @@ impl Window {
             }
             &mut self.writers[index]
         } else {
-            &mut symbol.linkage
+            symbol.linkage.get_mut()
         };
         if *link != 0 && *link != address {
             return Err(LoadError::Format);

@@ -212,11 +212,10 @@
                         (when (and (not (aref bodies i))
                                    (public-package-name world (symbol-package base)))
                           (push name unresolved)
-                          (let ((args (private-name "IGNORED")))
+                          (let ((args (private-name "ARGS")))
                             (define `(,(standard-name s "DEFUN") ,name (&rest ,args)
-                                       (declare (ignore ,args))
-                                       (,(standard-name s "ERROR")
-                                         ',(standard-name s "UNDEFINED-FUNCTION") :name ',name)))))))
+                                       (,(standard-name s "APPLY")
+                                        (,(standard-name s "FDEFINITION") ',name) ,args)))))))
                     ;; Numeric and sequence errors reach reporting and stream
                     ;; endpoints after the package library's turn has passed.
                     (when (or (needed (world-reader-package world))

@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defstruct (session (:constructor %session (world)))
-  world helper-installer on-action load-initializer function-removal-p seed-definitions source-macros root compile-conditions
+  world helper-installer function-publisher on-action load-initializer function-removal-p seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (place-expanders (make-hash-table))
@@ -438,10 +438,15 @@
                                    (1+ (length (session-actions s)))))))
            (setf (gethash name known) :loaded)))
        (when now
-         (let* ((fn (compile-helper s (first tail) (named-function-body name (rest tail) 'block)))
-                (link (gethash name (session-helper-links s))))
-           (setf (gethash name (session-helpers s)) fn)
-           (when link (setf (car link) fn)))))
+         (let ((body (named-function-body name (rest tail) 'block)))
+           (if (session-function-publisher s)
+               (funcall (session-function-publisher s) s name
+                        (funcall (session-helper-installer s) s
+                                 (list* 'lambda (first tail) body) nil))
+               (let ((fn (compile-helper s (first tail) body))
+                     (link (gethash name (session-helper-links s))))
+                 (setf (gethash name (session-helpers s)) fn)
+                 (when link (setf (car link) fn)))))))
       (t
        (let* ((compiler-p (eq op (standard-name s "DEFINE-COMPILER-MACRO")))
               (modify-p (eq op (standard-name s "DEFINE-MODIFY-MACRO")))

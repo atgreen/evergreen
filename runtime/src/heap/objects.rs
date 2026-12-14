@@ -328,6 +328,20 @@ impl Objects {
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[1].0)
     }
 
+    // Raw window-owned linkage is copied intact by evacuation. It never
+    // points into the moving heap and does not participate in card marking.
+    pub(crate) fn symbol_link(&mut self, value: usize) -> Option<&mut usize> {
+        let Object::Slots(words) = self
+            .old
+            .get_mut(&value)
+            .or_else(|| self.fresh.get_mut(&value))
+            .or_else(|| self.survivors.get_mut(&value))?
+        else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| &mut words[0].0[1])
+    }
+
     pub(crate) fn symbol_value(&self, value: usize) -> Option<usize> {
         let Object::Slots(words) = self.get(value)? else {
             return None;

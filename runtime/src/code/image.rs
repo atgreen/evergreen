@@ -26,6 +26,9 @@ impl Window {
         let mut pins = self.core_pins();
         let mut payload = Vec::new();
         if let Some(helpers) = self.helpers.as_ref() {
+            if !helpers.functions.is_empty() {
+                return Err("cannot dump dynamic function linkage".into());
+            }
             let recorded = helpers.recording.as_ref().ok_or("missing helper code")?;
             if recorded.len() != helpers.code.bodies.len() {
                 return Err("incomplete helper recording".into());
@@ -138,7 +141,8 @@ impl Window {
             previous = Some(slot);
             let removed = entry[2] != heap.nil();
             let pinned = if removed { entry[2] } else { entry[1] };
-            if !self.bodies.iter().any(|b| {
+            let helpers = arena.iter().flat_map(|a| a.code.bodies.iter());
+            if !self.bodies.iter().chain(helpers).any(|b| {
                 (std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize) == pinned
             }) || (removed && heap.objects.layout(entry[1]) != Some(CALLABLE_LAYOUT))
             {

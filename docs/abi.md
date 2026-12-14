@@ -478,10 +478,21 @@ Position and close use modes 9 and 10. Open files prevent core dumps.
 Writes are synchronous. Close releases the handle even on unwind.
 The bootstrap implementation does not roll back writes on abort.
 
+Primitive version 39 extends symbol-cell mode 11 to accept pinned
+bodies verified and installed by the current compiler arena. Existing
+slots retain their epoch and invalidation protocol. For a new name the
+arena owns a stationary pair of ordinary and SETF cells until window
+teardown. The symbol linkage word points at the ordinary cell. A moving
+symbol carries that raw address through evacuation. Only pinned bodies
+and zero can occupy these new cells. Mode 10 clears the cell to zero.
+A precompiled forward call resolves the definition at invocation time.
+Saved function objects keep their original body. Core dumping rejects
+arena-created linkage until it can be serialized and relocated.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 38. Layout 12 identifies packed bit vectors.
+primitive version 39. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

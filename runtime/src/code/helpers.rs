@@ -6,6 +6,9 @@ use crate::walk::CodeRange;
 pub(super) struct Arena {
     pub(super) code: Window,
     pub(super) recording: Option<Vec<Vec<u8>>>,
+    // Keys are pinned symbol identities or stable addresses of the pair
+    // for movable symbols. Only immutable native bodies may occupy them.
+    pub(super) functions: std::collections::BTreeMap<usize, Box<[AtomicUsize; 2]>>,
     used: u32,
     collections: std::cell::Cell<usize>,
     moves: std::cell::Cell<usize>,
@@ -40,6 +43,7 @@ impl Window {
         if self.helpers.is_none() {
             self.helpers = Some(Box::new(Arena {
                 code: Window::reserve(65536)?,
+                functions: Default::default(),
                 used: 0,
                 recording: None,
                 collections: Default::default(),

@@ -3,6 +3,16 @@
 (defvar *resident-session* nil)
 (defvar *pending-macros* nil)
 
+(defun publish-loaded-function (s name body)
+  ;; Keep calls through previously installed helpers late-bound too.
+  ;; Their fallback is FDEFINITION in the running image.
+  (let ((publish (private-helper-symbol (session-world s) "%PUBLISH-FUNCTION"))
+        (link (gethash name (session-helper-links s))))
+    (funcall (gethash publish (session-helpers s)) name body)
+    (remhash name (session-helpers s))
+    (when link (setf (car link) nil)))
+  name)
+
 (defun resident-session ()
   (or *resident-session*
       (let* ((s (cold-session)) (w (session-world s)))
@@ -11,7 +21,8 @@
           (setf (gethash pkg (world-names w)) (package-name pkg))
           (dolist (name (cons (package-name pkg) (package-nicknames pkg)))
             (setf (gethash name (world-packages w)) pkg)))
-        (setf (world-resident w) t
+        (setf (session-function-publisher s) #'publish-loaded-function
+              (world-resident w) t
               (world-feature-reader w) (lambda () *features*)
               *resident-session* s))))
 

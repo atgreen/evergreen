@@ -223,6 +223,13 @@
       (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
     (if writer (second name) name)))
 
+(defun %publish-function (name body)
+  (let ((symbol (%function-base name)) (writer (consp name)))
+    (%restore-function symbol writer body)
+    (unless (eq body (%read-function symbol writer))
+      (error "Cannot publish function ~S" name)))
+  name)
+
 (defun %fdefinition (name)
   (or (%read-function (%function-base name) (consp name))
       (error 'undefined-function :name name)))
