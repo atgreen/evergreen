@@ -4,7 +4,9 @@
 """Exercise threshold-driven publication in a --bundle --profile REPL."""
 import json
 from pathlib import Path
+import select
 import shutil
+import time
 import subprocess
 import tempfile
 
@@ -61,6 +63,62 @@ with tempfile.TemporaryDirectory() as directory:
                        '("3.3.7" "new version")', "3", "7", "NIL", '"STEP-TEST"',
                        '"STEP-TEST"', "9", "10"], out
         assert promoted == ({"ASDF/UPGRADE::ASDF-VERSION": 1024} if auto else {}), promoted
+
+    # A submitted job cannot publish until the next complete input.
+    # Redefine at that very input, before the owner can collect the result.
+    def background(redefine):
+        with subprocess.Popen([binary], cwd=work, env=dict(PATH="/nonexistent", HOME=str(work),
+                              EGCL_AUTO_T2="background"), stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            def evaluate(form):
+                print(form, file=proc.stdin, flush=True)
+                assert select.select([proc.stdout], [], [], 30)[0], form
+                value = proc.stdout.readline().strip()
+                assert value, (form, proc.poll())
+                return value
+
+            def completion():
+                deadline = time.monotonic() + 30
+                while not select.select([proc.stderr], [], [], 0.01)[0]:
+                    assert time.monotonic() < deadline, "background compiler stalled"
+                    assert evaluate("(+ 1 2)") == "3"
+                return proc.stderr.readline().strip()
+
+            try:
+                assert evaluate("(defparameter *old* #'asdf:asdf-version)") == "*OLD*"
+                assert evaluate("(loop repeat 1024 do (asdf:asdf-version))") == "NIL"
+                if redefine:
+                    assert evaluate('(defun asdf:asdf-version () "new")') == "ASDF/UPGRADE::ASDF-VERSION"
+                row = completion()
+                if redefine:
+                    assert row.startswith('T2-declined\t"ASDF/UPGRADE::ASDF-VERSION"') and "Stale" in row, row
+                else:
+                    assert row.startswith("T2\t") and row.endswith(
+                        '\t1\tbackground-entry\t1024\t"ASDF/UPGRADE::ASDF-VERSION"'), row
+                expected = '(1 "3.3.7" "new")' if redefine else '(2 "3.3.7" "3.3.7")'
+                assert evaluate("(list (egcl-ext:function-tier *old*) (funcall *old*) "
+                                "(asdf:asdf-version))") == expected
+                assert "egcl-t2" in {p.read_text().strip()
+                                     for p in Path(f"/proc/{proc.pid}/task").glob("*/comm")}
+                # The same worker must accept another job after either outcome.
+                assert evaluate(r"""(length (with-output-to-string (s)
+                  (uiop/launch-program::escape-sh-token-within-double-quotes
+                    (make-string 17000 :initial-element #\a) s)))""".replace("\n", " ")) == "17002"
+                row = completion()
+                assert "\tbackground-backedge\t" in row and row.endswith(
+                    '"UIOP/LAUNCH-PROGRAM::ESCAPE-SH-TOKEN-WITHIN-DOUBLE-QUOTES"'), row
+                assert evaluate("(egcl-ext:function-tier "
+                                "'uiop/launch-program::escape-sh-token-within-double-quotes)") == "2"
+                out, err = proc.communicate(":quit\n", timeout=30)
+                assert proc.returncode == 0 and not out, (out, err[:500])
+                rows = [row for row in err.splitlines() if not row.startswith("T1\t")]
+                assert not rows, rows
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    background(True)
+    background(False)
 
     # One invocation can also become hot via a loop. The next invocation
     # must run the installed T2 body and produce the same quoted string.

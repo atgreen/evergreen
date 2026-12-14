@@ -48,6 +48,18 @@ fn compile_linked(
         .map_err(load_error)?;
     let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
     let (definition, revision) = (meta.definition, meta.revision);
+    let bytes = emit_linked(w, compiler, definition, revision, name)?;
+    publish(w, job, &bytes)?;
+    Ok((definition, revision))
+}
+
+fn emit_linked(
+    w: &mut Window,
+    compiler: usize,
+    definition: u32,
+    revision: u32,
+    name: &str,
+) -> Response {
     let args = [(definition as usize) << 1, (revision as usize) << 1];
     // SAFETY: trusted image, fixnum arguments, no external heap roots.
     // Copy the returned object before entering managed code again.
@@ -69,35 +81,182 @@ fn compile_linked(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let body = verify(&bytes).map_err(load_error)?;
+    Ok(bytes)
+}
+
+fn publish(
+    w: &mut Window,
+    job: egcl_runtime::code::Compilation,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let body = verify(bytes).map_err(load_error)?;
     let id = w.install_compilation(&job, body).map_err(load_error)?;
-    w.promote(job, id).map_err(load_error)?;
-    Ok((definition, revision))
+    w.promote(job, id).map_err(load_error)
+}
+
+type Request = (u32, u32);
+type Response = Result<Vec<u8>, String>;
+
+pub(super) struct Worker {
+    requests: std::sync::mpsc::Receiver<Request>,
+    results: std::sync::mpsc::Sender<Response>,
+}
+
+impl Worker {
+    pub(super) fn run(self, w: &mut Window, names: &[String]) -> Completion {
+        let compiler = compiler_slot(names)?;
+        while let Ok((definition, revision)) = self.requests.recv() {
+            let slot = definition as usize - 1;
+            let result = emit_linked(w, compiler, definition, revision, &names[slot]);
+            if self.results.send(result).is_err() {
+                break;
+            }
+        }
+        Ok(None)
+    }
+}
+
+struct Pending {
+    ticket: egcl_runtime::code::Compilation,
+    definition: u32,
+    revision: u32,
+    heat: u32,
+    trigger: &'static str,
+}
+
+// Keep the ticket and all managed pointers on the application thread.
+// A single outstanding request bounds both queues, including on shutdown.
+struct Background {
+    sender: Option<std::sync::mpsc::Sender<Request>>,
+    results: std::sync::mpsc::Receiver<Response>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    pending: Option<Pending>,
+}
+
+impl Background {
+    fn start() -> Result<Self, String> {
+        let mut file = File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+        let (offset, true) = Window::application_footer(&mut file)
+            .map_err(|e| e.to_string())?
+            .ok_or("background T2 requires an embedded REPL")?
+        else {
+            return Err("background T2 requires an embedded REPL".into());
+        };
+        let (sender, requests) = std::sync::mpsc::channel();
+        let (results, receiver) = std::sync::mpsc::channel();
+        let worker = Worker { requests, results };
+        let thread = std::thread::Builder::new()
+            .name("egcl-t2".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                if let Err(e) = load(file, offset, false, Some(worker)) {
+                    eprintln!("T2 worker failed: {e}");
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            sender: Some(sender),
+            results: receiver,
+            thread: Some(thread),
+            pending: None,
+        })
+    }
+
+    fn submit(
+        &mut self,
+        w: &Window,
+        slot: usize,
+        trigger: &'static str,
+        heat: u32,
+    ) -> Result<(), String> {
+        let ticket = w
+            .begin_compilation(slot as u32, slot, &[])
+            .map_err(load_error)?;
+        let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
+        let (definition, revision) = (meta.definition, meta.revision);
+        self.sender
+            .as_ref()
+            .unwrap()
+            .send((definition, revision))
+            .map_err(|_| "compiler stopped")?;
+        self.pending = Some(Pending {
+            ticket,
+            definition,
+            revision,
+            trigger,
+            heat,
+        });
+        Ok(())
+    }
+
+    fn busy(&mut self, w: &mut Window, names: &[String]) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        if self.pending.is_none() {
+            return false;
+        }
+        let result = match self.results.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return true,
+            Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
+        };
+        let Pending {
+            ticket,
+            definition,
+            revision,
+            heat,
+            trigger,
+        } = self.pending.take().unwrap();
+        let name = &names[definition as usize - 1];
+        match result.and_then(|bytes| publish(w, ticket, &bytes)) {
+            Ok(()) => {
+                eprintln!("T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}")
+            }
+            Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+        }
+        false
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        drop(self.sender.take());
+        if self.thread.take().unwrap().join().is_err() {
+            eprintln!("T2 worker panicked");
+        }
+    }
+}
+
+fn compiler_slot(names: &[String]) -> Result<usize, String> {
+    names
+        .iter()
+        .position(|n| n == "EGCL.XC::COMPILE-LINKED-T2")
+        .ok_or_else(|| "missing resident T2 compiler".into())
 }
 
 /// Only one owner invokes managed code. Publish at most one new body
 /// per input boundary, after the REPL has released all stack roots.
 pub(super) struct ResidentTiering {
     compiler: usize,
+    background: Option<Background>,
     attempted: std::collections::BTreeSet<u32>,
 }
 
 impl ResidentTiering {
-    pub(super) fn new(w: &Window, names: &[String]) -> Result<Self, String> {
+    pub(super) fn new(w: &Window, names: &[String], background: bool) -> Result<Self, String> {
         if !w.has_profiles() {
             return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
         }
-        let compiler = names
-            .iter()
-            .position(|n| n == "EGCL.XC::COMPILE-LINKED-T2")
-            .ok_or("missing resident T2 compiler")?;
         Ok(Self {
-            compiler,
+            compiler: compiler_slot(names)?,
+            background: background.then(Background::start).transpose()?,
             attempted: Default::default(),
         })
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        if self.background.as_mut().is_some_and(|bg| bg.busy(w, names)) {
+            return;
+        }
         let mut sites = w.hot_sites();
         sites.sort_by_key(|(_, heat)| std::cmp::Reverse(*heat));
         for (site, heat) in sites {
@@ -121,6 +280,12 @@ impl ResidentTiering {
             } else {
                 "backedge"
             };
+            if let Some(bg) = &mut self.background {
+                if let Err(reason) = bg.submit(w, slot, trigger, heat) {
+                    eprintln!("T2-declined\t{name:?}\t{reason}");
+                }
+                break;
+            }
             match compile_linked(w, self.compiler, slot, name) {
                 Ok((definition, revision)) => {
                     eprintln!("T2\t{definition}\t{revision}\tauto-{trigger}\t{heat}\t{name:?}")
@@ -197,6 +362,7 @@ pub(super) fn save(
 
 pub(super) struct Restore {
     pub(super) repl: bool,
+    pub(super) worker: Option<Worker>,
     file: File,
     pub(super) compiler: u64,
     entry: usize,
@@ -219,7 +385,11 @@ impl Restore {
     }
 }
 
-pub(super) fn start(mut file: File, offset: u64, repl: bool) -> Completion {
+pub(super) fn start(file: File, offset: u64, repl: bool) -> Completion {
+    load(file, offset, repl, None)
+}
+
+fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Completion {
     // Only the embedded unit belongs to the running ELF. External --image
     // files still use a private copy for verification and linking.
     let executable = (offset != 0).then(Window::executable_bytes).flatten();
@@ -258,6 +428,7 @@ pub(super) fn start(mut file: File, offset: u64, repl: bool) -> Completion {
         Ok((
             code,
             Restore {
+                worker,
                 repl,
                 file,
                 compiler,

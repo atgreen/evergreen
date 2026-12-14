@@ -131,6 +131,8 @@ T2 can decline unsupported code. The
 [automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
 runs separately from the REPL. An [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
 can also promote hot functions from its saved application between inputs.
+Set `EGCL_AUTO_T2=background` on a `--bundle --profile` build to compile
+them on a dedicated thread while the REPL continues running.
 The [early SBCL comparison](bench/early.md)
 covers selected kernels on one machine. See the [validation plan](docs/validation.md)
 for broader performance and FASL loading goals.

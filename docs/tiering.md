@@ -262,9 +262,28 @@ current package and REPL history.
 
 [The automatic probe](../tests/asdf/auto.py) checks the threshold on
 ASDF-VERSION, a hot UIOP loop, redefinition and a repeated ASDF load.
-This pilot compiles synchronously between inputs. It does not interrupt
-a running loop, specialize from type samples, or promote definitions
-created later by the user or loaded from a FASL.
+The value `1` compiles synchronously for deterministic measurements.
+
+Use `EGCL_AUTO_T2=background target/release/egcl` with the same profile
+bundle to compile on the native `egcl-t2` thread. The worker restores
+a second copy of the embedded image with a private heap and code window.
+It skips application startup and never reads REPL input. This costs
+additional memory and image restore work. Process environment writes
+are disabled while using this mode because libc can read the environment
+on another thread.
+
+The owner retains the publication ticket and sends just the definition
+and revision. While one job is outstanding, each complete input checks
+for a result without blocking. The owner verifies the returned object
+bytes and checks the captured generation and bindings before publishing.
+A redefinition while the job was pending leaves the old reference on T1
+and the new binding intact. Successful rows use `background-entry` or
+`background-backedge`. On exit the owner disconnects and joins the worker,
+discarding unpublished results. The automatic probe exercises both
+outcomes followed by a second job on the same thread.
+
+Neither mode interrupts a running loop, specializes from type samples,
+or promotes definitions created later by the user or loaded from a FASL.
 
 ### Native profile collection
 

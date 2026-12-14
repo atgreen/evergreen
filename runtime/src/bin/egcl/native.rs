@@ -896,17 +896,22 @@ fn execute(
     for (symbol, slot, writer) in links {
         w.link_function(symbol, slot, writer).map_err(load_error)?;
     }
-    // SAFETY: The bootstrap CLI runs on one thread. Its stage-zero
-    // compiler is a separate process, with a separate environment.
-    if !unsafe { w.configure_bridges() } {
-        unsafe { w.enable_environment_writes() };
+    let worker = application.as_ref().is_some_and(|app| app.worker.is_some());
+    let background = application.as_ref().is_some_and(|app| app.repl)
+        && env::var("EGCL_AUTO_T2").as_deref() == Ok("background");
+    // SAFETY: only the application invokes bridges. Process environment
+    // mutation is restricted to single-threaded CLI configurations.
+    if !worker {
+        if !unsafe { w.configure_bridges() } && !background {
+            unsafe { w.enable_environment_writes() };
+        }
+        w.enable_directory_changes();
+        w.enable_directory_removal();
+        w.enable_directory_creation();
+        w.enable_file_output();
+        w.enable_file_management();
+        w.enable_subprocesses();
     }
-    w.enable_directory_changes();
-    w.enable_directory_removal();
-    w.enable_directory_creation();
-    w.enable_file_output();
-    w.enable_file_management();
-    w.enable_subprocesses();
     w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
     w.install_symbol_names(&symbols, &bare_names);
     if first {
@@ -945,11 +950,14 @@ fn execute(
     let mut resident_tiering = None;
     let entry = if let Some(app) = &mut application {
         let start = app.restore(w, count)?;
-        if app.repl && env::var("EGCL_AUTO_T2").as_deref() == Ok("1") {
+        if let Some(worker) = app.worker.take() {
+            return worker.run(w, &names);
+        }
+        if app.repl && (background || env::var("EGCL_AUTO_T2").as_deref() == Ok("1")) {
             if env::var_os("EGCL_FORCE_T2").is_some() {
                 return Err("choose either EGCL_AUTO_T2 or EGCL_FORCE_T2".into());
             }
-            resident_tiering = Some(application::ResidentTiering::new(w, &names)?);
+            resident_tiering = Some(application::ResidentTiering::new(w, &names, background)?);
         }
         if let Ok(request) = env::var("EGCL_FORCE_T2") {
             application::force_t2(w, &names, &request)?;
