@@ -179,6 +179,107 @@
                            :blocks blocks :sites sites
                            :single-runs (and singles (single-runs (cfg-core cfg) singles sites)))))
 
+(defun fixnum-dependencies (machine root)
+  "Find entry checks sufficient for ROOT to be a fixnum on normal paths.
+All incoming values of a phi must qualify, including every backedge."
+  (let ((pending (list root)) (seen (make-hash-table)) checks)
+    (loop while pending for name = (pop pending)
+          for origin = (ssa-name-origin name)
+          unless (gethash name seen) do
+            (setf (gethash name seen) t)
+            (cond
+              ((eq origin :entry) (push (ssa-name-variable name) checks))
+              ((eq origin :phi)
+               (let* ((b (ssa-name-block name)) (i (position name (bb-parameters b))))
+                 (dolist (edge (bb-incoming b))
+                   (push (nth i (arc-arguments edge)) pending))))
+              ((and (instruction-p origin) (eq :copy (instruction-op origin)))
+               (push (first (instruction-inputs origin)) pending))
+              ((and (instruction-p origin)
+                    (let ((op (gethash (instruction-id origin) (machine-function-sites machine))))
+                      (and op (eq origin (machine-op-source op))
+                           (member (machine-op-opcode op)
+                                   '(:literal :logand :add :sub :guard-add :guard-sub))))))
+              (t (return-from fixnum-dependencies nil))))
+    (values t checks)))
+
+(defvar *hoist-loop-tests* t "Apply entry fixnum proofs to hot signed loop exits.")
+
+(defun sampled-loop-body-p (region body sites)
+  ;; A saved unit has tag samples but no branch histograms. An observed
+  ;; operation dominated by the body successor is evidence of traffic,
+  ;; never a proof about the comparison's operands.
+  (and sites
+       (loop for b in (natural-loop-blocks region)
+             thereis (and (dominates-block-p (arc-to body) b)
+                          (loop for inst in (bb-instructions b)
+                                thereis (gethash (instruction-id inst) sites))))))
+
+(defun hot-loop-tests (machine &optional sites)
+  ;; Select by observed trips. Proofs must still cover all predecessors.
+  (let ((tests (make-hash-table)))
+    (when *hoist-loop-tests*
+      (dolist (region (machine-function-regions machine))
+        (dolist (exit (natural-loop-exits region))
+          (let* ((block (arc-from exit))
+                 (test (car (last (bb-instructions block))))
+                 (op (and test (instruction-op test)))
+                 ;; Rotation reverses the branch. Counts still describe
+                 ;; the original comparison's body and exit edges.
+                 (body (find :next (bb-outgoing block)
+                             :key (lambda (edge) (comparison-edge op (arc-kind edge))))))
+            (when (and (member op '(:exit-ge :exit-lt))
+                       (eq :exit (comparison-edge op (arc-kind exit)))
+                       body (or (>= (or (arc-samples body) 0) 256)
+                                (sampled-loop-body-p region body sites)))
+              (setf (gethash test tests) t))))))
+    tests))
+
+(defun hoist-loop-guards (machine analysis &optional sites)
+  ;; Only ordinary fixed-arity entry dominates all operations here.
+  ;; Copies of an entry vector retain its immutable layout and length.
+  ;; Always read elements through the current (possibly relocated) owner.
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (arity (core-function-arity core))
+         (loops (make-hash-table)) (tests (hot-loop-tests machine sites)) vectors fixnums candidates)
+    (when (or (core-function-minimum core) (core-function-rest-p core)
+              (not (machine-function-regions machine)))
+      (return-from hoist-loop-guards machine))
+    (dolist (region (machine-function-regions machine))
+      (dolist (b (natural-loop-blocks region)) (setf (gethash b loops) t)))
+    (dolist (b (cfg-blocks cfg))
+      (when (gethash b loops)
+        (dolist (op (aref (machine-function-blocks machine) (bb-index b)))
+          (case (machine-op-opcode op)
+            (:guard-aref
+             (let* ((owner (copy-source (first (machine-op-inputs op))))
+                    (home (ssa-name-variable owner))
+                    (bounds (second (gethash (machine-op-source op)
+                                             (range-analysis-inputs analysis)))))
+               (when (and (= (machine-op-immediate op) egcl.abi::+simple-vector-layout+)
+                          (eq (ssa-name-origin owner) :entry) (< home arity)
+                          bounds (<= 0 (car bounds) (cdr bounds) #x3ffffffe))
+                 (let ((prior (assoc home vectors)) (size (1+ (cdr bounds))))
+                   (if prior (setf (cdr prior) (max size (cdr prior)))
+                       (push (cons home size) vectors)))
+                 (setf (machine-op-opcode op) :vector-read))))
+            (:template
+             (when (and (gethash (machine-op-source op) tests)
+                        (equal (machine-op-clobbers op) '(:flags)))
+               (push op candidates)))
+            ((:guard-add :guard-sub) (push op candidates))))))
+    (dolist (op candidates)
+      (loop for input in (machine-op-inputs op) for bit from 0 do
+        (multiple-value-bind (proved requirements) (fixnum-dependencies machine input)
+          (when (and proved (every (lambda (i) (and (< i arity) (not (assoc i vectors))))
+                                   requirements))
+            (dolist (i requirements) (pushnew i fixnums))
+            (setf (machine-op-fixnum-mask op)
+                  (logior (ash 1 bit) (machine-op-fixnum-mask op)))))))
+    (setf (machine-function-entry-checks machine)
+          (sort (append (mapcar #'list fixnums) vectors) #'< :key #'car))
+    machine))
+
 (defun build-selected-ssa (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group)
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate :group group)
     (select-machine-function cfg regions (and optimize analysis) target guard-fixnums)))

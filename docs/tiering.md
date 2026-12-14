@@ -363,6 +363,45 @@ On one Linux x86-64 machine the median paired guarded/generic ratios
 were 1.001 and 0.993 across two eight-pair runs. Neither run establishes
 a speedup.
 
+### Preloading a caller and checking loop guards
+
+Build an instrumented application with one additional trusted Lisp file.
+The builder reads the file in CL-USER after ASDF and before the REPL,
+then saves its definitions in the same linked unit. Use a named package
+for the functions to be promoted. The file path is relative to the
+repository root unless absolute. Building replaces the release REPL.
+
+```sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+python3 tests/asdf/loop-worker.py
+python3 bench/arithmetic/resident.py --saved-caller
+python3 bench/arithmetic/resident.py
+```
+
+A sampled arithmetic operation dominated by the loop's body successor
+can justify considering its signed exit test for optimization. This
+decision only estimates traffic. The compiler separately traverses
+all incoming SSA values, including backedges. For a fixed-arity
+function it can check initial arguments before the first effect and
+rely on successful checked arithmetic for subsequent iterations.
+Entry failure resumes T1 before any effect. The object verifier and
+liveness checks still cover the overflow exits.
+
+The Linux x86-64 probe reads actual T2 code from a perf jitdump using
+GNU objdump. It checks for a poll and overflow branch and rejects
+repeated tag tests in the accumulation loop. A float input must compute
+the right sum with exactly one counter increment. A second loop checks
+that both its caller and its UIOP callee reach T2.
+
+The timing script reports wall time and main-thread CPU time from Linux
+schedstat. The saved caller can promote alongside its callee. The
+default caller is defined at the REPL, where the caller stays in T1
+and uses different linkage. Keep those comparisons separate. On one
+busy machine, eight paired runs of the saved loop gave a median
+guarded/generic CPU ratio of 0.997 and guarded/instrumented-T1 ratio
+of 0.806. The first ratio provides no clear evidence for a benefit
+from speculation alone.
+
 ### Native profile collection
 
 On Linux x86-64, run a T1 training job with

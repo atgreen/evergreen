@@ -853,8 +853,8 @@
   (let ((core (linked-core definition revision)))
     (when core
       (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
-        (when observations
-          (let ((sites (make-hash-table)))
+        (let ((sites (and observations (make-hash-table))))
+          (when observations
             (loop for i from 0 below (length observations) by 3
                   for samples = (aref observations (+ i 2))
                   when (dominant-profile-p (aref observations (1+ i)) samples)
@@ -863,7 +863,10 @@
               (dolist (inst (bb-instructions block))
                 (when (and (member (instruction-op inst) '(:add :sub))
                            (gethash (instruction-id inst) sites))
-                  (setf (instruction-tag-hint inst) '((0 0))))))))
-        (let* ((machine (select-machine-function cfg regions analysis :x64 (and observations :profile)))
-               (plan (attach-assignment (attach-liveness machine) (register-bank :x64))))
-          (coerce (emit-assigned-x64 plan) 'simple-vector))))))
+                  (setf (instruction-tag-hint inst) '((0 0)))))))
+          (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
+            ;; Check loop-invariant argument tags once before the first
+            ;; effect. Liveness accounts for the new recovery edges.
+            (when sites (hoist-loop-guards machine analysis sites))
+            (attach-assignment (attach-liveness machine) (register-bank :x64))
+            (coerce (emit-assigned-x64 machine) 'simple-vector)))))))

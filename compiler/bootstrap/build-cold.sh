@@ -10,9 +10,20 @@ heat=0
 bundle=0
 if [[ ${1:-} == --bundle ]]; then bundle=1; shift; fi
 if [[ ${1:-} == --profile ]]; then
-    [[ $# == 1 ]] || { echo "usage: $0 --profile" >&2; exit 2; }
     heat=1
     shift
+fi
+preload=()
+if [[ ${1:-} == --preload ]]; then
+    if [[ $bundle != 1 || $# != 2 || ! -f $2 || ! -r $2 ]]; then
+        echo "usage: $0 --bundle [--profile] --preload FILE" >&2
+        exit 2
+    fi
+    preload=("$2")
+    shift 2
+elif [[ $heat == 1 && $# != 0 ]]; then
+    echo "usage: $0 [--bundle] --profile [--preload FILE]" >&2
+    exit 2
 fi
 image=${1:-build/compiler.cold}
 mkdir -p "$(dirname "$image")"
@@ -46,7 +57,15 @@ if [[ $# == 0 || $bundle == 1 ]]; then
     image=$(realpath "$image")
     work=$(mktemp -d "$root/target/release/.asdf-repl.XXXXXXXX")
     trap 'rm -rf -- "$out" "$work"' EXIT
-    cat lisp/asdf.lisp compiler/bootstrap/asdf-repl.lisp >"$work/repl.lisp"
+    {
+        cat lisp/asdf.lisp
+        if (( ${#preload[@]} )); then
+            printf '\n(in-package :cl-user)\n'
+            cat -- "${preload[0]}"
+            printf '\n'
+        fi
+        cat compiler/bootstrap/asdf-repl.lisp
+    } >"$work/repl.lisp"
     (
         cd "$work"
         env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" \

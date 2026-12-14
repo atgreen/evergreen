@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Check the installed loop in a --profile --preload tests/asdf/loop-worker.lisp bundle."""
+from pathlib import Path
+import re
+import select
+import struct
+import subprocess
+import tempfile
+import time
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
+name = "LOOP-WORKER::ACCUMULATE-STEP"
+
+
+def installed(dump):
+    pos = 40
+    while pos < len(dump):
+        op, size = struct.unpack_from("<II", dump, pos)
+        assert op == 0 and size > 56 and pos + size <= len(dump)
+        end = dump.index(b"\0", pos + 56, pos + size)
+        if dump[pos + 56:end].decode() == "T2:" + name:
+            yield dump[end + 1:pos + size]
+        pos += size
+
+
+def check_loop(body, work):
+    path = work / "body"
+    path.write_bytes(body)
+    asm = subprocess.check_output(["objdump", "-b", "binary", "-mi386:x86-64",
+                                   "-D", path], text=True)
+    rows = [(int(pc, 16), text) for pc, text in
+            re.findall(r"^\s*([0-9a-f]+):\t[^\t\n]*\t(.+)$", asm, re.M)]
+    # Select the backwards edge that includes both the accumulation and
+    # the signed exit test. Cold stubs may also jump backwards.
+    loops = []
+    for pc, text in rows:
+        jump = re.fullmatch(r"jmp\s+0x([0-9a-f]+)", text)
+        if jump and (header := int(jump[1], 16)) < pc:
+            loop = [op for addr, op in rows if header <= addr <= pc]
+            if (loop and loop[0].startswith("cmp") and "0x50(%r15)" in loop[0]
+                    and any(op.startswith("jge ") for op in loop)
+                    and any(op.startswith("jo ") for op in loop)):
+                loops.append(loop)
+    [loop] = loops
+    assert not any("test" in op and "$0x1," in op for op in loop), loop
+    assert any(op.startswith("add ") for op in loop), loop
+    print(len(body), "bytes, checked overflow, poll and no repeated tag tests")
+
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    env = dict(PATH="/nonexistent", HOME=directory, EGCL_AUTO_T2="background",
+               EGCL_PERF_JITDUMP="profile.dump")
+    with subprocess.Popen([binary], cwd=work, env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        def call(form):
+            print(form, file=proc.stdin, flush=True)
+            assert select.select([proc.stdout], [], [], 15)[0], form
+            result = proc.stdout.readline().strip()
+            assert result, form
+            return result
+
+        try:
+            assert call(f"({name} 20000 1 2)") == "40001"
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{name})") == "1":
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            assert call(f"({name} 10 1 2)") == "21"
+            assert call(f"(egcl-ext:function-tier '{name})") == "2"
+            assert call(f"({name} 10 1 1.5)") == "16.0"
+            assert call("(symbol-value 'loop-worker::*calls*)") == "3"
+            assert call(f"(egcl-ext:function-tier '{name})") == "1"
+            # The caller and its separately compiled UIOP callee must
+            # both become eligible without a forced compilation request.
+            caller = "loop-worker::signal-loop"
+            target = "uiop/launch-program::%signal-to-exit-code"
+            assert call(f"({caller} 20000 7)") == "2560007"
+            deadline = time.monotonic() + 30
+            while call(f"(list (egcl-ext:function-tier '{caller}) "
+                       f"(egcl-ext:function-tier '{target}))") != "(2 2)":
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            assert call(f"({caller} 10000 7)") == "1280007"
+            _, err = proc.communicate(":quit\n", timeout=15)
+            assert proc.returncode == 0
+            assert sum(row.startswith("T2-backoff\t") and name in row
+                       for row in err.splitlines()) == 1, err[:500]
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    [body] = installed((work / "profile.dump").read_bytes())
+    check_loop(body, work)
