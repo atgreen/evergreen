@@ -100,13 +100,12 @@
     ("*READ-BASE*" 10) ("*READ-EVAL*" t) ("*READ-SUPPRESS*" nil)))
 
 ;;; Standard functions implemented as %NAME in a private library unit.
-;;; One row per library: (KEY [:helpers] NAME ...). The table drives the
-;;; CL export, LIBRARY-BINDING routing and, for rows marked :HELPERS,
-;;; the host's compile-time helper for the same name. Rows whose
-;;; arguments include function designators omit :HELPERS until each
-;;; designator is translated like MEMBER-IF.
+;;; One row per library: (KEY [MARKER] ENTRY ...). The table drives the
+;;; CL export, LIBRARY-BINDING routing and the host's compile-time
+;;; helper for each name. Rows marked :DESIGNATORS take function
+;;; designators, which their helpers translate like MEMBER-IF's.
 (defparameter *library-functions*
-  '((:sequence :helpers "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST"
+  '((:sequence "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST"
      "GET-PROPERTIES" "FILL"
      "CHAR-INT" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P" "ALPHA-CHAR-P" "ALPHANUMERICP"
      "GRAPHIC-CHAR-P" "STANDARD-CHAR-P" "DIGIT-CHAR" "CHAR-NAME" "NAME-CHAR"
@@ -115,7 +114,7 @@
      "STRING/=" "STRING<=" "STRING>" "STRING>=" "STRING-NOT-EQUAL" "STRING-LESSP"
      "STRING-GREATERP" "STRING-NOT-GREATERP" "STRING-NOT-LESSP"
      "STRING-CAPITALIZE" "NSTRING-UPCASE" "NSTRING-DOWNCASE" "NSTRING-CAPITALIZE")
-    (:sequence "MAPCAN" "MAPCON" "MAPL" "MAPLIST"
+    (:sequence :designators "MAPCAN" "MAPCON" "MAPL" "MAPLIST"
      "ASSOC-IF" "ASSOC-IF-NOT" "RASSOC" "RASSOC-IF" "RASSOC-IF-NOT" "MEMBER-IF-NOT"
      "SUBST" "SUBST-IF" "SUBST-IF-NOT" "NSUBST" "NSUBST-IF" "NSUBST-IF-NOT"
      "SUBLIS" "NSUBLIS" "TREE-EQUAL" "UNION" "NUNION" "SUBSETP"
@@ -123,7 +122,7 @@
      "FIND-IF-NOT" "POSITION-IF-NOT" "COUNT-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT"
      "COMPLEMENT" "NOTANY" "NOTEVERY" "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT"
      "MISMATCH" "MERGE")
-    (:number :helpers "NUMBERP" "REALP" "RATIONALP" "FLOATP" "TRUNCATE" "REM" "FLOOR" "ROUND"
+    (:number "NUMBERP" "REALP" "RATIONALP" "FLOATP" "TRUNCATE" "REM" "FLOOR" "ROUND"
      "SIGNUM" "CONJUGATE" "RATIONALIZE" "ISQRT" "LCM" "LOGCOUNT" "LOGEQV" "LOGNAND" "LOGNOR"
      "LOGANDC1" "LOGORC1" "LOGORC2" "LOGTEST" "BYTE-SIZE" "BYTE-POSITION" "MASK-FIELD"
      "LDB-TEST" "DEPOSIT-FIELD" "DPB" "BOOLE" "FLOAT-RADIX"
@@ -135,13 +134,13 @@
      "SPECIAL-OPERATOR-P" "COMPILED-FUNCTION-P" "GENTEMP" "FIND-ALL-SYMBOLS" "APROPOS-LIST"
      "APROPOS" "SOFTWARE-TYPE" "SOFTWARE-VERSION" "MACHINE-INSTANCE" "MACHINE-VERSION"
      "MACHINE-TYPE" "LONG-SITE-NAME" "SHORT-SITE-NAME" "FUNCTION-LAMBDA-EXPRESSION"
-     "FILE-AUTHOR" "UPGRADED-COMPLEX-PART-TYPE")
+     "FILE-AUTHOR" "UPGRADED-COMPLEX-PART-TYPE" ("REQUIRE" "%REQUIRE-MODULE")
+     "MAKE-ECHO-STREAM" "ECHO-STREAM-INPUT-STREAM" "ECHO-STREAM-OUTPUT-STREAM")
     (:hash "SXHASH" "HASH-TABLE-REHASH-SIZE" "HASH-TABLE-REHASH-THRESHOLD")
     (:input "UNREAD-CHAR" "LISTEN" "READ-CHAR-NO-HANG" "CLEAR-INPUT" "FILE-LENGTH"
      "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P" "Y-OR-N-P" "YES-OR-NO-P"
      "FILE-STRING-LENGTH" "STREAM-EXTERNAL-FORMAT")
     (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK")
-    (:mop :helpers)
     (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
      "WRITE-TO-STRING" "CLEAR-OUTPUT" "DESCRIBE" "INSPECT" "ROOM" "DRIBBLE" "ED"
      "PPRINT-FILL" "PPRINT-LINEAR" "PPRINT-TABULAR" "PPRINT-NEWLINE" "PPRINT-INDENT"
@@ -155,8 +154,22 @@
     ("BOOLE-NAND" 10) ("BOOLE-NOR" 11) ("BOOLE-ANDC1" 12) ("BOOLE-ANDC2" 13)
     ("BOOLE-ORC1" 14) ("BOOLE-ORC2" 15)))
 
+;;; An entry is a name, or (NAME PRIVATE-NAME) when %NAME is taken.
+(defun library-entry-name (entry)
+  (if (consp entry) (car entry) entry))
+
+(defun library-function-entry (op)
+  (dolist (row *library-functions*)
+    (dolist (entry (cdr row))
+      (when (equal op (library-entry-name entry))
+        (return-from library-function-entry (values entry (car row)))))))
+
 (defun library-function-key (op)
-  (car (find-if (lambda (row) (member op (cdr row) :test #'equal)) *library-functions*)))
+  (nth-value 1 (library-function-entry op)))
+
+(defun library-private-name (op)
+  (let ((entry (library-function-entry op)))
+    (if (consp entry) (second entry) (concatenate 'string "%" op))))
 
 (defun library-function-package (w op)
   (case (library-function-key op)
@@ -171,9 +184,15 @@
     (:input (world-input-package w))
     (:reader (world-reader-package w))))
 
-(defun library-helper-names ()
+(defun library-row-entries (row)
+  ;; Entries are strings or lists. Markers are the only symbols.
+  (loop for entry in (cdr row) unless (symbolp entry) collect entry))
+
+(defun library-helper-names (&optional designators)
   (loop for row in *library-functions*
-        when (eq (cadr row) :helpers) append (cddr row)))
+        when (eq designators (eq (cadr row) :designators))
+          append (loop for entry in (library-row-entries row)
+                       collect (library-entry-name entry))))
 
 (defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :evaluator evaluator
@@ -200,8 +219,8 @@
     (dolist (setting (append *io-defaults* *file-defaults*)) (export (intern (car setting) cl) cl))
     (dolist (row *library-constants*) (export (intern (car row) cl) cl))
     (dolist (row *library-functions*)
-      (dolist (name (cdr row))
-        (when (stringp name) (export (intern name cl) cl))))
+      (dolist (entry (library-row-entries row))
+        (export (intern (library-entry-name entry) cl) cl)))
     (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
                     "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING" "READ-PRESERVING-WHITESPACE"
                     "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"
@@ -226,7 +245,7 @@
                     "MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
                     "TWO-WAY-STREAM-OUTPUT-STREAM" "MAKE-SYNONYM-STREAM" "SYNONYM-STREAM-SYMBOL"
                     "INPUT-STREAM-P" "OUTPUT-STREAM-P"
-                    "TWO-WAY-STREAM" "SYNONYM-STREAM" "STREAM" "STREAMP" "STREAM-ERROR" "STREAM-ERROR-STREAM" "END-OF-FILE"
+                    "TWO-WAY-STREAM" "ECHO-STREAM" "SYNONYM-STREAM" "STREAM" "STREAMP" "STREAM-ERROR" "STREAM-ERROR-STREAM" "END-OF-FILE"
                     "PRINT-NOT-READABLE" "PRINT-NOT-READABLE-OBJECT"
                     "PRINT-OBJECT" "PRINT-UNREADABLE-OBJECT" "*PRINT-READABLY*" "*PRINT-ESCAPE*"
                     "WITH-OUTPUT-TO-STRING" "MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING" "PRINC" "WRITE-CHAR" "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "FRESH-LINE" "TERPRI"

@@ -315,10 +315,19 @@
       (install-list-helpers s #'helper)
       (install-numeric-helpers #'helper)
       (install-scan-helpers s #'helper)
-      ;; Table rows whose arguments are plain data share host semantics.
+      ;; Library table functions share host semantics at compile time.
       (dolist (name (library-helper-names))
         (let ((sym (find-symbol name "COMMON-LISP")))
           (when (and sym (fboundp sym)) (helper name (symbol-function sym)))))
+      ;; Resolve symbol designators among higher-order arguments.
+      (dolist (name (library-helper-names t))
+        (let ((sym (find-symbol name "COMMON-LISP")))
+          (when (and sym (fboundp sym))
+            (let ((fn (symbol-function sym)))
+              (helper name (lambda (&rest args)
+                             (apply fn (mapcar (lambda (x) (if (and x (symbolp x) (not (keywordp x)))
+                                                               (helper-designator s x) x))
+                                               args))))))))
       (helper "REDUCE" #'reduce)
       (helper "SUBSTITUTE" #'substitute)
       (helper "READ-FROM-STRING"

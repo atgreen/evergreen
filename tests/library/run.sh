@@ -7,6 +7,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 egcl=${EGCL:-target/release/egcl}
 status=0
+sbcl --script compiler/bootstrap/library-helpers.lisp --check || status=1
 cases=("$@")
 [[ ${#cases[@]} -eq 0 ]] && cases=(tests/library/*.lisp)
 for file in "${cases[@]}"; do
