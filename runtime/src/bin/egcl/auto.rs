@@ -7,6 +7,7 @@ pub(super) struct Owner<'a> {
     output: &'a mut dyn Read,
     slots: Vec<usize>,
     min_samples: u32,
+    offset: usize,
 }
 
 fn word(pipe: &mut dyn Read) -> Result<usize, String> {
@@ -49,11 +50,16 @@ pub(super) fn start(
         );
     }
     let min_samples = word(output)? as u32;
+    let offset = std::env::var("EGCL_T2_OFFSET")
+        .unwrap_or_else(|_| "0".into())
+        .parse()
+        .map_err(|_| "invalid EGCL_T2_OFFSET")?;
     let owner = Owner {
         input,
         output,
         slots,
         min_samples,
+        offset,
     };
     execute(
         &unit,
@@ -94,7 +100,9 @@ impl Owner<'_> {
             let bytes = frame(self.output, size)?;
             let candidate = verify(&bytes).map_err(load_error)?;
             let exits = candidate.frame_exits();
-            let id = w.install_compilation(&job, candidate).map_err(load_error)?;
+            let id = w
+                .install_compilation_at_offset(&job, candidate, self.offset)
+                .map_err(load_error)?;
             w.promote(job, id).map_err(load_error)?;
             if trace {
                 eprintln!(

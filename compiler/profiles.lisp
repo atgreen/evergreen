@@ -485,6 +485,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                 (list :definition def :revision 1 :declined (decline-operation c)
                       :site (decline-site c))))))))
 
+(defvar *direct-self-calls* t "Allow checked direct recursion in the profile driver.")
+
 (defun profiled-self-sites (machine snapshot)
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (token (logior (ash (cfg-definition cfg) 32) (cfg-revision cfg))))
@@ -509,7 +511,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                  (bytes (handler-case
                             (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
                                                                    :speculate speculate)))
-                              (if (and speculate (eq (machine-function-target machine) :x64))
+                              (if (and speculate *direct-self-calls*
+                                       (eq (machine-function-target machine) :x64))
                                   (emit-assigned-x64 machine :self-sites
                                                      (profiled-self-sites machine snapshot))
                                   (emit-assigned-for machine)))

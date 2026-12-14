@@ -17,7 +17,9 @@ Between invocations it checks user definitions for 1,024 entries or
 Compilation blocks this boundary while the host emits a body. The
 owner verifies and installs it against the original binding. No
 replay of user definitions, speculative inlining or OSR is involved.
-`auto-generic` uses the same weights without arithmetic speculation.
+`auto-generic` uses the same weights without arithmetic or direct-call
+speculation. Set `EGCL_DISABLE_DIRECT_SELF_CALLS=1` under `auto` to
+keep the arithmetic guards alone.
 Successful publication ends training for that definition in this driver.
 
 In the example, T1 sees 3,193 entries followed by 21,891 more. Assigned
@@ -142,6 +144,50 @@ can also skip recursive work. Measure that separately from call cost.
 Evergreen's [30 ms versus 33 ms report](https://github.com/atgreen/evergreen/blob/c0926876/tests/benchmarks/results/2026-10-14-fib-range-proofs.md)
 used FIB(35), a bounded parameter and a tuned SBCL unsigned helper
 at safety 0. It cannot establish a win on this undeclared workload.
+
+### Placement-controlled self calls
+
+Run the following on an available logical CPU. Supply the same release
+binary throughout and keep other work off that CPU.
+
+```sh
+python3 bench/fib/auto.py 6 --pairs > build/fib-pairs.csv
+python3 bench/fib/pairs.py build/fib-pairs.csv
+```
+
+Each pair starts two fresh EGCL processes with automatic arithmetic
+specialization. Only the direct-call optimization (including argument
+forwarding) changes. The driver verifies both calls in the installed
+assembly, one overflow branch, integer answers, twelve deoptimizations
+on a float and successful recovery. It times nine warm FIB(27) calls
+per process, then runs the SBCL control. Each of four T2 page offsets
+appears once in each run order. The SBCL layout is uncontrolled.
+
+Compare the medians within each process, then take the geometric mean
+of the direct/indirect ratios. Resample the four placements, keeping
+the two orderings together. The descriptive interval uses all 256
+ordered bootstrap samples. Four placements provide limited evidence.
+The calls within a process share code and do not count as independent
+experiments. This experiment does not satisfy the larger thesis gate.
+
+In the [first eight pairs](auto-pairs-x64.csv) the direct variant won
+all eight comparisons on both clocks. The median within-pair ratio was
+0.9653 for CPU time and 0.9738 for wall time. Use these to describe the
+typical change. Pair 5 at offset 32 had an unusually slow indirect
+process (5.210 ms CPU versus 2.180 ms for the other indirect process
+at that offset). Its cause is unknown. All samples remain included.
+
+| Metric | Indirect | Direct | SBCL |
+| --- | ---: | ---: | ---: |
+| Median of process medians, CPU ms | 2.201 | 2.116 | 1.636 |
+| Median of process medians, wall ms | 2.223 | 2.157 | 1.641 |
+
+The outlier strongly influences the geometric mean. Direct/indirect
+CPU ratios at offsets 0, 16, 32 and 48 were 0.967, 0.946, 0.622 and
+0.977 respectively. The overall geometric mean was 0.864 with a
+descriptive placement bootstrap interval of [0.695, 0.972]. The
+paired geometric mean for direct/SBCL was 1.290 on CPU and 1.305 on
+wall time. Results apply to this host and undeclared recursive kernel.
 
 ## Declared argument with forced compilation
 

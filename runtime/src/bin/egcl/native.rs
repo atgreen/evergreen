@@ -83,7 +83,9 @@ Usage: egcl [--repl [IMAGE [CORE]]]
 Use -- after script or cold-file operands to supply application arguments.
 --profile collects a T1 sample batch on stderr.
 --tier auto starts scripts in T1. Separate calls with --next to promote
-hot definitions between calls. auto-generic disables arithmetic speculation.
+hot definitions between calls. auto-generic disables arithmetic and self-call speculation.
+EGCL_DISABLE_DIRECT_SELF_CALLS=1 retains arithmetic speculation alone in auto.
+EGCL_T2_OFFSET selects a byte offset within the page for promotion experiments.
 --disassemble prints installed code for the requested entry without invoking it.
 EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
@@ -156,6 +158,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         );
         if adaptive(tier) {
             program.extend_from_slice(b"(setf *profile-receiver* #'serve-hot-entries)\n");
+            if env::var("EGCL_DISABLE_DIRECT_SELF_CALLS").as_deref() == Ok("1") {
+                program.extend_from_slice(b"(setf *direct-self-calls* nil)\n");
+            }
         }
     }
     for (name, source) in [
