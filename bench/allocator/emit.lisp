@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Write binary and assembly comparison streams, one per backend.
 (load "bench/allocator/setup.lisp")
 (in-package #:egcl.xc)

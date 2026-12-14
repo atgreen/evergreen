@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Regenerate with sbcl --script abi/case-table.lisp UnicodeData.txt
 ;;; Use Unicode 18.0.0. Do not inherit the bootstrap Lisp's case rules.
 (let ((upper (make-hash-table)) (lower (make-hash-table)))

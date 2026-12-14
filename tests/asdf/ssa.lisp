@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;; Exercise the same optimizer and verifier as the hosted pipeline. Use
 ;; no source files, preselected slots, or SBCL-side graph construction.
 (let ((n (length (aref (symbol-value 'egcl.xc::*linked-core*) 1)))

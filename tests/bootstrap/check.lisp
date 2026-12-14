@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (in-package #:eg2.bootstrap.corpus)
 (assert (not (fboundp 'phase-only)))
 (assert (equal (run) '(91 10 6 7 11 16 9 t :caught 2 1)))

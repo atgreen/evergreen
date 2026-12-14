@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Array functions for the target vector library. The runtime has
 ;;; rank-one arrays only, so every array is a vector here. Like
 ;;; vectors.lisp, use TYPEP ranges rather than generic comparisons: the

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (mapcar #'list '(1 2) '(3 4))
 (copy-list '(1 2 3))
 (mapcan (lambda (x) (list x x)) '(1 2 3))

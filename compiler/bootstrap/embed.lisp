@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Stage zero embeds the target sources for on-demand cold linking.
 (format t "(in-package #:egcl.xc)~%")
 (dolist (group '((reader "reader") (syntax "../compiler/bootstrap/reader") (package "packages" "pathnames" "system") (repl "repl") (mop "classes" "characters" "mop") (input "input") (number "numbers" "integers")

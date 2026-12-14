@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;; Run the general loop and range pipeline against all linked bodies.
 (let ((n (length (aref (symbol-value 'egcl.xc::*linked-core*) 1)))
       (loops 0) (safe 0) (constants 0))

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Ordinary DEFSTRUCT definitions in the target world. Plans are Lisp
 ;;; data so the first layouts can describe the compiler's own structures.
 (in-package #:egcl.xc)

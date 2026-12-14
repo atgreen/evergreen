@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 // Both native backends consume the same little-endian heap fixtures.
 // The read operation has no poll, so these owners never enter a GC map.
 use egcl_runtime::{abi::*, code::Window};

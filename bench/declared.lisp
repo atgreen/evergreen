@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;; Equal source for both compilers. Ordinary vectors still have tagged elements.
 (defun bench-inc (x delta)
   (declare (type fixnum x delta))

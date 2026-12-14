@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Shared by the cross-compiler and the native image. Each bit denotes
 ;;; one disjoint region: standard, remaining Latin-1, extended, other.
 (defun %character-type-mask (name)

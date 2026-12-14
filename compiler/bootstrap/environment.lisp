@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Target lexical overlays. Never ask the bootstrap host to resolve a
 ;;; target name. Copies share the unchanged tails of their association lists.
 (in-package #:egcl.xc)

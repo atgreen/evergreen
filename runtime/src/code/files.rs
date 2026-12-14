@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Synchronous file access for the bootstrap. Handles belong to one
 //! window, contain no Lisp pointers and are never reused while it lives.
 use std::{

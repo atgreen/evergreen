@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Specialized T2 for Linux s390x. Load after x64.lisp, regalloc.lisp
 ;;; and template-s390x.lisp. This mirrors X64-BODY: R2 is the working
 ;;; register and primary result like RAX, R8 is the scratch like R11,

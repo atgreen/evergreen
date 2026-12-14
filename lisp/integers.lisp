@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Integer and rational functions for the target number library.
 ;;; Fixnum arguments are complete. A ratio argument is reduced to an
 ;;; integer division of cross products. Floats wait for float lowering.

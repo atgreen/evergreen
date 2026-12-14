@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun main ()
   (let* ((base (make-array 10 :initial-element 0 :adjustable t :fill-pointer 1))
          (view (make-array 5 :displaced-to base :displaced-index-offset 3))

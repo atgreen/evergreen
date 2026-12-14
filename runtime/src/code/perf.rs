@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Linux perf map and jitdump v1. Report the relocated RX bytes, not
 //! the object file. The executable file mapping advertises the dump to perf.
 use std::{

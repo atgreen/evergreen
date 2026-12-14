@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Physical allocation deals in selected tagged operands. Effect and
 ;;; packet names still belong to the source graph and recovery states.
 (in-package #:egcl.xc)

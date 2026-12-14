@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Fallbacks for calls left intact by the shared compiler macros.
 (defun %scan (kind item seq predicate key test negate start end backwards)
   (let* ((length (length seq))

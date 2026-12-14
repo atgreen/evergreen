@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (let ((*readtable* (copy-readtable))) (set-macro-character #\! (lambda (s c) (declare (ignore c)) (list :bang (read s t nil t)))) (list (read-from-string "!foo") (read-from-string "(a!b c)")))
 (let ((*readtable* (copy-readtable))) (set-macro-character #\! (lambda (s c) (declare (ignore c)) (list :bang (read s t nil t))) t) (read-from-string "(a!b !c)"))
 (let ((*readtable* (copy-readtable))) (set-macro-character #\} (lambda (s c) (declare (ignore s c)) :close)) (read-from-string "(a b} c)"))

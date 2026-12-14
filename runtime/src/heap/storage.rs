@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! An owned allocation or an exclusive range of a private file mapping.
 //! A clone during evacuation always creates fresh, independent storage.
 use std::ops::{Deref, DerefMut};

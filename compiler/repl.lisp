@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; The reader and compiler keep their own world across entries. Only
 ;;; changed verified code and new literal roots enter the user window.
 (in-package #:egcl.xc)

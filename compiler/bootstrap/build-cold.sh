@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 # Assemble the standalone lambda compiler from complete top-level forms.
 # Stage zero uses SBCL. No source or host Lisp is needed to run the image.
 set -euo pipefail

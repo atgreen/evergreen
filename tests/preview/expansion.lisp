@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;; Distinguish all three expansion paths by their arithmetic.
 (defun combine (x y) (+ x y))
 (define-compiler-macro combine (x y) (list '- x y))

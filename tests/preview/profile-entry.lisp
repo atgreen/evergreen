@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun accumulate (xs n seed)
   (dotimes (i n seed)
     (setf seed (+ seed (aref xs (logand i 3))))))

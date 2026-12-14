@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; List, tree, alist and set functions for the sequence library.
 ;;; Several follow Evergreen lib/boot.lisp. Library units use explicit
 ;;; loops instead of EVERY with a #'PREDICATE argument (eg2-18gl).

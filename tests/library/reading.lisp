@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (with-input-from-string (s "(a b) 42 \"x\"") (list (read s) (read s) (read s) (read s nil :eof)))
 (with-input-from-string (s "foo bar") (list (read s) (read-char s)))
 (with-input-from-string (s "1 2 (3) ] tail") (list (read-delimited-list #\] s) (read s)))

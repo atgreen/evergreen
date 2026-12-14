@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Loaded first when a bootstrap Lisp other than SBCL runs the cross
 ;;; compiler, such as EGCL 0.0.10 on s390x. Such a host is not the target
 ;;; EGCL, so hide :EGCL from target-only branches and announce :EGCL-HOST

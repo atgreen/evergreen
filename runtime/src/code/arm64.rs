@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Linux AArch64 bootstrap transport. The Lisp encoder resolves local branches.
 //! The window owns named linkage, revocation and executable publication.
 use super::*;

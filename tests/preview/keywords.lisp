@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun probe (base &optional (offset 1) &rest all
               &key (x (+ base offset) xp) ((:second y) (if xp x (+ x 2)) yp)
               &aux (sum (+ x y)))

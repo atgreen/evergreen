@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; A cursor holds the string itself or a window-local octet file handle.
 ;;; Public string positions are relative to START.
 (defstruct (%input (:constructor %input (source start cursor end)) (:copier nil))

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;; SBCL controls. Keep the same loop bodies and mutable input as kernels.lisp.
 (declaim (ftype (function (fixnum fixnum) (values fixnum &optional)) bench-inc))
 (defun bench-inc (x delta)

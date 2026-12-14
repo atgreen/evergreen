@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Read the complete UIOP/PACKAGE bootstrap section in EGCL's target
 ;;; world. Only the initial package declarations run in this reader test.
 (load "compiler/bootstrap/world.lisp")

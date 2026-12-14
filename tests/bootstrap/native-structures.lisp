@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Copy complete declarations from the compiler into one target unit.
 ;;; The host reader only finds their boundaries. Never evaluate the
 ;;; compiler or use a host DEFSTRUCT expansion to generate target code.

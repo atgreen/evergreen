@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Inline job exits for Linux s390x. Load after inline.lisp and
 ;;; assigned-s390x.lisp. INLINE.LISP calls this only for s390x machines.
 (in-package #:egcl.xc)

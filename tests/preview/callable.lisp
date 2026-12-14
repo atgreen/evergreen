@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun first-pair (a b) (values a b))
 (defun reverse-pair (a b) (values b a))
 (defun deliver (fn a b) (funcall fn a b))

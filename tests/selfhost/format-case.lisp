@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun main ()
   (values (format nil "~@<Error in ~S: ~S is not a subclass of ~S~@:>" "probe" 'x 'y)
           (format nil "~@<~A~:>~^, ~A" 1 2)

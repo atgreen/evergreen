@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Linux s390x template subset. The EGC1 envelope stays little-endian.
 //! The text holds big-endian z/Architecture instructions. A fixup names
 //! the 32-bit immediate of a RIL instruction, two bytes after its start.

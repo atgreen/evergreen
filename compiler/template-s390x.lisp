@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Bootstrap T1 emitter for Linux s390x. Load after template.lisp.
 ;;;
 ;;; The frame contract matches the other targets: R11 holds FP, the

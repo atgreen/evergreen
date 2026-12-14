@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Assemble both candidates, check hot-path sizes and verify representative inputs."""
 from pathlib import Path
 import ctypes as c

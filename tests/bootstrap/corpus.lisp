@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Portable compiler input. Use a fresh image for each compile and load.
 (defpackage #:eg2.bootstrap.corpus (:use #:cl) (:export #:run))
 (in-package #:eg2.bootstrap.corpus)

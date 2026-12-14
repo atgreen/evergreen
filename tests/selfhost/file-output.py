@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Exercise UIOP's exclusive file protocol and the shared read/write cursor."""
 from pathlib import Path
 import subprocess

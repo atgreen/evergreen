@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (list (special-operator-p 'if) (special-operator-p 'let*) (special-operator-p 'car) (special-operator-p 'when))
 (list (compiled-function-p #'car) (compiled-function-p 'car))
 (let ((s (gentemp "ZQ"))) (list (symbolp s) (eq (symbol-package s) *package*) (string= "ZQ" (symbol-name s) :end2 2)))

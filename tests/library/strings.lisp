@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (char-int #\A)
 (list (upper-case-p #\A) (upper-case-p #\a) (lower-case-p #\a) (lower-case-p #\1))
 (list (both-case-p #\x) (both-case-p #\5) (both-case-p (code-char 955)))

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Optional integration. Read upstream source with the target reader, in
 ;;; a world using EGCL-CLTL2 instead of the upstream SBCL package imports.
 (load "expand.lisp")

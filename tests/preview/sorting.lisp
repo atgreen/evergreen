@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun main ()
   (let* ((v (make-array 5 :fill-pointer 3 :initial-element "z"))
          (tail (list 3)) (xs (append '(1 2) tail))

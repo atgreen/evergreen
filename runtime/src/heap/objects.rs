@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Variable-sized objects share forwarding and promotion. A layout number
 //! describes physical storage only. Lisp owns slot names and inheritance.
 use crate::{

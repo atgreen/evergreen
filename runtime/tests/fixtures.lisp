@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (in-package #:egcl.abi)
 (defun save-test (file definition revision arity homes operations &optional minimum rest-p)
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))

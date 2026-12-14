@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 // OS and toolchain smoke test, independent of the eventual Lisp runtime.
 use std::sync::mpsc::{sync_channel, TrySendError};
 use std::thread;

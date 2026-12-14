@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Loaded into both the bootstrap world and the target sequence library.
 (defun %size (n)
   (%require (typep n '(integer 0 4294967293)))

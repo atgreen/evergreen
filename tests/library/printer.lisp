@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (prin1-to-string (list "a" #\b 1/2 'x :k))
 (princ-to-string (list "a" #\b 1/2 'x))
 (write-to-string "q")

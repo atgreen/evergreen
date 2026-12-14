@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun collect-arguments (&rest arguments) arguments)
 
 (defun sample (first &optional (next (+ first 1) supplied) &rest tail &aux (head (car tail)))

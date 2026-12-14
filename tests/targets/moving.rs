@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 // Cross-linked against the runtime library, with no host Lisp in the process.
 use egcl_runtime::{code::Window, data::rational_parts};
 use std::fs::read;

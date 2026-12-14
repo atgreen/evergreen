@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Verify, install and execute the trusted local corpus from bench/templates.
 use egcl_runtime::{code::Window, object::verify};
 use std::{env, fs, time::Instant};

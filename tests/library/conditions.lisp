@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (handler-bind ((error (lambda (c) (continue c)))) (list (cerror "go on ~a" "bad ~a" 1) :after))
 (handler-case (cerror "c" "boom ~a" 2) (error (c) (princ-to-string c)))
 (handler-case (error 'type-error :datum 1 :expected-type 'string) (error (c) (let ((r (princ-to-string c))) (list (search "The value" r) (not (null (search "STRING" r)))))))

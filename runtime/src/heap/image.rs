@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Trusted, build-local heap snapshot. Pointer words carry a tagged ordinal
 //! on disk. The pinned prefix is supplied by the newly linked code window.
 //! No forwarding headers or address-dependent keys survive a dump.

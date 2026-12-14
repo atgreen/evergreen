@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Each bucket holds NIL or a global slot offset. Entry pages contain
 ;;; 256 records of four traced slots (hash, key, value, next). Bucket
 ;;; pages contain 1024 heads. Directories grow independently of pages.

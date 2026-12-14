@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Time Alexandria in fresh ASDF-ready processes. See tests/asdf/README.md for ports."""
 import argparse
 import csv

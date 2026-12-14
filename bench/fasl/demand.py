@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Measure distinct executed FASL bodies in a disposable Linux x86-64 build."""
 import argparse
 from pathlib import Path

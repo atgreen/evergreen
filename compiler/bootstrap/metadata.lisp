@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Binary graph sections for the bootstrap compiler. Nodes are numbered
 ;;; by literal-graph before descent, including private uninterned symbols.
 (in-package #:egcl.xc)

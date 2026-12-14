@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Pinned bootstrap storage for argument packets and immutable ratios.
 //! The handle owner must outlive every native use of its words.
 use crate::{abi::*, verify::header};

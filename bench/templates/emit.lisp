@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Warm cross-compiler emission from prebuilt core. Keep I/O off the clock.
 (load (second sb-ext:*posix-argv*))
 (load "compiler/core.lisp")

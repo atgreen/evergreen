@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Loaded after the cross-compiler and generated ABI definitions.
 (in-package #:egcl.xc)
 ;; Training loads the T1 compiler alone. T2 defines these dynamic switches.

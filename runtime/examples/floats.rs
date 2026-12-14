@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Run the single-float checks of runtime/tests/templates.rs on the
 //! fixtures that tests/targets/floats.lisp writes for the host target.
 use egcl_runtime::{code::Window, object::verify};

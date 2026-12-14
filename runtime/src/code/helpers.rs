@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Install target-emitted T1 helpers without mutating the active body's
 //! metadata or borrowing the running compiler's Window a second time.
 use super::*;

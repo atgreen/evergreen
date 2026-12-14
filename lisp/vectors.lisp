@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Layout 9. STORAGE is the immediate backing array. A NIL offset means
 ;;; owned storage, while displaced arrays may start at offset zero.
 (defstruct (%vector (:constructor %make (storage fill adjustable capacity offset))

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Control flow for the general optimizer. Source order establishes
 ;;; fallthrough only. No analysis relies on a label preceding its users.
 (in-package #:egcl.xc)

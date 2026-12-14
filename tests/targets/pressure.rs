@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 use egcl_runtime::{code::Window, data::rational_parts};
 
 // Long enough to span many occupancy words. Two GP registers force

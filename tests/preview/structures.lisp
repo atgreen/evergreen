@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defstruct (point (:constructor) (:constructor point (y x)))
   (x 1 :type fixnum) y (scale 3 :read-only t))
 (defun point-type (p) (typep p 'point))

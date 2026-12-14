@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun main (a &optional (b (+ a 1) bp) (c (if bp b 44) cp) &aux (d (+ a b)))
   (values a b bp c cp d))
 

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 /* Keep Evergreen's JNI implementation intact. Only this adapter knows
  * about the CLI's synchronous, NUL-separated UTF-8 argument protocol. */
 #include "native.c"

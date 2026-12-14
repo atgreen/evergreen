@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Cold-path dispatch for cooperative transfers. A landing is local to
 //! the owning frame. No instruction address or Rust stack is unwound here.
 use super::{

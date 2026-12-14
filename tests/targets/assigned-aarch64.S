@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 #include "abi.h"
 .equ calls, EGCL_EXEC_INLINE_DATA+8
 .equ helpers_run, calls+8

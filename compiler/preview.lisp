@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; The preview runs this cross-compiler on the bootstrap host. The only
 ;;; output on fd 1 is a private stream of names and native EGC1 bodies.
 (in-package #:egcl.xc)

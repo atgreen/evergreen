@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (namestring (merge-pathnames "c.lisp" "/a/b/"))
 (namestring (merge-pathnames "x/c.lisp" "/a/b/d.txt"))
 (namestring (merge-pathnames "/abs/c" "/a/b/d.txt"))

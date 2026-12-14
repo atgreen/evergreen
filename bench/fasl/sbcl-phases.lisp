@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Linux CLOCK_MONOTONIC (1) or CLOCK_THREAD_CPUTIME_ID (3).
 (in-package #:cl-user)
 (defvar *probe-clock* 1)

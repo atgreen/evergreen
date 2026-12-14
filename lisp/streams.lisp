@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Store completed writes in reverse order. Drain into a single fresh
 ;;; string, copying from the end so no temporary reversal is needed.
 (defstruct (%output (:constructor %open (&optional target)) (:copier nil))

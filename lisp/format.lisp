@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Bootstrap FORMAT. Literal controls use the same operation list, supplied
 ;;; by the front end. No stream writes occur until the whole control succeeds.
 

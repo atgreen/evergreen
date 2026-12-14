@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Stack-assigned T2 for Linux s390x. Load after select.lisp and
 ;;; template-s390x.lisp. Every SSA value keeps its home, so phi shuffles
 ;;; and synthetic preheaders are empty and resume keys stay in source

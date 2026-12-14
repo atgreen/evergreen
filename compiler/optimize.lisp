@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; SSA for fixed-home core. All control transfers target explicit labels.
 ;;; A label initially has a phi per home and one for the effect chain.
 ;;; Backedges are linked after the linear scan, before tracing live values.

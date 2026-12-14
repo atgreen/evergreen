@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Write the single-float fixtures that runtime/tests/templates.rs checks
 ;;; on x86-64, for either target, for runtime/examples/floats.rs.
 ;;; sbcl --script floats.lisp ABI.LISP TARGET OUTPUT-DIRECTORY/

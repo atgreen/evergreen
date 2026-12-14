@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Bootstrap class identities. The host supplies the translation from
 ;;; syntax names to target symbols. Native calls use identity translation.
 (defstruct (%meta (:constructor %new-meta (name)) (:copier nil))

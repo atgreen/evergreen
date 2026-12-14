@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Worker jobs carry window-local indices and generations. Only the
 //! window owner touches executable memory or publishes a callable entry.
 use super::{Destination, LoadError, Ordering, Verified, Window};

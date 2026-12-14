@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Operand roles are in source order. :inputs and :outputs consume the
 ;;; remaining homes, :parameters preserves a list of immediates. An :empty
 ;;; destination explicitly discards the primary in the call encoding.

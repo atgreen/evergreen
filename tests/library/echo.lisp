@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (let* ((out (make-string-output-stream)) (e (make-echo-stream (make-string-input-stream "abc def") out))) (list (read-char e) (peek-char nil e) (read-char e) (get-output-stream-string out)))
 (let* ((out (make-string-output-stream)) (e (make-echo-stream (make-string-input-stream "line1
 rest") out))) (list (read-line e) (get-output-stream-string out)))

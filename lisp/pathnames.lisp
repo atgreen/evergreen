@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Unix physical pathnames own both the original spelling and their
 ;;; components. A constructed pathname can distinguish NIL from :NEWEST
 ;;; even though that distinction has no Unix namestring syntax.

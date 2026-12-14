@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (list (numberp 1) (numberp 1/2) (numberp 'a) (realp 3) (realp "x") (rationalp 2/3) (rationalp nil) (floatp 1))
 (multiple-value-list (truncate 7 2))
 (multiple-value-list (truncate -7 2))

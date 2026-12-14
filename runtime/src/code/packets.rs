@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! One owner per execution. Only suspended packets participate in root scans.
 use super::Execution;
 use crate::abi::{COUNT_LIMIT, STACK_ARGUMENT_LIMIT};

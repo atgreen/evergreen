@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defpackage :loop-parent (:use) (:export :a :ab :masked :λ))
 (defpackage :loop-owner (:use :loop-parent) (:shadow :masked) (:export :b :aa))
 (defpackage :loop-user (:use :loop-owner))

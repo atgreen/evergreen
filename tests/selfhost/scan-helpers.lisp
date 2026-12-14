@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun scan-probe (items direction)
     ;; Like UIOP's FIND-PREFERRED-FILE, choose a function at run time.

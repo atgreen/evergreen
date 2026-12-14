@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (egcl-cltl2:define-declaration cost (spec env)
   (values :declare (cons 'cost (second spec))))
 (declaim (optimize (speed 2) (safety 1)))

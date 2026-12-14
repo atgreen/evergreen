@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; One source for the host oracle and the native template fixtures.
 (defun escape (tag)
   (throw tag (values 1 (cons 2 nil) 3 (cons 4 nil) 5)))

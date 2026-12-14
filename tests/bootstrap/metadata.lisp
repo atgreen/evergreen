@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Run the producer and consumer in separate processes. No host reader
 ;;; or source replay is used to recover the provider's declarations.
 (load (second sb-ext:*posix-argv*))

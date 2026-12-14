@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Run in runtime/ under SBCL with the generated ABI Lisp path.
 ;;; Replay successful FRAGMENT-AT requests without changing assignments.
 (load (second sb-ext:*posix-argv*))

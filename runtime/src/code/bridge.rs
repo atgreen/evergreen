@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Optional in-process extensions for the single-threaded CLI. DSO handles
 //! live until process exit. No Lisp address or callback crosses this boundary.
 use super::Window;

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun ty (x type) (typep x type))
 (list (ty 5 'integer) (ty 5 'fixnum) (ty 1/2 'rational) (ty 1/2 'integer) (ty 5 'number) (ty 'a 'number))
 (list (ty 3 '(integer 0 5)) (ty 6 '(integer 0 5)) (ty -1 '(integer 0 *)) (ty 5 '(integer (0) (6))) (ty 0 '(integer (0) 6)))

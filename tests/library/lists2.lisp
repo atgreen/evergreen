@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (assoc-if #'evenp '((1 . a) (2 . b)))
 (assoc-if-not #'evenp '((2 . a) nil (3 . b)))
 (rassoc 'b '((1 . a) (2 . b)))

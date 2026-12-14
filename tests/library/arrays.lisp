@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defun bv (s) (let ((v (make-array (length s) :element-type 'bit))) (dotimes (i (length s) v) (setf (aref v i) (if (char= (char s i) #\1) 1 0)))))
 (list (arrayp (vector 1)) (arrayp "s") (arrayp 'a) (arrayp (list 1)))
 (list (array-rank (vector 1 2)) (array-dimension "abc" 0))

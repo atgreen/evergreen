@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 // The same sealed inline body and original callables are used on both ISAs.
 use egcl_runtime::{code::Window, object::LoadError};
 

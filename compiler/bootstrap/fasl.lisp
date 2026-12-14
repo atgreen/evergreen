@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Resident binary units. The envelope contains a sequence of metadata
 ;;; graphs, each followed by its T1 objects in dependency order.
 (in-package #:egcl.xc)

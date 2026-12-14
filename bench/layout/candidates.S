@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 # x86-64 hot paths. Input RDI, NIL RSI. INT3 stands for an out-of-line stub.
 # Old eg2 candidate: cons 1, other 3, kind byte 42 for functions.
 .text

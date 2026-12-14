@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! T1 writes approximate counts directly into non-executable site records.
 //! Only the window owner takes snapshots, between managed invocations.
 use super::{Callable, Compilation, LoadError, Window};

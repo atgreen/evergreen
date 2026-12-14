@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 # Differential check of standard library functions against SBCL.
 # Each line of a case file is one top-level form. Both Lisps print
 # every value with PRIN1, one per line, and the outputs must agree.

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Path-sensitive fixnum proofs for T2. A missing edge is unreachable.
 ;;; A present edge carries one interval or NIL (unknown) per SSA argument.
 (in-package #:egcl.xc)

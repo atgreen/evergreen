@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 # Only stage zero has a host Lisp. Each build and each boot is a new process.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (with-input-from-string (s "abc") (list (read-char s) (unread-char #\a s) (read-char s) (read-char s)))
 (with-input-from-string (s "xy") (list (listen s) (read-char s) (read-char s) (listen s)))
 (with-input-from-string (s "q") (list (read-char-no-hang s) (read-char-no-hang s nil :eof)))

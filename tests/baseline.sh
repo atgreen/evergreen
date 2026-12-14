@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 # Baseline core on Linux x86-64. Keep numerical gates off shared CI hosts.
 set -euo pipefail
 cd "$(dirname "$0")/.."

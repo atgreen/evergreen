@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Facts valid on successful speculative paths. An integer interval is
 ;;; an inclusive pair, a simple vector carries a minimum length, NIL is top.
 (in-package #:egcl.xc)

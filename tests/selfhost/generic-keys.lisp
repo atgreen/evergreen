@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;; Adapted from Evergreen's generic_accepts_union_of_method_keywords.
 (defgeneric gk (x &key))
 (defmethod gk :around (x &key verbose)

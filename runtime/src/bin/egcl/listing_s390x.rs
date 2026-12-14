@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! A z/Architecture decoder for egcl --disassemble listings. It covers
 //! the instruction formats the s390x emitters produce and prints any
 //! other instruction as .insn with its bytes, never guessing.

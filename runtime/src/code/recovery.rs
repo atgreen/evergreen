@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Deterministic recovery probes and native loop admission.
 //! Resolve and validate every landing while both code ranges are pinned.
 use super::{Execution, LoadError, Phase, PollContext, Window, poll};

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; On-stack replacement for Linux s390x. Load after osr.lisp and
 ;;; assigned-s390x.lisp. The T1 checkpoint at a loop header returns the
 ;;; address of an entry stub in the assigned body. The stub resizes the

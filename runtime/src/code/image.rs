@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Snapshot only at the idle boundary after the initial REPL compilation.
 use super::*;
 use std::{collections::HashMap, fs::File};

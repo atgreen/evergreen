@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Bridge the assigned graph to the s390x object and map writer. Load
 ;;; after assign.lisp and template-s390x.lisp. This mirrors
 ;;; assigned-x64.lisp: R2 is the reserved working register like RAX

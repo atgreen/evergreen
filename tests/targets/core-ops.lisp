@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Emit T1 bodies for Core operations that source code does not reach,
 ;;; with their argument words, for runtime/examples/core_ops.rs.
 ;;; sbcl --script core-ops.lisp ABI.LISP TARGET-FILE OUTPUT

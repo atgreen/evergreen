@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (defpackage #:egcl-control-test (:use #:cl))
 (in-package #:egcl-control-test)
 (defun clean () (sb-ext:gc) (values 99 99 99 99 99 99))

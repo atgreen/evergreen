@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Hosts without SBCL use the portable float and UTF-8 encoders in the
 ;;; bootstrap world. They must agree with SBCL bit for bit, including
 ;;; subnormals and signed zero.

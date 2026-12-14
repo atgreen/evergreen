@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Link only local BRCL relocations for a freestanding execution probe.
 (load (second sb-ext:*posix-argv*))
 (dolist (file '("core" "template" "template-s390x" "bootstrap/world" "bootstrap/literals"

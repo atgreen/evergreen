@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Per-execution-thread flight recorder. Only static labels and scalar
 //! values enter the ring. Neither addresses nor Lisp objects escape.
 use std::{

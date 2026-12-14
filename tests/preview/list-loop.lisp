@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun walk-list ()
     (let ((seen nil) (n 0) (x (list 1 2 3)))

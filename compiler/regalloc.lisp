@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Split SSA allocation. A location belongs to one value at a program
 ;;; point, never to a home for the entire body. Edge moves reconcile phis.
 (in-package #:egcl.xc)

@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 ;;; Read in both the bootstrap compiler and the target numeric library.
 ;;; Keep all intermediate differences within the signed target fixnum range.
 (defun %plusp (n)

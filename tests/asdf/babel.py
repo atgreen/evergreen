@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Check Babel in two fresh Linux x86-64 REPLs using the pinned EGCL ports."""
 from pathlib import Path
 import subprocess

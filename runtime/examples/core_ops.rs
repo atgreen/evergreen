@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 //! Install and run the bodies written by tests/targets/core-ops.lisp and
 //! print each result packet as hex words, so two targets can be compared.
 use egcl_runtime::{code::Window, object::verify};

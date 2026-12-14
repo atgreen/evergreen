@@ -1,3 +1,6 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 (define-condition base (error) ((number :initarg :n :reader number-of)))
 (define-condition left-side (base) ())
 (define-condition right-side (base) ())
