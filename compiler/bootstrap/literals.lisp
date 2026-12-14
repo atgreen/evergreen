@@ -113,7 +113,7 @@ Edges are indices. Assign an index before traversing any children."
 (defun materialize-literal (w nodes &optional consume)
   "Rebuild a trusted graph. CONSUME permits reusing private EMG1 pairs
 and edge vectors. Allocate every shell before replacing indices."
-  (let ((objects (make-array (length nodes))))
+  (let ((objects (make-array (length nodes))) (complexes nil) (tables nil))
     (dotimes (i (length nodes))
       (let ((node (aref nodes i)))
         (setf (aref objects i)
@@ -134,18 +134,18 @@ and edge vectors. Allocate every shell before replacing indices."
                          (:string (map 'string #'code-char a))
                          (:bits (copy-seq a))
                          (:octets (copy-seq a))
-                         (:table (make-hash-table :test (nth a '(eq eql equal equalp))
+                         (:table (push i tables)
+                                 (make-hash-table :test (nth a '(eq eql equal equalp))
                                                   :size (ash (length b) -1)))
-                         (:complex nil))))))))
+                         (:complex (push i complexes) nil))))))))
     (flet ((obj (i) (aref objects i)))
       ;; Resolve scalar components before linking any cycles.
-      (loop for node across nodes for i from 0
-            when (and (consp node) (eq (car node) :complex)) do
-              (setf (aref objects i) (complex (obj (second node)) (obj (third node)))))
+      (dolist (i complexes)
+        (let ((node (aref nodes i)))
+          (setf (aref objects i) (complex (obj (second node)) (obj (third node))))))
       ;; Fill tables before a compact pair can acquire a keyword CAR.
-      (loop for node across nodes for i from 0
-            when (and (consp node) (eq (car node) :table)) do
-        (let ((table (obj i)) (edges (third node)) (previous nil))
+      (dolist (i tables)
+        (let ((table (obj i)) (edges (third (aref nodes i))) (previous nil))
           (loop for j from 0 below (length edges) by 2 do
             (let ((key (obj (aref edges j))))
               (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
@@ -162,5 +162,5 @@ and edge vectors. Allocate every shell before replacing indices."
                   ((eq (car node) :vector)
                    (let ((edges (second node)) (dest (obj i)))
                      (dotimes (j (length edges))
-                       (setf (aref dest j) (obj (aref edges j))))))))))
+                       (setf (aref dest j) (aref objects (aref edges j))))))))))
       (obj 0))))

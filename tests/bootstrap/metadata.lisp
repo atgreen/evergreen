@@ -72,6 +72,28 @@
       (assert (eq (aref copy 0) (cdr (aref copy 0))))
       (assert (equalp bytes (encode-metadata w copy))))))
 
+;; The packed vector path must validate even the last word and all
+;; four bytes of each reference. Keep the adjacent byte addressable.
+(let ((bytes (vector 69 77 71 49 1 0 0 0 6 2 0 0 0 0 0 0 0 0 0 0 0)))
+  (assert (equalp (second (aref (decode-metadata nil bytes) 0)) #(0 0)))
+  (assert (handler-case (progn (decode-metadata nil bytes 0 20) nil) (error () t)))
+  (loop for i from 17 to 20 do
+    (setf (aref bytes i) 1)
+    (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t)))
+    (setf (aref bytes i) 0)))
+
+;; Tables may refer to later tables and complex values. All components
+;; must be ready before either table receives its entries.
+(let ((w (make-world)) (a (make-hash-table)) (b (make-hash-table)))
+  (setf (gethash 0 a) b (gethash 1 b) a
+        (gethash 2 a) #C(13 -7) (gethash 3 b) #C(-2 9))
+  (let* ((nodes (decode-metadata nil (encode-metadata w a)))
+         (copy (materialize-literal w nodes t))
+         (other (gethash 0 copy)))
+    (assert (eq copy (gethash 1 other)))
+    (assert (= (gethash 2 copy) #C(13 -7)))
+    (assert (= (gethash 3 other) #C(-2 9)))))
+
 ;; Reject a dangling cons edge and a complex number that refers to itself.
 (dolist (bytes '(#(69 77 71 49 2 0 0 0 2 2 0 0 0 1 0 0 0 3 0 0 0 0 0)
                  #(69 77 71 49 2 0 0 0 10 0 0 0 0 1 0 0 0 3 0 0 0 0 0)))
@@ -101,7 +123,13 @@
       (dotimes (i 4) (setf (aref bytes (+ 9 i)) (ldb (byte 8 (* 8 i)) code)))
       (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t)))))
   (dolist (n '(0 1 -1 255 -256 4611686018427387903 -4611686018427387903))
-    (assert (= n (decode-metadata w (encode-metadata w n))))))
+    (assert (= n (decode-metadata w (encode-metadata w n)))))
+  ;; Cross every byte boundary and exercise all 256 high-byte entries,
+  ;; including indices above 255 and a large host-only magnitude.
+  (let ((values (coerce (append (loop for i below 256 collect (+ 37 (ash i 8)))
+                                (loop for i from 2 to 10 collect (- (ash 1 (* i 8)))))
+                        'vector)))
+    (assert (equalp values (decode-metadata w (encode-metadata w values))))))
 
 (defun fixture-session ()
   (let ((w (make-world)))

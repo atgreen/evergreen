@@ -83,6 +83,11 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         return bytes([3, sign]) + word(width) + magnitude.to_bytes(width, "little")
 
     invalid = [bytes([4]) + word(code) for code in (0xd800, 0xdfff, 0x110000)]
+    # The final packed reference must be entirely inside this graph
+    # and point to a node, even when its low byte is a valid index.
+    for tag in (bytes([6]), bytes([13, 0])):
+        invalid.extend(tag + word(2) + word(0) + last
+                       for last in (word(0)[:3], word(1 << 24), word(0xffffffff)))
     invalid += [integer(1, 0, 0), integer(2, 1, 1), integer(0, 2, 1),
                 integer(0, 8, 1 << 62), integer(1, 8, (1 << 62) + 1),
                 integer(0, 9, 1 << 64)]

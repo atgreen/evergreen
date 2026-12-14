@@ -343,3 +343,32 @@ per implementation. All passed the UTF-8 check.
 | EGCL T1 | 20.18 s | 1008 ms | 1004–1014 ms |
 | Evergreen bytecode | 1.89 s | 988 ms | 982–1000 ms |
 | SBCL | 1.58 s | 153 ms | 151–154 ms |
+
+## Packed metadata references
+
+The 1a42a8b cache contains 826,952 vector references and 95,574
+table references. To reproduce, sum `len(refs)` in layout.py by
+record kind (6 and 13 respectively) before appending to `edges`.
+A bulk loop checks each span before allocation and validates each
+index. The decoder shares a 256-entry table of second-byte values
+across one file. It also records complex nodes as it goes. During
+materialization only complex numbers and tables require separate
+work before the final pass over pairs and vectors. The EMG1 encoding
+and the order of observable load actions stay unchanged.
+
+The [CPU 5 phase probe](babel-edges-phases.csv) compared with
+[the previous probe](babel-import-phases.csv) shows median decode
+time across three cached processes falling from 232.0 to 197.5 ms.
+Materialization went from 104.6 to 98.1 ms. These are separate
+instrumented runs. [Decoder cons allocation](babel-edges-allocation.csv)
+rose from 5,918,080 to 6,068,800 bytes. Both versions collected
+13 times in the cached process and 206 times on the empty-cache build.
+
+In [21 randomized pairs on CPU 3](babel-edges-pairs.csv) the
+uninstrumented median cached ASDF time fell from 996.159 to
+944.934 ms. The paired median ratio was 0.9530 with a 95% bootstrap
+interval of [0.9425, 0.9553]. Through the UTF-8 round trip the
+ratio was 0.9536 [0.9429, 0.9559]. The two setup builds took
+20.76 and 20.41 seconds, one observation each. Each binary built
+its own 51 files. The caches differed by 3,196 metadata bytes
+out of 19.35 MB. Native text and relocation sizes were unchanged.
