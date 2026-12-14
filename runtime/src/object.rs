@@ -879,8 +879,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             && resumes.last().is_some_and(|last| *target > last.pc)
         {
             let next = patches.partition_point(|(at, _)| at < target);
-            if let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next)
-            {
+            if let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) {
                 let i = resumes.partition_point(|r| r.pc <= pos - 2);
                 if i == 0
                     || resumes[i - 1].phase != Phase::Before

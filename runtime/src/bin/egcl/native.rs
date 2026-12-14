@@ -85,6 +85,7 @@ Use -- after script or cold-file operands to supply application arguments.
 --tier auto starts scripts in T1. Separate calls with --next to promote
 hot definitions between calls. auto-generic disables arithmetic speculation.
 --disassemble prints installed code for the requested entry without invoking it.
+EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
 Default entry MAIN, default tier T1. Both cold modes run Lisp without SBCL.
@@ -559,7 +560,13 @@ mod listing_s390x;
 
 // The same listing as on x86-64, from the s390x decoder.
 #[cfg(target_arch = "s390x")]
-fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), String> {
+fn disassemble(
+    w: &Window,
+    id: usize,
+    name: &str,
+    tier: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
     use std::collections::BTreeMap;
     let bytes = w.text(id).ok_or("missing installed text")?;
     let meta = w.metadata(id).ok_or("missing installed metadata")?;
@@ -582,7 +589,6 @@ fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), Stri
             .or_default()
             .push(format!("OSR {}", point.operation));
     }
-    let mut output = std::io::stdout().lock();
     let mut write = || -> std::io::Result<()> {
         writeln!(output, "; {name} {tier} s390x ({} bytes)", bytes.len())?;
         let mut offset = 0;
@@ -614,7 +620,13 @@ fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), Stri
 // Adapted from Evergreen c0926876 format_native_listing. Use verified
 // maps instead of recognizing deoptimization stubs from opcode patterns.
 #[cfg(target_arch = "x86_64")]
-fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), String> {
+fn disassemble(
+    w: &Window,
+    id: usize,
+    name: &str,
+    tier: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
     use iced_x86::{Decoder, DecoderOptions, Formatter, NasmFormatter, OpKind};
     use std::collections::BTreeMap;
     let bytes = w.text(id).ok_or("missing installed text")?;
@@ -642,7 +654,6 @@ fn disassemble(w: &Window, id: usize, name: &str, tier: &str) -> Result<(), Stri
     let mut decoder = Decoder::with_ip(64, bytes, base, DecoderOptions::NONE);
     let mut formatter = NasmFormatter::new();
     let mut line = String::new();
-    let mut output = std::io::stdout().lock();
     let mut write = || -> std::io::Result<()> {
         writeln!(output, "; {name} {tier} x86-64 ({} bytes)", bytes.len())?;
         while decoder.can_decode() {
@@ -899,7 +910,8 @@ fn execute(
     };
     let selected = bodies[entry];
     if listing {
-        return disassemble(w, selected, &names[entry], tier).map(|_| None);
+        return disassemble(w, selected, &names[entry], tier, std::io::stdout().lock())
+            .map(|_| None);
     }
     if trace {
         eprintln!("old-cons-capacity={}", w.conses.old_capacity_bytes());

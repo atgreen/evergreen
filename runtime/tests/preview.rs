@@ -91,13 +91,20 @@ fn automatic_arithmetic_promotion() {
     );
     for (tier, guards, deopts) in [("auto", 3, 12), ("auto-generic", 0, 0)] {
         // Short run exceeds 1024 entries but lacks enough type evidence.
-        let log = run(
-            &[
+        let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+            .env("EGCL_DUMP_PROMOTIONS", "1")
+            .env("EGCL_GC_STRESS", "0")
+            .current_dir(std::env::temp_dir())
+            .args([
                 "--tier", tier, "--trace", "--entry", "fib", "--script", file, "16", "--next",
                 "20", "--next", "20", "--next", "6.0", "--next", "16",
-            ],
-            Ok("987\n6765\n6765\n8.0\n987\n"),
-        );
+            ])
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        assert_eq!(output.stdout, b"987\n6765\n6765\n8.0\n987\n");
+        assert_eq!(log.matches("; FIB T2 ").count(), 1, "{log}");
         assert_eq!(log.matches("promoted=").count(), 1, "{log}");
         let (warm, hot) = log
             .split_once(&format!("promoted=FIB heat=25084 exits={guards} "))

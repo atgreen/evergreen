@@ -51,6 +51,51 @@ by a factor of 2.4 between runs. These timings cannot establish a
 speedup from code placement. EGCL took 1.47 times SBCL's CPU time
 with speculation in this run.
 
+### Comparing installed code with Evergreen
+
+Set `EGCL_DUMP_PROMOTIONS=1` on the example above to send each
+newly installed T2 body to stderr. Repeat with `--tier auto-generic`.
+The program still runs and prints its answers on stdout. Leave the
+variable unset when timing. Ordinary `--disassemble` stops before
+execution, so it cannot observe these promotion decisions.
+
+On x86-64 at ff61090 with listing enabled, following the successful
+integer path for one non-base invocation gave these counts, excluding
+the bodies of both children. Frame references count instructions with
+an explicit negative RBP displacement, including frame initialization,
+argument staging and result loads. They are not all allocator spills.
+
+| Mode | Bytes | Instructions | Tag tests | Frame references | Overflow branches | Indirect calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| auto-generic | 651 | 77 | 8 | 20 | 3 | 2 |
+| auto | 548 | 69 | 5 | 20 | 3 | 2 |
+
+Count inclusive offsets 0000–0023, 0033–007e, 00a3–00a6, then
+027f–0286 and 00bf–01ae for generic or 0218–021f and 00bf–0190
+for speculative. The base case takes 14 instructions in either mode.
+The speculative path checks N at 0015, the pair for N < 2 at 007c
+and N again at 00c9. A float can reach the full body on a prefix miss
+and pass the real comparison, so the first two tests give no proof of
+N's tag there. The first successful guarded subtraction supplies that
+proof for the second one. Both operands of the final sum still need checks.
+
+Evergreen at c0926876 materializes entry and operand guards in
+[speculate.rs](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/speculate.rs#L1854-L1862).
+Its [emitter](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/emit.rs#L2539-L2600)
+folds immediate operands and omits overflow branches only with a
+range proof. For a checked fixnum N on the N >= 2 edge both N-1
+and N-2 fit. That says nothing about the sum of recursive results.
+
+The [ordinary call path](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/ordinary_call.rs#L1310-L1377)
+checks recursive argument contracts and can answer a pure return
+before entering the child. Its [bounded constant evaluation](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/ordinary_prefix.rs#L527-L588)
+can also skip recursive work. Measure that separately from call cost.
+Evergreen's [30 ms versus 33 ms report](https://github.com/atgreen/evergreen/blob/c0926876/tests/benchmarks/results/2026-10-14-fib-range-proofs.md)
+used FIB(35), a bounded parameter and a tuned SBCL unsigned helper
+at safety 0. It cannot establish a win on this undeclared workload.
+
+## Declared argument with forced compilation
+
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the
 separate T1 profile go to `build/fib/`. Both compilers read the same
 [source](fib.lisp). Only the argument has a fixnum declaration. SBCL

@@ -103,6 +103,9 @@ impl Owner<'_> {
                     started.elapsed().as_nanos()
                 );
             }
+            if std::env::var_os("EGCL_DUMP_PROMOTIONS").as_deref() == Some("1".as_ref()) {
+                super::disassemble(w, id, name, "T2", std::io::stderr().lock())?;
+            }
         }
         Ok(())
     }
