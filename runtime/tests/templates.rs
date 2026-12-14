@@ -207,6 +207,30 @@ fn native_pipeline() {
     let after = hit_counts(&floats, sums[3], 3);
     eprintln!("Generic +/- (instructions, frame accesses) {before:?} -> {after:?}");
     assert!(after.0 < before.0 && after.1 < before.1);
+    // Run unspecialized arithmetic directly, without a guard exit to T1.
+    let mut numbers = Window::reserve(1).unwrap();
+    let nil = numbers.conses.nil();
+    let min = 1usize << 63;
+    let max = min - 2;
+    for (side, name) in ["NUMERIC-LEFT", "NUMERIC-RIGHT"].iter().enumerate() {
+        let handler = numbers.install(verify(&files[*name]).unwrap()).unwrap();
+        numbers.bind(0, handler).unwrap();
+        let id = numbers
+            .install(verify(&files["GENERIC-LINKED"]).unwrap())
+            .unwrap();
+        assert_eq!(hit_counts(&numbers, id, 3), after);
+        for (inputs, operands) in [
+            ([max, 2, 0], [max, 2]),
+            ([min, 0, 2], [min, 2]),
+            ([nil, 6, 0], [nil, 6]),
+            ([4, 6, nil], [10, nil]),
+        ] {
+            // Trusted fixture and tagged fixnums or NIL. The probe returns
+            // one of the two original operands instead of signalling.
+            let result = unsafe { numbers.invoke_values(id, &inputs, None) }.unwrap();
+            assert_eq!(result, [operands[side]]);
+        }
+    }
     let ratios = ["RATIONAL-T1", "RATIONAL-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::rationals(&mut floats, &ratios);

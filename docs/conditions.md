@@ -69,8 +69,22 @@ before reducing ratios or folding successive divisions. Only the failure
 path builds the operand list. Both signs of floating zero are divisors
 that signal. This does not extend valid rounding operations to floats
 or add complex arithmetic. Invalid arguments to / report NUMBER, and
-the rounding and remainder functions report REAL. The generated + and -
-helpers still have separate native failure paths.
+the rounding and remainder functions report REAL.
+
+On x86-64, linked ADD, SUB and rational product sites dispatch to Lisp
+on overflow or numeric helper failure. Invalid operands report TYPE-ERROR
+with expected type NUMBER. Unrepresentable results currently signal
+ARITHMETIC-ERROR with the failing binary operation and its operands.
+Bignum promotion and precise floating exceptions remain separate work.
+The helper can also report storage exhaustion, which bypasses this path.
+
+T1 reloads operands from frame homes. Unspecialized register-allocated
+T2 undoes a wrapped add or subtract using the intact right operand,
+and saves both arguments only across the noncollecting slow helper.
+A speculative guard may instead exit to T1 before the operation.
+The x86-64 template test checks both recovered operands directly and
+compares the fixnum path instruction and frame access counts with and
+without failure links using the same register bank.
 
 SVREF checks for a SIMPLE-VECTOR before checking the index. On x86-64
 a failed index check reports the original index and (INTEGER 0 (n)),

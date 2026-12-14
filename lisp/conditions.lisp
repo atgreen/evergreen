@@ -122,6 +122,16 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
+;;; Only called on the cold edge of a binary arithmetic operation.
+(defun %numeric-error (op x y)
+  (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
+  (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
+  (error 'arithmetic-error :operation op :operands (list x y)))
+
+(defun %add-error (x y) (%numeric-error '+ x y))
+(defun %sub-error (x y) (%numeric-error '- x y))
+(defun %product-error (x y) (%numeric-error '* x y))
+
 (defun %index-error (owner index storep value)
   (when (and storep (array-in-bounds-p owner index))
     (error 'type-error :datum value :expected-type (array-element-type owner)))

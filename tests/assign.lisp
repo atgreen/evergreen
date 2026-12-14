@@ -768,6 +768,12 @@
             (assert (gethash site (move-schedule-numeric-saves schedule)))))
         (save-assigned (format nil "GENERIC-~D" i) machine))
 
+;; Return one cold argument at a time to inspect the register shuffle.
+(egcl.abi::save-test "NUMERIC-LEFT" 952 1 2 2 '((1 :return 0)))
+(egcl.abi::save-test "NUMERIC-RIGHT" 953 1 2 2 '((1 :return 1)))
+(let ((core (test-core 3 4 '((1 :add 3 0 1 0) (2 :sub 3 3 2 0) (3 :return 3 0 1)))))
+  (save-assigned "GENERIC-LINKED" (build-assigned-machine core 954 1 :bank '(2 3 6 7 8))))
+
 (let ((core (rational-core)))
   (egcl.abi::save-test "RATIONAL-T1" 389 1 2 5 (core-function-operations core))
   (save-assigned "RATIONAL-T2" (build-assigned-machine core 389 1)))

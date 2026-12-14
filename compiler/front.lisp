@@ -216,6 +216,7 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
+                        (:add "%ADD-ERROR") (:sub "%SUB-ERROR") (:rational-product "%PRODUCT-ERROR")
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
                         (:code-char "%CODE-TYPE-ERROR")
@@ -1069,7 +1070,8 @@ slots. Assign each ID before following any edge, including backedges."
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
                           (when (member op '(:words-double :make-complex)) (emit :poll))
-                          (apply #'new op words)))
+                          (if (eq op :rational-product) (apply #'checked-access op words)
+                              (apply #'new op words))))
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
                ((eq (car x) (standard-name s "CODE-CHAR"))
                 (destructuring-bind (arg) (cdr x)
@@ -1085,8 +1087,8 @@ slots. Assign each ID before following any edge, including backedges."
                   (cond ((null args)
                          (unless (eq op :add) (error "Missing operand to -"))
                          (constant 0))
-                        ((null (cdr args)) (new op (constant 0) (first args)))
-                        (t (reduce (lambda (a b) (new op a b)) args)))))
+                        ((null (cdr args)) (checked-access op (constant 0) (first args)))
+                        (t (reduce (lambda (a b) (checked-access op a b)) args)))))
                ((member (car x) (list '+ '- (standard-name s "AREF")
                                       (standard-name s "CHAR") (standard-name s "SCHAR")
                                       (standard-name s "LOGAND")))
@@ -1105,8 +1107,8 @@ slots. Assign each ID before following any edge, including backedges."
                       (let ((later (ldiff ops prior)))
                         (setf ops prior save (new :copy lhs) ops (nconc later ops))))
                     (let ((left (or save lhs)))
-                      (cond ((eq (car x) '+) (new :add left rhs))
-                            ((eq (car x) '-) (new :sub left rhs))
+                      (cond ((eq (car x) '+) (checked-access :add left rhs))
+                            ((eq (car x) '-) (checked-access :sub left rhs))
                             ((eq (car x) (standard-name s "LOGAND")) (new :logand left rhs))
                             ((eq (car x) (standard-name s "AREF")) (checked-access :aref left rhs))
                             ((eq (car x) (standard-name s "SCHAR")) (checked-access :schar left rhs))
@@ -1608,7 +1610,7 @@ slots. Assign each ID before following any edge, including backedges."
 (defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :svref :aref :char :schar :store :svstore :char-store :schar-store)
+                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (layouts (session-layouts session))
@@ -1670,7 +1672,7 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :svref :aref :char :schar :store :svstore :char-store :schar-store)
+            ((:car :cdr :char-code :code-char :add :sub :rational-product :svref :aref :char :schar :store :svstore :char-store :schar-store)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
                  (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))

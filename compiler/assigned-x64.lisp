@@ -690,9 +690,10 @@
                   (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                    bad-number c homes load store))
                  (:numeric
-                  (destructuring-bind (kind overflow transfer) bad-number
+                  (destructuring-bind (kind overflow transfer failure) bad-number
                     (let* ((leaf (gethash id (move-schedule-leaves schedule)))
-                           (miss (gensym)) (done (gensym)))
+                           (miss (gensym)) (done (gensym))
+                           (undo (and failure (gensym))))
                       (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                         (let ((b (or (x64-assigned-register rhs) 11)))
                           (moves (list (list '(:reg 0) lhs) (list (list :reg b) rhs)))
@@ -703,10 +704,10 @@
                             (egcl.abi::reference c 0 miss))
                           (x64-rr c (if (eq kind :add) #x01 #x29) 0 b)
                           (egcl.abi::octets c #x0f #x80)
-                          (egcl.abi::reference c 0 overflow)
+                          (egcl.abi::reference c 0 (or undo overflow))
                           (egcl.abi::mark-label c done)
                           (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
-                          (push (list miss done id kind transfer b) numeric-stubs))))))
+                          (push (list miss done id kind transfer b undo failure) numeric-stubs))))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -796,17 +797,30 @@
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))
                     (emit-guard-exit stub cfg c load store inline-encoder exits return-roots))
-                  (loop for (miss done site kind transfer b) in numeric-stubs
+                  (loop for (miss done site kind transfer b undo failure) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    (when undo
+                      ;; Invert the wrapped add/sub modulo 2^64. RHS is
+                      ;; untouched, even when it occupies RDI.
+                      (egcl.abi::mark-label c undo)
+                      (x64-rr c (if (eq kind :add) #x29 #x01) 0 b)
+                      (unless (= b 6) (x64-rr c #x89 6 b))
+                      (x64-rr c #x89 7 0)
+                      (egcl.abi::octets c #xe9)
+                      (egcl.abi::reference c 0 failure))
                     (egcl.abi::mark-label c miss)
                     (moves saves)
                     (unless (= b 2) (x64-rr c #x89 2 b))
                     (x64-rr c #x89 6 0)
                     (egcl.abi::octets c #x4c #x89 #xff #xb9)
                     (egcl.abi::little c (if (eq kind :add) 0 1) 4)
-                    (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+
-                                      #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
-                    (egcl.abi::reference c 0 transfer)
+                    ;; The noncollecting host helper clobbers its inputs.
+                    ;; Preserve alignment and pop into Lisp argument order.
+                    (when failure (egcl.abi::octets c #x56 #x52))
+                    (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+)
+                    (when failure (egcl.abi::octets c #x5e #x5f))
+                    (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                    (egcl.abi::reference c 0 (or failure transfer))
                     (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))

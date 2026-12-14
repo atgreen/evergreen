@@ -2,6 +2,31 @@
   ((code :initarg :code :reader trouble-code :initform 1))
   (:default-initargs :expected-type 'integer))
 
+(defun sum-pair (a b) (+ a b))
+(defun diff-pair (a b) (- a b))
+
+(defun arithmetic-failures ()
+  (let ((bad (list :bad)) (calls 0))
+    (values
+     (handler-case (sum-pair bad 2)
+       (type-error (c) (list (eq bad (type-error-datum c)) (type-error-expected-type c))))
+     (handler-case (diff-pair 7 bad)
+       (type-error (c) (eq bad (type-error-datum c))))
+     (handler-case (* 3 :bad)
+       (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+     (handler-case (+ (progn (incf calls) 1) (progn (incf calls) bad))
+       (type-error (c) (list calls (eq bad (type-error-datum c)))))
+     (handler-case (sum-pair 4611686018427387903 1)
+       (arithmetic-error (c)
+         (list (arithmetic-error-operation c) (arithmetic-error-operands c))))
+     (handler-case (diff-pair -4611686018427387904 1)
+       (arithmetic-error (c)
+         (list (arithmetic-error-operation c) (arithmetic-error-operands c))))
+     (handler-case (* 4611686018427387903 2)
+       (arithmetic-error (c)
+         (list (arithmetic-error-operation c) (arithmetic-error-operands c))))
+     (sum-pair 1/2 2) (diff-pair 10 3))))
+
 (defun division-failures (&optional (zero 0))
   (values
    (handler-case (/ 3 zero)

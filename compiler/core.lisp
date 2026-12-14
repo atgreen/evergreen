@@ -25,7 +25,8 @@
       (define '(:svref :aref :char :schar) '(:dst :src :src :failure-slot) :checked :one)
       (define '(:store :svstore :char-store :schar-store)
               '(:dst :src :src :src :failure-slot) :runtime :one)
-      (define '(:cons-ref :add :sub :logand)
+      (define '(:add :sub) '(:dst :src :src :failure-slot) :checked :one)
+      (define '(:cons-ref :logand)
               '(:dst :src :src) :checked :one)
       (define '(:ash-right :u16le) '(:dst :src :src) :checked :one :support :general)
       (define '(:cons) '(:dst :src :src) :allocate :one :safepoint :poll)
@@ -77,7 +78,8 @@
 
       ;; Explicit template and canonical-home probes, outside preview T2.
       (define '(:require-cons) '(:src) :checked :none :support :canonical)
-      (define '(:rational-divide :rational-product :real-compare) '(:dst :src :src) :runtime :one :support :general)
+      (define '(:rational-product) '(:dst :src :src :failure-slot) :runtime :one :support :general)
+      (define '(:rational-divide :real-compare) '(:dst :src :src) :runtime :one :support :general)
       (define '(:rational-numerator :rational-denominator) '(:dst :src) :runtime :one :support :general)
       (define '(:words-double :make-complex) '(:dst :src :src) :runtime :one :support :general)
       (define '(:double-low :double-high :complex-real :complex-imag) '(:dst :src) :checked :one :support :general)

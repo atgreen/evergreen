@@ -876,6 +876,32 @@
                                :svref-slot (and (eq op :svref) slot))))))
     (funcall store-home dst 0)))
 
+(defun emit-numeric-failures (c numeric-inputs numeric-errors transfer return-roots load-home)
+  ;; The helper can overwrite both argument registers, and IMUL
+  ;; loses the high product. Reload only on the failure edge.
+  (loop for (label lhs rhs target) in numeric-inputs do
+    (mark-label c label)
+    (funcall load-home +x64-args-0+ lhs)
+    (funcall load-home +x64-args-1+ rhs)
+    (octets c #xe9) (reference c 0 target))
+  (loop for (slot . label) in numeric-errors do
+    (mark-label c label)
+    ;; Overflow comes here directly. Consume only the numeric
+    ;; sentinel from the host helper, never an allocation failure.
+    (let ((invoke (gensym)))
+      (octets c #x49 #x8b #x47 +exec-pending+ #x48 #x85 #xc0)
+      (octets c #x0f #x84) (reference c 0 invoke)
+      (octets c #x49 #x3b #x47 +exec-number-error+)
+      (octets c #x0f #x85) (reference c 0 transfer)
+      (octets c #x49 #xc7 #x47 +exec-pending+ 0 0 0 0)
+      (mark-label c invoke))
+    (octets c #xb9 2 0 0 0)
+    (emit-named-dispatch c slot transfer)
+    ;; Sparse frames have no local handlers. The call never resumes
+    ;; and the two arguments are now owned by the callee.
+    (when return-roots (push 0 (body-code-return-masks c)))
+    (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
+
 (defun emit-indexed-failures (c transfer return-roots load-home)
   ;; Displacement can overwrite both RAX and R11. Recover the original
   ;; tagged operands only on failure and share dispatch for each link.
@@ -1130,10 +1156,16 @@
         (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
         (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
-        (landings nil) (seen (make-hash-table)))
+        (landings nil) (numeric-errors nil) (numeric-inputs nil) (seen (make-hash-table)))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
+             (numeric-error (slot)
+               (when slot
+                 (or (cdr (assoc slot numeric-errors))
+                     (let ((label (gensym)))
+                       (push (cons slot label) numeric-errors)
+                       label))))
              (disp (home)
                (check-type home (integer 0 *))
                (assert (< home homes))
@@ -1259,7 +1291,7 @@
             (:deferred (assert (eq op :constant)))
             (:leaf
              (if (member op '(:add :sub))
-                 (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
+                 (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error (fourth operands))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number))))
             (:inline-keep (assert shuffle))
@@ -1405,8 +1437,9 @@
                (branch #x85 transfer)
                (store-home dst 0)))
             ((:add :sub :rational-product)
-             (destructuring-bind (dst lhs rhs) operands
-               (let ((slow (gensym)) (done (gensym)))
+             (destructuring-bind (dst lhs rhs &optional slot) operands
+               (let ((slow (gensym)) (done (gensym)) (miss (when slot (gensym))))
+                 (when miss (push (list miss lhs rhs (numeric-error slot)) numeric-inputs))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
                  (when (eq t *profile-t1*) (emit-profile c +profile-tags+ id))
@@ -1417,7 +1450,7 @@
                  (if (eq op :rational-product)
                      (emit #x48 #xd1 #xf8 #x48 #x0f #xaf #xc2)
                      (emit #x48 (if (eq op :add) #x01 #x29) #xd0))
-                 (branch #x80 bad-number)
+                 (branch #x80 (or miss bad-number))
                  (branch nil done)
                  (mark-label c slow)
                  ;; Noncollecting Rust helper uses the System V host ABI.
@@ -1426,7 +1459,7 @@
                  (little c (ecase op (:add 0) (:sub 1) (:rational-product 5)) 4)
                  (emit #x41 #xff #x57 +exec-arithmetic+
                        #x49 #x83 #x7f +exec-pending+ 0)
-                 (branch #x85 transfer)
+                 (branch #x85 (or miss transfer))
                  (mark-label c done)
                  (store-home dst 0))))
             ((:short-group :full-group)
@@ -1743,6 +1776,7 @@
               (resume id (if reg (+ 16 reg) 1))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
+      (emit-numeric-failures c numeric-inputs numeric-errors transfer return-roots #'load-home)
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)
       (emit-indexed-failures c transfer return-roots #'load-home)

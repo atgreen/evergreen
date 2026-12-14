@@ -2285,6 +2285,33 @@ fn array_read_conditions() {
 }
 
 #[test]
+fn arithmetic_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = concat!(
+        "(T NUMBER)\nT\n(:BAD NUMBER)\n(2 T)\n",
+        "(+ (4611686018427387903 1))\n(- (-4611686018427387904 1))\n",
+        "(* (4611686018427387903 2))\n5/2\n7\n",
+    );
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "arithmetic-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn division_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

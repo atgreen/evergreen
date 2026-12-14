@@ -1371,7 +1371,8 @@
                (s390-ril c #xc09 2 +single-tag+)            ; IILF: retag
                (store-home dst 2))))
           ((:add :sub :rational-product)
-           (destructuring-bind (dst lhs rhs) operands
+           (destructuring-bind (dst lhs rhs &optional slot) operands
+             (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 2 lhs)
                (load-home 3 rhs)
