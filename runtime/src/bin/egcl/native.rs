@@ -870,6 +870,7 @@ fn execute(
             .map(|s| number(w, s))
             .collect::<Result<Vec<_>, _>>()?
     };
+    let started = trace.then(|| (std::time::Instant::now(), process_cpu_ns()));
     // The trusted entry owns all live argument roots during invocation.
     let result = unsafe {
         if cold {
@@ -905,7 +906,10 @@ fn execute(
             }
         }
     };
-    if trace {
+    if let Some((started, cpu)) = started {
+        let elapsed = started.elapsed().as_nanos();
+        let used = process_cpu_ns() - cpu;
+        eprintln!("invoke-ns={elapsed} invoke-cpu-ns={used}");
         if let Some((count, collections, moves)) = w.helper_stats() {
             eprintln!("helpers={count} helper-collections={collections} helper-root-moves={moves}");
         }
@@ -1155,6 +1159,16 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
 
 #[path = "repl.rs"]
 mod repl;
+
+fn process_cpu_ns() -> u64 {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, out: *mut [i64; 2]) -> i32;
+    }
+    let mut ts = [0; 2];
+    // Linux 64-bit timespec is two signed 64-bit fields.
+    assert_eq!(unsafe { clock_gettime(2, &mut ts) }, 0);
+    (ts[0] * 1_000_000_000 + ts[1]) as u64
+}
 
 pub(super) fn run() -> Completion {
     let mut runtime = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;

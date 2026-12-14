@@ -995,7 +995,7 @@
             (loop repeat count do (octets code #x90))))))))
 
 (defun emit-baseline (definition revision arity homes operations
-                      &optional minimum rest-p selected encoder layout shuffle leaves)
+                      &optional minimum rest-p selected encoder layout shuffle leaves early-return)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1099,6 +1099,7 @@
             (progn
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
+              (when early-return (funcall early-return c args #'branch #'epilogue))
               (spill-environment c environment #'store-home)
               (dotimes (i (min 6 arity)) (store-home i (aref args i)))
               (emit-incoming c arity #'store-home)

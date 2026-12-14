@@ -6,6 +6,40 @@ separate T1 profile go to `build/fib/`. Both compilers read the same
 uses speed 3, safety 1 and debug 0. EGCL's front end reads TYPE here
 and does not implement the same optimization policy controls.
 
+## Direct comparison and early return
+
+After building the release binary, run `python3 bench/fib/time.py 6`
+on a Linux x86-64 machine with CPU 6 available. The script pins both
+processes to that CPU, alternates order and checks FIB(37) = 24157817.
+EGCL times the invocation in the CLI, SBCL brackets the call with
+GET-INTERNAL-REAL-TIME and GET-INTERNAL-RUN-TIME. Both exclude startup
+and compilation. The CLI forces assigned T2. No automatic promotion,
+inline declarations, changed recurrence or cached results are involved.
+
+[Ten pairs](x64.csv) with SBCL 2.6.10-1.fc44, measured before merging
+library-coverage, gave these medians in milliseconds.
+
+| Clock | Assigned T2 | SBCL | Median paired EGCL/SBCL | EGCL wins |
+|---|---:|---:|---:|---:|
+| Process CPU | 297.1 | 353.8 | 0.841 | 10/10 |
+| Elapsed | 330.1 | 385.5 | 0.852 | 8/10 |
+
+Wall times show substantial scheduling noise. Both compilers use
+their ordinary function calling conventions. SBCL still calls GENERIC-+
+on the sum while EGCL speculates on fixnum results and retains deopt.
+No deoptimizations occurred. These results apply to this argument
+declaration and compiler version. A declared return type could change
+SBCL's addition.
+
+The front end now lowers a two-operand fixnum comparison in IF directly
+to EXIT-GE. Assigned x86-64 T2 can return a register argument before
+initializing local slots when the first comparison takes that path.
+The new 401-byte body takes 14 instructions for the base case,
+including the frame prefix, arity and tag checks. The recursive path
+still goes through ordinary named calls and repeats the comparison.
+
+## Original assembly at 2ed616a
+
 All returned 6765 for FIB(20), with zero reported EGCL deoptimizations.
 These are counts from tracing the successful paths in the disassembly.
 Count CALL once and exclude the callee, including the comparison helper

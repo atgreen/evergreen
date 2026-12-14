@@ -41,6 +41,48 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
+fn typed_early_return() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../bench/fib/fib.lisp");
+    for tier in ["T1", "allocated"] {
+        let trace = run(
+            &[
+                "--tier", tier, "--trace", "--entry", "fib", "--script", file, "20",
+            ],
+            Ok("6765\n"),
+        );
+        assert!(trace.contains("entry=FIB definitions=1 "), "{trace}");
+        assert!(trace.contains("deoptimizations=0 "));
+    }
+    let listing = Command::new(env!("CARGO_BIN_EXE_egcl"))
+        .args([
+            "--tier",
+            "allocated",
+            "--disassemble",
+            "--entry",
+            "fib",
+            "--script",
+            file,
+        ])
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    let text = String::from_utf8(listing.stdout).unwrap();
+    let (early, _) = text.split_once("ret\n").unwrap();
+    assert!(early.contains("cmp rdi,4") && !early.contains("[rbp-"));
+    assert_eq!(text.matches("call qword").count(), 2);
+    run(
+        &[
+            "--tier",
+            "allocated",
+            "--eval",
+            "(let ((n 1)) (if (< n 2 1) 11 12))",
+        ],
+        Ok("12\n"),
+    );
+}
+
+#[test]
 fn installed_code_listing() {
     // The first instruction of every body and the marker of an
     // undecoded instruction differ by architecture.

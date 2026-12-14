@@ -339,6 +339,30 @@
                 (when double (emit #x48 #xd1 #xe0)))))
            (finish 0)))))))
 
+(defun x64-early-return (ops arity)
+  ;; Split a side-effect-free return arm before spilling incoming arguments.
+  ;; On a tag miss use the original checked branch with its full frame.
+  (let ((literal (first ops)) (test (second ops)) (ret (third ops)))
+    (when (and (eq (second literal) :constant)
+               (typep (fourth literal) '(signed-byte 7))
+               (>= (third literal) arity)
+               (member (second test) '(:exit-ge :exit-lt))
+               (= (fourth test) (third literal))
+               (< (third test) (min arity 6))
+               (eq (second ret) :return) (= (length ret) 3)
+               (< (third ret) (min arity 6)))
+      (lambda (c args branch epilogue)
+        (let ((a (aref args (third test))) (normal (gensym)))
+          (x64-test-fixnum c a)
+          (funcall branch #x85 normal)
+          (egcl.abi::octets c (if (> a 7) #x49 #x48) #x83 (+ #xf8 (mod a 8))
+                            (logand 255 (* 2 (fourth literal))))
+          (funcall branch (if (eq (second test) :exit-ge) #x8d #x8c) normal)
+          (x64-rr c #x89 0 (aref args (third ret)))
+          (unless (= arity 1) (egcl.abi::octets c #xb9 1 0 0 0))
+          (funcall epilogue #xf8)
+          (egcl.abi::mark-label c normal))))))
+
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit
                                     return-barriers inline-encoder osr-entries)
   (assert (eq :x64 (machine-function-target machine)))
@@ -511,4 +535,7 @@
        (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
        (+ homes (assignment-spill-count plan)) ops
        (core-function-minimum core) (core-function-rest-p core)
-       (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)))))
+       (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
+       (unless (or checks force-exit return-barriers inline-encoder osr-entries
+                   (core-function-minimum core) egcl.abi::*profile-t1*)
+         (x64-early-return ops (core-function-arity core)))))))
