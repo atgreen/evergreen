@@ -41,8 +41,14 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
 }
 
 #[test]
-#[cfg(target_arch = "x86_64")]
 fn installed_code_listing() {
+    // The first instruction of every body and the marker of an
+    // undecoded instruction differ by architecture.
+    let (arch, first, unknown) = if cfg!(target_arch = "s390x") {
+        ("s390x", "+0000:  aghi %r15,-16", ".insn ")
+    } else {
+        ("x86-64", "+0000:  push rbp", "  db ")
+    };
     for tier in ["T1", "allocated"] {
         let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
             .args(["--tier", tier, "--disassemble", "--script", SUM])
@@ -55,9 +61,9 @@ fn installed_code_listing() {
         );
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.starts_with("; MAIN T"));
-        assert!(text.contains("x86-64") && text.contains("+0000:  push rbp"));
+        assert!(text.contains(arch) && text.contains(first));
         assert!(text.contains("-> +") && text.contains("poll") && text.contains("return"));
-        assert!(!text.contains("  db "));
+        assert!(!text.contains(unknown));
     }
     // The private error boundary is a different entry. Listing must
     // select MAIN and must never execute its failing code.
