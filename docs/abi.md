@@ -690,4 +690,7 @@ three numbers must be nonnegative fixnums. Both ranges must fit the
 logical lengths. Empty ranges at the end are valid. The helper returns
 the destination on success and NIL without mutation on failure.
 It snapshots the source block before writing, including for overlap.
-Larger transfers poll between blocks in Lisp. Rebuild images and FASLs.
+Larger transfers poll between blocks in Lisp. Standalone compiled
+functions can use mode 2 with only the execution heap. It needs no
+installer context and grants no code installation rights. Mode 0 still
+requires the trusted installer arena. Rebuild images and FASLs.

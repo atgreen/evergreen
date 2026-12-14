@@ -1695,3 +1695,50 @@ In a separate [babel.py comparison](babel-preflight-cpu3.csv) on
 CPU 3 the five-process cached median was 330.95 ms for EGCL and
 151.20 ms for SBCL. Through first use the medians were 333.66 and
 152.10 ms. Single empty-cache requests took 8.27 and 1.50 s.
+
+## T1 code buffer growth on x86-64 Linux
+
+Compare e8e7825 with the Lisp emitter reserving space once per group.
+Use build_pair.py BEFORE AFTER on CPU 4 with the fixed mapping order
+described above. All [five randomized pairs](babel-codebuf-clean.csv)
+matched across 51 files after removing the build fingerprint. Clean
+ASDF request medians fell from 8610 to 8289 ms. The median paired
+ratio was 0.947 (range 0.923–0.989). These are small samples with
+other tests running on separate CPUs.
+
+With the original ports, run loader_pair.py --babel BEFORE AFTER on
+CPU 3 and loader_report.py on each CSV. The [first 21 cached pairs](babel-codebuf-pairs.csv)
+gave 321.49 to 317.27 ms, paired median ratio 0.9873 (bootstrap 95%
+interval 0.9762–0.9984). The [repeat](babel-codebuf-repeat.csv) gave
+340.14 to 340.10 ms, ratio 1.0029 (0.9875–1.0173). No consistent
+effect on cached loading.
+
+Repeat the three babel.py commands above on CPU 3 in ASDF-ready
+processes. Each [release run](babel-codebuf-cpu3.csv) checks both
+UTF-8 conversions. The clean column includes compilation and loading.
+The cached column is the median of five subsequent fresh processes.
+
+| Implementation | Clean, one run | Cached | Bytes in 51 files |
+|---|---:|---:|---:|
+| EGCL | 8.42 s | 329.97 ms | 11,451,371 |
+| SBCL | 1.53 s | 157.11 ms | 1,883,146 |
+| Evergreen bytecode | 2.01 s | 994.89 ms | 2,633,824 |
+
+Separate instrument.py --request --collections and profile.py --babel
+--request --collections runs on CPU 5 show 1,639 clean emissions taking
+[3.147 s](babel-codebuf-before.csv) and [2.968 s](babel-codebuf-final.csv).
+GC elapsed time rose from 0.893 to 1.067 s in those single observations.
+The final cached request had five collections, three inside binary
+loads and two outside, taking 43.9 ms combined at the median of three
+requests. Sum request.gc_load and request.gc_other per process. The
+779 actions took 31.5 ms to decode and 32.4 ms to materialize literals
+at the phase medians. Code installation took 9.2 ms across 1,108 bodies.
+
+Run babel.py --sbcl-profile sbcl on CPU 3. The [SBCL probe](babel-codebuf-sbcl.csv)
+counted 15 collections during the clean request and three in each
+cached request, all outside LOAD-AS-FASL. Median cached GC CPU time
+was 11.2 ms. EGCL measures elapsed time, so these timers cannot be
+subtracted directly. SBCL spent 68 ms inside the 51 binary loads,
+including initialization. Its direct code reads and shared FOP table
+make the intermediate metadata and literal graphs in EGCL worth
+investigating. File size alone does not predict load time here.

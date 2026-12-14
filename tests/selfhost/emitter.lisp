@@ -1,6 +1,19 @@
 (in-package #:egcl.abi)
 
 (defun main ()
+  ;; Fill the first buffer exactly, grow past a copy block, then
+  ;; copy a partial prefix into a destination with guard bytes.
+  (let ((out (make-body-code))
+        (dest (make-array 4102 :element-type '(unsigned-byte 8) :initial-element 77)))
+    (dotimes (i 32) (octets-4 out 0 1 2 3))
+    (assert (= (pc out) 128))
+    (assert (= (length (body-code-bytes out)) 128))
+    (dotimes (i 993) (octets-4 out 0 1 2 3))
+    (assert (= (pc out) 4100))
+    (assert (eq dest (copy-code-prefix dest 1 (body-code-bytes out) (pc out))))
+    (assert (= (aref dest 0) 77))
+    (assert (= (aref dest 4101) 77))
+    (dotimes (i 4100) (assert (= (aref dest (1+ i)) (logand i 3)))))
   ;; Cross the initial capacity in the middle of each short write.
   (dolist (width '(2 3 4 5))
     (let ((out (make-body-code)))

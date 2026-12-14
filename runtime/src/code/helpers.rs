@@ -313,15 +313,18 @@ pub(super) unsafe extern "C" fn install(
 ) -> usize {
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    // Bounded leaf copies also serve standalone compiled Lisp. They
+    // neither allocate conses nor require permission to install code.
+    if mode == 2 {
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        return copy_octets(heap, args).unwrap_or_else(|| heap.nil());
+    }
     let result = (|| {
         let context =
             unsafe { exec.context.cast::<PollContext>().as_mut() }.ok_or(LoadError::Format)?;
         let arena = context.helpers.as_deref_mut().ok_or(LoadError::Format)?;
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         heap.advance(exec.cons_next);
-        if mode == 2 {
-            return Ok(copy_octets(heap, args).unwrap_or_else(|| heap.nil()));
-        }
         if mode == 1 {
             return Ok(adler_block(heap, args).unwrap_or_else(|| heap.nil()));
         }

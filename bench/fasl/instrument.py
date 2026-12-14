@@ -111,11 +111,12 @@ if "--emitter" in sys.argv[2:]:
             "../template")
     # Use the same boundaries for both revisions of these two loops.
     template = (lab / "compiler/template.lisp").read_text()
-    for name, start, stop in (("word32", "(flet ((word32 (x)", "      (mapc #'word32"),
-                              ("little", "(defun little (code value width)", "(defun little-tagged")):
+    for name, start, stop in (("word32", "(labels ((word32 (x)", "             (triple (a kind b)"),
+                              ("little", "(defun little (code value width)", "    (setf (body-code-cursor")):
         begin = template.index("(dotimes", template.index(start))
-        # Both loops end immediately before the two enclosing closes.
-        body = template[begin:template.index(stop, begin)].rstrip()[:-2]
+        body = template[begin:template.index(stop, begin)].rstrip()
+        if name == "word32":
+            body = body[:-1]  # Drop the local function's closing parenthesis.
         assert body.count("(") == body.count(")")
         measure(name, body, "../template")
     if "--widths" in sys.argv[2:]:
@@ -125,13 +126,12 @@ if "--emitter" in sys.argv[2:]:
             base = len(phases)
             phases.extend(f"{name}_{i}" for i in range(32))
             phases.append(f"{name}_32plus")
-            loop = f"(dolist (b bytes) (vector-push-extend b (body-code-bytes {dest})))"
+            loop = f"(append-octets {dest} bytes)"
             change(lab / "compiler/template.lisp", loop,
                    f"(progn #+egcl (egcl-prim:install-code 0 (+ {base} (let ((n (length bytes))) (if (< n 32) n 32)))) "
                    f"(prog1 {loop} #+egcl (egcl-prim:install-code 0 0)))")
     else:
-        measure("octets", "(dolist (b bytes) (vector-push-extend b (body-code-bytes code)))",
-                "../template")
+        measure("octets", "(append-octets code bytes)", "../template")
 
 if "--actions" in sys.argv[2:]:
     # Only time the final dispatch, after all native bodies are installed.

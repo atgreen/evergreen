@@ -2,9 +2,9 @@
 (in-package #:egcl.abi)
 
 (defstruct body-code
-  (bytes (make-array 128 :element-type '(unsigned-byte 8)
-                         :adjustable t :fill-pointer 0)
+  (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
+  (cursor 0)
   labels fixups calls resumes profile-stubs)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -18,48 +18,76 @@
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
 (defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, T adds sampling.")
 
-(defun pc (code) (length (body-code-bytes code)))
+(defun pc (code) (body-code-cursor code))
+
+(defun copy-code-prefix (dest start source count)
+  ;; Both buffers are private simple octet arrays. Keep only offsets
+  ;; and tagged vectors live between bounded copies.
+  #+egcl
+  (let ((at 0))
+    (loop while (< at count) do
+      (let ((n (min 4096 (- count at))))
+        (unless (egcl-prim:copy-octets dest (+ start at) source at n)
+          (error "Invalid code buffer span"))
+        (incf at n))))
+  #-egcl
+  (replace dest source :start1 start :end2 count)
+  dest)
+
+(defun reserve-code (code end)
+  (let* ((bytes (body-code-bytes code)) (size (length bytes)))
+    (if (typep (- size end) '(integer 0 4294967295))
+        bytes
+        (let ((next (make-array (max end (+ size size)) :element-type '(unsigned-byte 8))))
+          (copy-code-prefix next 0 bytes (pc code))
+          (setf (body-code-bytes code) next)))))
+
+(defun append-octets (code bytes)
+  (let* ((at (pc code)) (end (+ at (length bytes))) (out (reserve-code code end)))
+    (dolist (b bytes)
+      (setf (aref out at) b)
+      (incf at))
+    (setf (body-code-cursor code) end)
+    nil))
+
 (defun octets (code &rest bytes)
   (declare (dynamic-extent bytes))
-  (dolist (b bytes) (vector-push-extend b (body-code-bytes code))))
+  (append-octets code bytes))
 
-;; Avoid building rest lists for the frequent short writes. Read the
-;; destination once, after evaluating all operands as in OCTETS.
+;; Reserve once and publish the new PC only after the complete write.
 (defun octets-2 (code a b)
-  (let ((out (body-code-bytes code)))
-    (vector-push-extend a out)
-    (vector-push-extend b out)
+  (let* ((at (pc code)) (end (+ at 2)) (out (reserve-code code end)))
+    (setf (aref out at) a (aref out (1+ at)) b
+          (body-code-cursor code) end)
     nil))
 (defun octets-3 (code a b c)
-  (let ((out (body-code-bytes code)))
-    (vector-push-extend a out)
-    (vector-push-extend b out)
-    (vector-push-extend c out)
+  (let* ((at (pc code)) (end (+ at 3)) (out (reserve-code code end)))
+    (setf (aref out at) a (aref out (1+ at)) b (aref out (+ at 2)) c
+          (body-code-cursor code) end)
     nil))
 (defun octets-4 (code a b c d)
-  (let ((out (body-code-bytes code)))
-    (vector-push-extend a out)
-    (vector-push-extend b out)
-    (vector-push-extend c out)
-    (vector-push-extend d out)
+  (let* ((at (pc code)) (end (+ at 4)) (out (reserve-code code end)))
+    (setf (aref out at) a (aref out (1+ at)) b
+          (aref out (+ at 2)) c (aref out (+ at 3)) d
+          (body-code-cursor code) end)
     nil))
 (defun octets-5 (code a b c d x)
-  (let ((out (body-code-bytes code)))
-    (vector-push-extend a out)
-    (vector-push-extend b out)
-    (vector-push-extend c out)
-    (vector-push-extend d out)
-    (vector-push-extend x out)
+  (let* ((at (pc code)) (end (+ at 5)) (out (reserve-code code end)))
+    (setf (aref out at) a (aref out (1+ at)) b
+          (aref out (+ at 2)) c (aref out (+ at 3)) d
+          (aref out (+ at 4)) x (body-code-cursor code) end)
     nil))
 
 (defun little (code value width)
   ;; Arithmetic shift sign-extends negative displacements. Stop shifting
   ;; once only padding remains, without constructing a BYTE per octet.
-  (let ((bytes (body-code-bytes code)))
+  (let* ((at (pc code)) (end (+ at width)) (out (reserve-code code end)))
     (dotimes (i width)
-      (vector-push-extend (logand value 255) bytes)
+      (setf (aref out (+ at i)) (logand value 255))
       (unless (or (eql value 0) (eql value -1))
-        (setf value (ash value -8))))))
+        (setf value (ash value -8))))
+    (setf (body-code-cursor code) end)
+    nil))
 (defun little-tagged-difference (code value &optional (base 0))
   ;; Emit 2*(value-base) modulo 2^64. A target fixnum can hold either
   ;; half, but neither the unsigned span nor the tagged limit in general.
@@ -931,7 +959,7 @@
       (loop for (id kind offset) in (reverse (body-code-resumes c))
             do (triple id kind offset))
       (assert (= pos start))
-      (replace obj (body-code-bytes c) :start1 start))))
+      (copy-code-prefix obj start (body-code-bytes c) (pc c)))))
 
 (defun pad-block (code layout id)
   ;; Bind the branch label and resume PC only after the final padding.
@@ -958,7 +986,7 @@
         (landings nil) (seen (make-hash-table)))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
-               (dolist (b bytes) (vector-push-extend b (body-code-bytes c))))
+               (append-octets c bytes))
              (disp (home)
                (check-type home (integer 0 *))
                (assert (< home homes))
