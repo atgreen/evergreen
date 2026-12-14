@@ -48,7 +48,33 @@
   (link-structures s (vector core) nil #x40000000))
 
 #+egcl
-(defun install-cold-helper (s form env &optional collect-body)
+(defun layout-miss-helper (s link)
+  ;; The native guard already tried every layout present at installation.
+  ;; A cached leaf dispatches over the current descendants, including the
+  ;; actual child's copy size, slot constraints and write protection.
+  (destructuring-bind (tag kind name index) link
+    (declare (ignore tag))
+    (let ((generation (length (session-layout-order s)))
+          (fn (when (eq kind :test) (lambda (x) (declare (ignore x)) nil))))
+      (labels ((current ()
+                 (let ((now (length (session-layout-order s))))
+                   (unless (and fn (= now generation))
+                     (let* ((object (gensym)) (value (gensym))
+                            (args (if (eq kind :write) (list object value) (list object)))
+                            (op (ecase kind
+                                  (:test (list '%structure-p name object))
+                                  (:read (list '%structure-ref name index object))
+                                  (:write (list '%structure-set name index object value))
+                                  (:copy (list '%copy-structure name object)))))
+                       (setf fn (install-cold-helper s (list 'lambda args op) nil nil t)
+                             generation now)))
+                   fn)))
+        (if (eq kind :write)
+            (lambda (object value) (funcall (current) object value))
+            (lambda (object) (funcall (current) object)))))))
+
+#+egcl
+(defun install-cold-helper (s form env &optional collect-body closed-layouts)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
   (let* ((unit (copy-session s))
@@ -119,12 +145,14 @@
                                    (cons name (vector-push-extend (list :name name) links)))
                              (cons name (link fn)))))))
                (special-slot (kind)
-                 (link (if collect-body kind (ecase kind
-                         (:resolve (lambda (fn) (helper-designator s fn)))
-                         (:read #'symbol-value)
-                         (:bind #'helper-binding))))))
+                 (link (cond (collect-body kind)
+                             ((consp kind) (layout-miss-helper s kind))
+                             (t (ecase kind
+                                  (:resolve (lambda (fn) (helper-designator s fn)))
+                                  (:read #'symbol-value)
+                                  (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift
-                             :helper-slot #'special-slot))))))
+                             :helper-slot (unless closed-layouts #'special-slot)))))))
 
 #+egcl
 (defun cold-session ()

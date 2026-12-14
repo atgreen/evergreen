@@ -403,9 +403,17 @@ No source reading or macro expansion is needed. The
 [resident regression](../tests/asdf/structures.py) loads two independently
 compiled libraries in both orders with their sources removed.
 
-The resident compiler rejects `:include` because an already installed
-parent accessor checks a fixed set of layout IDs. The closed bootstrap
-unit below knows its descendants before native code is emitted.
+A resident `:include` records the parent's slot signature in the layout
+effect. LOAD rejects a missing or incompatible parent before publishing
+the child. Previously compiled predicates, TYPEP tests, readers, writers
+and copiers still have their original list of accepted IDs. On a miss
+they call a private helper through a `:layout-miss` link. The helper
+compiles a native dispatch over the current descendants on demand and
+caches it until the layout registry grows again. A predicate with no
+new layouts can immediately return NIL. Refreshing the dispatcher
+preserves saved function objects and uses the child's own size and
+slot constraints. The bootstrap compiler knows its entire layout set
+before emission and needs no fallback.
 
 ### Structure interfaces
 

@@ -139,25 +139,24 @@ target names to preceding plans. No defaults run at definition time."
                                                (getf entry :accessor) accessor)
                                          entry)))))))))
 
+(defun structure-signature (plan)
+  (cons (getf plan :parent)
+        (loop for slot in (getf plan :slots)
+              collect (list (getf slot :name) (getf slot :type)
+                            (getf slot :read-only)))))
+
 (defun register-structure-plan (s plan resident)
   ;; Layout positions are permanent for the life of the image. Reloading
   ;; may replace defaults, but existing instances retain their slot order.
   (let* ((name (getf plan :name)) (layouts (session-layouts s))
          (old (gethash name layouts)))
-    ;; Published native accessors have a fixed set of accepted layouts.
-    ;; A child added later would silently fail its parent's predicate.
-    (when (and resident (getf plan :parent))
-      (error "Resident structure inclusion is unavailable for ~S" name))
+    (when (and (getf plan :parent) (not (gethash (getf plan :parent) layouts)))
+      (error "Missing included structure ~S" (getf plan :parent)))
     (if old
         (progn
           (unless resident (error "Duplicate structure ~S" name))
-          (flet ((signature (p)
-                   (cons (getf p :parent)
-                         (loop for slot in (getf p :slots)
-                               collect (list (getf slot :name) (getf slot :type)
-                                             (getf slot :read-only))))))
-            (unless (equal (signature old) (signature plan))
-              (error "Incompatible structure layout ~S" name))))
+          (unless (equal (structure-signature old) (structure-signature plan))
+            (error "Incompatible structure layout ~S" name)))
         (vector-push-extend name (session-layout-order s)))
     (setf (gethash name layouts) plan)))
 

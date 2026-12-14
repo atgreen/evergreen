@@ -879,9 +879,30 @@ slots. Assign each ID before following any edge, including backedges."
                                       (%structure-set :write)))
                          (index (when (member kind '(:read :write)) (pop arguments)))
                          (homes (inputs arguments vars)))
-                    (when (eq kind :test) (setf homes (append homes (list (constant t)))))
-                    (when (member kind '(:allocate :copy)) (emit :poll))
-                    (apply #'new :structure (list kind layout index) homes))))
+                    (cond
+                      ((and helper-slot (not (eq kind :allocate)))
+                       ;; Installed functions can outlive the set of known
+                       ;; descendants. Evaluate arguments once and only call
+                       ;; the open-world helper on a layout miss.
+                       (let* ((miss (gensym)) (done (gensym))
+                              (slot (funcall helper-slot (list :layout-miss kind layout index)))
+                              (hit (new :structure (list :test layout nil)
+                                        (first homes) (constant t)))
+                              (dst next))
+                         (incf next)
+                         (emit :branch-nil hit miss)
+                         (when (eq kind :copy) (emit :poll))
+                         (emit :copy dst (if (eq kind :test) hit
+                                             (apply #'new :structure (list kind layout index) homes)))
+                         (emit :jump done)
+                         (emit :label miss)
+                         (emit :copy dst (apply #'new :call slot homes))
+                         (emit :label done)
+                         dst))
+                      (t
+                       (when (eq kind :test) (setf homes (append homes (list (constant t)))))
+                       (when (member kind '(:allocate :copy)) (emit :poll))
+                       (apply #'new :structure (list kind layout index) homes))))))
                ((and diagnostic (eq (car x) diagnostic))
                 (destructuring-bind (text) (cdr x)
                   (new :format 0 (constant 0) (expr text vars))))

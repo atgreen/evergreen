@@ -191,7 +191,14 @@
                                                       (eq op 'define-compiler-macro))))
                     ((eq op :method) (emit-body :method name (third form)))
                     ((eq op :condition) (emit-body :condition name (third form)))
-                    ((eq op :layout) (list :layout name nil))
+                    ((eq op :layout)
+                     (let ((parent (getf name :parent)))
+                       (list :layout
+                             (if parent
+                                 (vector name (structure-signature
+                                               (gethash parent (session-layouts s))))
+                                 name)
+                             nil)))
                     ((eq op :generic) (list :generic name nil))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
                     ((eq op 'defconstant)
@@ -271,6 +278,7 @@
     (:bind #'helper-binding)
     (:resolve (lambda (fn) (helper-designator s fn)))
     (t (ecase (first link)
+         (:layout-miss (layout-miss-helper s link))
          (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
@@ -504,7 +512,17 @@
            (install-method-row s plan qualifier fn specs signature t))))
       (:constant (install-target-constant s (first name) (second name)))
       (:special (declare-target-special s name) (funcall fn))
-      (:layout (register-structure-plan s name t))
+      (:layout
+       ;; A separately compiled child must still have the prefix assumed
+       ;; by its parent's accessors, including any overridden slots.
+       (let* ((plan (if (vectorp name) (aref name 0) name))
+              (parent (getf plan :parent)))
+         (when parent
+           (let ((base (gethash parent (session-layouts s))))
+             (unless base (error "Missing included structure ~S" parent))
+             (unless (equal (structure-signature base) (aref name 1))
+               (error "Incompatible included structure ~S" parent))))
+         (register-structure-plan s plan t)))
       (:function (publish-loaded-function s name fn))
       (:modify (setf (gethash (first name) (session-macros s))
                      (wrap-modify-expander s (second name) fn)))
