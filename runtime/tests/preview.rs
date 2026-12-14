@@ -720,10 +720,14 @@ fn scalar_character_access() {
             Ok("#\\β\n"),
         );
         for index in ["-1", "17", "1/2"] {
-            run(
-                &["--tier", tier, "--script", FILE, index],
-                Err("type error"),
-            );
+            let report =
+                format!("unhandled TYPE-ERROR: The value {index} is not of type (INTEGER 0 (17))");
+            let expected = if cfg!(target_arch = "x86_64") {
+                report.as_str()
+            } else {
+                "type error"
+            };
+            run(&["--tier", tier, "--script", FILE, index], Err(expected));
         }
         run(
             &["--tier", tier, "--eval", r#"(char-code "X")"#],

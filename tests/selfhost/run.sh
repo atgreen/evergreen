@@ -108,7 +108,12 @@ for module in core emitter destructure library output strings input-stream integ
                     echo "Accepted $entry in $tier" >&2
                     exit 1
                 fi
-                grep -q 'type error' "$out/error" || { cat "$out/error" >&2; exit 1; }
+                case "$(uname -m):$entry" in
+                    x86_64:bad-store) expected='unhandled TYPE-ERROR: The value 2 is not of type BIT' ;;
+                    x86_64:bad-index) expected='unhandled TYPE-ERROR: The value 65 is not of type (INTEGER 0 (65))' ;;
+                    *) expected='type error' ;;
+                esac
+                grep -Fqx "egcl: $expected" "$out/error" || { cat "$out/error" >&2; exit 1; }
             done
         fi
         if [[ $module == complex ]]; then
