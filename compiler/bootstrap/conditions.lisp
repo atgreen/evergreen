@@ -145,6 +145,16 @@
                (,(standard-name s "CONTINUE") () :report "Retry assertion." nil))
               (,(standard-name s "GO") ,retry)))))))
 
+(defun handler-test (s type)
+  ;; A named condition already has a compact ancestry test. Let the
+  ;; ordinary TYPEP transform compile other types in the binding's scope.
+  (if (or (eq type t)
+          (assoc type (session-compile-conditions s))
+          (assoc type (world-condition-plans (session-world s))))
+      `',type
+      (let ((object (gensym)))
+        `(lambda (,object) (,(standard-name s "TYPEP") ,object ',type)))))
+
 (defun install-condition-macros (s)
   (flet ((install (name fn)
            (setf (gethash (standard-name s name) (session-macros s))
@@ -174,7 +184,7 @@
                 `(progn ,@(cddr form))
                 `(let ((,stack
                          (cons (list ,@(loop for (type fn) in (second form)
-                                             collect `(cons ',type ,fn)))
+                                             collect `(cons ,(handler-test s type) ,fn)))
                                (,(condition-symbol s "%HANDLERS")))))
                    (declare (special ,stack))
                    ,@(cddr form))))

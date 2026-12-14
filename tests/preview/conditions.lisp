@@ -54,6 +54,26 @@
 (defun report-writes () (error 'multi-write :code 19))
 (defun simple-report () (error "Bad ~A at ~D" :result 34))
 
+(deftype recoverable () '(and error (not simple-error)))
+
+(defun matching-trouble (c)
+  (signal 'simple-warning :format-control "nested")
+  (= (trouble-code c) 7))
+
+(defun compound-handlers ()
+  (let ((log nil) (bindings 0))
+    (handler-bind ((warning (lambda (c) (push :outer log))))
+      (handler-bind ((warning (lambda (c) (push :wrong-cluster log)))
+                     ((and trouble (satisfies matching-trouble))
+                      (progn (incf bindings) (lambda (c) (push :predicate log))))
+                     ((or simple-error type-error) (lambda (c) (push :either log))))
+        (signal 'trouble :code 7)
+        (signal 'trouble :code 8)))
+    (values log bindings
+            (handler-case (error 'trouble :code 42)
+              ((and error warning) () :never)
+              (recoverable (c) (trouble-code c))))))
+
 (defun handler-pressure ()
   (let ((n 0))
     (handler-bind ((trouble (lambda (c) (setf n (+ n (trouble-code c))))))

@@ -2250,6 +2250,10 @@ fn condition_clusters_and_transfers() {
                 Err("unhandled SIMPLE-ERROR: Bad RESULT at 34"),
             ),
             ("handler-pressure", Ok("601\nNIL\n601\n")),
+            (
+                "compound-handlers",
+                Ok("(:EITHER :OUTER :EITHER :PREDICATE :OUTER)\n1\n42\n"),
+            ),
             ("replaced", Ok("8\n")),
         ] {
             run(

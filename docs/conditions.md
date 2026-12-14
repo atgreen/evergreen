@@ -29,7 +29,13 @@ evaluation.
 The preview stores instance fields in a traced vector of alternating
 slot names and values. An inaccessible symbol marks an unbound slot.
 SLOT-VALUE writes and generated writers use the normal vector barrier.
-The named handler protocol and batch reports run in target Lisp.
+Known condition names use an ancestry lookup. Other handler types use
+the normal TYPEP transform at the binding site, including DEFTYPE
+aliases and compound tests. The dispatcher hides the current cluster
+before it runs a predicate or handler. The [condition regression](../tests/preview/conditions.lisp)
+signals a warning from inside SATISFIES and checks that only the outer
+cluster sees it. Handler expressions run once when establishing the
+binding, even when the predicate runs repeatedly.
 Shared class slots and generic accessor dispatch belong to eg2-9ts.1.
 
 ## Restart support in the compiler preview

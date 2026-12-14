@@ -92,8 +92,11 @@
     (loop while clusters do
       (let ((handlers (car clusters)) (*handlers* (cdr clusters)))
         (loop while handlers do
-          (let ((pair (car handlers)))
-            (if (%match condition (car pair)) (funcall (cdr pair) condition))
+          ;; A SATISFIES predicate can itself signal. Keep the whole
+          ;; cluster hidden during both matching and handler invocation.
+          (let* ((pair (car handlers)) (test (car pair)))
+            (when (if (functionp test) (funcall test condition) (%match condition test))
+              (funcall (cdr pair) condition))
             (setf handlers (cdr handlers))))
         (setf clusters (cdr clusters))))
     nil))
