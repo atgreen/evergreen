@@ -4,6 +4,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 case ${1:-egcl} in
   reader) cd "$root"
           exec sbcl --noinform --no-sysinit --no-userinit --script tests/asdf/read-package.lisp ;;
+  source)
+        implementation="Evergreen Common Lisp"
+        image=$(realpath "${EGCL_IMAGE:-$root/build/compiler.cold}")
+        command=(env PATH=/nonexistent "$root/target/release/egcl" --cold-file "$image" load.lisp) ;;
   native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|command|processors|process|quit|syntax)
         image=${EGCL_IMAGE:-"$root/build/compiler.cold"}
         image=$(realpath "$image")
@@ -599,13 +603,24 @@ LISP
         command=(sbcl --noinform --no-sysinit --no-userinit --non-interactive
                  --eval '(assert (not (find-package :asdf)))'
                  --load "$root/lisp/asdf.lisp" --load check.lisp --eval '(main)') ;;
-  *) echo "Usage: $0 [native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|command|processors|process|quit|syntax|egcl|sbcl|reader]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [source|native|method|lookup|definition|reexport|frob|lists|characters|strings|timestamps|hooks|classes|conditions|version|os|environment|identity|directory|shortcut|paths|unix|filesystem|rmdir|stdio|command|processors|process|quit|syntax|egcl|sbcl|reader]" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cp "$root"/tests/asdf/{egcl-asdf-probe.asd,package.lisp,consumer.lisp,check.lisp} "$work/"
 cd "$work"
-if [[ ${1:-egcl} == native ]]; then
+if [[ ${1:-egcl} == source ]]; then
+  cp "$root/lisp/asdf.lisp" .
+  cat >load.lisp <<'LISP'
+(defpackage :source-driver (:use :cl))
+(in-package :source-driver)
+(defun main ()
+  (assert (null (find-package :asdf)))
+  (assert (load "asdf.lisp"))
+  (assert (load "check.lisp"))
+  (funcall (find-symbol "MAIN" :cl-user)))
+LISP
+elif [[ ${1:-egcl} == native ]]; then
   # File mode expects MAIN in the last package. Keep the vendor file
   # intact, followed by the same driver used by the other two modes.
   cat "$root/lisp/asdf.lisp" check.lisp >native.lisp

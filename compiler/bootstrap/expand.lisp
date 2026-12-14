@@ -144,7 +144,10 @@
 (defun call-with-compile-bindings (s fn args)
   ;; Only the outermost helper installs the session defaults. Nested calls
   ;; must observe enclosing LET bindings. PROGV leaves trailing names unbound.
-  (if (or (eq *active-compile-session* s) (null (session-special-names s)))
+  ;; A method installed by LOAD can run long after its file has returned.
+  ;; Resident specials already live in the application and may be rebound.
+  (if (or (world-resident (session-world s))
+          (eq *active-compile-session* s) (null (session-special-names s)))
       (apply fn args)
       (let ((*active-compile-session* s) (table (session-compile-values s))
             (bound nil) (unbound nil) (values nil))

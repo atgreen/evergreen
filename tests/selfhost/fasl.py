@@ -30,10 +30,12 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         "(add-offset 41)", '(values (parse-integer (format nil "~D" (add-offset #.(+ 40 1)))))'))
     run(producer, """
 (defun main ()
-  (multiple-value-bind (output warnings failure) (compile-file "package.lisp")
+  (multiple-value-bind (output warnings failure) (apply 'compile-file "package.lisp" nil)
     (assert (and output (not warnings) (not failure)))
     (load output))
-  (load (apply 'compile-file "consumer.lisp" '(:output-file "other.fasl")))
+  (load (make-string-input-stream
+         "(defun build-consumer (input output) (compile-file input :output-file output))"))
+  (load (funcall (find-symbol "BUILD-CONSUMER" :cl-user) "consumer.lisp" "other.fasl"))
   (funcall (find-symbol "ANSWER" :egcl-asdf-probe)))
 """)
     assert (producer / "compiled.log").read_text() == "package\nconsumer\n"

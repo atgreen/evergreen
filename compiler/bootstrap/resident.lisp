@@ -18,6 +18,9 @@
   (or *resident-session*
       (let* ((s (cold-session)) (w (session-world s)))
         (setup-cold-world s)
+        (let ((name (standard-name s "COMPILE-FILE")))
+          (setf (gethash name (session-helpers s)) #'compile-source
+                (gethash (library-binding s name) (session-helpers s)) #'compile-source))
         (dolist (pkg (list-all-packages))
           (setf (gethash pkg (world-names w)) (package-name pkg))
           (dolist (name (cons (package-name pkg) (package-nicknames pkg)))
