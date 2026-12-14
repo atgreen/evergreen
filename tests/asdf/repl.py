@@ -42,6 +42,35 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Compiling a free reference must neither read the cell prematurely
+    # nor turn a subsequent lexical binding into a special one.
+    assert run("""
+(defun read-later () later)
+(handler-case (read-later) (unbound-variable (c) (cell-error-name c)))
+(defun write-later (value) (setq later value))
+(write-later 21)
+(let ((later 7)) (list later (read-later)))
+(let ((later 8)) (declare (special later)) (write-later 42) (read-later))
+(read-later)
+(defvar later 13)
+(let ((later 10)) (read-later))
+(makunbound 'later)
+(handler-case (read-later) (unbound-variable () :missing))
+""") == [
+        "READ-LATER", "LATER", "WRITE-LATER", "21", "(7 21)", "42", "21",
+        "LATER", "10", "LATER", ":MISSING",
+    ]
+    forward = work / "forward.lisp"
+    forward.write_text("(defun read-forward () *forward-value*)")
+    run('(compile-file "forward.lisp")')
+    forward.unlink()
+    assert run("""
+(load "forward.fasl")
+(handler-case (read-forward) (unbound-variable (c) (cell-error-name c)))
+(defvar *forward-value* 42)
+(read-forward)
+""") == ["T", "*FORWARD-VALUE*", "*FORWARD-VALUE*", "42"]
+
     # Query the global environment even from code installed before a
     # definition. A writer has its own cell and local functions do not count.
     assert run("""
