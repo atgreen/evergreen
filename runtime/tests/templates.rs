@@ -316,6 +316,34 @@ fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact: bool) {
+    // Fresh compiler units share RX pages. A later live install must start
+    // on its own page and preserve both the old code and the linkage cell.
+    let mut packed = Window::link_compiler(
+        vec![verify(one).unwrap(), verify(&caller).unwrap()],
+        0,
+        &[],
+        0,
+        &[],
+    )
+    .unwrap();
+    let first = packed.entry(0).unwrap();
+    let second = packed.entry(1).unwrap();
+    assert_eq!(
+        second - first,
+        packed.text(0).unwrap().len().next_multiple_of(16)
+    );
+    assert_eq!(first / 4096, second / 4096);
+    check_rx(second);
+    // SAFETY: These fixtures only call the verified fixnum leaf in slot 0.
+    unsafe {
+        assert_eq!(packed.invoke(1, &[80]), Ok([3, 84, 82, 80]));
+        let next = packed.install(verify(two).unwrap()).unwrap();
+        assert_eq!(packed.entry(next).unwrap() % 4096, 0);
+        packed.bind(0, next).unwrap();
+        assert_eq!(packed.invoke(1, &[80]), Ok([3, 88, 84, 80]));
+        assert_eq!(packed.invoke(0, &[80]).unwrap()[1], 82);
+    }
+    drop(packed);
     for end in 0..caller.len() {
         assert!(verify(&caller[..end]).is_err());
     }
@@ -371,19 +399,7 @@ fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact:
             .collect::<Vec<_>>(),
         [10, 11]
     );
-    let pc = window.entry(id).unwrap();
-    let maps = fs::read_to_string("/proc/self/maps").unwrap();
-    assert!(maps.lines().any(|line| {
-        let (start, end) = line
-            .split_whitespace()
-            .next()
-            .unwrap()
-            .split_once('-')
-            .unwrap();
-        (usize::from_str_radix(start, 16).unwrap()..usize::from_str_radix(end, 16).unwrap())
-            .contains(&pc)
-            && line.contains(" r-xp ")
-    }));
+    check_rx(window.entry(id).unwrap());
     let fail = window.install(verify(wrong).unwrap()).unwrap();
     // The test emitter produces only bounded leaf arithmetic and two calls
     // with tagged fixnums. No fixture can collect or escape the test window.
@@ -400,6 +416,21 @@ fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact:
         assert_eq!(window.invoke(id, &[80]), Ok([3, 88, 84, 80]));
         assert_eq!(window.invoke(first, &[80]).unwrap()[1], 82);
     }
+}
+
+fn check_rx(pc: usize) {
+    let maps = fs::read_to_string("/proc/self/maps").unwrap();
+    assert!(maps.lines().any(|line| {
+        let (start, end) = line
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .split_once('-')
+            .unwrap();
+        (usize::from_str_radix(start, 16).unwrap()..usize::from_str_radix(end, 16).unwrap())
+            .contains(&pc)
+            && line.contains(" r-xp ")
+    }));
 }
 
 fn check_source(helper: &[u8], expander: &[u8], add: &[u8], example: &[u8], endpoints: &[u8]) {

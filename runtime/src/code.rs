@@ -782,6 +782,14 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
     Ok(nodes)
 }
 
+#[derive(Clone, Copy)]
+enum LinkMode {
+    Live,
+    Unit,
+    // The unpublished compiler window owns the writable span up to end.
+    Packed { end: usize },
+}
+
 impl Window {
     pub fn reserve(slots: usize) -> Result<Self, LoadError> {
         Self::with_symbols(slots, 0)
@@ -1019,7 +1027,7 @@ impl Window {
                     return Err(LoadError::Undefined(*i));
                 }
             }
-            ids.push(self.install_body(obj, None, &[], true, 0)?);
+            ids.push(self.install_body(obj, None, &[], LinkMode::Unit, 0)?);
         }
         for (slot, &id) in slots.into_iter().zip(&ids) {
             self.bind(slot, id)?;
@@ -1121,7 +1129,7 @@ impl Window {
     }
 
     pub fn install(&mut self, obj: Verified<'_>) -> Result<usize, LoadError> {
-        self.install_body(obj, None, &[], false, 0)
+        self.install_body(obj, None, &[], LinkMode::Live, 0)
     }
 
     pub fn install_specialized(
@@ -1149,7 +1157,7 @@ impl Window {
             if !observed.is_empty() {
                 return Err(LoadError::Fixup);
             }
-            return self.install_body(obj, None, &[], false, offset);
+            return self.install_body(obj, None, &[], LinkMode::Live, offset);
         };
         let old = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
         let a = &old.metadata;
@@ -1188,7 +1196,7 @@ impl Window {
                 return Err(LoadError::Resume);
             }
         }
-        self.install_body(obj, Some(baseline), observed, false, offset)
+        self.install_body(obj, Some(baseline), observed, LinkMode::Live, offset)
     }
 
     /// Link a whole compilation unit in a private window. Every slot has
@@ -1243,12 +1251,39 @@ impl Window {
             0,
             compiler,
         )?;
+        // Only a fresh, unpublished unit can share one W^X transition.
+        // Instrumented T1 bodies need interleaved writable counter pages.
+        let first = w.next;
+        let mode = if compiler
+            && cfg!(target_arch = "x86_64")
+            && objects.iter().all(|obj| {
+                obj.patches
+                    .iter()
+                    .all(|(_, d)| !matches!(d, Destination::Profile { .. }))
+            }) {
+            let end = objects
+                .iter()
+                .try_fold(first, |at, obj| {
+                    at.checked_add(obj.text.len().next_multiple_of(16))
+                        .filter(|&end| end <= WINDOW)
+                        .ok_or(LoadError::Memory)
+                })?
+                .next_multiple_of(PAGE);
+            w.protect(first, end - first, RW)?;
+            LinkMode::Packed { end }
+        } else {
+            LinkMode::Unit
+        };
         for (slot, obj) in objects.into_iter().enumerate() {
             if obj.metadata.definition as usize != slot + 1 {
                 return Err(LoadError::Format);
             }
-            let id = w.install_body(obj, None, &[], true, 0)?;
+            let id = w.install_body(obj, None, &[], mode, 0)?;
             w.bind(slot as u32, id)?;
+        }
+        if let LinkMode::Packed { end } = mode {
+            w.protect(first, end - first, RX)?;
+            w.next = end;
         }
         Ok(w)
     }
@@ -1258,7 +1293,7 @@ impl Window {
         obj: Verified<'_>,
         baseline: Option<usize>,
         observed: &[usize],
-        linking: bool,
+        mode: LinkMode,
         offset: usize,
     ) -> Result<usize, LoadError> {
         // Install only text verified for the host instruction set.
@@ -1277,7 +1312,8 @@ impl Window {
         }
         let page = self.next;
         let start = page + offset;
-        let n = (offset + obj.text.len()).next_multiple_of(PAGE);
+        let packed = matches!(mode, LinkMode::Packed { .. });
+        let n = (offset + obj.text.len()).next_multiple_of(if packed { 16 } else { PAGE });
         let revocable = obj
             .patches
             .iter()
@@ -1420,7 +1456,7 @@ impl Window {
                     if revocable {
                         dependencies.insert(i);
                     }
-                    if !linking && slot.load(Ordering::Acquire) == 0 {
+                    if matches!(mode, LinkMode::Live) && slot.load(Ordering::Acquire) == 0 {
                         return Err(LoadError::Undefined(i));
                     }
                     i as usize * size_of::<AtomicUsize>()
@@ -1441,7 +1477,13 @@ impl Window {
                 .map_err(|_| LoadError::Memory)?;
             self.inline_data.resize(staging, 0);
         }
-        self.protect(page, n + guard_bytes + data_size, RW)?;
+        if let LinkMode::Packed { end } = mode {
+            if data_start > end || guard_bytes != 0 || data_size != 0 {
+                return Err(LoadError::Bounds);
+            }
+        } else {
+            self.protect(page, n + guard_bytes + data_size, RW)?;
+        }
         unsafe { self.initialize_profiles(&new_sites) };
         if !guards.is_empty() {
             // The extra page holds pinned expected identities, never executable.
@@ -1474,7 +1516,7 @@ impl Window {
             dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             dest
         };
-        if let Err(e) = self.protect(page, n, RX) {
+        if !packed && let Err(e) = self.protect(page, n, RX) {
             self.protect(page, n + guard_bytes + data_size, NONE)?;
             return Err(e);
         }

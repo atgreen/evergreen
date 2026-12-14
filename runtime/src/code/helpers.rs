@@ -253,7 +253,9 @@ impl Arena {
         }
         // Literal zero is valid. The linker must not interpret it as an
         // unresolved named call. Publish only after verification and W^X.
-        let id = self.code.install_body(obj, None, &[], true, 0)?;
+        let id = self
+            .code
+            .install_body(obj, None, &[], super::LinkMode::Unit, 0)?;
         self.used = next;
         self.code.callable(id)
     }

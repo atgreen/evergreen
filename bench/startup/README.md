@@ -1,5 +1,43 @@
 # Mapped REPL startup on Linux x86-64
 
+## Saved ASDF executable with packed compiler code
+
+Build `compiler/bootstrap/build-asdf-repl.sh` in clean trees at b828243
+and with the packed linker. Pass the two resulting
+`target/release/egcl-asdf` paths to `python3 bench/startup/saved.py 6 BEFORE AFTER`.
+Choose an available CPU. The driver checks ASDF 3.3.7 once per binary
+then alternates order over 16 pairs. Each process reads `(+ 3 4)` from
+a pipe in an empty directory with no host Lisp on PATH. Time includes
+process creation, reading the answer and shutdown. [Raw samples](saved-packed-x64.csv)
+give 144.43 ms versus 120.22 ms median wall time, with a median paired
+ratio of 0.830 and a decrease in every pair. This measures warm file cache
+startup on one machine.
+
+Separate instrumented builds timed five launches each. Median elapsed
+milliseconds inside the saved unit loader were as follows.
+
+| Phase | Separate pages | Packed |
+|---|---:|---:|
+| Decode names, strings and literal graph | 2.55 | 2.31 |
+| Read and verify function records | 45.63 | 44.26 |
+| Link including window allocation | 35.33 | 23.87 |
+| Of which installation and binding | 26.43 | 13.34 |
+| Set up symbols and helpers | 0.73 | 0.73 |
+| Restore application window | 20.01 | 20.74 |
+
+The probe excludes reading the outer container, input and shutdown.
+The two experiments used separate builds. The phase medians cannot
+account for all of the wall time difference.
+
+The 5,992 bodies contain 8,162,302 instruction bytes. Linking the
+unpublished compiler unit at 16-byte boundaries reduces the window
+prefix through the last code page from 28,700,672 to 8,388,608 bytes.
+The linker patches relative references with the new offsets and seals
+the complete span RX before returning the window. The next independent
+install starts on a fresh page. Units with profiling data retain separate
+writable counter pages. The saved file format is unchanged. Startup
+still verifies and relocates code in memory on every launch.
+
 Run from the repository root after `compiler/bootstrap/build-cold.sh`.
 Select an available logical CPU or omit the affinity setting.
 
