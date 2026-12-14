@@ -161,6 +161,26 @@ with tempfile.TemporaryDirectory() as directory:
       (typep 7 'axis-index) (typep 8 '(or null axis-index)))
 """)
     assert output == ["T", "INDEX-VALUE", "(3 1 NIL)", "(T NIL T NIL)"], output
+    writer = work / "writer.lisp"
+    writer.write_text("""(defun item-head (xs) (car xs))
+(defun (setf item-head) (v xs) (setf (car xs) v))
+""")
+    assert run('(progn (compile-file "writer.lisp") :compiled)\n') == [":COMPILED"]
+    writer.unlink()
+    consumer = work / "use-writer.lisp"
+    consumer.write_text("""(defun write-head (xs v) (setf (item-head xs) v))
+""")
+    assert run("""(load "writer.fasl")
+(progn (compile-file "use-writer.lisp") :compiled)
+""") == ["T", ":COMPILED"]
+    consumer.unlink()
+    output = run("""(load "writer.fasl")
+(load "use-writer.fasl")
+(let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
+(defun (setf item-head) (v xs) (setf (car xs) (1+ v)))
+(let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
+""")
+    assert output[:3] == ["T", "T", "(7 7)"] and output[-1] == "(8 8)", output
     literals = work / "literals.lisp"
     literals.write_text("""(defun literal-words ()
   (list most-negative-fixnum most-positive-fixnum

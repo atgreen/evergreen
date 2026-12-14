@@ -111,6 +111,12 @@
           (session-actions s) (make-array 16 :adjustable t :fill-pointer 0)
           (session-load-initializer s) (lambda (body id) (declare (ignore id)) (list :initialize body))
           (session-on-action s) (lambda (form id) (declare (ignore id)) (fasl-action s form data)))
+    ;; Inherit known names, including (SETF name), for place resolution.
+    ;; :LOADED tracks earlier definitions within this output file only.
+    ;; Importing that marker would redirect a first DEFUN to a replacement.
+    (maphash (lambda (name state)
+               (when state (setf (gethash name (session-functions s)) t)))
+             (session-functions parent))
     (call-with-source-reader
      s (lambda ()
          (with-open-file (file input :element-type '(unsigned-byte 8))
