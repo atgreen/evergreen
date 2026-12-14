@@ -326,6 +326,40 @@ fn vector_cycles_and_card_boundaries() {
 }
 
 #[test]
+fn remember_forwarded_aliases_on_every_card() {
+    let mut h = ConsSpace::new(8);
+    let nil = h.nil();
+    let mut roots = [h.vector(130, nil).unwrap(), h.cons(nil, nil).unwrap()];
+    h.collect(&mut roots, false).unwrap();
+    h.collect(&mut roots, false).unwrap();
+    let [owner, pair] = roots;
+    let text = h.string("shared").unwrap();
+    let child = h.cons(42, text).unwrap();
+    // Each kind of forwarding hit must suffice on its own card.
+    assert!(h.store_element(owner, 0, text));
+    assert!(h.store_element(owner, 64, child));
+    assert!(h.store_element(owner, 128, text));
+    assert!(h.store_element(owner, 129, child));
+    assert!(h.store(pair, false, text));
+    assert!(h.store(pair, true, child));
+    // Forward both children through roots before any old card is visited.
+    let mut all = [owner, pair, text, child];
+    assert_eq!(h.collect(&mut all, false).unwrap().scanned_cards, 4);
+    // Only the remembered edges keep the children alive at promotion.
+    assert_eq!(h.collect(&mut roots, false).unwrap().scanned_cards, 4);
+    let (promoted_text, promoted_child) = h.fields(pair).unwrap();
+    assert_ne!(promoted_text, all[2]);
+    assert_ne!(promoted_child, all[3]);
+    assert_eq!(h.string_value(promoted_text).as_deref(), Some("shared"));
+    assert_eq!(h.fields(promoted_child), Some((42, promoted_text)));
+    assert_eq!(h.element(owner, 0), Some(promoted_text));
+    assert_eq!(h.element(owner, 64), Some(promoted_child));
+    assert_eq!(h.element(owner, 128), Some(promoted_text));
+    assert_eq!(h.element(owner, 129), Some(promoted_child));
+    assert_eq!(h.collect(&mut roots, false).unwrap().scanned_cards, 0);
+}
+
+#[test]
 fn vector_shape_and_storage_domains() {
     let mut heap = ConsSpace::new(1);
     assert!(heap.vector(usize::MAX, 0).is_none());

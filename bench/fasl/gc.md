@@ -157,3 +157,23 @@ CPUs. Cached times are medians.
 Keep the default for now. Larger semispaces reduced collector time
 but increased build pause times. The three samples per size give
 little evidence of an end-to-end win.
+
+## Remembering survivor edges during forwarding
+
+When a fresh object moves, every reference to its original address
+must keep the destination card marked if the owner is old. The next
+minor collection promotes that object. The collector can therefore use
+the source generation on both first visits and forwarding hits. This
+avoids looking up the destination of each scanned old slot.
+
+On Linux x86-64 CPU 3, [21 cached Babel pairs](babel-forward-pairs.csv)
+against a8cf06d gave medians of 720 and 711 ms. The median paired ratio
+was 0.9917 with a 95% bootstrap interval of 0.9786–0.9981. Including
+the UTF-8 check gave 725 and 715 ms. Other tests ran concurrently.
+
+The [CPU 5 probe](babel-forward-collections.csv) used both allocation
+and collection instrumentation. Median GC time across three cached
+processes fell from 180 to 170 ms. Each collected 11 times. Median
+worklist tracing fell from 134 to 125 ms. The single cold build in
+each probe collected 163 times and spent 3.28 and 2.94 s in GC.
+These phase comparisons are unpaired.

@@ -335,7 +335,7 @@ impl Objects {
             .sum()
     }
 
-    fn young(&self, value: usize) -> Option<&Object> {
+    fn young(&self, value: usize) -> Option<(&Object, bool)> {
         if !matches!(
             (value & TAG_MASK as usize) as u32,
             HEAP_TAG | INSTANCE_TAG | CALLABLE_TAG
@@ -344,7 +344,8 @@ impl Objects {
         }
         self.fresh
             .get(&value)
-            .or_else(|| self.survivors.get(&value))
+            .map(|obj| (obj, true))
+            .or_else(|| self.survivors.get(&value).map(|obj| (obj, false)))
     }
 
     pub(super) fn is_young(&self, value: usize) -> bool {
@@ -352,7 +353,9 @@ impl Objects {
     }
 
     pub(super) fn get(&self, value: usize) -> Option<&Object> {
-        self.young(value).or_else(|| self.old.get(&value))
+        self.young(value)
+            .map(|(obj, _)| obj)
+            .or_else(|| self.old.get(&value))
     }
 
     pub fn text(&self, mut value: usize) -> Option<String> {
@@ -509,17 +512,19 @@ pub(super) struct Copies {
 }
 
 impl Copies {
-    pub fn copy(
+    pub fn forward_slot(
         &mut self,
         space: &mut Objects,
-        value: usize,
+        slot: &mut usize,
         work: &mut Vec<super::Destination>,
-    ) -> usize {
-        let Some(source) = space.young(value) else {
-            return value;
+    ) -> bool {
+        let value = *slot;
+        let Some((source, fresh)) = space.young(value) else {
+            return false;
         };
         if let Some(&target) = self.forward.get(&value) {
-            return target;
+            *slot = target;
+            return fresh;
         }
         let copy = source.clone();
         let target = copy.tagged();
@@ -529,14 +534,15 @@ impl Copies {
             Object::PackedVector(_) => self.packed_moves += 1,
             Object::Slots(_) => work.push(super::Destination::Slots(target)),
         }
-        if space.survivors.contains_key(&value) {
+        if !fresh {
             space.promoted += copy.bytes();
             space.old.insert(target, copy);
         } else {
             self.survivors.insert(target, copy);
         }
         self.forward.insert(value, target);
-        target
+        *slot = target;
+        fresh
     }
 
     pub fn contains(&self, word: usize) -> bool {
@@ -584,8 +590,7 @@ impl super::Evacuation {
         let end = card.map_or(size, |c| size.min((c + 1) * WORDS_PER_CARD));
         for word in start..end {
             let slot = obj.field(word - first).unwrap();
-            *slot = self.copy(heap, *slot);
-            if old && self.survived(heap, *slot) {
+            if self.forward_slot(heap, slot) && old {
                 heap.objects.dirty.insert((value, word / WORDS_PER_CARD));
             }
         }

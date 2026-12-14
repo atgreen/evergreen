@@ -386,7 +386,7 @@ impl ConsSpace {
             },
         };
         for slot in roots {
-            *slot = evacuation.copy(self, *slot);
+            evacuation.forward_slot(self, slot);
         }
         for i in 0..self.cards.len() {
             if self.cards[i].swap(0, Ordering::Relaxed) == 0 {
@@ -405,7 +405,11 @@ impl ConsSpace {
         }
         while let Some(dest) = evacuation.work.pop() {
             match dest {
-                Destination::Young(i) => self.spare[i] = evacuation.scan(self, self.spare[i]),
+                Destination::Young(i) => {
+                    let mut pair = self.spare[i];
+                    evacuation.scan(self, &mut pair);
+                    self.spare[i] = pair;
+                }
                 Destination::Old(i) => evacuation.scan_old(self, i),
                 Destination::Slots(value) => {
                     evacuation.scan_slots(self, value, None);
@@ -470,12 +474,18 @@ struct Evacuation {
 }
 
 impl Evacuation {
-    fn copy(&mut self, h: &mut ConsSpace, v: usize) -> usize {
-        let Some(i) = h.nursery(v) else {
-            return self.objects.copy(&mut h.objects, v, &mut self.work);
+    // Report a move to survivor space, including on forwarding hits.
+    // A promoted pair on a dirty card may be scanned again from the
+    // worklist. That second scan never clears the first scan's mark.
+    fn forward_slot(&mut self, h: &mut ConsSpace, slot: &mut usize) -> bool {
+        let Some(i) = h.nursery(*slot) else {
+            return self
+                .objects
+                .forward_slot(&mut h.objects, slot, &mut self.work);
         };
         if self.forward[i] != 0 {
-            return self.forward[i];
+            *slot = self.forward[i];
+            return i >= h.survivors;
         }
         let target = if i < h.survivors {
             let j = h.promote(h.young[i]);
@@ -490,20 +500,21 @@ impl Evacuation {
             word(&h.spare[j])
         };
         self.forward[i] = target;
-        target
+        *slot = target;
+        i >= h.survivors
     }
 
-    fn scan(&mut self, h: &mut ConsSpace, Pair(a, d): Pair) -> Pair {
-        Pair(self.copy(h, a), self.copy(h, d))
-    }
-    fn survived(&self, h: &ConsSpace, value: usize) -> bool {
-        index(&h.spare[..self.stats.copied], value).is_some() || self.objects.contains(value)
+    fn scan(&mut self, h: &mut ConsSpace, pair: &mut Pair) -> bool {
+        let car_young = self.forward_slot(h, &mut pair.0);
+        let cdr_young = self.forward_slot(h, &mut pair.1);
+        car_young || cdr_young
     }
 
     fn scan_old(&mut self, h: &mut ConsSpace, i: usize) {
-        let pair = self.scan(h, *h.old_pair(i));
+        let mut pair = *h.old_pair(i);
+        let remember = self.scan(h, &mut pair);
         *h.old_pair_mut(i) = pair;
-        if self.survived(h, pair.0) || self.survived(h, pair.1) {
+        if remember {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }
     }
