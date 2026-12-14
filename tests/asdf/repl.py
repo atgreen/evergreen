@@ -100,6 +100,21 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output[-1] == "(T (:COPY :OTHER-DATA))", output
 
+    # Simulate a detached entry without mutating a protected package.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (name "EGCL-REINTERN-ON-LOAD")
+       (node (list :keyword name nil)))
+  (flet ((resolve () (materialize-literal w (vector node) t)))
+    (let* ((old (resolve)) (same (resolve)))
+      (setf (gethash name (world-keywords w)) (make-symbol name))
+      (let ((new (resolve)))
+        (list (eq old same) (eq old new)
+              (eq new (find-symbol name "KEYWORD"))
+              (eq new (gethash name (world-keywords w))))))))
+""")
+    assert output[-1] == "(T T T T)", output
+
     # Start a fresh process without source. Keep two generations alive
     # across nursery collections and optimize the original by identity.
     source = work / "retained.lisp"

@@ -113,6 +113,14 @@ Edges are indices. Assign an index before traversing any children."
       (visit object)
       (coerce nodes 'simple-vector))))
 
+(defun materialize-keyword (w name)
+  ;; A previous action may have uninterned the registered symbol. A
+  ;; detached keyword or an imported symbol needs fresh resolution.
+  (let ((known (gethash name (world-keywords w))))
+    (if (and known (eq (symbol-package known) (world-keyword-package w)))
+        known
+        (target-symbol w "KEYWORD" name t))))
+
 (defun materialize-literal (w nodes &optional consume)
   "Rebuild a trusted graph. CONSUME transfers ownership of the EMG1 node
 vector and its private pairs and edge vectors to this function."
@@ -128,7 +136,7 @@ vector and its private pairs and edge vectors to this function."
               (destructuring-bind (kind a &optional b) node
                 (setf (aref objects i)
                       (ecase kind
-                        (:keyword (target-symbol w "KEYWORD" a t))
+                        (:keyword (materialize-keyword w a))
                         (:symbol (if a (target-symbol w a b t) (make-symbol b)))
                         (:cons (cons a b))
                         (:vector (if consume a (copy-seq a)))

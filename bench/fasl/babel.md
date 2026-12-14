@@ -1600,3 +1600,41 @@ on CPU 4 using build_pair.py with the fixed mapping order matched
 all 51 normalized payloads in every pair. Clean medians were 8.39
 and 8.42 seconds, paired ratio 0.995 (range 0.927–1.027). Other
 builds and tests ran on separate CPUs. No compilation win established.
+
+## Resolving repeated keyword literals
+
+Compare Linux x86-64 release ASDF images against b1144fc. Replacing
+DESTRUCTURING-BIND on trusted graph nodes with three field reads
+gave [a paired ratio](babel-destructure-pairs.csv) of 1.0001
+(0.9903–1.0056). Discard that change. Instead, look up keyword names
+in the existing per-world registry. Reuse an entry only when the
+symbol still belongs to that world's keyword package. Imports, misses
+and detached entries take the ordinary target symbol path. Other
+packages still require full lookup after earlier load actions.
+
+Use loader_pair.py --babel on CPU 3 with the original ports. Each run
+uses 21 randomized pairs with bootstrap 95% intervals for the paired
+median ratio. Each process checks 51 timestamps and both UTF-8
+conversions. Timed requests exclude startup and shutdown.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-keyword-pairs.csv) | 339.51 | 334.96 | 0.9910 (0.9828–0.9983) |
+| Through first use | 342.22 | 337.80 | 0.9907 (0.9829–0.9986) |
+| [Repeat](babel-keyword-repeat.csv) | 355.07 | 351.13 | 0.9844 (0.9727–1.0029) |
+| Through first use | 357.76 | 354.07 | 0.9847 (0.9732–1.0039) |
+
+The repeat includes parity. In a separate [babel.py comparison](babel-keyword-cpu3.csv)
+on CPU 3, median cached requests over five processes took 355.96 ms
+on EGCL and 160.21 ms on SBCL. Including first use gave 358.83 and
+161.21 ms. Single clean requests took 8.55 and 1.61 seconds.
+
+Run instrument.py --request --literals from each revision on an
+isolated copy and use profile.py --babel --request on CPU 5. Median
+time for 10,741 keyword resolutions in three cached requests fell
+from [8.03 ms](babel-keyword-before.csv) to [5.03 ms](babel-keyword-after.csv).
+[Five clean pairs](babel-keyword-clean.csv) with build_pair.py and fixed
+mapping order on CPU 4 matched all 51 normalized files. Clean medians
+were 8.43 and 8.62 seconds, paired median ratio 0.999 (range
+0.979–1.054). Tests and builds ran concurrently on separate CPUs.
+No clean speedup established.
