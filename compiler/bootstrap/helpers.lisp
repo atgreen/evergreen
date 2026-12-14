@@ -463,6 +463,8 @@
               (declare (ignore env))
               (let ((arg (second form)))
                 (cond
+                  ((equal arg "%FILL-LITERAL-TABLE")
+                   (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                   ((equal arg "%REPORT")
                    (list (standard-name s "FUNCTION") (condition-symbol s arg)))
                   ((member arg '("%UNBOUND" "*HANDLERS*" "*RESTARTS*" "*ASSOCIATIONS*") :test #'equal)

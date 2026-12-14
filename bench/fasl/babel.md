@@ -2051,3 +2051,60 @@ overhead and cannot isolate the effect of a single compiler change.
 A [separate babel.py comparison](babel-immediate-eql-cpu3.csv) on CPU 3
 gave cached medians of 293.58 ms for EGCL and 149.28 ms for SBCL.
 Single clean requests including dependencies took 7.47 and 1.52 s.
+
+## Filling literal hash tables
+
+The EMG1 decoder checks edge indices and allocates table shells before
+resolving references. The EGCL loader checks strict fixnum key order
+as it fills each table. This proves each key is new. The private Lisp
+helper can append entries directly and link them into bucket chains.
+It uses the same fixnum hash and traced stores as normal insertion.
+Values can refer back to the table. Stage zero uses host hash tables.
+
+Compare against a3d6430 on Linux x86-64. Run this revision's
+instrument.py with --request --collections --census --literals on
+both disposable trees and use profile.py as above on CPU 6. The new
+table_fill timer runs once per table (27 per request), including
+key checks and page allocation. Shell creation stays in materialize.
+Sum exclusive phases within each process before taking the median of
+three cached requests. Clean numbers are single observations. The
+symbol and keyword timers add overhead on each lookup.
+
+| Phase, ms | [Before](babel-table-fill-before.csv) | [After](babel-table-fill-after.csv) |
+|---|---:|---:|
+| Cached table fill | 11.14 | 6.10 |
+| Symbol lookup | 9.59 | 9.42 |
+| Keyword lookup | 6.99 | 6.94 |
+| Final edge resolution | 7.37 | 7.15 |
+| Other materialization | 10.02 | 9.76 |
+| All materialization | 45.59 | 39.30 |
+| Cached GC | 44.20 | 41.95 |
+| Clean processing | 1475.55 | 1412.87 |
+| Clean emission | 3805.20 | 3776.78 |
+| Clean encoding | 584.71 | 591.56 |
+| Clean output | 33.81 | 33.33 |
+| Clean GC | 1064.85 | 1059.63 |
+
+Use loader_pair.py --babel on CPU 3 with unmodified ports, 21 pairs
+per run, fresh processes and both UTF-8 checks. Report bootstrap 95%
+intervals for the median paired ratio. The first two runs overlapped
+other builds and tests on separate CPUs. The third ran after those
+jobs finished.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-table-fill-pairs.csv) | 308.80 | 306.14 | 0.9937 (0.9793–1.0017) |
+| Through first use | 311.20 | 308.68 | 0.9935 (0.9795–1.0013) |
+| [Repeat](babel-table-fill-repeat.csv) | 304.66 | 306.25 | 1.0069 (0.9965–1.0135) |
+| Through first use | 307.10 | 308.73 | 1.0072 (0.9964–1.0138) |
+| [After other jobs](babel-table-fill-quiet.csv) | 287.90 | 289.78 | 0.9956 (0.9869–1.0117) |
+| Through first use | 290.29 | 292.15 | 0.9958 (0.9877–1.0118) |
+
+The isolated table phase fell by about 45%. All three intervals for
+the complete request include parity. [Five clean pairs](babel-table-fill-rss.csv)
+with babel_rss.py on CPU 4 gave 7.70 and 7.66 s, median ratio 0.9953
+(range 0.9760–1.0224). Cached peak RSS medians were 119,108 and
+119,300 KiB. The [fixed mapping order comparison](babel-table-fill-clean.csv)
+matched all 51 normalized files. In a separate [CPU 3 comparison](babel-table-fill-cpu3.csv)
+EGCL and SBCL cached medians were 302.38 and 157.18 ms, with single
+clean requests taking 7.72 and 1.62 s respectively.

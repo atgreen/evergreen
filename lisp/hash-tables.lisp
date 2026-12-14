@@ -165,6 +165,32 @@
                 (%table-count table) (+ count 1)))))
     value))
 
+(defun %fill-literal-table (table objects edges)
+  ;; EMG1 has allocated all shells and checked the edge indices. Keys
+  ;; must be strictly increasing fixnums, so every insertion is new
+  ;; and all four tests use %KEY-HASH. Values may point back to TABLE.
+  (let* ((size (%table-capacity table)) (mask (- size 1))
+         (buckets (%table-buckets table)) (entries (%table-entries table))
+         (words (+ size size)) (limit (length edges)) (previous nil)
+         (page nil))
+    (%require (and (eq 0 (%table-count table)) (null (%table-free table))
+                   (<= limit words) (evenp limit)))
+    (loop for j from 0 below limit by 2 do
+      (let ((key (aref objects (aref edges j))))
+        (unless (and (typep key 'fixnum) (or (not previous) (< previous key)))
+          (error "Invalid literal hash key order"))
+        (let* ((hash (%key-hash key)) (index (logand hash mask))
+               (heads (%page buckets index size)) (slot (logand index 1023))
+               (offset (+ j j)) (at (logand offset 1023)))
+          (when (eq at 0) (setf page (%page entries offset (+ words words))))
+          (setf (aref page at) hash
+                (aref page (+ at 1)) key
+                (aref page (+ at 2)) (aref objects (aref edges (+ j 1)))
+                (aref page (+ at 3)) (aref heads slot)
+                (aref heads slot) offset
+                previous key))))
+    (setf (%table-count table) (ash limit -1))))
+
 (defun %remhash (key table)
   (let ((hash (%hash table key)) (entries (%table-entries table)))
     (multiple-value-bind (page entry previous) (%find-entry table key hash)

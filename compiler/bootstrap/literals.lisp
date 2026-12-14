@@ -167,12 +167,16 @@ vector and its private pairs and edge vectors to this function."
         (setf (aref objects i) (complex (aref objects (second node))
                                        (aref objects (third node))))))
     (dolist (entry tables)
-      (let ((table (aref objects (car entry))) (edges (cdr entry)) (previous nil))
-        (loop for j from 0 below (length edges) by 2 do
-          (let ((key (aref objects (aref edges j))))
-            (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
-              (error "Invalid literal hash key order"))
-            (setf previous key (gethash key table) (aref objects (aref edges (1+ j))))))))
+      (let ((table (aref objects (car entry))) (edges (cdr entry)))
+        #+egcl
+        (funcall (egcl-prim::library-helper "%FILL-LITERAL-TABLE") table objects edges)
+        #-egcl
+        (let ((previous nil))
+          (loop for j from 0 below (length edges) by 2 do
+            (let ((key (aref objects (aref edges j))))
+              (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
+                (error "Invalid literal hash key order"))
+              (setf previous key (gethash key table) (aref objects (aref edges (1+ j)))))))))
     ;; Only conses and simple general vectors contain unresolved indices.
     ;; Visit each shell once by ID, even for cycles and shared tails.
     (dotimes (i (length objects))

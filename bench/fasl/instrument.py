@@ -46,6 +46,10 @@ if "--literals" in sys.argv:
     begin = text.index("(dotimes (i (length objects))", text.index(";; Visit each shell"))
     end = text.index("\n    (aref objects 0)", begin)
     measure("edges", text[begin:end], "literals")
+    # Time one complete fill per table, excluding shell allocation.
+    begin = text.index("(dolist (entry tables)") + len("(dolist (entry tables)")
+    end = text.index("\n    ;; Only conses", begin)
+    measure("table_fill", text[begin:end].strip()[:-1], "literals")
     measure("lookup", "(target-symbol w a b t)", "literals")
     measure("keyword", "(materialize-keyword w a)", "literals")
 measure("core", "(check-fasl-core nodes count high)")

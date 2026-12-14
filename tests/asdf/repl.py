@@ -100,6 +100,33 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output[-1] == "(T (:COPY :OTHER-DATA))", output
 
+    # Fill four complete entry pages from ordered keys. Keep self-references
+    # through GC, then reuse a deleted slot and force ordinary table growth.
+    output = run("""(in-package :egcl.xc)
+(let ((w (session-world (resident-session)))
+      (nodes (make-array 1025)) (edges (make-array 2048 :initial-element 0)))
+  (dotimes (i 1024)
+    (setf (aref nodes (1+ i)) (- i 512) (aref edges (+ i i)) (1+ i)))
+  (loop for test in '(eq eql equal equalp) for id from 0 collect
+    (progn
+      (setf (aref nodes 0) (list :table id edges))
+      (let ((table (materialize-literal w nodes)))
+        (dotimes (i 300000) (cons i i))
+        (and (eq test (hash-table-test table))
+             (loop for k from -512 below 512 always (eq table (gethash k table)))
+             (remhash -1 table)
+             (progn (setf (gethash 512 table) 7 (gethash 513 table) 8) t)
+             (= 1025 (hash-table-count table)) (= 7 (gethash 512 table))
+             (= 8 (gethash 513 table)) (not (gethash -1 table))
+             (eq table (gethash -512 table)))))))
+(let ((w (session-world (resident-session))))
+  (loop for key in '(0 -1 :bad) collect
+    (handler-case
+        (progn (materialize-literal w (vector '(:table 1 #(1 0 2 0)) 0 key) t) nil)
+      (error () t))))
+""")
+    assert output[-2:] == ["(T T T T)", "(T T T)"], output
+
     # Simulate a detached entry without mutating a protected package.
     output = run("""(in-package :egcl.xc)
 (let* ((w (session-world (resident-session)))
