@@ -732,8 +732,21 @@
                                (emit-buffer-call c +exec-store-slot+ 1 inputs homes transfer
                                                  :owner-in-rax t))
                              :load-byte (lambda () (load-input 2 value))
-                             :store-word (lambda ()
-                                           (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer :owner-in-rax t)))
+                             :store-word
+                             (lambda ()
+                               ;; RAX and R11 are the checked physical vector
+                               ;; and tagged index. A fixnum cannot introduce
+                               ;; a young edge. Leave any dirty card intact.
+                               (let ((barrier (gensym)) (done (gensym)))
+                                 (load-input 2 value)
+                                 (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x85)
+                                 (reference c 0 barrier)
+                                 (octets c #x4a #x89 #x54 #x98 (- 16 +heap-tag+) #xe9)
+                                 (reference c 0 done)
+                                 (mark-label c barrier)
+                                 (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer
+                                                   :owner-in-rax t)
+                                 (mark-label c done))))
          (load-input 0 value))))))
 
 (defun emit-structure (c descriptor inputs homes failure transfer)

@@ -553,3 +553,25 @@ from standard error.
               count (- sb-ext:*gc-run-time* start)
               (- (sb-ext:get-bytes-consed) b)))))
 ```
+
+## Writing fixnums directly to simple vectors
+
+Two independent experiments used 5785166 as the baseline on
+Linux x86-64. Each ran 21 pairs on CPU 3 with the same 51 FASLs
+per build, fresh processes and randomized order within pairs.
+
+* [Replacing AREF with SVREF](babel-svref-pairs.csv) on the simple
+  tables in CHECK-FASL-CORE, DECODE-METADATA and MATERIALIZE-LITERAL
+  gave 794 and 800 ms. The median paired ratio was 1.0055 with a
+  95% interval of 0.9959–1.0135. We discarded this variant.
+* [Inlining fixnum stores](babel-fixstore-pairs.csv) in the x86-64
+  vector template gave 803 and 741 ms with a paired ratio of 0.9173
+  (95% interval 0.9073–0.9291). Including first use gave 808 and
+  746 ms. The cache grew from 15,032,520 to 15,045,781 bytes. The
+  single setup pair is insufficient to assess compilation speed.
+
+The [CPU 5 probe](babel-fixstore-phases.csv) measured median cached
+decode and materialization times of 99 and 78 ms, respectively,
+compared with [130 and 97 ms](babel-operands-phases.csv) earlier.
+Both runs collected 11 times per process. These phase observations
+are unpaired. Other work ran on separate CPUs.

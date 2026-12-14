@@ -88,6 +88,14 @@ rescans only these cards on existing old vectors and instances. Both promotion a
 rescan remember cards with surviving young references. Cons cards also
 cover references to either kind of variable-sized object.
 
+The x86-64 vector store template resolves displacement, checks the
+physical simple-vector layout and checks the tagged index before
+testing the value. It writes fixnums directly since they cannot add
+a young reference. It leaves dirty cards intact because neighboring
+slots can still point into the nursery. All other values take the
+existing slot helper, which publishes the cons frontier and remembers
+old-to-young edges. No raw payload address crosses a poll.
+
 For units allocating variable-sized objects without conses, `Window::invoke_with_strings`
 arms the next mapped poll after 64 KiB of fresh variable-sized allocation. A further
 64 KiB of promotions since the last major requests a full trace. These

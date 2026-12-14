@@ -34,11 +34,13 @@
     (make-array 8192)
     (make-array 8192)
     (install-child v)
+    ;; An immediate write on the same card must preserve the young edge.
+    (setf (svref v 63) -4294967297)
     (make-array 8192)
     (make-array 8192)
     (make-array 8192)
     (values (eq v (aref v 0)) (svref (svref v 62) 0)
-            (array-total-size v) (array-total-size "λ😀"))))
+            (array-total-size v) (array-total-size "λ😀") (svref v 63))))
 
 (defun lengths ()
   (let ((items '(a b c)))

@@ -1303,7 +1303,7 @@ fn managed_simple_vectors() {
             let trace = call(entry, Ok(expected));
             assert!(trace.contains("deoptimizations=0"), "{trace}");
         }
-        let trace = call("pressure", Ok("T\n:LIVE\n64\n2\n"));
+        let trace = call("pressure", Ok("T\n:LIVE\n64\n2\n-4294967297\n"));
         if tier == "T2" {
             assert!(!trace.contains("deoptimizations=0"), "{trace}");
         }
@@ -1386,6 +1386,7 @@ fn displaced_vectors() {
             "main",
             Ok(":FIRST\n:NEW\n:YOUNG\nT\n2\n1\n2\n5\n1\nNIL\n1\n2\nNIL\n:NEW\n:THIRD\n0\n"),
         );
+        call("fixnum-store", Ok("-123\n10\n20\n-123\n40\n"));
         call(
             "specialized",
             Ok("254\n42\n1\n1\nT\nT\n#\\λ\n#\\é\n\"aaλéaa\"\n\"λé\"\n"),

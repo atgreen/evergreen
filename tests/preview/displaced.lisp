@@ -16,6 +16,13 @@
                 (vector-push :second sub) (vector-push-extend :third sub)
                 (array-displacement sub) (aref sub 0) (aref sub 2) (aref base 7))))))
 
+(defun fixnum-store ()
+  (let* ((base (vector 10 20 30 40))
+         (view (make-array 3 :displaced-to base :displaced-index-offset 1))
+         (sub (make-array 1 :displaced-to view :displaced-index-offset 1)))
+    (values (setf (aref sub 0) -123) (svref base 0) (svref base 1)
+            (svref base 2) (svref base 3))))
+
 (defun specialized ()
   (let* ((bytes (make-array 7 :element-type '(unsigned-byte 8)))
          (octets (make-array 2 :element-type '(unsigned-byte 8)
