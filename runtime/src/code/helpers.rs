@@ -420,8 +420,15 @@ mod tests {
         heap.objects.octet_slice_mut(data).unwrap()[1] ^= 1;
         assert_eq!(arena.install(&heap, data, nil, &bounds), Ok(data));
         heap.objects.octet_slice_mut(data).unwrap()[1..].copy_from_slice(&object(2, 0));
-        arena.install(&heap, data, pools, &bounds).unwrap();
-        assert_eq!(arena.code.metadata(0).unwrap().definition, 2);
+        let result = arena.install(&heap, data, pools, &bounds);
+        if cfg!(target_arch = "x86_64") {
+            result.unwrap();
+            assert_eq!(arena.code.metadata(0).unwrap().definition, 2);
+        } else {
+            // The fixture is x86-64 EGC1, even on a cross-test host.
+            assert_eq!(result, Err(LoadError::Format));
+            assert!(arena.code.bodies.is_empty());
+        }
     }
 
     #[test]
