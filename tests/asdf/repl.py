@@ -228,6 +228,27 @@ with tempfile.TemporaryDirectory() as directory:
     conditions.unlink()
     output = run('(load "conditions.fasl")\n(caught)\n(recover)\n')
     assert output == ["T", ":CAUGHT", ":RECOVERED"], output
+    parent = work / "parent.lisp"
+    parent.write_text("""(define-condition parent-error (error)
+  ((reason :initarg :reason :reader error-reason :initform (+ 30 12)))
+  (:report (lambda (c s) (format s "Reason ~D" (error-reason c)))))
+""")
+    assert run('(progn (compile-file "parent.lisp") :compiled)') == [":COMPILED"]
+    parent.unlink()
+    child = work / "child.lisp"
+    child.write_text("(define-condition child-error (parent-error) ())\n")
+    output = run("""(load "parent.fasl")
+(handler-case (error 'parent-error) (parent-error (c) (error-reason c)))
+(progn (compile-file "child.lisp") :compiled)
+""")
+    assert output == ["T", "42", ":COMPILED"], output
+    child.unlink()
+    output = run("""(load "parent.fasl")
+(load "child.fasl")
+(handler-case (error 'child-error) (parent-error (c) (error-reason c)))
+(error-reason (make-condition 'child-error :reason 17))
+""")
+    assert output == ["T", "T", "42", "17"], output
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))

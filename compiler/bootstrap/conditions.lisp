@@ -246,13 +246,19 @@
         (otherwise (error "Unsupported condition slot option ~S" key))))
     (cons field (copy-list attrs))))
 
-(defun compile-condition-forms (s plan ordinal now loadp)
+(defun compile-condition-forms (s plan ordinal now loadp &optional owner)
   ;; Compile nonliteral defaults and report bodies while the declaring
   ;; file's macros, specials and constants are still in scope. A subclass
   ;; in another file inherits the call, never the source expression.
   (let ((index 0))
     (labels ((helper (args body)
-               (let ((name (condition-symbol s (format nil "%FORM-~D-~D" ordinal (incf index)))))
+               (let ((name (condition-symbol
+                            s (if owner
+                                  ;; Independent files can have the same ordinal.
+                                  (let ((home (package-name (symbol-package owner))))
+                                    (format nil "%FORM-~D-~A-~A-~D" (length home) home
+                                            (symbol-name owner) (incf index)))
+                                  (format nil "%FORM-~D-~D" ordinal (incf index))))))
                  (install-definition s
                    (list* (standard-name s "DEFUN") name args body) now loadp)
                  name))
@@ -278,7 +284,8 @@
     (let* ((w (session-world s))
            (root (standard-name s "CONDITION"))
            (bases (or parents (unless (eq name root) (list root))))
-           (plans (if loadp (world-condition-plans w)
+           (publish (and loadp (not (session-native-file-p s))))
+           (plans (if publish (world-condition-plans w)
                       (append (session-compile-conditions s) (world-condition-plans w))))
            (defaults (cdr (assoc :default-initargs options))))
       (when (assoc name plans) (error "Duplicate condition ~S" name))
@@ -299,7 +306,9 @@
              (plan (make-condition-plan
                     :parents bases :precedence order :defaults (copy-list defaults)
                     :report (second (assoc :report options)))))
-        (if loadp
+        ;; Native compilation needs this plan in the current file. Only
+        ;; its ordered LOAD action may publish it to other files.
+        (if publish
             (push (cons name plan) (world-condition-plans w))
             (push (cons name plan) (session-compile-conditions s)))
         (when (or loadp now)
@@ -308,7 +317,14 @@
                 (loop for slot in slots collect (condition-slot s name slot now loadp)))
           ;; Keep compile-only default/report names disjoint from file ordinals.
           (compile-condition-forms s plan (if loadp (length plans) (- -1 (length plans)))
-                                   now loadp))
+                                   now loadp (and loadp (session-native-file-p s) name)))
+        (when (and loadp (session-native-file-p s))
+          (let ((ctor (condition-constructor s (acons name plan plans) name (gensym))))
+            (record-action s
+              (list :condition
+                    (list name bases order (condition-plan-slots plan)
+                          (condition-plan-defaults plan) (condition-plan-report plan))
+                    (cons 'lambda (cddr ctor))))))
         (when now
           (let ((ctor (condition-constructor s (cons (cons name plan) plans)
                                              name (gensym "CONDITION"))))

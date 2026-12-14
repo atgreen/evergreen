@@ -66,6 +66,7 @@
                                 name (expander-lambda s (third form) (cdddr form)
                                                       (eq op 'define-compiler-macro))))
                     ((eq op :method) (emit-body :method name (third form)))
+                    ((eq op :condition) (emit-body :condition name (third form)))
                     ((eq op :generic) (list :generic name nil))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
                     ((eq op 'defconstant)
@@ -176,6 +177,13 @@
           (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
           (:select (setf *package* (select-package w name)))
           (:execute (funcall fn))
+          (:condition
+           (destructuring-bind (class parents order slots defaults report) name
+             (let ((plan (make-condition-plan :parents parents :precedence order :slots slots
+                                              :defaults defaults :report report)))
+               (setf (world-condition-plans w)
+                     (acons class plan (remove class (world-condition-plans w) :key #'car))
+                     (gethash class (session-condition-constructors s)) fn))))
           (:generic
            (destructuring-bind (generic signature order) name
              (let ((plan (ensure-generic-plan s generic order signature t t)))

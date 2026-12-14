@@ -56,6 +56,13 @@ The loader retains Core by callable identity. Macro definitions load
 their compiled expander. Compile-only forms generate no load action.
 The source reader and T1 emitter are unnecessary for these bodies.
 
+DEFINE-CONDITION emits a native constructor and a description of its
+direct parents, precedence, slots, defaults and report function. During
+compilation the plan stays local to the file. Loading publishes both
+the callable and the plan, so later files can define subclasses without
+reading the parent source. Generated helpers for inherited initforms
+and reports use the defining package and condition name in their names.
+
 This milestone uses eager heap decoding. The checksum detects accidental
 damage and provides no authentication. Semantic validation of imports
 and Core still occurs per action, so a later error can leave earlier
