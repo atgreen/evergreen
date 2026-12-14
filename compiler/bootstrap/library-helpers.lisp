@@ -20,8 +20,8 @@
         append (loop for entry in (rest row)
                      unless (symbolp entry)
                        collect (let ((name (if (consp entry) (first entry) entry)))
-                                 (format nil "      (helper ~S ~:[#'~(~A~)~;(designated #'~(~A~))~])"
-                                         name designators name)))))
+                                 (format nil "      (helper ~S ~:[#'~(~A~)~;(designated-helper s ~S #'~(~A~))~])"
+                                         name designators name name)))))
 
 (let* ((path "compiler/bootstrap/helpers.lisp")
        (text (with-open-file (in path :external-format :utf-8)

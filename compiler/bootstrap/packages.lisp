@@ -129,6 +129,34 @@
 (defun helper-designator (s fn)
   (if (symbolp fn) (or (gethash fn (session-helpers s)) fn) fn))
 
+(defun designated-helper (s name fn)
+  ;; Only function positions accept designators. In particular LIST in
+  ;; (MERGE 'LIST ...) and symbols used as SUBST data must stay symbols.
+  (let* ((variadic (member name '("MAPCAN" "MAPCON" "MAPL" "MAPLIST"
+                                  "NOTANY" "NOTEVERY" "COMPLEMENT") :test #'equal))
+         (mergep (equal name "MERGE"))
+         (secondp (member name '("SUBST-IF" "SUBST-IF-NOT" "NSUBST-IF" "NSUBST-IF-NOT"
+                                 "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT") :test #'equal))
+         (position (cond (mergep 3) (secondp 1)
+                         ((or variadic
+                              (member name '("ASSOC-IF" "ASSOC-IF-NOT" "RASSOC-IF"
+                                             "RASSOC-IF-NOT" "MEMBER-IF-NOT" "FIND-IF-NOT"
+                                             "POSITION-IF-NOT" "COUNT-IF-NOT" "DELETE-IF"
+                                             "DELETE-IF-NOT") :test #'equal)) 0)))
+         (required (cond (mergep 4)
+                         ((or secondp (member name '("SUBST" "NSUBST" "NSUBSTITUTE")
+                                              :test #'equal)) 3)
+                         (t 2))))
+    (lambda (&rest args)
+      (let ((copy (copy-list args)))
+        (when (and position (nthcdr position copy))
+          (setf (car (nthcdr position copy)) (helper-designator s (nth position copy))))
+        (unless variadic
+          (loop for tail on (nthcdr required copy) by #'cddr
+                when (and (cdr tail) (member (car tail) '(:key :test :test-not)) (cadr tail))
+                  do (setf (cadr tail) (helper-designator s (cadr tail)))))
+        (apply fn copy)))))
+
 (defun install-predicate-helpers (register)
   ;; Direct tests are open coded. Higher-order calls and FDEFINITION
   ;; also need ordinary function objects for the same predicates.
@@ -365,11 +393,7 @@
       (dolist (name (library-helper-names t))
         (let ((sym (find-symbol name "COMMON-LISP")))
           (when (and sym (fboundp sym))
-            (let ((fn (symbol-function sym)))
-              (helper name (lambda (&rest args)
-                             (apply fn (mapcar (lambda (x) (if (and x (symbolp x) (not (keywordp x)))
-                                                               (helper-designator s x) x))
-                                               args))))))))
+            (helper name (designated-helper s name (symbol-function sym))))))
       (helper "REDUCE" #'reduce)
       (helper "SUBSTITUTE" #'substitute)
       (helper "READ-FROM-STRING"
