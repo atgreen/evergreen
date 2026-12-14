@@ -7,6 +7,29 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
+;; A file dictionary stores spellings, including wide names and ID zero.
+;; Even when the same private input symbol occurs in both graphs, it must
+;; receive a fresh uninterned symbol in each action.
+(let* ((w (make-world)) (ids (make-hash-table :test #'equal))
+       (names (make-array 1 :adjustable t :fill-pointer 0))
+       (high (metadata-high-bytes))
+       (x (vector (target-symbol w "KEYWORD" "FIRST" t) (make-symbol "FIRST")
+                  (target-symbol w "KEYWORD" "λ🌲" t)))
+       (a (encode-metadata w x ids)) (b (encode-metadata w x ids)))
+  (assert (< (length b) (length a)))
+  (assert (= 2 (hash-table-count ids)))
+  (assert (handler-case (progn (decode-metadata nil b) nil) (error () t)))
+  (assert (handler-case (progn (decode-metadata nil b 0 (length b) high names) nil)
+            (error () t)))
+  (let* ((u (decode-metadata nil a 0 (length a) high names))
+         (v (decode-metadata nil b 0 (length b) high names))
+         (first (materialize-literal w u t)) (second (materialize-literal w v t)))
+    (assert (= 2 (length names)))
+    (dolist (i '(0 2))
+      (assert (eq (aref x i) (aref first i)))
+      (assert (eq (aref first i) (aref second i))))
+    (assert (not (eq (aref first 1) (aref second 1))))))
+
 ;; The package and name use the same encoding. Do not intern a private
 ;; symbol or conflate two private names with the same spelling.
 (let ((w (make-world)))

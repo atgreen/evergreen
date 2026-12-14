@@ -33,7 +33,7 @@ def records(data):
                 pos += 1
                 width = word()
                 pos += width
-        elif kind in (4, 8, 9):
+        elif kind in (4, 8, 9, 18):
             pos += 8 if kind == 9 else 4
         elif kind in (5, 11, 12):
             length = word()
@@ -54,7 +54,11 @@ def records(data):
 
 
 def graph_sizes(data, bodies):
-    """Count records reachable only through the Core field of a body."""
+    """Count action-local records reachable only through Core fields.
+
+    Charge symbol spellings to their defining graph, even when a later
+    action refers to one through the file dictionary.
+    """
     edges, sizes = [], []
     for record, refs in records(data):
         edges.append(refs)

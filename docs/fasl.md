@@ -91,6 +91,7 @@ still has to match the running compiler.
 | 15 | Vector with a u32 length and that many u16 node indices |
 | 16 | Table as in tag 13 with a u32 edge count and u16 node indices |
 | 17 | Symbol as in tag 1 with one Latin-1 octet per character |
+| 18 | Little-endian u32 index of a previous interned symbol description |
 
 The writer selects 15 and 16 for graphs of at most 65,536 nodes,
 including the root. Larger graphs use 6 and 13. Vector lengths and
@@ -99,6 +100,15 @@ before allocating and each index against the node count. Tag 17
 requires both package and symbol names to fit Latin-1. Otherwise
 write both with u32 scalars. Retain the absent-package marker and
 the exact spelling, including embedded zero characters.
+
+EGF format 2 starts each file with an empty symbol dictionary. Append
+each tag 1 or 17 record with a package in encounter order, starting at
+index zero. Tag 18 must reference an existing entry and never adds one.
+The writer keys entries by the exact package and symbol name pair.
+Uninterned symbols stay local to their graph. Standalone structure
+sections have no dictionary and reject tag 18. Load actions share only
+the spelling and resolve it anew when each action runs. Recompile
+format 1 files before loading them with this version.
 
 LOAD checks the envelope, checksum, graph edges, packed instruction
 boundaries, operand contracts and native objects before running the

@@ -7,7 +7,7 @@ from struct import pack, unpack_from
 from layout import records
 
 
-def widen(record, refs):
+def widen(record, refs, symbols):
     tag = record[0]
     if tag == 14:
         value, = unpack_from("<H", record, 1)
@@ -21,11 +21,16 @@ def widen(record, refs):
         end = 5 if home == 0xffffffff else 5 + home
         package = record[5:end].decode("latin1").encode("utf-32-le")
         name = record[end + 4:].decode("latin1").encode("utf-32-le")
-        return b"\x01" + record[1:5] + package + record[end:end + 4] + name
+        record = b"\x01" + record[1:5] + package + record[end:end + 4] + name
+    if tag == 18:
+        return symbols[unpack_from("<I", record, 1)[0]]
+    if record[0] == 1 and record[1:5] != b"\xff" * 4:
+        symbols.append(record)
     return record
 
 
 def actions(data):
+    symbols = []
     pos = 52
     while pos < len(data):
         length, = unpack_from("<I", data, pos)
@@ -38,7 +43,7 @@ def actions(data):
         for _ in range(count):
             pos += 4 + unpack_from("<I", data, pos)[0]
         assert pos <= len(data)
-        yield graph[:8] + b"".join(widen(*r) for r in records(graph)), data[start:pos]
+        yield graph[:8] + b"".join(widen(*r, symbols) for r in records(graph)), data[start:pos]
 
 
 def cache(root):

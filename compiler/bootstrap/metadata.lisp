@@ -2,7 +2,7 @@
 ;;; by literal-graph before descent, including private uninterned symbols.
 (in-package #:egcl.xc)
 
-(defun encode-metadata (world root)
+(defun encode-metadata (world root &optional symbols)
   ;; A cons record is nine bytes. Reserve for the common case without
   ;; making the size estimate a limit for vectors, strings or tables.
   (let* ((nodes (literal-graph world root t))
@@ -56,10 +56,18 @@
               ((integerp (car node)) (octet 2) (uint (car node)) (uint (cdr node)))
               (t (destructuring-bind (kind a &optional b) node
                    (ecase kind
-                     (:symbol (let ((small (and (or (null a) (latin1-p a)) (latin1-p b))))
-                                (octet (if small 17 1))
-                                (if a (text a small) (uint #xffffffff))
-                                (text b small)))
+                     (:symbol
+                      ;; Number interned spellings in wire order. Never share
+                      ;; uninterned symbols, even when their names coincide.
+                      (let ((id (and symbols a (gethash (cdr node) symbols))))
+                        (if id
+                            (progn (octet 18) (uint id))
+                            (let ((small (and (or (null a) (latin1-p a)) (latin1-p b))))
+                              (when (and symbols a)
+                                (setf (gethash (cdr node) symbols) (hash-table-count symbols)))
+                              (octet (if small 17 1))
+                              (if a (text a small) (uint #xffffffff))
+                              (text b small)))))
                      (:character (octet 4) (scalar a))
                      (:string (octet 5) (uint (length a)) (map nil #'scalar a))
                      (:vector (octet (if narrow 15 6)) (uint (length a))
@@ -83,7 +91,7 @@
       (incf value 256))))
 
 (defun decode-metadata (world bytes &optional (start 0) (end (length bytes))
-                                             (high (metadata-high-bytes)))
+                                             (high (metadata-high-bytes)) symbols)
   (unless (and (<= 0 start) (<= start end) (<= end (length bytes)))
     (error "Invalid metadata section"))
   ;; Bound counts by the remaining section before allocating. Resolve
@@ -136,7 +144,9 @@
              (symbol-node (small)
                (let* ((n (uint)) (home (unless (eql n #xffffffff) (text n small))))
                  (when (and world home) (lookup-package world home))
-                 (list :symbol home (text (uint) small))))
+                 (let ((node (list :symbol home (text (uint) small))))
+                   (when (and symbols home) (vector-push-extend node symbols))
+                   node)))
              (edge ()
                (let ((i (uint)))
                  ;; Both operands are unsigned words. Test the difference
@@ -202,6 +212,12 @@
                  (15 (list :vector (short-edges (uint))))
                  (16 (table-node t))
                  (17 (symbol-node t))
+                 (18 (let ((id (uint)))
+                       ;; Only immutable descriptions cross action boundaries.
+                       ;; Each action still resolves its own package bindings.
+                       (unless (and symbols (< id (length symbols)))
+                         (error "Invalid metadata symbol reference ~D" id))
+                       (aref symbols id)))
                  (1 (symbol-node nil))
                  (2 (cons (edge) (edge)))
                  (3 (number-field))

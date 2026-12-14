@@ -13,7 +13,7 @@
         (values (unpack-core-fields (car record) (aref body 1)) (aref body 0))))))
 
 (defun fasl-header ()
-  (list 0 69 71 70 1 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
+  (list 0 69 71 70 2 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 2)) ; Core schema
 
@@ -54,7 +54,7 @@
       (write-sequence header out)
       (write-sequence data out))))
 
-(defun fasl-action (s form out)
+(defun fasl-action (s form out symbols)
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
     (labels ((collect-body (bytes pools core)
                (push bytes objects)
@@ -95,7 +95,7 @@
                                         (if (eq op 'defvar)
                                             `(unless (boundp ',name) ,store) store))))))
                     (t (error "Unsupported native file action ~S" op)))))
-        (fasl-section out (encode-metadata (session-world s) action))
+        (fasl-section out (encode-metadata (session-world s) action symbols))
         (fasl-word out next)
         (dolist (obj (nreverse objects)) (fasl-section out obj))))))
 
@@ -113,6 +113,7 @@
          (*compile-print* print) (*compile-verbose* verbose)
          (path (if supplied (compile-file-pathname input :output-file output-file)
                    (compile-file-pathname input)))
+         (symbols (make-hash-table :test #'equal))
          (data (make-array 1024 :adjustable t :fill-pointer 0))
          (root (copy-environment (session-root s))))
     (when (and (probe-file path)
@@ -132,7 +133,7 @@
           (session-source-macros s) nil
           (session-actions s) (make-array 16 :adjustable t :fill-pointer 0)
           (session-load-initializer s) (lambda (body id) (declare (ignore id)) (list :initialize body))
-          (session-on-action s) (lambda (form id) (declare (ignore id)) (fasl-action s form data)))
+          (session-on-action s) (lambda (form id) (declare (ignore id)) (fasl-action s form data symbols)))
     (install-constant-query s)
     ;; Inherit known names, including (SETF name), for place resolution.
     ;; :LOADED tracks earlier definitions within this output file only.
@@ -282,6 +283,7 @@
       (unless (= (+ start size) (file-position file)) (error "Wrong FASL size"))
       (file-position file start)
       (let ((data (make-array size :element-type '(unsigned-byte 8))) (at 0) (actions nil)
+            (symbols (make-array 64 :adjustable t :fill-pointer 0))
             (w (session-world s)) (high (metadata-high-bytes)) (*active-compile-session* s))
         (unless (and (= size (read-sequence data file)) (= digest (fasl-checksum data)))
           (error "Corrupt FASL"))
@@ -301,7 +303,7 @@
                     (unless (egcl-prim:install-code data nil (car span) (cdr span))
                       (error "Invalid FASL object"))
                     (setf (aref objects i) span)))
-                (let ((nodes (decode-metadata nil data (car metadata) (cdr metadata) high)))
+                (let ((nodes (decode-metadata nil data (car metadata) (cdr metadata) high symbols)))
                   (check-fasl-core nodes count)
                   (push (cons nodes objects) actions))))))
         (let ((previous (world-current w)))

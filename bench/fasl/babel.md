@@ -698,3 +698,25 @@ for SBCL, excluding startup. Single clean builds including load took
 13.43 and 1.48 s respectively. Use the randomized pairs above for
 the effect of this change. The clean observations do not establish
 a compilation speedup.
+
+### Sharing symbol spellings across actions
+
+Across 51 Babel files, 15,101 of 28,644 symbol records became backward
+references. The cache shrank from 15,043,797 to 14,741,800 bytes.
+Running compare_metadata.py on separate clean caches from a28e537
+and format 2 found identical expanded graphs and native objects for
+all 779 actions. Layout accounting charges a shared spelling to the
+graph that defines it.
+
+In [21 randomized CPU 3 pairs](babel-symbol-pairs.csv) on Linux x86-64
+the median cached request fell from 549.9 to 531.0 ms. The median
+paired ratio was 0.9620 with a 95% bootstrap interval of 0.9501–0.9865.
+Including the UTF-8 check gave 554.1 and 535.2 ms with a ratio of
+0.9623 (0.9504–0.9863). The two clean requests include compilation
+and load and provide no estimate of compilation speedup.
+
+On CPU 5, [median cached decode time](babel-symbol-phases.csv)
+fell from [81.5 ms](babel-adler-block-phases.csv) to 69.1 ms.
+[Decode cons allocation](babel-symbol-cons.csv) fell from 5,120,864
+to 4,191,792 bytes. The cached process still collected eight times.
+Five collections took place during FASL loading, down from six.

@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[10:12] == bytes([46, 2])
+    assert original[4] == 2 and original[10:12] == bytes([46, 2])
     for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         data[offset] ^= 1
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         return bytes([3, sign]) + word(width) + magnitude.to_bytes(width, "little")
 
     invalid = [bytes([4]) + word(code) for code in (0xd800, 0xdfff, 0x110000)]
+    invalid += [bytes([18]) + word(0xffffffff), bytes([18]) + bytes(3)]
     # The final packed reference must be entirely inside this graph
     # and point to a node, even when its low byte is a valid index.
     for tag in (bytes([6]), bytes([13, 0])):
