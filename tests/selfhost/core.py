@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory() as directory:
     bad[16] ^= 1
     saved.write_bytes(bad)
     assert "incompatible core" in run("--repl", cold, saved, ok=False)
+    assert saved.read_bytes() == bad
+    # Implicit startup refreshes before processing any user input.
+    old = saved.stat().st_ino
+    assert run("--repl", cold, text="(+ 3 4)\n") == "7\n"
+    assert saved.stat().st_ino != old
+    assert run("--repl", cold, saved, text="(list * ** ***)\n") == "(NIL NIL NIL)\n"
     assert run("--repl", cold) == "5\n"
     timings = []
     for _ in range(5):

@@ -2,6 +2,14 @@ use super::*;
 use std::io::IsTerminal;
 
 pub(super) fn dump(compiler: &mut Window, entry: usize, path: &str) -> Result<(), String> {
+    let mut image = Window::interactive().map_err(load_error)?;
+    let data = bootstrap(compiler, entry, &mut image)?;
+    let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+    compiler.dump_window(&mut file, &data)?;
+    image.dump_window(&mut file, &[])
+}
+
+fn bootstrap(compiler: &mut Window, entry: usize, image: &mut Window) -> Result<Vec<u8>, String> {
     compiler.record_helpers();
     let nil = compiler.conses.nil();
     // A NIL source initializes the libraries without starting a user session.
@@ -18,11 +26,36 @@ pub(super) fn dump(compiler: &mut Window, entry: usize, path: &str) -> Result<()
         return Err("invalid core reply".into());
     };
     let data = cold_unit(compiler, *fields)?;
-    let mut image = Window::interactive().map_err(load_error)?;
-    initialize(&mut image, &data, None)?;
-    let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
-    compiler.dump_window(&mut file, &data)?;
-    image.dump_window(&mut file, &[])
+    initialize(image, &data, None)?;
+    Ok(data)
+}
+
+// Publish a complete replacement only for a recognized adjacent cache.
+// Existing private mappings must retain the old inode through shutdown.
+fn refresh(
+    path: &str,
+    old: &fs::File,
+    compiler: &Window,
+    image: &Window,
+    data: &[u8],
+) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let tmp = format!("{path}.{}.tmp", process::id());
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    let _cleanup = TempProgram(PathBuf::from(&tmp));
+    compiler.dump_window(&mut out, data)?;
+    image.dump_window(&mut out, &[])?;
+    let before = old.metadata().map_err(|e| e.to_string())?;
+    let now = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if now.is_file() && (now.dev(), now.ino()) == (before.dev(), before.ino()) {
+        fs::rename(tmp, path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn initialize(
@@ -67,7 +100,20 @@ pub(super) fn run(
                 initialize(&mut image, &data, Some(&mut file))?;
                 initialized = true
             }
-            Err(e) if optional && e == "incompatible core" => {}
+            Err(e) if optional && e == "incompatible core" => {
+                use std::os::unix::fs::FileExt;
+                let mut magic = [0; 8];
+                if file.read_exact_at(&mut magic, 0).is_ok()
+                    && &magic == b"EGHEAP02"
+                    && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
+                {
+                    let data = bootstrap(compiler, entry, &mut image)?;
+                    // Read-only deployments can still use this initialized session.
+                    let _ = refresh(path, &file, compiler, &image, &data);
+                    compiler.stop_recording_helpers();
+                    initialized = true;
+                }
+            }
             Err(e) => return Err(e),
         },
         Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {}

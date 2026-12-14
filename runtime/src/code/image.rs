@@ -19,6 +19,10 @@ impl Window {
         self.helpers.as_mut().expect("compiler enabled").recording = Some(Vec::new());
     }
 
+    pub fn stop_recording_helpers(&mut self) {
+        self.helpers.as_mut().expect("compiler enabled").recording = None;
+    }
+
     pub fn dump_window(&self, file: &mut File, unit: &[u8]) -> Result<(), String> {
         if !self.inputs.empty() {
             return Err("cannot dump a window with open files".into());
