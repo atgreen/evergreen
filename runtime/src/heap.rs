@@ -254,30 +254,30 @@ impl ConsSpace {
     }
 
     fn store_field(&mut self, value: usize, index: usize, new: usize) -> bool {
-        let young = self.young_reference(new);
+        let nursery = self.nursery(new).is_some();
         self.objects
-            .write(value, objects::Field::Element(index), new, young)
+            .write(value, objects::Field::Element(index), new, nursery)
             .is_some()
     }
 
     pub(crate) fn store_symbol_value(&mut self, symbol: usize, value: usize) -> bool {
-        let young = self.young_reference(value);
+        let nursery = self.nursery(value).is_some();
         self.objects
-            .write(symbol, objects::Field::SymbolValue, value, young)
+            .write(symbol, objects::Field::SymbolValue, value, nursery)
             .is_some()
     }
 
     pub(crate) fn store_symbol_plist(&mut self, symbol: usize, value: usize) -> bool {
-        let young = self.young_reference(value);
+        let nursery = self.nursery(value).is_some();
         self.objects
-            .write(symbol, objects::Field::SymbolPlist, value, young)
+            .write(symbol, objects::Field::SymbolPlist, value, nursery)
             .is_some()
     }
 
     pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
-        let young = self.young_reference(home);
+        let nursery = self.nursery(home).is_some();
         self.objects
-            .write(symbol, objects::Field::SymbolHome, home, young)
+            .write(symbol, objects::Field::SymbolHome, home, nursery)
             .is_some()
     }
 
@@ -304,7 +304,7 @@ impl ConsSpace {
     /// Both words of an aligned pair lie on the same logical 512-byte card.
     pub fn store(&mut self, v: usize, cdr: bool, new: usize) -> bool {
         let old = self.tenured(v);
-        let young = self.young_reference(new);
+        let young = old.is_some() && self.young_reference(new);
         let pair = if let Some(i) = old {
             self.old_pair_mut(i)
         } else if let Some(i) = self.nursery(v) {

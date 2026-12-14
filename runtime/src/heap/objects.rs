@@ -551,14 +551,23 @@ impl Objects {
         value: usize,
         field: Field,
         new: usize,
-        young: bool,
+        nursery_cons: bool,
     ) -> Option<()> {
-        let old = self.old.contains_key(&value);
-        let obj = self
-            .old
-            .get_mut(&value)
-            .or_else(|| self.fresh.get_mut(&value))
-            .or_else(|| self.survivors.get_mut(&value))?;
+        // Only an old owner can need a remembered card. Reuse its lookup
+        // for the store and avoid probing the young maps for fresh writes.
+        let (obj, remember) = if let Some(obj) = self.old.get_mut(&value) {
+            let young = nursery_cons
+                || (Self::object_tag(new)
+                    && (self.fresh.index.contains_key(&new) || self.survivors.contains_key(&new)));
+            (obj, young)
+        } else {
+            (
+                self.fresh
+                    .get_mut(&value)
+                    .or_else(|| self.survivors.get_mut(&value))?,
+                false,
+            )
+        };
         if let Object::String(text) = obj {
             let Field::Element(index) = field else {
                 return None;
@@ -575,7 +584,7 @@ impl Objects {
         };
         let first = obj.bounds().start;
         let field = obj.field(index)?;
-        if old && young {
+        if remember {
             self.dirty.try_reserve(1).ok()?;
             self.dirty.insert((value, (index + first) / WORDS_PER_CARD));
         }
@@ -723,6 +732,53 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn only_old_destinations_remember_young_values_across_cards() {
+        let mut heap = ConsSpace::new(16);
+        let boundary = super::WORDS_PER_CARD - 2; // length and header
+        let mut roots = [heap.vector(boundary + 2, 0).unwrap(), 0];
+        for _ in 0..2 {
+            let fresh = heap.vector(1, 42).unwrap();
+            assert!(heap.store_element(roots[0], 0, fresh));
+            assert!(heap.objects.dirty.is_empty());
+            roots[1] = fresh;
+            assert!(heap.store_element(roots[0], 0, 0));
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let owner = roots[0];
+        let survivor = roots[1];
+        roots[1] = 0;
+        let fresh = heap.vector(1, 84).unwrap();
+        let pair = heap.cons(12, 14).unwrap();
+        assert!(heap.store_element(owner, 0, owner));
+        assert!(heap.store_element(owner, 1, 12));
+        assert!(!heap.store_element(owner, boundary + 2, fresh));
+        assert!(heap.objects.dirty.is_empty());
+        assert!(heap.store_element(owner, boundary - 1, survivor));
+        assert!(heap.objects.dirty.contains(&(owner, 0)));
+        assert!(heap.store_element(owner, boundary, fresh));
+        assert!(heap.objects.dirty.contains(&(owner, 1)));
+        assert!(heap.store_element(owner, boundary + 1, pair));
+        for scanned in [2, 1, 0] {
+            assert_eq!(
+                heap.collect(&mut roots, false).unwrap().scanned_cards,
+                scanned
+            );
+            assert_eq!(
+                heap.element(heap.element(owner, boundary - 1).unwrap(), 0),
+                Some(42)
+            );
+            assert_eq!(
+                heap.element(heap.element(owner, boundary).unwrap(), 0),
+                Some(84)
+            );
+            assert_eq!(
+                heap.fields(heap.element(owner, boundary + 1).unwrap()),
+                Some((12, 14))
+            );
+        }
+    }
 
     #[test]
     fn fresh_growth_and_reuse_preserve_tagged_addresses() {
