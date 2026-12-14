@@ -238,12 +238,18 @@
 ;; use a fixed native entry to reestablish dynamic handler state.
 (declaim (special *saved-toplevel*))
 
-(defun %resume-image ()
+(defun %resume-image (&optional step)
   (let ((*handlers* nil) (*restarts* nil) (*associations* nil))
     (catch '%unhandled
-      (dolist (hook egcl-ext:*init-hooks*) (funcall hook))
-      (when *saved-toplevel* (funcall *saved-toplevel*))
-      (values))))
+      (unless (eql step 2)
+        (dolist (hook egcl-ext:*init-hooks*) (funcall hook)))
+      ;; Only the bundled REPL receives a step argument. Ordinary saved
+      ;; applications retain their zero-argument toplevel and discard results.
+      (if step
+          (if (eql 1 (funcall *saved-toplevel* step)) 1 (values))
+          (progn
+            (when *saved-toplevel* (funcall *saved-toplevel*))
+            (values))))))
 
 (defun %save-image (filename executable toplevel)
   (setf *saved-toplevel* toplevel)

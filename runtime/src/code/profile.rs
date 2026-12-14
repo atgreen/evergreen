@@ -48,7 +48,34 @@ impl Site {
     }
 }
 
+fn hot_threshold(kind: u32) -> Option<u32> {
+    match kind {
+        PROFILE_ENTRY => Some(1024),
+        PROFILE_BACKEDGE => Some(16384),
+        _ => None,
+    }
+}
+
 impl Window {
+    /// Non-consuming snapshot at a managed invocation boundary. Keep
+    /// observations live for diagnostics and subsequent compilation.
+    pub fn hot_sites(&self) -> Vec<(Site, u32)> {
+        self.profiles
+            .iter()
+            .filter_map(|(&site, &offset)| {
+                let threshold = hot_threshold(site.kind)?;
+                // SAFETY: the owner is outside native execution. All offsets
+                // refer to initialized, aligned records in this window.
+                let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
+                (heat >= threshold).then_some((site, heat))
+            })
+            .collect()
+    }
+
+    pub fn has_profiles(&self) -> bool {
+        !self.profiles.is_empty()
+    }
+
     // Each loader checks site uniqueness within the object. Reinstalling
     // a revision reuses its records. Publish new offsets only after RX.
     pub(super) fn profile_offset(
@@ -121,11 +148,7 @@ impl Window {
         };
         let sites = self.profiles.range(start..=end);
         let trigger = sites.clone().find_map(|(&site, &offset)| {
-            let threshold = match site.kind {
-                PROFILE_ENTRY => 1024,
-                PROFILE_BACKEDGE => 16384,
-                _ => return None,
-            };
+            let threshold = hot_threshold(site.kind)?;
             // The window owner is outside native execution. Each record
             // was initialized at this aligned offset during installation.
             let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };

@@ -158,6 +158,7 @@ On Linux x86-64, build an instrumented REPL and run the probe with
 ```sh
 compiler/bootstrap/build-asdf-repl.sh --profile
 python3 tests/asdf/profile.py
+python3 tests/asdf/auto.py
 python3 tests/asdf/linked-core.py
 python3 tests/asdf/ssa.py
 python3 tests/asdf/range-limits.py
@@ -232,9 +233,38 @@ Linux x86-64 build this covered 5,043 graphs and 209,146 blocks, including
 loop entries, discovers natural loops and propagates fixnum intervals.
 The selection probe runs both selectors on every graph, emits x86-64
 objects with stack allocation and checks each with the runtime verifier.
-The forced path uses this same x86-64 emitter synchronously. Register
-allocation, background compilation and automatic promotion are still
-pending in the saved application.
+The forced path uses this same x86-64 emitter synchronously.
+
+### Automatic promotion in the saved REPL
+
+Build the profile bundle above and start it with
+`EGCL_AUTO_T2=1 target/release/egcl`. This mode and `EGCL_FORCE_T2`
+are mutually exclusive. Ordinary saved applications retain their
+zero-argument entry and never use this protocol.
+
+The REPL yields to the window owner after a complete input line.
+An incomplete form stays in the reader. At this boundary the owner
+snapshots hot sites without clearing counters. The thresholds are
+1,024 T1 entries or 16,384 backedges at one site. The owner tries at
+most one new definition per boundary, choosing the highest count.
+Only package-qualified names from the saved unit are eligible.
+Names beginning with `EGCL-` or `EGCL.` are excluded to avoid
+compiling the compiler and runtime. A failed attempt leaves T1 active
+and is not retried in this session.
+
+The same compiler, verifier and publication checks serve forced and
+automatic mode. A T2 trace row records definition, revision, trigger
+(`auto-entry` or `auto-backedge`), count and quoted name. A promotion
+changes the entry of the existing callable. The T1 invocation counter
+therefore stops increasing even for calls through a saved reference.
+The reader resumes without rerunning startup hooks or resetting the
+current package and REPL history.
+
+[The automatic probe](../tests/asdf/auto.py) checks the threshold on
+ASDF-VERSION, a hot UIOP loop, redefinition and a repeated ASDF load.
+This pilot compiles synchronously between inputs. It does not interrupt
+a running loop, specialize from type samples, or promote definitions
+created later by the user or loaded from a FASL.
 
 ### Native profile collection
 

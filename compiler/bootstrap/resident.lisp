@@ -180,11 +180,12 @@
     (setf *** ** ** * * (first results))
     (dolist (v results) (write-resident-value v 8) (terpri))))
 
-(defun resident-repl (interactive reporter)
+(defun resident-repl (interactive reporter step)
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil))
-    (setf * nil ** nil *** nil
-          (session-root s) (apply-declarations (session-root s) '((special * ** ***))))
+    (unless (eql step 2)
+      (setf * nil ** nil *** nil
+            (session-root s) (apply-declarations (session-root s) '((special * ** ***)))))
     (loop
       (when interactive
         (write-string (if pending "... "
@@ -217,4 +218,6 @@
                               (error () nil))
                             (and reporter (ignore-errors (funcall reporter c)))
                             (ignore-errors (symbol-name (class-name (class-of c))))
-                            "Evaluation failed") *error-output*)))))))
+                            "Evaluation failed") *error-output*)))
+        ;; Never split a reader operation or discard a partially read form.
+        (when (and step (not pending)) (return 1))))))

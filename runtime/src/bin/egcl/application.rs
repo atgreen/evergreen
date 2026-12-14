@@ -29,40 +29,107 @@ pub(super) fn force_t2(w: &mut Window, names: &[String], request: &str) -> Resul
     let compiler = resolve("EGCL.XC::COMPILE-LINKED-T2")?;
     for name in request.split(',') {
         let slot = resolve(name)?;
-        let job = w
-            .begin_compilation(slot as u32, slot, &[])
-            .map_err(load_error)?;
-        let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
-        let (definition, revision) = (meta.definition, meta.revision);
-        let args = [(definition as usize) << 1, (revision as usize) << 1];
-        // SAFETY: trusted image, fixnum arguments, no external heap roots.
-        // Copy the returned object before entering managed code again.
-        let result = unsafe { w.invoke_allocating(compiler, &args) }
-            .map_err(|code| format!("T2 compilation failed for {name:?} (transfer {code})"))?;
-        let [object] = result.as_slice() else {
-            return Err("invalid T2 compiler result".into());
-        };
-        if *object == w.conses.nil() {
-            return Err(format!("no retained Core for {name:?}"));
-        }
-        let bytes = (0..)
-            .map_while(|i| w.conses.element(*object, i))
-            .map(|v| {
-                if v & 1 == 0 && v <= 510 {
-                    Ok((v >> 1) as u8)
-                } else {
-                    Err("invalid T2 octet")
-                }
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let body = verify(&bytes).map_err(load_error)?;
-        let id = w.install_compilation(&job, body).map_err(load_error)?;
-        w.promote(job, id).map_err(load_error)?;
+        let (definition, revision) = compile_linked(w, compiler, slot, name)?;
         eprintln!("T2\t{definition}\t{revision}\tforced-stack\t{name:?}");
     }
     // Compiler activity belongs to a separate epoch from the application.
     w.drain_profiles();
     Ok(())
+}
+
+fn compile_linked(
+    w: &mut Window,
+    compiler: usize,
+    slot: usize,
+    name: &str,
+) -> Result<(u32, u32), String> {
+    let job = w
+        .begin_compilation(slot as u32, slot, &[])
+        .map_err(load_error)?;
+    let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
+    let (definition, revision) = (meta.definition, meta.revision);
+    let args = [(definition as usize) << 1, (revision as usize) << 1];
+    // SAFETY: trusted image, fixnum arguments, no external heap roots.
+    // Copy the returned object before entering managed code again.
+    let result = unsafe { w.invoke_allocating(compiler, &args) }
+        .map_err(|code| format!("T2 compilation failed for {name:?} (transfer {code})"))?;
+    let [object] = result.as_slice() else {
+        return Err("invalid T2 compiler result".into());
+    };
+    if *object == w.conses.nil() {
+        return Err(format!("no retained Core for {name:?}"));
+    }
+    let bytes = (0..)
+        .map_while(|i| w.conses.element(*object, i))
+        .map(|v| {
+            if v & 1 == 0 && v <= 510 {
+                Ok((v >> 1) as u8)
+            } else {
+                Err("invalid T2 octet")
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let body = verify(&bytes).map_err(load_error)?;
+    let id = w.install_compilation(&job, body).map_err(load_error)?;
+    w.promote(job, id).map_err(load_error)?;
+    Ok((definition, revision))
+}
+
+/// Only one owner invokes managed code. Publish at most one new body
+/// per input boundary, after the REPL has released all stack roots.
+pub(super) struct ResidentTiering {
+    compiler: usize,
+    attempted: std::collections::BTreeSet<u32>,
+}
+
+impl ResidentTiering {
+    pub(super) fn new(w: &Window, names: &[String]) -> Result<Self, String> {
+        if !w.has_profiles() {
+            return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
+        }
+        let compiler = names
+            .iter()
+            .position(|n| n == "EGCL.XC::COMPILE-LINKED-T2")
+            .ok_or("missing resident T2 compiler")?;
+        Ok(Self {
+            compiler,
+            attempted: Default::default(),
+        })
+    }
+
+    pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        let mut sites = w.hot_sites();
+        sites.sort_by_key(|(_, heat)| std::cmp::Reverse(*heat));
+        for (site, heat) in sites {
+            let Some(slot) = (site.definition as usize).checked_sub(1) else {
+                continue;
+            };
+            let Some(name) = names.get(slot) else {
+                continue;
+            };
+            // Restrict this pilot to package-qualified application code.
+            // The resident compiler and runtime also run during compilation.
+            if !name.contains("::")
+                || name.starts_with("EGCL-")
+                || name.starts_with("EGCL.")
+                || !self.attempted.insert(site.definition)
+            {
+                continue;
+            }
+            let trigger = if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
+                "entry"
+            } else {
+                "backedge"
+            };
+            match compile_linked(w, self.compiler, slot, name) {
+                Ok((definition, revision)) => {
+                    eprintln!("T2\t{definition}\t{revision}\tauto-{trigger}\t{heat}\t{name:?}")
+                }
+                Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            }
+            break;
+        }
+    }
 }
 
 fn checksum(compiler: u64, entry: u64, code: &[u8]) -> u64 {
@@ -129,6 +196,7 @@ pub(super) fn save(
 }
 
 pub(super) struct Restore {
+    pub(super) repl: bool,
     file: File,
     pub(super) compiler: u64,
     entry: usize,
@@ -151,7 +219,7 @@ impl Restore {
     }
 }
 
-pub(super) fn start(mut file: File, offset: u64) -> Completion {
+pub(super) fn start(mut file: File, offset: u64, repl: bool) -> Completion {
     // Only the embedded unit belongs to the running ELF. External --image
     // files still use a private copy for verification and linking.
     let executable = (offset != 0).then(Window::executable_bytes).flatten();
@@ -190,6 +258,7 @@ pub(super) fn start(mut file: File, offset: u64) -> Completion {
         Ok((
             code,
             Restore {
+                repl,
                 file,
                 compiler,
                 entry: entry as usize,

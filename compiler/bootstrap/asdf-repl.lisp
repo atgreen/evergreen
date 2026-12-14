@@ -23,11 +23,13 @@
     (format nil "ASDF could not find component ~S. Check CL_SOURCE_REGISTRY."
             (asdf/find-component:missing-requires condition))))
 
-(defun start-asdf-repl ()
-  (setf *package* (find-package :cl-user)
-        *default-pathname-defaults* (uiop:getcwd))
-  (checkout-source-registry)
-  (egcl-ext::%resident-repl #'asdf-repl-error))
+(defun start-asdf-repl (&optional step)
+  ;; The owner can resume this same session after a compilation boundary.
+  (unless (eql step 2)
+    (setf *package* (find-package :cl-user)
+          *default-pathname-defaults* (uiop:getcwd))
+    (checkout-source-registry))
+  (egcl-ext::%resident-repl #'asdf-repl-error step))
 
 (defun main ()
   (assert (string= (asdf:asdf-version) "3.3.7"))

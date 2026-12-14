@@ -942,8 +942,15 @@ fn execute(
     if resident {
         w.enable_compiler().map_err(load_error)?;
     }
+    let mut resident_tiering = None;
     let entry = if let Some(app) = &mut application {
         let start = app.restore(w, count)?;
+        if app.repl && env::var("EGCL_AUTO_T2").as_deref() == Ok("1") {
+            if env::var_os("EGCL_FORCE_T2").is_some() {
+                return Err("choose either EGCL_AUTO_T2 or EGCL_FORCE_T2".into());
+            }
+            resident_tiering = Some(application::ResidentTiering::new(w, &names)?);
+        }
         if let Ok(request) = env::var("EGCL_FORCE_T2") {
             application::force_t2(w, &names, &request)?;
         }
@@ -992,6 +999,7 @@ fn execute(
         return Ok(None);
     }
     let mut current = args;
+    let mut repl_step = 1;
     let values = loop {
         let args = current;
         let argv = if cold {
@@ -1010,6 +1018,8 @@ fn execute(
                 }
             }
             input
+        } else if resident_tiering.is_some() {
+            vec![repl_step << 1]
         } else {
             args.iter()
                 .map(|s| number(w, s))
@@ -1070,6 +1080,13 @@ fn execute(
                 w.conses.string_moves(),
                 w.conses.string_bytes()
             );
+        }
+        if let Some(owner) = &mut resident_tiering
+            && matches!(&result, Ok(v) if v.as_slice() == [1 << 1])
+        {
+            owner.promote(w, &names);
+            repl_step = 2;
+            continue;
         }
         if application.is_some() {
             use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
@@ -1347,12 +1364,16 @@ pub(super) fn run() -> Completion {
         Window::application_footer(&mut runtime).map_err(|e| e.to_string())?
         && (!repl || env::args_os().len() == 1 || env::args_os().skip(1).eq(["--repl"]))
     {
-        return application::start(runtime, offset);
+        return application::start(runtime, offset, repl);
     }
     let mut args = env::args().skip(1);
     if env::args().nth(1).as_deref() == Some("--image") {
         let path = args.nth(1).ok_or("missing application image")?;
-        return application::start(std::fs::File::open(path).map_err(|e| e.to_string())?, 0);
+        return application::start(
+            std::fs::File::open(path).map_err(|e| e.to_string())?,
+            0,
+            false,
+        );
     }
     if args.len() == 0
         || matches!(

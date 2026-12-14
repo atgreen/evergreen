@@ -129,7 +129,9 @@ target/release/egcl --tier T2 --script tests/preview/sum.lisp 100
 
 T2 can decline unsupported code. The
 [automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
-runs separately from the REPL. The [early SBCL comparison](bench/early.md)
+runs separately from the REPL. An [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
+can also promote hot functions from its saved application between inputs.
+The [early SBCL comparison](bench/early.md)
 covers selected kernels on one machine. See the [validation plan](docs/validation.md)
 for broader performance and FASL loading goals.
 
