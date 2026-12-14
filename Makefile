@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+# Shortcuts for the build and test scripts. Each target runs the script
+# the documentation names, so the scripts stay the source of truth.
+# Run `make help` for the list.
+
+EGCL := target/release/egcl
+IMAGE := build/compiler.cold
+SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" -o -name "*.rs" -o -name "*.S" \)) \
+           Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
+
+.DEFAULT_GOAL := build
+.PHONY: build profile repl test test-library test-bootstrap test-cold test-selfhost \
+        test-preview test-asdf test-all lint clean help
+
+$(EGCL): $(SOURCES)
+	compiler/bootstrap/build-cold.sh --bundle
+
+build: $(EGCL) ## Build target/release/egcl with ASDF and UIOP (the default)
+
+profile: ## Build target/release/egcl with T1 profiling for automatic T2 promotion
+	compiler/bootstrap/build-cold.sh --bundle --profile
+
+repl: $(EGCL) ## Build if needed, then start the REPL
+	$(EGCL)
+
+test: test-library test-bootstrap test-cold ## Quick checks to run before a pull request
+
+test-library: $(EGCL) ## Compare the Lisp library with SBCL
+	tests/library/run.sh
+
+test-bootstrap: ## Check the SBCL-hosted bootstrap compiler
+	tests/bootstrap/run.sh
+
+test-cold: ## Rebuild a cold image and run the native image checks
+	tests/selfhost/cold.sh
+
+test-selfhost: ## Compare self-hosted compiler modules with SBCL
+	tests/selfhost/run.sh
+
+test-preview: ## Run the compiler preview tests (slow)
+	cd runtime && cargo test --release --locked --offline --test preview
+
+test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
+	python3 tests/asdf/repl.py
+
+test-all: test test-selfhost test-preview test-asdf ## Every suite above
+
+lint: ## Run Clippy and check the generated library helper table
+	cargo clippy --release --locked --offline
+	sbcl --script compiler/bootstrap/library-helpers.lisp --check
+
+clean: ## Remove Cargo output and built images
+	cargo clean
+	rm -rf build
+
+help: ## List these targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | \
+	    awk -F ':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
