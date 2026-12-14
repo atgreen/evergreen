@@ -254,3 +254,49 @@ followed by three cached ones per binary, in the order shown.
 | 75661ab | 480704 | 133984, 135764, 134240 |
 | Cards | 476964 | 133436, 134384, 134960 |
 | Both | 477816 | 133836, 133692, 133716 |
+
+## Forwarding in the evacuated block
+
+Compare 6ac7b81 with forwarding in the first two words of each
+evacuated headered object on Linux x86-64. Conses retain their side
+array. Every live source stays allocated until the last hash update.
+The collector uses the same generation and promotion policy.
+
+Use loader_pair.py --babel on CPU 3 with the original pinned ports.
+Each cached process reuses all 51 files with unchanged timestamps and
+checks both UTF-8 directions. The two initial comparisons include
+parity. For a longer independent run change only range(22) to range(64)
+in a disposable copy of loader_pair.py. Sample zero builds the caches.
+Use loader_report.py for paired median ratios and 95% bootstrap intervals.
+
+| Cached Babel | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [21 pairs](babel-gcblock-pairs.csv) | 353.52 | 345.44 | 0.9863 (0.9706–1.0095) |
+| [21 more pairs](babel-gcblock-repeat.csv) | 350.76 | 341.36 | 0.9934 (0.9682–1.0035) |
+| [63 pairs](babel-gcblock-long.csv) | 326.72 | 321.35 | 0.9856 (0.9768–0.9882) |
+| 63 pairs through first use | 329.39 | 324.02 | 0.9859 (0.9768–0.9887) |
+
+[Five pairs](babel-gcblock-rss.csv) on CPU 4 using babel_rss.py
+gave cached peak RSS medians of 129,140 and 125,524 KiB. Clean peak
+RSS fell from 261,316 to 259,688 KiB. Clean compile and load took
+8.68 and 8.57 s, paired ratio 0.992 (range 0.968–1.020). The clean
+timings are inconclusive. Other builds and tests ran on separate CPUs.
+
+Use instrument.py --request --collections --load-only in isolated
+archives on CPU 5, then profile.py --babel --request --collections
+and collections_report.py. The [before](babel-gcblock-before.csv)
+and [after](babel-gcblock-after.csv) processes each collected six
+times on a cache hit, all minor. Median total collector time across
+three processes fell from 75.29 to 63.91 ms and worklist tracing
+from 49.87 to 39.74 ms. These include the first-use collection.
+Within LOAD-SYSTEM alone the [baseline](babel-gcblock-before-time.csv)
+and [revised](babel-gcblock-after-time.csv) phase timers recorded
+five collections taking 51.04 and 43.00 ms at the median. Single
+clean processes collected 120 times including one major, taking
+952 and 910 ms in total. These separate diagnostic runs explain
+where time goes. Use paired release results for the overall effect.
+
+In a [separate CPU 3 comparison](babel-gcblock-cpu3.csv), babel.py
+gave cached medians of 319.29 ms for EGCL and 148.75 ms for SBCL
+over five processes each. Through first use the medians were 321.97
+and 149.54 ms. Single clean requests took 8.05 and 1.47 seconds.

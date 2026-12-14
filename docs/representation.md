@@ -130,8 +130,10 @@ additional metadata.
 The [single-mutator collector](../runtime/src/heap.rs) currently uses
 one address-keyed hash map for conses, managed strings, simple vectors and instances. It moves
 assigned entries on evacuation and drops dead entries before reuse.
-The nursery survivor boundary encodes age for conses. Forwarding and
-major marks use temporary side arrays. A 16-byte cons stride therefore
+The nursery survivor boundary encodes age for conses. Cons forwarding
+and major marks use temporary side arrays. Headered objects use their
+[evacuated source block](concurrency.md#native-collector-checkpoint)
+for forwarding. A 16-byte cons stride therefore
 measures payload density only. Measure total space including metadata
 and spare semispace when comparing collectors.
 

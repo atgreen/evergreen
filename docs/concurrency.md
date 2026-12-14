@@ -86,11 +86,22 @@ and restored objects use the old-space table until the next full trace.
 This list never contributes roots, and a failed promotion preflight
 leaves it intact.
 
-The collector indexes variable-sized objects and their forwarding
-addresses by runtime-owned tagged words. These internal maps use the
+The collector indexes variable-sized objects by runtime-owned tagged
+words. These internal maps use the
 SplitMix64 finalizer to distribute aligned addresses. Rebuild the
 index at the actual mapped addresses on image restore. The mixer
 never supplies a Lisp identity hash or selects buckets for user keys.
+
+During a stop in the single-mutator collector, copy a headered young
+object before replacing the first two words of its source with zero
+and the tagged destination. A valid header always has nonzero size
+and layout. Even an empty instance occupies a full 16-byte block.
+Install this pair before tracing children. Original tagged keys keep
+the source storage accessible until every alias and assigned young
+hash has been updated. The destination retains the original header,
+payload and padding. Never write a forwarding pair to an old object
+or a mapped image. A parallel evacuator would need synchronization
+to publish a unique destination.
 
 A vector or instance card covers 512 bytes counted from its header. The remembered
 set holds pairs of old object address and card index. A minor collection

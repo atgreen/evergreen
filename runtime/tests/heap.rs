@@ -284,6 +284,36 @@ fn promotion_preflight_traces_instance_slots_before_moving() {
 }
 
 #[test]
+fn forward_minimum_size_objects_once_and_keep_identity() {
+    let mut heap = ConsSpace::new(4);
+    let objects = [
+        heap.instance(FIRST_INSTANCE_LAYOUT, &[]).unwrap(),
+        heap.vector(0, heap.nil()).unwrap(),
+        heap.octets(0, 0).unwrap(),
+        heap.string("").unwrap(),
+    ];
+    let hashes = objects.map(|key| heap.identity_hash(key).unwrap());
+    let mut roots = objects.repeat(3);
+    for major in [false, true] {
+        let prior = roots.clone();
+        let report = heap.collect(&mut roots, major).unwrap();
+        assert_eq!(report.instance_moves, 1);
+        assert_eq!(report.vector_moves, 2);
+        assert_eq!(report.string_moves, 1);
+        for (i, &key) in roots.iter().enumerate() {
+            assert_ne!(key, prior[i]);
+            assert_eq!(key, roots[i % objects.len()]);
+            assert_eq!(heap.identity_hash(key), Some(hashes[i % objects.len()]));
+        }
+        assert_eq!(heap.string_value(roots[3]).as_deref(), Some(""));
+    }
+    heap.collect(&mut [], true).unwrap();
+    for key in roots {
+        assert_eq!(heap.identity_hash(key), None);
+    }
+}
+
+#[test]
 fn vector_cycles_and_card_boundaries() {
     let mut heap = ConsSpace::new(4);
     let vector = heap.vector(65, heap.nil()).unwrap();

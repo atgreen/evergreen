@@ -428,7 +428,7 @@ impl ConsSpace {
             let hash = self.hashes.remove(key).expect("assigned young hash");
             let dest = match index(&self.young[..self.next], *key) {
                 Some(i) => evacuation.forward[i],
-                None => evacuation.objects.forwarded(*key).unwrap_or(0),
+                None => self.objects.forwarded(*key).unwrap_or(0),
             };
             if dest == 0 {
                 return false;

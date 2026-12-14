@@ -65,6 +65,15 @@ pub(super) enum Field {
 }
 
 impl Object {
+    // Every allocation has at least one aligned block, including a
+    // one-word instance. A zero header is impossible for a live object.
+    fn first_block(&mut self) -> &mut [usize; 2] {
+        match self {
+            Self::Double(words) | Self::Slots(words) | Self::PackedVector(words) => &mut words[0].0,
+            Self::String(text) => &mut text.0[0].0,
+        }
+    }
+
     pub(super) fn tagged(&self) -> usize {
         match self {
             Self::Double(block) => block.as_ptr().expose_provenance() + HEAP_TAG as usize,
@@ -363,17 +372,37 @@ impl Objects {
             .sum()
     }
 
-    fn young(&self, value: usize) -> Option<(&Object, bool)> {
-        if !matches!(
+    fn object_tag(value: usize) -> bool {
+        matches!(
             (value & TAG_MASK as usize) as u32,
             HEAP_TAG | INSTANCE_TAG | CALLABLE_TAG
-        ) {
+        )
+    }
+
+    // Only the collector uses this lookup. From-space objects remain
+    // keyed by the original tagged address even after header replacement.
+    fn source(&mut self, value: usize) -> Option<(&mut Object, bool)> {
+        if !Self::object_tag(value) {
+            return None;
+        }
+        self.fresh
+            .get_mut(&value)
+            .map(|obj| (obj, true))
+            .or_else(|| self.survivors.get_mut(&value).map(|obj| (obj, false)))
+    }
+
+    pub(super) fn forwarded(&mut self, value: usize) -> Option<usize> {
+        let [header, target] = *self.source(value)?.0.first_block();
+        (header == 0).then_some(target)
+    }
+
+    fn young(&self, value: usize) -> Option<&Object> {
+        if !Self::object_tag(value) {
             return None;
         }
         self.fresh
             .get(&value)
-            .map(|obj| (obj, true))
-            .or_else(|| self.survivors.get(&value).map(|obj| (obj, false)))
+            .or_else(|| self.survivors.get(&value))
     }
 
     pub(super) fn is_young(&self, value: usize) -> bool {
@@ -381,9 +410,7 @@ impl Objects {
     }
 
     pub(super) fn get(&self, value: usize) -> Option<&Object> {
-        self.young(value)
-            .map(|(obj, _)| obj)
-            .or_else(|| self.old.get(&value))
+        self.young(value).or_else(|| self.old.get(&value))
     }
 
     pub fn text(&self, mut value: usize) -> Option<String> {
@@ -534,7 +561,6 @@ impl Objects {
 
 #[derive(Default)]
 pub(super) struct Copies {
-    forward: AddressMap<usize>,
     pub(super) packed_moves: usize,
     survivors: AddressMap<Object>,
 }
@@ -547,15 +573,18 @@ impl Copies {
         work: &mut Vec<super::Destination>,
     ) -> bool {
         let value = *slot;
-        let Some((source, fresh)) = space.young(value) else {
+        let Some((source, fresh)) = space.source(value) else {
             return false;
         };
-        if let Some(&target) = self.forward.get(&value) {
+        if let [0, target] = *source.first_block() {
             *slot = target;
             return fresh;
         }
         let copy = source.clone();
         let target = copy.tagged();
+        // Publish before tracing children so aliases and cycles see the
+        // same destination. The copy has its original header and payload.
+        *source.first_block() = [0, target];
         match copy {
             Object::Double(_) | Object::Slots(_) => {}
             Object::String(_) => space.string_moves += 1,
@@ -565,7 +594,7 @@ impl Copies {
             space.promoted += copy.bytes();
         }
         // The worklist owns the buffer until its children are forwarded.
-        // Cycles use the forwarding map, never the destination map.
+        // Cycles find the forwarding address in the source block.
         if matches!(copy, Object::Slots(_)) {
             work.push(super::Destination::Slots {
                 obj: copy,
@@ -576,17 +605,12 @@ impl Copies {
         } else {
             space.old.insert(target, copy);
         }
-        self.forward.insert(value, target);
         *slot = target;
         fresh
     }
 
     pub fn contains(&self, word: usize) -> bool {
         self.survivors.contains_key(&word)
-    }
-
-    pub fn forwarded(&self, word: usize) -> Option<usize> {
-        self.forward.get(&word).copied()
     }
 
     pub fn finish(self, space: &mut Objects) {
