@@ -488,7 +488,8 @@ slots. Assign each ID before following any edge, including backedges."
                    ((characterp value) (new :character (char-code value)))
                    ((stringp value) (new :string (string-index s value)))
                    ((or (consp value) (simple-vector-p value)
-                        (and helper-slot (typep value '(vector (unsigned-byte 8))))
+                        (and helper-slot (or (hash-table-p value)
+                                             (typep value '(vector (unsigned-byte 8)))))
                         (gethash value (world-pathname-literals (session-world s))))
                     ;; Native expanders keep the original objects in this heap.
                     (let* ((plan (unless helper-slot (pathname-plan s value)))

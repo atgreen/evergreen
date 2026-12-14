@@ -42,6 +42,13 @@ adjustable, displaced and fill-pointer octet vectors. The host reader
 still rejects arrays whose requested element type may have been lost
 to host upgrading.
 
+EMG1 node 13 carries a test byte (0 through 3 for EQ, EQL, EQUAL,
+EQUALP), a 32-bit edge count and alternating key and value indices.
+The initial format accepts target fixnum keys. Sort keys numerically
+before numbering children. Allocate all table shells before restoring
+entries so values can refer back to their table. Require increasing
+keys and rebuild hashes using the target table operations.
+
 LOAD checks the envelope, checksum, graph edges and native objects
 before running the first action. It resolves symbols in action order,
 checks Core operands, then installs code through the compiler arena.

@@ -69,6 +69,26 @@ Edges are indices. Assign an index before traversing any children."
                             (array-displacement x))
                     (error "Unsupported octet vector layout"))
                   (list :octets (copy-seq x)))
+                 (hash-table
+                  #+sbcl (unless metadata (error "Host hash table in target source"))
+                  ;; Assign graph IDs only after sorting, including IDs of
+                  ;; values shared with the rest of the literal graph.
+                  (let* ((n (hash-table-count x)) (keys (make-array n))
+                         (edges (make-array (* 2 n))) (i 0)
+                         (test (position (hash-table-test x) '(eq eql equal equalp))))
+                    (unless test (error "Unsupported literal hash test"))
+                    (maphash (lambda (key value)
+                               (declare (ignore value))
+                               (unless (typep key '(signed-byte 63))
+                                 (error "Unsupported literal hash key"))
+                               (setf (aref keys i) key)
+                               (incf i)) x)
+                    (setf keys (sort keys #'<))
+                    (dotimes (j n)
+                      (let ((key (aref keys j)))
+                        (setf (aref edges (* 2 j)) (visit key)
+                              (aref edges (1+ (* 2 j))) (visit (gethash key x)))))
+                    (list :table test edges)))
                  (simple-vector (list :vector (map 'vector #'visit x)))
                  (t (let ((cell (gethash x (world-pathname-literals w))))
                       (unless cell (error "Unsupported bootstrap literal type ~S" (type-of x)))
@@ -95,6 +115,8 @@ Edges are indices. Assign an index before traversing any children."
                 (:string (map 'string #'code-char a))
                 (:bits (copy-seq a))
                 (:octets (copy-seq a))
+                (:table (make-hash-table :test (nth a '(eq eql equal equalp))
+                                         :size (ash (length b) -1)))
                 (:complex nil)))))
     (flet ((obj (i) (aref objects i)))
       ;; Components of a complex number are real scalars, already available.
@@ -104,4 +126,11 @@ Edges are indices. Assign an index before traversing any children."
         (case kind
           (:cons (setf (car (obj i)) (obj a) (cdr (obj i)) (obj b)))
           (:vector (map-into (obj i) #'obj a))))
+      (loop for (kind nil edges) across nodes for i from 0 when (eq kind :table) do
+        (let ((table (obj i)) (previous nil))
+          (loop for j from 0 below (length edges) by 2 do
+            (let ((key (obj (aref edges j))))
+              (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
+                (error "Invalid literal hash key order"))
+              (setf previous key (gethash key table) (obj (aref edges (1+ j))))))))
       (obj 0))))

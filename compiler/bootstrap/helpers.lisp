@@ -280,6 +280,7 @@
       (helper "CLRHASH" #'clrhash)
       (helper "HASH-TABLE-COUNT" #'hash-table-count)
       (helper "HASH-TABLE-SIZE" #'hash-table-size)
+      (helper "HASH-TABLE-TEST" #'hash-table-test)
       (helper "MAPHASH" #'maphash)
       (helper "HASH-TABLE-P" #'hash-table-p)
       (helper "MAKE-CONDITION"

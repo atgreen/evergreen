@@ -271,6 +271,19 @@ with tempfile.TemporaryDirectory() as directory:
 (list (typep +bytes+ '(vector (unsigned-byte 8))) (coerce +bytes+ 'list) (lookup-byte 2))
 """)
     assert output == ["T", "(T (0 127 128 255) 128)"], output
+    tables = work / "tables.lisp"
+    tables.write_text("""(defconstant +reverse-map+
+  (let ((table (make-hash-table :test 'equalp)))
+    (setf (gethash 955 table) 42 (gethash -1 table) table)
+    table))
+(defun lookup-code (i) (gethash i +reverse-map+))
+""")
+    assert run('(progn (compile-file "tables.lisp") :compiled)') == [":COMPILED"]
+    tables.unlink()
+    output = run("""(load "tables.fasl")
+(list (hash-table-test +reverse-map+) (eq +reverse-map+ (gethash -1 +reverse-map+)) (lookup-code 955))
+""")
+    assert output == ["T", "(EQUALP T 42)"], output
     writer = work / "writer.lisp"
     writer.write_text("""(defun item-head (xs) (car xs))
 (defun (setf item-head) (v xs) (setf (car xs) v))
