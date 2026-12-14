@@ -568,9 +568,14 @@
                               (copy-symbol symbol)))
       (install-registry-helpers w #'helper))))
 
+(defun registry-default-package (w)
+  ;; A running program can dynamically bind *PACKAGE* independently
+  ;; of the compiler's reader. Cross compilation uses the target world.
+  (if (world-resident w) *package* (world-current w)))
+
 (defun install-registry-helpers (w register)
   (flet ((helper (name fn) (funcall register name fn)))
-    (helper "INTERN" (lambda (name &optional (pkg (world-current w)))
+    (helper "INTERN" (lambda (name &optional (pkg (registry-default-package w)))
                        (target-intern w name pkg)))
     ;; Hidden compiler packages also use the target CL package.
     ;; Never expose them or pass unresolved designators to SBCL.
@@ -586,7 +591,7 @@
     (dolist (op '(export unexport import shadow shadowing-import unintern use-package unuse-package))
       (let ((fn op))
         (helper (symbol-name fn)
-                (lambda (arg &optional (designator (world-current w)))
+                (lambda (arg &optional (designator (registry-default-package w)))
                   (let ((pkg (required-target-package w designator)))
                     (when (member pkg (list (lookup-package w "CL") (find-package :keyword)))
                       (error "Cannot mutate a bootstrap standard package"))
@@ -618,7 +623,7 @@
                              (unless (deleted-target-package-p w x)
                                (public-package-name w (required-target-package w x)))))
     (helper "PACKAGE-NICKNAMES" (lambda (x) (target-nicknames w (required-target-package w x))))
-    (helper "FIND-SYMBOL" (lambda (name &optional (pkg (world-current w)))
+    (helper "FIND-SYMBOL" (lambda (name &optional (pkg (registry-default-package w)))
                             (target-find-symbol w name pkg)))
     (helper "SYMBOL-PACKAGE" (lambda (symbol)
                                (let ((name (symbol-home w symbol)))
