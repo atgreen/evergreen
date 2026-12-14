@@ -1453,3 +1453,27 @@ order matched all 51 normalized payloads. Medians were 9.41 and
 9.48 s, paired ratio 1.013 (range 0.973–1.022). Other tests ran
 concurrently on separate CPUs. The large literal benefits directly.
 Neither Babel workload establishes a speedup.
+
+## Keep native code in octet vectors
+
+Compare release ASDF images from 70b3707 and the unboxed writer on
+Linux x86-64. INSTALL-COLD-HELPER used to copy every byte of a T1
+object to a tagged word, including for temporary helpers. The resident
+compiler can install a bounded slice of the original object directly.
+The FASL writer can also retain the original object and copy it into
+the final output in blocks of at most 4096 bytes. Adjustable metadata
+buffers still need a fallback that respects the fill pointer.
+
+[Five clean pairs](babel-unboxed-isolated.csv) with fixed mapping
+order on CPU 3 gave medians of 9.37 and 9.20 s. All 51 normalized
+payloads matched in every pair. The median paired ratio was 0.979
+(range 0.955–0.986). Discard the earlier CPU 4 timing run because
+the RSS probe shared its CPU halfway through. [Three RSS pairs](babel-unboxed-clean.csv)
+using the original ports and the schema 3 GNU time protocol on CPU 4
+gave median peak memory of 298,868 and 261,788 KiB for clean requests.
+Use only the memory column in those samples.
+
+[21 cached pairs](babel-unboxed-pairs.csv) on CPU 3 with loader_pair.py
+--babel gave 404.59 and 407.02 ms, paired ratio 1.0023 (bootstrap 95%
+interval 0.9930–1.0144). Including the UTF-8 checks gave 407.81 and
+410.04 ms, ratio 1.0028 (0.9928–1.0142). Cached time is inconclusive.

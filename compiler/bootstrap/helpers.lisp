@@ -73,13 +73,13 @@
                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
                    pool))
                (install (core)
-                 (let ((bytes (coerce (emit-seed core 1 1) 'simple-vector))
+                 (let ((bytes (emit-seed core 1 1))
                        (pools (vector (coerce links 'simple-vector)
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)
                                       (coerce (session-literal-roots unit) 'simple-vector))))
                    (if collect-body (funcall collect-body bytes pools core)
-                       (egcl-prim:install-code bytes pools))))
+                       (egcl-prim:install-code bytes pools 0 (length bytes)))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
                  ;; resulting callable goes into the parent's link table.

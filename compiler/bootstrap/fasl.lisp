@@ -94,9 +94,16 @@
             (setf (aref out at) (ldb (byte 8 (* 8 i)) n))
             (incf at))
           (unless countp
-            (dotimes (i n)
-              (setf (aref out at) (aref item i))
-              (incf at)))))
+            ;; T1 returns a simple octet vector. Metadata builders may
+            ;; still be adjustable, with unused space past their fill.
+            (let ((i 0))
+              (loop until (eq i n) do
+                (let ((size (min 4096 (- n i))))
+                  (unless (egcl-prim:copy-octets out at item i size)
+                    (dotimes (j size)
+                      (setf (aref out (+ at j)) (aref item (+ i j)))))
+                  (incf at size)
+                  (incf i size)))))))
       out)))
 
 (defun write-native-file (path builder)

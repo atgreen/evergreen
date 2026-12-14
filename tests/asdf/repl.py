@@ -450,6 +450,18 @@ with tempfile.TemporaryDirectory() as directory:
   (coerce (egcl.xc::pack-fasl-sections parts) 'list))
 """)
     assert output == ["(2 0 0 0 255 255 4 3 2 1 0 0 0 0)"], output
+    # The T1 object path copies simple octets across bounded chunks.
+    output = run("""(let* ((v (make-array 8193 :element-type '(unsigned-byte 8)
+                                      :initial-element 17))
+       (parts (vector 1 v 2)))
+  (setf (aref v 4095) 128 (aref v 4096) 129 (aref v 8192) 255)
+  (let ((out (egcl.xc::pack-fasl-sections parts)))
+    (setf (aref v 0) 42)
+    (list (length out) (aref out 0) (aref out 4) (aref out 5)
+          (aref out 8) (aref out 4103) (aref out 4104)
+          (aref out 8200) (aref out 8201))))
+""")
+    assert output == ["(8205 1 1 32 17 128 129 255 2)"], output
     # Exercise the wire codec independently of opcode arities. Check the
     # immediate cutoff, shared private labels and dictionary overflow.
     output = run("""(in-package :egcl.xc)
