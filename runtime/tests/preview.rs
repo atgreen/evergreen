@@ -615,6 +615,24 @@ fn forward_variable_count() {
     }
 }
 
+// A library allocation can trigger a collection without exiting the
+// caller's T2 frame. Request a poll explicitly to exercise deoptimization
+// even when the small workload fits entirely in the nursery.
+fn check_packet_poll(tier: &str, form: &str, expected: &str) {
+    let (_, trace) = checked_with_gc(
+        &["--tier", tier, "--trace", "--eval", form],
+        Ok(expected),
+        true,
+    );
+    assert!(
+        trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
+        "{trace}"
+    );
+    if tier == "T2" {
+        assert!(trace.contains("deoptimizations=1 "), "{trace}");
+    }
+}
+
 #[test]
 fn bind_result_packets() {
     const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/packets.lisp");
@@ -659,7 +677,7 @@ fn bind_result_packets() {
             "{trace}"
         );
         if tier == "T2" {
-            assert!(trace.contains("deoptimizations=1 "), "{trace}");
+            check_packet_poll(tier, &form.replace("10000", "2"), "1\n\"41\"\n");
         }
     }
     run(
@@ -720,24 +738,17 @@ fn concatenate_result_packets() {
             cmd.extend_from_slice(args);
             run(&cmd, result);
         }
-        let trace = run(
-            &[
-                "--tier",
-                tier,
-                "--trace",
-                "--eval",
-                r#"(multiple-value-call #'values
+        let form = r#"(multiple-value-call #'values
                    (values 1 2 3 (format nil "~D" 41))
-                   (dotimes (i 10000 (values 6 7)) (format nil "~D" i)))"#,
-            ],
-            Ok("1\n2\n3\n\"41\"\n6\n7\n"),
-        );
+                   (dotimes (i 10000 (values 6 7)) (format nil "~D" i)))"#;
+        let expected = "1\n2\n3\n\"41\"\n6\n7\n";
+        let trace = run(&["--tier", tier, "--trace", "--eval", form], Ok(expected));
         assert!(
             trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
             "{trace}"
         );
         if tier == "T2" {
-            assert!(trace.contains("deoptimizations=1 "), "{trace}");
+            check_packet_poll(tier, &form.replace("10000", "2"), expected);
         }
         for (form, result) in [
             ("(multiple-value-call #'values)", ""),
@@ -837,24 +848,11 @@ fn collect_result_lists() {
         ] {
             run(&["--tier", tier, "--eval", form], Ok(expected));
         }
-        let log = run(
-            &[
-                "--tier",
-                tier,
-                "--trace",
-                "--eval",
-                r#"(multiple-value-list
-                 (values (format nil "~D" 10) (cons :x 2) nil (format nil "~D" 20) (list 5)))"#,
-            ],
-            Ok("(\"10\" (:X . 2) NIL \"20\" (5))\n"),
-        );
-        assert!(
-            log.contains("string-moves=") && !log.contains("string-moves=0 "),
-            "{log}"
-        );
-        if tier == "T2" {
-            assert!(log.contains("deoptimizations=1 "), "{log}");
-        }
+        let form = r#"(multiple-value-list
+                 (values (format nil "~D" 10) (cons :x 2) nil (format nil "~D" 20) (list 5)))"#;
+        let expected = "(\"10\" (:X . 2) NIL \"20\" (5))\n";
+        run(&["--tier", tier, "--eval", form], Ok(expected));
+        check_packet_poll(tier, form, expected);
     }
 }
 
