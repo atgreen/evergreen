@@ -402,6 +402,12 @@
                   (if host
                       `(typep ,value '(integer ,@bounds))
                       (list* *fixnum-test* value bounds)))
+                 ((or (eq type 'unsigned-byte) (equal type '(unsigned-byte))
+                      (equal type '(unsigned-byte *)))
+                  (test '(integer 0) value))
+                 ((or (eq type 'signed-byte) (equal type '(signed-byte))
+                      (equal type '(signed-byte *)))
+                  (test 'integer value))
                  ((integer-range-form s type value host))
                  (kind
                   (if host

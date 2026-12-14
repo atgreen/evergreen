@@ -176,6 +176,26 @@ with tempfile.TemporaryDirectory() as directory:
       (typep 7 'axis-index) (typep 8 '(or null axis-index)))
 """)
     assert output == ["T", "INDEX-VALUE", "(3 1 NIL)", "(T NIL T NIL)"], output
+    output = run("""(defun byte-kinds (n)
+  (list (typep n 'unsigned-byte) (typep n '(unsigned-byte))
+        (typep n '(unsigned-byte *)) (typep n 'signed-byte)
+        (typep n '(signed-byte)) (typep n '(signed-byte *))
+        (typep n '(unsigned-byte 8)) (typep n '(signed-byte 8))))
+(defun byte-sum (a b)
+  (declare (type unsigned-byte a) (type signed-byte b))
+  (+ a b))
+(byte-sum 300 -1)
+(byte-kinds -1)
+(byte-kinds 0)
+(byte-kinds 256)
+(byte-kinds nil)
+(defun dynamic-kind (n kind) (typep n kind))
+(list (dynamic-kind 7 'unsigned-byte) (dynamic-kind -1 '(unsigned-byte *))
+      (dynamic-kind -1 '(signed-byte)) (dynamic-kind nil 'signed-byte))
+""")
+    assert output == ["BYTE-KINDS", "BYTE-SUM", "299", "(NIL NIL NIL T T T NIL T)",
+                      "(T T T T T T T T)", "(T T T T T T NIL NIL)",
+                      "(NIL NIL NIL NIL NIL NIL NIL NIL)", "DYNAMIC-KIND", "(T NIL T NIL)"], output
     constants = work / "constants.lisp"
     constants.write_text("""(defconstant +unit+ 7)
 (defconstant +answer+ (* 6 +unit+))

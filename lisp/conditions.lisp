@@ -31,6 +31,12 @@
         ((eq type 'list) (listp object))
         ((eq type 'cons) (consp object))
         ((eq type 'function) (functionp object))
+        ((or (eq type 'unsigned-byte) (equal type '(unsigned-byte))
+             (equal type '(unsigned-byte *)))
+         (typep object '(integer 0)))
+        ((or (eq type 'signed-byte) (equal type '(signed-byte))
+             (equal type '(signed-byte *)))
+         (typep object 'integer))
         (t (error "Unsupported runtime type specifier ~S" type))))
 
 (defun %argument (args keys)
