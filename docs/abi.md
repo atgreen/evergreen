@@ -489,10 +489,22 @@ A precompiled forward call resolves the definition at invocation time.
 Saved function objects keep their original body. Core dumping rejects
 arena-created linkage until it can be serialized and relocated.
 
+Primitive version 40 adds process modes 23 and 24. Trusted windows
+can enable file management separately from file output. Mode 23
+unlinks a physical filename. Mode 24 takes old and new physical
+filenames and invokes the OS rename operation. Both return the first
+argument on success and NIL on failure. Lisp resolves pathname defaults,
+rejects wildcards and returns the three RENAME-FILE values.
+
+INSTALL-CODE with a NIL pool argument now validates a T1 object
+without allocating linkage, installing executable code or recording
+a body. Return the supplied object on success and NIL for an invalid
+object. Normal installation verifies again and checks pool references.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 39. Layout 12 identifies packed bit vectors.
+primitive version 40. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

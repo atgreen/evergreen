@@ -617,6 +617,7 @@ fn execute(
     w.enable_directory_removal();
     w.enable_directory_creation();
     w.enable_file_output();
+    w.enable_file_management();
     w.enable_subprocesses();
     w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
     w.install_formats(plans, &symbols, &bare_names);

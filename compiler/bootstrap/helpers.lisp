@@ -30,7 +30,7 @@
                         (apply callee args)))))))))
 
 #+egcl
-(defun install-cold-helper (s form env)
+(defun install-cold-helper (s form env &optional collect-body)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
   (let* ((unit (copy-session s))
@@ -60,24 +60,25 @@
                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
                    pool))
                (install (core)
-                 (egcl-prim:install-code
-                  (coerce (emit-seed core 1 1) 'simple-vector)
-                  (vector (coerce links 'simple-vector)
-                          (symbols)
-                          (coerce (session-string-pool unit) 'simple-vector)
-                          (coerce (session-literal-roots unit) 'simple-vector))))
+                 (let ((bytes (coerce (emit-seed core 1 1) 'simple-vector))
+                       (pools (vector (coerce links 'simple-vector)
+                                      (symbols)
+                                      (coerce (session-string-pool unit) 'simple-vector)
+                                      (coerce (session-literal-roots unit) 'simple-vector))))
+                   (if collect-body (funcall collect-body bytes pools core)
+                       (egcl-prim:install-code bytes pools))))
                (lift (compile-body)
                  ;; Inner bodies refer only to earlier links. Install each
                  ;; before its enclosing body takes the callable's address.
                  (link (install (funcall compile-body (gensym "LOCAL")))))
                (slot (name)
                  (let ((fn (helper-callable s name)))
-                   (when fn (cons name (link fn)))))
+                   (when fn (cons name (link (if collect-body (list :name name) fn))))))
                (special-slot (kind)
-                 (link (ecase kind
+                 (link (if collect-body kind (ecase kind
                          (:resolve (lambda (fn) (helper-designator s fn)))
                          (:read #'symbol-value)
-                         (:bind #'helper-binding)))))
+                         (:bind #'helper-binding))))))
         (install (lower-seed unit definition #'slot :lift #'lift
                              :helper-slot #'special-slot))))))
 
@@ -174,6 +175,8 @@
       (helper "ENSURE-DIRECTORIES-EXIST" #'ensure-directories-exist)
       (helper "TRUENAME" #'truename)
       (helper "PROBE-FILE" #'probe-file)
+      (helper "RENAME-FILE" #'rename-file)
+      (helper "DELETE-FILE" #'delete-file)
       (helper "COMPILE-FILE-PATHNAME" #'compile-file-pathname)
       (helper "MAKE-PATHNAME" #'make-pathname)
       (helper "PATHNAME-HOST" #'pathname-host)

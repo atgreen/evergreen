@@ -89,6 +89,15 @@ impl Arena {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // FASL preflight checks every body before the first load action.
+        // NIL pools request validation without allocating slots or code.
+        if pools == heap.nil() {
+            return Ok(if crate::object::verify(&bytes).is_ok() {
+                code
+            } else {
+                heap.nil()
+            });
+        }
         let result = self.link(&bytes, Some((heap, pools)))?;
         if let Some(objects) = &mut self.recording {
             objects.push(bytes)

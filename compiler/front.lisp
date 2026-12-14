@@ -104,6 +104,8 @@ slots. Assign each ID before following any edge, including backedges."
       (return-from library-binding
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w)))))
   (when (standard-function-name-p s name)
+    (when (and (eq name (standard-name s "COMPILE-FILE")) (world-package-library (session-world s)))
+      (return-from library-binding (intern "%COMPILE-SOURCE" (world-package-library (session-world s)))))
     (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
       (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
     (let* ((w (session-world s)) (op (symbol-name name))
@@ -117,7 +119,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "INPUT-STREAM-P" "OUTPUT-STREAM-P"
                                     "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
                                     "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "TYPE-OF" "PATHNAMEP" "PATHNAME"
-                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "TRUENAME" "PROBE-FILE" "FILE-WRITE-DATE"
+                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "DELETE-FILE" "RENAME-FILE" "TRUENAME" "PROBE-FILE" "FILE-WRITE-DATE"
                                     "COMPILE-FILE-PATHNAME" "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P" "PATHNAME-MATCH-P" "TRANSLATE-PATHNAME"
                                     "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
                                     "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
@@ -232,7 +234,9 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%CREATE-DIRECTORY" packages)
                                                 (intern "%OPEN-OUTPUT" input)
                                                 (intern "%FILE-WRITE" input)
-                                                (intern "%FILE-CHARACTER" input))))))))
+                                                (intern "%FILE-CHARACTER" input)
+                                                (intern "%UNLINK" packages)
+                                                (intern "%RENAME" packages))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

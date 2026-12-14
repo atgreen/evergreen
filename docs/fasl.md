@@ -8,6 +8,43 @@ Validate directory, required sections, IR structure, resume references and versi
 
 Test fresh processes at distinct bases with source unavailable, expansion counters and baseline emitter disabled for precompiled bodies. Require zero re-emission, correct symbol identity, GC, debugger lookup, redefinition and subsequent SSA, OSR and deoptimization from the stored IR. Corrupt each section and mismatch a valid IR with another body. Reject before effects. Record file sizes by section, validation time, mapped versus resident bytes and first-call latency.
 
+## Resident bootstrap format
+
+The native Linux x86-64 file driver embeds the resident compiler when
+a program uses LOAD or COMPILE-FILE. The first binary format is for
+trusted, same-build inputs. Its little-endian header is as follows.
+
+| Offset | Contents |
+|---|---|
+| 0 | NUL, E, G, F |
+| 4 | One byte each for format, target, ABI, tag, call, map, primitive and Core schema |
+| 12 | 32 ASCII bytes identifying the executable and compiler image |
+| 44 | Unsigned 32-bit length of the remaining payload |
+| 48 | Adler-32 over the entire payload |
+
+The payload holds ordered actions. Each has a length-prefixed EMG1
+metadata graph, a body count and that many length-prefixed EGC1 T1
+objects. All counts and lengths use unsigned 32-bit words. The graph
+contains the action kind and name plus one pool vector and Core
+record per object. Imports name a function, a compiler service or a
+previous local body. Native bytes contain relocation indices.
+The last object implements the action. Package and package-selection
+actions have no bodies.
+
+LOAD checks the envelope, checksum, graph edges and native objects
+before running the first action. It resolves symbols in action order,
+checks Core operands, then installs code through the compiler arena.
+The loader retains Core by callable identity. Macro definitions load
+their compiled expander. Compile-only forms generate no load action.
+The source reader and T1 emitter are unnecessary for these bodies.
+
+This milestone uses eager heap decoding. The checksum detects accidental
+damage and provides no authentication. Semantic validation of imports
+and Core still occurs per action, so a later error can leave earlier
+effects visible. Mapped sections, independent semantic digests, complete
+source and debug metadata, T2 imports and installation in the permanent
+code registry remain part of the full format described above.
+
 ## Compiler warmup
 
 Ship compiler hot paths as reproducibly ahead-of-time optimized native image bodies alongside baseline code and core IR. Build these with static SSA optimizations, no process-specific profiles or speculative dependencies, only proven lexical inlining and normal rebinding through slots. Verify feature compatibility and retain a baseline-only bootstrap path. Measure image startup, first compile, first FASL load, tenth compile and sustained emission for baseline-only, static optimized and adaptively warmed images. Include the cost of producing and loading the image separately.

@@ -74,7 +74,7 @@
              (node ()
                (ecase (octet)
                  (1 (let* ((n (uint)) (home (unless (= n #xffffffff) (text n))))
-                      (when home (lookup-package world home))
+                      (when (and world home) (lookup-package world home))
                       (list :symbol home (text (uint)))))
                  (2 (list :cons (edge) (edge)))
                  (3 (list :integer (number-field)))
@@ -97,7 +97,7 @@
           (dolist (i (list a b))
             (unless (member (first (aref nodes i)) '(:integer :ratio :binary32 :binary64))
               (error "Non-real metadata component"))))
-        (materialize-literal world nodes)))))
+        (if world (materialize-literal world nodes) nodes)))))
 
 (defun encode-structure-interface (session)
   ;; Record symbolic names in definition order. Numeric layout IDs are

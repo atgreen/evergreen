@@ -60,6 +60,9 @@
       (unless file (return-from load-in-session nil))
       (setf *load-truename* (truename *load-pathname*))
       (when verbose (format t "~&Loading ~A~%" *load-truename*))
+      (when (eql (read-byte file nil) 0)
+        (return-from load-in-session (load-native-file s file)))
+      (file-position file :start)
       (with-input-from-string (input (source-text file))
         (load-forms s input)))))
 

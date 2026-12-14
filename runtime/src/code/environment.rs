@@ -60,6 +60,11 @@ impl Window {
         self.file_output = true;
     }
 
+    /// Permit file deletion and rename independently of opening files.
+    pub fn enable_file_management(&mut self) {
+        self.file_management = true;
+    }
+
     /// Permit creation of directories independently of removal.
     pub fn enable_directory_creation(&mut self) {
         self.directory_creation = true;
@@ -145,6 +150,22 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if matches!(mode, 23 | 24) {
+        if !exec.file_management {
+            return exec.nil;
+        }
+        let result = match (mode, args) {
+            (23, &[path]) => text(path).and_then(|p| std::fs::remove_file(p).ok()),
+            (24, &[from, to]) => text(from).zip(text(to)).and_then(|(old, new)| {
+                if std::fs::symlink_metadata(&old).ok()?.is_dir() {
+                    return None;
+                }
+                std::fs::rename(old, new).ok()
+            }),
+            _ => None,
+        };
+        return result.map_or(exec.nil, |_| args[0]);
+    }
     if let (19, &[path]) = (mode, args) {
         let Some(name) = text(path).filter(|_| exec.directory_creation) else {
             return exec.nil;

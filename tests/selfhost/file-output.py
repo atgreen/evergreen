@@ -9,6 +9,9 @@ image = Path(sys.argv[1]).resolve()
 for mode, env in [(["--script"], None), (["--cold-file", image], {"PATH": "/nonexistent"})]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        (root / "cache").mkdir()
+        (root / "cache" / "old.fasl").write_text("new body")
+        (root / "cache" / "unit.fasl").write_text("stale body")
         (root / "keep").write_text("untouched")
         (root / "collision").symlink_to("keep")
         (root / "driver.lisp").write_text("""
@@ -20,6 +23,11 @@ for mode, env in [(["--script"], None), (["--cold-file", image], {"PATH": "/none
   (open name :direction :io :element-type :default :external-format :utf-8
              :if-exists nil :if-does-not-exist :create))
 (defun main ()
+  (multiple-value-bind (merged old new) (rename-file "cache/old.fasl" "unit")
+    (assert (string= (namestring merged) "cache/unit.fasl"))
+    (assert (string= (pathname-name old) "old"))
+    (assert (string= (pathname-name new) "unit")))
+  (assert (handler-case (progn (delete-file "cache/old.fasl") nil) (file-error () t)))
   (let ((stream (exclusive "λ.txt")))
     (with-open-stream (out stream)
       (write-line "λabc" out)
@@ -34,7 +42,7 @@ for mode, env in [(["--script"], None), (["--cold-file", image], {"PATH": "/none
       (write-byte 255 raw)
       (write-sequence '(0 128 10) raw))
     (values (open-stream-p stream) (input-stream-p stream) (output-stream-p stream)
-            (exclusive "λ.txt") (exclusive "collision")
+            (exclusive "λ.txt") (prog1 (exclusive "collision") (delete-file "collision"))
             (with-open-file (f "λ.txt") (read-line f))
             (handler-case (write-line "closed" stream) (stream-error () :closed))
             (handler-case (exclusive "missing/file") (file-error () :failed)))))
@@ -46,5 +54,7 @@ for mode, env in [(["--script"], None), (["--cold-file", image], {"PATH": "/none
         assert (root / "λ.txt").read_bytes() == "λZbc\nconsumer\n".encode()
         assert (root / "compiled.log").read_bytes() == b"package\n"
         assert (root / "binary").read_bytes() == bytes([255, 0, 128, 10])
+        assert (root / "cache" / "unit.fasl").read_text() == "new body"
+        assert not (root / "collision").is_symlink()
         assert (root / "keep").read_text() == "untouched"
 print("Exclusive creation, UTF-8 IO, append and binary output passed in both drivers.")

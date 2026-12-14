@@ -351,13 +351,41 @@
             (incf i))))
       text))
 
-(defun %resolve-file (designator operation)
+(defun %physical-filename (designator)
   (let* ((path (%pathname designator))
          (defaults *default-pathname-defaults*)
          (prefix (if (or (eq (car (%path-directory path)) :absolute) (null defaults))
                      "" (%directory-namestring defaults))))
     (when (%wild-pathname-p path) (error 'file-error :pathname path))
-    (let* ((file (%unix-filename (concatenate 'string prefix (%path-text path))))
+    (%unix-filename (concatenate 'string prefix (%path-text path)))))
+
+#+egcl
+(defun %delete-file (designator)
+  (let ((path (%pathname designator)))
+    (unless (%unlink (%physical-filename path)) (error 'file-error :pathname path))
+    t))
+
+#+egcl
+(defun %rename-file (source target)
+  (let* ((old (%pathname source)) (new (%pathname target))
+         (from (%truename old))
+         (dir (%path-directory new))
+         (base (%path-directory old))
+         (merged (%make-pathname
+                  :defaults old
+                  :directory (cond ((null dir) base)
+                                   ((and base (eq (car dir) :relative)) (append base (cdr dir)))
+                                   (t dir))
+                  :name (or (%path-name new) (%path-name old))
+                  :type (or (%path-type new) (%path-type old))
+                  :version :newest)))
+    (unless (%rename (%physical-filename old) (%physical-filename merged))
+      (error 'file-error :pathname merged))
+    (values merged from (%truename merged))))
+
+(defun %resolve-file (designator operation)
+  (let ((path (%pathname designator)))
+    (let* ((file (%physical-filename path))
            (resolved (if (eq operation :date) (%modified-seconds file) (%canonical-path file))))
       (cond ((stringp resolved)
              (%pathname
