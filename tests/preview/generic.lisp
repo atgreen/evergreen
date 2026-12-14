@@ -65,3 +65,13 @@
 (defmethod change-set ((c left-side)) (call-next-method (make-condition 'base)))
 (defun changed () (change-set (make-condition 'left-side)))
 (defun missing () (redirect :missing))
+
+(defgeneric single (x &key value))
+(defmethod single ((x (eql :yes)) &key value)
+  (values value (next-method-p) x))
+(defun one-primary () (single :yes :value 42))
+(defun wrong-key () (single :yes :unknown t))
+(defun wrong-specializer () (single :no))
+
+(defmethod no-successor (x) (call-next-method))
+(defun no-next () (no-successor 42))

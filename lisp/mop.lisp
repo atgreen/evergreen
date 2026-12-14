@@ -207,8 +207,12 @@
   (let ((sorted nil) (order (cdr descriptor)))
     (loop while methods do
       (progn
-        (if (%applicable (car methods) args)
-            (setf sorted (%insert (car methods) sorted args order)))
+        (when (%applicable (car methods) args)
+          ;; The last row is already a singleton list. Consumers only
+          ;; traverse the result, so it can share the method list's tail.
+          (setf sorted (if (or sorted (cdr methods))
+                           (%insert (car methods) sorted args order)
+                           methods)))
         (setf methods (cdr methods))))
     (when sorted (%check-arguments (car descriptor) sorted (nthcdr (length order) args)))
     sorted))
@@ -263,4 +267,8 @@
 (defun %dispatch (name methods descriptor args)
   (let ((sorted (%applicable-methods methods args descriptor)))
     (if (not sorted) (error "No applicable method for ~A" name))
-    (%invoke-chain name methods descriptor sorted (%select sorted :around) t args)))
+    ;; Applicability and keyword checks are complete. A lone primary
+    ;; has no next method and no auxiliary lists to construct.
+    (if (and (null (cdr sorted)) (eq (caar sorted) :primary))
+        (apply (second (car sorted)) nil args)
+        (%invoke-chain name methods descriptor sorted (%select sorted :around) t args))))

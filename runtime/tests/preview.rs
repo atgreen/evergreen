@@ -2714,6 +2714,10 @@ fn standard_method_combination() {
             ("continuations", Ok("41\n(14 99)\n(14 99)\n")),
             ("changed", Err("Changed applicable methods")),
             ("missing", Err("No applicable method for REDIRECT")),
+            ("one-primary", Ok("42\nNIL\n:YES\n")),
+            ("wrong-key", Err("Unknown method keyword")),
+            ("wrong-specializer", Err("No applicable method for SINGLE")),
+            ("no-next", Err("No next method")),
         ] {
             run(
                 &["--tier", tier, "--entry", entry, "--script", script],

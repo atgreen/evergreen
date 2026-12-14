@@ -647,3 +647,30 @@ stamp checks together took about 23 ms. NEEDED-IN-IMAGE-P ran 441
 times and took 21.3 ms. GC within the request took 109.8 ms. Only
 0.27 ms remained under request.other. Do not add startup to the
 ASDF request or use the earlier whole-process other timer as ASDF time.
+
+## A single applicable primary method
+
+The shared Lisp dispatch path can call a sole applicable primary
+directly after checking arguments. This saves the intermediate
+method lists on calls that need no method combination.
+
+In [21 randomized CPU 3 pairs](babel-primary-pairs.csv) against
+61955b4 on Linux x86-64, the median cached request fell from
+637.9 to 613.5 ms. The paired median ratio was 0.9547 with a 95%
+bootstrap interval of 0.9489–0.9639. Including the UTF-8 conversion
+gave 642.1 and 617.8 ms. Both caches occupied 15,045,781 bytes.
+
+Using the same request probe, [cons allocation](babel-primary-cons.csv)
+fell from 38.88 to 27.50 MB per cached request. The fourteen ASDF
+sites accounted for 12.37 MB, down from 23.62 MB. Collections fell
+from eleven to eight. [Instrumented request time](babel-primary-phases.csv)
+rose from 623 to 667 ms in the separate CPU 5 runs. Other tests ran
+concurrently and even unrelated phases such as decoding slowed down.
+Use the paired measurements for the overall effect. The probe does
+not establish an ASDF-only time improvement.
+
+In a separate [CPU 3 run](babel-primary-cpu3.csv) on the pinned
+sources, five cached requests gave medians of 612 ms for EGCL and
+154 ms for SBCL. One clean request each took 14.08 and 1.57 s.
+This comparison excludes startup. The clean samples alone do not
+establish a compilation speedup.
