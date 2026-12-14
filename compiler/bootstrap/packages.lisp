@@ -169,6 +169,7 @@
   (funcall register "ZEROP" #'zerop)
   (funcall register "BYTE" #'byte)
   (funcall register "LOGIOR" #'logior)
+  (funcall register "LOGXOR" #'logxor)
   (funcall register "LOGANDC2" #'logandc2)
   (funcall register "ASH" #'ash)
   (funcall register "EXPT" #'expt)

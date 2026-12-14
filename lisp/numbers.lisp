@@ -154,6 +154,13 @@
 (defun %lognot (x) (- -1 x))
 (defun %logandc2 (x y) (logand x (%lognot y)))
 
+(defun %logxor (&rest numbers)
+  (let ((result 0))
+    ;; The two sets of bits are disjoint, so addition has no carry.
+    (dolist (x numbers)
+      (setf result (+ (%logandc2 result x) (%logandc2 x result))))
+    result))
+
 (defun %logior (&rest numbers)
   (let ((inverse -1))
     (dolist (x numbers) (setf inverse (logand inverse (%lognot x))))
