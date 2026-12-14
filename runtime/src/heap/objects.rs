@@ -141,9 +141,45 @@ impl Object {
     }
 }
 
+// Fresh objects die as a group. Keep their owners in allocation order
+// so collection releases adjacent allocations together. Only descriptors
+// move on Vec growth, never the tagged backing buffers. Forwarding still
+// uses the original address, even after overwriting the source header.
+#[derive(Default)]
+struct Fresh {
+    index: AddressMap<usize>,
+    owners: Vec<Object>,
+}
+
+impl Fresh {
+    fn reserve_one(&mut self) -> Option<()> {
+        self.index.try_reserve(1).ok()?;
+        self.owners.try_reserve(1).ok()
+    }
+
+    fn insert(&mut self, value: usize, object: Object) {
+        let previous = self.index.insert(value, self.owners.len());
+        debug_assert!(previous.is_none());
+        self.owners.push(object);
+    }
+
+    fn get(&self, value: &usize) -> Option<&Object> {
+        self.owners.get(*self.index.get(value)?)
+    }
+
+    fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
+        self.owners.get_mut(*self.index.get(value)?)
+    }
+
+    fn clear(&mut self) {
+        self.index.clear();
+        self.owners.clear();
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Objects {
-    fresh: AddressMap<Object>,
+    fresh: Fresh,
     survivors: AddressMap<Object>,
     pub(super) old: AddressMap<Object>,
     pub(super) sizes: HashMap<u32, u32>,
@@ -157,7 +193,7 @@ pub(crate) struct Objects {
 impl Objects {
     fn insert(&mut self, object: Object) -> Option<usize> {
         let value = object.tagged();
-        self.fresh.try_reserve(1).ok()?;
+        self.fresh.reserve_one()?;
         self.allocated = self.allocated.checked_add(object.bytes())?;
         self.fresh.insert(value, object);
         Some(value)
@@ -362,7 +398,8 @@ impl Objects {
 
     pub(super) fn string_bytes(&self) -> usize {
         self.fresh
-            .values()
+            .owners
+            .iter()
             .chain(self.survivors.values())
             .chain(self.old.values())
             .filter_map(|obj| match obj {
@@ -674,6 +711,32 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn fresh_growth_and_reuse_preserve_tagged_addresses() {
+        let mut heap = ConsSpace::new(4);
+        for count in [4096, 17, 8192] {
+            let first = heap.vector(2, 0).unwrap();
+            let hash = heap.identity_hash(first).unwrap();
+            let mut last = 0;
+            for i in 1..=count {
+                last = heap.vector(1, i * 2).unwrap();
+            }
+            assert!(heap.store_element(first, 0, last));
+            assert!(heap.store_element(first, 1, first));
+            let mut roots = [first, first];
+            for major in [false, false, true] {
+                heap.collect(&mut roots, major).unwrap();
+                assert_eq!(roots[0], roots[1]);
+                assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+                assert_eq!(heap.element(roots[0], 1), Some(roots[0]));
+                let child = heap.element(roots[0], 0).unwrap();
+                assert_eq!(heap.element(child, 0), Some(count * 2));
+                assert!(heap.objects.fresh.owners.is_empty());
+                assert!(heap.objects.fresh.index.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn aligned_addresses_mix_bucket_and_control_bits() {

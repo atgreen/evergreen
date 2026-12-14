@@ -300,3 +300,77 @@ In a [separate CPU 3 comparison](babel-gcblock-cpu3.csv), babel.py
 gave cached medians of 319.29 ms for EGCL and 148.75 ms for SBCL
 over five processes each. Through first use the medians were 321.97
 and 149.54 ms. Single clean requests took 8.05 and 1.47 seconds.
+
+## Releasing fresh objects in allocation order
+
+Compare 5a2c98f with a dense vector of fresh object owners on Linux
+x86-64. The address map now stores a vector index. Moving a descriptor
+during vector growth leaves the underlying allocation at its original
+address. A minor collection clears the index and drops the owners in
+allocation order once all forwarding and hash updates have finished.
+This still allocates one backing buffer per object. Survivors, promoted
+objects, mapped storage and conses retain their existing representations.
+
+Use this revision's instrument.py --request --collections --census in
+disposable copies of each source tree. Run profile.py on CPU 6 with
+--babel --request --collections and --census. In collections_report.py
+the fresh and survivor durations are components of finish_ns. The
+remaining finish time includes census instrumentation. Counts refer
+to source objects released, including objects copied or promoted.
+The collector timer excludes external root enumeration. Sum phases
+per process before taking medians for the three cached requests. Clean
+columns come from a single process per version.
+
+| Metric | [Before](babel-dense-before-gc.csv) | [After](babel-dense-after-gc.csv) |
+|---|---:|---:|
+| Cached collections, all minor | 5 | 5 |
+| Cached fresh objects | 251,814 | 251,814 |
+| Release fresh objects, ms | 18.31 | 5.82 |
+| Replace survivors, ms | 1.07 | 1.10 |
+| All cleanup, ms | 20.37 | 8.09 |
+| Worklist tracing, ms | 14.60 | 17.24 |
+| Total collector, ms | 38.84 | 30.60 |
+| Clean collections including one major | 119 | 119 |
+| Clean fresh objects | 4,003,090 | 4,003,090 |
+| Clean fresh release, ms | 361.48 | 125.38 |
+| Clean trace, ms | 334.38 | 366.36 |
+| Clean pause p95, ms | 19.43 | 15.93 |
+| Longest clean pause, ms | 99.16 | 106.68 |
+
+The [before](babel-dense-before-time.csv) and [after](babel-dense-after-time.csv)
+request timers recorded 39.96 and 31.78 ms of cached GC, and 1013
+and 843 ms of clean GC. The new index adds an indirection. Tracing
+was slower in these samples. Other phases also varied, including
+clean T1 emission (3746 and 3987 ms), form processing (1364 and
+1483 ms), encoding (567 and 611 ms) and output (34 and 35 ms).
+Use uninstrumented pairs for end-to-end comparisons.
+
+Run loader_pair.py --babel on CPU 3 and loader_report.py as above.
+The first two runs overlapped build and test jobs on other CPUs.
+Use --pairs 63 for the longer run after those jobs complete. Sample
+zero creates separate caches from the original pinned ports. Every
+cached process checks unchanged timestamps for all 51 files and
+both UTF-8 conversions. Intervals are bootstrap 95% intervals for
+the paired median ratio.
+
+| Cached Babel | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [21 pairs](babel-dense-pairs.csv) | 309.98 | 306.82 | 0.9837 (0.9554–1.0035) |
+| [21 more pairs](babel-dense-repeat.csv) | 302.23 | 299.51 | 0.9822 (0.9628–1.0027) |
+| [63 pairs](babel-dense-long.csv) | 291.08 | 286.50 | 0.9851 (0.9708–0.9882) |
+| 63 pairs through first use | 293.56 | 288.96 | 0.9848 (0.9704–0.9886) |
+
+The two shorter runs include parity. The longer run shows a small
+improvement. Retain all observations, including a 779 ms candidate
+load in pair 48 and a 753 ms baseline load in pair 49.
+
+[Five pairs](babel-dense-rss.csv) with babel_rss.py on CPU 4 gave
+clean request medians of 7.80 and 7.59 seconds, paired ratio 0.9736
+(range 0.9568–0.9907). Cached peak RSS medians were 119,156 and
+118,724 KiB. Clean peaks were 252,188 and 252,456 KiB. With the
+mapping order fixed as described in babel.md, [build_pair.py](babel-dense-clean.csv)
+matched all 51 files after compiler fingerprint normalization.
+
+In a [separate CPU 3 comparison](babel-dense-cpu3.csv) using babel.py,
+cached medians were 291.90 ms for EGCL and 152.62 ms for SBCL. Single
+clean requests including dependencies took 7.57 and 1.54 seconds.

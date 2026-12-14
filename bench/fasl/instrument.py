@@ -272,13 +272,26 @@ if "--collections" in sys.argv[2:]:
            "let trace_end = start.elapsed();")
     change(heap, "evacuation.stats.vector_moves += evacuation.objects.packed_moves;",
            "let hash_end = start.elapsed(); evacuation.stats.vector_moves += evacuation.objects.packed_moves;")
+    objects = src / "heap/objects.rs"
+    change(objects, "fn finish(self, space: &mut Objects) {",
+           "fn finish(self, space: &mut Objects) -> (usize, usize, u128, u128) {")
+    fresh = "space.fresh.owners" if "struct Fresh {" in objects.read_text() else "space.fresh"
+    change(objects, "space.fresh.clear();", f"""let counts = ({fresh}.len(), space.survivors.len());
+        let start = std::time::Instant::now();
+        space.fresh.clear();
+        let cleared = start.elapsed();""")
+    change(objects, "space.survivors = self.survivors;", """space.survivors = self.survivors;
+        (counts.0, counts.1, cleared.as_nanos(), (start.elapsed()-cleared).as_nanos())""")
+    change(heap, "evacuation.objects.finish(&mut self.objects);",
+           "let cleanup = evacuation.objects.finish(&mut self.objects);")
     change(heap, "Ok(evacuation.stats)", """let finish = start.elapsed();
-        eprintln!("gc {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        eprintln!("gc {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             swept as u8, cons_bytes, object_bytes, promoted, hash_count, root_count,
             evacuation.stats.copied, evacuation.stats.promoted, evacuation.stats.scanned_cards,
             sweep_end.as_nanos(), (setup_end-sweep_end).as_nanos(), (roots_end-setup_end).as_nanos(),
             (cards_end-roots_end).as_nanos(), (trace_end-cards_end).as_nanos(),
-            (hash_end-trace_end).as_nanos(), (finish-hash_end).as_nanos(), finish.as_nanos());
+            (hash_end-trace_end).as_nanos(), (finish-hash_end).as_nanos(), finish.as_nanos(),
+            cleanup.0, cleanup.1, cleanup.2, cleanup.3);
         Ok(evacuation.stats)""")
 
 if "--allocations" in sys.argv[2:]:
@@ -337,9 +350,9 @@ if "--census" in sys.argv[2:]:
         (self.survivors.len(), self.survivors.capacity())
     }
     pub fn contains(&self, word: usize)""")
-    change(heap, "evacuation.objects.finish(&mut self.objects);",
+    change(heap, "let cleanup = evacuation.objects.finish(&mut self.objects);",
            """crate::timing::census("gc", evacuation.objects.moved, evacuation.objects.occupancy());
-        evacuation.objects.finish(&mut self.objects);""")
+        let cleanup = evacuation.objects.finish(&mut self.objects);""")
     change(src / "code/files.rs", "let file = match File::open(path) {",
            """let file = match File::open(&path) {""")
     change(src / "code/files.rs", "self.register(file)\n    }", """if path.ends_with(".fasl") {

@@ -11,8 +11,11 @@ from babel import trial as babel_trial
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--babel", action="store_true", help="measure ASDF LOAD-SYSTEM and UTF-8 checks")
+parser.add_argument("--pairs", type=int, default=21, help="cached pairs after the initial cache builds")
 parser.add_argument("binary", nargs=2, type=Path)
 args = parser.parse_args()
+if args.pairs < 21:
+    parser.error("loader_report.py requires at least 21 pairs")
 binaries = [p.resolve() for p in args.binary]
 writer = csv.writer(sys.stdout, lineterminator="\n")
 writer.writerow("sample build phase ready_ms total_ms compile_ms load_ms check_ms bytes".split())
@@ -20,7 +23,7 @@ with tempfile.TemporaryDirectory() as directory:
     for i in range(2):
         (Path(directory) / str(i)).mkdir()
     rng = random.Random(2026)
-    for sample in range(22):
+    for sample in range(args.pairs + 1):
         for i in rng.sample([0, 1], k=2):
             home = Path(directory) / str(i)
             phase = "compile" if sample == 0 else "load"
