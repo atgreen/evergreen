@@ -364,6 +364,73 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (egcl-fiber:fiber-sleep -1) (type-error () :invalid))
 """) == ["(T)", "((:CAUGHT :SIGNALLED) :CLEAN)", "(T :DONE)", "(NIL)", ":INVALID"]
 
+        # Compare the legacy export list, then exercise nested pinning
+        # and a real saved frame without dereferencing a running stack.
+        assert run("""
+(every (lambda (sym) (eq :external (nth-value 1 (find-symbol (symbol-name sym) :egcl-fiber))))
+       '(fiber fiber-p make-fiber current-fiber list-all-fibers
+          fiber-name fiber-state fiber-alive-p fiber-carrier-thread
+          fiber-result fiber-error-p fiber-yield fiber-sleep fiber-join fiber-park
+          fiber-pin fiber-unpin fiber-can-yield-p with-fiber-pinned *pinned-blocking-action*
+          scheduler-group scheduler-group-p scheduler-group-carriers
+          start-fibers submit-fiber finish-fibers run-fibers fiber-group-done-p
+          fiber-error fiber-error-fiber fiber-error-cause
+          fiber-still-running print-fiber-backtrace
+          cancel-fiber fiber-cancellation-requested-p check-fiber-cancellation
+          fiber-cancelled))
+egcl-fiber:*pinned-blocking-action*
+(egcl-fiber:run-fibers
+  (list (egcl-fiber:make-fiber
+          (lambda ()
+            (list (egcl-fiber:fiber-can-yield-p)
+                  (catch 'out
+                    (egcl-fiber:with-fiber-pinned ()
+                      (egcl-fiber:with-fiber-pinned ()
+                        (handler-case (egcl-fiber:fiber-yield)
+                          (program-error () (throw 'out :pinned))))))
+                  (egcl-fiber:fiber-can-yield-p)
+                  (handler-case (egcl-fiber:fiber-unpin) (program-error () :unbalanced))
+                  (let ((egcl-fiber:*pinned-blocking-action* :error))
+                    (egcl-fiber:with-fiber-pinned ()
+                      (handler-case (egcl-fiber:fiber-sleep 0.001)
+                        (program-error () :blocked))))))))
+  :carrier-count 1)
+(let* ((a (egcl-fiber:make-fiber
+           (lambda () (handler-case (egcl-fiber:fiber-sleep 20) (egcl-fiber:fiber-cancelled () 42))) :name "pause"))
+       (created (member a (egcl-fiber:list-all-fibers)))
+       (g (egcl-fiber:start-fibers (list a) :carrier-count 1)))
+  (loop until (eq :suspended (egcl-fiber:fiber-state a)) do (egcl-thread:thread-yield))
+  (let ((trace (with-output-to-string (s) (egcl-fiber:print-fiber-backtrace a :stream s :count 2))))
+    (list (not (null created)) (not (null (search "FIBER-SLEEP" trace)))
+          (null (search "  2:" trace)) (egcl-fiber:cancel-fiber a) (egcl-fiber:finish-fibers g) (egcl-fiber:list-all-fibers))))
+(egcl-fiber:run-fibers
+  (list (egcl-fiber:make-fiber
+          (lambda ()
+            (handler-case (egcl-fiber:print-fiber-backtrace (egcl-fiber:current-fiber))
+              (egcl-fiber:fiber-still-running () :active)))))
+  :carrier-count 1)
+""") == ["T", ":WARN", "((T :PINNED T :UNBALANCED :BLOCKED))",
+            "(T T T NIL (42) NIL)", "(:ACTIVE)"]
+
+        # Reuse the same process after two carriers return to the host.
+        assert run("""
+(defun batch (n)
+  (let ((items nil))
+    (dotimes (i n)
+      (let ((id i))
+        (push (egcl-fiber:make-fiber
+               (lambda ()
+                 (let ((payload (list id)))
+                   (dotimes (k 10) (egcl-fiber:fiber-yield))
+                   (car payload)))) items)))
+    (let ((results (egcl-fiber:run-fibers (nreverse items) :carrier-count 2)))
+      (list (length results) (loop for x in results for i from 0 always (= x i))
+            (length (egcl-fiber:list-all-fibers))
+            (length (egcl-thread:all-threads))))))
+(batch 128)
+(batch 128)
+""") == ["BATCH", "(128 T 0 1)", "(128 T 0 1)"]
+
     # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
     # primitives as literals, symbolic designators and saved FASL entries.
     assert run("""

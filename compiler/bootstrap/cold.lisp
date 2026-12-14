@@ -52,6 +52,7 @@
                (,store ,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
                        (,(intern "%PATHNAME" pkg) (or (,(intern "%GETCWD" pkg)) "")))
                ,@(loop for binding in (standard-stream-bindings s) collect (cons store binding))
+               (,store ,(target-symbol (session-world s) "EGCL-FIBER" "*PINNED-BLOCKING-ACTION*") :warn)
                (,store ,(target-symbol (session-world s) "EGCL-EXT" "*INIT-HOOKS*") nil)
                (,store ,(standard-name s "*GENSYM-COUNTER*") 0)
                ,@(loop for binding in (io-bindings s nil) collect (cons store binding))

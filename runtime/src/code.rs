@@ -567,7 +567,7 @@ unsafe fn collect_at_poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             .copied()
             .chain(context.helpers.iter().flat_map(|arena| arena.ranges()))
             .chain(context.live.iter().flat_map(live::Live::ranges));
-        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry) }?;
+        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry, |_| {}) }?;
         context.callers = homes.callers;
         if dispatch {
             let mut status = 0;

@@ -38,6 +38,7 @@ pub(crate) unsafe fn suspend<'a>(
     mut pc: usize,
     host_fp: usize,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
+    mut frame: impl FnMut(usize),
 ) -> Result<Homes, ()> {
     let mut callers = 0;
     let mut locations = Vec::new();
@@ -67,6 +68,7 @@ pub(crate) unsafe fn suspend<'a>(
         if parent_size.is_some_and(|n| n != meta.frame.size as usize) {
             return Err(());
         }
+        frame(pc);
         // The installer verified tagged_end <= frame.size and the generated
         // prologue reserves exactly that frame before reaching a mapped PC.
         let base = std::ptr::with_exposed_provenance_mut::<usize>(fp);
