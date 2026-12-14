@@ -120,20 +120,14 @@
   (cons size position))
 
 (defun %extract-bits (size position number)
-  (let ((mask 1) (result 0) (weight 1))
-    ;; Sign extension repeats bit 62. Avoid constructing positive 2^62.
-    (when (%less 62 position) (setf position 62))
-    (dotimes (i position)
-      (setf mask (if (eq i 61) -4611686018427387904 (+ mask mask))))
-    (when (%less 62 size)
-      (%require (not (%less number 0)))
-      (setf size 62))
-    (dotimes (i size)
-      (unless (eq (logand number mask) 0) (setf result (+ result weight)))
-      (unless (eq i 61) (setf weight (+ weight weight)))
-      (unless (eq mask -4611686018427387904)
-        (setf mask (if (eq mask 2305843009213693952) -4611686018427387904 (+ mask mask)))))
-    result))
+  ;; Above the sign bit an arithmetic shift yields only sign extension.
+  (when (%less 62 position) (setf position 62))
+  (when (%less 62 size)
+    (%require (not (%less number 0)))
+    (setf size 62))
+  ;; Shift a word of 62 ones to avoid constructing positive 2^62.
+  (logand (%ash-right number position)
+          (%ash-right 4611686018427387903 (- 62 size))))
 
 (defun %ldb (spec number)
   (%require (typep number 'fixnum))

@@ -986,3 +986,33 @@ macro input order described above. Median compile-and-load times
 were 12.30 and 11.19 s, paired ratio 0.905 (range 0.879–0.939).
 All 51 payloads matched after excluding the compiler fingerprint.
 Other build and test jobs ran concurrently on separate CPUs.
+
+## Extracting fixnum fields
+
+LDB now uses two bounded shifts and LOGAND. For a focused check on
+CPU 6, define the following in each ASDF-ready REPL and time eight
+requests for (ldb-test 100000) using alexandria.py's request helper.
+Each returned 19481280. Excluding the first request, the median fell
+from 18.75 ms at b23ba47 to 3.20 ms. This includes the REPL request.
+
+```lisp
+(defun ldb-test (n)
+  (let ((sum 0))
+    (dotimes (i n) (incf sum (ldb (byte 16 8) i)))
+    sum))
+```
+
+There was no detectable benefit for cached Babel in [21 pairs on
+CPU 3](babel-mask-pairs.csv). The median paired ratio was 0.9997
+(bootstrap 95% interval 0.9791–1.0186), or 0.9995 including the
+UTF-8 check (0.9792–1.0188).
+
+A [separate comparison on CPU 3](babel-mask-cpu3.csv) using the
+original ports measured median cached ASDF requests of 450.0 ms
+for EGCL and 150.0 ms for SBCL in five fresh processes each.
+The single empty-cache requests took 10.99 s and 1.51 s.
+
+[Five CPU 4 clean pairs](babel-mask-builds.csv) with fixed macro
+order matched all 51 normalized payloads. The paired ratio was
+0.985 (range 0.965–0.992). Times drifted down across trials for
+both binaries, so the small difference warrants caution.
