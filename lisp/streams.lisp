@@ -155,3 +155,6 @@
 
 (defun %write-to-string (object &key (escape *print-escape*) &allow-other-keys)
   (%format nil (if escape "~S" "~A") object))
+
+;;; Output is unbuffered, so there is nothing to discard.
+(defun %clear-output (&optional stream) (declare (ignore stream)) nil)

@@ -130,9 +130,12 @@
     (:vector "ARRAYP" "ARRAY-RANK" "ARRAY-DIMENSION" "ARRAY-IN-BOUNDS-P" "ARRAY-ROW-MAJOR-INDEX"
      "BIT-AND" "BIT-IOR" "BIT-XOR" "BIT-EQV" "BIT-NAND" "BIT-NOR" "BIT-ANDC1" "BIT-ANDC2"
      "BIT-ORC1" "BIT-ORC2" "BIT-NOT" "ADJUST-ARRAY")
+    (:package "MERGE-PATHNAMES" "ENOUGH-NAMESTRING" "HOST-NAMESTRING")
+    (:input "UNREAD-CHAR" "LISTEN" "READ-CHAR-NO-HANG" "CLEAR-INPUT" "FILE-LENGTH"
+     "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P")
     (:mop :helpers)
     (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
-     "WRITE-TO-STRING")))
+     "WRITE-TO-STRING" "CLEAR-OUTPUT")))
 
 ;;; Standard integer constants, with SBCL's values so host helpers agree.
 (defparameter *library-constants*
@@ -151,7 +154,9 @@
     (:mop (world-mop-package w))
     (:stream (world-stream-package w))
     (:vector (world-vector-package w))
-    (:hash (world-hash-package w))))
+    (:hash (world-hash-package w))
+    (:package (world-package-library w))
+    (:input (world-input-package w))))
 
 (defun library-helper-names ()
   (loop for row in *library-functions*

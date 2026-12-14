@@ -497,3 +497,31 @@
             (setf created t)
             (when verbose (format t "Created directory ~A~%" name))))))
     (values designator created)))
+
+;;; Unix has no hosts or devices. A relative directory extends the
+;;; default directory, and a version is defaulted only with a name.
+(defun %merge-pathnames (pathname &optional (defaults *default-pathname-defaults*)
+                                    (default-version :newest))
+  (let* ((p (%pathname pathname)) (d (%pathname defaults))
+         (pdir (%path-directory p)) (ddir (%path-directory d))
+         (dir (cond ((null pdir) ddir)
+                    ((and (eq (car pdir) :relative) ddir)
+                     (append ddir (cdr pdir)))
+                    (t pdir)))
+         (name (or (%path-name p) (%path-name d)))
+         (version (cond ((%path-name p) (or (%path-version p) default-version))
+                        (t (or (%path-version p) (%path-version d))))))
+    (%make-pathname :directory dir :name name
+                    :type (or (%path-type p) (%path-type d))
+                    :version (if name version nil))))
+
+(defun %enough-namestring (pathname &optional (defaults *default-pathname-defaults*))
+  (let* ((text (%namestring pathname))
+         (prefix (%directory-namestring defaults))
+         (n (length prefix)))
+    (if (and (< 0 n) (eql (char prefix 0) #\/) (<= n (length text))
+             (string= prefix text :end2 n))
+        (subseq text n)
+        text)))
+
+(defun %host-namestring (pathname) (%pathname pathname) "")
