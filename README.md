@@ -110,7 +110,7 @@ Explicit ASDF registries take precedence. If you move the executable,
 ## What you can explore
 
 - **Native compilation.** T1 translates Lisp to machine code using templates.
-  The bundled REPL runs user definitions in T1. The T2 preview uses SSA and
+  The default REPL runs user definitions in T1. T2 uses SSA and
   runtime observations to specialize supported functions. A guard checks an
   assumption such as “both arguments are small integers.” If it fails,
   deoptimization lets T1 resume with the original Lisp values.
@@ -124,12 +124,14 @@ Explicit ASDF registries take precedence. If you move the executable,
 
 ### Inspect optimized code
 
-The compiler preview uses SBCL at run time for `--script` and `--eval`.
-Try the same loop in both tiers and compare the generated instructions.
+The `--script` and `--eval` commands use SBCL at run time. On Linux x86-64,
+compare T1 with the general T2 compiler by selecting `--tier allocated`.
+This forces T2 to assign registers and emit native code without waiting
+for the loop to get hot.
 
 ```sh
 target/release/egcl --tier T1 --disassemble --script tests/preview/sum.lisp
-target/release/egcl --tier T2 --disassemble --script tests/preview/sum.lisp
+target/release/egcl --tier allocated --disassemble --script tests/preview/sum.lisp
 ```
 
 Disassembly prints the entry without running it. To sum the integers from
@@ -137,15 +139,26 @@ Disassembly prints the entry without running it. To sum the integers from
 
 ```sh
 target/release/egcl --tier T1 --script tests/preview/sum.lisp 100
-target/release/egcl --tier T2 --script tests/preview/sum.lisp 100
+target/release/egcl --tier allocated --script tests/preview/sum.lisp 100
 ```
 
-T2 can decline unsupported code. The
-[automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
-runs separately from the REPL. An [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
-can also promote hot functions from its saved application between inputs.
-Run `make profile`, then `EGCL_AUTO_T2=background target/release/egcl`
-to compile hot functions on a dedicated thread while the REPL continues running.
+For comparison, `--tier T2` still selects the older optimizer for user
+functions. Both forced modes fail if they encounter unsupported code.
+See the [compiler guide](docs/preview.md) for the differences.
+
+### Try automatic promotion
+
+The [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
+counts calls and loop iterations. A background thread compiles hot functions
+while you work. The REPL installs the optimized code between inputs.
+
+```sh
+make profile
+EGCL_AUTO_T2=background target/release/egcl
+```
+
+You can also run the [automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
+outside the REPL.
 The [early SBCL comparison](bench/early.md)
 covers selected kernels on one machine. See the [validation plan](docs/validation.md)
 for broader performance and FASL loading goals.
