@@ -1075,6 +1075,26 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.last_deopts, 1);
     assert_eq!(w.conses.fields(results[0]), Some((86, nil)));
     assert_eq!(results[1], 2); // 1/2 + 1/2 as a tagged fixnum
+
+    let base = w.install(verify(&files["ROOT-WIDE-T1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["ROOT-WIDE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(w.metadata(hot).unwrap().return_masks, [0xc001_0000]);
+    let text = w.text(hot).unwrap();
+    // MOVLPS at -128 and -240 must each stop just before a live home.
+    assert!(text.windows(4).any(|b| b == [0x0f, 0x13, 0x45, 0x80]));
+    assert!(
+        text.windows(7)
+            .any(|b| b == [0x0f, 0x13, 0x85, 0x10, 0xff, 0xff, 0xff])
+    );
+    for (arg, expected, exits) in [(2, 4, 0), (half, 2, 1)] {
+        let pair = w.conses.cons(88, nil).unwrap();
+        let results = unsafe { w.invoke_values(hot, &[arg, pair], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, exits);
+        assert_eq!(w.conses.fields(results[0]), Some((88, nil)));
+        assert_eq!(results, [results[0], results[0], results[0], expected]);
+    }
 }
 
 fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {

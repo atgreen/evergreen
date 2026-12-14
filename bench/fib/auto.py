@@ -46,7 +46,10 @@ def measure(mode, prefix):
         if mode in ("dense", "sparse"):
             masks = re.findall(r"return roots=(0x[0-9a-f]+)", result.stderr)
             assert masks == (["0x1", "0x10"] if mode == "sparse" else [])
-            assert ("  movups " in result.stderr) == (mode == "dense")
+            entry, body = result.stderr.split("resume Before 1,", 1)
+            assert ("  movups " in entry) == (mode == "dense")
+            if mode == "sparse":
+                assert "  movups " in body and "  movlps " in body
         if mode in ("repeat", "reuse", "store", "defer"):
             assert ("  cmp rsi,rdx" in result.stderr) == (mode == "repeat")
             assert ("resume Before 1, resume Before 2" in result.stderr) == (mode == "defer")

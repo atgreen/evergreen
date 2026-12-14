@@ -1064,7 +1064,11 @@ polls, inline frames, OSR, entry guards, forced exits, return barriers
 and profiling instrumentation. A guard miss first repairs any destructive
 arithmetic and restores live recipe sources. Only then may it zero all
 remaining T1 homes before switching to a dense scan. Spills outside the
-resumed frame disappear when the frame is resized.
+resumed frame disappear when the frame is resized. At this point the
+recipe no longer needs XMM0. Zero it once and use MOVUPS for adjacent
+dead homes and MOVLPS for an isolated word. The stack grows downward,
+so a pair at indices i and i+1 begins at RBP − 8(i+2). Neither store
+can cross a live home or the end of the resumed frame.
 
 ### Register-only returns on Linux x86-64
 

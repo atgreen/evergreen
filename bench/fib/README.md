@@ -287,7 +287,7 @@ Run `python3 bench/fib/auto.py 6 --roots > build/roots.csv` and
 `python3 bench/fib/pairs.py build/roots.csv`. The dense control sets
 `EGCL_DENSE_RETURNS=1`, as do earlier paired experiments. Both arms
 defer the literal. The sparse listing must report return masks 0x1
-and 0x10 and omit the frame-clearing MOVUPS instructions.
+and 0x10 and omit frame-clearing MOVUPS instructions at entry.
 
 In the [Linux x86-64 run](auto-roots-x64.csv), the integer path
 skipped seven instructions per internal invocation. Count 0006–0010,
@@ -306,6 +306,23 @@ Sparse won five of eight pairs. The median paired CPU ratio was
 its partner at offset zero. Keeping all processes yields a geometric
 CPU ratio of 1.073 with a descriptive placement bootstrap interval
 [0.927, 1.357]. This run does not establish a timing win.
+
+The [packed exit run](auto-roots-packed-x64.csv) repeats the same
+dense versus sparse comparison after replacing 28 individual zero
+stores across the four sparse exits with 12 pairs and four singles.
+The sparse body shrinks from 632 to 588 bytes. The two instructions
+at 026c–0273 move to 0240–0247. All 57 instructions on the recursive
+path remain. The listing now checks for MOVUPS and MOVLPS after entry.
+
+| Median of process medians | Dense | Sparse with packed exits | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 1.918 | 1.889 | 1.635 |
+| Wall ms | 1.942 | 1.914 | 1.641 |
+
+Sparse won five of eight pairs, with a median paired CPU ratio of
+0.989 and geometric mean of 0.977. The placement bootstrap interval
+[0.936, 1.015] includes parity. These timings compare frame policies.
+The size comparison isolates the exit encoding.
 
 ## Declared argument with forced compilation
 

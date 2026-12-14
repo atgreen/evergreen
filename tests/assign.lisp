@@ -316,6 +316,14 @@
   (save-assigned "ROOT-EXIT-T2"
                  (build-assigned-machine (test-core 2 7 ops) 931 1 :guard-fixnums t)))
 
+;; Keep live values just beyond disp8 reach and at the top of the mask.
+;; The holes [1,16) and [17,30) both require a trailing single store.
+(let ((ops '((1 :copy 16 1) (2 :copy 30 1) (3 :copy 31 1)
+             (4 :add 3 0 0) (5 :call 4 0 3) (6 :return 16 30 31 4))))
+  (egcl.abi::save-test "ROOT-WIDE-T1" 933 1 2 32 ops)
+  (save-assigned "ROOT-WIDE-T2"
+                 (build-assigned-machine (test-core 2 32 ops) 933 1 :guard-fixnums t)))
+
 ;; A poll can change the named binding between entry and recursion.
 (let* ((ops '((1 :constant 1 1) (2 :branch-real-ge 0 1 again) (3 :return 0)
               (4 :label again) (5 :poll) (6 :constant 1 1) (7 :sub 2 0 1)

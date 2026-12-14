@@ -210,6 +210,24 @@
       (unless (and (machine-op-no-overflow op) (= 3 (machine-op-fixnum-mask op)))
         (list fail repair (third key) recipe)))))
 
+(defun x64-clear-recovery-holes (c homes recipe)
+  ;; The recipe has already consumed all register and spill sources.
+  ;; MOVUPS clears adjacent holes, MOVLPS clears a single tagged word.
+  ;; Homes descend from RBP, so address the last word in each run.
+  (let ((sources (frame-recipe-sources recipe)) (zeroed nil))
+    (loop for i from 0 below homes unless (assoc i sources) do
+      (unless zeroed
+        (egcl.abi::octets c #x0f #x57 #xc0) ; XORPS XMM0,XMM0
+        (setf zeroed t))
+      (let* ((pair (and (< (1+ i) homes) (not (assoc (1+ i) sources))))
+             (opcode (if pair #x11 #x13)))
+        (when pair (incf i))
+        (if (< i 16)
+            (egcl.abi::octets c #x0f opcode #x45 (- 256 (* 8 (1+ i))))
+            (progn
+              (egcl.abi::octets c #x0f opcode #x85)
+              (egcl.abi::little c (* -8 (1+ i)) 4)))))))
+
 (defun emit-guard-exit (stub cfg c load store inline-encoder exits return-roots)
   (destructuring-bind (fail repair id recipe) stub
     ;; Only overflow can have destroyed a live input. Tag misses
@@ -232,12 +250,7 @@
              ;; The T1 walker scans every home. Fill holes only after
              ;; restoring all sources (including spills and registers).
              (when return-roots
-               (egcl.abi::octets c #x31 #xc0)
-               (dotimes (i (core-function-homes core))
-                 (unless (assoc i (frame-recipe-sources recipe))
-                   (if (< i 16)
-                       (egcl.abi::octets c #x48 #x89 #x45 (- 256 (* 8 (1+ i))))
-                       (funcall store i 0)))))
+               (x64-clear-recovery-holes c (core-function-homes core) recipe))
              (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
              (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))))
 
