@@ -170,6 +170,35 @@ with tempfile.TemporaryDirectory() as directory:
         (gethash (string-upcase s) h)))
 """)
     assert output == ["(42 NIL)"], output
+    # The largest supported size hint used to overflow a single entry
+    # vector's 32-bit word count. A miss must tolerate an absent page.
+    output = run("""(let ((h (make-hash-table :size 2147483648)))
+  (setf (gethash 0 h) 42 (gethash 2147483647 h) 99)
+  (list (hash-table-size h) (gethash 0 h) (gethash 2147483647 h)
+        (gethash 1000000 h :absent) (hash-table-count h)))
+""")
+    assert output == ["(2147483648 42 99 :ABSENT 2)"], output
+    # Bounded EQUAL hashing cannot see the final element, so entry 256
+    # links back across a page boundary to entry 255.
+    output = run("""(let ((h (make-hash-table :test 'equal :size 512)))
+  (dotimes (i 257) (setf (gethash (list 1 2 3 4 5 6 7 i) h) i))
+  (list (remhash '(1 2 3 4 5 6 7 255) h)
+        (gethash '(1 2 3 4 5 6 7 255) h :gone)
+        (gethash '(1 2 3 4 5 6 7 256) h)
+        (gethash '(1 2 3 4 5 6 7 254) h)))
+""")
+    assert output == ["(T :GONE 256 254)"], output
+    # Exercise hole reuse, growth and enumeration.
+    output = run("""(let ((h (make-hash-table :size 1024)) (total 0))
+  (dotimes (i 1024) (setf (gethash i h) i))
+  (dolist (i '(0 255 256 511 512 1023)) (assert (remhash i h)))
+  (dolist (i '(512 0 255 511 1023 256)) (setf (gethash i h) i))
+  (setf (gethash 1024 h) 1024)
+  (maphash (lambda (k v) (assert (= k v)) (incf total v)) h)
+  (list (hash-table-size h) total (hash-table-count (clrhash h))
+        (gethash 256 h :gone) (progn (setf (gethash nil h) 5) (gethash nil h))))
+""")
+    assert output == ["(2048 524800 0 :GONE 5)"], output
     output = run("""(defgeneric demo (x))
 (list (type-of *) (eq * (fdefinition 'demo)) (typep * 'generic-function) (typep * 'standard-object))
 (defmethod demo :before ((x integer)) x)

@@ -287,14 +287,24 @@ with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
 value and presence. Its SETF writer evaluates the optional default before
 the new value. REMHASH, CLRHASH, HASH-TABLE-P, HASH-TABLE-COUNT,
 HASH-TABLE-SIZE and HASH-TABLE-TEST use the same traced representation.
-Buckets contain NIL or an offset into a simple general vector. Each
-four-slot entry holds the cached hash, key, value and next offset.
-Offset zero is valid. Removal clears the references and links the slot
-into a free list. Insertion consumes holes before appending, so a full
-table has no holes when it grows. Growth traverses the original chains
-in bucket order, redistributing entries using their cached hashes.
-Both vectors use ordinary traced writes. Rebuild saved images when
-changing the private table structure. FASLs serialize logical contents.
+The bucket and entry directories each address pages of up to 1,024
+traced slots. A bucket holds NIL or a global slot offset. Each entry
+uses four slots for the cached hash, key, value and next offset.
+The low ten bits select a slot and a checked Core right shift selects
+the page. Offset zero is valid. An unallocated bucket page means every
+bucket on that page is empty. A size hint allocates the directories
+immediately. Insertion allocates pages as needed. CLRHASH drops the
+pages while retaining the directories and capacity.
+
+Removal clears the references and links the slot into a free list.
+Insertion consumes holes before appending, so a full table has no
+holes when it grows. Growth reuses full entry pages. For a table with
+fewer than 256 entries, it copies the partial page into a larger one.
+Allocate the new bucket pages before relinking existing entries.
+Walk the old chains in bucket order, redistributing entries using
+their cached hashes. All vectors use ordinary traced writes. Rebuild
+saved images after changing the private table structure. FASLs
+serialize logical contents.
 
 The preview compares strings by character and conses recursively for
 EQUAL. Structural hashing bounds cons traversal to six levels. Full

@@ -1892,3 +1892,70 @@ mapping order matched all 51 files after fingerprint normalization.
 The separate [babel.py run](babel-flat-cpu3.csv) on CPU 3 gave cached
 medians of 313.88 ms for EGCL and 158.05 ms for SBCL. Single clean
 requests took 7.81 and 1.62 s respectively.
+
+## Paged Lisp hash tables
+
+Compare Linux x86-64 release ASDF images against df3ad24. The new
+directories allocate bucket and entry pages on demand. Full entry
+pages survive growth. A successful lookup returns the page with the
+offset so neither reader nor writer needs to look up the page again.
+Identical keys take the EQ fast path for all four supported tests.
+
+Run hash_storage.py BEFORE AFTER on CPU 4. Each of five randomized
+pairs starts fresh processes under GNU time. Setup includes evaluating
+the form, creating the table and filling it. Each measured lookup loop
+sums the results of 524,288 successful integer lookups after one warmup
+loop. These [medians](babel-pages-hash.csv) include the loop and request
+overhead. The [first prototype](babel-pages-first-hash.csv) fetched
+the entry page again and used a block exit on a hit. On 64 keys it
+took 38.94 ms against 28.27 ms. Discard that lookup implementation.
+
+| Size hint | Keys | Setup ms before / after | Lookup ms before / after | Peak KiB before / after |
+|---:|---:|---:|---:|---:|
+| 8 | 64 | 1.10 / 1.05 | 28.71 / 26.17 | 96,192 / 96,176 |
+| 8 | 65,536 | 23.45 / 22.54 | 33.66 / 30.19 | 96,184 / 96,188 |
+| 1,048,576 | 64 | 47.45 / 1.22 | 26.97 / 24.71 | 168,856 / 96,260 |
+
+Run loader_pair.py --babel BEFORE AFTER on CPU 3 and loader_report.py.
+Each set of 21 randomized pairs verifies 51 unchanged cached files and
+both UTF-8 conversions. Timings exclude startup and shutdown. Intervals
+are bootstrap 95% intervals for the median paired ratio.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-pages-pairs.csv) | 324.34 | 312.50 | 0.9570 (0.9465–0.9798) |
+| Through first use | 326.94 | 315.03 | 0.9573 (0.9477–0.9799) |
+| [Repeat](babel-pages-repeat.csv) | 332.10 | 320.94 | 0.9648 (0.9558–0.9862) |
+| Through first use | 334.71 | 323.67 | 0.9649 (0.9558–0.9863) |
+
+[Five pairs](babel-pages-rss.csv) using babel_rss.py on CPU 5 gave
+median peak RSS of 128,348 and 119,092 KiB cached, 260,404 and
+254,260 KiB clean. Clean request medians were 8.13 and 7.98 s.
+The paired ratio ranged from 0.962 to 1.020 with median 0.969.
+Other tests ran on separate CPUs. The clean result is inconclusive.
+The unmodified ports produced 11,451,371 and 11,458,204 bytes.
+With mapping order fixed as above, [one build_pair.py pair](babel-pages-clean.csv)
+matched all 51 files after compiler fingerprint normalization.
+
+Repeat the collection and census probes above on CPU 6. Sum both
+request GC phases before taking the median of three cached requests.
+The collector samples exclude external root enumeration and include
+probe overhead. Use the nearest rank for p95.
+
+| Measurement | [Before](babel-pages-before-time.csv) | [After](babel-pages-after-time.csv) |
+|---|---:|---:|
+| Cached collections per process | 6 | 5 |
+| Cached request GC, ms | 48.89 | 37.50 |
+| Median cached collection, ms | 7.52 | 7.27 |
+| Longest cached collection, ms | 10.60 | 8.92 |
+| Clean collections | [123](babel-pages-before-gc.csv) | [120](babel-pages-after-gc.csv) |
+| Clean collection p95, ms | 18.14 | 13.56 |
+| Clean request GC, ms | 1136.97 | 911.45 |
+| Clean emission, ms | 3797.96 | 3737.18 |
+| Clean metadata encoding, ms | 553.48 | 548.32 |
+| Clean output, ms | 32.42 | 32.15 |
+
+The [separate babel.py comparison](babel-pages-cpu3.csv) on CPU 3
+gave cached medians of 307.78 ms for EGCL and 148.97 ms for SBCL.
+Single empty-cache requests including dependency loads took 7.87 s
+and 1.50 s.

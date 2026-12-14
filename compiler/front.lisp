@@ -252,7 +252,8 @@ slots. Assign each ID before following any edge, including backedges."
            (numeric-primitives
              (let ((pkg (lookup-package (session-world s) "EGCL-PRIM"))
                    (numbers (world-number-package (session-world s))))
-               (append (when numbers
+               (append (when hashes (list (cons (intern "%ASH-RIGHT" hashes) :ash-right)))
+                       (when numbers
                          (list (cons (intern "%ASH-RIGHT" numbers) :ash-right)
                                (cons (intern "%PRODUCT" numbers) :rational-product)
                                (cons (intern "%RATIONAL-DIVIDE" numbers) :rational-divide)
