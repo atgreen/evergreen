@@ -372,3 +372,23 @@ ratio was 0.9536 [0.9429, 0.9559]. The two setup builds took
 20.76 and 20.41 seconds, one observation each. Each binary built
 its own 51 files. The caches differed by 3,196 metadata bytes
 out of 19.35 MB. Native text and relocation sizes were unchanged.
+
+## Batched Adler-32
+
+EGCL now reduces both Adler sums once per 65,536 octets and after a
+partial block. A counted inner loop avoids a generic EQL comparison at
+each byte. The saved REPL checks against Python's zlib at block
+boundaries, including an adjustable vector with spare capacity.
+
+On Linux x86-64 the [CPU 5 probe](babel-adler-phases.csv) showed
+median cached checksum time dropping from 98.0 to 69.0 ms compared
+with [d90de3e](babel-edges-phases.csv). Checksumming the output
+during the single build took 67.2 ms, down from 103.4 ms.
+
+In [21 fresh-process pairs on CPU 3](babel-adler-pairs.csv),
+the uninstrumented cached median fell from 970.268 to 944.020 ms.
+The median paired ratio was 0.9767 with 95% bootstrap interval
+[0.9723, 0.9815]. Including the UTF-8 test gave 0.9766
+[0.9721, 0.9813]. Both caches totaled 19,349,047 bytes.
+Setup took 21.27 and 20.37 seconds with concurrent work on other
+CPUs. Compare within each series because system load varied.

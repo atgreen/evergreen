@@ -23,14 +23,15 @@
 
 (defun fasl-checksum (data)
   ;; Adler-32 over the complete framed payload, including all lengths.
-  (let ((a 1) (b 0))
-    ;; Each sum stays below twice the modulus. T1 can test a closed
-    ;; fixnum interval directly without constructing comparison rest lists.
-    (dotimes (i (length data))
-      (incf a (aref data i))
-      (unless (typep a '(integer 0 65520)) (decf a 65521))
-      (incf b a)
-      (unless (typep b '(integer 0 65520)) (decf b 65521)))
+  ;; Addition commutes with modular reduction. For 65536 octets even
+  ;; all #xff gives A < 2^24 and B < 2^40, both target fixnums.
+  (let ((a 1) (b 0) (i 0) (size (length data)))
+    (do () ((eql i size))
+      (dotimes (j (min 65536 (- size i)))
+        (incf a (aref data i))
+        (incf b a)
+        (incf i))
+      (setf a (mod a 65521) b (mod b 65521)))
     (+ a (ash b 16))))
 
 (defun fasl-section (out bytes)

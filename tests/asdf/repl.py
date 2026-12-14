@@ -5,6 +5,7 @@ import pty
 import shutil
 import subprocess
 import tempfile
+import zlib
 
 here = Path(__file__).resolve().parent
 binary = here.parents[1] / "target/release/egcl-asdf"
@@ -336,6 +337,23 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output == ["T", "(0 3 3 4 2 (9 127 128 255 9 9))"], output
     assert (work / "packed").read_bytes() == bytes([0, 127, 128, 255])
+    # Check both sides of the Adler reduction boundary, the largest
+    # byte sum, and carry across successive blocks with a partial tail.
+    block = 65536
+    payloads = [b"\xff" * n for n in (0, 1, block - 1, block, block + 1, 2 * block)]
+    payloads.append(bytes(range(256)) * 513 + b"tail")
+    forms = []
+    for i, data in enumerate(payloads):
+        (work / f"block-{i}").write_bytes(data)
+        forms.append(f"""(with-open-file (s "block-{i}" :element-type '(unsigned-byte 8))
+  (let ((v (make-array {len(data)} :element-type '(unsigned-byte 8))))
+    (assert (= (read-sequence v s) {len(data)}))
+    (egcl.xc::fasl-checksum v)))""")
+    # The writer uses an adjustable builder with unused capacity.
+    forms.append("""(egcl.xc::fasl-checksum
+  (make-array 70000 :adjustable t :fill-pointer 65537 :initial-element 255))""")
+    output = run("\n".join(forms) + "\n")
+    assert output == [str(zlib.adler32(data)) for data in [*payloads, b"\xff" * 65537]], output
     octets = work / "octets.lisp"
     octets.write_text("""(deftype octet-alias () '(unsigned-byte 8))
 (defconstant +bytes+ (make-array 4 :element-type 'octet-alias :initial-contents '(0 127 128 255)))
