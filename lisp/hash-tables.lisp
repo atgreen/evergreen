@@ -6,7 +6,7 @@
   hash key value next)
 
 (defun %make-hash-table (&key (test 'eql) (size 8))
-  (%require (if (eq test 'eq) t (if (eq test 'eql) t (eq test 'equal))))
+  (%require (member test '(eq eql equal equalp)))
   (%require (typep size '(integer 0 2147483648)))
   (let ((capacity 8))
     (loop while (typep (- size capacity) '(integer 1 2147483648))
@@ -50,12 +50,30 @@
               (setf hash (%mix hash (char-code (char key i))))))
           (%key-hash key))))
 
+;; Strings and vectors of characters can be EQUALP. Sample both the
+;; same way, bounding traversal even for nested or circular vectors.
+(defun %equalp-hash (key depth)
+  (cond ((zerop depth) 17)
+        ((characterp key) (char-code (char-upcase key)))
+        ((consp key) (%mix (%equalp-hash (car key) (1- depth))
+                           (%equalp-hash (cdr key) (1- depth))))
+        ((vectorp key)
+         (let ((hash (length key)))
+           (dotimes (i (min 4 (length key)) hash)
+             (setf hash (%mix hash (%equalp-hash (aref key (- (length key) i 1))
+                                                 (1- depth)))))))
+        (t (%key-hash key))))
+
 (defun %hash (table key)
-  (if (eq (%table-test table) 'equal) (%equal-hash key 6) (%key-hash key)))
+  (case (%table-test table)
+    (equal (%equal-hash key 6))
+    (equalp (%equalp-hash key 6))
+    (otherwise (%key-hash key))))
 
 (defun %matches (test a b)
   (if (eq test 'eq) (eq a b)
-      (if (eq test 'eql) (%eql a b) (%equal a b))))
+      (if (eq test 'eql) (%eql a b)
+          (if (eq test 'equal) (%equal a b) (equalp a b)))))
 
 (defun %bucket (buckets hash)
   (logand hash (- (length buckets) 1)))

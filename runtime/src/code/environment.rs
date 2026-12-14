@@ -158,6 +158,37 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if let (26, &[path]) = (mode, args) {
+        let Some(name) = text(path) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let entries = match std::fs::read_dir(name) {
+            Ok(entries) => entries,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return (-1isize as usize) << 1;
+            }
+            Err(_) => return exec.nil,
+        };
+        let mut names = String::new();
+        for entry in entries {
+            let Ok(entry) = entry else { return exec.nil };
+            let Ok(name) = entry.file_name().into_string() else {
+                return exec.nil;
+            };
+            names.push_str(&name);
+            if entry.path().is_dir() {
+                names.push('/');
+            }
+            names.push('\0');
+        }
+        return allocation_result(exec, heap.string(&names), heap.objects.due());
+    }
     if matches!(mode, 23 | 24) {
         if !exec.file_management {
             return exec.nil;

@@ -153,6 +153,16 @@
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))
+      (helper "READ-PRESERVING-WHITESPACE"
+              (lambda (&optional stream (errorp t) value recursive)
+                (declare (ignore recursive))
+                (let ((current (world-current w)))
+                  (unwind-protect
+                       (progn
+                         (setf (world-current w) *package*)
+                         (read-target w (if (eq stream t) *terminal-io* (or stream *standard-input*))
+                                      errorp value nil *read-suppress*))
+                    (setf (world-current w) current)))))
       (helper "READ-FROM-STRING"
               (lambda (text &optional (errorp t) value &key (start 0) end preserve-whitespace)
                 (let ((current (world-current w)))
@@ -172,6 +182,7 @@
       (helper "FILE-WRITE-DATE" #'file-write-date)
       (helper "ENSURE-DIRECTORIES-EXIST" #'ensure-directories-exist)
       (helper "TRUENAME" #'truename)
+      (helper "DIRECTORY" #'directory)
       (helper "PROBE-FILE" #'probe-file)
       (helper "RENAME-FILE" #'rename-file)
       (helper "DELETE-FILE" #'delete-file)
@@ -395,7 +406,7 @@
               (world-package-library w))
       (let ((pkg (world-package-library w)))
         (import (list (intern "%STREAM-ENDPOINT" pkg) (intern "%CLOSE-WRAPPER" pkg)
-                      (intern "%ADVANCE-INPUT" pkg))
+                      (intern "%ADVANCE-INPUT" pkg) (intern "%PHYSICAL-FILENAME" pkg))
                 (world-input-package w))
         (import (list (intern "%INPUT-P" (world-input-package w)) (intern "%SEND-FILE" (world-input-package w)) (intern "%INPUT-BINARY" (world-input-package w)) (intern "%INPUT-MID-LINE" (world-input-package w))) (world-stream-package w))
         (import (intern "%STREAM-ENDPOINT" pkg) (world-stream-package w))

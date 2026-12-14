@@ -150,7 +150,7 @@
 (defun %open (file &key (direction :input) (element-type :default)
                    (external-format :default) (if-exists :error)
                    (if-does-not-exist (if (eq direction :input) :error :create)))
-  (let* ((path (pathname file)) (name (namestring path))
+  (let* ((path (pathname file)) (name (%physical-filename path))
          (binary (equal element-type '(unsigned-byte 8)))
          (input (eq direction :input)))
     (unless (and (or binary (member element-type '(:default character base-char)))

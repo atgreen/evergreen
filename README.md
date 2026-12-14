@@ -67,10 +67,9 @@ CL-USER> (asdf:asdf-version)
 
 The executable includes the resident T1 compiler and the initialized
 ASDF heap. You can move it outside the checkout. It accepts forms on
-standard input and exits on EOF or `:quit`. For now, use
-`(asdf:load-asd (truename "my-system.asd"))` before
-`(asdf:load-system "my-system")`. The launcher skips inherited source
-registry discovery unless you set `CL_SOURCE_REGISTRY`.
+standard input and exits on EOF or `:quit`. For a local system under
+`~/common-lisp/`, try `(asdf:load-system "my-system")`. To register an
+individual file, use `(asdf:load-asd (truename "my-system.asd"))` first.
 See the [ASDF checks and limitations](tests/asdf/README.md).
 
 ## Run the compiler preview

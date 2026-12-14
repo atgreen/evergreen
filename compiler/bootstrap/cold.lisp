@@ -229,6 +229,7 @@
                               (needed (world-mop-package world))
                               (needed (world-number-package world))
                               (needed (world-condition-package world))
+                              (needed (world-hash-package world))
                               (needed (world-sequence-package world))
                               (needed (world-input-package world))
                               (needed (world-stream-package world))

@@ -504,6 +504,11 @@ object. Normal installation verifies again and checks pool references.
 Primitive version 41 adds zero-argument process mode 25. It returns
 fixnum 1 for terminal stdin and NIL otherwise.
 
+Primitive version 43 adds process environment mode 26. It reads one
+directory and returns NUL-terminated UTF-8 names in a single string,
+with a trailing slash for directories. Missing directories return -1
+and other failures return NIL. Lisp matches pathname components.
+
 Primitive version 42 repurposes the execution offset 184 helper for
 text primitives. Mode 0 writes a diagnostic. Mode 1 copies the bare
 or qualified spelling of a symbol. Mode 2 counts a dynamic parse.
@@ -520,7 +525,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 42. Layout 12 identifies packed bit vectors.
+primitive version 43. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

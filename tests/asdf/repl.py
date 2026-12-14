@@ -11,7 +11,8 @@ binary = here.parents[1] / "target/release/egcl-asdf"
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
-    env = dict(PATH="/nonexistent", HOME=directory)
+    env = dict(PATH="/nonexistent", HOME=directory,
+               XDG_CONFIG_DIRS=str(work / "etc"), XDG_DATA_DIRS=str(work / "share"))
     for name in ["egcl-asdf-probe.asd", "package.lisp", "consumer.lisp"]:
         shutil.copyfile(here / name, work / name)
 
@@ -33,6 +34,11 @@ with tempfile.TemporaryDirectory() as directory:
 (list * ** (typep (random 5) 'fixnum))
 ''')
     assert output == ["BUMP", "42", "(42 BUMP T)"], output
+    output = run(r"""(let ((h (make-hash-table :test #'equalp)))
+  (setf (gethash '("Sun") h) 42)
+  (gethash (list (vector #\s #\U #\N)) h))
+""")
+    assert output == ["42", "T"], output
     for phase in ["cold", "warm"]:
         if phase == "warm":
             env["CL_SOURCE_REGISTRY"] = "(:source-registry :ignore-inherited-configuration)"
@@ -43,6 +49,36 @@ with tempfile.TemporaryDirectory() as directory:
         assert output[-1:] == ["42"], output
         assert (work / "compiled.log").read_text() == "package\nconsumer\n", phase
 
+    # Let ASDF traverse the default tree in a fresh image. Include a
+    # symlink cycle and a literal wildcard character in a directory name.
+    system = work / "common-lisp" / "probe[1]" / "src"
+    system.mkdir(parents=True)
+    for name in ["egcl-asdf-probe.asd", "package.lisp", "consumer.lisp"]:
+        (work / name).rename(system / name)
+    (system / "back").symlink_to(system.parent)
+    (work / "compiled.log").unlink()
+    del env["CL_SOURCE_REGISTRY"]
+    output = run("""(length (directory "common-lisp/**/*.asd"))
+(asdf:load-system "egcl-asdf-probe")
+(uiop:symbol-call :egcl-asdf-probe :answer)
+""")
+    assert output[0] == "1" and output[-1] == "42", output
+    assert (work / "compiled.log").read_text() == "package\nconsumer\n"
+
+    # Move the same tree outside the default search path and redirect
+    # ASDF with a user configuration file in a fresh process.
+    (work / "common-lisp").rename(work / "custom")
+    config = work / ".config" / "common-lisp"
+    config.mkdir(parents=True)
+    (config / "source-registry.conf").write_text(
+        '(:source-registry (:tree (:home "custom/")) :ignore-inherited-configuration)\n')
+    output = run("""(with-input-from-string (s "42 x")
+  (list (read-preserving-whitespace s) (char-code (read-char s))))
+(asdf:load-system "egcl-asdf-probe")
+(uiop:symbol-call :egcl-asdf-probe :answer)
+""")
+    assert output[0] == "(42 32)" and output[-1] == "42", output
+
     master, slave = pty.openpty()
     try:
         os.write(master, b"(in-package :cl)\n:quit\n")
@@ -52,4 +88,4 @@ with tempfile.TemporaryDirectory() as directory:
     finally:
         os.close(slave)
         os.close(master)
-print("Saved ASDF REPL passed terminal, pipe and cold/warm system loading.")
+print("Saved ASDF REPL passed terminal, pipe, cold/warm loads and source discovery.")

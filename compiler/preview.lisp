@@ -112,6 +112,9 @@
                   (base (symbol-value (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")))
                   (file (merge-pathnames (%namestring path) (%namestring base)))
                   (result (case operation
+                            (:directory
+                             (return-from resolve
+                               (mapcar (lambda (p) (%pathname (namestring p))) (directory file))))
                             (:date (return-from resolve (file-write-date file)))
                             (:probe (probe-file file))
                             (otherwise (truename file)))))
@@ -120,6 +123,8 @@
           (lambda (path) (resolve path nil))
           (gethash (standard-name s "PROBE-FILE") (session-helpers s))
           (lambda (path) (resolve path :probe))
+          (gethash (standard-name s "DIRECTORY") (session-helpers s))
+          (lambda (path) (resolve path :directory))
           (gethash (standard-name s "FILE-WRITE-DATE") (session-helpers s))
           (lambda (path) (resolve path :date))))
   (setf (gethash (standard-name s "OPEN") (session-helpers s))
@@ -207,7 +212,7 @@
                   (intern "%INPUT-DIRECTION" inputs) (intern "%INPUT-CLOSED" inputs) (intern "%OUTPUT-CLOSED" streams)
                   (intern "%TABLE-VALUES" hashes)) packages)
     (import (list (intern "%STREAM-ENDPOINT" packages) (intern "%CLOSE-WRAPPER" packages)
-                  (intern "%ADVANCE-INPUT" packages)) inputs)
+                  (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages)) inputs)
     (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
     (import (intern "%CLOSE-OUTPUT" streams) packages)
@@ -380,7 +385,7 @@
                 do (if binding (allocate-slot binding) (primitive-slot symbol))))
         ;; Numeric and sequence errors reach condition reporting, whose
         ;; streams require the earlier package library.
-        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop numbers sequences conditions)))) names)
+        (when (or (some (lambda (n) (and (symbolp n) (member (symbol-package n) (list inputs streams readers mop numbers sequences conditions hashes)))) names)
                   (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
                   (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
                   (position (target-symbol w "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))

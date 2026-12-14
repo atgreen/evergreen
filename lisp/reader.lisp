@@ -24,3 +24,11 @@
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
     (read-text (make-world :features *features*) text errorp value start end
                preserve-whitespace *read-suppress*)))
+
+(defun %read-preserving-whitespace (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (let ((*source-offsets* nil) (*reading-line* nil)
+        (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
+    (read-target (make-world :features *features*)
+                 (if (eq stream t) *terminal-io* (or stream *standard-input*))
+                 errorp value nil *read-suppress*)))

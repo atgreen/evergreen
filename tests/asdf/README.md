@@ -50,9 +50,12 @@ image. The `reader`, `sbcl` and hosted `egcl` commands run independently.
 The saved REPL links ASDF and its entry point into one native file unit.
 The build runs ASDF initialization before saving the image. On startup,
 EGCL runs the UIOP image hooks, resets pathname defaults to the launch
-directory and evaluates input in the resident compiler session. With
-`CL_SOURCE_REGISTRY` unset the REPL uses an empty source registry because
-inherited directory scanning is incomplete. Register a local system
+directory and evaluates input in the resident compiler session. ASDF
+initializes its source registry on demand using the launch environment.
+The REPL test covers discovery under `~/common-lisp/`, a user
+`source-registry.conf` and an explicit `CL_SOURCE_REGISTRY` override.
+The directory walker supports physical Unix paths with UTF-8 names.
+You can also register a local system
 explicitly, for example from the repository root
 
 ```lisp

@@ -109,7 +109,7 @@ slots. Assign each ID before following any edge, including backedges."
     (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
       (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
     (let* ((w (session-world s)) (op (symbol-name name))
-           (pkg (cond ((equal op "READ-FROM-STRING") (world-reader-package w))
+           (pkg (cond ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
                       ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
                                     "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
                                     "OPEN-STREAM-P" "FINISH-OUTPUT"
@@ -119,7 +119,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "INPUT-STREAM-P" "OUTPUT-STREAM-P"
                                     "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
                                     "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "TYPE-OF" "PATHNAMEP" "PATHNAME"
-                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "DELETE-FILE" "RENAME-FILE" "TRUENAME" "PROBE-FILE" "FILE-WRITE-DATE"
+                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "DELETE-FILE" "RENAME-FILE" "TRUENAME" "PROBE-FILE" "DIRECTORY" "FILE-WRITE-DATE"
                                     "COMPILE-FILE-PATHNAME" "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P" "PATHNAME-MATCH-P" "TRANSLATE-PATHNAME"
                                     "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
                                     "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
@@ -237,7 +237,8 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%FILE-CHARACTER" input)
                                                 (intern "%UNLINK" packages)
                                                 (intern "%RENAME" packages)
-                                                (intern "%TTY-INPUT" input))))))))
+                                                (intern "%TTY-INPUT" input)
+                                                (intern "%DIRECTORY-ENTRIES" packages))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
@@ -1010,13 +1011,14 @@ slots. Assign each ID before following any edge, including backedges."
                    (error "Unknown seed callee ~S in ~S (operator ~S, argument ~S)"
                           (head (call-name s x)) (head (if (consp name) (second name) name))
                           (head x) (head (second x)))))
-               ;; Resolve the three standard function designators without
+               ;; Resolve the four standard function designators without
                ;; constructing a host function or modifying the source form.
                (when (eq (call-name s x) (standard-name s "MAKE-HASH-TABLE"))
                  (setf actuals (copy-list actuals))
                  (loop for pair on actuals by #'cddr
                        when (and (eq (first pair) :test)
-                                 (member (second pair) '(#'eq #'eql #'equal) :test #'equal))
+                                 (or (member (second pair) '(#'eq #'eql #'equal) :test #'equal)
+                                     (equal (second pair) (list 'function (standard-name s "EQUALP")))))
                        do (setf (second pair) (list 'quote (second (second pair))))))
                (prog1 (cond ((> (length actuals) egcl.abi::+stack-argument-limit+)
                              (apply #'emit :save-values (inputs actuals vars))

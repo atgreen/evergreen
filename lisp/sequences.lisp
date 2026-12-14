@@ -751,8 +751,7 @@
       (unless (eq (char a (+ start1 i)) (char b (+ start2 i)))
         (return-from %string= nil)))))
 
-;;; Case conversion belongs to this library. Keep the lower-level
-;;; hash table implementation usable without loading sequences.
+;;; Keep the case and sequence rules in sync with %EQUALP-HASH.
 (defun %equalp (a b)
   (cond ((eql a b) t)
         ((characterp a) (and (characterp b) (eq (char-upcase a) (char-upcase b))))
