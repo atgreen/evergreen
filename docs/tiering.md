@@ -388,6 +388,18 @@ own cache, checks the same 51 files and executes a UTF-8 round trip.
 Total elapsed time includes startup and joining the worker. Publication
 counts alone cannot establish that the optimized code ran during LOAD.
 
+### Resident OSR target generation
+
+The saved compiler includes `compile-linked-osr`. It reconstructs the
+requested Core revision and emits an assigned x86-64 body with alternate
+entries for natural loops, without regenerating T1. Every such header is
+an unknown entry for range analysis. The importer takes loop-carried
+values from the original T1 homes and initializes spills before reaching
+any safepoint. The resident loop-worker probe compares this result with
+the paired emitter, then verifies both the T1 and T2 objects. This checks
+code generation. The normal background path still waits for an input
+boundary and does not yet request a live transfer.
+
 ### Speculative arithmetic in the background worker
 
 For each observed arithmetic operation, the owner freezes three integers

@@ -51,6 +51,13 @@ def check_loop(body, work):
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    # Compile the alternate entry independently after restoring the image.
+    # The paired emitter supplies the byte-level reference and T1 maps.
+    probe = subprocess.run([binary], cwd=work, env=dict(PATH="/nonexistent", HOME=directory),
+                           input=Path(__file__).with_name("linked-osr.lisp").read_text(),
+                           text=True, capture_output=True, timeout=60, check=True)
+    assert probe.stdout.splitlines() == ["CHECK-OSR", "(1 T T T)", "(1 T T T)"], (
+        probe.stdout, probe.stderr[:500])
     env = dict(PATH="/nonexistent", HOME=directory, EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="profile.dump")
     with subprocess.Popen([binary], cwd=work, env=env, stdin=subprocess.PIPE,

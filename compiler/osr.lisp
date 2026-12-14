@@ -62,13 +62,34 @@
       (setf (machine-function-osr-headers machine) headers)
       (attach-assignment (attach-liveness machine) bank))))
 
+(defun emit-osr-target (machine edges)
+  ;; The caller can compile this entry after T1 has started. Use the
+  ;; original Core home count even when the target needs extra spills.
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
+         (spills (assignment-spill-count (machine-function-assignment machine))))
+    (emit-assigned-x64 machine :osr-entries
+                       (lambda (c load store)
+                         (dolist (edge edges)
+                           (emit-osr-entry c load store edge homes spills minimum))))))
+
+(defun osr-edges (machine)
+  (loop for region in (machine-function-regions machine)
+        collect (osr-entry-edge machine region)))
+
+#+egcl
+(defun compile-linked-osr (definition revision)
+  (let ((core (linked-core definition revision)))
+    (when core
+      (let ((machine (build-osr-machine core definition revision :x64 (register-bank :x64))))
+        (coerce (emit-osr-target machine (osr-edges machine)) 'simple-vector)))))
+
 (defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
   (let* ((machine (build-osr-machine core definition revision :x64 bank))
          (homes (core-function-homes core))
          (minimum (core-function-minimum core))
-         (spills (assignment-spill-count (machine-function-assignment machine)))
-         (edges (loop for loop-region in (machine-function-regions machine)
-                      collect (osr-entry-edge machine loop-region))))
+         (edges (osr-edges machine)))
     (values
      (egcl.abi::emit-baseline
       definition revision (core-function-arity core) homes
@@ -82,7 +103,5 @@
                                     (osr-edge-depth edge))
                               op)))
       minimum (core-function-rest-p core))
-     (emit-assigned-x64 machine :osr-entries
-                        (lambda (c load store)
-                          (dolist (edge edges) (emit-osr-entry c load store edge homes spills minimum))))
+     (emit-osr-target machine edges)
      edges)))
