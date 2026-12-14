@@ -76,7 +76,20 @@
         (let ((exact (ecase op (:add (+ x y)) (:sub (- x y)) (:logand (logand x y)))))
           (multiple-value-bind (range safe) (arithmetic-proof op (cons x x) (cons y y))
             (assert (eq safe (typep exact '(signed-byte 63))))
-            (when safe (assert (equal range (cons exact exact))))))))))
+            (if safe (assert (equal range (cons exact exact))) (assert (null range))))))
+      (dolist (gap '(1 4))
+        (multiple-value-bind (a b)
+            (comparison-ranges :next (cons x x) (cons y y) nil gap)
+          (if (<= (+ x gap) y)
+              (assert (and (equal a (cons x x)) (equal b (cons y y))))
+              (assert (not (or a b)))))))))
+
+;; One endpoint escaping the fixnum domain invalidates the result tag.
+;; In particular, a later addition of zero cannot use unchecked arithmetic.
+(dolist (range (list (cons +fix-low+ -1) (cons 1 +fix-high+)))
+  (multiple-value-bind (result safe) (arithmetic-proof :add range range)
+    (assert (not (or result safe)))
+    (assert (not (nth-value 1 (arithmetic-proof :add result '(0 . 0)))))))
 
 ;; Fold through a poll and leave the final unknown addition checked.
 (let* ((ops '((1 :constant 1 7) (2 :constant 2 7) (3 :sub 1 1 2)

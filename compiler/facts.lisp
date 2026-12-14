@@ -2,8 +2,8 @@
 ;;; an inclusive pair, a simple vector carries a minimum length, NIL is top.
 (in-package #:egcl.xc)
 
-(defconstant +fix-low+ (- (ash 1 62)))
-(defconstant +fix-high+ (1- (ash 1 62)))
+(defconstant +fix-low+ -4611686018427387904)
+(defconstant +fix-high+ 4611686018427387903)
 (defun fix-range (&optional (lo +fix-low+) (hi +fix-high+))
   (if (<= +fix-low+ lo hi +fix-high+) (cons lo hi)
       (cons +fix-low+ +fix-high+)))
@@ -21,6 +21,14 @@
         ((and (vector-fact-p old) (vector-fact-p incoming))
          (cons :vector (min (cdr old) (cdr incoming))))))
 
+(defun range-endpoint (op x y)
+  ;; Keep the bound check itself in range, including subtraction of MIN.
+  (ecase op
+    (:add (when (if (minusp y) (>= x (- +fix-low+ y)) (<= x (- +fix-high+ y)))
+            (+ x y)))
+    (:sub (when (if (minusp y) (<= x (+ +fix-high+ y)) (>= x (+ +fix-low+ y)))
+            (- x y)))))
+
 (defun numeric-range (op left right)
   "Return the successful interval and whether overflow is impossible."
   (let ((a (if (integer-fact-p left) left (fix-range)))
@@ -31,10 +39,12 @@
                     (fix-range 0 (min (if (minusp (car a)) +fix-high+ (cdr a))
                                       (if (minusp (car b)) +fix-high+ (cdr b))))
                     (fix-range)) t)))
-    (let ((lo (ecase op (:add (+ (car a) (car b))) (:sub (- (car a) (cdr b)))))
-          (hi (ecase op (:add (+ (cdr a) (cdr b))) (:sub (- (cdr a) (car b))))))
-      (values (fix-range lo hi) (<= +fix-low+ lo hi +fix-high+)))))
+    (let ((lo (range-endpoint op (car a) (if (eq op :add) (car b) (cdr b))))
+          (hi (range-endpoint op (cdr a) (if (eq op :add) (cdr b) (car b)))))
+      (if (and lo hi) (values (cons lo hi) t) (values (fix-range) nil)))))
 
+;; Only the hosted preview still consumes the fixed-home graph.
+#-egcl
 (defun entry-guards (g)
   "Choose candidate argument checks. These are hints only. Actual guards
 establish facts on entry and subsequent writes kill them in the flow pass."
@@ -85,6 +95,7 @@ establish facts on entry and subsequent writes kill them in the flow pass."
                           (cons :vector (if (and k (<= 0 k #x3ffffffe)) (1+ k) 0)))))))))
       guards)))
 
+#-egcl
 (defun flow-facts (g guards inline-sites)
   "Compute facts before each node. Join arguments by home, just as the
 SSA builder does. A missing state means no incoming path has arrived."

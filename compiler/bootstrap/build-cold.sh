@@ -14,7 +14,8 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
     compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
     compiler/front.lisp >"$out/base.lisp"
-cat "$out/base.lisp" compiler/{cfg,pruned}.lisp compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
+cat "$out/base.lisp" compiler/{facts,cfg,pruned,loops,ranges}.lisp \
+    compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \
     "$out/resident.lisp" >"$out/libraries.lisp"
 cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \

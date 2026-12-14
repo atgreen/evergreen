@@ -34,7 +34,9 @@
                    (= (car left) (cdr left)) (= (car right) (cdr right)))
           (let ((value (logand (car left) (car right))))
             (setf range (cons value value))))
-        (values range (and both safe))))))
+        ;; A generic addition or subtraction can produce a non-fixnum
+        ;; on overflow. No later operation may assume the result tag.
+        (values (and safe range) (and both safe))))))
 
 (defun instruction-range (inst inputs analysis)
   (let ((op (instruction-op inst)) (imm (instruction-immediate inst)))
@@ -74,9 +76,11 @@
   (let ((a (or left (fix-range))) (b (or right (fix-range))))
     (ecase kind
       (:next
-       (when (and (not same) (<= (+ (car a) gap) (cdr b)))
-         (values (cons (car a) (min (cdr a) (- (cdr b) gap)))
-                 (cons (max (car b) (+ (car a) gap)) (cdr b)))))
+       (let ((lower (range-endpoint :add (car a) gap)))
+         ;; LOWER <= B.high also proves B.high - GAP is representable.
+         (when (and (not same) lower (<= lower (cdr b)))
+           (values (cons (car a) (min (cdr a) (- (cdr b) gap)))
+                   (cons (max (car b) lower) (cdr b))))))
       (:exit
        (when (>= (cdr a) (car b))
          (values (cons (max (car a) (car b)) (cdr a))
@@ -167,5 +171,6 @@
     (when (and (eq rotate t) (not (cfg-origins cfg)))
       (let ((ordered (rotated-core cfg regions)))
         (unless (eq core ordered)
-          (multiple-value-setq (cfg regions) (build-loop-ssa ordered definition revision)))))
+          (multiple-value-bind (next loops) (build-loop-ssa ordered definition revision)
+            (setf cfg next regions loops)))))
     (values cfg regions (analyze-ranges cfg))))

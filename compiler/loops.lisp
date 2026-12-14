@@ -100,7 +100,8 @@
              (amount (cond ((eq left counter) (literal-step right))
                            ((and (eq right counter) (eq :add (instruction-op step)))
                             (literal-step left)))))
-        (when (and amount (not (zerop amount)))
+        (when (and amount (not (zerop amount))
+                   (not (and (eq :sub (instruction-op step)) (= amount +fix-low+))))
           (values (if (eq :add (instruction-op step)) amount (- amount)) step))))))
 
 (defun counted-induction (region)

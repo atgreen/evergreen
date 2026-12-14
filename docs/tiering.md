@@ -160,6 +160,8 @@ compiler/bootstrap/build-asdf-repl.sh --profile
 python3 tests/asdf/profile.py
 python3 tests/asdf/linked-core.py
 python3 tests/asdf/ssa.py
+python3 tests/asdf/range-limits.py
+python3 tests/asdf/ssa.py --ranges
 ```
 
 `target/release/egcl-asdf-profile` counts entries and loop backedges in
@@ -206,9 +208,11 @@ by the hosted compiler. The SSA probe restores the application offline,
 builds a graph for each linked definition and checks the entry count of
 each analysis and verification pass against the unit header. In the first
 Linux x86-64 build this covered 5,043 graphs and 209,146 blocks, including
-529 definitions with more than 62 homes. Graph construction is explicitly
-requested by the probe. Promotion still requires downstream optimization,
-native emission and publication in the running application.
+529 definitions with more than 62 homes. The range probe also normalizes
+loop entries, discovers natural loops and propagates fixnum intervals.
+These probes explicitly request analysis. Promotion still requires
+instruction selection, allocation, native emission and publication in
+the running application.
 
 ### Native profile collection
 
@@ -631,6 +635,14 @@ facts. Widen expanding bounds on non-forward edges, including irreducible
 cycles, then perform two narrowing sweeps. Check the resulting bounds
 against every propagated edge before using arithmetic proofs. An unknown
 generic sum may return a non-fixnum. Sampled tags provide no proof.
+
+The resident compiler must calculate bounds within the same signed
+63-bit domain as its inputs. Check the available distance to the relevant
+limit before adding or subtracting an endpoint. If either endpoint
+overflows, discard the result's fixnum fact. For a comparison with a
+positive gap, an overflowing lower bound makes the edge unreachable.
+The offline limits probe compares both gap sizes and both arithmetic
+operations against exact integers and checks narrowing on a counted loop.
 
 The profile report lists proven arithmetic sites under `:ARITHMETIC`
 with either a constant result or a safe fixnum operation. The native
