@@ -105,6 +105,9 @@ with tempfile.TemporaryDirectory() as directory:
                   (uiop/launch-program::escape-sh-token-within-double-quotes
                     (make-string 17000 :initial-element #\a) s)))""".replace("\n", " ")) == "17002"
                 row = completion()
+                assert row.startswith("T2-guards\t") and row.endswith(
+                    '"UIOP/LAUNCH-PROGRAM::ESCAPE-SH-TOKEN-WITHIN-DOUBLE-QUOTES"'), row
+                row = proc.stderr.readline().strip()
                 assert "\tbackground-backedge\t" in row and row.endswith(
                     '"UIOP/LAUNCH-PROGRAM::ESCAPE-SH-TOKEN-WITHIN-DOUBLE-QUOTES"'), row
                 assert evaluate("(egcl-ext:function-tier "
@@ -113,11 +116,25 @@ with tempfile.TemporaryDirectory() as directory:
                 # Admission must defer this site without marking it attempted.
                 add = "uiop/launch-program::%signal-to-exit-code"
                 assert evaluate(f"(loop repeat 1024 do ({add} 7))") == "NIL"
-                assert evaluate(f"(loop repeat 8192 do ({add} 7))") == "NIL"
+                # Train integer-only on one run and mix floats into the other.
+                operand = "7" if redefine else "1.5"
+                assert evaluate(f"(loop repeat 8192 do ({add} {operand}))") == "NIL"
                 row = completion()
+                if redefine:
+                    assert row.startswith("T2-guards\t") and row.endswith(
+                        f'\t1\t"{add.upper()}"'), row
+                    row = proc.stderr.readline().strip()
                 assert row.endswith(f'\tbackground-entry\t9216\t"{add.upper()}"'), row
                 assert evaluate(f"(list (egcl-ext:function-tier '{add}) ({add} 7) "
                                 f"({add} 1.5))") == "(2 135 129.5)"
+                if redefine:
+                    row = completion()
+                    assert row.startswith("T2-backoff\t") and row.endswith(
+                        f'\t"{add.upper()}"'), row
+                assert evaluate(f"(list (egcl-ext:function-tier '{add}) ({add} 1.5) "
+                                f"(egcl-ext:function-tier 'uiop/launch-program::"
+                                f"escape-sh-token-within-double-quotes))") == (
+                                    "(1 129.5 2)" if redefine else "(2 129.5 2)")
                 out, err = proc.communicate(":quit\n", timeout=30)
                 assert proc.returncode == 0 and not out, (out, err[:500])
                 rows = [row for row in err.splitlines() if not row.startswith("T1\t")]

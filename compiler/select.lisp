@@ -5,6 +5,13 @@
 ;;; every operation for effects, packet state and recovery positions.
 (in-package #:egcl.xc)
 
+;; Both the hosted compiler and the resident worker require the same
+;; evidence before choosing a single dominant operand pair.
+(defconstant +minimum-profile-samples+ 256)
+
+(defun dominant-profile-p (hits samples)
+  (and (>= samples +minimum-profile-samples+) (>= (* 100 hits) (* 95 samples))))
+
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
   no-overflow)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks

@@ -48,7 +48,7 @@ fn compile_linked(
         .map_err(load_error)?;
     let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
     let (definition, revision) = (meta.definition, meta.revision);
-    let bytes = emit_linked(w, compiler, definition, revision, name)?;
+    let bytes = emit_linked(w, compiler, definition, revision, name, &[])?;
     publish(w, job, &bytes)?;
     Ok((definition, revision))
 }
@@ -59,9 +59,23 @@ fn emit_linked(
     definition: u32,
     revision: u32,
     name: &str,
+    samples: &[usize],
 ) -> Response {
-    let args = [(definition as usize) << 1, (revision as usize) << 1];
-    // SAFETY: trusted image, fixnum arguments, no external heap roots.
+    let mut data = w.conses.nil();
+    if !samples.is_empty() {
+        data = w
+            .conses
+            .vector(samples.len(), 0)
+            .ok_or("profile allocation failed")?;
+        for (i, &word) in samples.iter().enumerate() {
+            if !w.conses.store_element(data, i, word << 1) {
+                return Err("profile write failed".into());
+            }
+        }
+    }
+    let args = [(definition as usize) << 1, (revision as usize) << 1, data];
+    // SAFETY: trusted image. The two fixnums and optional local vector
+    // become managed arguments before any collecting code runs.
     // Copy the returned object before entering managed code again.
     let result = unsafe { w.invoke_allocating(compiler, &args) }
         .map_err(|code| format!("T2 compilation failed for {name:?} (transfer {code})"))?;
@@ -88,13 +102,15 @@ fn publish(
     w: &mut Window,
     job: egcl_runtime::code::Compilation,
     bytes: &[u8],
-) -> Result<(), String> {
+) -> Result<(usize, usize), String> {
     let body = verify(bytes).map_err(load_error)?;
+    let exits = body.frame_exits();
     let id = w.install_compilation(&job, body).map_err(load_error)?;
-    w.promote(job, id).map_err(load_error)
+    w.promote(job, id).map_err(load_error)?;
+    Ok((id, exits))
 }
 
-type Request = (u32, u32);
+type Request = (u32, u32, Vec<usize>);
 type Response = Result<Vec<u8>, String>;
 
 pub(super) struct Worker {
@@ -105,9 +121,9 @@ pub(super) struct Worker {
 impl Worker {
     pub(super) fn run(self, w: &mut Window, names: &[String]) -> Completion {
         let compiler = compiler_slot(names)?;
-        while let Ok((definition, revision)) = self.requests.recv() {
+        while let Ok((definition, revision, samples)) = self.requests.recv() {
             let slot = definition as usize - 1;
-            let result = emit_linked(w, compiler, definition, revision, &names[slot]);
+            let result = emit_linked(w, compiler, definition, revision, &names[slot], &samples);
             if self.results.send(result).is_err() {
                 break;
             }
@@ -131,6 +147,7 @@ struct Background {
     results: std::sync::mpsc::Receiver<Response>,
     thread: Option<std::thread::JoinHandle<()>>,
     pending: Option<Pending>,
+    guarded: Vec<(usize, u32, u32, u64)>,
 }
 
 impl Background {
@@ -159,6 +176,7 @@ impl Background {
             results: receiver,
             thread: Some(thread),
             pending: None,
+            guarded: Vec::new(),
         })
     }
 
@@ -177,7 +195,11 @@ impl Background {
         self.sender
             .as_ref()
             .unwrap()
-            .send((definition, revision))
+            .send((
+                definition,
+                revision,
+                w.arithmetic_samples(definition, revision),
+            ))
             .map_err(|_| "compiler stopped")?;
         self.pending = Some(Pending {
             ticket,
@@ -191,6 +213,23 @@ impl Background {
 
     fn busy(&mut self, w: &mut Window, names: &[String]) -> bool {
         use std::sync::mpsc::TryRecvError;
+        // Arithmetic exits resume before the sampled T1 operation.
+        // Check which baseline counters advanced so a miss in one body
+        // leaves independent guarded bodies active. Snapshot at publication,
+        // since the application kept running while the worker compiled.
+        if w.last_deopts > 0 {
+            self.guarded
+                .retain(|&(candidate, definition, revision, heat)| {
+                    if w.arithmetic_heat(definition, revision) == heat {
+                        return true;
+                    }
+                    if w.demote(candidate).is_ok() {
+                        let name = &names[definition as usize - 1];
+                        eprintln!("T2-backoff\t{definition}\t{revision}\t{name:?}");
+                    }
+                    false
+                });
+        }
         if self.pending.is_none() {
             return false;
         }
@@ -208,7 +247,16 @@ impl Background {
         } = self.pending.take().unwrap();
         let name = &names[definition as usize - 1];
         match result.and_then(|bytes| publish(w, ticket, &bytes)) {
-            Ok(()) => {
+            Ok((candidate, exits)) => {
+                if exits > 0 {
+                    self.guarded.push((
+                        candidate,
+                        definition,
+                        revision,
+                        w.arithmetic_heat(definition, revision),
+                    ));
+                    eprintln!("T2-guards\t{definition}\t{revision}\t{exits}\t{name:?}");
+                }
                 eprintln!("T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}")
             }
             Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),

@@ -846,9 +846,24 @@
        (when direct #'self-dispatch) return-roots result-registers))))
 
 #+egcl
-(defun compile-linked-t2 (definition revision)
-  ;; The restored unit owns the pools referenced by this object.
+(defun compile-linked-t2 (definition revision observations)
+  ;; Each triple contains a Core operation ID, fixnum-pair hits and
+  ;; total samples (including all other bins). A hint selects a guarded
+  ;; operation. It cannot discharge the guard or prove a result range.
   (let ((core (linked-core definition revision)))
     (when core
-      (coerce (emit-assigned-x64 (build-assigned-machine core definition revision))
-              'simple-vector))))
+      (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+        (when observations
+          (let ((sites (make-hash-table)))
+            (loop for i from 0 below (length observations) by 3
+                  for samples = (aref observations (+ i 2))
+                  when (dominant-profile-p (aref observations (1+ i)) samples)
+                    do (setf (gethash (aref observations i) sites) t))
+            (dolist (block (cfg-blocks cfg))
+              (dolist (inst (bb-instructions block))
+                (when (and (member (instruction-op inst) '(:add :sub))
+                           (gethash (instruction-id inst) sites))
+                  (setf (instruction-tag-hint inst) '((0 0))))))))
+        (let* ((machine (select-machine-function cfg regions analysis :x64 (and observations :profile)))
+               (plan (attach-assignment (attach-liveness machine) (register-bank :x64))))
+          (coerce (emit-assigned-x64 plan) 'simple-vector))))))

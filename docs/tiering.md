@@ -278,7 +278,7 @@ most one new definition per boundary, choosing the highest count.
 In background mode, a definition with observed arithmetic waits until
 one arithmetic site has 256 samples or the triggering counter reaches
 16,384. This limits the wait for rarely taken arithmetic paths. These
-observations inform admission only. They do not prove operand types.
+observations guide selection but do not prove operand types.
 Only package-qualified names from the saved unit are eligible.
 Names beginning with `EGCL-` or `EGCL.` are excluded to avoid
 compiling the compiler and runtime. A failed attempt leaves T1 active
@@ -304,8 +304,8 @@ additional memory and image restore work. Process environment writes
 are disabled while using this mode because libc can read the environment
 on another thread.
 
-The owner retains the publication ticket and sends just the definition
-and revision. While one job is outstanding, each complete input checks
+The owner retains the publication ticket and sends the definition,
+revision and sampled arithmetic counts. While one job is outstanding, each complete input checks
 for a result without blocking. The owner verifies the returned object
 bytes and checks the captured generation and bindings before publishing.
 A redefinition while the job was pending leaves the old reference on T1
@@ -314,8 +314,54 @@ and the new binding intact. Successful rows use `background-entry` or
 discarding unpublished results. The automatic probe exercises both
 outcomes followed by a second job on the same thread.
 
-Neither mode interrupts a running loop, specializes from type samples,
-or promotes definitions created later by the user or loaded from a FASL.
+Neither mode interrupts a running loop or promotes definitions created
+later by the user or loaded from a FASL.
+
+### Speculative arithmetic in the background worker
+
+For each observed arithmetic operation, the owner freezes three integers
+at submission. They identify the Core operation, the number of sampled
+fixnum pairs and the total sample count including overflow bins.
+The worker builds a local vector and applies the hosted selector's
+dominance rule. With at least 256 samples and 95% fixnum pairs, an
+addition or subtraction can become guarded arithmetic. Mixed pairs stay
+generic. The guard checks and recovery recipe are part of register
+allocation. Only proved facts may remove a check.
+
+The owner records T1 arithmetic counters at publication so that calls
+made during compilation cannot look like guard failures. After a deopt,
+a guard that resumed at its T1 operation advances the corresponding
+function's counters. At the next complete input boundary the owner
+demotes those versions, leaving other optimized functions installed.
+The session's single-attempt policy prevents immediate re-promotion.
+This is function-level feedback. Repeated misses within one input can
+still deopt before the boundary, and saturated counters can hide a miss.
+`T2-guards` reports frame exits at installation and `T2-backoff` records
+successful demotion.
+
+For a small example from UIOP, train the worker on the following form
+and evaluate another input after compilation finishes.
+
+```lisp
+(loop repeat 16384 do (uiop/launch-program::%signal-to-exit-code 7))
+(egcl-ext:function-tier 'uiop/launch-program::%signal-to-exit-code)
+(uiop/launch-program::%signal-to-exit-code 1.5)
+```
+
+This function adds 128. With integer training on Linux x86-64, the
+installed T2 text in the perf jitdump was 152 bytes with one tag test,
+an overflow branch and no calls. The float returned 129.5 via T1.
+With half integer and half single-float training, the installed text
+was 263 bytes with two tag tests and two call sites. It stayed in T2.
+
+
+Run `python3 bench/arithmetic/resident.py` on a profile build for a
+paired timing check. It trains separate processes, checks the installed
+tier and guard trace, then measures a T1 caller that passes the result
+of each call to the next one. Timings include the loop and call overhead.
+On one Linux x86-64 machine the median paired guarded/generic ratios
+were 1.001 and 0.993 across two eight-pair runs. Neither run establishes
+a speedup.
 
 ### Native profile collection
 

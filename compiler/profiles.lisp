@@ -107,12 +107,10 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
 (defun profile-samples (site)
   (if site (+ (profile-site-other site) (loop for bin in (profile-site-bins site) sum (second bin))) 0))
 
-(defconstant +minimum-profile-samples+ 256)
-
 (defun candidate-tokens (site)
   (let ((samples (profile-samples site)) (bins (and site (profile-site-bins site))))
     (cond ((< samples +minimum-profile-samples+) (values nil :cold))
-          ((and bins (>= (* 100 (second (first bins))) (* 95 samples)))
+          ((and bins (dominant-profile-p (second (first bins)) samples))
            (values (list (first (first bins))) :monomorphic))
           ((and (second bins)
                 (>= (* 100 (+ (second (first bins)) (second (second bins)))) (* 98 samples)))

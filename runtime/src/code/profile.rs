@@ -151,6 +151,30 @@ impl Window {
         )
     }
 
+    pub fn arithmetic_heat(&self, definition: u32, revision: u32) -> u64 {
+        self.arithmetic_profile(definition, revision)
+            .map(|(_, counts)| u64::from(counts.heat))
+            .sum()
+    }
+
+    /// Freeze operation, fixnum-pair hits and total samples as triples
+    /// for the Lisp selector. Token one is the normalized (0, 0) pair.
+    pub fn arithmetic_samples(&self, definition: u32, revision: u32) -> Vec<usize> {
+        self.arithmetic_profile(definition, revision)
+            .flat_map(|(site, counts)| {
+                let mut total = counts.other as usize;
+                let mut fixnums = 0;
+                for (k, h) in counts.keys.iter().zip(counts.hits) {
+                    if *k == 1 {
+                        fixnums += h as usize;
+                    }
+                    total += h as usize;
+                }
+                [site.operation as usize, fixnums, total]
+            })
+            .collect()
+    }
+
     pub fn awaiting_arithmetic_samples(&self, site: Site, heat: u32, min_samples: u32) -> bool {
         if min_samples == 0 || heat >= 16384 {
             return false;
