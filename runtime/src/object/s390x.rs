@@ -883,6 +883,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         resumes.push(Resume {
             operation,
+            primary_register: None,
             phase,
             pc,
             packet,

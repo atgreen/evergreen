@@ -13,7 +13,8 @@ source = Path("tests/preview/real-fib.lisp")
 writer = csv.writer(sys.stdout, lineterminator="\n")
 comparisons = {"--pairs": ("indirect", "direct"), "--frames": ("framed", "frameless"),
                "--reuse": ("repeat", "reuse"), "--literal": ("store", "defer"),
-               "--roots": ("dense", "sparse"), "--offsets": ("separate", "lea")}
+               "--roots": ("dense", "sparse"), "--offsets": ("separate", "lea"),
+               "--results": ("stack", "register")}
 if len(sys.argv) > 3 or (len(sys.argv) == 3 and sys.argv[2] not in comparisons):
     raise SystemExit("usage: auto.py [CPU [" + " | ".join(comparisons) + "]]")
 paired = len(sys.argv) == 3
@@ -29,7 +30,8 @@ def measure(mode, prefix):
             str(source), "20"] + ["--next", "27"] * 9 + ["--next", "6.0", "--next", "16"]
     env = os.environ.copy()
     if paired:
-        sparse = mode in ("sparse", "separate", "lea")
+        lea = mode in ("lea", "stack", "register")
+        sparse = lea or mode in ("sparse", "separate")
         defer = sparse or mode in ("dense", "defer")
         reuse = defer or mode in ("store", "reuse")
         env.update(EGCL_DUMP_PROMOTIONS="1", EGCL_T2_OFFSET=str(prefix[1]),
@@ -38,7 +40,8 @@ def measure(mode, prefix):
                    EGCL_DISABLE_ENTRY_REUSE=str(int(not reuse)),
                    EGCL_KEEP_ENTRY_LITERAL=str(int(not defer)),
                    EGCL_DENSE_RETURNS=str(int(not sparse)),
-                   EGCL_DISABLE_ARGUMENT_OFFSETS=str(int(mode != "lea")))
+                   EGCL_DISABLE_ARGUMENT_OFFSETS=str(int(not lea)),
+                   EGCL_STORE_CALL_RESULTS=str(int(mode != "register")))
     result = subprocess.run(args, capture_output=True, text=True, check=True, timeout=240, env=env)
     assert result.stdout.splitlines() == ["6765"] + ["196418"] * 9 + ["8.0", "987"]
     (guards, size, compile_ns), = re.findall(
@@ -47,9 +50,12 @@ def measure(mode, prefix):
     assert stops == [0] * 10 + [0 if mode == "auto-generic" else 12, 0]
     if paired:
         assert result.stderr.count("  jo ") == 1
-        if mode in ("separate", "lea"):
-            assert result.stderr.count("  lea rdi,[") == (2 if mode == "lea" else 0)
-            assert result.stderr.count("  mov rdi,rax") == (0 if mode == "lea" else 2)
+        if lea or mode == "separate":
+            assert result.stderr.count("  lea rdi,[") == (2 if lea else 0)
+            assert result.stderr.count("  mov rdi,rax") == (0 if lea else 2)
+        if mode in ("stack", "register"):
+            assert ("resume AfterCall 10, primary=RBX" in result.stderr) == (mode == "register")
+            assert ("  mov [rbp-40h],rax" in result.stderr) == (mode == "stack")
         if sparse or mode == "dense":
             masks = re.findall(r"return roots=(0x[0-9a-f]+)", result.stderr)
             assert masks == (["0x1", "0x10"] if sparse else [])

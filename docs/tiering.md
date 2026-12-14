@@ -952,9 +952,9 @@ arithmetic when the old right operand survives the initial move. Otherwise
 it computes in reserved RAX. R11 holds parallel-copy cycle temporaries,
 leaving RAX available for memory-to-memory moves. Spills extend the
 initialized tagged portion of the EGC1 frame and count toward the home
-limit. The existing walker traces that entire area. Before emission the allocator schedules argument and return
+limit. Dense maps trace that entire area. Before emission the allocator schedules argument and return
 register moves from tagged homes. The verifier replays these copies,
-checks the count register and tail homes, and checks the primary store
+checks the count register and tail homes, and checks primary publication
 on normal return. Shared x86-64 templates still emit overflow words,
 counts, dispatch, transfer checks and polls.
 
@@ -1069,6 +1069,23 @@ recipe no longer needs XMM0. Zero it once and use MOVUPS for adjacent
 dead homes and MOVLPS for an isolated word. The stack grows downward,
 so a pair at indices i and i+1 begins at RBP − 8(i+2). Neither store
 can cross a live home or the end of the resumed frame.
+
+### Register results on Linux x86-64
+
+After assignment verification, a fixed primary store and its only
+immediate reload on the normal edge can become one register move.
+Require a sparse caller, a canonical result home, a unique register
+destination and an edge made entirely of independent home-to-register
+copies. Emit the move from RAX after the transfer check and remove
+that reload from the edge. A callee returning multiple values still
+supplies its primary in RAX. Packet consumers retain their publication
+sequence. A result needed across another call must reach its canonical
+home before that call's GC map takes effect.
+
+The [register record](abi.md#roots-host-calls-and-lifetime) describes
+the location at the normal continuation. No asynchronous scan occurs
+there. A later guard uses its own assigned recipe to reconstruct T1
+and can resume before the guarded operation without replaying the call.
 
 ### Register-only returns on Linux x86-64
 

@@ -303,6 +303,18 @@
                 (test-core 2 4 '((1 :call 2 0 0) (2 :call 3 0 1) (3 :return 2 3)))
                 930 1))
 
+;; A single-value consumer must ignore the second result, including
+;; when its following arithmetic guard resumes in T1.
+(egcl.abi::save-test "RESULT-PAIR" 934 1 1 2
+                     '((1 :poll) (2 :constant 1 99) (3 :return 0 1)))
+(let ((ops '((1 :call 2 0 0) (2 :add 3 1 2) (3 :return 3))))
+  (egcl.abi::save-test "RESULT-T1" 935 1 2 4 ops)
+  (save-assigned "RESULT-GENERIC" (build-assigned-machine (test-core 2 4 ops) 935 1))
+  (save-assigned "RESULT-EXIT" (build-assigned-machine (test-core 2 4 ops) 935 1)
+                 '(935 1 1 :after-call))
+  (save-assigned "RESULT-T2"
+                 (build-assigned-machine (test-core 2 4 ops) 935 1 :guard-fixnums t)))
+
 ;; The second call is emitted but has no reachable SSA interval.
 (save-assigned "ROOT-DENSE"
                (build-assigned-machine

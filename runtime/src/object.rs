@@ -70,6 +70,8 @@ pub struct Resume {
     pub operation: u32,
     pub phase: Phase,
     pub pc: u32,
+    /// An assigned continuation with no canonical primary-result store.
+    pub primary_register: Option<u8>,
     pub(crate) packet: bool,
     #[cfg(target_arch = "aarch64")]
     pub(crate) slot: Option<u32>,
@@ -918,8 +920,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             0 => Phase::Before,
             1 => Phase::AfterCall,
             2 => Phase::AfterPoll,
+            17..=31 if sparse && X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
             _ => return Err(LoadError::Resume),
         };
+        let primary_register = kind.checked_sub(16).map(|reg| reg as u8);
         if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert(operation, phase) {
             return Err(LoadError::Resume);
         }
@@ -954,7 +958,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             {
                 direct_call = Some((call - 3, u32::from_le_bytes([*a, *b, *c, *d])));
             }
-            // After JC rel32 the entire primary store or packet
+            // After JC rel32 the entire primary move or packet
             // publication must complete before an after-call resume.
             let result = text
                 .get(result_start(call as usize).ok_or(LoadError::Resume)?..pc as usize)
@@ -966,7 +970,11 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             if packet {
                 packet_returns.insert(pc);
             }
-            if prev.is_none_or(|(op, p)| op != operation || p >= call) || !(single || packet) {
+            let published = match primary_register {
+                Some(reg) => result == [0x48 | (reg >> 3), 0x89, 0xc0 | (reg & 7)],
+                None => single || packet,
+            };
+            if prev.is_none_or(|(op, p)| op != operation || p >= call) || !published {
                 return Err(LoadError::Resume);
             }
         }
@@ -974,6 +982,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             operation,
             phase,
             pc,
+            primary_register,
             direct_call,
             #[cfg(target_arch = "aarch64")]
             slot: None,

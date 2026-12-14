@@ -527,6 +527,30 @@
   (egcl.abi::reference c 0 transfer)
   t)
 
+(defvar *register-call-results* t)
+
+(defun x64-result-registers (plan schedule roots)
+  ;; At a normal call edge the verified assignment starts with the
+  ;; result in its canonical home. Fuse that store with a unique load
+  ;; when the whole edge is independent home-to-register copies.
+  (let ((registers (make-hash-table)) (after (move-schedule-after schedule)))
+    (maphash
+     (lambda (id mask)
+       (declare (ignore mask))
+       (let* ((fixed (gethash id (assignment-fixed plan)))
+              (result (and fixed (fixed-transfer-result fixed)))
+              (slot (first result)) (moves (gethash id after))
+              (load (find slot moves :key #'second :test #'equal)))
+         (when (and load (eq (first slot) :slot) (equal (second result) '(:reg 0))
+                    (= 1 (count slot moves :key #'second :test #'equal))
+                    (every (lambda (move) (and (eq (caar move) :reg)
+                                               (eq (caadr move) :slot))) moves)
+                    (= 1 (count (first load) moves :key #'first :test #'equal)))
+           (setf (gethash id registers) (second (first load))
+                 (gethash id after) (remove load moves)))))
+     roots)
+    registers))
+
 (defvar *sparse-return-roots* t)
 
 (defun x64-return-roots (machine ops total forwards)
@@ -591,7 +615,9 @@
          (return-roots
            (unless (or checks force-exit return-barriers inline-encoder osr-entries
                        (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)
-             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
+             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
+         (result-registers (when (and *register-call-results* return-roots)
+                             (x64-result-registers plan schedule return-roots))))
     (when (or checks (cfg-origins cfg))
       (assert (not (or osr-entries force-exit))))
     ;; Inline misses reconstruct logical frames directly for each copy.
@@ -685,7 +711,11 @@
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))
                     (when fixed
-                      (cond ((eq phase :result) (moves (list (fixed-transfer-result fixed))))
+                      (cond ((eq phase :result)
+                             (let ((reg (and result-registers (gethash id result-registers))))
+                               (if reg
+                                   (x64-rr c #x89 reg 0)
+                                   (moves (list (fixed-transfer-result fixed))))))
                             ((and offsets (gethash id offsets))
                              (x64-offset-argument c (gethash id offsets)))
                             ((and forwards (gethash id forwards)) (x64-rr c #x89 7 0))
@@ -792,4 +822,4 @@
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
          (x64-early-return ops (core-function-arity core) cfg schedule))
-       (when direct #'self-dispatch) return-roots))))
+       (when direct #'self-dispatch) return-roots result-registers))))

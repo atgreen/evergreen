@@ -353,6 +353,33 @@ took 4.440 ms against 1.900 ms. Including it gives a geometric mean
 of 1.104 and placement bootstrap interval [0.958, 1.397]. This
 experiment establishes an instruction and text reduction only.
 
+### Forwarding the primary result
+
+Run `python3 bench/fib/auto.py 6 --results > build/results.csv` and
+`python3 bench/fib/pairs.py build/results.csv`. Both arms use LEA.
+The stack control and previous paired tests set
+`EGCL_STORE_CALL_RESULTS=1`. FIB still saves the first result across
+the second call. After the second carry check, a single `mov rbx,rax`
+replaces the store and reload through [RBP-40h]. The listing records
+`resume AfterCall 10, primary=RBX`. The installed body shrinks from
+568 to 557 bytes. Counting 0006–0010, 0017–003e, 0221–0228 and
+007e–012a gives 50 instructions per internal invocation and
+18,115,179 in the installed body for FIB(27).
+
+| Median of process medians | Stack | Register | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 1.9012 | 1.8565 | 1.6364 |
+| Wall ms | 1.9053 | 1.8688 | 1.6406 |
+
+In the [Linux x86-64 run](auto-results-x64.csv), the register variant
+won five of eight pairs. The median paired CPU ratio was 0.992, with
+a geometric mean of 0.898 and placement bootstrap interval [0.644,
+1.251]. The two slow stack processes (pairs 4 and 6) and the slow
+register process (pair 5) all took over 4.3 ms. Their T1 training
+also took over 2.5 ms versus under 1.4 ms in all other processes.
+The slowdown was visible before promotion. Keep all samples and
+make no timing claim.
+
 ## Declared argument with forced compilation
 
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the

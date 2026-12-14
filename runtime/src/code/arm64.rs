@@ -687,6 +687,7 @@ fn resume_points(code: &[u32], records: &[u32]) -> Result<Vec<crate::object::Res
         }
         points.push(crate::object::Resume {
             operation: r[2],
+            primary_register: None,
             pc,
             phase: Phase::Before,
             slot: direct_call.map(|_| records[(i + 1) * 3 + 2]),

@@ -770,6 +770,7 @@ fn check_publication(files: &HashMap<String, Vec<u8>>) {
     check_direct_recursion(files);
     check_frameless_return(files);
     check_sparse_return_maps(files);
+    check_register_result(files);
     let body = |name: &str| verify(&files[name]).unwrap();
     let mut w = Window::reserve(3).unwrap();
     let old = w.install(body("add1")).unwrap();
@@ -1037,6 +1038,55 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     );
     assert_eq!(w.last_deopts, 0);
     assert_eq!(w.entry(caller), w.entry(base));
+}
+
+fn check_register_result(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let callee = w.install(verify(&files["RESULT-PAIR"]).unwrap()).unwrap();
+    w.bind(0, callee).unwrap();
+    let base = w.install(verify(&files["RESULT-T1"]).unwrap()).unwrap();
+    let generic = w
+        .install(verify(&files["RESULT-GENERIC"]).unwrap())
+        .unwrap();
+    let exit = || verify(&files["RESULT-EXIT"]).unwrap();
+    // A canonical T1 continuation accepts a forced exit. A register
+    // continuation would read an uninitialized register at the same PC.
+    let resumed = w.install_specialized(exit(), base, &[]).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(resumed, &[6, 8], None) }.unwrap(),
+        [14]
+    );
+    assert_eq!(w.last_deopts, 1);
+    assert!(w.install_specialized(exit(), generic, &[]).is_err());
+    assert_eq!(
+        unsafe { w.invoke_values(generic, &[6, 8], None) }.unwrap(),
+        [14]
+    );
+    let obj = &files["RESULT-T2"];
+    let hot = w
+        .install_specialized(verify(obj).unwrap(), base, &[])
+        .unwrap();
+    let meta = w.metadata(hot).unwrap();
+    let resume = meta
+        .resumes
+        .iter()
+        .find(|r| r.primary_register.is_some())
+        .unwrap();
+    assert_eq!(resume.operation, 1);
+    let end = obj.len() - w.text(hot).unwrap().len() + resume.pc as usize;
+    // Neither a different source/destination nor a mismatched record
+    // can establish the promised result at the after-call PC.
+    for (pos, bit) in [(end - 1, 1), (end - 1, 8), (end - 3, 1)] {
+        let mut bad = obj.clone();
+        bad[pos] ^= bit;
+        assert!(verify(&bad).is_err());
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (args, expected, exits) in [([6, 8], 14, 0), ([half, half], 2, 1)] {
+        let result = unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(result, [expected]);
+        assert_eq!(w.last_deopts, exits);
+    }
 }
 
 fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {

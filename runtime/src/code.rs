@@ -1354,7 +1354,7 @@ impl Window {
                         .iter()
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
-                    if label.packet != t.packet {
+                    if label.primary_register.is_some() || label.packet != t.packet {
                         return Err(LoadError::Resume);
                     }
                     staging = staging.max(t.total as usize);
@@ -1377,9 +1377,13 @@ impl Window {
                         .find(|r| r.operation == op && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     if phase == Phase::AfterCall
-                        && !obj.metadata.resumes.iter().any(|r| {
-                            r.operation == op && r.phase == phase && r.packet == label.packet
-                        })
+                        && (label.primary_register.is_some()
+                            || !obj.metadata.resumes.iter().any(|r| {
+                                r.operation == op
+                                    && r.phase == phase
+                                    && r.packet == label.packet
+                                    && r.primary_register.is_none()
+                            }))
                     {
                         return Err(LoadError::Resume);
                     }

@@ -1018,7 +1018,7 @@
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots)
+                        self-dispatch return-roots result-registers)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1656,7 +1656,8 @@
              (emit-saved-results c)
              (epilogue #xf8)))
           (when (record-core-map c contract operands prior-maps op id return-roots)
-            (resume id 1))
+            (let ((reg (and result-registers (gethash id result-registers))))
+              (resume id (if reg (+ 16 reg) 1))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       ;; Resolve symbols only after argument evaluation and packing.

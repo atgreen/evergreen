@@ -81,6 +81,16 @@ walk, binary search the suspended caller's return PC and use the mask
 at the same index. Frame extent, argument cleanup and unwind rules stay
 unchanged. Unselected slots may contain uninitialized data.
 
+For a sparse Linux x86-64 caller, resume kind 16 + r records a primary
+result in register r at an after-call PC. Require a nonzero allocatable
+register from the x86-64 root mask and exactly the matching 64-bit MOV
+from RAX between the carry check and the PC. Preserve the ordinary
+after-call key for duplicate detection. Kind 1 retains the full home
+store or packet capture. Older readers reject the new kinds. The
+installer rejects canonical after-call transfers to or from register
+records, including inline reconstruction into such a continuation.
+The suspended GC map still uses the return PC before the carry check.
+
 Cooperative safepoints only. Poll at bounded backedges, entry after root publication, allocation slow paths and blocking transitions. No asynchronous stack scanning of partially shuffled arguments. Suspended caller maps keyed by exact return PC exclude outgoing arguments. The active callee owns incoming slots until dead or copied. A caller needing a value after return keeps another mapped home. Poll stubs spill live registers to writable storage. All allocatable Lisp registers are caller-saved. Spill live tagged values across calls to mapped stack slots. Only the active poll needs writable register homes. Reload relocated values after resumption. The host adapter separately preserves host ABI registers. Require a measured speedup before considering any preserved Lisp register class.
 
 Each code object owns instruction ranges, ABI version, frame size, stack offsets, map PCs, tagged slots and registers, control landing table, literal handles, source spans and tier. Reject bad ranges, overlapping storage, unsupported registers and missing maps before RX publication. Root execution globals, bindings, packets, handler and restart closures, literal tables, compiler handles and host transitions. Never embed movable addresses in text. Use the copying nursery and card barrier in [the heap design](concurrency.md) from the first collecting implementation.
