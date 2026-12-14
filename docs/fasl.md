@@ -62,8 +62,12 @@ continue to use flat vectors.
 
 Preflight reads tokens directly, rejecting partial words and invalid
 indices even for opaque operands. It looks up existing keyword
-opcodes before interning symbols. Private keyword entries cache the
-operand contract without modifying shared symbol descriptions.
+opcodes before interning symbols. Each keyword spelling in the file
+dictionary has a private slot for its operand contract. Only an opcode
+use fills the slot. A keyword used as data need not name an operation.
+Every instruction still checks its own arity, frame bounds and operands.
+The slot holds no target symbol and expires with the file preflight
+and load actions.
 Independent operands are checked in place. The shared operand decoder
 checks packet combinations and overlapping destinations in validation
 mode. A temporary argument list grows to the largest arity in one
@@ -129,8 +133,8 @@ each tag 1 or 17 record with a package in encounter order, starting at
 index zero. Tag 18 must reference an existing entry and never adds one.
 The writer keys entries by the exact package and symbol name pair.
 Uninterned symbols stay local to their graph. Standalone structure
-sections have no dictionary and reject tag 18. Load actions share only
-the spelling and resolve it anew when each action runs.
+sections have no dictionary and reject tag 18. Each load action
+resolves the spelling anew, even for a cached opcode.
 
 LOAD checks the envelope, checksum, graph edges, packed instruction
 boundaries, operand contracts and native objects before running the

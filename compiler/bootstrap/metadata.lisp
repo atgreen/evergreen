@@ -149,7 +149,10 @@
              (symbol-node (small)
                (let* ((n (uint)) (home (unless (eql n #xffffffff) (text n small))))
                  (when (and world home) (lookup-package world home))
-                 (let ((node (list :symbol home (text (uint) small))))
+                 (let* ((name (text (uint) small))
+                        (node (if (and symbols (equal home "KEYWORD"))
+                                  (list :keyword name nil)
+                                  (list :symbol home name))))
                    (when (and symbols home) (vector-push-extend node symbols))
                    node)))
              (edge ()
@@ -214,7 +217,7 @@
                  (16 (table-node t))
                  (17 (symbol-node t))
                  (18 (let ((id (uint)))
-                       ;; Only immutable descriptions cross action boundaries.
+                       ;; Share spellings and opcode contracts across actions.
                        ;; Each action still resolves its own package bindings.
                        (unless (and symbols (< id (length symbols)))
                          (error "Invalid metadata symbol reference ~D" id))
@@ -241,8 +244,11 @@
                        (let ((i 0))
                          (loop until (eq i n) do
                            (let ((size (min 4096 (- n i))))
+                             ;; The encoder returns an adjustable builder.
+                             ;; Only simple file buffers admit a bulk copy.
                              (unless (egcl-prim:copy-octets v i bytes (+ p i) size)
-                               (error "Invalid metadata byte range"))
+                               (dotimes (j size)
+                                 (setf (aref v (+ i j)) (aref bytes (+ p (+ i j))))))
                              (incf i size))))
                        (incf at n)
                        (list :octets v)))

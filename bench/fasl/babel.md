@@ -1337,3 +1337,47 @@ of variable object allocation and 18,911,184 bytes of cons allocation
 through the final collection of each cached process. These had been
 46,286,288 and 18,097,088 bytes. Short-lived dictionary and validation
 objects partly offset the smaller retained representation.
+
+## Share validation contracts across actions
+
+The schema 3 Babel cache contains 143,263 instructions in 1,056 bodies.
+Count distinct opcodes per body and sum to get 13,186. Group by file
+instead and the sum falls to 1,158. For each packed instruction, read
+the token after the site ID, subtract 32768 and follow that dictionary
+edge. Resolve tag 18 to the earlier symbol spelling in the file before
+counting. COPY, CONS and SYMBOL account for 44,376, 27,468 and 18,566
+instructions respectively.
+
+The loader now caches the contract on each file-local keyword record.
+An experimental EQ hash table on the same records gave an inconclusive
+paired ratio of 0.9804 (bootstrap 95% interval 0.9705–1.0040).
+Using the existing records also removes a temporary vector per body.
+The wire format and symbol resolution order are unchanged.
+
+Use loader_pair.py --babel and loader_report.py on CPU 3 with f47d795
+as the baseline. Each comparison uses 21 randomized pairs, verifies
+51 unchanged files per process and checks both UTF-8 directions.
+
+| Cached load | Before, ms | After, ms | Median ratio and bootstrap 95% interval |
+|---|---:|---:|---:|
+| [Shared contracts](babel-opcode-pairs.csv) | 412.84 | 399.41 | 0.9686 (0.9651–0.9710) |
+| [Repeat](babel-opcode-repeat.csv) | 422.16 | 412.46 | 0.9762 (0.9646–0.9931) |
+| [Including adjustable input fix](babel-opcode-final.csv) | 438.74 | 427.42 | 0.9770 (0.9572–0.9874) |
+
+The last comparison including first use gave 441.97 and 430.80 ms,
+ratio 0.9769 (0.9580–0.9874). Trials ran alongside tests on other CPUs.
+A [separate run](babel-opcode-cpu3.csv) with that build gave medians of
+389.48 ms for EGCL and 149.33 ms for SBCL. Single empty-cache requests
+took 9.35 and 1.49 s.
+
+The [phase probe](babel-opcode-phases.csv) used instrument.py from
+each revision with --request --collections --literals on CPU 6 before
+the adjustable input fix. Median Core preflight fell from 53.01 to
+35.13 ms. Decode rose from 47.98 to 51.22 ms. The new keyword timer
+was previously included in lookup. Median collector time in the loader
+rose from 91.75 to 112.80 ms in these instrumented processes. The
+release pairs above measure the net effect without timer overhead.
+[Five clean pairs](babel-opcode-builds.csv) using the fixed-order
+mapping control on CPU 4 matched all 51 normalized payloads. Medians
+were 10.14 and 10.01 s. The range of paired ratios (0.976–1.052)
+does not establish a compilation speedup.

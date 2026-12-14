@@ -125,6 +125,7 @@ vector and its private pairs and edge vectors to this function."
               (destructuring-bind (kind a &optional b) node
                 (setf (aref objects i)
                       (ecase kind
+                        (:keyword (target-symbol w "KEYWORD" a t))
                         (:symbol (if a (target-symbol w a b t) (make-symbol b)))
                         (:cons (cons a b))
                         (:vector (if consume a (copy-seq a)))

@@ -72,6 +72,26 @@ with tempfile.TemporaryDirectory() as directory:
         (eq (third v) (third (private-names)))))
 """) == ["T", '(("aÿ" "aÿ" "λ🌲") NIL T)']
 
+    # Share COPY across two actions as both data and an opcode. The
+    # second frame is too small even though the first action passed.
+    # Exercise the adjustable encoder output without packing it first.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (names (make-array 16 :adjustable t :fill-pointer 0))
+       (ids (make-hash-table :test #'equal)) (high (metadata-high-bytes)))
+  (flet ((action (homes)
+           (let* ((core (make-core-function :homes homes :operations '((1 :copy 0 1))))
+                  (body (vector #(:copy :other-data) (fasl-core-fields core)))
+                  (form (list :function :private-name (vector body)))
+                  (data (encode-metadata w form ids)))
+             (decode-metadata nil data 0 (length data) high names))))
+    (let ((a (action 2)) (b (action 1)))
+      (check-fasl-core a 1 high)
+      (list (handler-case (progn (check-fasl-core b 1 high) nil) (error () t))
+            (coerce (aref (aref (third (materialize-literal w a t)) 0) 0) 'list)))))
+""")
+    assert output[-1] == "(T (:COPY :OTHER-DATA))", output
+
     # Start a fresh process without source. Keep two generations alive
     # across nursery collections and optimize the original by identity.
     source = work / "retained.lisp"

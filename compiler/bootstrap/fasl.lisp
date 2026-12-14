@@ -238,27 +238,19 @@
                                 (or (not size) (= size (length (second node)))))
                      (error "Invalid FASL Core vector"))
                    (second node)))
-               (resolve (index)
-                 ;; Keyword entries get a private contract cache. No action
-                 ;; may mutate descriptions shared by the file dictionary.
-                 (let* ((ids (fields index nil)) (v (make-array (length ids))))
-                   (dotimes (i (length ids) v)
-                     (let ((node (aref nodes (aref ids i))))
-                       (setf (aref v i)
-                             (if (and (consp node) (eq (car node) :symbol)
-                                      (equal (second node) "KEYWORD"))
-                                 (vector (third node) nil)
-                                 node))))))
                (contract (entry)
-                 (unless (simple-vector-p entry) (error "Invalid FASL opcode"))
-                 (or (aref entry 1)
+                 ;; The spelling belongs to the file dictionary. Only
+                 ;; opcode uses populate its private validation slot.
+                 (unless (and (consp entry) (eq (car entry) :keyword))
+                   (error "Invalid FASL opcode"))
+                 (or (third entry)
                      (progn
                        ;; Cache a direct walk only for independent fields.
                        ;; Packet combinations and overlapping destinations
                        ;; still require the shared operand decoder.
-                       (let* ((schema (egcl.abi::core-contract (find-symbol (aref entry 0) :keyword)))
+                       (let* ((schema (egcl.abi::core-contract (find-symbol (second entry) :keyword)))
                               (roles (egcl.abi::core-contract-roles schema)))
-                         (setf (aref entry 1)
+                         (setf (third entry)
                                (if (and (not (eq :combine (egcl.abi::core-contract-packet schema)))
                                         (loop for role in roles
                                               always (member role '(:dst :src :imm :u32 :inputs))))
@@ -274,7 +266,7 @@
                    (bytes (when packed
                             (unless (eq (car data) :octets) (error "Invalid FASL Core bytes"))
                             (second data)))
-                   (refs (resolve (if packed (cdr record) (aref core 4))))
+                   (refs (fields (if packed (cdr record) (aref core 4)) nil))
                    (bound (+ 32768 (length refs)))
                    (end (if packed (ash (length bytes) -1) (length refs))))
               (when (and packed (oddp (length bytes))) (error "Odd FASL Core size"))
@@ -288,9 +280,9 @@
                                        (v (+ (aref bytes p) (aref high (aref bytes (1+ p))))))
                                   (cond ((typep v '(unsigned-byte 15)) v)
                                         ((typep (- bound v) '(integer 1 4294967295))
-                                         (aref refs (- v 32768)))
+                                         (aref nodes (aref refs (- v 32768))))
                                         (t (error "Invalid FASL Core dictionary index"))))
-                                (aref refs ,index))))
+                                (aref nodes (aref refs ,index)))))
                 (loop until (eq at end) do
                   (let ((n (token at)))
                     (unless (and (typep n '(integer 2 4294967295))

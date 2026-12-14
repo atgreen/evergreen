@@ -47,6 +47,7 @@ if "--literals" in sys.argv:
     end = text.index("\n    (aref objects 0)", begin)
     measure("edges", text[begin:end], "literals")
     measure("lookup", "(target-symbol w a b t)", "literals")
+    measure("keyword", '(target-symbol w "KEYWORD" a t)', "literals")
 measure("core", "(check-fasl-core nodes count high)")
 measure("resolve", """(dotimes (j (length links))
             (setf (aref links j) (fasl-link s (aref links j) installed)))""")
