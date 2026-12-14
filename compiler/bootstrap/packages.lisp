@@ -472,6 +472,8 @@
                       (apply #'warn 'simple-warning args))
                     (apply #'warn datum args))))
       (helper "STORE-VALUE" #'store-value)
+      (helper "ARITHMETIC-ERROR-OPERATION" #'arithmetic-error-operation)
+      (helper "ARITHMETIC-ERROR-OPERANDS" #'arithmetic-error-operands)
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)
       (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
       (helper "MAPHASH" (lambda (fn table)

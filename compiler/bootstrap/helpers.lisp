@@ -598,6 +598,8 @@
       (helper "RANDOM" #'random)
       (helper "PLUSP" #'plusp)
       (helper "+" #'+)
+      (helper "ARITHMETIC-ERROR-OPERATION" #'arithmetic-error-operation)
+      (helper "ARITHMETIC-ERROR-OPERANDS" #'arithmetic-error-operands)
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)
       (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
       (helper "CELL-ERROR-NAME" #'cell-error-name)

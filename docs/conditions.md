@@ -62,6 +62,16 @@ datum until the failure branch. Surrogate code points are in range
 and return NIL. The conversion tests exercise the two endpoints and
 run with forced collection in T1 and allocated T2.
 
+The number library signals DIVISION-BY-ZERO under ARITHMETIC-ERROR for
+/, TRUNCATE, REM, FLOOR, CEILING, ROUND and MOD. ARITHMETIC-ERROR-OPERATION
+names the public function. ARITHMETIC-ERROR-OPERANDS retains its inputs
+before reducing ratios or folding successive divisions. Only the failure
+path builds the operand list. Both signs of floating zero are divisors
+that signal. This does not extend valid rounding operations to floats
+or add complex arithmetic. Invalid arguments to / report NUMBER, and
+the rounding and remainder functions report REAL. The generated + and -
+helpers still have separate native failure paths.
+
 SVREF checks for a SIMPLE-VECTOR before checking the index. On x86-64
 a failed index check reports the original index and (INTEGER 0 (n)),
 where n is the exclusive upper bound. A failed owner check reports the

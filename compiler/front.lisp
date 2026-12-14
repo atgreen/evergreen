@@ -193,6 +193,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
                                     "CONTINUE" "ABORT" "MUFFLE-WARNING"
                                     "MAKE-CONDITION" "WARN" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
+                                    "ARITHMETIC-ERROR-OPERATION" "ARITHMETIC-ERROR-OPERANDS"
                                     "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
                                     "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
                        (world-condition-package w))

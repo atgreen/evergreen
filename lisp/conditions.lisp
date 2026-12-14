@@ -86,6 +86,8 @@
 (defun %unbound-slot-instance (c) (%slot-value c :instance))
 (defun %file-error-pathname (c) (%slot-value c :pathname))
 (defun %package-error-package (c) (%slot-value c :package))
+(defun %arithmetic-error-operation (c) (%slot-value c :operation))
+(defun %arithmetic-error-operands (c) (%slot-value c :operands))
 (defun %type-error-datum (c) (%slot-value c :datum))
 (defun %type-error-expected-type (c) (%slot-value c :expected-type))
 (defun %simple-condition-format-control (c) (%slot-value c :format-control))
@@ -153,6 +155,10 @@
   (error 'type-error :datum datum :expected-type '(integer 0 #x10ffff)))
 
 (defun %report (condition)
+  (when (and (%match condition 'division-by-zero) (not (%condition-report condition)))
+    (return-from %report (format nil "Division by zero in ~S"
+                                 (cons (%arithmetic-error-operation condition)
+                                       (%arithmetic-error-operands condition)))))
   (when (%match condition 'unbound-slot)
     (return-from %report (format nil "Unbound slot ~S" (%cell-error-name condition))))
   (when (%match condition 'unbound-variable)

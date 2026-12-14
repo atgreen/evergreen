@@ -171,13 +171,23 @@
                (values (- (+ q q) 1) (- r d)))))
         (t (values -1 (- n d)))))
 
+;;; Keep the public arguments until after validation. Reducing a ratio
+;;; first would report cross products instead of the caller's operands.
+#+egcl
+(defun %check-division (operation x y)
+  (unless (realp x) (error 'type-error :datum x :expected-type 'real))
+  (unless (realp y) (error 'type-error :datum y :expected-type 'real))
+  (when (or (eq y 0) (and (floatp y) (eq (%real-compare y 0) 0)))
+    (error 'division-by-zero :operation operation :operands (list x y))))
+
 (defun %division (x y)
   (%require (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0))))
   (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
 
 (defun %ceiling (x &optional (y 1))
   #+egcl
-  (unless (and (typep x 'fixnum) (typep y 'fixnum))
+  (unless (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
+    (%check-division 'ceiling x y)
     (return-from %ceiling (%ceiling-rational x y)))
   (multiple-value-bind (q r) (%division x y)
     (let ((rem (if (%plusp x) (- 0 r) r)))
@@ -186,6 +196,9 @@
             (t (values q rem))))))
 
 (defun %mod (x y)
+  #+egcl
+  (unless (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
+    (%check-division 'mod x y))
   (multiple-value-bind (q r) (%division x y)
     (declare (ignore q))
     (let ((rem (if (%plusp x) (- 0 r) r)))
@@ -258,12 +271,26 @@
             (setf n upper bits (+ bits shift)))))
       (+ bits n)))
 
+  (defun %nonfixnum-zero-divisor-p (x)
+    (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
+    (and (floatp x) (eq (%real-compare x 0) 0)))
+
   (defun %/ (x &optional (y nil supplied) &rest more)
     (if supplied
-        (let ((result (%rational-divide x y)))
-          (dolist (divisor more result)
-            (setf result (%rational-divide result divisor))))
-        (%rational-divide 1 x)))
+        (progn
+          (unless (or (typep x 'fixnum) (numberp x))
+            (error 'type-error :datum x :expected-type 'number))
+          (when (if (typep y 'fixnum) (eq y 0) (%nonfixnum-zero-divisor-p y))
+            (error 'division-by-zero :operation '/ :operands (list* x y more)))
+          (let ((result (%rational-divide x y)))
+            (dolist (divisor more result)
+              (when (if (typep divisor 'fixnum) (eq divisor 0) (%nonfixnum-zero-divisor-p divisor))
+                (error 'division-by-zero :operation '/ :operands (list* x y more)))
+              (setf result (%rational-divide result divisor)))))
+        (progn
+          (when (if (typep x 'fixnum) (eq x 0) (%nonfixnum-zero-divisor-p x))
+            (error 'division-by-zero :operation '/ :operands (list x)))
+          (%rational-divide 1 x))))
 
   ;; Keep the exponent nonpositive so MIN-FIXNUM needs no negation.
   ;; Square only when another bit remains, avoiding spurious overflow.

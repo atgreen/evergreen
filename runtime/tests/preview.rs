@@ -2285,6 +2285,29 @@ fn array_read_conditions() {
 }
 
 #[test]
+fn division_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = "(/ (3 0))\n(0)\n(12 3 0)\nTRUNCATE\n(FLOOR (5/2 0))\nCEILING\nROUND\nMOD\nREM\n/\nTRUNCATE\n(:BAD NUMBER)\n(:BAD REAL)\n2\n";
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "division-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn svref_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

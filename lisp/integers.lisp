@@ -15,30 +15,31 @@
             (if (%plusp x) (- 0 r) r))))
 
 ;;; Divide X by Y and return the truncated quotient and the remainder.
-(defun %truncate-rationals (x y)
-  (if (and (typep x 'fixnum) (typep y 'fixnum))
-      (%truncate-integers x y)
-      (let ((q (%truncate-integers (* (%rational-numerator x) (%rational-denominator y))
-                                   (* (%rational-denominator x) (%rational-numerator y)))))
-        (values q (- x (* q y))))))
+(defun %truncate-rationals (x y operation)
+  (when (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
+    (return-from %truncate-rationals (%truncate-integers x y)))
+  (%check-division operation x y)
+  (let ((q (%truncate-integers (* (%rational-numerator x) (%rational-denominator y))
+                               (* (%rational-denominator x) (%rational-numerator y)))))
+    (values q (- x (* q y)))))
 
 (defun %truncate (x &optional (y 1))
-  (%truncate-rationals x y))
+  (%truncate-rationals x y 'truncate))
 
 (defun %rem (x y)
-  (multiple-value-bind (q r) (%truncate-rationals x y)
+  (multiple-value-bind (q r) (%truncate-rationals x y 'rem)
     (declare (ignore q))
     r))
 
 (defun %floor (x &optional (y 1))
-  (multiple-value-bind (q r) (%truncate-rationals x y)
+  (multiple-value-bind (q r) (%truncate-rationals x y 'floor)
     (if (and (not (eql r 0)) (not (eq (%minusp r) (%minusp y))))
         (values (- q 1) (+ r y))
         (values q r))))
 
 ;;; Ties go to the even quotient.
 (defun %round (x &optional (y 1))
-  (multiple-value-bind (q r) (%truncate-rationals x y)
+  (multiple-value-bind (q r) (%truncate-rationals x y 'round)
     (if (eql r 0)
         (values q r)
         (let* ((half (%abs r)) (rest (- (%abs y) half))
