@@ -4,6 +4,7 @@
 ;; returned values, non-home descriptor data and an actual NIL immediate.
 (defun check-operands (op args reads dst outputs imm)
   (let ((contract (core-contract op)))
+    (assert (null (decode-operands contract args 8 nil)))
     (assert (equal (list reads dst outputs imm)
                    (multiple-value-list (decode-operands contract args 8))))
     (assert (equal args (encode-operands contract reads dst outputs imm)))))
@@ -23,11 +24,14 @@
 (check-operands :return nil nil nil nil nil)
 
 (dolist (case '((:copy 0) (:nil 0 1) (:return 8) (:call 0 -1)
+                (:return 0 1 -1) (:copy 0 4294967295) (:nil nil)
+                (:invoke 0 1 7 8) (:call 0 4294967296) (:bind-values 8)
                 (:pop-value 0 0) (:bind-values 1 3 1) (:forward-call 1 2)
                 (:combine-values 1 -1) (:svref 0 1)))
-  (assert (handler-case
-              (progn (decode-operands (core-contract (car case)) (cdr case) 8) nil)
-            (error () t))))
+  (dolist (collect '(nil t))
+    (assert (handler-case
+                (progn (decode-operands (core-contract (car case)) (cdr case) 8 collect) nil)
+              (error () t)))))
 
 (let ((combine (core-contract :combine-values))
       (forward (core-contract :forward-call)))

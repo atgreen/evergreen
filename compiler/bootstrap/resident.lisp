@@ -12,7 +12,7 @@
         (dotimes (i n) (push (aref words at) op) (incf at))
         (setf op (nreverse op))
         (egcl.abi::decode-operands (egcl.abi::core-contract (second op))
-                                   (cddr op) (aref fields 3))
+                                   (cddr op) (aref fields 3) nil)
         (push op ops)))
     (make-core-function
      :name name :arity (aref fields 0) :minimum (aref fields 1)

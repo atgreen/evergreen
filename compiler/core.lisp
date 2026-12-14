@@ -121,37 +121,49 @@
       (:peek-groups (require-count (second args)) depth)
       (:combine (require-count (first args)) (1+ (- depth (first args)))))))
 
-(defun decode-operands (contract args homes)
-  "Return reads, primary destination, packet destinations and immediate."
+(defun check-core-home (x homes)
+  (unless (typep x '(unsigned-byte 32)) (error "Bad home ~S" x))
+  ;; Both words are unsigned. A positive difference proves the bound
+  ;; without constructing a rest list for a generic comparison in T1.
+  (unless (typep (- homes x) '(integer 1 4294967295))
+    (error "Home ~D outside frame" x))
+  x)
+
+(defun decode-operands (contract args homes &optional (collect t))
+  "Return reads, primary destination, packet destinations and immediate.
+With COLLECT false, validate only. Keep output and packet checks in both modes."
+  (check-type homes (unsigned-byte 32))
   (let (reads dst outputs imm parameters)
-    (flet ((home (x)
-             (unless (typep x '(unsigned-byte 32)) (error "Bad home ~S" x))
-             (unless (< x homes) (error "Home ~D outside frame" x))
-             x))
-      (dolist (role (core-contract-roles contract))
-        (case role
-          (:inputs (dolist (src args) (push (home src) reads)) (setf args nil))
-          (:outputs (dolist (out args) (push (home out) outputs)) (setf args nil))
-          (:parameters (setf imm args args nil))
-          (otherwise
-           (unless args (error "Missing Core operand ~S" role))
-           (let ((arg (pop args)))
-             (ecase role
-               (:dst (setf dst (home arg)))
-               (:src (push (home arg) reads))
-               (:out (push (home arg) outputs))
-               (:empty (assert (null arg)))
-               (:imm (setf imm arg))
-               (:u32 (check-type arg (unsigned-byte 32)) (setf imm arg))
-               (:parameter (push arg parameters)))))))
-      (when args (error "Surplus Core operands ~S" args))
-      (when (and outputs (/= (length outputs) (length (remove-duplicates outputs))))
-        (error "Overlapping packet destinations"))
-      (when parameters (setf imm (nreverse parameters)))
-      (when (eq (core-contract-packet contract) :combine)
-        (check-type (first imm) (unsigned-byte 32))
-        (check-type (second imm) (or null (unsigned-byte 32))))
-      (values (nreverse reads) dst (nreverse outputs) imm))))
+    (dolist (role (core-contract-roles contract))
+      (case role
+        (:inputs
+         (dolist (src args)
+           (check-core-home src homes)
+           (when collect (push src reads)))
+         (setf args nil))
+        (:outputs (dolist (out args) (push (check-core-home out homes) outputs)) (setf args nil))
+        (:parameters (setf imm args args nil))
+        (otherwise
+         (unless args (error "Missing Core operand ~S" role))
+         (let ((arg (pop args)))
+           (ecase role
+             (:dst (setf dst (check-core-home arg homes)))
+             (:src (check-core-home arg homes) (when collect (push arg reads)))
+             (:out (push (check-core-home arg homes) outputs))
+             (:empty (assert (null arg)))
+             (:imm (setf imm arg))
+             (:u32 (check-type arg (unsigned-byte 32)) (setf imm arg))
+             (:parameter
+              (when (or collect (eq (core-contract-packet contract) :combine))
+                (push arg parameters))))))))
+    (when args (error "Surplus Core operands ~S" args))
+    (when (and outputs (/= (length outputs) (length (remove-duplicates outputs))))
+      (error "Overlapping packet destinations"))
+    (when parameters (setf imm (nreverse parameters)))
+    (when (eq (core-contract-packet contract) :combine)
+      (check-type (first imm) (unsigned-byte 32))
+      (check-type (second imm) (or null (unsigned-byte 32))))
+    (when collect (values (nreverse reads) dst (nreverse outputs) imm))))
 
 (defun encode-operands (contract reads dst outputs immediate)
   (loop for role in (core-contract-roles contract)

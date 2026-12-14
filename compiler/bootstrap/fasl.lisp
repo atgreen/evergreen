@@ -210,7 +210,7 @@
                       (let ((value (aref nodes (aref words at))))
                         (setf (car cell) (unless (eq value null-node) value)))
                       (incf at))
-                    (egcl.abi::decode-operands schema args homes)))))))))))
+                    (egcl.abi::decode-operands schema args homes nil)))))))))))
 
 (defun apply-fasl-action (s action objects data)
   (destructuring-bind (kind name bodies) action

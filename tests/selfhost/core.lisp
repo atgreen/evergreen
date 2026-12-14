@@ -2,6 +2,7 @@
 
 (defun round-trip (name args)
   (let ((contract (core-contract name)))
+    (assert (null (decode-operands contract args 12 nil)))
     (multiple-value-bind (reads dst outputs imm) (decode-operands contract args 12)
       (list name reads dst outputs imm
             (encode-operands contract reads dst outputs imm)
@@ -12,8 +13,10 @@
             (after-call-p contract (core-safepoint contract args))))))
 
 (defun rejected (name args)
-  (handler-case (progn (decode-operands (core-contract name) args 12) nil)
-    (error () t)))
+  (dolist (collect '(nil t) t)
+    (assert (handler-case
+                (progn (decode-operands (core-contract name) args 12 collect) nil)
+              (error () t)))))
 
 (defun main ()
   (let* ((v (vector 1 2 3 4))
@@ -33,6 +36,9 @@
            (packet-depth-after (core-contract :combine-values) '(3 nil) 5))
      (list (rejected :add '(0 1)) (rejected :add '(0 1 2 3))
            (rejected :return '(12)) (rejected :bind-values '(1 2 1))
+           (rejected :add '(0 1 12)) (rejected :copy '(-1 2))
+           (rejected :call '(0 4294967296)) (rejected :save-call '(0 1))
+           (rejected :pop-value '(2 2)) (rejected :combine-values '(1 -1))
            (rejected :bogus nil))
      (list (/= 1) (/= 1 2 3) (/= 1 2 1) (eq result v)
            (aref v 0) (aref v 1) (aref v 2) (aref v 3)))))

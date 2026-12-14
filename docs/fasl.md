@@ -49,7 +49,9 @@ native pools can refer to the same literal.
 
 Preflight walks graph indices before materialization. It looks up
 existing keyword opcodes and checks each instruction with the shared
-operand decoder. A temporary argument list grows to the largest arity
+operand decoder in validation mode. It skips collecting SSA reads but
+still checks frame bounds, packet destinations and immediates.
+A temporary argument list grows to the largest arity
 in one action. Its suffixes are reused. After preflight the loader
 resolves each private vector in place, replacing indices with the
 corresponding objects after all shells exist. This also works for

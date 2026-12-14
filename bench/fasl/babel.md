@@ -511,3 +511,45 @@ in INSTANTIATE-CONCRETE-MAPPINGS in src/encodings.lisp to
 `(sort (hash-table-keys *abstract-mappings*) #'string< :key #'symbol-name)`.
 Building both caches again with this controlled order gave 779 of 779
 matches. All published timings above use the original port sources.
+
+## Checking operands without building SSA input lists
+
+On Linux x86-64, [21 paired cached loads](babel-operands-pairs.csv)
+on CPU 3 against 1be1977 gave median ASDF times of 823.2 and
+784.4 ms. The median paired ratio was 0.9547 with a 95% interval
+of 0.9473–0.9581. Including the UTF-8 check gave 828.1 and 789.2 ms.
+The single setup builds do not establish a compilation speedup.
+The metadata comparison again differed only at action 10 of
+strings.fasl and matched all 779 actions with controlled order.
+
+On CPU 5 the [phase probe](babel-operands-phases.csv) measured
+47.4 ms median exclusive Core validation time across three cached
+processes, down from [83.1 ms](babel-narrow-phases.csv).
+[Cons allocation](babel-operands-allocation.csv) in this phase fell
+from 11,079,696 to 485,712 bytes. The whole cached process collected
+11 times, down from 13, with 165 ms median elapsed in GC. The clean
+process collected 163 times in 3.03 seconds of GC.
+
+### Does SBCL collect too?
+
+[SBCL 2.6.10 on CPU 3](babel-sbcl-gc.csv) collected 15 times
+during the clean request (sample 0) and three times in each cached
+request. Median cached GC CPU time was 10.56 ms. This measures
+only the ASDF request. EGCL's probe includes startup and the UTF-8
+check and measures elapsed time. The allocation counters also have
+different scopes. GET-BYTES-CONSED covers all Lisp allocations.
+
+To repeat, use the SBCL arm of babel.py with this form in place
+of the load request in each fresh process. Read the collection count,
+GC CPU time in internal time units (one microsecond here) and bytes
+from standard error.
+
+```lisp
+(let ((count 0))
+  (push (lambda () (incf count)) sb-ext:*after-gc-hooks*)
+  (let ((start sb-ext:*gc-run-time*) (b (sb-ext:get-bytes-consed)))
+    (prog1 (asdf:load-system :babel)
+      (format *error-output* "~&GC-RESULT ~D ~D ~D~%"
+              count (- sb-ext:*gc-run-time* start)
+              (- (sb-ext:get-bytes-consed) b)))))
+```
