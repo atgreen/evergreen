@@ -104,9 +104,11 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
 (defun profile-samples (site)
   (if site (+ (profile-site-other site) (loop for bin in (profile-site-bins site) sum (second bin))) 0))
 
+(defconstant +minimum-profile-samples+ 256)
+
 (defun candidate-tokens (site)
   (let ((samples (profile-samples site)) (bins (and site (profile-site-bins site))))
-    (cond ((< samples 256) (values nil :cold))
+    (cond ((< samples +minimum-profile-samples+) (values nil :cold))
           ((and bins (>= (* 100 (second (first bins))) (* 95 samples)))
            (values (list (first (first bins))) :monomorphic))
           ((and (second bins)
@@ -338,13 +340,13 @@ All incoming values of a phi must qualify, including every backedge."
           t)))))
 
 (defun build-profiled-machine (core definition revision snapshot &key (target egcl.abi::*machine-target*)
-                                                                  rotate group (hoist t))
+                                                                  rotate group (hoist t) (speculate t))
   "Apply site feedback before selection so allocation sees weighted edges
 and recovery uses for precisely the arithmetic guards we actually emit."
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision :rotate rotate
                           :group (and group (grouping-policy snapshot target)))
     (let* ((weights (apply-profile-weights cfg snapshot))
-           (machine (select-machine-function cfg regions analysis target :profile)))
+           (machine (select-machine-function cfg regions analysis target (and speculate :profile))))
       (when hoist (hoist-loop-guards machine analysis))
       (values (attach-assignment (attach-liveness machine) (register-bank target))
               weights analysis))))
@@ -482,6 +484,26 @@ and recovery uses for precisely the arithmetic guards we actually emit."
               (t2-decline (c)
                 (list :definition def :revision 1 :declined (decline-operation c)
                       :site (decline-site c))))))))
+
+(defun serve-hot-entries (cores out speculate)
+  ;; The owner only requests bodies from this retained unit. No inline
+  ;; assumptions about peers are valid without publication dependencies.
+  (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) +minimum-profile-samples+) out))
+  (finish-output out)
+  (let ((egcl.abi::*profile-t1* nil) (*read-eval* nil) (*prefer-ties* t))
+    (flet ((resolve (def rev)
+             (and (= rev 1) (<= 1 def (length cores)) (aref cores (1- def)))))
+      (loop for request = (read *standard-input* nil) while request do
+        (destructuring-bind (id batch) request
+          (let* ((snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve))
+                 (bytes (handler-case
+                            (emit-assigned-for
+                             (build-profiled-machine (resolve id 1) id 1 snapshot
+                                                     :speculate speculate))
+                          (t2-decline () nil))))
+            (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) (length bytes)) out))
+            (when bytes (write-sequence bytes out))
+            (finish-output out)))))))
 
 (defun receive-profile (cores)
   ;; The trusted bootstrap adapter sends numeric data only after receiving

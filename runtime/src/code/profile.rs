@@ -87,15 +87,37 @@ impl Window {
         id: usize,
         dependencies: &[(u32, usize)],
     ) -> Result<Option<(Compilation, Site, u32, String)>, LoadError> {
+        self.sampled_compilation(slot, id, dependencies, 0)
+    }
+
+    /// Let active arithmetic sites accumulate usable evidence before
+    /// consuming their epoch. A rarely taken arithmetic branch must not
+    /// keep the entire function in T1 indefinitely.
+    pub fn sampled_compilation(
+        &mut self,
+        slot: u32,
+        id: usize,
+        dependencies: &[(u32, usize)],
+        min_samples: u32,
+    ) -> Result<Option<(Compilation, Site, u32, String)>, LoadError> {
         let body = self.bodies.get(id).ok_or(LoadError::Bounds)?;
         if body.specialized || self.entry(id) != Some(self.base.as_ptr().addr() + body.start) {
             return Ok(None);
         }
         let owner = &body.metadata;
-        let trigger = self.profiles.iter().find_map(|(&site, &offset)| {
-            if (site.definition, site.revision) != (owner.definition, owner.revision) {
-                return None;
-            }
+        let start = Site {
+            definition: owner.definition,
+            revision: owner.revision,
+            operation: 0,
+            kind: 0,
+        };
+        let end = Site {
+            operation: u32::MAX,
+            kind: u32::MAX,
+            ..start
+        };
+        let sites = self.profiles.range(start..=end);
+        let trigger = sites.clone().find_map(|(&site, &offset)| {
             let threshold = match site.kind {
                 PROFILE_ENTRY => 1024,
                 PROFILE_BACKEDGE => 16384,
@@ -109,6 +131,24 @@ impl Window {
         let Some((site, heat)) = trigger else {
             return Ok(None);
         };
+        if min_samples > 0 && heat < 16384 {
+            let mut observed = false;
+            let ready = sites
+                .filter(|(s, _)| s.kind == PROFILE_TAGS)
+                .any(|(_, &offset)| {
+                    // The owner is between invocations, just as for heat above.
+                    let counts = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
+                    observed |= counts.heat > 0;
+                    counts
+                        .hits
+                        .iter()
+                        .fold(counts.other, |a, &b| a.saturating_add(b))
+                        >= min_samples
+                });
+            if observed && !ready {
+                return Ok(None);
+            }
+        }
         let job = self.begin_compilation(slot, id, dependencies)?;
         let mut revisions = vec![(owner.definition, owner.revision)];
         for &(_, dep) in dependencies {

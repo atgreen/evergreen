@@ -82,6 +82,8 @@ Usage: egcl [--repl [IMAGE [CORE]]]
        egcl --version
 Use -- after script or cold-file operands to supply application arguments.
 --profile collects a T1 sample batch on stderr.
+--tier auto starts scripts in T1. Separate calls with --next to promote
+hot definitions between calls. auto-generic disables arithmetic speculation.
 --disassemble prints installed code for the requested entry without invoking it.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
@@ -135,7 +137,7 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             program.extend_from_slice(include_bytes!("../../../../compiler/osr-s390x.lisp"));
         }
     }
-    if profile {
+    if profile || adaptive(tier) {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
         if cfg!(target_arch = "s390x") {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
@@ -151,6 +153,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(
             b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
         );
+        if adaptive(tier) {
+            program.extend_from_slice(b"(setf *profile-receiver* #'serve-hot-entries)\n");
+        }
     }
     for (name, source) in [
         (
@@ -355,7 +360,10 @@ fn cross_compile(
         [b'E', b'X', b'I', b'T', status] => Some(*status),
         _ => None,
     };
-    let run = if profile && written.is_ok() {
+    let run = if adaptive(args[3]) && written.is_ok() {
+        let mut pipe = std::io::BufReader::new(child.stdout.take().unwrap());
+        Some(auto::start(&mut input, &mut pipe, argv, trace))
+    } else if profile && written.is_ok() {
         let mut bytes = Vec::new();
         Some(
             child
@@ -366,7 +374,15 @@ fn cross_compile(
                 .map_err(|e| e.to_string())
                 .and_then(|_| match compile_exit(&bytes) {
                     Some(status) => Ok(Some(status)),
-                    None => execute(&bytes, args[3], argv, trace, Some(&mut input), false, None),
+                    None => execute(
+                        &bytes,
+                        args[3],
+                        argv,
+                        trace,
+                        Some(Profile::Report(&mut input)),
+                        false,
+                        None,
+                    ),
                 }),
         )
     } else {
@@ -675,12 +691,24 @@ struct Interactive<'a> {
     restore: Option<&'a mut std::fs::File>,
 }
 
+#[path = "auto.rs"]
+mod auto;
+
+fn adaptive(tier: &str) -> bool {
+    matches!(tier, "auto" | "auto-generic")
+}
+
+enum Profile<'a> {
+    Report(&'a mut dyn Write),
+    Auto(auto::Owner<'a>),
+}
+
 fn execute(
     bytes: &[u8],
     tier: &str,
     args: &[String],
     trace: bool,
-    profile: Option<&mut dyn Write>,
+    mut profile: Option<Profile<'_>>,
     listing: bool,
     image: Option<Image<'_>>,
 ) -> Completion {
@@ -709,6 +737,9 @@ fn execute(
         let _ = COMPILER_ID.set(hash.finish());
     }
     let tier = if cold { "T1" } else { tier };
+    let automatic = matches!(profile, Some(Profile::Auto(_)));
+    let mut calls = args.split(|arg| automatic && arg == "--next");
+    let args = calls.next().unwrap();
     let mut input = Reader(bytes);
     let count = input.word()?;
     let entry = input.word()?;
@@ -905,163 +936,190 @@ fn execute(
         }
         return Ok(None);
     }
-    let argv = if cold {
-        w.enable_compiler().map_err(load_error)?;
-        let source = args.first().ok_or("missing lambda expression")?;
-        let mut input = vec![w.conses.string(source).ok_or("source allocation failed")?];
-        if rebuild {
-            input.push(1 << 1);
-        } else if file {
-            for name in &args[1..3] {
-                input.push(
-                    w.conses
-                        .string(name)
-                        .ok_or("source pathname allocation failed")?,
+    let mut current = args;
+    let values = loop {
+        let args = current;
+        let argv = if cold {
+            w.enable_compiler().map_err(load_error)?;
+            let source = args.first().ok_or("missing lambda expression")?;
+            let mut input = vec![w.conses.string(source).ok_or("source allocation failed")?];
+            if rebuild {
+                input.push(1 << 1);
+            } else if file {
+                for name in &args[1..3] {
+                    input.push(
+                        w.conses
+                            .string(name)
+                            .ok_or("source pathname allocation failed")?,
+                    );
+                }
+            }
+            input
+        } else {
+            args.iter()
+                .map(|s| number(w, s))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let started = trace.then(|| (std::time::Instant::now(), process_cpu_ns()));
+        // The trusted entry owns all live argument roots during invocation.
+        let result = unsafe {
+            if cold {
+                w.invoke_compiler(entry, &argv)
+            } else if interactive {
+                w.invoke_with_strings(selected, &argv, &mut [])
+            } else if tier == "T2-osr" {
+                let site = w
+                    .metadata(entry)
+                    .unwrap()
+                    .osr_sources
+                    .first()
+                    .ok_or("missing OSR header")?
+                    .operation;
+                let (out, stats) = w
+                    .invoke_osr(entry, &argv, selected, site, 3)
+                    .map_err(load_error)?;
+                if trace {
+                    eprintln!(
+                        "osr-site={site} osr-visits={} osr-entries={} osr-refusal={:?}",
+                        stats.visits, stats.entries, stats.refused
+                    );
+                }
+                out
+            } else {
+                match allocation {
+                    _ if env::var("EGCL_GC_STRESS").as_deref() == Ok("1") => {
+                        w.invoke_values(entry, &argv, Some(&mut []))
+                    }
+                    0 => w.invoke_values(entry, &argv, None),
+                    2 => w.invoke_with_strings(entry, &argv, &mut []),
+                    _ => w.invoke_allocating(entry, &argv),
+                }
+            }
+        };
+        if let Some((started, cpu)) = started {
+            let elapsed = started.elapsed().as_nanos();
+            let used = process_cpu_ns() - cpu;
+            eprintln!("invoke-ns={elapsed} invoke-cpu-ns={used}");
+            if let Some((count, collections, moves)) = w.helper_stats() {
+                eprintln!(
+                    "helpers={count} helper-collections={collections} helper-root-moves={moves}"
                 );
             }
+            eprintln!(
+                "deoptimizations={} format-parses={}",
+                w.last_deopts,
+                w.format_parses()
+            );
+            eprintln!(
+                "string-moves={} string-bytes={}",
+                w.conses.string_moves(),
+                w.conses.string_bytes()
+            );
         }
-        input
-    } else {
-        args.iter()
-            .map(|s| number(w, s))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let started = trace.then(|| (std::time::Instant::now(), process_cpu_ns()));
-    // The trusted entry owns all live argument roots during invocation.
-    let result = unsafe {
-        if cold {
-            w.invoke_compiler(entry, &argv)
-        } else if interactive {
-            w.invoke_with_strings(selected, &argv, &mut [])
-        } else if tier == "T2-osr" {
-            let site = w
+        if application.is_some() {
+            use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
+            for (site, counts) in w.drain_profiles() {
+                let kind = match site.kind {
+                    PROFILE_ENTRY => "entry",
+                    PROFILE_BACKEDGE => "backedge",
+                    _ => continue,
+                };
+                if counts.heat != 0 {
+                    let name = &names[site.definition as usize - 1];
+                    eprintln!(
+                        "T1\t{}\t{}\t{}\t{kind}\t{}\t{name:?}",
+                        site.definition, site.revision, site.operation, counts.heat
+                    );
+                }
+            }
+        }
+        if let Some(Profile::Report(sink)) = &mut profile {
+            let batch = w.drain_profile_batch();
+            eprintln!("{batch}");
+            writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
+        }
+        let feedback_silent = matches!(feedback, Some((_, None)));
+        if let Some((installed, transcript)) = feedback.take() {
+            *installed = true;
+            if let Some(transcript) = transcript
+                && result.is_ok()
+                && let Some(text) = w.global_string(transcript)
+            {
+                print!("{text}");
+            }
+        }
+        let values = result.map_err(|code| {
+            if code == 8
+                && trace
+                && let Some(control) = w.failed_format_control()
+            {
+                eprintln!("failed-format-control={control:?}");
+            }
+            match code {
+                1 => "wrong argument count",
+                2 => "type error",
+                3 => "storage exhausted",
+                4 => "numeric error",
+                5 => "invalid control transfer",
+                7 => "unbound special variable",
+                8 => "unsupported FORMAT destination, directive or argument",
+                9 => "undefined function",
+                _ => "unhandled transfer",
+            }
+            .to_string()
+        })?;
+        if let Some(status) = exit_status(w, unhandled, &values) {
+            return Ok(Some(status));
+        }
+        if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
+            && w.symbol(index) == Some(*tag)
+        {
+            if !can_save {
+                return Err("save-lisp-and-die requires a native --cold-file unit".into());
+            }
+            let name = w.string_value(*path).ok_or("invalid image path")?;
+            let start = w.image_entry(*resume).ok_or("invalid image entry")?;
+            application::save(
+                w,
+                &name,
+                *executable != w.conses.nil(),
+                bytes,
+                *COMPILER_ID.get().unwrap(),
+                start,
+            )?;
+            return Ok(Some(0));
+        }
+        if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
+            && w.symbol(index) == Some(*tag)
+        {
+            let class = display(w, *class, 0)?;
+            let message = w
+                .string_value(*detail)
+                .map_or(String::new(), |s| format!(": {s}"));
+            return Err(format!("unhandled {class}{message}"));
+        }
+        if let Some(next) = calls.next() {
+            for v in values {
+                println!("{}", display(w, v, 0)?);
+            }
+            let Some(Profile::Auto(owner)) = &mut profile else {
+                unreachable!()
+            };
+            if !w
                 .metadata(entry)
                 .unwrap()
-                .osr_sources
-                .first()
-                .ok_or("missing OSR header")?
-                .operation;
-            let (out, stats) = w
-                .invoke_osr(entry, &argv, selected, site, 3)
-                .map_err(load_error)?;
-            if trace {
-                eprintln!(
-                    "osr-site={site} osr-visits={} osr-entries={} osr-refusal={:?}",
-                    stats.visits, stats.entries, stats.refused
-                );
+                .arity
+                .contains(&(next.len() as u32))
+            {
+                return Err("wrong argument count".into());
             }
-            out
+            owner.promote(w, &names, trace)?;
+            current = next;
         } else {
-            match allocation {
-                _ if env::var("EGCL_GC_STRESS").as_deref() == Ok("1") => {
-                    w.invoke_values(entry, &argv, Some(&mut []))
-                }
-                0 => w.invoke_values(entry, &argv, None),
-                2 => w.invoke_with_strings(entry, &argv, &mut []),
-                _ => w.invoke_allocating(entry, &argv),
-            }
+            break (values, feedback_silent);
         }
     };
-    if let Some((started, cpu)) = started {
-        let elapsed = started.elapsed().as_nanos();
-        let used = process_cpu_ns() - cpu;
-        eprintln!("invoke-ns={elapsed} invoke-cpu-ns={used}");
-        if let Some((count, collections, moves)) = w.helper_stats() {
-            eprintln!("helpers={count} helper-collections={collections} helper-root-moves={moves}");
-        }
-        eprintln!(
-            "deoptimizations={} format-parses={}",
-            w.last_deopts,
-            w.format_parses()
-        );
-        eprintln!(
-            "string-moves={} string-bytes={}",
-            w.conses.string_moves(),
-            w.conses.string_bytes()
-        );
-    }
-    if application.is_some() {
-        use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
-        for (site, counts) in w.drain_profiles() {
-            let kind = match site.kind {
-                PROFILE_ENTRY => "entry",
-                PROFILE_BACKEDGE => "backedge",
-                _ => continue,
-            };
-            if counts.heat != 0 {
-                let name = &names[site.definition as usize - 1];
-                eprintln!(
-                    "T1\t{}\t{}\t{}\t{kind}\t{}\t{name:?}",
-                    site.definition, site.revision, site.operation, counts.heat
-                );
-            }
-        }
-    }
-    if let Some(sink) = profile {
-        let batch = w.drain_profile_batch();
-        eprintln!("{batch}");
-        writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
-    }
-    let feedback_silent = matches!(feedback, Some((_, None)));
-    if let Some((installed, transcript)) = feedback {
-        *installed = true;
-        if let Some(transcript) = transcript
-            && result.is_ok()
-            && let Some(text) = w.global_string(transcript)
-        {
-            print!("{text}");
-        }
-    }
-    let values = result.map_err(|code| {
-        if code == 8
-            && trace
-            && let Some(control) = w.failed_format_control()
-        {
-            eprintln!("failed-format-control={control:?}");
-        }
-        match code {
-            1 => "wrong argument count",
-            2 => "type error",
-            3 => "storage exhausted",
-            4 => "numeric error",
-            5 => "invalid control transfer",
-            7 => "unbound special variable",
-            8 => "unsupported FORMAT destination, directive or argument",
-            9 => "undefined function",
-            _ => "unhandled transfer",
-        }
-        .to_string()
-    })?;
-    if let Some(status) = exit_status(w, unhandled, &values) {
-        return Ok(Some(status));
-    }
-    if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
-        && w.symbol(index) == Some(*tag)
-    {
-        if !can_save {
-            return Err("save-lisp-and-die requires a native --cold-file unit".into());
-        }
-        let name = w.string_value(*path).ok_or("invalid image path")?;
-        let start = w.image_entry(*resume).ok_or("invalid image entry")?;
-        application::save(
-            w,
-            &name,
-            *executable != w.conses.nil(),
-            bytes,
-            *COMPILER_ID.get().unwrap(),
-            start,
-        )?;
-        return Ok(Some(0));
-    }
-    if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
-        && w.symbol(index) == Some(*tag)
-    {
-        let class = display(w, *class, 0)?;
-        let message = w
-            .string_value(*detail)
-            .map_or(String::new(), |s| format!(": {s}"));
-        return Err(format!("unhandled {class}{message}"));
-    }
+    let (values, feedback_silent) = values;
     if file {
         let [fields] = values.as_slice() else {
             return Err("invalid cold unit".into());
@@ -1348,6 +1406,8 @@ pub(super) fn run() -> Completion {
                     "t2" | "optimized" => "T2",
                     "ssa" => "T2-stack",
                     "allocated" => "T2-assigned",
+                    "auto" => "auto",
+                    "auto-generic" => "auto-generic",
                     "osr" => "T2-osr",
                     _ => return Err(format!("unknown tier {name}")),
                 };
@@ -1356,6 +1416,9 @@ pub(super) fn run() -> Completion {
             "--entry" => entry = Some(args.next().ok_or("missing entry name")?),
             "--eval" | "--script" => {
                 let source = args.next().ok_or("missing source")?;
+                if adaptive(tier) && (listing || flag != "--script") {
+                    return Err("automatic tiering requires --script".into());
+                }
                 let argv = args
                     .take_while(|arg| flag != "--script" || arg != "--")
                     .collect::<Vec<_>>();

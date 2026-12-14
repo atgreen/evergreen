@@ -1,5 +1,40 @@
 # Recursive Fibonacci on Linux x86-64
 
+## Undeclared Fibonacci with automatic promotion
+
+Run `python3 bench/fib/auto.py 6` with an available CPU. To see the
+transitions on a single CLI process, use
+
+```sh
+target/release/egcl --tier auto --trace --entry fib \
+  --script tests/preview/real-fib.lisp 16 --next 20 --next 20 --next 6.0 --next 16
+```
+
+The script driver retains Core in the bootstrap compiler process.
+Between invocations it checks user definitions for 1,024 entries or
+16,384 backedges. When arithmetic runs, wait for a site to collect
+256 samples or for heat to reach 16,384. Waiting preserves counters.
+Compilation blocks this boundary while the host emits a body. The
+owner verifies and installs it against the original binding. No
+replay of user definitions, speculative inlining or OSR is involved.
+`auto-generic` uses the same weights without arithmetic speculation.
+Successful publication ends training for that definition in this driver.
+
+In the example, T1 sees 3,193 entries followed by 21,891 more. Assigned
+T2 takes over once, before the third call. Integer runs return 987,
+6765 and 6765. The float call returns 8.0 after twelve exits to T1
+with speculation enabled and zero with it disabled. The last integer
+call returns 987. The driver is opt-in and does not run in the REPL.
+
+The [first pilot](auto-library-x64.csv) trained with FIB(20) and
+timed nine FIB(27) calls per process. On Linux x86-64 the median CPU
+times were 82.23 ms with speculative arithmetic, 82.77 ms without and
+2.49 ms in SBCL 2.6.10 at speed 3, safety 1. Both EGCL bodies still
+called the variadic comparison library. One placement and one process
+per mode give no reliable evidence of an arithmetic speedup. Trace
+times exclude host startup. Compiler time includes transport and
+publication. The guards column counts static frame exits.
+
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the
 separate T1 profile go to `build/fib/`. Both compilers read the same
 [source](fib.lisp). Only the argument has a fixnum declaration. SBCL

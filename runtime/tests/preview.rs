@@ -84,6 +84,41 @@ fn typed_early_return() {
 
 #[test]
 #[cfg(target_arch = "x86_64")]
+fn automatic_arithmetic_promotion() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/real-fib.lisp"
+    );
+    for (tier, guards, deopts) in [("auto", 3, 12), ("auto-generic", 0, 0)] {
+        // Short run exceeds 1024 entries but lacks enough type evidence.
+        let log = run(
+            &[
+                "--tier", tier, "--trace", "--entry", "fib", "--script", file, "16", "--next",
+                "20", "--next", "20", "--next", "6.0", "--next", "16",
+            ],
+            Ok("987\n6765\n6765\n8.0\n987\n"),
+        );
+        assert_eq!(log.matches("promoted=").count(), 1, "{log}");
+        let (warm, hot) = log
+            .split_once(&format!("promoted=FIB heat=25084 exits={guards} "))
+            .unwrap();
+        assert_eq!(warm.matches("deoptimizations=0 ").count(), 2);
+        let counts: Vec<_> = hot
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("deoptimizations=")?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .collect();
+        assert_eq!(counts, [0, deopts, 0]);
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
 fn floating_fibonacci_recovery() {
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),

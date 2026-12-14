@@ -471,10 +471,11 @@
         (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
-               (dotimes (i 4) (write-byte (ldb (byte 8 (* i 8)) n) out)))
+               (if (functionp out) (funcall out n)
+                   (dotimes (i 4) (write-byte (ldb (byte 8 (* i 8)) n) out))))
              (blob (bytes)
                (word (length bytes))
-               (write-sequence bytes out))
+               (if (functionp out) (funcall out bytes) (write-sequence bytes out)))
              (string-field (name)
                (blob (host-utf-8-octets name)))
              (identity-fields (name)
@@ -535,6 +536,27 @@
                      (error "Cannot compile ~A with ~A: ~A"
                             (core-function-name core) tier e))))))))
 
+(defun preview-adaptive (session entry cores observations edges user-cores tier out)
+  ;; Frame the baseline so stdout stays open for subsequent native bodies.
+  ;; Collect references to blobs without copying their contents.
+  (let ((size 0) chunks
+        (eligible (loop for core across cores for id from 1
+                        when (gethash core user-cores) collect id)))
+    (flet ((collect-chunk (x)
+             (incf size (if (integerp x) 4 (length x)))
+             (push x chunks))
+           (word (n)
+             (check-type n (unsigned-byte 32))
+             (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) n) out))))
+      (preview-output session entry cores observations edges user-cores "T1" #'collect-chunk)
+      (word size)
+      (dolist (x (nreverse chunks))
+        (if (integerp x) (word x) (write-sequence x out)))
+      (word (length eligible))
+      (mapc #'word eligible)
+      (finish-output out)
+      (funcall *profile-receiver* cores out (equal tier "auto")))))
+
 (defun preview ()
   (let ((*standard-output* *error-output*) (*print-circle* t)
         (*print-length* 10) (*print-level* 5)
@@ -546,11 +568,14 @@
                    (multiple-value-bind (s index cores observations edges user-cores)
                        (preview-unit stream entry (member mode '("--eval" "--list-eval") :test #'equal)
                                      providers (member mode '("--list-eval" "--list-script") :test #'equal) input)
-                     (preview-output s index cores observations edges user-cores tier out)
-                     (finish-output out)
-                     (when *profile-receiver*
-                       (host-close-binary-output out)
-                       (funcall *profile-receiver* cores)))))
+                     (if (member tier '("auto" "auto-generic") :test #'equal)
+                         (preview-adaptive s index cores observations edges user-cores tier out)
+                         (progn
+                           (preview-output s index cores observations edges user-cores tier out)
+                           (finish-output out)
+                           (when *profile-receiver*
+                             (host-close-binary-output out)
+                             (funcall *profile-receiver* cores)))))))
             (if (member mode '("--script" "--list-script") :test #'equal)
                 (with-open-file (in input :external-format :utf-8) (compile-input in))
                 (with-input-from-string (in input)
