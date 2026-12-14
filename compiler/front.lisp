@@ -420,6 +420,9 @@ slots. Assign each ID before following any edge, including backedges."
                       (when stringp (error "Invalid MAKE-STRING option ~S" key))
                       (when value (push (cons key value) forms)))
                      (:element-type
+                      (when (and (not stringp) (consp value) (eq (first value) 'quote)
+                                 (consp (cdr value)) (null (cddr value)))
+                        (setf value (list 'quote (expand-derived-type s (second value) env))))
                       (cond ((equal value (list 'quote (standard-name s "CHARACTER")))
                              (setf mode :string))
                             (stringp (push (cons key value) forms))
@@ -484,7 +487,9 @@ slots. Assign each ID before following any edge, including backedges."
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
                    ((stringp value) (new :string (string-index s value)))
-                   ((or (consp value) (simple-vector-p value) (gethash value (world-pathname-literals (session-world s))))
+                   ((or (consp value) (simple-vector-p value)
+                        (and helper-slot (typep value '(vector (unsigned-byte 8))))
+                        (gethash value (world-pathname-literals (session-world s))))
                     ;; Native expanders keep the original objects in this heap.
                     (let* ((plan (unless helper-slot (pathname-plan s value)))
                            (home (new :literal (literal-root s (or plan value)))))

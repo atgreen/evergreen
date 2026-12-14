@@ -260,6 +260,17 @@ with tempfile.TemporaryDirectory() as directory:
 (list (boundp '+direct+) (symbol-value '+direct+))
 """)
     assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
+    octets = work / "octets.lisp"
+    octets.write_text("""(deftype octet-alias () '(unsigned-byte 8))
+(defconstant +bytes+ (make-array 4 :element-type 'octet-alias :initial-contents '(0 127 128 255)))
+(defun lookup-byte (i) (aref +bytes+ i))
+""")
+    assert run('(progn (compile-file "octets.lisp") :compiled)') == [":COMPILED"]
+    octets.unlink()
+    output = run("""(load "octets.fasl")
+(list (typep +bytes+ '(vector (unsigned-byte 8))) (coerce +bytes+ 'list) (lookup-byte 2))
+""")
+    assert output == ["T", "(T (0 127 128 255) 128)"], output
     writer = work / "writer.lisp"
     writer.write_text("""(defun item-head (xs) (car xs))
 (defun (setf item-head) (v xs) (setf (car xs) v))

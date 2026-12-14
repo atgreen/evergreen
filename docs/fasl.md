@@ -36,6 +36,12 @@ symbols and unbound marker. LOAD resolves these four names against the
 executing image. An ordinary uninterned symbol keeps its own identity,
 even if its printed name matches a stack variable.
 
+EMG1 node 12 carries a 32-bit length and that many raw octets.
+References share one specialized vector. The resident writer rejects
+adjustable, displaced and fill-pointer octet vectors. The host reader
+still rejects arrays whose requested element type may have been lost
+to host upgrading.
+
 LOAD checks the envelope, checksum, graph edges and native objects
 before running the first action. It resolves symbols in action order,
 checks Core operands, then installs code through the compiler arena.

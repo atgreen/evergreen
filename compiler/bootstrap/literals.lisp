@@ -36,9 +36,10 @@
         (gethash (symbol-package symbol) (world-names w))
         (error "Symbol ~S is outside this bootstrap world" symbol))))
 
-(defun literal-graph (w object)
+(defun literal-graph (w object &optional metadata)
   "Encode a target literal as a vector of nodes, rooted at index zero.
 Edges are indices. Assign an index before traversing any children."
+  #+egcl (declare (ignore metadata))
   (let ((ids (make-hash-table :test #'eq))
         (nodes (make-array 16 :adjustable t :fill-pointer 0)))
     (labels ((visit (x)
@@ -61,6 +62,13 @@ Edges are indices. Assign an index before traversing any children."
                  (complex (list :complex (visit (realpart x)) (visit (imagpart x))))
                  (simple-string (list :string (map 'vector #'char-code x)))
                  (simple-bit-vector (list :bits (copy-seq x)))
+                 ((vector (unsigned-byte 8))
+                  ;; Host upgrades can erase the requested element type.
+                  #+sbcl (unless metadata (error "Ambiguous host octet vector"))
+                  (when (or (adjustable-array-p x) (array-has-fill-pointer-p x)
+                            (array-displacement x))
+                    (error "Unsupported octet vector layout"))
+                  (list :octets (copy-seq x)))
                  (simple-vector (list :vector (map 'vector #'visit x)))
                  (t (let ((cell (gethash x (world-pathname-literals w))))
                       (unless cell (error "Unsupported bootstrap literal type ~S" (type-of x)))
@@ -86,6 +94,7 @@ Edges are indices. Assign an index before traversing any children."
                 (:pathname (read-physical-path w (map 'string #'code-char a)))
                 (:string (map 'string #'code-char a))
                 (:bits (copy-seq a))
+                (:octets (copy-seq a))
                 (:complex nil)))))
     (flet ((obj (i) (aref objects i)))
       ;; Components of a complex number are real scalars, already available.

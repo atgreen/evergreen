@@ -7,6 +7,16 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
+(let* ((w (make-world))
+       (v (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(0 128 255)))
+       (bytes (encode-metadata w (vector v v)))
+       (copy (decode-metadata w bytes)))
+  (assert (eq (aref copy 0) (aref copy 1)))
+  (assert (typep (aref copy 0) '(simple-array (unsigned-byte 8) (3))))
+  (assert (equalp v (aref copy 0)))
+  (assert (handler-case (progn (decode-metadata w (subseq bytes 0 (1- (length bytes)))) nil)
+            (error () t))))
+
 ;; EMG1 double records still contain eight little-endian payload bytes.
 (let* ((world (make-world))
        (value (binary64-value #xdeadbeef #xfff80123))
