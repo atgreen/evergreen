@@ -25,4 +25,6 @@ for arm in ["car", "cdr"]:
 check('(let ((x (list 1))) (setf (cdr x) x) (format nil "~{~D~}" x))', None)
 check('(format nil "~2R" -4611686018427387904)', '"-1' + '0' * 62 + '"')
 check('(format nil "~@<~@<text~:>~@:>")', '"text"')
+check(r'(let ((p #P"a\"b.lisp")) (equal (namestring p) (format nil "~A" p)))', "T")
+check(r'(let ((p #P"a\"b.lisp")) (equal (namestring p) (namestring (read-from-string (format nil "~S" p)))))', "T")
 print("Native FORMAT delimiter, radix and cycle checks passed.")

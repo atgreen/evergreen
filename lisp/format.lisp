@@ -87,6 +87,9 @@
   (cond ((symbolp value) (%text-op 1 value escape))
         ((stringp value) (if escape (%quoted-text value) value))
         ((typep value 'fixnum) (%integer-text value base))
+        ((pathnamep value)
+         (let ((text (namestring value)))
+           (if escape (concatenate 'string "#P" (%quoted-text text)) text)))
         ((characterp value)
          (if escape
              (concatenate 'string "#\\"
