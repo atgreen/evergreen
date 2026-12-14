@@ -346,11 +346,42 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         [0] => state.threads[&exec.thread_id]
             .carrier
             .unwrap_or(exec.thread_id),
-        &[2, callable, name] | &[26, callable, name, _] if !state.closing => {
+        [28] => {
+            let record = &state.threads[&exec.thread_id];
+            if record.carrier.is_some() {
+                record.name
+            } else {
+                exec.nil
+            }
+        }
+        [32] => {
+            if state
+                .threads
+                .values()
+                .any(|r| r.carrier == Some(exec.thread_id) && r.result.is_none())
+            {
+                exec.nil
+            } else {
+                0
+            }
+        }
+        [30] => thread::available_parallelism().map_or(1, usize::from) << 1,
+        &[2, callable, name] | &[26, callable, name, _] | &[26, callable, name, _, _]
+            if !state.closing =>
+        {
             let fiber = args[0] == 26;
-            let carrier = state.threads[&exec.thread_id]
-                .carrier
-                .unwrap_or(exec.thread_id);
+            let carrier = args.get(4).copied().unwrap_or_else(|| {
+                state.threads[&exec.thread_id]
+                    .carrier
+                    .unwrap_or(exec.thread_id)
+            });
+            if !state
+                .threads
+                .get(&carrier)
+                .is_some_and(|r| r.carrier.is_none() && r.result.is_none())
+            {
+                return exec.nil;
+            }
             let ctx = unsafe { &*exec.context.cast::<PollContext>() };
             if ctx.route.is_some()
                 || ctx.handoff.is_some()

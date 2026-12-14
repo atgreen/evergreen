@@ -350,6 +350,13 @@
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "ADLER32-BLOCK" "COPY-OCTETS" "U16LE" "PINNED-SYMBOL-INDEX"))
     (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"))
+    (define-package w "EGCL-FIBER" :use '("CL")
+                    :exports '("FIBER" "SCHEDULER-GROUP" "FIBER-ERROR" "FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
+                              "MAKE-FIBER" "FIBER-P" "CURRENT-FIBER" "FIBER-NAME"
+                              "FIBER-STATE" "FIBER-ALIVE-P" "FIBER-CARRIER-THREAD" "FIBER-YIELD"
+                              "FIBER-JOIN" "FIBER-RESULT" "FIBER-ERROR-P" "SCHEDULER-GROUP-P"
+                              "SCHEDULER-GROUP-CARRIERS" "START-FIBERS" "SUBMIT-FIBER" "FINISH-FIBERS"
+                              "RUN-FIBERS" "FIBER-GROUP-DONE-P"))
     (define-package w "EGCL-THREAD" :nicknames '("EGCL-THREADS") :use '("CL")
                     :exports '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD"
                                "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST" "MUTEX" "CONDITION-VARIABLE" "WITH-MUTEX"))

@@ -136,7 +136,7 @@ slots. Assign each ID before following any edge, including backedges."
   (let* ((base (if (consp name) (second name) name))
          (pkg (and (symbolp base) (symbol-package base)))
          (home (and pkg (public-package-name (session-world s) pkg))))
-    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-CLTL2")
+    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2")
                            :test #'equal)))))
 
 (defun library-binding (s name)
@@ -146,6 +146,16 @@ slots. Assign each ID before following any edge, including backedges."
                (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
                (member (symbol-name name) '("%EXIT" "%SAVE-IMAGE") :test #'equal))
       (return-from library-binding (condition-symbol s (symbol-name name))))
+    (when (and (symbolp name) (world-package-library w)
+               (eq (symbol-package name) (gethash "EGCL-FIBER" (world-packages w)))
+               (member (symbol-name name) '("FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
+                                             "MAKE-FIBER" "FIBER-P" "CURRENT-FIBER" "FIBER-NAME"
+                                             "FIBER-STATE" "FIBER-ALIVE-P" "FIBER-CARRIER-THREAD" "FIBER-YIELD"
+                                             "FIBER-JOIN" "FIBER-RESULT" "FIBER-ERROR-P" "SCHEDULER-GROUP-P"
+                                             "SCHEDULER-GROUP-CARRIERS" "START-FIBERS" "SUBMIT-FIBER" "FINISH-FIBERS"
+                                             "RUN-FIBERS" "FIBER-GROUP-DONE-P") :test #'equal))
+      (return-from library-binding
+        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-THREAD" (world-packages w)))
                (member (symbol-name name) '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD"

@@ -383,7 +383,12 @@
                       ((equal (car spec) "SIMPLE-CONDITION") '(:format-control :format-arguments)))))
       (register-condition s (list nil (standard-name s (car spec))
                                   (mapcar (lambda (name) (standard-name s name)) (cdr spec))
-                                  (loop for key in keys collect (list key :initarg key :initform nil))) t))))
+                                  (loop for key in keys collect (list key :initarg key :initform nil))) t)))
+  (let ((pkg (lookup-package (session-world s) "EGCL-FIBER")))
+    (when pkg
+      (register-condition s
+        (list nil (intern "FIBER-ERROR" pkg) (list (standard-name s "ERROR"))
+              '((:fiber :initarg :fiber :initform nil) (:cause :initarg :cause :initform nil))) t))))
 
 (defun condition-constructor (s plans name ctor)
   (let* ((classes (condition-plan-precedence (cdr (assoc name plans))))
