@@ -166,7 +166,8 @@
     value))
 
 (defun %fill-literal-table (table objects edges)
-  ;; EMG1 has allocated all shells and checked the edge indices. Keys
+  ;; NIL objects selects inline unsigned words. Otherwise EMG1 has
+  ;; allocated all shells and checked the edge indices. Keys
   ;; must be strictly increasing fixnums, so every insertion is new
   ;; and all four tests use %KEY-HASH. Values may point back to TABLE.
   (let* ((size (%table-capacity table)) (mask (- size 1))
@@ -176,7 +177,7 @@
     (%require (and (eq 0 (%table-count table)) (null (%table-free table))
                    (<= limit words) (evenp limit)))
     (loop for j from 0 below limit by 2 do
-      (let ((key (aref objects (aref edges j))))
+      (let* ((word (aref edges j)) (key (if objects (aref objects word) word)))
         (unless (and (typep key 'fixnum) (or (not previous) (< previous key)))
           (error "Invalid literal hash key order"))
         (let* ((hash (%key-hash key)) (index (logand hash mask))
@@ -185,7 +186,8 @@
           (when (eq at 0) (setf page (%page entries offset (+ words words))))
           (setf (aref page at) hash
                 (aref page (+ at 1)) key
-                (aref page (+ at 2)) (aref objects (aref edges (+ j 1)))
+                (aref page (+ at 2)) (let ((v (aref edges (+ j 1))))
+                                       (if objects (aref objects v) v))
                 (aref page (+ at 3)) (aref heads slot)
                 (aref heads slot) offset
                 previous key))))

@@ -277,6 +277,29 @@ still has to match the running compiler.
 | 17 | Symbol as in tag 1 with one Latin-1 octet per character |
 | 18 | Little-endian u32 index of a previous interned symbol description |
 | 19 | Cons with little-endian u16 indices for CAR and CDR, in that order |
+| 20 | FASL-only hash constructor with test byte, u32 word count and alternating u16 keys and values |
+
+Tag 20 embeds unsigned values directly. A table with even one wider
+key, non-immediate value or self-reference uses the general encoding.
+The table itself still owns a node ID and may have multiple incoming
+edges. Verify that the test byte is 0–3, the complete payload fits,
+and the word count is even and at most 131,072. Populate the private
+table during preflight, requiring strictly increasing keys. The same
+builder handles object references and inline words. Bootstrap structure
+interfaces retain the graph representation. Rebuild FASLs for the new
+compiler fingerprint.
+
+On Linux x86-64 this reduced Babel's cache from 11,446,869 to
+11,211,668 bytes relative to e532052. CPU 3 release runs with
+loader_pair.py --babel on the pinned ports gave 291.83 to 289.54 ms
+in [21 pairs](../bench/fasl/babel-table16-pairs.csv) and 287.44 to
+285.27 ms in [21 more](../bench/fasl/babel-table16-repeat.csv).
+The paired median ratios and bootstrap 95% intervals were 0.9922
+(0.9884–0.9993) and 0.9889 (0.9807–0.9998). Through first use the
+ratios were 0.9925 and 0.9894. A [separate comparison](../bench/fasl/babel-table16-cpu3.csv)
+gave cached medians of 280.91 ms for EGCL and 153.49 ms for SBCL,
+with single clean requests of 7.29 and 1.53 seconds. These runs
+exclude the separate T1 label index experiment.
 
 The writer selects 15 and 16 for graphs of at most 65,536 nodes,
 including the root. Larger graphs use 6 and 13. Vector lengths and

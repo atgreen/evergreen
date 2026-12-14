@@ -26,6 +26,11 @@ def records(data):
                 pos += width * home
             length = word()
             pos += width * length
+        elif kind == 20:
+            pos += 1  # Hash test, then a word count and inline u16s.
+            count = word()
+            assert count <= 131072 and count % 2 == 0
+            pos += 2 * count
         elif kind == 19:
             refs = unpack_from("<HH", data, pos)
             pos += 4

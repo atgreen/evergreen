@@ -627,6 +627,23 @@ with tempfile.TemporaryDirectory() as directory:
 (list (hash-table-test +reverse-map+) (eq +reverse-map+ (gethash -1 +reverse-map+)) (lookup-code 955))
 """)
     assert output == ["T", "(EQUALP T 42)"], output
+    # Packed table entries include both u16 boundaries and share the
+    # table itself. One wider value requires the general graph encoding.
+    packed = work / "packed.lisp"
+    packed.write_text("""(defconstant +packed+
+  (let ((a (make-hash-table :test 'equalp)) (b (make-hash-table :test 'eql)))
+    (setf (gethash 65535 a) 0 (gethash 0 a) 65535 (gethash 1 b) 65536)
+    (vector a a b)))
+""")
+    assert run('(progn (compile-file "packed.lisp") :compiled)') == [":COMPILED"]
+    packed.unlink()
+    assert bytes.fromhex("14 03 04000000 0000 ffff ffff 0000") in (work / "packed.fasl").read_bytes()
+    output = run("""(load "packed.fasl")
+(let ((a (aref +packed+ 0)))
+  (list (eq a (aref +packed+ 1)) (hash-table-test a) (hash-table-count a)
+        (gethash 0 a) (gethash 65535 a) (gethash 1 (aref +packed+ 2))))
+""")
+    assert output == ["T", "(T EQUALP 2 65535 0 65536)"], output
     codes = work / "codes.lisp"
     codes.write_text("""(deftype unicode-char () 'character)
 (deftype unicode-string () '(vector unicode-char *))

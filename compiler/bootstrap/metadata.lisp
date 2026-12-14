@@ -5,7 +5,7 @@
 (defun encode-metadata (world root &optional symbols)
   ;; A full-width cons record is nine bytes. Reserve for the common case without
   ;; making the size estimate a limit for vectors, strings or tables.
-  (let* ((nodes (literal-graph world root t))
+  (let* ((nodes (literal-graph world root (if symbols :fasl t)))
          ;; Even a forward index fits when the last node is #xffff.
          (narrow (typep (length nodes) '(integer 1 65536)))
          (upper (byte 8 8))
@@ -84,6 +84,8 @@
                      (:complex (octet 10) (uint a) (uint b))
                      (:bits (octet 11) (uint (length a)) (map nil #'octet a))
                      (:octets (octet 12) (uint (length a)) (map nil #'octet a))
+                     (:table16 (octet 20) (octet a) (uint (length b))
+                               (map nil #'short-word b))
                      (:table (octet (if narrow 16 13)) (octet a) (uint (length b))
                              (map nil (if narrow #'short-word #'uint) b)))))))
       bytes)))
@@ -173,12 +175,12 @@
                  (unless (typep (- count i) '(integer 1 4294967295))
                    (error "Invalid metadata reference ~D" i))
                  i))
-             (short-edges (n)
+             (short-edges (n references)
                (let ((v (make-array (bound n 2))) (p at))
                  (dotimes (j n)
                    (let ((i (or #+egcl (egcl-prim:u16le bytes p)
                                 (+ (aref bytes p) (aref high (aref bytes (1+ p)))))))
-                     (unless (typep (- count i) '(integer 1 4294967295))
+                     (unless (or (not references) (typep (- count i) '(integer 1 4294967295)))
                        (error "Invalid metadata reference ~D" i))
                      (setf (aref v j) i))
                    (incf p 2))
@@ -222,10 +224,28 @@
              (table-node (narrow)
                (let ((test (octet)) (n (uint)))
                  (when (or (> test 3) (oddp n)) (error "Invalid literal table"))
-                 (list :table test (if narrow (short-edges n) (edges n)))))
+                 (list :table test (if narrow (short-edges n t) (edges n)))))
+             (table16 ()
+               ;; No forward edges. Finish the table before any load
+               ;; effect, preserving its one identity in the object table.
+               (let ((test (octet)) (n (uint)))
+                 (unless (and symbols (<= test 3) (<= n 131072) (evenp n))
+                   (error "Invalid packed literal table"))
+                 (let* ((words (short-edges n nil))
+                        (table (make-hash-table :test (nth test '(eq eql equal equalp))
+                                                :size (ash n -1))))
+                   #+egcl
+                   (funcall (egcl-prim::library-helper "%FILL-LITERAL-TABLE") table nil words)
+                   #-egcl
+                   (loop with previous = -1 for j from 0 below n by 2
+                         for key = (aref words j) do
+                           (unless (< previous key) (error "Invalid literal hash key order"))
+                           (setf previous key (gethash key table) (aref words (1+ j))))
+                   table)))
              (node (tag)
                (ecase tag
-                 (15 (short-edges (uint)))
+                 (20 (table16))
+                 (15 (short-edges (uint) t))
                  (16 (table-node t))
                  (17 (symbol-node t))
                  (18 (let ((id (uint)))

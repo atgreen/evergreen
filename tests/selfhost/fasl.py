@@ -168,6 +168,11 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         invalid.extend(tag + word(2) + word(0) + last
                        for last in (word(0)[:3], word(1 << 24), word(0xffffffff)))
     invalid += [bytes([14, 255]), bytes([16, 0]) + word(1) + bytes(2)]
+    # Inline keys and values are words, not node IDs. Check ordering
+    # and complete pairs before the first effect, even in dead records.
+    invalid += [bytes([20, test]) + word(n) + fields for test, n, fields in (
+        (4, 0, b""), (0, 1, bytes(2)), (1, 2, bytes(3)),
+        (2, 4, bytes(8)), (3, 4, b"\x01" + bytes(7)), (0, 131074, b""))]
     invalid += [bytes([17]) + word(0xffffffff) + word(2) + b"A",
                 bytes([17]) + word(0xfffffffe)]
     for tag in (bytes([15]), bytes([16, 0])):
