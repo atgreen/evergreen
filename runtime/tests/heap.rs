@@ -385,3 +385,57 @@ fn vector_shape_and_storage_domains() {
         assert!(!heap.store_element(value, 0, 42));
     }
 }
+
+#[test]
+fn promoted_vector_remembers_only_cards_with_survivors() {
+    let mut heap = ConsSpace::new(128);
+    let mut roots = [heap.vector(129, 42).unwrap()];
+    heap.collect(&mut roots, false).unwrap();
+    // Two header words leave 62 elements on the first card. The middle
+    // card holds only fixnums. The last card has three elements and padding.
+    let indices = (0..62).chain(126..129);
+    for i in indices.clone() {
+        let child = heap.cons(i * 2, roots[0]).unwrap();
+        assert!(heap.store_element(roots[0], i, child));
+    }
+    // The owner promotes on the first pass. Every child must be forwarded
+    // even when an earlier slot on its card already required remembering.
+    for cards in [0, 2, 0] {
+        let report = heap.collect(&mut roots, false).unwrap();
+        assert_eq!(report.scanned_cards, cards);
+        for i in indices.clone() {
+            let child = heap.element(roots[0], i).unwrap();
+            assert_eq!(heap.fields(child), Some((i * 2, roots[0])));
+        }
+        for i in 62..126 {
+            assert_eq!(heap.element(roots[0], i), Some(42));
+        }
+    }
+}
+
+#[test]
+fn pending_slot_buffers_survive_worklist_growth_and_forwarding_hits() {
+    let mut h = ConsSpace::new(4);
+    let parent = h.vector(513, h.nil()).unwrap();
+    let mut hashes = Vec::new();
+    for i in 0..512 {
+        let child = h.instance(FIRST_INSTANCE_LAYOUT, &[parent, i * 2]).unwrap();
+        hashes.push(h.identity_hash(child).unwrap());
+        assert!(h.store_element(parent, i, child));
+    }
+    // Refer to the first child while its scan is still pending. The
+    // worklist has grown several times since its address was published.
+    assert!(h.store_element(parent, 512, h.element(parent, 0).unwrap()));
+    let mut roots = [parent];
+    for major in [false, false, true] {
+        h.collect(&mut roots, major).unwrap();
+        let v = roots[0];
+        assert_eq!(h.element(v, 512), h.element(v, 0));
+        for (i, &hash) in hashes.iter().enumerate() {
+            let child = h.element(v, i).unwrap();
+            assert_eq!(h.identity_hash(child), Some(hash));
+            assert_eq!(h.slot(child, 0), Some(v));
+            assert_eq!(h.slot(child, 1), Some(i * 2));
+        }
+    }
+}

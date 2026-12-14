@@ -72,9 +72,13 @@ to GC. The host can request all results through `Window::invoke_values`.
 aligned allocations indexed by tagged address. They move on first survival,
 promote on second survival and transfer identity hashes on each move. A
 major collection sweeps unreachable old objects. Strings have no outgoing
-edges. Vectors and instances join conses on the evacuation work list after publishing
-their forwarding addresses, so cycles and shared descendants survive.
-From-space remains allocated until forwarding is complete. The first
+edges. A worklist entry owns a copied slot buffer until the collector
+has scanned its children. Moving the entry leaves the buffer address
+stable. Publish the forwarding address before visiting children, so a
+cycle or alias can reuse the copy even while it is pending. Install it
+in the old or survivor map after scanning. All pending buffers must be
+installed before identity hash repair. From-space remains allocated
+until forwarding is complete. The first
 identity hash assignment for a young key also records its address in a
 weak list. After tracing, visit just that list to move or discard the
 hash entries. Retain only keys copied into the next nursery. Promotions
@@ -91,7 +95,10 @@ never supplies a Lisp identity hash or selects buckets for user keys.
 A vector or instance card covers 512 bytes counted from its header. The remembered
 set holds pairs of old object address and card index. A minor collection
 rescans only these cards on existing old vectors and instances. Both promotion and
-rescan remember cards with surviving young references. Cons cards also
+rescan intersect each card with the layout's traced word range. Skip
+immediate fixnums and forward every remaining reference, even after
+finding a survivor. Remember the card once if any edge still points
+into the nursery. Cons cards also
 cover references to either kind of variable-sized object.
 
 The x86-64 vector store template resolves displacement, checks the

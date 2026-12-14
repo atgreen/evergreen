@@ -377,7 +377,7 @@ impl ConsSpace {
         let mut evacuation = Evacuation {
             objects: objects::Copies::default(),
             forward: vec![0; self.next],
-            work: Vec::with_capacity(self.next),
+            work: Vec::with_capacity(roots.len().min(self.next)),
             stats: Collection {
                 copied: 0,
                 promoted: 0,
@@ -405,7 +405,8 @@ impl ConsSpace {
         }
         for (value, card) in std::mem::take(&mut self.objects.dirty) {
             evacuation.stats.scanned_cards += 1;
-            evacuation.scan_slots(self, value, Some(card));
+            let obj = self.objects.old.remove(&value).unwrap();
+            evacuation.scan_slots(self, obj, true, Some(card));
         }
         while let Some(dest) = evacuation.work.pop() {
             match dest {
@@ -415,8 +416,8 @@ impl ConsSpace {
                     self.spare[i] = pair;
                 }
                 Destination::Old(i) => evacuation.scan_old(self, i),
-                Destination::Slots(value) => {
-                    evacuation.scan_slots(self, value, None);
+                Destination::Slots { obj, old } => {
+                    evacuation.scan_slots(self, obj, old, None);
                 }
             }
         }
@@ -468,7 +469,7 @@ impl ConsSpace {
 enum Destination {
     Young(usize),
     Old(usize),
-    Slots(usize),
+    Slots { obj: objects::Object, old: bool },
 }
 struct Evacuation {
     objects: objects::Copies,

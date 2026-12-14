@@ -557,16 +557,24 @@ impl Copies {
         let copy = source.clone();
         let target = copy.tagged();
         match copy {
-            Object::Double(_) => {}
+            Object::Double(_) | Object::Slots(_) => {}
             Object::String(_) => space.string_moves += 1,
             Object::PackedVector(_) => self.packed_moves += 1,
-            Object::Slots(_) => work.push(super::Destination::Slots(target)),
         }
         if !fresh {
             space.promoted += copy.bytes();
-            space.old.insert(target, copy);
-        } else {
+        }
+        // The worklist owns the buffer until its children are forwarded.
+        // Cycles use the forwarding map, never the destination map.
+        if matches!(copy, Object::Slots(_)) {
+            work.push(super::Destination::Slots {
+                obj: copy,
+                old: !fresh,
+            });
+        } else if fresh {
             self.survivors.insert(target, copy);
+        } else {
+            space.old.insert(target, copy);
         }
         self.forward.insert(value, target);
         *slot = target;
@@ -592,18 +600,11 @@ impl super::Evacuation {
     pub(super) fn scan_slots(
         &mut self,
         heap: &mut super::ConsSpace,
-        value: usize,
+        mut obj: Object,
+        old: bool,
         card: Option<usize>,
     ) {
-        // Move the buffer handle out while forwarding descendants. Its
-        // address is unchanged and forwarding is already published.
-        let old = heap.objects.old.contains_key(&value);
-        let mut obj = if old {
-            heap.objects.old.remove(&value)
-        } else {
-            self.objects.survivors.remove(&value)
-        }
-        .unwrap();
+        let value = obj.tagged();
         if card.is_none() {
             match obj.header().unwrap() as u32 {
                 SYMBOL_LAYOUT => self.stats.symbol_moves += 1,
@@ -612,15 +613,31 @@ impl super::Evacuation {
                 _ => self.stats.instance_moves += 1,
             }
         }
-        let size = obj.bounds().end;
-        let first = obj.bounds().start;
-        let start = card.map_or(first, |c| (c * WORDS_PER_CARD).max(first));
-        let end = card.map_or(size, |c| size.min((c + 1) * WORDS_PER_CARD));
-        for word in start..end {
-            let slot = obj.field(word - first).unwrap();
-            if self.forward_slot(heap, slot) && old {
-                heap.objects.dirty.insert((value, word / WORDS_PER_CARD));
+        let mut range = obj.bounds();
+        if let Some(c) = card {
+            range.start = range.start.max(c * WORDS_PER_CARD);
+            range.end = range.end.min((c + 1) * WORDS_PER_CARD);
+        }
+        let Object::Slots(storage) = &mut obj else {
+            unreachable!("only traced objects enter the slot worklist")
+        };
+        let words: &mut [Block] = storage;
+        // Cards start at the header, not at the first traced field.
+        // Scan every edge even after the first survivor on a card.
+        while range.start < range.end {
+            let c = range.start / WORDS_PER_CARD;
+            let end = range.end.min((c + 1) * WORDS_PER_CARD);
+            let mut remember = false;
+            for i in range.start..end {
+                let slot = &mut words[i / 2].0[i % 2];
+                if *slot & 1 != 0 {
+                    remember |= self.forward_slot(heap, slot);
+                }
             }
+            if old && remember {
+                heap.objects.dirty.insert((value, c));
+            }
+            range.start = end;
         }
         if old {
             heap.objects.old.insert(value, obj);

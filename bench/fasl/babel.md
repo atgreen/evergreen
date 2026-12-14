@@ -816,3 +816,14 @@ check included the ratios were 0.9849 (0.9703–0.9966) and 0.9904
 (0.9751–0.9990). Both runs used the same binaries and randomization
 seed. The small effect may depend on code placement. These runs do
 not establish a compile-time improvement.
+
+### Tracing object references
+
+[Collector measurements and the paired comparisons](gc.md#tracing-slot-buffers-by-card)
+cover the new card scan and evacuation worklist. Against 75661ab the
+combined change reduced median cached time from 489.4 to 470.8 ms in
+21 pairs. With first UTF-8 use included, medians fell from 493.4 to
+474.8 ms. A [separate CPU 3 comparison](babel-scan-cpu3.csv) gave
+five-run cached medians of 462.0 ms for EGCL and 150.1 ms for SBCL.
+Single clean requests including compilation took 12.83 and 1.51 s.
+All request times exclude startup.

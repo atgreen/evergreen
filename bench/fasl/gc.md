@@ -202,3 +202,55 @@ times and promoted 72,698 cons cells. Worklist tracing fell from
 including five major collections. GC took 2.94 and 2.07 seconds.
 These unpaired probes use elapsed time and include other activity
 on the machine. See also the [exclusive timings](babel-address-phases.csv).
+
+## Tracing slot buffers by card
+
+The collector computes the layout bounds once, skips fixnums and marks
+each old card at most once per scan. The worklist holds the copied
+buffer until scanning finishes. The destination map receives it once.
+This enlarges worklist entries, so initial capacity is limited to the
+smaller of root count and allocated cons count. A broad object graph
+can still grow the worklist beyond that estimate.
+
+Each Linux x86-64 CPU 3 comparison below used 21 randomized pairs of
+fresh processes with the pinned Babel sources. Ratios summarize
+within-pair times. Intervals are 95% bootstrap intervals for the median.
+
+| Change | Cached ASDF medians, ms | Paired ratio | Interval |
+|---|---:|---:|---:|
+| [Cards vs 75661ab](babel-scan-cards.csv) | 484.5 → 472.5 | 0.9947 | 0.9786–0.9998 |
+| [Worklist vs cards](babel-scan-worklist.csv) | 499.5 → 496.8 | 0.9913 | 0.9760–1.0183 |
+| [Both vs 75661ab](babel-scan-pairs.csv) | 489.4 → 470.8 | 0.9646 | 0.9567–0.9718 |
+
+Including the first UTF-8 round trip in the combined comparison gave
+493.4 and 474.8 ms, ratio 0.9647 (0.9571–0.9722). Other tests ran
+concurrently during the individual comparisons. The worklist result
+alone is inconclusive. Use the direct comparison for the combined
+effect. All three builds matched all 51 FASLs after excluding the
+build fingerprint in a separate CPU 6 run.
+
+[Collector samples](babel-scan-collections.csv) use the CPU 5 protocol
+above with allocation instrumentation. The cached columns give medians
+over three processes. Each collected eight times, promoted 72,075 cons
+cells and required no full trace. Clean columns are single observations.
+
+| Version | Cached trace | Cached GC | Clean GC | Clean pause p95 |
+|---|---:|---:|---:|---:|
+| 75661ab | 68.2 ms | 99.6 ms | 2.13 s | 33.8 ms |
+| Cards | 48.9 ms | 77.0 ms | 1.68 s | 26.3 ms |
+| Both | 44.7 ms | 72.1 ms | 1.71 s | 24.9 ms |
+
+The first combined probe used a three-character longer executable
+path and allocated six more cons cells in the other phase. Repeating
+with the same binary at a matched path length restored identical
+allocation counts. Both runs are included. These unpaired profiles
+do not establish a compilation speedup.
+
+GNU time on CPU 6 measured peak RSS in KiB for one clean process
+followed by three cached ones per binary, in the order shown.
+
+| Version | Clean | Cached |
+|---|---:|---|
+| 75661ab | 480704 | 133984, 135764, 134240 |
+| Cards | 476964 | 133436, 134384, 134960 |
+| Both | 477816 | 133836, 133692, 133716 |
