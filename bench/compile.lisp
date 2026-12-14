@@ -89,6 +89,23 @@
             (x64-loop-layout machine :origin (mod (- offset) 64) :boundary 64 :budget 63)))
         (emit-assigned-x64 machine))))
 
+;; Ubuntu's SBCL does not export SB-UNIX:CLOCK-GETTIME. On 64-bit
+;; Linux the two fields of struct timespec are native longs.
+#+linux
+(defun compile-monotonic-ns ()
+  (sb-alien:with-alien ((ts (array sb-alien:long 2)))
+    (unless (zerop (sb-alien:alien-funcall
+                    (sb-alien:extern-alien "clock_gettime"
+                        (function sb-alien:int sb-alien:int (* sb-alien:long)))
+                    1 (sb-alien:addr (sb-alien:deref ts 0)))) ; CLOCK_MONOTONIC
+      (error "clock_gettime failed"))
+    (+ (* (sb-alien:deref ts 0) 1000000000) (sb-alien:deref ts 1))))
+
+#-linux
+(defun compile-monotonic-ns ()
+  (multiple-value-bind (s n) (sb-unix:clock-gettime sb-unix:clock-monotonic)
+    (+ (* s 1000000000) n)))
+
 (defun compile-pair (path workload tier)
   ;; The host compiler is already loaded. Include target reading, lowering,
   ;; the required baseline bodies and any second-tier emission in this clock.
@@ -96,8 +113,7 @@
            ;; Each successive study enables one more general optimizer pass.
            (let ((order '("DIRECT4" "TEST4" "POLL4" "RANGE4" "PHI4" "BOUNDS4" "TIES4" "MATCH4")))
              (member tier (member first-tier order :test #'equal) :test #'equal)))
-         (now () (multiple-value-bind (s n) (sb-unix:clock-gettime sb-unix:clock-monotonic)
-                   (+ (* s 1000000000) n)))
+         (now () (compile-monotonic-ns))
          (baseline (core id)
            (emit-core-t1 core id 1)))
     (let* ((start (now)) (s (new-session)) (w (session-world s))
