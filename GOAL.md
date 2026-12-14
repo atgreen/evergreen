@@ -195,6 +195,32 @@ Keep existing regression tests running throughout.
    Check ASDF:ASDF-VERSION and UIOP package behavior, then run the
    two-file ASDF:LOAD-SYSTEM test with cold and warm caches.
 
+4. Load and use Babel through EGCL's ASDF (eg2-v6h2).
+
+   Run ocicl install babel and put the resulting ocicl/ tree on the
+   ASDF source registry. Load the unmodified Babel and Alexandria
+   sources. Support EGCL explicitly in trivial-features and report
+   the target's actual platform, word size and byte order.
+
+   Start with DEFMETHOD on existing ASDF generic functions. Preserve
+   their methods, recognize linked classes such as ASDF:TEST-OP and
+   evaluate EQL specializer forms at method definition time. Make
+   EVAL available to compiled ASDF code loading Alexandria.
+
+   Start the ASDF-enabled EGCL REPL with Babel unloaded. From CL-USER,
+   enter these forms in order in the same session:
+
+   (asdf:load-system :babel)
+   (defparameter *bytes* (babel:string-to-octets "Héλ🌲" :encoding :utf-8))
+   (babel:octets-to-string *bytes* :encoding :utf-8)
+
+   ASDF must discover and load Babel and its dependencies. The reader
+   must resolve BABEL's exported symbols on the next input. Verify that
+   *bytes* contains (72 195 169 206 187 240 159 140 178) and the final
+   form returns "Héλ🌲". Run tests/asdf/babel.lisp as REPL input in
+   fresh processes with cold and warm caches, without a host Lisp.
+   Both sessions must finish without errors.
+
 Proceed through the staged release milestones defined in
 docs/compiler.md.
 
@@ -472,6 +498,8 @@ self-hosting, independently usable Common Lisp implementation that:
 - Provides a persistent self-hosted REPL with a package-aware prompt.
 - Loads the supplied lisp/asdf.lisp unmodified and passes the cold
   and warm two-file system tests.
+- Runs (asdf:load-system :babel) at the EGCL prompt and calls Babel's
+  public UTF-8 functions directly in that session, with cold and warm caches.
 - Supports both native compilation tiers and verified transitions.
 - Passes the documented correctness and conformance gates.
 - Meets the documented platform and distribution requirements.
