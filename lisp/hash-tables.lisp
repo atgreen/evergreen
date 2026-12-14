@@ -45,9 +45,11 @@
           (%mix (%equal-hash (car key) (- depth 1))
                 (%equal-hash (cdr key) (- depth 1))))
       (if (stringp key)
-          (let ((hash (length key)))
-            (dotimes (i (length key) hash)
-              (setf hash (%mix hash (char-code (char key i))))))
+          ;; Same 32-bit recurrence as %MIX, without a call per character.
+          (let* ((n (length key)) (hash n))
+            (dotimes (i n hash)
+              (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
+                (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
           (%key-hash key))))
 
 ;; Strings and vectors of characters can be EQUALP. Sample both the

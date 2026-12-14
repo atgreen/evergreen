@@ -799,3 +799,20 @@ and 156.4 ms for SBCL. One clean build each took 14.01 and 1.56 s.
 Other tests ran on this host. Use the paired observations to assess
 the change, and draw no conclusion about compilation speed from
 these individual builds.
+
+### EQUAL string keys
+
+The compiler and package tables use EQUAL on string keys. Keeping
+the length and the 32-bit hash recurrence in the loop saves a call
+to %MIX per character. A build_pair.py check on CPU 6 matched all
+51 FASLs except for the compiler fingerprint.
+
+Two Linux x86-64 CPU 3 runs against ccb170d used 21 randomized pairs
+each. The [first](babel-mix-pairs.csv) gave median cached requests of
+511.9 and 510.1 ms with median paired ratio 0.9851 (95% bootstrap
+interval 0.9704–0.9970). The [repeat](babel-mix-repeat.csv) gave
+514.7 and 503.6 ms, ratio 0.9906 (0.9755–0.9992). With the first UTF-8
+check included the ratios were 0.9849 (0.9703–0.9966) and 0.9904
+(0.9751–0.9990). Both runs used the same binaries and randomization
+seed. The small effect may depend on code placement. These runs do
+not establish a compile-time improvement.

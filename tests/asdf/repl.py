@@ -81,6 +81,15 @@ with tempfile.TemporaryDirectory() as directory:
   (gethash (list (vector #\s #\U #\N)) h))
 """)
     assert output == ["42", "T"], output
+    # Independent string keys must still match after the table grows.
+    output = run("""(let ((h (make-hash-table :test #'equal :size 1))
+      (s "Héλ🌲-a-long-name-that-wraps-the-hash"))
+  (setf (gethash "" h) 2 (gethash s h) 40)
+  (dotimes (i 64) (setf (gethash i h) i))
+  (list (+ (gethash (make-string 0) h) (gethash (copy-seq s) h))
+        (gethash (string-upcase s) h)))
+""")
+    assert output == ["(42 NIL)"], output
     output = run("""(defgeneric demo (x))
 (list (type-of *) (eq * (fdefinition 'demo)) (typep * 'generic-function) (typep * 'standard-object))
 (defmethod demo :before ((x integer)) x)
