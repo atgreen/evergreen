@@ -81,3 +81,41 @@ GC took 15.37 s outside loads and 2.38 s inside them. Output took
 92 ms plus 127 ms for the checksum. These exclusive times include
 work across the dependency tree. They do not isolate the cost of
 compiling Babel alone.
+
+## Forced SBCL compilation audit
+
+The original 1.50 s empty-cache measurement was a single request.
+An independent [five-run check](sbcl-force.csv) used GNU time around
+each SBCL process and Lisp TIME around ASDF:LOAD-SYSTEM with
+`:force :all`. SBCL started with no init files, an empty HOME and
+a registry restricted to the pinned tree. Each process checked that
+the packages were initially absent. The driver matched each distinct
+source in the compiler log to a new FASL in that run's HOME. Source
+pages could be in the OS file cache. No installed FASLs were reused
+for these three libraries.
+
+| System | Files | Median ASDF | Median whole process | Whole process range |
+|---|---:|---:|---:|---:|
+| Babel including dependencies | 51 | 1.620 s | 1.68 s | 1.65–1.72 s |
+| Alexandria alone | 22 | 0.323 s | 0.38 s | 0.35–0.39 s |
+
+Of the 51 files, 28 were Babel, 22 Alexandria and one Trivial
+Features (tf-sbcl.lisp). All five runs verified the UTF-8 round trip.
+The port emits seven style warnings including an undefined reference
+to BABEL-ENCODINGS::HANDLE-ERROR. This workload exercises valid input.
+SBCL's bundled ASDF was already loaded for the inner measurement.
+The outer measurement includes startup, loading ASDF, the checks and
+shutdown. Another EGCL benchmark ran on CPU 3 during these checks.
+
+Reproduce from the repository root. The audit keeps compiler logs
+and output files under the printed build directory.
+
+```sh
+taskset -c 4 python3 bench/fasl/sbcl_force.py babel
+taskset -c 4 python3 bench/fasl/sbcl_force.py alexandria
+taskset -c 4 python3 bench/fasl/alexandria.py --mode direct --impl sbcl --samples 5
+```
+
+The [direct Alexandria control](alexandria-direct-sbcl.csv) timed
+COMPILE-FILE including writes separately from loading dependencies.
+Median compilation across the 22 files was 264 ms.
