@@ -77,6 +77,7 @@ with tempfile.TemporaryDirectory() as directory:
     # Load native modifier binders without source or a live compiler session.
     provider = work / "modifier.lisp"
     provider.write_text("""(declaim (special *modifier-value*))
+(define-setf-expander alias-place (place &environment env) (get-setf-expansion place env))
 (define-modify-macro adjust (&optional (amount 1 supplied) &rest more) +)
 """)
     assert run('(progn (compile-file "modifier.lisp") :compiled)\n') == [":COMPILED"]
@@ -85,7 +86,7 @@ with tempfile.TemporaryDirectory() as directory:
 (defun current-value () *modifier-value*)
 (let ((*modifier-value* 39))
   (adjust *modifier-value*)
-  (adjust *modifier-value* 1 1)
+  (adjust (alias-place *modifier-value*) 1 1)
   (current-value))
 """)
     assert output == ["T", "CURRENT-VALUE", "42"], output

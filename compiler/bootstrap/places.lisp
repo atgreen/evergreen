@@ -110,7 +110,9 @@
             (let ((*gensym-counter* (symbol-value counter)))
               (prog1 (gensym prefix) (setf (symbol-value counter) *gensym-counter*))))))
   (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
-        (lambda (place &optional env) (target-place s place (checked-environment s env)))))
+        (lambda (place &optional env)
+          (let ((view (checked-environment s env)))
+            (target-place (environment-session view) place view)))))
 
 (defun getf-expansion (s form env putf)
   (destructuring-bind (op place indicator &optional default) form
