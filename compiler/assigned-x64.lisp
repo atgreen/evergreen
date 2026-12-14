@@ -372,7 +372,8 @@
           (x64-rr c #x89 0 (aref args (third ret)))
           (unless (= arity 1) (egcl.abi::octets c #xb9 1 0 0 0))
           (funcall epilogue #xf8)
-          (egcl.abi::mark-label c normal))))))
+          (egcl.abi::mark-label c normal)
+          (first test))))))
 
 (defun x64-call-forwards (machine schedule ops self-sites)
   ;; Bypass a dead argument home when the preceding checked operation

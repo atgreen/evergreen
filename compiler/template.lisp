@@ -995,6 +995,7 @@
             (loop repeat count do (octets code #x90))))))))
 
 (defvar *frameless-returns* t "Allow a verified register-only return before x64 frame setup.")
+(defvar *reuse-entry-test* t "Reuse the entry comparison on the framed fixnum path.")
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
@@ -1095,7 +1096,8 @@
                (emit flag #x48 #x8d #x65 0 #x5d #xc3)))
       (let ((args (vector +x64-args-0+ +x64-args-1+ +x64-args-2+
                           +x64-args-3+ +x64-args-4+ +x64-args-5+))
-            (prefix (and early-return *frameless-returns* (not minimum) (<= 1 arity 6))))
+            (prefix (and early-return *frameless-returns* (not minimum) (<= 1 arity 6)))
+            (entry-test nil))
         (when prefix
           ;; All three short branches land on the unchanged prologue.
           ;; There are no fixups, safepoints or stack writes in this span.
@@ -1105,7 +1107,8 @@
                      (emit (- cc 16) (- end (pc c) 2))))
               (emit-arity-check c arity)
               (miss #x85 nil)
-              (funcall early-return c args #'miss (lambda (flag) (emit flag #xc3)))
+              (setf entry-test
+                    (funcall early-return c args #'miss (lambda (flag) (emit flag #xc3))))
               (assert (= end (pc c))))))
         (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec)
         (little c frame 4)
@@ -1317,22 +1320,29 @@
                  (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8))
                (branch (if (eq op :short-group) #x82 #x83) target)))
             (:branch-real-ge
-             ;; Both edges produce signed comparison flags. The noncollecting
-             ;; real comparison helper returns the tagged order in RAX.
              (destructuring-bind (a b done) operands
-               (let ((fast (gensym)) (decide (gensym)))
+               (let ((fast (gensym)) (decide (gensym))
+                     (tested (and *reuse-entry-test* (eql id entry-test))))
                  (load-home 6 a)
+                 ;; The prefix returned every fixnum below the literal.
+                 ;; Arity errors have already branched away. Only non-fixnums
+                 ;; still need the helper, which returns tagged order in RAX.
+                 (when tested
+                   (emit #x40 #xf6 #xc6 +fixnum-mask+)
+                   (branch #x84 done))
                  (load-home 2 b)
-                 (emit #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
-                 (branch #x84 fast)
+                 (unless tested
+                   (emit #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
+                   (branch #x84 fast))
                  (emit #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
                        #x49 #x83 #x7f +exec-pending+ 0)
                  (branch #x85 transfer)
                  (emit #x48 #x85 #xc0)
-                 (branch nil decide)
-                 (mark-label c fast)
-                 (emit #x48 #x39 #xd6)
-                 (mark-label c decide)
+                 (unless tested
+                   (branch nil decide)
+                   (mark-label c fast)
+                   (emit #x48 #x39 #xd6)
+                   (mark-label c decide))
                  (decision #x8d done id))))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands

@@ -1057,6 +1057,14 @@ clears carry and returns. On every miss all registers and the stack
 are intact at the usual prologue. The full path repeats the arity
 check and handles numeric fallback, including real comparison.
 
+For the exact `:branch-real-ge` tested by the prefix, a fixnum reaching
+the framed comparison must take the branch. Every smaller fixnum has
+already returned. Retest only the argument tag and jump to the original
+edge, including any scheduled moves. Keep the literal definition and
+both homes intact for the numeric helper and later uses. A non-fixnum
+can take either edge, so this proof gives no type guarantee at the
+branch target. Framed-only entries retain the full comparison.
+
 The verifier recognizes the exact 23-byte unary or 28-byte multi-argument
 sequence. Both test and comparison must read the same supplied register.
 The return register must also be supplied. All short branches target

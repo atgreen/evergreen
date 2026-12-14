@@ -90,15 +90,21 @@ fn automatic_arithmetic_promotion() {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/real-fib.lisp"
     );
-    for (tier, disabled, guards, deopts) in [
-        ("auto", "0", 4, 12),
-        ("auto", "1", 2, 12),
-        ("auto-generic", "0", 0, 0),
+    for (tier, disabled, framed, guards, deopts) in [
+        ("auto", "0", false, 4, 12),
+        ("auto", "1", false, 2, 12),
+        ("auto", "1", true, 2, 12),
+        ("auto-generic", "0", false, 0, 0),
     ] {
         // Short run exceeds 1024 entries but lacks enough type evidence.
         let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
             .env("EGCL_DUMP_PROMOTIONS", "1")
             .env("EGCL_DISABLE_DIRECT_SELF_CALLS", disabled)
+            .env("EGCL_DISABLE_ENTRY_REUSE", "0")
+            .env(
+                "EGCL_DISABLE_FRAMELESS_RETURNS",
+                if framed { "1" } else { "0" },
+            )
             .env("EGCL_T2_OFFSET", "16")
             .env("EGCL_GC_STRESS", "0")
             .current_dir(std::env::temp_dir())
@@ -119,6 +125,8 @@ fn automatic_arithmetic_promotion() {
         };
         assert_eq!(log.matches("  mov rdi,rax").count(), calls, "{log}");
         assert_eq!(log.matches("-> +0006").count(), calls, "{log}");
+        // Only the frameless entry proves the fixnum outcome here.
+        assert_eq!(log.contains("  cmp rsi,rdx"), framed, "{log}");
         assert_eq!(
             log.matches("  jo ").count(),
             if tier == "auto" { 1 } else { 3 },

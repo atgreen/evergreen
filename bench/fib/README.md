@@ -224,6 +224,39 @@ partner. In the first attempt the outlier went the opposite way.
 All samples are retained. The revised placement bootstrap interval
 [0.704, 1.002] includes parity. There is no demonstrated timing win.
 
+### Reusing the entry comparison
+
+Run `python3 bench/fib/auto.py 6 --reuse > build/reuse.csv` and
+`python3 bench/fib/pairs.py build/reuse.csv`. Both modes have the same
+frameless entry and guarded direct recursion. The repeat control sets
+`EGCL_DISABLE_ENTRY_REUSE=1`. The older placement controls also set it
+to preserve their original comparison.
+
+For FIB(27), count instructions along the installed integer path,
+including both recursive call instructions but counting callees separately.
+These are assembly counts, independent of timing and hardware counters.
+The root adds two arity instructions. Each of the 317,811 leaves takes
+seven instructions from +0006. The 317,810 internal invocations take
+these inclusive spans in execution order.
+
+| Mode | Spans in hex | Per internal invocation | Total | Text bytes |
+| --- | --- | ---: | ---: | ---: |
+| Repeat | 0006–0010, 0017–0077, 009c–009f, 022e–0235, 00b8–018d | 71 | 24,789,189 | 570 |
+| Reuse | 0006–0010, 0017–006e, 0224–022b, 00ae–0183 | 66 | 23,200,139 | 560 |
+
+The [Linux x86-64 run](auto-reuse-x64.csv) used CPU 6, both orders at
+each of four offsets, and the same undeclared source for speed-3 SBCL.
+All eight pairs favored reuse. The median paired ratio was 0.928 on CPU
+and 0.936 on wall time. Two repeat processes took 4.072 and 4.395 ms
+of CPU time. Those outliers pull the geometric CPU ratio down to 0.787
+with a descriptive placement bootstrap interval of [0.668, 0.926].
+The sample is too small to estimate how often such outliers recur.
+
+| Median of process medians | Repeat | Reuse | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 2.130 | 1.983 | 1.637 |
+| Wall ms | 2.160 | 2.009 | 1.641 |
+
 ## Declared argument with forced compilation
 
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the

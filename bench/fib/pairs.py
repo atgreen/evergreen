@@ -1,4 +1,4 @@
-"""Summarize auto.py --pairs or --frames CSV. One process contributes one median."""
+"""Summarize paired auto.py CSV. One process contributes one median."""
 from collections import defaultdict
 import csv
 import itertools
@@ -19,6 +19,7 @@ def summarize(rows, metric):
     by_offset = defaultdict(list)
     times = defaultdict(list)
     baseline, candidate = (("framed", "frameless") if "framed" in runs[0, 0]
+                           else ("repeat", "reuse") if "repeat" in runs[0, 0]
                            else ("indirect", "direct"))
     for (pair, offset), modes in sorted(runs.items()):
         expected = [candidate, baseline] if pair % 2 else [baseline, candidate]
