@@ -26,7 +26,7 @@
                                todo)
           do (cond (ready
                     (push ready ordered)
-                    (setf todo (delete ready todo)))
+                    (setf todo (remove ready todo)))
                    (t
                     (let ((saved (caar todo)))
                       (push (list '(:scratch) saved) ordered)
