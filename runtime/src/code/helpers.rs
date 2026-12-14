@@ -225,12 +225,19 @@ impl Arena {
         if pc.wrapping_sub(self.code.base.as_ptr().addr()) < self.code.next {
             self.collections.set(self.collections.get() + 1);
         }
-        for (slot, value) in self.roots().zip(values) {
+        for (slot, value) in self.gc_roots().zip(values) {
             if slot.load(Ordering::Relaxed) != *value {
                 slot.store(*value, Ordering::Relaxed);
                 self.moves.set(self.moves.get() + 1);
             }
         }
+    }
+
+    // Runtime symbol cells live outside the image literal pool. Include
+    // both the ordinary function and its SETF writer during relocation.
+    pub(super) fn gc_roots(&self) -> impl Iterator<Item = &AtomicUsize> {
+        self.roots()
+            .chain(self.functions.values().flat_map(|pair| pair.iter()))
     }
 
     pub(super) fn roots(&self) -> impl Iterator<Item = &AtomicUsize> {

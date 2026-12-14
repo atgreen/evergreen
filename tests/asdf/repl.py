@@ -71,6 +71,47 @@ with tempfile.TemporaryDirectory() as directory:
 (read-forward)
 """) == ["T", "*FORWARD-VALUE*", "*FORWARD-VALUE*", "42"]
 
+    # A nested DEFUN publishes only when reached. Keep its captured state
+    # alive through collection and retain the old callable across redefinition.
+    assert run("""
+(unless (fboundp 'compile-file-pathname) (defun compile-file-pathname (pathname) (make-pathname :defaults pathname :type "o")))
+(defun existing () 11)
+(unless (fboundp 'existing) (defun existing () 12))
+(existing)
+(defmacro install-adder (name) `(defun ,name (&optional (n 1)) "documentation" (return-from ,name (incf total n))))
+(defun install (total) (install-adder adder))
+(install 40)
+(defun invoke () (adder))
+(dotimes (i 300000) (cons i i))
+(invoke)
+(defparameter *saved* #'adder)
+(install 10)
+(list (invoke) (funcall *saved*))
+(fmakunbound 'adder)
+(fboundp 'adder)
+(install 20)
+(invoke)
+(let ((x 2)) (defun (setf writable) (v) (+ x v)))
+(funcall #'(setf writable) 40)
+""") == [
+        "NIL", "EXISTING", "NIL", "11", "INSTALL-ADDER", "INSTALL", "ADDER",
+        "INVOKE", "NIL", "41", "*SAVED*", "ADDER", "(11 42)", "ADDER",
+        "NIL", "ADDER", "21", "(SETF WRITABLE)", "42",
+    ]
+
+    fallback = work / "fallback.lisp"
+    fallback.write_text("(let ((base 40)) (unless (fboundp 'fallback) "
+                        "(defun fallback (x) (+ base x))))")
+    assert run("""(progn (compile-file "fallback.lisp") (fboundp 'fallback))""") == ["NIL"]
+    fallback.unlink()
+    assert run("""
+(load "fallback.fasl")
+(fallback 2)
+(defun fallback (x) x)
+(load "fallback.fasl")
+(fallback 2)
+""") == ["T", "42", "FALLBACK", "T", "2"]
+
     # Query the global environment even from code installed before a
     # definition. A writer has its own cell and local functions do not count.
     assert run("""
@@ -144,6 +185,72 @@ with tempfile.TemporaryDirectory() as directory:
     custom.unlink()
     assert run('(load "answer.fasl")\n(read-answer)') == ["T", "42"]
 
+    # A worker gets fresh dynamic bindings but captures shared lexical
+    # cells. Nested calls park two callers. Include a tail-position call.
+    assert run("""
+(defvar *child-value* 10)
+(let ((*child-value* 17) (shared (list 1)))
+  (list (egcl-prim::%call-on-worker
+          (lambda ()
+            (setf (car shared) (+ *child-value* 32))
+            (values shared 99)))
+        *child-value* (car shared)))
+(egcl-prim::%call-on-worker (lambda () (values)))
+(egcl-prim::%call-on-worker (lambda () (egcl-prim::%call-on-worker (lambda () 42))))
+(defun worker-answer (x) (egcl-prim::%call-on-worker (lambda () (+ x 2))))
+(worker-answer 40)
+""") == ["*CHILD-VALUE*", "((42) 17 42)", "NIL", "42", "WORKER-ANSWER", "42"]
+
+    # Timeout leaves the worker joinable. A NIL result is distinguishable
+    # from a timeout. The final unjoined worker must not keep the CLI alive.
+    assert run("""
+(eq (find-package :egcl-thread) (find-package :egcl-threads))
+(egcl-thread:current-thread)
+(egcl-thread:all-threads)
+(defparameter *gate* (list nil))
+(defparameter *child* (egcl-thread:make-thread (lambda () (loop until (car *gate*) do (egcl-thread:thread-yield)) (values (list (not (eq 0 (egcl-thread:current-thread))) 42) 99)) :name "answer"))
+(list (egcl-thread:thread-name *child*) (egcl-thread:thread-alive-p *child*) (length (egcl-thread:all-threads)))
+(multiple-value-list (egcl-thread:join-thread *child* :timeout 0))
+(multiple-value-list (egcl-thread:join-thread *child* :timeout 0.005))
+(setf (car *gate*) t)
+(multiple-value-list (egcl-thread:join-thread *child* :timeout 2))
+(egcl-thread:thread-alive-p *child*)
+(multiple-value-list (egcl-thread:join-thread (egcl-thread:make-thread (lambda () nil))))
+(defun worker-function () 42)
+(multiple-value-list (egcl-thread:join-thread (egcl-thread:make-thread 'worker-function)))
+(handler-case (egcl-thread:join-thread (egcl-thread:current-thread)) (error () :self))
+(handler-case (egcl-thread:join-thread *child* :timeout -1) (type-error () :invalid))
+(defvar *local* 10)
+(defun spawn (n) (egcl-thread:make-thread (lambda () (let ((*local* (+ n *local*)) (x nil)) (dotimes (i 100000) (setq x (cons i *local*)) (when (= (mod i 20000) 0) (egcl-thread:thread-yield))) x))))
+(let ((*local* 90)) (list (mapcar #'egcl-thread:join-thread (mapcar #'spawn '(1 2 3 4))) *local*))
+(egcl-thread:join-thread (egcl-thread:make-thread (lambda () (egcl-thread:join-thread (egcl-thread:make-thread (lambda () 42))))))
+(handler-case (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (error "bad")))) (error () :caught))
+(progn (egcl-thread:make-thread (lambda () (loop (egcl-thread:thread-yield)))) :unjoined)
+(egcl-thread:thread-yield)
+""") == ["T", "0", "(0)", "*GATE*", "*CHILD*", '("answer" T 2)',
+        "(NIL NIL)", "(NIL NIL)", "T", "((T 42) T)", "NIL", "(NIL T)",
+        "WORKER-FUNCTION", "(42 T)", ":SELF", ":INVALID", "*LOCAL*", "SPAWN",
+        "(((99999 . 11) (99999 . 12) (99999 . 13) (99999 . 14)) 90)",
+        "42", "T", ":CAUGHT", ":UNJOINED", "NIL"]
+
+    # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
+    # primitives as literals, symbolic designators and saved FASL entries.
+    assert run("""
+(mapcar #'fboundp '(aref row-major-aref svref char schar))
+(defun my-aref (a &rest args) (apply #'aref a args))
+(my-aref #(11 42) 1)
+(handler-case (my-aref #(11) 1) (type-error () :bounds))
+(funcall #'aref #(42) 0)
+(apply 'aref #(42) '(0))
+(mapcar (lambda (fn) (funcall fn #(11 42) 1)) (list #'aref #'row-major-aref #'svref))
+(mapcar (lambda (fn) (char-code (funcall fn "ab" 1))) (list #'char #'schar))
+""") == ["(T T T T T)", "MY-AREF", "42", ":BOUNDS", "42", "42", "(42 42 42)", "(98 98)"]
+    access = work / "access.lisp"
+    access.write_text("(defun access (a &rest args) (apply #'aref a args))")
+    run('(compile-file "access.lisp")')
+    access.unlink()
+    assert run('(load "access.fasl")\n(access #(11 42) 1)') == ["T", "42"]
+
     # The resident REPL catches ERROR. Explicit debugger entry bypasses
     # handlers and lets the hook select a restart before unwinding.
     session = subprocess.run([binary], cwd=work, env=env, text=True, input="""
@@ -156,6 +263,38 @@ with tempfile.TemporaryDirectory() as directory:
 """, capture_output=True, timeout=90)
     assert session.returncode == 0 and session.stderr.splitlines() == ["caught"], session
     assert session.stdout.splitlines() == ["42", "NIL"], session
+
+    # ANSI rt-package.lsp exports symbols through a dynamically rebound
+    # *PACKAGE*. A later client must inherit the provider's macro symbol.
+    assert run("""
+(defpackage :probe-provider (:use :cl))
+(let ((*package* (find-package :probe-provider)))
+  (export (mapcar #'intern '("CHECK-IT" "OTHER")))
+  (list (nth-value 1 (find-symbol "CHECK-IT"))
+        (find-symbol "OTHER" :cl-user)
+        (eq (symbol-package (intern "EXPLICIT" :cl-user)) (find-package :cl-user))))
+(find-symbol "CHECK-IT")
+(in-package :probe-provider)
+(defmacro check-it (x) `(+ ,x 1))
+(defpackage :probe-client (:use :cl :probe-provider))
+(in-package :probe-client)
+(check-it 41)
+""") == [
+        "NIL", "(:EXTERNAL NIL T)", "NIL", "NIL", '"PROBE-PROVIDER"',
+        "CHECK-IT", "NIL", '"PROBE-CLIENT"', "42",
+    ]
+
+    # Physical pathnames keep their original relative spelling in the
+    # literal pool. Load with neither the source nor a matching file.
+    paths = work / "paths.lisp"
+    paths.write_text('(defun saved-path () #P"sandbox/λ.txt")\n'
+                     '(defparameter *saved-dir* #P"sandbox/")\n')
+    run('(compile-file "paths.lisp")')
+    paths.unlink()
+    assert run("""
+(load "paths.fasl")
+(list (pathnamep (saved-path)) (namestring (saved-path)) (namestring *saved-dir*))
+""") == ["T", '(T "sandbox/λ.txt" "sandbox/")']
 
     # Condition readers and class lookup must share an identity even
     # when only the FASL survives into a new process.

@@ -21,7 +21,7 @@ for file in "${cases[@]}"; do
                     (handler-case (dolist (v (multiple-value-list (eval form)))
                                     (prin1 v) (terpri))
                       (error () (write-line "ERROR")))))' 2>/dev/null)
-    actual=$(timeout 300 "$egcl" <"$file" 2>&1 | sed 's/^egcl: .*/ERROR/')
+    actual=$(timeout 300 "$egcl" --no-sysinit --no-userinit <"$file" 2>&1 | sed 's/^egcl: .*/ERROR/')
     if [[ "$expected" == "$actual" ]]; then
         echo "PASS $file"
     else

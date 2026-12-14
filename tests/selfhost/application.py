@@ -34,6 +34,7 @@ for executable in (False, True):
         source.write_text("""
 (defparameter *state* (list 40))
 (defun removed () 99)
+(defun saved-delta () 99)
 (defun initialize () (egcl::%exit 98))
 (fmakunbound 'initialize)
 (defun initialize ()
@@ -44,12 +45,15 @@ for executable in (False, True):
   (fmakunbound 'removed)
   (write-string "saving")
   (push 'initialize egcl-ext:*init-hooks*)
-  (let ((delta 1))
+  ;; Replace an image binding with a closure, then restore it in a
+  ;; different process with only the symbol keeping its capture alive.
+  (let ((delta 1)) (defun saved-delta () delta))
+  (let ((delta (lambda () (saved-delta))))
     (unwind-protect
         (egcl-ext:save-lisp-and-die #P"saved" :executable EXEC-P :application t
           :toplevel (lambda ()
                       (write-string (car (last (egcl-ext:raw-command-line-arguments))))
-                      (egcl::%exit (+ delta (car *state*)))))
+                      (egcl::%exit (+ (funcall delta) (car *state*)))))
       (write-string "cleanup"))))
 """.replace("EXEC-P", "t" if executable else "nil"))
         run([binary, "--cold-file", image, source], 0, "savingcleanup")

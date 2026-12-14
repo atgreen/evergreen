@@ -136,7 +136,7 @@ slots. Assign each ID before following any edge, including backedges."
   (let* ((base (if (consp name) (second name) name))
          (pkg (and (symbolp base) (symbol-package base)))
          (home (and pkg (public-package-name (session-world s) pkg))))
-    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-CLTL2")
+    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-CLTL2")
                            :test #'equal)))))
 
 (defun library-binding (s name)
@@ -146,6 +146,11 @@ slots. Assign each ID before following any edge, including backedges."
                (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
                (member (symbol-name name) '("%EXIT" "%SAVE-IMAGE") :test #'equal))
       (return-from library-binding (condition-symbol s (symbol-name name))))
+    (when (and (symbolp name) (world-package-library w)
+               (eq (symbol-package name) (gethash "EGCL-THREAD" (world-packages w)))
+               (member (symbol-name name) '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD") :test #'equal))
+      (return-from library-binding
+        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-FFI" (world-packages w)))
                (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "LOAD-FOREIGN-LIBRARY" "FOREIGN-SYMBOL-POINTER" "FOREIGN-CALL") :test #'equal))
@@ -275,6 +280,8 @@ slots. Assign each ID before following any edge, including backedges."
            (packages (world-package-library (session-world s)))
            (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" (lookup-package (session-world s) "EGCL-PRIM")))
            (copy-octets (find-symbol "COPY-OCTETS" (lookup-package (session-world s) "EGCL-PRIM")))
+           (thread-op (when packages (intern "%THREAD-OP" packages)))
+           (run-worker (intern "%CALL-ON-WORKER" (lookup-package (session-world s) "EGCL-PRIM")))
            (adler (find-symbol "ADLER32-BLOCK" (lookup-package (session-world s) "EGCL-PRIM")))
            (installer (find-symbol "INSTALL-CODE" (lookup-package (session-world s) "EGCL-PRIM")))
            (numeric-primitives
@@ -969,6 +976,17 @@ slots. Assign each ID before following any edge, including backedges."
                 (unless (= (length x) 6)
                   (error "COPY-OCTETS needs target, offset, source, offset and count"))
                 (apply #'new :install-code 2 (inputs (cdr x) vars)))
+               ((and thread-op (eq (car x) thread-op))
+                (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
+                  (when (eql (second x) 6) (emit :poll))
+                  result))
+               ((eq (car x) run-worker)
+                ;; The buffer helper only stages a request. Transfer the
+                ;; heap at the mapped poll and consume the rooted result.
+                (destructuring-bind (thunk) (cdr x)
+                  (new :process-env 31 (expr thunk vars))
+                  (emit :poll)
+                  (new :process-env 32)))
                ((eq (car x) adler)
                 (unless (= (length x) 5)
                   (error "ADLER32-BLOCK needs octets, start, end and checksum"))
@@ -1196,7 +1214,7 @@ slots. Assign each ID before following any edge, including backedges."
                (when (eq name (standard-name s "FMAKUNBOUND"))
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
-               (when (and name (not (eq name pinned-index)) (not (eq name installer)) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+               (when (and name (not (eq name thread-op)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer)) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
@@ -1650,7 +1668,12 @@ slots. Assign each ID before following any edge, including backedges."
                  (tag-kind s name #'second)
                  (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR") :test #'equal))
              (body (list x) (list name x)))
-            ((member name '(cons eq)) (body (list x y) (list name x y)))))))
+            ;; Array access currently supports one subscript. Use the
+            ;; direct operator in each adapter to preserve its checks.
+            ((or (member name '(cons eq))
+                 (member (symbol-name name)
+                         '("AREF" "ROW-MAJOR-AREF" "SVREF" "CHAR" "SCHAR") :test #'equal))
+             (body (list x y) (list name x y)))))))
 
 (defun forward-result-calls (core)
   ;; No intervening cleanup, binding restoration or poll needs a saved

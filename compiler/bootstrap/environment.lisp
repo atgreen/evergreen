@@ -154,7 +154,18 @@
 
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
-    (cond ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
+    (cond ((and (eq op (standard-name s "DEFUN"))
+                (world-package-library (session-world s)))
+           ;; Top-level definitions have their own compile/load protocol.
+           ;; Here only executing this expression installs the global binding.
+           (destructuring-bind (operator name parameters &rest body) form
+             (declare (ignore operator))
+             (check-target-function-name s name)
+             `(,(intern "%PUBLISH-FUNCTION" (world-package-library (session-world s)))
+               ',name
+               (function (lambda ,parameters
+                           ,@(named-function-body name body (standard-name s "BLOCK")))))))
+          ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
            (local-function-form s form))
           ((null functions) form)
           ((eq op 'function)
@@ -505,6 +516,8 @@
 
 (defun parse-format-plan (control)
   ;; NIL is a valid empty plan. The second value distinguishes a decline.
+  ;; An empty ~{~} takes its body from an argument, which plans cannot.
+  (when (search "~{~}" control) (return-from parse-format-plan nil))
   (let ((ops nil) (start 0) (nest nil))
     (flet ((literal (end)
              (when (< start end) (push (subseq control start end) ops))))

@@ -89,6 +89,14 @@ struct Record {
 }
 
 #[derive(Default)]
+pub(super) struct Local {
+    tokens: Tokens,
+    bindings: Table,
+    records: Vec<Record>,
+    target: usize,
+}
+
+#[derive(Default)]
 pub(super) struct Chain<'a> {
     tokens: Tokens,
     bindings: Table,
@@ -116,6 +124,15 @@ impl<'a> Chain<'a> {
         }
     }
 
+    // Only one native stack owns the shared chain at a time. Leave the
+    // globals and property lists in place when switching execution.
+    pub(super) fn swap_local(&mut self, local: &mut Local) {
+        std::mem::swap(&mut self.tokens, &mut local.tokens);
+        std::mem::swap(&mut self.bindings, &mut local.bindings);
+        std::mem::swap(&mut self.records, &mut local.records);
+        std::mem::swap(&mut self.target, &mut local.target);
+    }
+
     fn index(&self, symbol: usize) -> Option<usize> {
         let base = self.symbols.as_ptr().addr() + HEAP_TAG as usize;
         let offset = symbol.checked_sub(base)?;
@@ -140,8 +157,21 @@ impl<'a> Chain<'a> {
         })
     }
 
-    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.records
+    // A parked execution keeps its private bindings and control records.
+    // The running execution alone owns the shared globals and plists.
+    pub(super) fn child(&mut self) -> Chain<'_> {
+        Chain::new(self.globals, self.symbols, self.plists, self.writers)
+    }
+
+    pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        Self::dynamic_roots(&mut self.records, &mut self.bindings)
+    }
+
+    fn dynamic_roots<'r>(
+        records: &'r mut [Record],
+        bindings: &'r mut Table,
+    ) -> impl Iterator<Item = &'r mut usize> {
+        records
             .iter_mut()
             .flat_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => std::slice::from_mut(tag),
@@ -149,7 +179,11 @@ impl<'a> Chain<'a> {
                 Kind::Fresh(pair) => pair.as_mut_slice(),
                 _ => &mut [],
             })
-            .chain(self.bindings.roots())
+            .chain(bindings.roots())
+    }
+
+    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        Self::dynamic_roots(&mut self.records, &mut self.bindings)
             .chain(self.plists.iter_mut())
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
     }
@@ -264,16 +298,22 @@ pub(super) unsafe extern "C" fn symbol_cell(
                     .as_ptr_range()
                     .contains(&std::ptr::with_exposed_provenance(address))
             });
-        let helper_body = mode == 11
+        let closure = |value| {
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            heap.objects.layout(value) == Some(CALLABLE_LAYOUT)
+        };
+        let publishable = mode == 11
             && args.len() == 3
-            && context
-                .as_ref()
-                .and_then(|ctx| ctx.helpers.as_ref())
-                .is_some_and(|arena| {
-                    arena.code.bodies.iter().any(|b| {
-                        std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == args[2]
-                    })
-                });
+            && (closure(args[2])
+                || context
+                    .as_ref()
+                    .and_then(|ctx| ctx.helpers.as_ref())
+                    .is_some_and(|arena| {
+                        arena.code.bodies.iter().any(|b| {
+                            std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize
+                                == args[2]
+                        })
+                    }));
         if !static_slot {
             let Some(arena) = context.and_then(|ctx| ctx.helpers.as_deref_mut()) else {
                 return exec.nil;
@@ -288,7 +328,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 None
             };
             let mut key = link.as_deref().copied().unwrap_or(symbol);
-            if helper_body && !arena.functions.contains_key(&key) {
+            if publishable && !arena.functions.contains_key(&key) {
                 let pair = Box::<[AtomicUsize; 2]>::default();
                 let first = pair.as_ptr().expose_provenance();
                 if let Some(raw) = link.take() {
@@ -308,7 +348,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
                 return exec.nil;
             };
             let cell = &pair[usize::from(setter)];
-            if helper_body {
+            if publishable {
                 cell.store(args[2], Ordering::Release);
             } else if mode == 10 {
                 cell.store(0, Ordering::Release);
@@ -337,7 +377,10 @@ pub(super) unsafe extern "C" fn symbol_cell(
         let index = (address - context.bindings.as_ptr().addr()) / size_of::<AtomicUsize>();
         let key = index as u32;
         let epoch = &context.epochs[index];
-        let removed = context.removed.get(&key).filter(|r| r.epoch == epoch.get());
+        let removed = context
+            .closure_bindings
+            .get(&key)
+            .filter(|r| r.epoch == epoch.get() && r.original != exec.nil);
         if mode == 9 {
             return if removed.is_some() {
                 exec.nil
@@ -349,16 +392,14 @@ pub(super) unsafe extern "C" fn symbol_cell(
             if removed.is_some() {
                 return exec.nil;
             }
-            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-            if heap.objects.layout(args[2]) != Some(CALLABLE_LAYOUT) {
+            if !closure(args[2]) {
                 exec.pending = exec.type_error;
                 return exec.nil;
             }
             args[2]
         } else if let Some(&body) = args.get(2) {
-            // Replacement DEFUNs are immutable compiled bodies, never
-            // movable closures or values supplied by Lisp programs.
-            if !helper_body
+            // Accept only installed code or a managed closure.
+            if !publishable
                 && !context.bodies.iter().any(|b| {
                     std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == body
                 })
@@ -380,16 +421,16 @@ pub(super) unsafe extern "C" fn symbol_cell(
             context.bodies,
             context.dependents.get(&key),
         );
-        if mode == 10 {
-            context.removed.insert(
+        if closure(replacement) {
+            context.closure_bindings.insert(
                 key,
-                super::RemovedFunction {
-                    original: callable,
+                super::ClosureBinding {
+                    original: if mode == 10 { callable } else { exec.nil },
                     epoch: epoch.get(),
                 },
             );
         } else {
-            context.removed.remove(&key);
+            context.closure_bindings.remove(&key);
         }
         return exec.nil;
     }

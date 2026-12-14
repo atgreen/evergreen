@@ -15,7 +15,9 @@ pub use live::{LiveRequest, LiveWorker};
 mod packets;
 mod perf;
 mod publication;
+mod team;
 mod text;
+mod threads;
 pub use publication::Compilation;
 pub mod profile;
 pub mod recovery;
@@ -164,6 +166,11 @@ struct Execution {
     inputs: *mut std::ffi::c_void,
     bridges: bool,
     native_libraries: bool,
+    team: *const (),
+    scope: *const (),
+    thread_id: usize,
+    yield_now: bool,
+    slice_end: u64,
 }
 
 const _: () = {
@@ -501,16 +508,17 @@ enum PollMode {
     Strings,
 }
 
-// A removed definition retains its pinned body for ordered DEFUN load
-// actions. The signaling closure in its slot is a moving heap root.
-struct RemovedFunction {
+// Both installed closures and FMAKUNBOUND signaling closures can move.
+// Only a signaling closure retains a displaced definition (otherwise NIL).
+struct ClosureBinding {
     original: usize,
     epoch: u64,
 }
 
 struct PollContext<'a> {
+    handoff: Option<threads::Handoff>,
     live: Option<live::Live<'a>>,
-    removed: &'a mut std::collections::BTreeMap<u32, RemovedFunction>,
+    closure_bindings: &'a mut std::collections::BTreeMap<u32, ClosureBinding>,
     bodies: &'a [Body],
     bindings: &'a [AtomicUsize],
     epochs: &'a [std::cell::Cell<u64>],
@@ -528,12 +536,22 @@ struct PollContext<'a> {
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+    let status = unsafe { collect_at_poll(exec, fp, pc) };
+    if status == 0 && !unsafe { (*exec).team.is_null() } {
+        return unsafe { team::schedule(&mut *exec, fp, pc) };
+    }
+    status
+}
+
+unsafe fn collect_at_poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Called synchronously from a mapped poll with the adapter's execution.
     let exec = unsafe { &mut *exec };
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
     // The compiler and interactive windows keep the callback armed for inline cons exhaustion.
     // Ordinary loop polls can return before enumerating frames and roots.
-    if context.keep_armed
+    let dispatch = matches!(context.handoff, Some(threads::Handoff::Queued(_)));
+    if !dispatch
+        && context.keep_armed
         && !context.force
         && context.route.is_none()
         && exec.cons_next < exec.cons_end
@@ -542,6 +560,21 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         return 0;
     }
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let registry = context
+            .registry
+            .iter()
+            .copied()
+            .chain(context.helpers.iter().flat_map(|arena| arena.ranges()))
+            .chain(context.live.iter().flat_map(live::Live::ranges));
+        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry) }?;
+        context.callers = homes.callers;
+        if dispatch {
+            let mut status = 0;
+            homes.visit(|slots| {
+                status = unsafe { threads::dispatch(exec, context, slots) };
+            });
+            return Ok(status);
+        }
         let helpers = context.helpers.as_deref();
         let mut failure = 0;
         let mut collect = |slots: &mut [usize]| {
@@ -553,26 +586,39 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let mut roots = Vec::with_capacity(slots.len() + context.external.len());
             roots.extend_from_slice(slots);
             roots.extend_from_slice(context.external);
+            let handoff_start = roots.len();
+            roots.extend(
+                context
+                    .handoff
+                    .iter_mut()
+                    .map(threads::Handoff::root)
+                    .map(|v| *v),
+            );
+            let team_start = roots.len();
+            let team = unsafe { exec.team.cast::<team::Team>().as_ref() };
+            if let Some(team) = team {
+                team.trace(|root| roots.push(*root));
+            }
             let literal_start = roots.len();
             // Native code only reads this RW table while the visitor is inactive.
             let literals = unsafe { &mut *context.literal_roots };
             roots.extend_from_slice(literals);
             let helper_start = roots.len();
             if let Some(arena) = helpers {
-                roots.extend(arena.roots().map(|r| r.load(Ordering::Relaxed)));
+                roots.extend(arena.gc_roots().map(|r| r.load(Ordering::Relaxed)));
             }
-            let removed_start = roots.len();
+            let closure_bindings_start = roots.len();
             // A newer publication supersedes the closure, including a
             // definition installed between interactive invocations.
             context
-                .removed
+                .closure_bindings
                 .retain(|&slot, record| context.epochs[slot as usize].get() == record.epoch);
-            roots.extend(
-                context
-                    .removed
-                    .keys()
-                    .map(|&slot| context.bindings[slot as usize].load(Ordering::Acquire)),
-            );
+            roots.extend(context.closure_bindings.iter().flat_map(|(&slot, record)| {
+                [
+                    context.bindings[slot as usize].load(Ordering::Acquire),
+                    record.original,
+                ]
+            }));
             let packet_start = roots.len();
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
@@ -591,18 +637,27 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 slots.copy_from_slice(&roots[..slots.len()]);
                 context
                     .external
-                    .copy_from_slice(&roots[slots.len()..literal_start]);
+                    .copy_from_slice(&roots[slots.len()..handoff_start]);
+                if let Some(value) = context.handoff.as_mut().map(threads::Handoff::root) {
+                    *value = roots[handoff_start];
+                }
+                if let Some(team) = team {
+                    let mut updated = roots[team_start..literal_start].iter();
+                    team.trace(|root| *root = *updated.next().unwrap());
+                    assert!(updated.next().is_none());
+                }
                 literals.copy_from_slice(&roots[literal_start..helper_start]);
                 if let Some(arena) = helpers {
-                    arena.update_roots(pc, &roots[helper_start..removed_start]);
+                    arena.update_roots(pc, &roots[helper_start..closure_bindings_start]);
                 }
-                for (&slot, &value) in context
-                    .removed
-                    .keys()
-                    .zip(&roots[removed_start..packet_start])
+                for ((&slot, record), pair) in context
+                    .closure_bindings
+                    .iter_mut()
+                    .zip(roots[closure_bindings_start..packet_start].chunks_exact(2))
                 {
                     // Relocation preserves identity and the publication epoch.
-                    context.bindings[slot as usize].store(value, Ordering::Release);
+                    context.bindings[slot as usize].store(pair[0], Ordering::Release);
+                    record.original = pair[1];
                 }
                 let mut rewritten = roots[packet_start..].iter();
                 context.packet_moves = 0;
@@ -623,15 +678,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 exec.poll = None;
             }
         };
-        // The trusted generated frame chain ends at the current host adapter.
-        let registry = context
-            .registry
-            .iter()
-            .copied()
-            .chain(helpers.into_iter().flat_map(helpers::Arena::ranges))
-            .chain(context.live.iter().flat_map(live::Live::ranges));
-        context.callers =
-            unsafe { crate::walk::visit(fp, pc, exec.host_fp, registry, &mut collect) }?;
+        homes.visit(&mut collect);
         if failure == 0
             && let Some(route) = context.route.as_deref_mut()
             && let Some((at, slot, value)) = route.rebind
@@ -741,7 +788,7 @@ fn publish(
 }
 
 pub struct Window {
-    removed: std::collections::BTreeMap<u32, RemovedFunction>,
+    closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
     epochs: Box<[std::cell::Cell<u64>]>,
@@ -880,7 +927,7 @@ impl Window {
             slots,
             bodies: Vec::new(),
             profiles: Default::default(),
-            removed: Default::default(),
+            closure_bindings: Default::default(),
             dependents: Default::default(),
             strings,
             text_state: text::TextState::default(),
@@ -1771,14 +1818,29 @@ impl Window {
         mode: PollMode,
         worker: Option<&mut dyn LiveWorker>,
     ) -> Result<[usize; 4], usize> {
+        let callable = self.callable(id).unwrap();
+        unsafe { self.enter_callable(callable, args, external, route, mode, worker) }
+    }
+
+    // A closure carries its environment in the callable itself. Looking
+    // up its underlying body by ID here would discard the captured values.
+    unsafe fn enter_callable(
+        &mut self,
+        callable: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+        route: Option<&mut recovery::Route>,
+        mode: PollMode,
+        worker: Option<&mut dyn LiveWorker>,
+    ) -> Result<[usize; 4], usize> {
         let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
             return Err(1);
         }
-        let callable = self.callable(id).unwrap();
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            handoff: None,
             live: worker.map(|worker| live::Live {
                 worker,
                 base: self.base,
@@ -1795,7 +1857,7 @@ impl Window {
                 || self.helpers.is_some()
                 || self.pool_capacity != 0,
             helpers: self.helpers.as_deref_mut(),
-            removed: &mut self.removed,
+            closure_bindings: &mut self.closure_bindings,
             dependents: &self.dependents,
             // The aligned linkage prefix is pinned for the whole invocation.
             epochs: &self.epochs,
@@ -1845,6 +1907,11 @@ impl Window {
             .is_some_and(|ctx| force || ctx.route.is_some() || self.conses.objects.due());
         let requested = poll_requested || context.as_ref().is_some_and(|ctx| ctx.keep_armed);
         let mut exec = Execution {
+            team: std::ptr::null(),
+            scope: std::ptr::null(),
+            thread_id: 0,
+            yield_now: false,
+            slice_end: 0,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),
@@ -1912,7 +1979,7 @@ impl Window {
         };
         // Prefix, padded argv and execution remain live through the synchronous call.
         let status = unsafe {
-            egcl_enter(
+            team::enter(
                 &mut exec,
                 callable,
                 args.len(),

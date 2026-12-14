@@ -44,10 +44,7 @@
 
 (declaim (special *generator*))
 (defun %random (limit &optional state)
-  ;; Saved applications resume outside the initial file entry's binding.
-  (unless (and (boundp '*generator*) *generator*)
-    (setf *generator* (%initial-state)))
-  (%bounded-random limit (if state (%random-state-words state) *generator*)))
+  (%bounded-random limit (%random-state-words (or state (%default-random-state)))))
 
 (defun %zerop (x)
   #-egcl (zerop x)

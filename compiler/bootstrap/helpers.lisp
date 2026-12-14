@@ -207,6 +207,9 @@
           (gethash cl (world-names world)) "COMMON-LISP"
           (gethash "EGCL" (world-packages world)) (find-package "EGCL")
           (gethash (find-package "EGCL") (world-names world)) "EGCL"
+          (gethash "EGCL-THREAD" (world-packages world)) (find-package "EGCL-THREAD")
+          (gethash "EGCL-THREADS" (world-packages world)) (find-package "EGCL-THREAD")
+          (gethash (find-package "EGCL-THREAD") (world-names world)) "EGCL-THREAD"
           (gethash "EGCL-FFI" (world-packages world)) (find-package "EGCL-FFI")
           (gethash (find-package "EGCL-FFI") (world-names world)) "EGCL-FFI"
           (gethash "EGCL-EXT" (world-packages world)) (find-package "EGCL-EXT")
@@ -501,6 +504,13 @@
         (extension 'egcl-ext:generic-receiver-profile #'egcl-ext:generic-receiver-profile)
         (extension 'egcl-ext:generic-receiver-profile-count #'egcl-ext:generic-receiver-profile-count)
         (extension 'egcl-ext:generic-receiver-profile-distinct-count #'egcl-ext:generic-receiver-profile-distinct-count)
+        (extension 'egcl-thread:make-thread #'egcl-thread:make-thread)
+        (extension 'egcl-thread:join-thread #'egcl-thread:join-thread)
+        (extension 'egcl-thread:current-thread #'egcl-thread:current-thread)
+        (extension 'egcl-thread:thread-name #'egcl-thread:thread-name)
+        (extension 'egcl-thread:thread-alive-p #'egcl-thread:thread-alive-p)
+        (extension 'egcl-thread:all-threads #'egcl-thread:all-threads)
+        (extension 'egcl-thread:thread-yield #'egcl-thread:thread-yield)
         (extension 'egcl-ffi:embed-foreign-library #'egcl-ffi:embed-foreign-library)
         (extension 'egcl-ffi:embedded-foreign-libraries #'egcl-ffi:embedded-foreign-libraries)
         (extension 'egcl-ffi:load-foreign-library #'egcl-ffi:load-foreign-library)
@@ -709,6 +719,11 @@
       (helper "CHAR=" #'char=)
       (helper "ODDP" #'oddp)
       (helper "EVENP" #'evenp)
+      (helper "AREF" #'aref)
+      (helper "ROW-MAJOR-AREF" #'row-major-aref)
+      (helper "SVREF" #'svref)
+      (helper "CHAR" #'char)
+      (helper "SCHAR" #'schar)
       (helper "CHAR-CODE" #'char-code)
       (helper "CODE-CHAR" #'code-char)
       (helper "IDENTITY" #'identity)

@@ -459,4 +459,4 @@
       (let ((stream (if destination destination (make-string-output-stream))))
         (apply control stream args)
         (if destination nil (get-output-stream-string stream)))
-      (%render-plan destination (%parse-control control) args control)))
+      (%format-control destination control args)))

@@ -286,6 +286,12 @@ still has to match the running compiler.
 | 19 | Cons with little-endian u16 indices for CAR and CDR, in that order |
 | 20 | FASL-only hash constructor with test byte, u32 word count and alternating u16 keys and values |
 
+Tag 21 stores a physical pathname as a u32 character count followed
+by that many little-endian u32 Unicode scalars. Preserve the original
+namestring, including relative directories. Validate the span and
+scalars during preflight. The receiving world's pathname reader runs
+once per node when the loader materializes the action.
+
 Tag 20 embeds unsigned values directly. A table with even one wider
 key, non-immediate value or self-reference uses the general encoding.
 The table itself still owns a node ID and may have multiple incoming

@@ -131,7 +131,7 @@ master, slave = pty.openpty()
 attrs = termios.tcgetattr(slave)
 attrs[3] &= ~termios.ECHO
 termios.tcsetattr(slave, termios.TCSANOW, attrs)
-proc = subprocess.Popen(cmd, env=env, stdin=slave, stdout=slave, stderr=slave)
+proc = subprocess.Popen(cmd + ["--noinform"], env=env, stdin=slave, stdout=slave, stderr=slave)
 os.close(slave)
 
 
@@ -166,4 +166,55 @@ finally:
     if proc.poll() is None:
         proc.kill()
         proc.wait()
-print("Native REPL passed pipe and terminal checks.")
+
+# A terminal session starts with the banner unless --noinform is given.
+master, slave = pty.openpty()
+proc = subprocess.Popen(cmd, env=env, stdin=slave, stdout=slave, stderr=slave)
+os.close(slave)
+try:
+    data = b""
+    until = time.monotonic() + 60
+    while not data.endswith(b"CL-USER> "):
+        ready, _, _ = select.select([master], [], [], max(0, until - time.monotonic()))
+        assert ready, data
+        data += os.read(master, 4096)
+    assert data.startswith(b"Evergreen Common Lisp ") and b"No warranty." in data, data
+    os.write(master, b":quit\n")
+    assert proc.wait(timeout=10) == 0
+finally:
+    os.close(master)
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+
+# Init files load in the bundled REPL, which has LOAD.
+cmd = [root / "target/release/egcl"]
+
+# Init files load as SBCL loads ~/.sbclrc: sysinit, then userinit, with
+# LOAD rebinding *PACKAGE*. A broken or missing file is reported and the
+# REPL still runs.
+with tempfile.TemporaryDirectory() as home:
+    rc = Path(home, ".egclrc")
+    other = Path(home, "other.lisp")
+    rc.write_text("(defparameter *from-rc* 41)\n(in-package :keyword)\n")
+    other.write_text("(defparameter *other* 7)\n")
+
+    def piped(extra, text):
+        return subprocess.run(cmd + extra, env=dict(env, HOME=home), cwd=home, input=text,
+                              capture_output=True, text=True, timeout=90)
+
+    r = piped([], "(+ *from-rc* 1)\n(package-name *package*)\n")
+    assert r.stdout.splitlines() == ["42", '"COMMON-LISP-USER"'], r
+    r = piped(["--no-userinit"], "(boundp '*from-rc*)\n")
+    assert r.stdout.splitlines() == ["NIL"], r
+    r = piped(["--userinit", str(other)], "(list (boundp '*from-rc*) *other*)\n")
+    assert r.stdout.splitlines() == ["(NIL 7)"], r
+    r = piped(["--sysinit", str(other)], "(list *from-rc* *other*)\n")
+    assert r.stdout.splitlines() == ["(41 7)"], r
+    rc.write_text('(error "broken rc")\n')
+    r = piped([], "(+ 1 2)\n")
+    assert r.stdout.splitlines() == ["3"] and "broken rc" in r.stderr, r
+    assert "error loading init file" in r.stderr, r
+    r = piped(["--userinit", str(Path(home, "missing.lisp"))], "(+ 1 2)\n")
+    assert r.stdout.splitlines() == ["3"] and "missing.lisp" in r.stderr, r
+print("Native REPL passed pipe, terminal, banner and init file checks.")

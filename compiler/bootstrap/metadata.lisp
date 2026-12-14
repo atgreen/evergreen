@@ -79,6 +79,7 @@
                               (text b small)))))
                      (:character (octet 4) (scalar a))
                      (:text (octet 5) (text a nil))
+                     (:pathname (octet 21) (uint (length a)) (map nil #'scalar a))
                      (:vector (octet (if narrow 15 6)) (uint (length a))
                               (map nil (if narrow #'short-word #'uint) a))
                      (:ratio (octet 7) (number-field a) (number-field b))
@@ -247,6 +248,11 @@
                    table)))
              (node (tag)
                (ecase tag
+                 ;; Keep pathnames inert until the entire file validates.
+                 ;; Materialization uses the receiving world's reader.
+                 (21 (let* ((n (bound (uint) 4)) (codes (make-array n)))
+                       (dotimes (i n) (setf (aref codes i) (scalar)))
+                       (list :pathname codes)))
                  (20 (table16))
                  (15 (short-edges (uint) t))
                  (16 (table-node t))

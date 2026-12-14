@@ -1,0 +1,359 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! One native stack per worker. Only the selected thread may access the
+//! heap, shared dynamic-chain storage or poll context. Parked threads wait
+//! with copied tagged roots and no outstanding borrows of shared state.
+use super::{
+    ConsSpace, Execution, Packets, PollContext,
+    control::{Chain, Local},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread::{self, Scope},
+    time::Instant,
+};
+
+#[derive(Default)]
+struct Record {
+    name: usize,
+    start: Option<usize>,
+    result: Option<Result<usize, ()>>,
+    parked: Vec<usize>,
+}
+
+#[derive(Default)]
+struct State {
+    active: usize,
+    last: usize,
+    closing: bool,
+    threads: BTreeMap<usize, Record>,
+}
+
+impl State {
+    fn select(&mut self) {
+        let next = self
+            .threads
+            .range(self.active + 1..)
+            .chain(self.threads.iter())
+            .find(|(_, t)| t.result.is_none())
+            .unwrap()
+            .0;
+        self.active = *next;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Team {
+    workers: AtomicUsize,
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+impl Team {
+    pub fn busy(&self) -> bool {
+        self.workers.load(Ordering::Relaxed) != 0
+    }
+
+    pub fn trace(&self, mut visit: impl FnMut(&mut usize)) {
+        for record in self.state.lock().unwrap().threads.values_mut() {
+            visit(&mut record.name);
+            if let Some(word) = &mut record.start {
+                visit(word);
+            }
+            if let Some(Ok(word)) = &mut record.result {
+                visit(word);
+            }
+            record.parked.iter_mut().for_each(&mut visit);
+        }
+    }
+
+    fn park(&self, id: usize, roots: Vec<usize>) -> (Vec<usize>, bool) {
+        let mut state = self.state.lock().unwrap();
+        assert_eq!(id, state.active);
+        state.threads.get_mut(&id).unwrap().parked = roots;
+        state.select();
+        self.wake.notify_all();
+        let mut state = self.wake.wait_while(state, |s| s.active != id).unwrap();
+        (
+            std::mem::take(&mut state.threads.get_mut(&id).unwrap().parked),
+            state.closing,
+        )
+    }
+}
+
+pub(super) unsafe fn enter(
+    exec: &mut Execution,
+    callable: usize,
+    count: usize,
+    args: *const usize,
+    prefix: *mut usize,
+) -> usize {
+    if exec.context.is_null() {
+        return unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
+    }
+    let team = Team::default();
+    thread::scope(|scope| {
+        exec.team = std::ptr::from_ref(&team).cast();
+        exec.scope = std::ptr::from_ref(scope).cast();
+        let status = unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
+        if team.busy() {
+            team.state.lock().unwrap().closing = true;
+            // Keep returned values alive while unjoined workers leave the
+            // window. Scope exit joins every OS thread before releasing it.
+            let output = unsafe { std::slice::from_raw_parts_mut(prefix, 4) };
+            let n = if status == 0 { output[0] } else { 0 };
+            let head = n.min(3);
+            let tail = n.saturating_sub(3);
+            while team.busy() {
+                let mut values = output[1..1 + head].to_vec();
+                let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+                values.extend_from_slice(&packets.scratch[..tail]);
+                unsafe { switch(exec, &mut values) };
+                output[1..1 + head].copy_from_slice(&values[..head]);
+                unsafe { &mut *exec.packets.cast::<Packets>() }.scratch[..tail]
+                    .copy_from_slice(&values[head..]);
+            }
+        }
+        exec.team = std::ptr::null();
+        exec.scope = std::ptr::null();
+        status
+    })
+}
+
+unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
+    let team = unsafe { &*exec.team.cast::<Team>() };
+    let mut roots = slots.to_vec();
+    let mut local = Local::default();
+    {
+        let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+        let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+        roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
+        chain.swap_local(&mut local);
+        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+    }
+    let (roots, closing) = team.park(exec.thread_id, roots);
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    chain.swap_local(&mut local);
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let (homes, private) = roots.split_at(slots.len());
+    slots.copy_from_slice(homes);
+    for (slot, value) in packets.roots().chain(chain.local_roots()).zip(private) {
+        *slot = *value;
+    }
+    (exec.cons_next, exec.cons_end) =
+        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.allocation_range();
+    exec.slice_end = 0;
+    closing
+}
+
+fn micros() -> u64 {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+pub(super) unsafe fn schedule(exec: &mut Execution, fp: usize, pc: usize) -> usize {
+    let team = unsafe { &*exec.team.cast::<Team>() };
+    if !team.busy() {
+        return 0;
+    }
+    exec.poll_requested = true;
+    exec.poll = Some(super::poll);
+    let now = micros();
+    if exec.slice_end == 0 {
+        exec.slice_end = now + 500;
+    }
+    if !exec.yield_now && now < exec.slice_end {
+        return 0;
+    }
+    exec.yield_now = false;
+    let homes = {
+        let ctx = unsafe { &*exec.context.cast::<PollContext>() };
+        let registry = ctx
+            .registry
+            .iter()
+            .copied()
+            .chain(ctx.helpers.iter().flat_map(|a| a.ranges()))
+            .chain(ctx.live.iter().flat_map(super::live::Live::ranges));
+        unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry) }
+    };
+    let Ok(homes) = homes else {
+        exec.pending = 5;
+        return 1;
+    };
+    let mut closing = false;
+    homes.visit(|slots| closing = unsafe { switch(exec, slots) });
+    if closing && exec.thread_id != 0 {
+        exec.pending = 5;
+        return 1;
+    }
+    0
+}
+
+struct Worker(Execution);
+// SAFETY: The scope joins all workers before the owning entry returns.
+// Shared pointers are dereferenced only by State::active. Every transfer
+// of that right passes through the same mutex. No live compiler callback
+// can run on a worker, and its stack, packet buffer and cursor are private.
+unsafe impl Send for Worker {}
+
+impl Worker {
+    fn run(mut self) {
+        let exec = &mut self.0;
+        let team = unsafe { &*exec.team.cast::<Team>() };
+        let id = exec.thread_id;
+        let (callable, closing) = {
+            let state = team.state.lock().unwrap();
+            let mut state = team.wake.wait_while(state, |s| s.active != id).unwrap();
+            (
+                state.threads.get_mut(&id).unwrap().start.take().unwrap(),
+                state.closing,
+            )
+        };
+        let mut packets = Packets::default();
+        exec.packets = std::ptr::from_mut(&mut packets).cast();
+        exec.scratch = packets.scratch.as_mut_ptr();
+        (exec.cons_next, exec.cons_end) =
+            unsafe { &mut *exec.heap.cast::<ConsSpace>() }.allocation_range();
+        let mut prefix = [0; 4];
+        let status = if closing {
+            1
+        } else {
+            unsafe { super::egcl_enter(exec, callable, 0, [0; 6].as_ptr(), prefix.as_mut_ptr()) }
+        };
+        unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
+        unsafe { &mut *exec.chain.cast::<Chain>() }.swap_local(&mut Local::default());
+        let mut state = team.state.lock().unwrap();
+        state.threads.get_mut(&id).unwrap().result = Some(if status != 0 {
+            Err(())
+        } else {
+            Ok(if prefix[0] == 0 { exec.nil } else { prefix[1] })
+        });
+        state.select();
+        team.workers.fetch_sub(1, Ordering::Relaxed);
+        team.wake.notify_all();
+    }
+}
+
+unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+    if fp & 1 != 0 {
+        0
+    } else {
+        unsafe { super::poll(exec, fp, pc) }
+    }
+}
+
+pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
+    let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        exec.pending = 3;
+        return exec.nil;
+    };
+    let mut state = team.state.lock().unwrap();
+    state.threads.entry(0).or_insert_with(|| Record {
+        name: exec.nil,
+        ..Record::default()
+    });
+    match args {
+        [0] => exec.thread_id,
+        &[2, callable, name] if !state.closing => {
+            let ctx = unsafe { &*exec.context.cast::<PollContext>() };
+            if ctx.route.is_some()
+                || ctx.handoff.is_some()
+                || (unsafe { &*exec.heap.cast::<ConsSpace>() }
+                    .objects
+                    .layout(callable)
+                    != Some(crate::abi::CALLABLE_LAYOUT)
+                    && !ctx
+                        .bodies
+                        .iter()
+                        .chain(ctx.helpers.iter().flat_map(|a| a.code.bodies.iter()))
+                        .any(|b| {
+                            std::ptr::from_ref(&*b.callable).addr()
+                                | crate::abi::CALLABLE_TAG as usize
+                                == callable
+                        }))
+            {
+                exec.pending = 2;
+                return exec.nil;
+            }
+            state.last += 2;
+            let id = state.last;
+            let worker = Worker(Execution {
+                thread_id: id,
+                yield_now: false,
+                slice_end: 0,
+                host_fp: 0,
+                inline_entry: 0,
+                pending: 0,
+                deopts: 0,
+                packets: std::ptr::null_mut(),
+                scratch: std::ptr::null_mut(),
+                capacity: 0,
+                poll_requested: true,
+                poll: Some(super::poll),
+                checkpoint: Some(checkpoint),
+                ..*exec
+            });
+            // The adapter that installed this pointer waits for the scope
+            // before destroying the execution and all borrowed window data.
+            let scope = unsafe { &*exec.scope.cast::<Scope<'_, '_>>() };
+            if thread::Builder::new()
+                .stack_size(8 << 20)
+                .spawn_scoped(scope, move || worker.run())
+                .is_err()
+            {
+                return exec.nil;
+            }
+            state.threads.insert(
+                id,
+                Record {
+                    name,
+                    start: Some(callable),
+                    ..Record::default()
+                },
+            );
+            team.workers.fetch_add(1, Ordering::Relaxed);
+            exec.poll_requested = true;
+            exec.poll = Some(super::poll);
+            id
+        }
+        &[4, id] => match state.threads.get(&id).map(|r| r.result) {
+            None => exec.nil,
+            Some(None) => 0,
+            Some(Some(Ok(_))) => 2,
+            Some(Some(Err(()))) => 4,
+        },
+        &[6, id] => state.threads.get(&id).map_or(exec.nil, |r| r.name),
+        &[8, after] => state
+            .threads
+            .range(after.saturating_add(1)..)
+            .find(|(_, r)| r.result.is_none())
+            .map_or(exec.nil, |(&id, _)| id),
+        &[10, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => state
+            .threads
+            .remove(&id)
+            .unwrap()
+            .result
+            .unwrap()
+            .unwrap_or(exec.nil),
+        [12] => {
+            if team.busy() {
+                exec.yield_now = true;
+                exec.poll_requested = true;
+                exec.poll = Some(super::poll);
+            } else {
+                thread::yield_now();
+            }
+            exec.nil
+        }
+        [14] => (micros() as usize) << 1,
+        _ => {
+            exec.pending = exec.type_error;
+            exec.nil
+        }
+    }
+}

@@ -298,6 +298,10 @@
            (list (cl-name "*READ-DEFAULT-FLOAT-FORMAT*")
                  (list 'quote (cl-name "SINGLE-FLOAT")))
            (list (cl-name "*PRINT-PPRINT-DISPATCH*") (list (cl-name "MAKE-HASH-TABLE"))))
+     ;; The image starts with its own random state, which
+     ;; WITH-STANDARD-IO-SYNTAX leaves alone.
+     (unless standard
+       (list (list (cl-name "*RANDOM-STATE*") (list (cl-name "MAKE-RANDOM-STATE") t))))
      (loop for (name value) in (if standard *io-defaults* *initial-special-defaults*)
            collect (list (cl-name name)
                          (if (and (not standard) (equal name "*PRINT-READABLY*")) nil value))))))
