@@ -8,7 +8,7 @@ of a checkout containing these scripts, run the following commands.
 ```sh
 set -e
 lab=$(mktemp -d "$PWD/build/prebuilt.XXXXXXXX")
-git archive 09caf00 | tar -x -C "$lab"
+git archive be7d4d7 | tar -x -C "$lab"
 python3 -B bench/fasl/prebuild.py --prepare "$lab" t1 train hot all
 taskset -c 3 python3 -B bench/fasl/prebuilt_babel.py "$lab" >"$lab/results.csv"
 python3 -B bench/fasl/prebuilt_report.py "$lab/results.csv"
@@ -48,6 +48,48 @@ starts a fresh process per observation and checks both UTF-8 directions.
 Three rounds use empty caches. The last clean cache per variant supplies
 21 cached rounds, checking sizes and timestamps of all 51 files each time.
 Startup includes the first package query. The check includes REPL costs.
+
+## Indexed register allocation at be7d4d7
+
+The current builder explicitly requests only the cold compiler image
+and runs `egcl-bootstrap --cold-file`. This avoids building an unrelated
+default REPL before the experiment. The benchmark patch also accepts
+the older `egcl` bootstrap binary and training counter forms. Use
+`09caf00` in the archive command for the earlier stack-only experiment.
+
+Linux x86-64, Intel Core Ultra 7 255H. The timed application builds
+start after bootstrapping and exclude training. All three images have
+7,250 definitions, the same pools after pathname normalization, and
+the same entry and names. The all-T2 image passed the saved REPL suite
+after marking a private copy with the CLI footer.
+
+| Policy | Build seconds | Executable bytes | Objects differing from T1 | ASDF/UIOP differences |
+|---|---:|---:|---:|---:|
+| T1 | 17.30 | 38,650,480 | 0 | 0 |
+| Hot T2 | 22.64 | 38,642,656 | 275 | 32 |
+| All T2 | 191.58 | 38,309,584 | 6,160 | 765 |
+
+Training chose 375 definitions. The 275 changed objects account for
+10,366,701 of 14,887,394 training entries and 7,827,192 of 8,003,421
+backedges. The audit checked each selected object against the full
+T2 build and each unselected object against T1.
+
+[Raw results](prebuilt-indexed.csv) on logical CPU 3. Medians are in
+milliseconds. The clean rows include compilation. Cached ratios use
+the median of 21 within-round ratios to T1. Brackets give 95% paired
+bootstrap intervals from `prebuilt_report.py`.
+
+| Mode | Clean load, 3 rounds | Cached load | Cached ratio to T1 | Cached startup + load + UTF-8 |
+|---|---:|---:|---:|---:|
+| T1 | 9,082.7 | 334.2 | 1.0000 | 411.2 |
+| All T2 | 8,666.2 | 313.5 | 0.9401 [0.9204, 0.9563] | 388.7 |
+| Hot T2 | 8,885.6 | 316.3 | 0.9441 [0.9246, 0.9571] | 390.6 |
+
+Both T2 variants reduced cached load time on this host. The hot build
+obtained a similar benefit for about five seconds of extra build time
+over T1. These runs compare saved code policies with the same allocator.
+They cannot attribute the load improvement to fragment indexing or
+establish how much any individual compiler pass contributed.
 
 ## Stack allocation at 09caf00
 

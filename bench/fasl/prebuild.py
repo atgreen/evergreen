@@ -23,13 +23,22 @@ def prepare(lab):
     marker = 'cat "$out/base.lisp" "$out/libraries.lisp"'
     assert text.count(marker) == 1 and not (lab / ".git").exists()
     patch = Path(__file__).with_suffix(".patch").read_text()
+    cold = (lab / "compiler/bootstrap/cold.lisp").read_text()
+    # Match the archived compiler's linkage and profiling forms while
+    # keeping training limited to entry and backedge counters.
+    linkage, = [line.strip() for line in cold.splitlines()
+                if line.strip().startswith("(link-structures s bodies")]
+    patch = patch.replace("(link-structures s bodies)", linkage)
+    if "(when heat :arithmetic)" in cold:
+        patch = patch.replace("(when heat :heat)", "(when heat :arithmetic)")
     if "assigned-x64" in sources:
         patch = patch.replace("emit-selected-stack (build-selected-ssa",
                               "emit-assigned-x64 (build-assigned-machine")
     subprocess.run(["patch", "-p1", "--batch", "--forward"], cwd=lab,
                    input=patch, text=True, check=True)
     script.write_text(text.replace(marker, f'cat "$out/base.lisp" {sources} "$out/libraries.lisp"'))
-    subprocess.run([script], cwd=lab, check=True)
+    # An explicit image stops before building the ordinary ASDF bundle.
+    subprocess.run([script, "build/compiler.cold"], cwd=lab, check=True)
 
 
 def unit(binary):
@@ -118,7 +127,9 @@ def build(lab, kind, policy):
     (work / "repl.lisp").write_bytes((lab / "lisp/asdf.lisp").read_bytes() +
                                     (lab / "compiler/bootstrap/asdf-repl.lisp").read_bytes())
     start = time.monotonic()
-    subprocess.run([lab / "target/release/egcl", "--cold-file", lab / "build/compiler.cold", "repl.lisp"],
+    script = (lab / "compiler/bootstrap/build-cold.sh").read_text()
+    executable = "egcl-bootstrap" if "egcl-bootstrap --build-cold" in script else "egcl"
+    subprocess.run([lab / "target/release" / executable, "--cold-file", lab / "build/compiler.cold", "repl.lisp"],
                    cwd=work, env=env, check=True)
     print(kind, round(time.monotonic() - start, 3), (work / "egcl-asdf").stat().st_size, flush=True)
 
