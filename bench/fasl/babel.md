@@ -1155,3 +1155,65 @@ took 9.57 and 1.54 s respectively. Both produced 51 files.
 order matched all 51 normalized payloads. The medians were 10.11
 and 9.61 s, paired ratio 0.966 (range 0.934–0.980). Times drifted
 down during the series. Other jobs ran on separate CPUs.
+
+## Planning, file stamps and physical filenames
+
+Repeat the CPU 6 request probe from 79c5764 and with the pathname
+change, adding `--planning` to instrument.py. The [selected exclusive
+phases](babel-planning.csv) cover three cached processes per build.
+The cache read timer preserves both GETHASH values. The applicability
+timer counts calls from %DISPATCH throughout LOAD-SYSTEM, including
+calls outside planning. With almost 50,000 markers its overhead may
+be substantial. Use release pairs for end-to-end comparisons.
+
+| Median time, ms | Calls per request | Before | After |
+|---|---:|---:|---:|
+| Select applicable methods and check arguments | 49,225 | 36.99 | 38.12 |
+| Output query inside NEEDED-IN-IMAGE-P | 441 | 21.96 | 23.73 |
+| ASDF session cache reads including key hashing | 2,643 | 3.47 | 3.71 |
+| ASDF session cache writes | 886 | 1.44 | 1.57 |
+| Resolve symlinks for stamp keys | 237 | 23.25 | 13.41 |
+| Make stamp paths absolute | 237 | 1.50 | 1.65 |
+| Convert to namestring | 237 | 0.78 | 0.80 |
+| SAFE-FILE-WRITE-DATE | 108 | 2.90 | 2.34 |
+
+Summing the three normalization phases within each process gave
+25.50 and 15.88 ms at the median. Ordinary Unix filenames now skip
+the output stream for quoting, and absolute physical filenames can
+use private pathname text directly. Public NAMESTRING still copies.
+The kernel still resolves symlinks on every request.
+
+For an independent workload check, use the SBCL environment from
+babel.py on CPU 6. After requiring bundled ASDF 3.3.1, evaluate
+the following, load tests/asdf/babel.lisp and call SB-PROFILE:REPORT.
+Use an empty home and then three fresh processes reusing that home.
+
+```lisp
+(sb-profile:profile asdf/plan:needed-in-image-p
+                    asdf/session:normalize-namestring
+                    asdf/session:compute-file-stamp
+                    asdf/session:consult-asdf-cache
+                    asdf/session:get-file-stamp
+                    asdf/action:output-files
+                    uiop/filesystem:safe-file-write-date)
+```
+
+All three cached SBCL runs also reported 441 needed checks, 2,643
+cache consultations, 237 normalizations and 108 date queries, with
+51 unchanged files. SB-PROFILE reported 0.004 s for normalization
+in each run. Profiler accounting and ASDF versions differ. In
+particular CONSULT-ASDF-CACHE can run a thunk on a miss, so its
+time cannot be compared directly to the GETHASH timer.
+
+[21 randomized CPU 3 release pairs](babel-path-pairs.csv) gave
+cached medians of 451.28 and 422.35 ms, median paired ratio 0.9389
+(bootstrap 95% interval 0.9339–0.9475). Including first use gave
+454.54 and 425.51 ms, ratio 0.9394 (0.9346–0.9475).
+A [separate comparison](babel-path-cpu3.csv) on the original ports
+gave cached medians of 406.49 ms for EGCL and 151.20 ms for SBCL
+over five processes each. Single clean requests took 9.39 and 1.70 s.
+
+[Five fixed-order clean pairs](babel-path-builds.csv) on CPU 4
+matched all 51 payloads after fingerprint normalization. The medians
+were 9.58 and 9.29 s, paired ratio 0.957 (range 0.929–0.991).
+Both builds sped up over the series. Concurrent tests used other CPUs.

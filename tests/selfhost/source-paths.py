@@ -15,6 +15,9 @@ with tempfile.TemporaryDirectory() as directory:
     subdir.mkdir()
     (subdir / "alias").symlink_to(actual)
     (subdir / "dangling").symlink_to("absent")
+    special = subdir / "λ*?[\\end.txt"
+    special.write_text("literal wildcard characters")
+    (subdir / "special").symlink_to(special.name)
     actual.write_text("""
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun paths ()
@@ -25,6 +28,13 @@ with tempfile.TemporaryDirectory() as directory:
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun resolved ()
     (let ((*default-pathname-defaults* (truename "nested")))
+      (let* ((plain (truename "alias")) (copy (namestring plain))
+             (quoted (truename "special")))
+        (setf (char copy 0) #\\X)
+        (assert (not (string= copy (namestring plain))))
+        (assert (probe-file plain))
+        (assert (not (wild-pathname-p quoted)))
+        (assert (string= (namestring quoted) (namestring (truename (namestring quoted))))))
       (list (namestring *default-pathname-defaults*)
             (namestring (truename (pathname "alias")))
             (namestring (probe-file "alias"))

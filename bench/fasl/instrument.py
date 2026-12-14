@@ -16,15 +16,16 @@ def change(path, old, new):
     path.write_text(text.replace(old, new))
 
 
-def measure(name, form, path="fasl"):
+def measure(name, form, path="fasl", *, multiple=False):
     # The noncollecting adapter never accepts a fixnum for a code vector.
     # Probe-only positive operation indices push timers, zero pops one.
     phases.append(name)
+    keep = "multiple-value-prog1" if multiple else "prog1"
     # SBCL also loads the template source and has no EGCL-PRIM package.
     guard = "#+egcl " if path in ("../template", "literals") else ""
     change(lab / f"compiler/bootstrap/{path}.lisp", form,
            f"(progn {guard}(egcl-prim:install-code 0 {len(phases)-1}) "
-           f"(prog1 {form} {guard}(egcl-prim:install-code 0 0)))")
+           f"({keep} {form} {guard}(egcl-prim:install-code 0 0)))")
 
 
 measure("read", "(read-sequence data file)")
@@ -76,6 +77,20 @@ if request:
         ("fasl_dispatch", "(load* fasl)"),
     ):
         measure(name, form, "../../lisp/asdf")
+    if "--planning" in sys.argv:
+        asdf = "../../lisp/asdf"
+        measure("outputs", "(not (output-files o c))", asdf)
+        measure("cache_read", "(gethash key (session-cache *asdf-session*))", asdf,
+                multiple=True)
+        measure("cache_write", "(setf (gethash key (asdf-cache)) value-list)", asdf)
+        measure("stamp_date", "(safe-file-write-date normalized-namestring)", asdf)
+        measure("stamp_namestring", "(with-pathname-defaults () (namestring resolved))", asdf)
+        absolute = ("(ensure-absolute-pathname\n"
+                    "                      (physicalize-pathname pathname)\n"
+                    "                      'get-pathname-defaults)")
+        measure("stamp_resolve", "(resolve-symlinks*\n                     " + absolute + ")", asdf)
+        measure("stamp_absolute", absolute, asdf)
+        measure("applicable", "(%applicable-methods methods args descriptor)", "../../lisp/mop")
     phases.extend(["begin_form", "finish_repl"])
     resident = lab / "compiler/bootstrap/resident.lisp"
     # The driver supplies six one-line forms, with no intervening comments.

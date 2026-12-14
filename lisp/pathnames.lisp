@@ -16,7 +16,7 @@
       (let ((ch (char part i)))
         (cond (escaped (setf escaped nil))
               ((eql ch #\\) (setf escaped t literal t))
-              ((member ch '(#\* #\? #\[))
+              ((or (eql ch #\*) (eql ch #\?) (eql ch #\[))
                (return-from %parse-pattern (%new-pattern part))))))
     (if literal
         (with-output-to-string (out)
@@ -342,7 +342,7 @@
 ;; Resolve parent links in the kernel, before processing any following
 ;; "..". Lisp namestring escapes are not part of the Unix filename.
 (defun %unix-filename (text)
-  (if (position #\\ text)
+  (if (loop for i below (length text) thereis (eql (char text i) #\\))
       (with-output-to-string (out)
         (let ((i 0))
           (loop while (< i (length text)) do
@@ -357,7 +357,10 @@
          (prefix (if (or (eq (car (%path-directory path)) :absolute) (null defaults))
                      "" (%directory-namestring defaults))))
     (when (%wild-pathname-p path) (error 'file-error :pathname path))
-    (%unix-filename (concatenate 'string prefix (%path-text path)))))
+    ;; Only internal filesystem operations borrow the stored spelling.
+    ;; NAMESTRING still returns a private copy.
+    (%unix-filename (if (zerop (length prefix)) (%path-text path)
+                        (concatenate 'string prefix (%path-text path))))))
 
 #+egcl
 (defun %delete-file (designator)
@@ -384,11 +387,17 @@
     (values merged from (%truename merged))))
 
 (defun %escaped-filename (text)
-  (with-output-to-string (out)
-    (dotimes (i (length text))
-      (let ((ch (char text i)))
-        (when (member ch '(#\\ #\* #\? #\[)) (write-char #\\ out))
-        (write-char ch out)))))
+  ;; Canonical paths and directory entries usually need no quoting.
+  ;; Their consumers copy the result when constructing a pathname.
+  (dotimes (i (length text) text)
+    (let ((ch (char text i)))
+      (when (or (eql ch #\\) (eql ch #\*) (eql ch #\?) (eql ch #\[))
+        (return-from %escaped-filename
+          (with-output-to-string (out)
+            (dotimes (j (length text))
+              (let ((c (char text j)))
+                (when (member c '(#\\ #\* #\? #\[)) (write-char #\\ out))
+                (write-char c out)))))))))
 
 (defun %resolve-file (designator operation)
   (let ((path (%pathname designator)))
