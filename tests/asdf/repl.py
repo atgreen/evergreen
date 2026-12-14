@@ -334,6 +334,36 @@ with tempfile.TemporaryDirectory() as directory:
             "((NIL) (NIL 42) (NIL 42))", "(:FAILED :FAILED T)", "40",
             "(T T)", ":CLOSED", ":SIZE", "((NIL NIL) (100))"]
 
+        # Cancellation wakes a sleeping sibling, runs cleanup and
+        # remains observable even if requested before the first entry.
+        assert run("""
+(let ((f (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-cancellation-requested-p)))))
+  (egcl-fiber:cancel-fiber f)
+  (egcl-fiber:run-fibers (list f) :carrier-count 1))
+(let* ((flag (list nil))
+       (sleeper (egcl-fiber:make-fiber
+                 (lambda ()
+                   (handler-case
+                       (unwind-protect (progn (egcl-fiber:fiber-sleep 20) :missed)
+                         (setf (car flag) :clean))
+                     (egcl-fiber:fiber-cancelled () :caught)))))
+       (other (egcl-fiber:make-fiber
+               (lambda ()
+                 (loop until (eq :suspended (egcl-fiber:fiber-state sleeper))
+                       do (egcl-fiber:fiber-yield))
+                 (egcl-fiber:cancel-fiber sleeper)
+                 :signalled))))
+  (list (egcl-fiber:run-fibers (list sleeper other) :carrier-count 1) (car flag)))
+(let* ((gate (list nil))
+       (reader (egcl-fiber:make-fiber
+                (lambda () (egcl-fiber:fiber-park (lambda () (car gate)) :timeout 1))))
+       (writer (egcl-fiber:make-fiber
+                (lambda () (egcl-fiber:fiber-sleep 0.002d0) (setf (car gate) :done)))))
+  (egcl-fiber:run-fibers (list reader writer) :carrier-count 1))
+(egcl-fiber:run-fibers (list (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-park (lambda () nil) :timeout 0.002)))) :carrier-count 1)
+(handler-case (egcl-fiber:fiber-sleep -1) (type-error () :invalid))
+""") == ["(T)", "((:CAUGHT :SIGNALLED) :CLEAN)", "(T :DONE)", "(NIL)", ":INVALID"]
+
     # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
     # primitives as literals, symbolic designators and saved FASL entries.
     assert run("""

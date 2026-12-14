@@ -4,7 +4,7 @@
 ;;; Adapted from Evergreen lib/fibers.lisp. Keep entry values and failure
 ;;; packets on the Lisp heap so every join can replay the same result.
 (defstruct (%fiber (:constructor %new-fiber (name entry size lock)) (:copier nil))
-  name entry size lock id carrier group packet)
+  name entry size lock id carrier group packet cancelled)
 (defstruct (%scheduler-group (:constructor %new-group (lock finish-lock)) (:copier nil))
   lock finish-lock carrier-list queue fibers closed stopping finished results failure idle-error)
 
@@ -26,8 +26,40 @@
   (cond ((eq fiber (%current-fiber)) :running)
         ((null (%fiber-id fiber)) :created)
         ((or (%fiber-packet fiber) (not (%thread-alive-p (%fiber-id fiber)))) :dead)
+        ((%thread-op 19 (%fiber-id fiber)) :suspended)
         (t :runnable)))
 (defun %fiber-alive-p (fiber) (not (eq :dead (%fiber-state fiber))))
+
+(defun %cancel-fiber (fiber)
+  (%check-fiber fiber)
+  (setf (%fiber-cancelled fiber) t)
+  (when (%fiber-id fiber) (%thread-op 18 (%fiber-id fiber))))
+
+(defun %fiber-cancellation-requested-p (&optional (fiber (%current-fiber)))
+  (and fiber (%fiber-cancelled (%check-fiber fiber))))
+
+(defun %check-fiber-cancellation ()
+  (when (%fiber-cancellation-requested-p) (error 'egcl-fiber:fiber-cancelled))
+  (values))
+
+(defun %fiber-sleep (seconds)
+  (unless (and (realp seconds) (not (minusp seconds)))
+    (error 'type-error :datum seconds :expected-type '(real 0)))
+  (let ((start (%timeout-start seconds)))
+    (loop
+      (%check-fiber-cancellation)
+      (let ((left (- seconds (/ (- (%thread-op 7) start) 1000000))))
+        (when (<= left 0) (return))
+        (%thread-op 17 (ceiling (* 1000000 (min left 60)))))))
+  (%check-fiber-cancellation))
+
+(defun %fiber-park (predicate &key timeout)
+  (let ((start (%timeout-start timeout)))
+    (loop
+      (%check-fiber-cancellation)
+      (when (funcall predicate) (return t))
+      (when (%expired start timeout) (return nil))
+      (%fiber-sleep (if timeout (min timeout 1/1000) 1/1000)))))
 
 (defun %make-fiber (function &key name arguments stack-size initial-bindings)
   (unless (or (functionp function) (and (symbolp function) (fboundp function)))
@@ -59,13 +91,14 @@
 (defun %fiber-error-fiber (condition) (slot-value condition :fiber))
 (defun %fiber-error-cause (condition) (slot-value condition :cause))
 
-(defun %await-fiber (fiber timeout)
+(defun %await-fiber (fiber timeout &optional interruptible)
   (%check-fiber fiber)
   (when (eq fiber (%current-fiber)) (error "A fiber cannot join itself"))
   (let ((start (%timeout-start timeout)))
     ;; A join before submission must leave the fiber lock available to
     ;; the submitter. Only the first join consumes the native result.
     (loop
+      (when interruptible (%check-fiber-cancellation))
       (egcl-thread:with-mutex ((%fiber-lock fiber) :waitp nil)
         (when (%fiber-packet fiber) (return (%fiber-packet fiber)))
         (let ((id (%fiber-id fiber)))
@@ -77,7 +110,8 @@
       (%fiber-yield))))
 
 (defun %fiber-join (fiber &key timeout)
-  (let ((packet (%await-fiber fiber timeout)))
+  (let ((packet (%await-fiber fiber timeout t)))
+    (%check-fiber-cancellation)
     (cond ((null packet) (values nil nil))
           ((car packet) (values-list (cdr packet)))
           (t (error 'egcl-fiber:fiber-error :fiber fiber :cause (cdr packet))))))

@@ -23,6 +23,8 @@ use std::{
 #[derive(Default)]
 struct Record {
     carrier: Option<usize>,
+    cancelled: bool,
+    wake_at: u64,
     name: usize,
     start: Option<usize>,
     result: Option<Result<usize, ()>>,
@@ -49,14 +51,16 @@ struct State {
 
 impl State {
     fn select(&mut self) {
+        let now = micros();
         let next = self
             .threads
             .range(self.active + 1..)
             .chain(self.threads.iter())
-            .find(|(_, t)| t.result.is_none())
+            .find(|(_, t)| t.result.is_none() && (self.closing || t.wake_at <= now))
             .unwrap()
             .0;
         self.active = *next;
+        self.threads.get_mut(&self.active).unwrap().wake_at = 0;
     }
 }
 
@@ -350,6 +354,39 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let record = &state.threads[&exec.thread_id];
             if record.carrier.is_some() {
                 record.name
+            } else {
+                exec.nil
+            }
+        }
+        // A sleeping fiber gives its stack back to the carrier at the
+        // poll immediately following this operation. A sticky cancellation
+        // closes the race between the Lisp check and publishing the timer.
+        &[34, delay] if delay & 1 == 0 => {
+            let record = state.threads.get_mut(&exec.thread_id).unwrap();
+            if record.carrier.is_some() {
+                if !record.cancelled {
+                    record.wake_at = micros().saturating_add((delay >> 1) as u64);
+                }
+            } else if !team.busy() {
+                drop(state);
+                thread::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
+                return exec.nil;
+            }
+            exec.yield_now = true;
+            exec.poll_requested = true;
+            exec.poll = Some(super::poll);
+            exec.nil
+        }
+        &[36, id] => {
+            if let Some(record) = state.threads.get_mut(&id).filter(|r| r.carrier.is_some()) {
+                record.cancelled = true;
+                record.wake_at = 0;
+            }
+            exec.nil
+        }
+        &[38, id] => {
+            if state.threads.get(&id).is_some_and(|r| r.wake_at != 0) {
+                0
             } else {
                 exec.nil
             }

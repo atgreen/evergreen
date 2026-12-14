@@ -135,8 +135,16 @@ FIBER-ERROR exposes the failed fiber and the original condition.
 Groups belong to one native entry. In the bootstrap --repl, create and
 finish the group in the same form. The bundled CLI keeps the entry
 alive across forms. Idle carriers yield cooperatively and can consume
-CPU. Execution on the shared heap is still serialized. Cancellation,
-pinning, sleeping, backtraces and fiber I/O are outside this first API.
+CPU. Execution on the shared heap is still serialized.
+
+FIBER-SLEEP suspends a fiber until a monotonic deadline. FIBER-PARK
+checks a Lisp predicate between short sleeps. CANCEL-FIBER records a
+sticky request and wakes a sleeping fiber. An entry may inspect
+FIBER-CANCELLATION-REQUESTED-P and finish normally. Explicit
+CHECK-FIBER-CANCELLATION, sleep, park and join signal FIBER-CANCELLED
+at cooperative boundaries, so ordinary handlers and UNWIND-PROTECT
+can run. Mutex acquisition, condition waits and blocking foreign calls
+do not participate in cancellation.
 
 ## One stack for both languages
 
