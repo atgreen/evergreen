@@ -48,6 +48,35 @@
     (setf (machine-op-fixnum-mask (live-site osr 3)) 3)
     (allocation-must-fail osr (machine-function-assignment osr))))
 
+;; N >= 2 constrains a fixnum N. Floats can still reach the first SUB.
+(flet ((checked (ops)
+         (build-assigned-machine (test-core 2 5 ops) 925 1 :target :x64 :guard-fixnums t)))
+  (let* ((m (checked '((1 :constant 2 2) (2 :branch-real-ge 0 2 large)
+                       (3 :constant 3 1) (4 :add 4 0 3) (5 :return 4)
+                       (6 :label large) (7 :constant 2 2) (8 :sub 4 0 2)
+                       (9 :constant 2 1) (10 :sub 4 0 2) (11 :return 4))))
+         (first (live-site m 8)))
+    (assert (machine-op-no-overflow (live-site m 4)))
+    (assert (machine-op-no-overflow first))
+    (assert (= 2 (machine-op-fixnum-mask first)))
+    (assert (machine-op-no-overflow (live-site m 10)))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 10))))
+    ;; An alternate entry can bypass the comparison, even when the
+    ;; underlying SSA name is unchanged.
+    (setf (machine-function-osr-headers m) (list (at-site (machine-function-cfg m) 8)))
+    (assert (not (guarded-range-safe-p m first (at-site (machine-function-cfg m) 8))))
+    (allocation-must-fail m (machine-function-assignment m)))
+  (dolist (ops '(((1 :branch-nil 1 join) (2 :constant 2 2) (3 :branch-real-ge 0 2 join)
+                  (4 :return 0) (5 :label join) (6 :constant 2 2) (7 :sub 4 0 2) (8 :return 4))
+                 ((1 :constant 2 2) (2 :branch-real-ge 0 2 join) (3 :return 0)
+                  (4 :label join) (5 :copy 0 1) (6 :constant 2 2) (7 :sub 4 0 2) (8 :return 4))
+                 ((1 :constant 2 2) (2 :branch-real-ge 0 2 join) (3 :return 0)
+                  (4 :label join) (5 :constant 2 -3) (6 :add 4 0 2) (7 :sub 4 2 0) (8 :return 4))))
+    (let* ((m (checked ops)) (op (live-site m 7)))
+      (assert (not (machine-op-no-overflow op)))
+      (setf (machine-op-no-overflow op) t)
+      (allocation-must-fail m (machine-function-assignment m)))))
+
 ;; Copying each sum into the next accumulator must cost no moves.
 ;; If the old accumulator is also returned, its interval interferes.
 (dolist (keep '(nil t))
@@ -245,6 +274,12 @@
   (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
+
+(let ((ops '((1 :constant 1 2) (2 :branch-real-ge 0 1 large)
+             (3 :constant 1 1) (4 :add 2 0 1) (5 :return 2)
+             (6 :label large) (7 :constant 1 2) (8 :sub 2 0 1) (9 :return 2))))
+  (egcl.abi::save-test "REAL-BOUND-T1" 926 1 1 3 ops)
+  (save-assigned "REAL-BOUND-T2" (build-assigned-machine (test-core 1 3 ops) 926 1 :guard-fixnums t)))
 
 ;; Use two additions so only the second operation can overflow for
 ;; MAX-1 and 1. Both operands still have to be recoverable at that PC.

@@ -233,6 +233,69 @@
                  (unless result (return-from incoming-fixnums nil)))))
            result))))
 
+(defun local-integer-literal (name block)
+  (let ((origin (ssa-name-origin name)))
+    (when (and (eq block (ssa-name-block name))
+               (instruction-p origin) (eq (instruction-op origin) :constant))
+      (instruction-immediate origin))))
+
+(defun compared-fixnum-range (edge arg)
+  ;; A real comparison against a fixnum literal constrains ARG *if*
+  ;; it is a fixnum. Never feed this interval into tag elimination.
+  (let* ((test (car (last (bb-instructions (arc-from edge)))))
+         (kind (arc-kind edge)))
+    (when (and test (member kind '(:next :exit))
+               (member (instruction-op test) '(:branch-real-ge :exit-ge :exit-lt)))
+      (let* ((inputs (instruction-inputs test))
+             (left (eq arg (first inputs)))
+             (other (cond (left (second inputs)) ((eq arg (second inputs)) (first inputs))))
+             (n (and other (local-integer-literal other (arc-from edge)))))
+        (when n
+          (let ((literal (fix-range n n)))
+            (multiple-value-bind (a b)
+                (comparison-ranges (comparison-edge (instruction-op test) kind)
+                                   (unless left literal) (when left literal) nil)
+              (if left a b))))))))
+
+(defun guarded-range-safe-p (machine op use-block)
+  ;; Trace each incoming SSA value back to a sufficient bound. Reject
+  ;; unknown definitions, OSR imports and unproved cycles. No facts
+  ;; from a different call result or a reused slot can enter the proof.
+  (let* ((args (machine-op-inputs op))
+         (right (local-integer-literal (second args) use-block))
+         (n (or right (local-integer-literal (first args) use-block)))
+         (code (instruction-op (machine-op-source op))))
+    (unless (and n (member code '(:add :sub))) (return-from guarded-range-safe-p nil))
+    (let ((lit (fix-range n n))
+          (pending (list (cons use-block (if right (first args) (second args)))))
+          (seen (make-hash-table)))
+      (flet ((safe (range)
+               (and range (nth-value 1 (numeric-range code (if right range lit)
+                                                      (if right lit range))))))
+        ;; Pruned SSA shares the same name across straight-line blocks.
+        ;; A bound belongs to the incoming edge, not to its definition.
+        (loop while pending for (block . name) = (pop pending)
+              for origin = (ssa-name-origin name)
+              unless (member name (gethash block seen)) do
+                (push name (gethash block seen))
+                (cond
+                  ((and (eq (ssa-name-block name) block)
+                        (instruction-p origin) (eq (instruction-op origin) :copy))
+                   (push (cons block (first (instruction-inputs origin))) pending))
+                  ((and (member name (bb-parameters block)) (bb-incoming block)
+                        (not (member block (machine-function-osr-headers machine))))
+                   (let ((i (position name (bb-parameters block))))
+                     (dolist (edge (bb-incoming block))
+                       (unless (member (arc-kind edge) '(:next :exit :jump :after-call :eq :nil))
+                         (return-from guarded-range-safe-p nil))
+                       (let ((arg (nth i (arc-arguments edge))))
+                         (unless (safe (compared-fixnum-range edge arg))
+                           (when (>= (bb-index (arc-from edge)) (bb-index block))
+                             (return-from guarded-range-safe-p nil))
+                           (push (cons (arc-from edge) arg) pending))))))
+                  (t (return-from guarded-range-safe-p nil))))
+        t))))
+
 (defun discharge-fixnum-guards (machine)
   (let* ((blocks (machine-function-blocks machine))
          (order (cfg-blocks (machine-function-cfg machine)))
@@ -248,7 +311,8 @@
             (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts)))
             (setf (aref exits i) facts)))))
     (setf (machine-function-fixnum-entries machine) entries)
-    (loop for ops across blocks for entry across entries do
+    (loop for block in order for ops = (aref blocks (bb-index block))
+          for entry = (aref entries (bb-index block)) do
       (let ((facts entry))
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
@@ -256,7 +320,11 @@
             (loop for arg in (machine-op-inputs op) for bit from 0
                   when (member arg facts) do
                     (setf (machine-op-fixnum-mask op)
-                          (logior (ash 1 bit) (machine-op-fixnum-mask op)))))
+                          (logior (ash 1 bit) (machine-op-fixnum-mask op))))
+            (when (and (eq (machine-function-target machine) :x64)
+                       (not (cfg-origins (machine-function-cfg machine)))
+                       (guarded-range-safe-p machine op block))
+              (setf (machine-op-no-overflow op) t)))
           (setf facts (fixnum-success op facts)))))))
 
 (defun attach-liveness (machine)

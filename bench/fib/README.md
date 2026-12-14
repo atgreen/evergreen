@@ -79,6 +79,19 @@ and pass the real comparison, so the first two tests give no proof of
 N's tag there. The first successful guarded subtraction supplies that
 proof for the second one. Both operands of the final sum still need checks.
 
+With conditional range proofs enabled, the promoted body is 497 bytes.
+The first subtraction still tests the type and the second has no exit.
+Only the final addition checks overflow. The hot recursive path now has
+67 instructions, five tag tests and 20 frame references (same offsets
+through 00a6, then 01e5–01ec and 00bf–0184). The float probe still
+exits to T1 twelve times. Median CPU times for nine FIB(27) calls were
+2.315 ms [with the change](auto-range-x64.csv) and 2.216 ms
+[on the earlier local build](auto-before-range-x64.csv). The candidate
+ran first from an isolated tree. The earlier binary also included
+local compiler work. Generic took 2.368 and 2.284 ms respectively,
+SBCL 1.636 ms in both runs. These single-process samples establish
+the code size reduction only. They show no timing win.
+
 Evergreen at c0926876 materializes entry and operand guards in
 [speculate.rs](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/speculate.rs#L1854-L1862).
 Its [emitter](https://github.com/atgreen/evergreen/blob/c0926876/crates/egcl-compiler/src/t2/emit.rs#L2539-L2600)

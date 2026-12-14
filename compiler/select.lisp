@@ -2,7 +2,8 @@
 ;;; every operation for effects, packet state and recovery positions.
 (in-package #:egcl.xc)
 
-(defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0))
+(defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
+  no-overflow)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
   osr-headers fixnum-entries)
 

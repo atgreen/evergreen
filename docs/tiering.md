@@ -1067,13 +1067,25 @@ Copy a ranged entry's raw argument count across the stack adjustment.
 No safepoint, allocation or user call occurs in this interval. FP and
 the caller's return address remain unchanged.
 
+For a guarded x86-64 add or subtract with a local integer literal,
+walk backwards from the use through copies and SSA edge arguments.
+Every path must establish sufficient bounds by comparison with a
+literal. Stop at unknown definitions, unsupported transfers, unproved
+backedges or OSR imports. An interval inferred from a real comparison
+only applies if the value passes its fixnum test. Keep it out of
+unconditional type facts. The assignment verifier retraces the proof
+for every omitted overflow branch. Keep the normal exit when only the
+type remains uncertain. With both tags and the range proven, emit no
+exit for the operation.
+
 EGC1 relocation 18 selects the before key and 19 the after-call key.
-For assigned x86-64 arithmetic, the normal path falls through after
-`JO`. The overflow target lies beyond the last resume point. It undoes
-any destructive update, then joins tag failures at the home restores.
+For assigned x86-64 arithmetic the normal path falls through after
+any remaining tests. The overflow target lies beyond the last resume
+point. It undoes a destructive update, then joins tag failures at the home restores.
 Neither repair nor restoration contains a relocation. For a standalone
 exit the first relocation from that target must therefore identify the
-before state of the operation containing the entire overflow branch.
+before state of the operation containing the entire guard branch
+(`JO` or a byte fixnum test followed by `JNE`).
 Reject a different site, phase or a second overflow owner. Cloned
 operations can instead jump to the original exit after their own
 restores. Inlined operations use their logical frame descriptors.

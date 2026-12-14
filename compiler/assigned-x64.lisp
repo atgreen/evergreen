@@ -200,11 +200,13 @@
                   (when (eq undo :right) (rotatef a b))
                   (move result (list :reg a))
                   (x64-rr c (ecase kind (:guard-add #x01) (:guard-sub #x29)) out b)
-                  (when undo
-                    (setf repair (list (gensym) (if (eq kind :guard-add) #x29 #x01) out b)))
-                  (branch #x80 (if repair (first repair) fail)))))))
+                  (unless (machine-op-no-overflow op)
+                    (when undo
+                      (setf repair (list (gensym) (if (eq kind :guard-add) #x29 #x01) out b)))
+                    (branch #x80 (if repair (first repair) fail))))))))
       (move dst result)
-      (list fail repair (third key) recipe))))
+      (unless (and (machine-op-no-overflow op) (= 3 (machine-op-fixnum-mask op)))
+        (list fail repair (third key) recipe)))))
 
 (defun emit-guard-exit (stub cfg c load store inline-encoder exits)
   (destructuring-bind (fail repair id recipe) stub
@@ -407,7 +409,7 @@
                          (egcl.abi::reference c 0 done)
                          (emit-guard-exit stub cfg c load store inline-encoder exits)
                          (egcl.abi::mark-label c done))
-                       (push stub guard-stubs)))
+                       (when stub (push stub guard-stubs))))
                  (encode-assigned-operation machine op c load store)))
            (shuffle (phase id c load store &optional bad-number)
              (flet ((moves (pairs)

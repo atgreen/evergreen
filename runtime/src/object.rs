@@ -870,26 +870,35 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     // after publishing the result. The valid edge skips exactly one exit.
     let mut barriers = HashSet::new();
     let mut overflow_exits = HashSet::new();
+    let mut tag_exits = HashSet::new();
     for (index, (pos, dest)) in patches.iter().enumerate() {
-        // A cold arithmetic exit belongs to the JO instruction's
-        // before-state. Repair and home moves contain no relocations.
+        // A checked arithmetic site can have tag branches, an overflow
+        // branch, or both. Each must agree with the cold exit's owner.
+        // Repair and home moves contain no relocations.
         if let Destination::Local(target) = dest
-            && *pos >= 2
-            && text[*pos as usize - 2..*pos as usize] == [0x0f, 0x80]
             && resumes.last().is_some_and(|last| *target > last.pc)
+            && let Some(width) = match &text[..*pos as usize] {
+                [.., 0x0f, 0x80] => Some(2),
+                [.., 0xa8, 1, 0x0f, 0x85] => Some(4),
+                [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some(6),
+                _ => None,
+            }
         {
             let next = patches.partition_point(|(at, _)| at < target);
             if let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) {
-                let i = resumes.partition_point(|r| r.pc <= pos - 2);
+                let i = resumes.partition_point(|r| r.pc <= pos - width);
                 if i == 0
                     || resumes[i - 1].phase != Phase::Before
                     || resumes[i - 1].operation != *op
                     || *phase != Phase::Before
                     || resumes.get(i).is_none_or(|r| r.pc < pos + 4)
                     || jump - target < if ranged { 29 } else { 21 }
-                    || !overflow_exits.insert(next)
+                    || (width == 2 && !overflow_exits.insert(next))
                 {
                     return Err(LoadError::Resume);
+                }
+                if width != 2 {
+                    tag_exits.insert(next);
                 }
             }
         }
@@ -912,7 +921,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
         }
         if let Destination::Resume(op, phase, Some(_)) = dest {
-            if overflow_exits.remove(&index) {
+            if overflow_exits.remove(&index) | tag_exits.remove(&index) {
                 continue;
             }
             let i = resumes.partition_point(|r| r.pc <= *pos);

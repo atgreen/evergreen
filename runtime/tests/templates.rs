@@ -1038,6 +1038,30 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
 
 fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
     use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    // Only the tag checks can fail in (if (< n 2) (+ n 1) (- n 2)).
+    let mut bounded = Window::reserve(1).unwrap();
+    let base = bounded
+        .install(verify(&files["REAL-BOUND-T1"]).unwrap())
+        .unwrap();
+    let hot = bounded
+        .install_specialized(verify(&files["REAL-BOUND-T2"]).unwrap(), base, &[])
+        .unwrap();
+    let half = bounded.numbers.rational(1, 2).unwrap();
+    let five_halves = bounded.numbers.rational(5, 2).unwrap();
+    let min = isize::MIN as usize;
+    let max = isize::MAX as usize - 1;
+    for (arg, expected) in [(min, min + 2), (2, 4), (4, 0), (max, max - 4)] {
+        assert_eq!(unsafe { bounded.invoke(hot, &[arg]) }.unwrap()[1], expected);
+        assert_eq!(bounded.last_deopts, 0);
+    }
+    for (arg, expected) in [(half, (3, 2)), (five_halves, (1, 2))] {
+        let got = unsafe { bounded.invoke(hot, &[arg]) }.unwrap()[1];
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(got) },
+            Some(expected)
+        );
+        assert_eq!(bounded.last_deopts, 1);
+    }
     // Recovery lives after the final return. Neither the other ADD
     // nor the physically nearest resume point owns the first exit.
     let chain = &files["CHAIN-PROVED"];
