@@ -271,6 +271,69 @@ with tempfile.TemporaryDirectory() as directory:
         "*READY*", "WAITER", "*A*", "*B*", "NIL", "0", "1", "1", "(T T)",
         ":OWNER", ":NEGATIVE", ":WRONG-TYPE", "NIL", "1", "NIL", "T", "BUMP", "42"]
 
+    # Stackful scheduling is initially Linux x86-64 only. Exercise
+    # rejoining, carrier identity, protecting a shared cell across yields,
+    # returning failures after draining the group, and explicit bindings.
+    if os.uname().machine == "x86_64":
+        assert run("""
+(egcl-fiber:current-fiber)
+(defparameter *a* (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-yield) (values 41 :extra)) :name "first"))
+(defparameter *b* (egcl-fiber:make-fiber (lambda () 42)))
+(list (egcl-fiber:fiber-name *a*) (egcl-fiber:fiber-state *a*) (typep *a* 'egcl-fiber:fiber))
+(multiple-value-list (egcl-fiber:fiber-join *a* :timeout 0))
+(defparameter *g* (egcl-fiber:start-fibers (list *a* *b*) :carrier-count 1))
+(egcl-fiber:finish-fibers *g*)
+(multiple-value-list (egcl-fiber:fiber-join *a*))
+(egcl-fiber:finish-fibers *g*)
+(list (egcl-fiber:fiber-result *a*) (egcl-fiber:fiber-state *b*) (egcl-fiber:fiber-group-done-p *g*) (length (egcl-fiber:scheduler-group-carriers *g*)))
+(defvar *color* 0)
+(defun sample (n)
+  (egcl-fiber:fiber-yield)
+  (list n *color* (egcl-fiber:fiber-state (egcl-fiber:current-fiber))
+        (eq (egcl-thread:current-thread)
+            (egcl-fiber:fiber-carrier-thread (egcl-fiber:current-fiber)))))
+(defun launch (n) (egcl-fiber:make-fiber 'sample :arguments (list n) :initial-bindings (list (cons '*color* (+ n 10)))))
+(egcl-fiber:run-fibers (mapcar #'launch '(1 2 3 4)) :carrier-count 2)
+(let* ((g (egcl-fiber:start-fibers nil :carrier-count 2))
+       (f (egcl-fiber:make-fiber (lambda () (values nil 42)))))
+  (egcl-fiber:submit-fiber g f)
+  (list (egcl-fiber:finish-fibers g) (multiple-value-list (egcl-fiber:fiber-join f))
+        (egcl-fiber:fiber-result f)))
+(let* ((g (egcl-fiber:start-fibers nil :carrier-count 1))
+       (f (egcl-fiber:make-fiber (lambda () (error "bad")))))
+  (egcl-fiber:submit-fiber g f)
+  (list (handler-case (egcl-fiber:finish-fibers g) (error () :failed))
+        (handler-case (egcl-fiber:fiber-join f) (error () :failed))
+        (egcl-fiber:fiber-error-p f)))
+(let ((m (egcl-thread:make-mutex)) (x 0))
+  (flet ((bump ()
+           (dotimes (i 20)
+             (egcl-thread:with-mutex (m)
+               (let ((n x)) (egcl-fiber:fiber-yield) (setq x (1+ n)))))))
+    (egcl-fiber:run-fibers (list (egcl-fiber:make-fiber #'bump)
+                                 (egcl-fiber:make-fiber #'bump)) :carrier-count 1)
+    x))
+(let ((f (egcl-fiber:make-fiber (lambda () (error "failure")))))
+  (handler-case (egcl-fiber:run-fibers (list f) :carrier-count 1)
+    (egcl-fiber:fiber-error (c)
+      (list (eq f (egcl-fiber:fiber-error-fiber c))
+            (typep (egcl-fiber:fiber-error-cause c) 'error)))))
+(handler-case (egcl-fiber:submit-fiber *g* *a*) (error () :closed))
+(handler-case (egcl-fiber:make-fiber #'identity :stack-size 128) (type-error () :size))
+(let* ((probe (list nil))
+       (f (egcl-fiber:make-fiber
+            (lambda () (loop until (car probe) do (egcl-fiber:fiber-yield)) 100)))
+       (g (egcl-fiber:start-fibers (list f) :carrier-count 1)))
+  (let ((timed (multiple-value-list (egcl-fiber:fiber-join f :timeout 0.005))))
+    (setf (car probe) t)
+    (list timed (egcl-fiber:finish-fibers g))))
+""") == ["NIL", "*A*", "*B*", '("first" :CREATED T)', "(NIL NIL)", "*G*",
+            "(41 42)", "(41 :EXTRA)", "(41 42)", "((41 :EXTRA) :DEAD T 1)",
+            "*COLOR*", "SAMPLE", "LAUNCH",
+            "((1 11 :RUNNING T) (2 12 :RUNNING T) (3 13 :RUNNING T) (4 14 :RUNNING T))",
+            "((NIL) (NIL 42) (NIL 42))", "(:FAILED :FAILED T)", "40",
+            "(T T)", ":CLOSED", ":SIZE", "((NIL NIL) (100))"]
+
     # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
     # primitives as literals, symbolic designators and saved FASL entries.
     assert run("""

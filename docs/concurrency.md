@@ -108,10 +108,35 @@ the heap. No scheduler mutex guard spans the switch. The switch saves
 the SysV preserved registers, MXCSR and the x87 control word. The
 carrier drains its fibers before it exits.
 
-This mechanism currently uses fixed carrier affinity. It does not
-provide migration, a recoverable stack overflow or the public Lisp
-scheduler group API. The native pipeline forces evacuation while two
-fibers suspend and checks their separate special bindings and carrier.
+The native pipeline forces evacuation while two fibers suspend and
+checks their separate special bindings and carrier. Stack overflow
+recovery and migration are still design goals.
+
+### Using scheduler groups in the bundled CLI
+
+```lisp
+(let* ((a (egcl-fiber:make-fiber
+            (lambda () (egcl-fiber:fiber-yield) (values 41 :extra))))
+       (b (egcl-fiber:make-fiber (lambda () 42))))
+  (list (egcl-fiber:run-fibers (list a b) :carrier-count 1)
+        (multiple-value-list (egcl-fiber:fiber-join a))))
+;; => ((41 42) (41 :EXTRA))
+```
+
+MAKE-FIBER creates an unscheduled entry and accepts :NAME, :ARGUMENTS,
+:INITIAL-BINDINGS and :STACK-SIZE. START-FIBERS creates native carriers
+and assigns entries round-robin. The default count uses available CPU
+parallelism. Each fiber stays on its assigned carrier. SUBMIT-FIBER adds
+work until FINISH-FIBERS closes submission. Finish drains the group,
+joins the carriers and caches primary results in submission order.
+FIBER-JOIN replays all entry values. A timeout returns NIL and NIL.
+FIBER-ERROR exposes the failed fiber and the original condition.
+
+Groups belong to one native entry. In the bootstrap --repl, create and
+finish the group in the same form. The bundled CLI keeps the entry
+alive across forms. Idle carriers yield cooperatively and can consume
+CPU. Execution on the shared heap is still serialized. Cancellation,
+pinning, sleeping, backtraces and fiber I/O are outside this first API.
 
 ## One stack for both languages
 
