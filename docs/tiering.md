@@ -317,6 +317,19 @@ outcomes followed by a second job on the same thread.
 Neither mode interrupts a running loop or promotes definitions created
 later by the user or loaded from a FASL.
 
+Interactive DEFUN and FASL installation both register Core under the
+exact T1 callable. The resident compiler can retrieve a fresh copy of
+the operations with `loaded-core` and emit assigned T2 against the
+original pools of call targets, symbols, strings and literals. A second
+DEFUN with the same name gets a separate record. The REPL test compiles
+the first definition after replacement and checks both the result and
+the identity of an uninterned symbol. This explicit compilation creates
+a separate callable. It does not redirect the original entry point.
+
+Temporary evaluation helpers have no such record. The registry strongly
+retains published definitions for the image lifetime, including older
+versions that application code might still hold.
+
 ### Speculative arithmetic in the background worker
 
 For each observed arithmetic operation, the owner freezes three integers

@@ -322,6 +322,26 @@ with tempfile.TemporaryDirectory() as directory:
           (funcall optimized 40))))
 """) == ["T", "*FIRST*", "T", "NIL", "NIL", "(NIL NIL T 42)"]
 
+    # An interactive DEFUN has no FASL. Keep its private literal and
+    # links through redefinition, then run assigned T2 for the old body.
+    assert run("""
+(defun interactive-old (n) (if n (+ n (abs -2)) '#:private))
+(defparameter *interactive-old* #'interactive-old)
+(defun interactive-old (n) (if n (- n 2) '#:private))
+(dotimes (i 300000) (cons i i))
+(let ((old (egcl.xc::loaded-core *interactive-old*)))
+  (setf (car (egcl.xc::core-function-operations old)) nil))
+(multiple-value-bind (core pools) (egcl.xc::loaded-core *interactive-old*)
+  (let* ((machine (egcl.xc::build-assigned-machine core 1 1))
+         (bytes (coerce (egcl.xc::emit-assigned-x64 machine) 'simple-vector))
+         (optimized (egcl-prim:install-code bytes pools)))
+    (list (egcl.xc::core-function-name core)
+          (eq (funcall *interactive-old* nil) (interactive-old nil))
+          (eq (funcall *interactive-old* nil) (funcall optimized nil))
+          (funcall optimized 40) (interactive-old 40))))
+""") == ["INTERACTIVE-OLD", "*INTERACTIVE-OLD*", "INTERACTIVE-OLD",
+        "NIL", "NIL", "(INTERACTIVE-OLD NIL T 42 38)"]
+
     for name, message in [("ASDF/UPGRADE::ASDF-VERSION", "no retained Core"),
                           ("NO-SUCH-FUNCTION", "unknown linked definition")]:
         p = subprocess.run([binary], cwd=work, env=dict(env, EGCL_FORCE_T2=name),

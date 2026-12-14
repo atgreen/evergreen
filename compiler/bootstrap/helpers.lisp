@@ -99,7 +99,7 @@
             (lambda (object) (funcall (current) object)))))))
 
 #+egcl
-(defun install-cold-helper (s form env &optional collect-body closed-layouts)
+(defun install-cold-helper (s form env &optional collect-body closed-layouts published-name)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
   (let* ((unit (copy-session s))
@@ -132,7 +132,7 @@
                        (redirect (egcl-prim::library-helper "*RESTARTS*"))
                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
                    pool))
-               (install (core)
+               (install (core &optional name)
                  (let* ((descriptors (loop for op in (core-function-operations core)
                                            when (eq (second op) :structure)
                                              collect (fourth op)))
@@ -148,7 +148,12 @@
                                       (coerce (session-string-pool unit) 'simple-vector)
                                       (coerce (session-literal-roots unit) 'simple-vector))))
                    (if collect-body (funcall collect-body bytes pools core descriptors)
-                       (egcl-prim:install-code bytes pools 0 (length bytes)))))
+                       (let ((fn (egcl-prim:install-code bytes pools 0 (length bytes))))
+                         ;; Only published DEFUNs outlive the compilation by
+                         ;; design. Don't root every temporary evaluator here.
+                         (when name
+                           (retain-loaded-core fn name (vector pools (packed-core-fields core))))
+                         fn))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the
                  ;; resulting callable goes into the parent's link table.
@@ -179,7 +184,8 @@
                                   (:read #'symbol-value)
                                   (:bind #'helper-binding)))))))
         (install (lower-seed unit definition #'slot :lift #'lift
-                             :helper-slot (unless closed-layouts #'special-slot)))))))
+                             :helper-slot (unless closed-layouts #'special-slot))
+                 published-name)))))
 
 #+egcl
 (defun cold-session ()

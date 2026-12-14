@@ -469,7 +469,7 @@
            (if (session-function-publisher s)
                (funcall (session-function-publisher s) s name
                         (funcall (session-helper-installer s) s
-                                 (list* 'lambda (first tail) body) nil))
+                                 (list* 'lambda (first tail) body) nil nil nil name))
                (let ((fn (compile-helper s (first tail) body))
                      (link (gethash name (session-helper-links s))))
                  (setf (gethash name (session-helpers s)) fn)

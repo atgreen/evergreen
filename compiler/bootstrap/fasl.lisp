@@ -49,6 +49,10 @@
       (setf (aref fields 4) (fasl-core-words (car words) (cdr words))))
     (unpack-core-fields name fields)))
 
+(defun retain-loaded-core (fn name body)
+  (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
+  (setf (gethash fn *loaded-core*) (cons name body)))
+
 (defun loaded-core (fn)
   ;; A redefinition can leave older callers holding the previous function.
   ;; Each optimizer gets private operation lists for that exact callable.
@@ -472,8 +476,7 @@
            (fn (if bytes (egcl-prim:install-code bytes pools 0 (length bytes))
                    (egcl-prim:install-code data pools (car span) (cdr span)))))
       (setf (aref installed i) fn)
-      (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
-      (setf (gethash fn *loaded-core*) (cons name body)))))
+      (retain-loaded-core fn name body))))
 
 (defun apply-fasl-action (s root objects data)
   ;; Preflight bounds the stack to six literal operands. LOAD-CODE
