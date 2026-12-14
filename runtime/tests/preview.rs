@@ -83,6 +83,30 @@ fn typed_early_return() {
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
+fn floating_fibonacci_recovery() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/real-fib.lisp"
+    );
+    for (tier, input, value, exits) in [
+        ("T1", "6.0", "8.0", 0),
+        ("allocated", "6.0", "8.0", 12),
+        ("allocated", "6d0", "8.0d0", 12),
+    ] {
+        let expected = format!("{value}\n1\n1\n1\n1\n0\n0\n");
+        let trace = run(
+            &["--tier", tier, "--trace", "--script", file, input],
+            Ok(&expected),
+        );
+        assert!(
+            trace.contains(&format!("deoptimizations={exits} ")),
+            "{trace}"
+        );
+    }
+}
+
+#[test]
 fn installed_code_listing() {
     // The first instruction of every body and the marker of an
     // undecoded instruction differ by architecture.

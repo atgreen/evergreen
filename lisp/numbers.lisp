@@ -56,14 +56,13 @@
     (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
 
 (defun %ordered (relation first more)
-  (%require (typep first 'fixnum))
+  (unless more (%real-compare first first))
   (loop for next in more do
-    (%require (typep next 'fixnum))
-    (unless (cond ((eq first next) (not (or (eq relation :<) (eq relation :>))))
-                  ((eq relation :=) nil)
-                  ((or (eq relation :<) (eq relation :<=)) (%less first next))
-                  (t (%less next first)))
-      (return-from %ordered nil))
+    (let ((order (%real-compare first next)))
+      (unless (cond ((eq order 0) (not (or (eq relation :<) (eq relation :>))))
+                    ((eq order -1) (or (eq relation :<) (eq relation :<=)))
+                    (t (or (eq relation :>) (eq relation :>=))))
+        (return-from %ordered nil)))
     (setf first next))
   t)
 
@@ -85,11 +84,10 @@
 
 (defun %/= (first &rest more)
   ;; Compare each argument with every later argument, not just its neighbor.
-  (%require (typep first 'fixnum))
+  (unless more (%real-compare first first))
   (loop while more do
     (dolist (next more)
-      (%require (typep next 'fixnum))
-      (when (eq first next) (return-from %/= nil)))
+      (when (eq (%real-compare first next) 0) (return-from %/= nil)))
     (setf first (car more) more (cdr more)))
   t)
 

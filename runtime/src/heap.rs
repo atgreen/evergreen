@@ -188,6 +188,9 @@ impl ConsSpace {
         Some((a, d))
     }
 
+    pub fn double(&mut self, value: f64) -> Option<usize> {
+        self.objects.double(value.to_bits())
+    }
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.objects.string(text)
     }

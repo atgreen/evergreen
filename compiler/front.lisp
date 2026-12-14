@@ -257,6 +257,7 @@ slots. Assign each ID before following any edge, including backedges."
                        (when numbers
                          (list (cons (intern "%ASH-RIGHT" numbers) :ash-right)
                                (cons (intern "%PRODUCT" numbers) :rational-product)
+                               (cons (intern "%REAL-COMPARE" numbers) :real-compare)
                                (cons (intern "%RATIONAL-DIVIDE" numbers) :rational-divide)
                                (cons (intern "%RATIONAL-NUMERATOR" numbers) :rational-numerator)
                                (cons (intern "%RATIONAL-DENOMINATOR" numbers) :rational-denominator)
@@ -1041,7 +1042,7 @@ slots. Assign each ID before following any edge, including backedges."
                              (lexical-value (cdr dst))))))))
                ((assoc (car x) numeric-primitives)
                 (let ((op (cdr (assoc (car x) numeric-primitives))))
-                  (if (member op '(:words-double :make-complex :rational-divide :rational-product :ash-right :u16le))
+                  (if (member op '(:words-double :make-complex :rational-divide :rational-product :real-compare :ash-right :u16le))
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
                           (when (member op '(:words-double :make-complex)) (emit :poll))

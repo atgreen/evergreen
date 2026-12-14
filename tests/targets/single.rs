@@ -65,10 +65,12 @@ pub fn products(w: &mut Window, bodies: &[usize]) {
             (12, half, 6),
             (huge, reciprocal, 2),
             (0, huge, 0),
+            (0, single(1.0), single(0.0)),
+            (half, single(3.0), single(1.5)),
         ] {
             assert_eq!(unsafe { w.invoke(id, &[x, y]) }, Ok([3, product, x, y]));
         }
-        for args in [[w.conses.nil(), 0], [0, single(1.0)], [huge, huge]] {
+        for args in [[w.conses.nil(), 0], [0, single(1.0) | 0x100], [huge, huge]] {
             assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
         }
     }
@@ -279,11 +281,18 @@ pub fn generic_sum(w: &mut Window, bodies: &[usize]) {
             );
             assert_eq!(w.last_deopts, 0);
         }
+        for (x, y, z, answer) in [
+            (single(1.0), 2, 0, single(2.0)),
+            (2, 0, single(1.0), single(0.0)),
+            (half, single(1.0), half, single(1.0)),
+        ] {
+            assert_eq!(unsafe { w.invoke(id, &[x, y, z]) }, Ok([3, answer, x, y]));
+        }
         for args in [
             [isize::MAX as usize - 1, 2, 0],
             [1usize << 63, 0, 2],
-            [single(1.0), 2, 0],
-            [2, 0, single(1.0)],
+            [single(1.0) | 0x100, 2, 0],
+            [2, 0, single(1.0) | 0x100],
         ] {
             assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
         }

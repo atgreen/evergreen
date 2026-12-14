@@ -1587,13 +1587,13 @@
                                plan inputs homes transfer)
              (store-home dst 2)))
           (:environment (assert (eql id (caar operations))))
-          ((:rational-divide :rational-numerator :rational-denominator)
+          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
            (destructuring-bind (dst lhs &optional rhs) operands
              ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
              (load-home 3 lhs)
              (if rhs (load-home 4 rhs) (s390-lghi c 4 0))
              (s390-lgr c 2 13)
-             (s390-lghi c 5 (ecase op (:rational-divide 2) (:rational-numerator 3)
+             (s390-lghi c 5 (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
                               (:rational-denominator 4)))
              (s390-call-helper c +exec-arithmetic+)
              (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI

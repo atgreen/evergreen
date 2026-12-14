@@ -566,7 +566,7 @@ the saved result packet intact. The transfer dispatcher unwinds the
 same records on failure, including partial installation and non-local
 exits. A nested cleanup runs before its enclosing bindings are removed.
 
-## Bootstrap exact arithmetic
+## Bootstrap real arithmetic
 
 The noncollecting arithmetic helper takes two tagged arguments and a
 mode. Modes 0 and 1 add and subtract. Mode 2 divides, moving a negative
@@ -585,6 +585,21 @@ pending numeric error on zero divisors, unsupported operands or
 unrepresentable results. The pinned bootstrap arena still limits each
 ratio component to a signed 64-bit integer and standalone integers
 to fixnums.
+
+Primitive version 50 adds mode 6, a three-way real comparison returning
+tagged -1, 0 or 1. Non-real inputs signal a type error. Unordered
+comparisons signal a numeric error. Compare ratios by cross products.
+For a ratio and a finite float, compare the signed fraction against
+the binary significand times a power of two. Compare bit lengths before
+aligning the operands to avoid overflow or rounding the fraction.
+The Lisp library implements argument traversal and relation selection.
+
+With a floating operand, modes 0, 1, 2 and 5 convert both operands
+to the wider floating precision and perform a single operation.
+Nonfinite results use the numeric error path. Singles return as
+immediates. Double allocation can request collection at the next
+poll. No helper collects inside the operation. Modes 3 and 4 remain
+rational-only. Regenerate cold images and FASLs after this change.
 
 ## Linux x86-64 stack arguments
 

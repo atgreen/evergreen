@@ -403,6 +403,58 @@ unsafe extern "C" fn arithmetic(
 ) -> usize {
     // All arguments come from the active trusted template invocation.
     let ctx = unsafe { &mut *exec };
+    if matches!(operation, 0..=2 | 5 | 6) {
+        let (Some(x), Some(y)) = (unsafe { Real::decode(l) }, unsafe { Real::decode(r) }) else {
+            ctx.pending = if operation == 6 {
+                ctx.type_error
+            } else {
+                ctx.number_error
+            };
+            return 0;
+        };
+        if operation == 6 {
+            return match x.compare(y) {
+                Some(order) => (order as isize * 2) as usize,
+                None => {
+                    ctx.pending = ctx.number_error;
+                    0
+                }
+            };
+        }
+        // Round once at the wider operand's precision. The boxed double
+        // uses the same noncollecting allocation path as WORDS-DOUBLE.
+        macro_rules! calculate {
+            ($a:expr, $b:expr) => {{
+                let (a, b) = ($a, $b);
+                let result = match operation {
+                    0 => a + b,
+                    1 => a - b,
+                    2 => a / b,
+                    _ => a * b,
+                };
+                if !result.is_finite() {
+                    ctx.pending = ctx.number_error;
+                    return 0;
+                }
+                result.to_bits()
+            }};
+        }
+        if matches!(x, Real::Double(_)) || matches!(y, Real::Double(_)) {
+            let bits = calculate!(
+                f64::from_bits(x.widened(true)),
+                f64::from_bits(y.widened(true))
+            );
+            let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+            return allocation_result(ctx, objects.double(bits), objects.due());
+        }
+        if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
+            let bits = calculate!(
+                f32::from_bits(x.widened(false) as u32),
+                f32::from_bits(y.widened(false) as u32)
+            );
+            return ((bits as usize) << 32) | SINGLE_TAG as usize;
+        }
+    }
     let result = (|| {
         let (a, b) = unsafe { rational_parts(l) }?;
         // Components are signed 64-bit integers. Negate only widened

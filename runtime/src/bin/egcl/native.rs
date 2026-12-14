@@ -1,4 +1,5 @@
 use egcl_runtime::{
+    abi::SINGLE_TAG,
     code::Window,
     data::{character_text, rational_parts},
     object::{LoadError, verify},
@@ -437,12 +438,36 @@ impl<'a> Reader<'a> {
 }
 
 fn number(w: &mut Window, s: &str) -> Result<usize, String> {
+    let invalid = || format!("invalid or out-of-range numeric argument {s}");
+    if s.contains(['d', 'D']) {
+        let value = s
+            .replace(['d', 'D'], "e")
+            .parse::<f64>()
+            .map_err(|_| invalid())?;
+        if !value.is_finite() {
+            return Err(invalid());
+        }
+        return w
+            .conses
+            .double(value)
+            .ok_or_else(|| "double allocation failed".into());
+    }
+    if s.contains(['.', 'e', 'E', 'f', 'F']) {
+        let value = s
+            .replace(['f', 'F'], "e")
+            .parse::<f32>()
+            .map_err(|_| invalid())?;
+        if !value.is_finite() {
+            return Err(invalid());
+        }
+        return Ok(((value.to_bits() as usize) << 32) | SINGLE_TAG as usize);
+    }
     let (a, b) = s.split_once('/').unwrap_or((s, "1"));
     a.parse()
         .ok()
         .zip(b.parse().ok())
         .and_then(|(n, d)| w.numbers.rational(n, d))
-        .ok_or_else(|| format!("invalid or out-of-range numeric argument {s}"))
+        .ok_or_else(invalid)
 }
 
 fn display(w: &Window, v: usize, depth: usize) -> Result<String, String> {
@@ -489,6 +514,17 @@ fn display(w: &Window, v: usize, depth: usize) -> Result<String, String> {
     }
     // Only trusted native results are passed here. The owning window
     // keeps the tagged numeric arena live until printing completes.
+    if v as u32 == SINGLE_TAG {
+        return Ok(format!("{:?}", f32::from_bits((v >> 32) as u32)));
+    }
+    if let Some(bits) = unsafe { egcl_runtime::data::double_bits(v) } {
+        let value = format!("{:?}", f64::from_bits(bits));
+        return Ok(if value.contains('e') {
+            value.replace('e', "d")
+        } else {
+            format!("{value}d0")
+        });
+    }
     match unsafe { rational_parts(v) } {
         Some((n, 1)) => Ok(n.to_string()),
         Some((n, d)) => Ok(format!("{n}/{d}")),

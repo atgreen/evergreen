@@ -146,7 +146,7 @@ pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
 
 /// # Safety
 /// Heap-tagged inputs must reference live managed or pinned objects.
-pub(crate) unsafe fn double_bits(value: usize) -> Option<u64> {
+pub unsafe fn double_bits(value: usize) -> Option<u64> {
     if value & TAG_MASK as usize != HEAP_TAG as usize {
         return None;
     }
@@ -296,6 +296,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn real_order_preserves_exact_boundaries() {
+        use Real::{Double, Rational, Single};
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        for (lhs, rhs, expected) in [
+            (
+                Rational(16_777_217, 1),
+                Single(16_777_216f32.to_bits()),
+                Greater,
+            ),
+            (Rational(1, 10), Double(0.1f64.to_bits()), Less),
+            (Rational(-1, 10), Double((-0.1f64).to_bits()), Greater),
+            (Rational(1, 2), Single(0.5f32.to_bits()), Equal),
+            (Rational(0, 1), Double((-0.0f64).to_bits()), Equal),
+            (Rational(1, i64::MAX as i128), Double(1), Greater),
+            (
+                Rational(i64::MAX as i128, 1),
+                Double(f64::MAX.to_bits()),
+                Less,
+            ),
+            (Rational(-1, 3), Rational(-1, 2), Greater),
+            (Double(1), Single(1), Less),
+        ] {
+            assert_eq!(lhs.compare(rhs), Some(expected));
+            assert_eq!(rhs.compare(lhs), Some(expected.reverse()));
+        }
+        assert_eq!(Double(f64::NAN.to_bits()).compare(Rational(0, 1)), None);
+    }
+
+    #[test]
     fn unicode_string_layout_literals() {
         for (unit, layout, width) in [
             ("a", LATIN1_STRING_LAYOUT, 1),
@@ -365,6 +394,36 @@ pub(crate) enum Real {
 }
 
 impl Real {
+    pub(crate) fn compare(self, other: Self) -> Option<std::cmp::Ordering> {
+        use std::cmp::Ordering;
+        // Compare n/d with a binary significand times 2^e. The product
+        // fits 116 bits. Align only when the leading bits coincide.
+        fn mixed(n: i128, d: i128, f: f64) -> Option<Ordering> {
+            let sign = f.partial_cmp(&0.0)?;
+            if sign != n.cmp(&0) || n == 0 || f.is_infinite() {
+                return (n.signum() as f64).partial_cmp(&f);
+            }
+            let raw = f.abs().to_bits();
+            let exp = (raw >> 52) as i32;
+            let frac = raw & ((1 << 52) - 1);
+            let mantissa = if exp == 0 { frac } else { frac | (1 << 52) };
+            let shift = exp.max(1) - 1075;
+            let a = n.unsigned_abs();
+            let b = d as u128 * mantissa as u128;
+            let order = (a.ilog2() as i32)
+                .cmp(&(b.ilog2() as i32 + shift))
+                .then_with(|| (a << (-shift).max(0)).cmp(&(b << shift.max(0))));
+            Some(if n < 0 { order.reverse() } else { order })
+        }
+        let float = |v: Self| f64::from_bits(v.widened(true));
+        match (self, other) {
+            (Self::Rational(a, b), Self::Rational(c, d)) => Some((a * d).cmp(&(b * c))),
+            (Self::Rational(n, d), f) => mixed(n, d, float(f)),
+            (f, Self::Rational(n, d)) => mixed(n, d, float(f)).map(Ordering::reverse),
+            (a, b) => float(a).partial_cmp(&float(b)),
+        }
+    }
+
     /// # Safety
     /// The argument is a live tagged Lisp value.
     pub(crate) unsafe fn decode(v: usize) -> Option<Self> {

@@ -539,7 +539,7 @@
                      (line "b ~A" done)
                      (line "~A:" slow)))
                  (line "mov x0,x28")
-                 (line "mov x3,#~D" (ecase kind (:add 0) (:sub 1) (:rational-divide 2)
+                 (line "mov x3,#~D" (ecase kind (:add 0) (:sub 1) (:real-compare 6) (:rational-divide 2)
                                                (:rational-numerator 3) (:rational-denominator 4)
                                                (:rational-product 5)))
                  (line "ldr x9,[x28,#~D]" egcl.abi::+exec-arithmetic+)
@@ -798,7 +798,7 @@
                 (ecase (if selected :selected kind)
                   (:selected (if (guarded-operation-p selected)
                                  (guarded selected) (arithmetic selected)))
-                  ((:add :sub :rational-product :rational-divide
+                  ((:add :sub :rational-product :rational-divide :real-compare
                     :rational-numerator :rational-denominator)
                    (if leaf
                        (let ((miss (label (gensym))) (done (label (gensym))))
