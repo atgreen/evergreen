@@ -1033,22 +1033,33 @@
                                  (mark-label c done))))
          (load-input 0 value))))))
 
+(defvar *structure-error-link* nil)
+
 (defun emit-structure (c descriptor inputs homes failure transfer)
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants) descriptor
-    (let ((done (gensym)) (miss (if (eq kind :test) (gensym) failure)))
-      (labels ((load-argument (home)
+    (let ((done (gensym)) (errors nil))
+      (labels ((guard-error (home id index)
+                 ;; A range check may have subtracted its lower bound.
+                 ;; Recover the original value on the cold edge only.
+                 (if *structure-error-link*
+                     (let ((label (gensym)))
+                       (push (list label home (funcall *structure-error-link* id index)) errors)
+                       label)
+                     failure))
+               (load-argument (home)
                  (assert (<= 0 home (1- homes)))
                  (octets c #x48 #x8b #x85)
                  (little c (* -8 (1+ home)) 4))
-               (check-field (home bounds)
+               (check-field (home bounds id index)
                  (when bounds
-                   (load-argument home)
-                   (if (eq bounds :octet-vector)
-                       (check-octet-vector c failure)
-                       (emit-fixnum-guard c (first bounds) (second bounds) failure))))
-               (dispatch ()
+                   (let ((bad (guard-error home id index)))
+                     (load-argument home)
+                     (if (eq bounds :octet-vector)
+                         (check-octet-vector c bad)
+                         (emit-fixnum-guard c (first bounds) (second bounds) bad)))))
+               (dispatch (miss)
                  (load-argument (first inputs))
                  (check-rax-tag c +instance-tag+ miss)
                  (octets c #x44 #x8b #x58 (ldb (byte 8 0) (- +instance-tag+)))
@@ -1082,21 +1093,34 @@
                         (octets c #x48 #x85 #xc0 #x0f #x84) (reference c 0 transfer))
                        (:write
                         (if (eq payload :read-only)
-                            (progn (octets c #xe9) (reference c 0 failure))
+                            (progn (octets c #xe9)
+                                   (reference c 0 (guard-error (second inputs) nil nil)))
                             (progn
-                              (check-field (second inputs) payload)
+                              (check-field (second inputs) payload
+                                           (first (find payload variants :key #'second :test #'equal))
+                                           operand)
                               (emit-buffer-call c +exec-store-slot+ operand inputs homes transfer)
                               (load-argument (second inputs))))))
                      (octets c #xe9) (reference c 0 done)))))
         (if (eq kind :allocate)
             (progn
               (assert (= (length inputs) (length variants)))
-              (mapc #'check-field inputs variants)
+              (loop for home in inputs for bounds in variants for index from 0
+                    do (check-field home bounds operand index))
               (emit-buffer-call c +exec-instance+ operand inputs homes transfer))
-            (dispatch))
-        (when (eq kind :test)
-          (mark-label c miss)
-          (octets c #x49 #x8b #x47 +exec-nil+))
+            (if (eq kind :test)
+                (let ((miss (gensym)))
+                  (dispatch miss)
+                  (mark-label c miss)
+                  (octets c #x49 #x8b #x47 +exec-nil+))
+                (dispatch (guard-error (first inputs) (caar variants) nil))))
+        (when errors
+          (when (eq kind :allocate) (octets c #xe9) (reference c 0 done))
+          (loop for (label home slot) in errors do
+            (mark-label c label)
+            (load-argument home)
+            (octets c #xe9)
+            (reference c 0 (unary-failure-label c 0 slot failure))))
         (mark-label c done)))))
 
 (defvar *compact-object-records* nil)

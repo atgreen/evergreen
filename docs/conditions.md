@@ -56,6 +56,16 @@ library is linked. The [list failure test](../tests/preview/conditions.lisp)
 checks that a handler sees the original object before UNWIND-PROTECT
 cleanup and that the receiving clause sees the cleanup's effects.
 
+In the x86-64 resident compiler, failed structure guards call a Lisp
+TYPE-ERROR handler before allocation or mutation. A wrong receiver
+reports the structure name. A bad field reports its declared type,
+including narrower child constraints when using a parent's writer.
+A read-only override accepts no replacement value and reports NIL as
+the expected type. The cold path reloads the original argument from
+its stack home because a range check can subtract the lower bound.
+The [structure tests](../tests/asdf/structures.py) exercise both
+direct FASL installation and re-emission after layout relocation.
+
 CHAR-CODE requires CHARACTER. CODE-CHAR requires an integer from zero
 through #x10FFFF inclusive. Both x86-64 guards preserve the original
 datum until the failure branch. Surrogate code points are in range

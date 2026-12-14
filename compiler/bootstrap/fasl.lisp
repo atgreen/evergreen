@@ -279,6 +279,7 @@
     (:resolve (lambda (fn) (helper-designator s fn)))
     (t (ecase (first link)
          (:layout-miss (layout-miss-helper s link))
+         (:structure-error (structure-error-handler (second link)))
          (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
@@ -443,10 +444,15 @@
           do (setf (fourth op) descriptor))
     (link-resident-structures s core)
     (unless (equal old (mapcar #'fourth ops))
-      (let ((egcl.abi::*compact-object-records* t)
-            (egcl.abi::*profile-t1* :heat))
+      (let* ((pools (aref body 0)) (old-links (aref pools 0))
+             (links (make-array (length old-links) :adjustable t :fill-pointer t
+                                :initial-contents old-links))
+             (egcl.abi::*structure-error-link* (structure-error-links s links nil))
+             (egcl.abi::*compact-object-records* t)
+             (egcl.abi::*profile-t1* :heat))
         (setf (aref body 1) (fasl-core-fields core))
-        (emit-core-t1 core 1 1)))))
+        (prog1 (emit-core-t1 core 1 1)
+          (setf (aref pools 0) (coerce links 'simple-vector)))))))
 
 (defun fop-load-code (s name body span data installed i)
   (let* ((pools (aref body 0)) (links (aref pools 0)))

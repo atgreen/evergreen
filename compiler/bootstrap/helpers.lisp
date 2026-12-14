@@ -48,6 +48,23 @@
   (link-structures s (vector core) nil #x40000000))
 
 #+egcl
+(defun structure-error-handler (expected)
+  (lambda (datum) (error 'type-error :datum datum :expected-type expected)))
+
+#+egcl
+(defun structure-error-links (s links filep)
+  ;; Link only the cold condition path. An inherited writer can have
+  ;; different effective constraints for different descendants.
+  (lambda (id index)
+    (let* ((name (when id (aref (session-layout-order s) (- id #x40000000))))
+           (expected (if index
+                         (getf (nth index (getf (gethash name (session-layouts s)) :slots)) :type)
+                         name)))
+      (vector-push-extend (if filep (list :structure-error expected)
+                              (structure-error-handler expected))
+                          links))))
+
+#+egcl
 (defun layout-miss-helper (s link)
   ;; The native guard already tried every layout present at installation.
   ;; A cached leaf dispatches over the current descendants, including the
@@ -111,6 +128,8 @@
                  (let* ((descriptors (loop for op in (core-function-operations core)
                                            when (eq (second op) :structure)
                                              collect (fourth op)))
+                        (egcl.abi::*structure-error-link*
+                          (when descriptors (structure-error-links unit links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
                         (egcl.abi::*profile-t1* :heat)
                         (bytes (progn

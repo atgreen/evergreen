@@ -53,6 +53,30 @@ with tempfile.TemporaryDirectory() as tmp:
 (empty-p (make-empty))
 """, ["PAIR", "2", "T", "EMPTY", "T"])
 
+    (work / "typed.lisp").write_text("""(defstruct parent (x 1 :type fixnum))
+(defstruct (kid (:include parent (x 2 :type (integer 2 7)))) y)
+""")
+    check('(progn (compile-file "typed.lisp") :compiled)\n', [":COMPILED"])
+    (work / "typed.lisp").unlink()
+    for prefix in ["", "(defstruct unrelated z)\n"]:
+        check(prefix + """(load "typed.fasl")
+(defparameter *k* (make-kid))
+(handler-case (setf (parent-x *k*) 12)
+  (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(parent-x *k*)
+(handler-case (make-kid :x 8)
+  (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(handler-case (parent-x 42)
+  (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(defstruct (locked (:include parent (x 3 :read-only t))) z)
+(defparameter *l* (make-locked))
+(handler-case (setf (parent-x *l*) 99)
+  (type-error (c) (type-error-datum c)))
+(parent-x *l*)
+""", (["UNRELATED"] if prefix else []) +
+              ["T", "*K*", "(12 (INTEGER 2 7))", "2", "(8 (INTEGER 2 7))",
+               "(42 PARENT)", "LOCKED", "*L*", "99", "3"])
+
     (work / "base.lisp").write_text("""(defstruct base x)
 (defun valid (x) (typep x 'base))
 """)
