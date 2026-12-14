@@ -238,6 +238,22 @@
      (reference c 0 failure)
      (octets c #x48 #xc1 #xe8 31))))
 
+(defun emit-fixnum-guard (c low high miss)
+  ;; RAX carries the operand and result. R11 is reserved in both tiers.
+  ;; After the tag check unsigned subtraction also rejects values below LOW.
+  (check-type low (signed-byte 63))
+  (check-type high (signed-byte 63))
+  (assert (<= low high))
+  (octets c #xa8 +fixnum-mask+ #x0f #x85)
+  (reference c 0 miss)
+  (unless (and (= low -4611686018427387904) (= high 4611686018427387903))
+    (unless (zerop low)
+      (octets c #x49 #xbb) (little-tagged-difference c low)
+      (octets c #x4c #x29 #xd8))
+    (octets c #x49 #xbb) (little-tagged-difference c high low)
+    (octets c #x49 #x39 #xc3 #x0f #x82)
+    (reference c 0 miss)))
+
 ;; RAX holds a tagged fixnum. Leave its character, or NIL for a
 ;; surrogate, in RAX. R11 is scratch.
 (defun emit-code-char (c failure)
@@ -554,6 +570,12 @@
               label)))
       fallback))
 
+(defun emit-named-dispatch (c slot transfer &optional frame site)
+  (octets c #x48 #x8b #x05)
+  (reference c (if site +profile-slot+ 1) slot)
+  (when site (emit-profile c +profile-call+ site))
+  (emit-callable-dispatch c transfer frame))
+
 (defun emit-svref-failures (c transfer return-roots)
   (loop for (slot owner index) in (body-code-svref-failures c) do
     (assert (null return-roots))
@@ -566,12 +588,6 @@
     (octets-5 c #xb9 2 0 0 0)
     (emit-named-dispatch c slot transfer)
     (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
-
-(defun emit-named-dispatch (c slot transfer &optional frame site)
-  (octets c #x48 #x8b #x05)
-  (reference c (if site +profile-slot+ 1) slot)
-  (when site (emit-profile c +profile-call+ site))
-  (emit-callable-dispatch c transfer frame))
 
 ;; Forward the failure to Lisp. No normal continuation can resume the
 ;; load. The callee owns the datum, and dynamic landing sites already
@@ -718,22 +734,6 @@
             do (funcall load-source 0 src)
                (octets c #x49 #x89 #x83)
                (little c offset 4)))))
-
-(defun emit-fixnum-guard (c low high miss)
-  ;; RAX carries the operand and result. R11 is reserved in both tiers.
-  ;; After the tag check unsigned subtraction also rejects values below LOW.
-  (check-type low (signed-byte 63))
-  (check-type high (signed-byte 63))
-  (assert (<= low high))
-  (octets c #xa8 +fixnum-mask+ #x0f #x85)
-  (reference c 0 miss)
-  (unless (and (= low -4611686018427387904) (= high 4611686018427387903))
-    (unless (zerop low)
-      (octets c #x49 #xbb) (little-tagged-difference c low)
-      (octets c #x4c #x29 #xd8))
-    (octets c #x49 #xbb) (little-tagged-difference c high low)
-    (octets c #x49 #x39 #xc3 #x0f #x82)
-    (reference c 0 miss)))
 
 (defun emit-fixnum-test (c low high load-truth)
   (let ((miss (gensym)) (done (gensym)))
