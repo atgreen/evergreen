@@ -20,6 +20,11 @@
 (defun make-reader (text)
   (flet ((read-it () text)) #'read-it))
 
+(defun captured-string (n)
+  (let ((reader (make-reader (if (eq n 0) nil (make-string 5 :initial-element #\k)))))
+    (dotimes (i 6) (make-array 8192))
+    (funcall reader)))
+
 (defun main ()
   (let ((fn (make-counter 2)) (x 0) (reader (make-reader (format nil "keep~D" 7))))
     (make-array 8192)

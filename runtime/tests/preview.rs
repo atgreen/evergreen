@@ -2223,8 +2223,35 @@ fn lexical_function_bindings() {
                 "((2 1 2) (9 8 2))\n:HIT\n1\nNIL\n(:OTHER (MEMBER NIL :OK T))\n"
             )),
         );
-        assert!(trace.contains("string-moves=2 "), "{trace}");
         assert!(trace.contains("deoptimizations=0 "), "{trace}");
+        // The condition wrapper also moves strings. Compare identical
+        // pressure with and without a string in the captured binding.
+        let moves = |n: &str, expected: &str| {
+            let trace = run(
+                &[
+                    "--tier",
+                    tier,
+                    "--trace",
+                    "--entry",
+                    "captured-string",
+                    "--script",
+                    script,
+                    n,
+                ],
+                Ok(expected),
+            );
+            assert!(trace.contains("deoptimizations=0 "), "{trace}");
+            trace
+                .split_once("string-moves=")
+                .unwrap()
+                .1
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        assert_eq!(moves("1", "\"kkkkk\"\n"), moves("0", "NIL\n") + 2);
     }
 }
 
