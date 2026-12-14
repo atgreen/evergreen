@@ -201,6 +201,14 @@
                                        initializers nil)
                                  (with-input-from-string (input (cold-resident-source))
                                    (process-source s input))
+                                 ;; The entry and registrar share one literal root.
+                                 (dolist (plan (world-generics world))
+                                   (let ((name (generic-plan-name plan)))
+                                     (define (initializer
+                                              `(,(mop-symbol s "%REGISTER-GENERIC")
+                                                (function ,(if (eq name (standard-name s "PRINT-OBJECT"))
+                                                               (mop-symbol s "%PRINT-OBJECT") name))
+                                                ',(generic-plan-state plan)) nil))))
                                  (when heat
                                    (setf archive (vector 1 nil))
                                    (define (initializer
@@ -211,6 +219,8 @@
                                    (define `(,(standard-name s "DEFUN") ,repl ()
                                               (,(intern "RESIDENT-REPL" (lookup-package world "EGCL.XC"))
                                                (,(intern "%TTY-INPUT" (world-input-package world)))))))
+                                 (define `(,(standard-name s "DEFUN") ,(standard-name s "EVAL") (form)
+                                            (,(intern "EVALUATE-SOURCE" (lookup-package world "EGCL.XC")) form)))
                                  (define `(,(standard-name s "DEFUN") ,compiler (&rest args)
                                             (apply (function ,(intern "COMPILE-SOURCE" (lookup-package world "EGCL.XC"))) args)))
                                  (define `(,(standard-name s "DEFUN") ,loader (&rest args)

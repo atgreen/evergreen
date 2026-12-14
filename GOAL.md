@@ -197,7 +197,7 @@ Keep existing regression tests running throughout.
 
 4. Load and use Babel through EGCL's ASDF (eg2-v6h2).
 
-   Run ocicl install babel and put the resulting ocicl/ tree on the
+   Use ocicl install with tests/asdf/ports/ocicl.csv and put the tree on the
    ASDF source registry. Load the unmodified Babel and Alexandria
    sources. Support EGCL explicitly in trivial-features and report
    the target's actual platform, word size and byte order.

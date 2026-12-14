@@ -2,7 +2,7 @@
 (in-package #:egcl.xc)
 
 (defun cross-unit (path)
-  (let* ((w (make-world :features '(:egcl :common-lisp :unix :linux :x86-64)))
+  (let* ((w (make-world :features '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian)))
          (s (new-session w)))
     (install-conditionals s)
     (with-open-file (in path :external-format :utf-8)

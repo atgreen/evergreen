@@ -29,7 +29,7 @@
                  (terpri *error-output*))))))
       (process-source session input))))
 
-(defparameter *preview-features* '(:egcl :common-lisp :unix :linux :x86-64))
+(defparameter *preview-features* '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian))
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)

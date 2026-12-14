@@ -72,6 +72,12 @@
       (setf (world-current w) previous (world-evaluator w) evaluator
             (world-literal-validator w) validator))))
 
+(defun evaluate-source (form)
+  ;; EVAL can be called inside an ASD load. Use the global lexical
+  ;; environment and restore the outer source reader on return.
+  (let ((s (resident-session)))
+    (call-with-source-reader s (lambda () (process-top-level s form t nil)))))
+
 (defun load-forms (s input)
   (call-with-source-reader
    s (lambda ()

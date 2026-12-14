@@ -77,9 +77,21 @@
           (when link (setf (car link) fn))))
     (setf (gethash name (session-helper-generics s)) plan)))
 
+(defun resident-generic-plan (s name)
+  ;; Adopt the linked entry's mutable state. Replacing the callable would
+  ;; strand captured functions and discard the linked methods.
+  (when (session-function-publisher s)
+    (let* ((fn (handler-case (fdefinition name) (undefined-function () nil)))
+           (state (and fn (funcall (gethash (mop-symbol s "%GENERIC-STATE")
+                                            (session-helpers s)) fn))))
+      (when state
+        (setf (gethash name (session-helper-generics s))
+              (make-generic-plan :name name :arity (length (cddr state)) :state state))))))
+
 (defun ensure-generic-plan (s name args signature explicit early)
   (let* ((w (session-world s))
-         (plan (if early (gethash name (session-helper-generics s))
+         (plan (if early (or (gethash name (session-helper-generics s))
+                             (resident-generic-plan s name))
                    (find name (world-generics w) :key #'generic-plan-name :test #'equal))))
     (unless plan
       ;; An implicit generic inherits arity but no method-specific keys.
@@ -103,7 +115,11 @@
 (defun method-specializer (s spec)
   (cond ((and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
          (let ((form (second spec)))
-           (unless (known-constant-p s form) (error "Nonconstant EQL specializer ~S" form))
+           (unless (known-constant-p s form)
+             (unless (session-function-publisher s)
+               (error "Nonconstant EQL specializer ~S" form))
+             (return-from method-specializer
+               (list 'eql (funcall (compile-helper s nil (list form) *source-environment*)))))
            (list 'eql (cond ((consp form) (second form))
                             ((symbolp form) (gethash form (session-constants s) form))
                             (t form)))))
@@ -111,6 +127,7 @@
              (assoc spec (world-class-plans (session-world s)))
              (assoc spec (world-condition-plans (session-world s)))
              (assoc spec (session-compile-conditions s))
+             (and (session-function-publisher s) (symbolp spec) (find-class spec nil))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
                                      "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
@@ -213,8 +230,8 @@
         `(,(standard-name s "DEFUN")
           ,(if (eq name (standard-name s "PRINT-OBJECT")) (mop-symbol s "%PRINT-OBJECT") name)
           (,@args ,@(when rest (list '&rest rest)))
-           (,(mop-symbol s "%DISPATCH") ',name ',(generic-plan-methods plan)
-             ',(cons signature (generic-plan-order plan))
+           (,(mop-symbol s "%DISPATCH") ',name (car ',(generic-plan-state plan))
+             (cdr ',(generic-plan-state plan))
              ,(cond ((null args) rest)
                     (rest `(list* ,@args ,rest))
                     (t `(list ,@args))))) nil t))))

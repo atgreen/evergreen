@@ -9,7 +9,7 @@
 (load "compiler/bootstrap/cltl2.lisp")
 (in-package #:egcl.xc)
 
-(let* ((w (make-world :features '(:egcl :common-lisp :unix :linux :x86-64)))
+(let* ((w (make-world :features '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian)))
        (s (new-session w)))
   (with-open-file (input "lisp/asdf.lisp" :external-format :utf-8)
     (dolist (name '("DEFPACKAGE" "IN-PACKAGE"))

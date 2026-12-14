@@ -67,14 +67,33 @@ with tempfile.TemporaryDirectory() as directory:
         "#<STANDARD-METHOD>", "#<STANDARD-METHOD>", "(:METHOD :GENERIC)",
         "CAPTURED", "*OLD*", "CAPTURED", "(1 2)",
     ], output
+    # A linked generic must retain callable identity, existing methods and
+    # its original next-method chain across resident specialization.
+    output = run("""(defparameter *saved* #'asdf:operation-done-p)
+(defparameter *op* (asdf:make-operation 'asdf:test-op))
+(defparameter *evaluations* 0)
+(defmethod asdf:operation-done-p ((op asdf:test-op) (sys (eql (progn (incf *evaluations*) (asdf:find-system :asdf)))))
+  (list :extended (call-next-method)))
+(list (eq *saved* #'asdf:operation-done-p)
+      (funcall *saved* *op* (asdf:find-system :asdf))
+      (asdf:operation-done-p *op* (asdf:find-system :uiop))
+      *evaluations*)
+(let ((types (list (find-class 'asdf:test-op) (find-class 'asdf:system))))
+  (let ((m (find-method *saved* nil types)))
+    (list (type-of m) (eq m (find-method *saved* nil types)))))
+""")
+    assert output == ["*SAVED*", "*OP*", "*EVALUATIONS*", "#<STANDARD-METHOD>",
+                      "(T (:EXTENDED NIL) NIL 1)", "(STANDARD-METHOD T)"], output
+
     for phase in ["cold", "warm"]:
         if phase == "warm":
             env["CL_SOURCE_REGISTRY"] = "(:source-registry :ignore-inherited-configuration)"
         output = run('''(asdf:load-asd (truename "egcl-asdf-probe.asd"))
 (asdf:load-system "egcl-asdf-probe")
+(asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
 (uiop:symbol-call :egcl-asdf-probe :answer)
 ''')
-        assert output[-1:] == ["42"], output
+        assert output[-2:] == [":INLINE-TEST", "42"], output
         assert (work / "compiled.log").read_text() == "package\nconsumer\n", phase
 
     # Let ASDF traverse the default tree in a fresh image. Include a
@@ -88,6 +107,7 @@ with tempfile.TemporaryDirectory() as directory:
     del env["CL_SOURCE_REGISTRY"]
     output = run("""(length (directory "common-lisp/**/*.asd"))
 (asdf:load-system "egcl-asdf-probe")
+(asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
 (uiop:symbol-call :egcl-asdf-probe :answer)
 """)
     assert output[0] == "1" and output[-1] == "42", output
@@ -103,6 +123,7 @@ with tempfile.TemporaryDirectory() as directory:
     output = run("""(with-input-from-string (s "42 x")
   (list (read-preserving-whitespace s) (char-code (read-char s))))
 (asdf:load-system "egcl-asdf-probe")
+(asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
 (uiop:symbol-call :egcl-asdf-probe :answer)
 """)
     assert output[0] == "(42 32)" and output[-1] == "42", output

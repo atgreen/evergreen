@@ -81,7 +81,7 @@
   (let* ((world (%world)) (cl (find-package "CL"))
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
          (cltl2 (find-package "EGCL-CLTL2")))
-    (setf (world-features world) '(:egcl :common-lisp :unix :linux :x86-64)
+    (setf (world-features world) '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian)
           (gethash "CL" (world-packages world)) cl
           (gethash "COMMON-LISP" (world-packages world)) cl
           (gethash "EGCL-PRIM" (world-packages world)) (find-package "EGCL-PRIM")
@@ -107,7 +107,7 @@
 (defun private-helper-groups (w)
   (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"))
-        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-GENERIC" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
+        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE"))

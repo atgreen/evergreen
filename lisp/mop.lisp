@@ -5,6 +5,15 @@
 (defun %register-generic (fn state)
   (unless (%read-cell '*generic-states* nil)
     (setf *generic-states* (make-hash-table :test 'eq)))
+  ;; Linked rows have function names and no host method objects.
+  ;; Materialize each target method once so FIND-METHOD has stable identity.
+  (when (car state)
+    (setf (car state)
+          (mapcar (lambda (row)
+                    (if (fifth row) row
+                        (append row (list (%method-object (first row) (second row)
+                                                         (third row) (fourth row))))))
+                  (car state))))
   (setf (gethash fn *generic-states*) state)
   fn)
 
