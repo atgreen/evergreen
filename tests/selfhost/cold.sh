@@ -370,6 +370,7 @@ check 7 "(lambda () (macrolet ((outer (x) (list '+ x 2)))
 check 0 '(lambda () (macrolet ((counter () *gensym-counter*)) (counter)))'
 check '"value=7"' '(lambda () (macrolet ((m () (format nil "value=~D" 7))) (m)))'
 check '"n=3"' '(lambda (x) (format nil "n=~D" x))' 3
+check '"42"' '(lambda (x) (format nil (if x "~D" "~A") x))' 42
 # Exhaust the nursery from a helper. Read a quoted form after moving
 # collection, then call a second helper with its own relocation table.
 check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 300000) (cons i nil)) '(+ x 1))

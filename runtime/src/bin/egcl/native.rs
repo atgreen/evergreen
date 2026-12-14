@@ -1167,7 +1167,9 @@ fn execute(
         }
     };
     let (values, feedback_silent) = values;
-    if file {
+    // Linked lambdas need the same package and symbol bindings as files.
+    // Standalone bodies and the bootstrap probes use the six-value ABI.
+    if file || (cold && values.len() == 1) {
         let [fields] = values.as_slice() else {
             return Err("invalid cold unit".into());
         };
@@ -1178,7 +1180,7 @@ fn execute(
         return execute(
             &unit,
             "T1",
-            &args[3..],
+            if file { &args[3..] } else { &args[1..] },
             trace,
             None,
             false,

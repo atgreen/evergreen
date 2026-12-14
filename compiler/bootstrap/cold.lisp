@@ -58,7 +58,7 @@
          (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
     run))
 
-(defun cold-objects (s stream &optional path truename)
+(defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
@@ -152,7 +152,10 @@
            (progn (setf (session-on-action s) #'accept
                         (session-load-initializer s) #'initializer)
                   (let ((libraries (cold-libraries s)))
-                    (process-source s stream)
+                    (if lambda-form
+                        (define (list* (standard-name s "DEFUN")
+                                       (intern "MAIN" (world-current world)) (cdr lambda-form)))
+                        (process-source s stream))
                     ;; Private libraries use the target's initial features.
                     (setf (world-feature-reader world) nil)
                     (emit-generic-entries s)
@@ -236,6 +239,7 @@
                              (base (if (consp name) (second name) name)))
                         (when (and (not (aref bodies i))
                                    (public-package-name world (symbol-package base)))
+                          (when lambda-form (error "Unknown seed callee ~S" name))
                           (push name unresolved)
                           (let ((args (private-name "ARGS")))
                             (define `(,(standard-name s "DEFUN") ,name (&rest ,args)
@@ -342,9 +346,9 @@
     (unless (and (consp form) (eq (car form) 'lambda)
                  (eq stream (read-target world stream nil stream)))
       (error "Expected one lambda expression"))
-    (let* ((definition (list* (standard-name s "DEFUN") 'main (cdr form)))
-           (core (lower-seed s definition nil)))
-      (values (vector (coerce (emit-seed core 1 1) 'simple-vector)) 0))))
+    ;; Read exactly one lambda with read-time evaluation disabled. Share
+    ;; file-mode library discovery and linking, including macro helpers.
+    (cold-objects s stream nil nil form)))
 
 (defun cold-unit-fields (s objects entry names slots &optional (start 0))
   ;; Same wire order as PREVIEW-OUTPUT. Keep large byte vectors intact.
@@ -417,7 +421,9 @@
             (setf (world-feature-reader world) (lambda () *features*))
             (multiple-value-bind (objects entry names slots) (cold-objects session input path package)
               (cold-unit-fields session objects entry names slots)))
-          (multiple-value-bind (objects entry) (cold-lambda session input)
+          (multiple-value-bind (objects entry names slots) (cold-lambda session input)
+            (when (> (length objects) 1)
+              (return-from main (cold-unit-fields session objects entry names slots)))
             (let ((edges (encode-literal-graph session)))
               (values objects
                       (coerce (session-symbol-pool session) 'simple-vector)

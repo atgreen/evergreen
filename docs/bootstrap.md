@@ -698,8 +698,13 @@ package identities for CL, CL-USER, KEYWORD, EGCL-CLTL2 and EGCL-PRIM.
 It uses NEW-SESSION to initialize constants and transforms, then registers
 the native control and place macros through INSTALL-CONDITIONALS.
 The cold tests exercise WHEN, INCF, DO and ROTATEF. READ-TARGET
-requires one form at this entry. MAIN wraps the lambda as a definition,
-runs LOWER-SEED with the lexical expansion machinery and calls EMIT-SEED.
+requires one lambda at this entry and disables read-time evaluation.
+COLD-OBJECTS wraps the lambda as MAIN and shares the file compiler's
+library discovery and linking. This makes Lisp FORMAT available both
+inside MACROLET and in the resulting function. Unknown callees are
+errors here. A standalone body keeps the six-value bootstrap protocol.
+For multiple bodies the compiler returns a single linked unit with
+the package and function tables, as it does for files.
 File mode (`egcl --cold-file IMAGE SOURCE [NUMBER ...]`) reads UTF-8
 source and runs PROCESS-SOURCE. The session lowers DEFUN actions as
 they arrive so later macro definitions cannot change earlier bodies.
