@@ -20,7 +20,13 @@ expected = ['("COMMON-LISP-USER" NIL T)', 'T', '*BYTES*', '"Héλ🌲"', 'NIL', 
 
 with tempfile.TemporaryDirectory() as home:
     env = dict(PATH="/nonexistent", HOME=home, LANG="C.UTF-8",
-               CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
+               XDG_CONFIG_DIRS=home, XDG_DATA_DIRS=home)
+    hidden = subprocess.run([root / "target/release/egcl"], cwd=home,
+                            input="(asdf:load-system :babel)\n", text=True, capture_output=True,
+                            env=dict(env, CL_SOURCE_REGISTRY="(:source-registry :ignore-inherited-configuration)"),
+                            timeout=30)
+    assert hidden.returncode == 0 and not hidden.stdout, hidden
+    assert "ASDF could not find component :BABEL" in hidden.stderr, hidden
     for phase in ("cold", "warm"):
         start = time.monotonic()
         result = subprocess.run([root / "target/release/egcl"], cwd=home, env=env,

@@ -207,9 +207,14 @@ so ASDF cannot pick another copy of the same system.
 mkdir -p build/babel-ports
 cp -f tests/asdf/ports/ocicl.csv build/babel-ports/
 (cd build/babel-ports && OCICL_LOCAL_ONLY=1 ocicl install)
-export CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/build/babel-ports/ocicl/\") :ignore-inherited-configuration)"
 target/release/egcl
 ```
+
+The checkout binary locates the ports relative to its executable, even
+from another working directory. Explicit ASDF registries take priority.
+An isolated registry with `:ignore-inherited-configuration` bypasses the
+checkout fallback. A standalone copy outside target/release needs the
+ports on its ASDF source registry.
 
 Enter `(asdf:load-system :babel)` and then the remaining forms in
 `tests/asdf/babel.lisp`. Check the output and errors in both a fresh

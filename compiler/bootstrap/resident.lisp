@@ -177,7 +177,7 @@
     (setf *** ** ** * * (first results))
     (dolist (v results) (write-resident-value v 8) (terpri))))
 
-(defun resident-repl (interactive)
+(defun resident-repl (interactive reporter)
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil))
     (setf * nil ** nil *** nil
@@ -211,4 +211,7 @@
           (error (c)
             (setf pending nil)
             (write-line (or (handler-case (funcall (egcl-prim::library-helper "%REPORT") c)
-                              (error () nil)) "Evaluation failed") *error-output*)))))))
+                              (error () nil))
+                            (and reporter (ignore-errors (funcall reporter c)))
+                            (ignore-errors (symbol-name (class-name (class-of c))))
+                            "Evaluation failed") *error-output*)))))))
