@@ -74,7 +74,10 @@ Edges are indices. Assign an index before traversing any children."
                   (multiple-value-bind (low high) (binary64-bits x)
                     (list :binary64 low high)))
                  (complex (list :complex (visit (realpart x)) (visit (imagpart x))))
-                 (simple-string (list :string (map 'vector #'char-code x)))
+                 ;; Metadata encoding reads the string synchronously.
+                 ;; Detached literal graphs still snapshot character codes.
+                 (simple-string (if metadata (list :text x)
+                                    (list :string (map 'vector #'char-code x))))
                  (simple-bit-vector (list :bits (copy-seq x)))
                  ((vector (unsigned-byte 8))
                   ;; Host upgrades can erase the requested element type.
@@ -136,6 +139,7 @@ vector and its private pairs and edge vectors to this function."
                         (:binary64 (binary64-value a b))
                         (:pathname (read-physical-path w (map 'string #'code-char a)))
                         (:string (map 'string #'code-char a))
+                        (:text (if consume a (copy-seq a)))
                         (:bits (if consume a (copy-seq a)))
                         (:octets (if consume a (copy-seq a)))
                         (:table (push (cons i b) tables)

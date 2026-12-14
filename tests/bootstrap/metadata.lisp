@@ -150,6 +150,28 @@
       (assert (eq (aref root 0) (aref root 1)))
       (assert (eq root (aref (aref root 0) 0))))))
 
+;; A decoded string already owns its final buffer. A non-consuming
+;; caller must still receive an independent copy with shared identity.
+(let* ((w (make-world)) (s (copy-seq "Aλ😀"))
+       (bytes (encode-metadata w (vector s s)))
+       (nodes (decode-metadata nil bytes))
+       (text (second (aref nodes 1)))
+       (copy (materialize-literal w nodes)))
+  (assert (string= text s))
+  (assert (eq (aref copy 0) (aref copy 1)))
+  (setf (char (aref copy 0) 0) #\Z)
+  (let ((root (materialize-literal w nodes t)))
+    (assert (eq text (aref root 0)))
+    (assert (eq text (aref root 1)))
+    (assert (string= text "Aλ😀"))
+    (assert (equalp bytes (encode-metadata w root)))))
+
+(let* ((w (make-world)) (bytes (encode-metadata w "A")))
+  (assert (equalp bytes #(69 77 71 49 1 0 0 0 5 1 0 0 0 65 0 0 0)))
+  (assert (handler-case (progn (decode-metadata nil bytes 0 16) nil) (error () t)))
+  (replace bytes #(0 216 0 0) :start1 13)
+  (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t))))
+
 ;; Packed leaves are values, even when their contents would be invalid
 ;; graph indices. Only the consuming caller may take their storage.
 (let* ((w (make-world))

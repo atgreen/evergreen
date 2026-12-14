@@ -121,6 +121,13 @@ requires both package and symbol names to fit Latin-1. Otherwise
 write both with u32 scalars. Retain the absent-package marker and
 the exact spelling, including embedded zero characters.
 
+Tag 5 string literals always use u32 scalars. Check the entire byte
+span before allocating a string. When all three high bytes are zero,
+the low byte is a valid scalar. Otherwise apply the full scalar check,
+including surrogate rejection. A consuming load takes the decoded
+string itself. A non-consuming materialization copies it once per
+node so repeated references retain identity within each result.
+
 EGF format 3 adds tag 19. Use it whenever both indices fit, including
 in graphs with more than 65,536 nodes. Otherwise use tag 2 with two
 u32 indices. Check the complete record against the section boundary

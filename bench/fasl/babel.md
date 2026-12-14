@@ -1421,3 +1421,35 @@ establish a compilation speedup. Tests ran concurrently on other CPUs.
 cached medians of 403.63 ms for EGCL and 151.38 ms for SBCL across
 five fresh processes each. Single clean requests took 9.31 and 1.58 s.
 All runs built or reused 51 FASLs and passed the UTF-8 checks.
+
+## String literals without intermediate scalar vectors
+
+Compare release ASDF images from 9d6d307 and the direct string codec
+on Linux x86-64. One Babel build contained 746 tag 5 strings and
+41,656 characters. Count tag 5 records from layout.records and sum
+(record size minus five) divided by four. Direct decoding removes
+333,248 bytes of temporary tagged vector payload on this input.
+That calculation excludes headers and does not measure peak RSS.
+
+[The string probe](text_pair.py) compiles a function returning 65,536
+characters, verifies identical payloads, removes the sources and
+times LOAD through first use in fresh processes. The last four
+characters test Latin-1, Greek, a supplementary scalar and a return
+to ASCII. Run on CPU 5 and pass the CSV to loader_report.py. The
+check is inside the request. Each row below uses 21 randomized pairs
+and a bootstrap 95% interval for the paired median ratio.
+
+| Workload | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [String probe](babel-text-first.csv) | 4.188 | 2.912 | 0.6990 (0.6767–0.7165) |
+| [String probe repeat](babel-text-kernel.csv) | 3.960 | 2.790 | 0.7051 (0.6935–0.7213) |
+| [Cached Babel](babel-text-pairs.csv) | 403.97 | 401.44 | 0.9921 (0.9786–1.0027) |
+| [Cached Babel repeat](babel-text-repeat.csv) | 403.75 | 406.03 | 1.0028 (0.9834–1.0232) |
+
+Babel uses loader_pair.py --babel on CPU 3. Adding the UTF-8 check
+gave ratios of 0.9921 (0.9786–1.0032) and 1.0032 (0.9848–1.0222).
+[Five clean pairs](babel-text-builds.csv) on CPU 4 with fixed mapping
+order matched all 51 normalized payloads. Medians were 9.41 and
+9.48 s, paired ratio 1.013 (range 0.973–1.022). Other tests ran
+concurrently on separate CPUs. The large literal benefits directly.
+Neither Babel workload establishes a speedup.

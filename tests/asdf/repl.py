@@ -69,14 +69,16 @@ with tempfile.TemporaryDirectory() as directory:
     # Compact and full-width names must retain exact spelling in a
     # fresh process, including two distinct private symbols.
     names = work / "names.lisp"
-    names.write_text("(defun private-names () '(#:|aÿ| #:|aÿ| #:|λ🌲|))")
+    names.write_text("""(defun private-names () '(#:|aÿ| #:|aÿ| #:|λ🌲|))
+(defun literal-text () "Aÿλ🌲Z")""")
     run('(compile-file "names.lisp")')
     names.unlink()
     assert run("""(load "names.fasl")
 (let ((v (private-names)))
   (list (mapcar #'symbol-name v) (eq (first v) (second v))
         (eq (third v) (third (private-names)))))
-""") == ["T", '(("aÿ" "aÿ" "λ🌲") NIL T)']
+(literal-text)
+""") == ["T", '(("aÿ" "aÿ" "λ🌲") NIL T)', '"Aÿλ🌲Z"']
 
     # Share COPY across two actions as both data and an opcode. The
     # second frame is too small even though the first action passed.
