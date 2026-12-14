@@ -1,0 +1,20 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :cl-user)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defparameter *steps* nil)
+  (defun step-value (x)
+    (setf *steps* (cons x *steps*))
+    (values x :extra))
+  (funcall 'step-value :both))
+(eval-when (:compile-toplevel)
+  (step-value :compile))
+(eval-when (:load-toplevel)
+  (step-value :load))
+#-egcl #.(error "Suppressed read-time form ran")
+(defparameter *read* '#.(progn (step-value :read) *steps*))
+(defparameter *one* (prog1 (step-value :first) (step-value :second)))
+(step-value :last)
+(defun main ()
+  (values *read* *one* *steps* (multiple-value-list (prog1 (values 1 2)))))

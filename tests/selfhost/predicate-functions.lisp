@@ -1,0 +1,21 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun check-predicates ()
+    (list (every #'stringp '("one" "two"))
+          (every #'stringp '("one" nil))
+          (some 'stringp '(0 "three"))
+          (every #'listp '(nil (1)))
+          (every #'atom '(1 nil))
+          (every #'consp '((1) nil))
+          (every #'symbolp '(a nil :c))
+          (every #'characterp "abc")
+          (some #'null '(1 nil))
+          (every #'simple-string-p '("a" "b"))
+          (every #'functionp (list #'identity))
+          (every #'simple-vector-p (list (vector 1 2)))
+          (every #'bit-vector-p (list (make-array 2 :element-type 'bit)))
+          (every #'simple-bit-vector-p (list (make-array 2 :element-type 'bit))))))
+(defmacro during-expansion () (list 'quote (check-predicates)))
+(defun main () (values (during-expansion) (check-predicates)))

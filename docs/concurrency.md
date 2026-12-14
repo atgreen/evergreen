@@ -1,0 +1,176 @@
+# Native workers, fibers and GC safepoints
+
+## One stack for both languages
+
+Run M stackful fibers on N native threads, with real parallel execution. Give each fiber one nonmoving, downward-growing virtual memory reservation with guard pages, a checked soft limit and emergency space on that same stack. Rust and Lisp call each other on the current SP. No separate Lisp activation stack, no Rust helper stack and no copying on language crossings. A worker's idle scheduler context is used only for scheduling. The thread's initial stack can host its root fiber. An attached foreign thread starts pinned to its own stack.
+
+Maintain an explicit execution pointer to fiber-owned state including binding trail, dynamic chain, handler clusters, restarts, multiple values, pending transfers, allocation context, stack bounds and code references. Worker-local state holds poll requests, scheduler queue and OS thread identity. Reload worker state after migration. Flush allocation buffers or transfer ownership explicitly. Never cache fiber state in a process-global or permanently in worker TLS.
+
+At a Rust boundary link a stack-resident record with previous boundary, caller map PC, SP, FP, saved register homes and handle scope. A precise walker follows Lisp maps to the boundary, scans handles and jumps over opaque Rust frames to the older published Lisp cursor. Rust keeps only registered handles across collection. Host unwind metadata supports debugging, never root inference. For a callback transfer, return explicit pending status through cooperating Rust callers, running Drop normally before the outer Lisp stub resumes unwinding. Disallow transfers past uncooperative foreign boundaries. Check remaining stack before entering Rust, bound helper recursion and dynamic storage and reserve enough for all admitted helper frames. Guard faults are a last-resort failure, not a recoverable Rust unwind.
+
+## Scheduler and blocking
+
+Expose spawn, yield, park, wake, join, cancel and native thread attachment. Workers pop locally, steal runnable fibers and sleep when idle. Use generation-tagged tokens and atomic transitions new → ready → running → parking → parked → ready or running → finished. Only one worker may claim a generation. Publish context before making it stealable. Wake racing parking sets a permit consumed before final park. Joining observes termination and rooted results with acquire ordering. Never recycle a stack while walkers hold it.
+
+At a mapped yield save SP, FP, continuation PC, execution pointer, platform-required registers, live volatile roots, floating-point controls and platform-required state. Restore only after claiming ownership. For migration require a pure Lisp suspension without live host frames, thread-affine resources or outstanding transitions. Start movable fibers through an assembly root trampoline. Pin attached fibers and live Rust callbacks. Never move arbitrary Rust frames across threads. Use asynchronous I/O and timer wakeups. Blocking foreign code stays pinned, publishes safe handles and may trigger bounded replacement workers. No switch while holding runtime locks, borrowed heap addresses or partially committed tier transitions. Cancellation is delivered at a permitted poll through Lisp control, including cleanup. Delay during critical sections.
+
+## Stop-the-world collection
+
+Use a monotonic epoch, a synchronized worker registry and a per-worker request word reachable through the execution pointer. A poll is a load and predicted untaken branch. Slow entry saves the exact PC and writable live homes. Use the same poll sites for scheduling, invalidation and debugging, with separate acknowledgments. Keep GC and deoptimization maps distinct.
+
+1. Both compilers poll after entry root publication, at loop backedges including tail cycles, on allocation slow paths and at blocking boundaries. Split long unrolled loops and bulk operations into bounded chunks. Verify every reachable cycle crosses a poll and restrict long straight-line regions. A suspended call needs a map even when the call itself has no poll. Never poll mid-shuffle, with unrooted multiple values or during a stack switch.
+2. Under the rendezvous lock advance the epoch, snapshot participants, request stops and wake idle workers. Serialize worker attachment, detachment, native transitions and scheduler handoff with this protocol. Running workers publish saved state and acknowledge the requested epoch before waiting. A worker in a bounded switch finishes publication before acknowledging. A parked fiber is already described and needs no CPU time.
+3. Classify Rust touching managed storage as running. Classify a blocked or foreign worker as safe only after it has published its last managed cursor and stable handles and relinquished heap access. Check the epoch under the same lock before reentry, including callbacks. A safe worker may continue unmanaged work but cannot touch relocatable objects. Never hold a lock needed by a stopping worker while waiting.
+4. After all acknowledgments, enumerate each execution once, including runnable, parked, pinned, debugger-stopped and terminating fibers. Visit registers, stack homes, handles, global and compiler roots, packets, transitions and literal pools. Update all authoritative locations on relocation. A missing map aborts before moving anything. Publish completion and release workers. Reload relocated values before executing. Report tardy worker, PC and last poll on timeout. Never collect through an unacknowledged mutator.
+
+This adapts the division between [HotSpot thread coordination](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/runtime/safepoint.cpp) and [precise object maps](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/compiler/oopMap.hpp). eg2 uses explicit flag polls and separately enumerates fiber stacks.
+
+## Gates
+
+Run one and many workers, more fibers than cores, nested Rust callbacks, repeated stealing, wake-before-park, cancellation inside protected forms, blocked foreign calls, worker attachment during a stop and a loop that never allocates. Force moving GC at every transition. Redefine code while an optimized fiber is parked and require invalidation before its first stale use. Check thread affinity, exact cleanup and destructor order, stack bounds, root identity and no duplicate execution. Measure request-to-last-ack latency separately from GC time, poll overhead, switch cost, committed stack bytes and starvation.
+
+## Special variables
+
+Assign each special a stable nonrecycled index and a traced global default cell. Keep a pointer to a sparse binding table at a fixed execution offset. Start each fiber on a shared immutable empty table. Use a 32-way radix tree with 32-slot leaves, grow the root only when a binding needs more index bits. Missing path or empty slot reads the global default directly. A present slot may explicitly contain UNBOUND, masking the global value. Use a presence bitmap distinct from payload. Shared global reads and writes use atomic tagged words. Fiber slots are single-owner.
+
+Binding saves the index, prior presence and old value on the traced undo trail, allocates only missing nodes and installs the new value. Assignment updates the nearest active slot or global default. Unwind restores in reverse and prunes empty pages outside critical sections. Scan present values and saved bindings. Migration switches only the execution pointer. Fresh fibers start without inherited bindings unless explicitly copied. Measure read, bind/unbind and switch costs for empty, dense and sparse tables, including many fibers binding one high index. Compare a small inline hot prefix before fixing execution offsets.
+
+## Generational heap
+
+Start with a copying nursery and nonmoving mark/sweep old generation. Use worker-local bump regions, flush on handoff, allocate large objects directly old and promote survivors after two minors or on survivor-space pressure. Preflight evacuation space or run a full collection. Preserve identity via forwarding metadata, including headerless conses. A minor scans precise roots, dirty old cards and copied objects transitively. A major traces both generations and rebuilds remembered state. Handle weak references after strong closure. Old-to-young edges created by promotion must be recorded too.
+
+Use 512-byte cards indexed by destination slot, with an object-start index for partial objects. The common heap store IR operation writes the tagged slot then marks the card dirty for old destination and young pointer using a relaxed atomic byte store. No poll or reorder across the pair. Rendezvous publication makes both visible before scanning. Retain or re-dirty cards still pointing into survivor space. Bulk writes mark every affected card before a poll. Apply to Rust helpers, literal patching and initialization of pretenured objects. Root tables use explicit tracing instead. Elide only for proven immediate values or known young destinations without intervening collection. Verify against a full old-space scan in stress builds. Measure minor survival, promoted bytes, remembered-set scanning, allocation throughput, peak RSS and pause percentiles.
+
+## Native collector checkpoint
+
+On Linux x86-64 the single-mutator [collector](../runtime/src/heap.rs)
+handles headerless conses and generated strings. The bootstrap host can supply writable external
+roots to `Window::invoke_with_gc`. This forces a minor at every explicit
+poll and enables the allocation slow path. Passing an empty root slice
+tests stack and packet roots without host assistance. The noncollecting entry
+continues to report storage exhaustion at the end of its allocation span.
+
+The [walker](../runtime/src/walk.rs) validates the active poll PC, suspended
+return PCs and the fixed frame chain before copying tagged homes into a
+temporary root buffer. It writes relocated roots back before native code
+resumes. Cons field references load the tagged owner and checked byte offset
+from their homes after the poll. The collector forwards identities once,
+promotes second survivors, remembers promoted and mutated references and
+sweeps unreachable old cycles. If every cell survives a minor, a second
+evacuation makes room by promotion. A failed promotion still publishes
+every root already moved by the first pass.
+
+The [packet stack](../runtime/src/code/packets.rs) belongs to the single
+execution in the bootstrap window. The baseline supports explicit VALUES
+and MULTIPLE-VALUE-PROG1 of a named call in function return position.
+Reserve a header before calling, attach the result in a noncollecting
+leaf and swap tail buffers in constant time. The collector traces only
+the exact count in each suspended packet. Ordinary scratch is invisible
+to GC. The host can request all results through `Window::invoke_values`.
+
+[Strings, simple vectors and instances](../runtime/src/heap/objects.rs) share individual
+aligned allocations indexed by tagged address. They move on first survival,
+promote on second survival and transfer identity hashes on each move. A
+major collection sweeps unreachable old objects. Strings have no outgoing
+edges. A worklist entry owns a copied slot buffer until the collector
+has scanned its children. Moving the entry leaves the buffer address
+stable. Publish the forwarding address before visiting children, so a
+cycle or alias can reuse the copy even while it is pending. Install it
+in the old or survivor map after scanning. All pending buffers must be
+installed before identity hash repair. From-space remains allocated
+until forwarding is complete. The first
+identity hash assignment for a young key also records its address in a
+weak list. After tracing, visit just that list to move or discard the
+hash entries. Retain only keys copied into the next nursery. Promotions
+and restored objects use the old-space table until the next full trace.
+This list never contributes roots, and a failed promotion preflight
+leaves it intact.
+
+The collector indexes variable-sized objects by runtime-owned tagged
+words. These internal maps use the
+SplitMix64 finalizer to distribute aligned addresses. Rebuild the
+index at the actual mapped addresses on image restore. The mixer
+never supplies a Lisp identity hash or selects buckets for user keys.
+
+During a stop in the single-mutator collector, copy a headered young
+object before replacing the first two words of its source with zero
+and the tagged destination. A valid header always has nonzero size
+and layout. Even an empty instance occupies a full 16-byte block.
+Install this pair before tracing children. Original tagged keys keep
+the source storage accessible until every alias and assigned young
+hash has been updated. The destination retains the original header,
+payload and padding. Never write a forwarding pair to an old object
+or a mapped image. A parallel evacuator would need synchronization
+to publish a unique destination.
+
+A vector or instance card covers 512 bytes counted from its header. The remembered
+set holds pairs of old object address and card index. A minor collection
+rescans only these cards on existing old vectors and instances. Both promotion and
+rescan intersect each card with the layout's traced word range. Skip
+immediate fixnums and forward every remaining reference, even after
+finding a survivor. Remember the card once if any edge still points
+into the nursery. Cons cards also
+cover references to either kind of variable-sized object.
+
+The x86-64 vector store template resolves displacement, checks the
+physical simple-vector layout and checks the tagged index before
+testing the value. It writes fixnums directly since they cannot add
+a young reference. It leaves dirty cards intact because neighboring
+slots can still point into the nursery. All other values take the
+existing slot helper, which publishes the cons frontier and remembers
+old-to-young edges. No raw payload address crosses a poll.
+
+For units allocating variable-sized objects without conses, `Window::invoke_with_strings`
+arms the next mapped poll after 64 KiB of fresh variable-sized allocation. A further
+64 KiB of promotions since the last major requests a full trace. These
+are bootstrap thresholds, and an allocation can exceed them. The
+register tier currently resumes the baseline at a requested poll.
+Units with cons allocation still force a collection at every mapped poll.
+All tagged homes in a suspended frame count as roots, so a dead temporary
+can survive until that home is overwritten or the frame returns.
+
+Compiler windows, including restored ASDF executables, have a separate
+policy. Each cons semispace holds at least 4 MiB. The fresh object
+threshold is 8 MiB. The first full trace is requested after 32 MiB of
+promotions across both allocation paths. Subsequent promotion budgets
+equal live old payload bytes at the last sweep, clamped to 32–128 MiB.
+These thresholds control scheduling only. Explicit full collections
+and the capacity check before evacuation take precedence. The
+[measurements](../bench/fasl/gc.md) include peak memory and pauses.
+
+Run `cargo test --offline --test heap --test templates --test preview`.
+This covers the single-mutator collector. Other layouts, general SSA packet recovery,
+foreign handles, weak references, worker rendezvous and parked fibers still
+need integration. Bootstrap symbol and callable objects remain pinned.
+
+### Bootstrap binding checkpoint
+
+Linux x86-64 baseline code accepts local SPECIAL declarations on required
+parameters, LET, LET* and free references. Within one bootstrap session
+the symbol pool supplies indexes. Each window owns atomic global cells.
+Each invocation owns an initially empty [radix table](../runtime/src/code/specials.rs)
+and a control chain. The execution prefix points to the chain. Generated
+code currently calls noncollecting helpers for reads, writes and binding
+changes. Direct unbound reads propagate bootstrap error token 7.
+
+For SYMBOL-VALUE, BOUNDP, SET and MAKUNBOUND, check the tagged address
+against the pinned symbol pool bounds and stride. Recover the pool index
+and use the same active binding or atomic default as compiled references.
+For a movable symbol, the collector traces the global value in the symbol
+itself. Publish the cons frontier before the old-to-young store barrier.
+This path is single-mutator. PROGV still needs execution-local binding
+indices for symbols created at runtime.
+
+A page stores 32 children or 32 values, with a separate presence mask.
+Binding records retain the previous root, arena length and the first
+modified slot in an existing page. LIFO restoration undoes that write
+and truncates the arena to remove any new path. The collector visits
+present leaf slots, saved values and global cells at a stop. The global
+scan relies on exclusive single-mutator access. Cross-session symbol
+linkage and scheduler ownership are still pending.
+
+The [shared binding fixtures](../tests/bootstrap/bindings.lisp) exercise
+parallel and sequential initialization, nested cleanup, assignment and
+restoration after THROW, GO and RETURN-FROM. The native test also forces
+collection with separate conses reachable only through the active binding,
+the saved value and the shared default.

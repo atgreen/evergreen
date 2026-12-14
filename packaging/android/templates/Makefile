@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 .DEFAULT_GOAL := apk
 -include local.mk
 HOST ?= @HOST@
@@ -12,7 +15,7 @@ export KEYSTORE KEY_ALIAS KEYSTORE_PASSWORD KEY_PASSWORD
 
 .PHONY: apk release verify doctor install-tools install run logcat clean help
 apk release verify doctor install-tools install run logcat:
-	python3 "$(RUNTIME)/build-apk.py" $@ --hosts "$(HOSTS)" --runtime "$(RUNTIME)" \
+	python3 build-apk.py $@ --hosts "$(HOSTS)" --runtime "$(RUNTIME)" \
 	  --sdk "$(SDK)" --build-tools "$(BUILD_TOOLS)" --android-jar "$(ANDROID_JAR)" --serial "$(SERIAL)" --sdk-build-tools "$(SDK_BUILD_TOOLS)"
 
 clean:

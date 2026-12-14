@@ -1,0 +1,590 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Install target-emitted T1 helpers without mutating the active body's
+//! metadata or borrowing the running compiler's Window a second time.
+use super::*;
+use crate::walk::CodeRange;
+
+// A FASL preflights and installs its objects in the same order. Keep
+// only a bounded prefix. No borrowed text, heap addresses or pool values
+// survive an intervening poll. Nested loads may displace the entire queue.
+#[derive(Default)]
+struct Preflight {
+    pending: std::collections::VecDeque<Checked>,
+    bytes: usize,
+    end: usize,
+}
+
+struct Checked {
+    start: usize,
+    snapshot: Box<[u8]>,
+    text_len: usize,
+    metadata: Metadata,
+    patches: Vec<(u32, Destination)>,
+    target: crate::verify::Target,
+}
+
+impl Preflight {
+    fn check(&mut self, start: usize, bytes: &[u8]) -> bool {
+        let Ok(obj) = crate::object::verify(bytes) else {
+            *self = Self::default();
+            return false;
+        };
+        if start < self.end || self.end == 0 {
+            self.pending.clear();
+            self.bytes = 0;
+        }
+        self.end = start + bytes.len();
+        // Record counts (and thus decoded storage) are bounded by the
+        // serialized size. Charge skipped objects too, to keep FIFO order.
+        self.bytes = self.bytes.saturating_add(bytes.len());
+        if self.bytes <= 3 * 1024 * 1024 && self.pending.len() < 256 {
+            self.pending.push_back(Checked {
+                start,
+                snapshot: bytes.into(),
+                text_len: obj.text.len(),
+                metadata: obj.metadata,
+                patches: obj.patches,
+                target: obj.target,
+            });
+        }
+        true
+    }
+
+    fn take<'a>(&mut self, start: usize, bytes: &'a [u8]) -> Option<Verified<'a>> {
+        // Load actions can compile unrelated helpers (offset zero).
+        // An offset selects a candidate, never authorizes reuse.
+        if self.pending.front()?.start != start {
+            return None;
+        }
+        self.end = 0;
+        let checked = self.pending.pop_front()?;
+        // The octet vector is mutable. Compare header, records and text
+        // before reusing anything, even if this is the same Lisp object.
+        if checked.snapshot.as_ref() != bytes {
+            self.pending.clear();
+            return None;
+        }
+        Some(Verified {
+            text: &bytes[bytes.len() - checked.text_len..],
+            metadata: checked.metadata,
+            patches: checked.patches,
+            target: checked.target,
+        })
+    }
+}
+
+pub(super) struct Arena {
+    preflight: Preflight,
+    pub(super) code: Window,
+    pub(super) recording: Option<Vec<Vec<u8>>>,
+    // Keys are pinned symbol identities or stable addresses of the pair
+    // for movable symbols. Only immutable native bodies may occupy them.
+    pub(super) functions: std::collections::BTreeMap<usize, Box<[AtomicUsize; 2]>>,
+    used: u32,
+    collections: std::cell::Cell<usize>,
+    moves: std::cell::Cell<usize>,
+}
+
+impl Window {
+    /// Enter the trusted compiler with pressure-driven heap collection.
+    ///
+    /// # Safety
+    /// The graph must obey the stack and rooting rules of
+    /// [Window::invoke_with_gc]. No live external references may
+    /// survive outside the managed roots.
+    pub unsafe fn invoke_compiler(
+        &mut self,
+        id: usize,
+        args: &[usize],
+    ) -> Result<Vec<usize>, usize> {
+        assert!(self.helpers.is_some());
+        unsafe { self.invoke_allocating(id, args) }
+    }
+
+    /// Installed bodies, collections at helper PCs and rewritten pool slots.
+    pub fn helper_stats(&self) -> Option<(usize, usize, usize)> {
+        self.helpers
+            .as_ref()
+            .map(|a| (a.code.bodies.len(), a.collections.get(), a.moves.get()))
+    }
+
+    /// Helper definitions have their own ID space. Ignore transient
+    /// evaluation bodies even when their anonymous loops run hot.
+    pub fn named_helper_counts(&self) -> impl Iterator<Item = (profile::Site, u32, &str)> {
+        self.helpers.iter().flat_map(|arena| {
+            arena.code.tiering_counts().filter_map(|(site, heat)| {
+                let id = (site.definition as usize).checked_sub(1)?;
+                let body = arena.code.bodies.get(id)?;
+                if body.specialized {
+                    return None;
+                }
+                Some((site, heat, body.name.as_deref()?))
+            })
+        })
+    }
+
+    /// Named helper heat uses arena-local body numbers, independent of
+    /// the definition number in the original compilation unit.
+    pub fn hot_helpers(&self) -> Vec<(profile::Site, u32, String)> {
+        let Some(arena) = &self.helpers else {
+            return Vec::new();
+        };
+        arena
+            .code
+            .hot_sites()
+            .into_iter()
+            .filter_map(|(site, heat)| {
+                let id = (site.definition as usize).checked_sub(1)?;
+                let body = arena.code.bodies.get(id)?;
+                if body.specialized {
+                    return None;
+                }
+                Some((site, heat, body.name.clone()?))
+            })
+            .collect()
+    }
+
+    pub fn begin_helper(&self, definition: u32) -> Result<Compilation, LoadError> {
+        let id = (definition as usize)
+            .checked_sub(1)
+            .ok_or(LoadError::Bounds)?;
+        self.helpers
+            .as_ref()
+            .ok_or(LoadError::Format)?
+            .code
+            .body_ticket(id)
+    }
+
+    /// # Safety
+    /// The input function must be the trusted image's HELPER-T2-INPUT.
+    /// No unrooted managed values may survive this invocation.
+    pub unsafe fn helper_input(
+        &mut self,
+        input: usize,
+        ticket: &Compilation,
+        export: bool,
+    ) -> Result<usize, LoadError> {
+        let code = &self.helpers.as_ref().ok_or(LoadError::Format)?.code;
+        code.validate_compilation(ticket)?;
+        let function = code.callable(ticket.owner)?;
+        let flag = if export { 2 } else { self.conses.nil() };
+        let result = unsafe { self.invoke_allocating(input, &[function, flag]) }
+            .map_err(|_| LoadError::Format)?;
+        match result.as_slice() {
+            [value] if *value != self.conses.nil() => Ok(*value),
+            _ => Err(LoadError::Stale),
+        }
+    }
+
+    /// # Safety
+    /// As for helper_input. The candidate must come from the trusted
+    /// compiler for this ticket. Re-read the binding after the worker
+    /// returns, then consume the relocated pools before another GC.
+    pub unsafe fn publish_helper(
+        &mut self,
+        input: usize,
+        ticket: Compilation,
+        obj: Verified<'_>,
+    ) -> Result<(), LoadError> {
+        let pools = unsafe { self.helper_input(input, &ticket, false) }?;
+        let arena = self.helpers.as_mut().ok_or(LoadError::Format)?;
+        let owner = &arena.code.bodies[ticket.owner].metadata;
+        if obj.metadata.definition != owner.definition
+            || obj.metadata.revision != owner.revision
+            || obj.metadata.arity != owner.arity
+            || obj.metadata.rest_start != owner.rest_start
+        {
+            return Err(LoadError::Resume);
+        }
+        let id = arena.link_body(obj, Some((&self.conses, pools)), Some(ticket.owner))?;
+        arena.code.promote(ticket, id)
+    }
+
+    /// Grant a trusted cold compiler the ability to install native code.
+    /// The arena and all its callables live until this window is dropped.
+    pub fn enable_compiler(&mut self) -> Result<(), LoadError> {
+        if self.helpers.is_none() {
+            self.helpers = Some(Box::new(Arena {
+                preflight: Preflight::default(),
+                code: Window::reserve(65536)?,
+                functions: Default::default(),
+                used: 0,
+                recording: None,
+                collections: Default::default(),
+                moves: Default::default(),
+            }));
+        }
+        Ok(())
+    }
+}
+
+impl Arena {
+    pub(super) fn update_roots(&self, pc: usize, values: &[usize]) {
+        if pc.wrapping_sub(self.code.base.as_ptr().addr()) < self.code.next {
+            self.collections.set(self.collections.get() + 1);
+        }
+        for (slot, value) in self.roots().zip(values) {
+            if slot.load(Ordering::Relaxed) != *value {
+                slot.store(*value, Ordering::Relaxed);
+                self.moves.set(self.moves.get() + 1);
+            }
+        }
+    }
+
+    pub(super) fn roots(&self) -> impl Iterator<Item = &AtomicUsize> {
+        (0..self.used).map(|i| self.code.slot(i).unwrap())
+    }
+
+    pub(super) fn ranges(&self) -> impl Iterator<Item = CodeRange<'_>> + Clone {
+        self.code.bodies.iter().map(|body| CodeRange {
+            start: self.code.base.as_ptr().addr() + body.start,
+            metadata: &body.metadata,
+        })
+    }
+
+    fn install(
+        &mut self,
+        heap: &ConsSpace,
+        code: usize,
+        pools: usize,
+        bounds: &[usize],
+    ) -> Result<usize, LoadError> {
+        use std::borrow::Cow;
+        let bytes = match bounds {
+            [start, end] if (start | end) & 1 == 0 => Cow::Borrowed(
+                heap.objects
+                    .octet_slice(code)
+                    .and_then(|v| v.get(start >> 1..end >> 1))
+                    .ok_or(LoadError::Bounds)?,
+            ),
+            [] => Cow::Owned(
+                (0..)
+                    .map_while(|i| heap.element(code, i))
+                    .map(|word| {
+                        if word & 1 == 0 {
+                            u8::try_from(word >> 1).map_err(|_| LoadError::Format)
+                        } else {
+                            Err(LoadError::Format)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            _ => return Err(LoadError::Format),
+        };
+        // FASL preflight checks every body before the first load action.
+        // NIL pools request validation without allocating slots or code.
+        if pools == heap.nil() {
+            let valid = match bounds {
+                [start, _] => self.preflight.check(start >> 1, &bytes),
+                _ => crate::object::verify(&bytes).is_ok(),
+            };
+            return Ok(if valid { code } else { heap.nil() });
+        }
+        let result = if let [start, _] = bounds
+            && let Some(obj) = self.preflight.take(start >> 1, &bytes)
+        {
+            self.link_verified(obj, Some((heap, pools)))?
+        } else {
+            self.link(&bytes, Some((heap, pools)))?
+        };
+        if let Some(objects) = &mut self.recording {
+            objects.push(bytes.into_owned())
+        }
+        Ok(result)
+    }
+
+    pub(super) fn link(
+        &mut self,
+        bytes: &[u8],
+        source: Option<(&ConsSpace, usize)>,
+    ) -> Result<usize, LoadError> {
+        self.link_verified(crate::object::verify(bytes)?, source)
+    }
+
+    fn link_verified(
+        &mut self,
+        obj: Verified<'_>,
+        source: Option<(&ConsSpace, usize)>,
+    ) -> Result<usize, LoadError> {
+        let id = self.link_body(obj, source, None)?;
+        self.code.callable(id)
+    }
+
+    fn link_body(
+        &mut self,
+        mut obj: Verified<'_>,
+        source: Option<(&ConsSpace, usize)>,
+        baseline: Option<usize>,
+    ) -> Result<usize, LoadError> {
+        // All four pool references use RIP-relative loads. Keep the actual
+        // tagged objects, including uninterned symbols, in traced RW slots.
+        // Never reconstruct compiler identities from printed names.
+        let mut next = self.used;
+        let mut indices = std::collections::BTreeMap::new();
+        for (_, patch) in &mut obj.patches {
+            let key = match *patch {
+                Destination::Local(_) | Destination::Profile { .. } => continue,
+                Destination::Slot(i) => (0, i),
+                Destination::Symbol(i) => (1, i),
+                Destination::String(i) => (2, i),
+                Destination::Literal(i) => (3, i),
+                _ => return Err(LoadError::Fixup),
+            };
+            let slot = if let Some(&slot) = indices.get(&key) {
+                slot
+            } else {
+                // Restore links helpers before their pinned identities can be
+                // resolved. Fill the pool from relocated roots before entry.
+                let value = if let Some((heap, pools)) = source {
+                    let value = heap
+                        .element(pools, key.0)
+                        .and_then(|v| heap.element(v, key.1 as usize))
+                        .ok_or(LoadError::Bounds)?;
+                    if key.0 == 0 && value & TAG_MASK as usize != CALLABLE_TAG as usize {
+                        return Err(LoadError::Format);
+                    }
+                    value
+                } else {
+                    0
+                };
+                self.code.slot(next)?.store(value, Ordering::Relaxed);
+                indices.insert(key, next);
+                next += 1;
+                next - 1
+            };
+            *patch = Destination::Slot(slot);
+        }
+        // Literal zero is valid. The linker must not interpret it as an
+        // unresolved named call. Publish only after verification and W^X.
+        let id = self
+            .code
+            .install_body(obj, baseline, &[], super::LinkMode::Helper, 0)?;
+        self.used = next;
+        Ok(id)
+    }
+}
+
+// Bound non-polling work. A small temporary keeps the two heap borrows
+// disjoint even when copying overlapping ranges of the same leaf object.
+fn copy_octets(heap: &mut ConsSpace, args: &[usize]) -> Option<usize> {
+    let &[dst, to, src, from, count] = args else {
+        return None;
+    };
+    if (to | from | count) & 1 != 0 || count >> 1 > 4096 {
+        return None;
+    }
+    let n = count >> 1;
+    let mut block = [0u8; 4096];
+    let bytes = heap.objects.octet_slice(src)?.get(from >> 1..)?.get(..n)?;
+    block[..n].copy_from_slice(bytes);
+    let out = heap
+        .objects
+        .octet_slice_mut(dst)?
+        .get_mut(to >> 1..)?
+        .get_mut(..n)?;
+    out.copy_from_slice(&block[..n]);
+    Some(dst)
+}
+
+fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
+    let &[vector, start, end, state] = args else {
+        return None;
+    };
+    if (start | end | state) & 1 != 0 || state >> 1 > u32::MAX as usize {
+        return None;
+    }
+    let bytes = heap
+        .objects
+        .octet_slice(vector)
+        .and_then(|v| v.get(start >> 1..end >> 1))
+        .filter(|v| v.len() <= 65536)?;
+    if bytes.is_empty() {
+        return Some(state);
+    }
+    // Even with all octets set, A fits 24 bits and B fits 40.
+    let mut a = (state >> 1) & 0xffff;
+    let mut b = state >> 17;
+    for &byte in bytes {
+        a += usize::from(byte);
+        b += a;
+    }
+    Some(((b % 65521) << 17) | ((a % 65521) << 1))
+}
+
+// Synchronous noncollecting call. The adapter owns the compiler heap and
+// suspended frame chain. No native helper can run until we return to Lisp.
+pub(super) unsafe extern "C" fn install(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    // Bounded leaf copies also serve standalone compiled Lisp. They
+    // neither allocate conses nor require permission to install code.
+    if mode == 2 {
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        return copy_octets(heap, args).unwrap_or_else(|| heap.nil());
+    }
+    let result = (|| {
+        let context =
+            unsafe { exec.context.cast::<PollContext>().as_mut() }.ok_or(LoadError::Format)?;
+        let arena = context.helpers.as_deref_mut().ok_or(LoadError::Format)?;
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        heap.advance(exec.cons_next);
+        if mode == 1 {
+            return Ok(adler_block(heap, args).unwrap_or_else(|| heap.nil()));
+        }
+        let (0, &[code, pools, ref bounds @ ..]) = (mode, args) else {
+            return Err(LoadError::Format);
+        };
+        let started = super::events::begin();
+        let installed = arena.install(heap, code, pools, bounds)?;
+        super::events::finish(
+            "install",
+            heap.objects.octet_slice(code).map_or(0, |b| b.len()),
+            started,
+        );
+        Ok(installed)
+    })();
+    result.unwrap_or_else(|error| {
+        exec.pending = if error == LoadError::Memory {
+            exec.storage_error
+        } else {
+            exec.type_error
+        };
+        0
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verify::Target;
+
+    fn object(definition: u32, padding: usize) -> Vec<u8> {
+        // Fixed arity, empty frame and one before-operation resume.
+        let text = [
+            0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec, 0, 0, 0, 0, 0x48, 0x83, 0xf9, 0, 0x0f, 0x85,
+            0, 0, 0, 0, 0xc3,
+        ];
+        let mut bytes: Vec<_> = [
+            OBJECT_MAGIC,
+            Target::LinuxX64 as u32,
+            ABI_VERSION,
+            TAG_VERSION,
+            CALL_VERSION,
+            MAP_VERSION,
+            PRIMITIVE_VERSION,
+            definition,
+            1,
+            0,
+            0,
+            (text.len() + padding) as u32,
+            0,
+            0,
+            1,
+            1,
+            0,
+            21,
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+        bytes.extend(text);
+        bytes.resize(bytes.len() + padding, 0x90);
+        bytes
+    }
+
+    #[test]
+    fn preflight_matches_complete_bytes_across_moves_once() {
+        let mut cache = Preflight::default();
+        let bytes = object(1, 0);
+        let moved = bytes.clone();
+        assert!(cache.check(100, &bytes));
+        assert!(cache.take(0, &object(2, 0)).is_none());
+        let hit = cache.take(100, &moved).unwrap();
+        assert_eq!(hit.metadata.definition, 1);
+        assert_eq!(hit.text.as_ptr(), moved[72..].as_ptr());
+        assert!(cache.take(100, &moved).is_none());
+        for at in [28, 60, bytes.len() - 1] {
+            let mut changed = bytes.clone();
+            assert!(cache.check(100, &changed));
+            changed[at] ^= 1;
+            assert!(cache.take(100, &changed).is_none());
+        }
+    }
+
+    #[test]
+    fn changed_input_requires_fresh_verification_before_publication() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let pools = heap.vector(4, nil).unwrap();
+        let original = object(1, 0);
+        let data = heap.octets(1 + original.len(), 0).unwrap();
+        let bounds = [2, (1 + original.len()) * 2];
+        heap.objects.octet_slice_mut(data).unwrap()[1..].copy_from_slice(&original);
+        assert_eq!(arena.install(&heap, data, nil, &bounds), Ok(data));
+        heap.objects.octet_slice_mut(data).unwrap()[1] ^= 1;
+        assert_eq!(
+            arena.install(&heap, data, pools, &bounds),
+            Err(LoadError::Format)
+        );
+        assert!(arena.code.bodies.is_empty());
+        heap.objects.octet_slice_mut(data).unwrap()[1] ^= 1;
+        assert_eq!(arena.install(&heap, data, nil, &bounds), Ok(data));
+        heap.objects.octet_slice_mut(data).unwrap()[1..].copy_from_slice(&object(2, 0));
+        let result = arena.install(&heap, data, pools, &bounds);
+        if cfg!(target_arch = "x86_64") {
+            result.unwrap();
+            assert_eq!(arena.code.metadata(0).unwrap().definition, 2);
+        } else {
+            // The fixture is x86-64 EGC1, even on a cross-test host.
+            assert_eq!(result, Err(LoadError::Format));
+            assert!(arena.code.bodies.is_empty());
+        }
+    }
+
+    #[test]
+    fn preflight_discards_displaced_or_failed_batches() {
+        let mut cache = Preflight::default();
+        let a = object(1, 0);
+        let b = object(2, 0);
+        assert!(cache.check(100, &a));
+        assert!(cache.check(200, &b));
+        assert!(cache.take(100, &a).is_some());
+        assert!(cache.check(500, &a));
+        assert!(cache.take(500, &a).is_some());
+        assert!(cache.take(100, &b).is_none());
+        assert!(cache.check(100, &a));
+        assert!(!cache.check(200, &b[..60]));
+        assert!(cache.take(100, &a).is_none());
+        assert!(cache.check(100, &a));
+        assert!(cache.check(100, &b));
+        assert!(cache.take(100, &b).is_some());
+    }
+
+    #[test]
+    fn preflight_only_buffers_a_bounded_prefix() {
+        let mut cache = Preflight::default();
+        let bytes = object(1, 0);
+        for i in 0..257 {
+            assert!(cache.check(i * bytes.len(), &bytes));
+        }
+        for i in 0..256 {
+            assert!(cache.take(i * bytes.len(), &bytes).is_some());
+        }
+        assert!(cache.take(256 * bytes.len(), &bytes).is_none());
+        let large = object(2, 3 * 1024 * 1024);
+        assert!(cache.check(0, &large));
+        assert!(cache.check(large.len(), &bytes));
+        assert!(cache.take(0, &large).is_none());
+        assert!(cache.take(large.len(), &bytes).is_none());
+    }
+}

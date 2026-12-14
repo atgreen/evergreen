@@ -1,0 +1,238 @@
+# Recording events, embedding files and calling Java and Python
+
+These examples use the Linux x86-64 ASDF REPL built by
+`compiler/bootstrap/build-cold.sh --bundle`. Recording and embedding are
+built in. The Java and Python systems are optional.
+
+## Find where time went
+
+Start before the workload and stop before printing results. In the REPL,
+each form itself requires compilation, so an empty experiment can include
+code installation.
+
+```lisp
+(egcl-ext:events-reset)
+(egcl-ext:events-start)
+(asdf:load-system :egcl-python)
+(py:call "math.sqrt" 9)
+(egcl-ext:events-stop)
+(egcl-ext:events-count)
+(egcl-ext:events-summary)
+(egcl-ext:events-report)
+(egcl-ext:events-json)
+```
+
+The summary gives counts and summed durations. The report lists events in
+completion order. Both use `*trace-output*`. Pass NIL to
+`(egcl-ext:events-json nil)` for a string. JSON contains `dropped` and
+`events`. Each event has a completion time `ns` on a monotonic clock,
+`duration_ns`, `kind` and `value`. Point events have zero duration.
+
+| Kind | Value | Time measured |
+|---|---|---|
+| install | Native object bytes | Successful resident code installation, excluding Lisp compilation |
+| gc-moved | Moved objects reported by the collector | Collection callback including root updates, excluding the outer stack walk |
+| python, jvm | Protocol field count | Native bridge dispatch, including argument conversion inside the bridge |
+| promotion | Candidate body index | Publication point |
+| osr | Target body index | Successful loop entry |
+| transition | Operation ID | Explicit recovery transition |
+| deopts-at-return | Number of exits | Return to runtime, aggregated across that invocation |
+
+A Java expression can involve several JNI requests, including boxing and
+output drains. Counts describe the boundary, not the number of Lisp forms.
+The log is local to the calling native thread and keeps the newest 4,096
+events. Stop preserves the log. Reset clears it and restarts its clock,
+preserving the recording state. No events are saved in the image.
+
+## Carry a file in an executable
+
+Use an absolute virtual name and a source file accessible during the build.
+Omitting the second argument reads the file at the virtual name itself.
+
+```lisp
+(egcl-ext:embed-file "/app/greeting.txt" "greeting.txt")
+(egcl-ext:embedded-files)
+(egcl-ext:embedded-file-p "/app/greeting.txt")
+(with-open-file (in "/app/greeting.txt")
+  (read-line in))
+```
+
+Call `embed-file` before `egcl-ext:save-lisp-and-die`. An ordinary Lisp
+build file loaded by ASDF can make the call. The original Evergreen
+`:embedded-file` and `:embedded-tree` component classes are unavailable.
+
+The saved image holds an octet vector and source modification time for
+each exact path. Lisp OPEN checks these entries before disk. PROBE-FILE,
+TRUENAME and FILE-WRITE-DATE recognize them. Each open stream has an
+independent, read-only copy and cursor. UTF-8 and binary input use the
+same stream operations as disk files. Directory enumeration, foreign code
+and child processes see only the host filesystem. This mechanism does
+not hide data from someone who can read the executable.
+
+## Optional in-process bridges
+
+From the checkout root, set JAVA_HOME to a JDK with JNI headers and
+choose a CPython installation with development headers, a shared library
+on the loader path and a matching python3-config. Tested with OpenJDK 25
+and CPython 3.14 on glibc Linux.
+
+```sh
+export JAVA_HOME=/usr/lib/jvm/java-openjdk
+make -C lib/egcl-jvm
+make -C lib/egcl-python PYTHON=/usr/bin/python3
+export EGCL_JVM_BRIDGE="$PWD/lib/egcl-jvm/build/libegcl_jvm.so"
+export EGCL_PYTHON_BRIDGE="$PWD/lib/egcl-python/build/libegcl_python.so"
+export XDG_CACHE_HOME="$PWD/build/bridge-cache"
+mkdir -p "$XDG_CACHE_HOME"
+export CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/lib/\") :ignore-inherited-configuration)"
+./target/release/egcl
+```
+
+Set only the bridge variables you need. They select trusted native
+libraries by absolute path at process startup. Enabling either disables
+Lisp environment writes because guest threads can read the environment.
+The CLI loads the selected library on first use. Calls are synchronous,
+run in the same process and have its full permissions. No Lisp heap
+addresses are passed to the guest. The private protocol copies UTF-8
+fields and rejects embedded NUL arguments.
+
+### Python
+
+```lisp
+(asdf:load-system :egcl-python)
+(py:call "math.sqrt" 9)                    ; 3.0d0
+(py:exec "p = type('Point', (), {})()")
+(let ((p (py:resolve "__main__.p")))
+  (unwind-protect
+       (progn (setf (py:getattr p "x") 10)
+              (py:getattr p "x"))
+    (py:release p)))
+(handler-case (py:call "math.sqrt" -1)
+  (py:exception (e) (py:exception-kind e))) ; "ValueError"
+```
+
+PY also supports IMPORT, CALL-METHOD, TYPEP, OBJECTP and STR.
+NIL goes to None. False and None both return NIL. Fixnum-sized integers,
+finite floats and ordinary strings return by value. Explicitly release
+other Python objects. CPython stays initialized for the process lifetime.
+
+### Java
+
+```lisp
+(asdf:load-system :egcl-jvm)
+(defparameter *vm* (java:start-jvm :options '("-Xmx128m")))
+(java:static "java.lang.Math" "max" 21 42)
+(egcl-jvm:call-static "java.lang.Integer" "parseInt" "(Ljava/lang/String;)I" "42")
+(java:with-scope ()
+  (let ((s (java:new "java.lang.StringBuilder")))
+    (java:call s "append" "λ😀")
+    (java:call s "toString")))
+(java:stop-jvm *vm*)
+```
+
+JAVA selects overloads. EGCL-JVM accepts explicit descriptors. Use
+JAVA:WITH-SCOPE or release references explicitly before shutdown. Use
+JAVA:+NULL+ for Java null. A stopped JVM cannot restart in the same process.
+
+The JNI implementation, Java reflection helpers and much of the Lisp API
+come from Evergreen's lib/egcl-jvm at c0926876. The Python implementation
+adapts its PY calling convention. Neither bridge currently exports Lisp
+callbacks or automatically releases abandoned proxies. Never save live
+guest objects or sessions in an image. Their IDs belong to one process.
+
+## Check the examples
+
+After building the REPL and both bridges, with JAVA_HOME set, run
+`python3 tests/asdf/bridges.py` for cold and cached systems plus event
+validation. Run `python3 tests/selfhost/embedded.py` to build a separate
+executable, delete its inputs and check its binary and character reads.
+
+## Inspect a running definition
+
+```lisp
+(defun sq (x) (* x x))
+(sq 3)
+(sq 4)
+(egcl-ext:explain-optimization 'sq)
+(egcl-ext:function-invoke-count #'sq)  ; 2
+(egcl-ext:function-tier 'sq)           ; 1
+```
+
+EXPLAIN-OPTIMIZATION returns a plist with :TIER, :INVOCATIONS,
+:CODE-BYTES and :REASON. :RESIDENT-BASELINE means the current
+entry is T1 in the helper arena. Hot named REPL and FASL definitions
+can be promoted with EGCL_AUTO_T2=background in a profiled bundle. :BASELINE-INSTALLED means the primary
+entry still points to T1. :OPTIMIZED means the active entry points to T2.
+The query reports current publication state, not the history of individual
+optimization passes. :ENTRY-COUNTER-DISABLED indicates a build without
+entry instrumentation. Unknown names and untracked closures have no
+counts. T1 counters saturate at 2^32−1 and measure heat since the last
+drain. T2 calls do not increase T1 heat. A saved function object retains
+its own counter after a redefinition.
+
+For a generic function G, use these calls to inspect first-argument
+dispatches and the first four receiver classes observed.
+
+```lisp
+(egcl-ext:generic-receiver-profile 'g)
+(egcl-ext:generic-receiver-profile-count 'g)
+(egcl-ext:generic-receiver-profile-distinct-count 'g)
+```
+
+Each row contains a class name and hit count. The total includes other
+classes. The first dispatch after method replacement starts fresh.
+These observations alone do not authorize speculative inlining.
+
+## Linux perf
+
+Set EGCL_PERF_MAP=1 to create /tmp/perf-PID.map and
+EGCL_PERF_JITDUMP=1 to create jit-PID.dump in the working directory.
+Both also accept a fresh filename. Existing files are never overwritten.
+Use a local executable filesystem so perf can see the jitdump marker.
+
+```sh
+EGCL_PERF_JITDUMP=1 EGCL_PERF_MAP=1 perf record -k 1 -e cpu-clock:u -- ./target/release/egcl < workload.lisp
+perf inject --jit -i perf.data -o annotated.data
+perf report --stdio -i annotated.data
+```
+
+Labels include the tier and Lisp name. A new definition gets a new
+address range. Anonymous helpers without a published name are omitted.
+Run `python3 tests/asdf/diagnostics.py` to compare all emitted records.
+
+## Bundle ELF shared libraries
+
+On x86-64 glibc Linux, embed trusted shared objects before saving an
+application. The compiler reads the files into the image. The running
+application loads them by SONAME, filename or explicit alias.
+
+```lisp
+(egcl-ffi:embed-foreign-library "libanswer.so" :names '("answer"))
+(egcl-ffi:embed-foreign-library "libdependency.so")
+(egcl-ffi:embedded-foreign-libraries)
+
+;; In the saved application's entry function
+(let* ((lib (egcl-ffi:load-foreign-library "answer"))
+       (fn (egcl-ffi:foreign-symbol-pointer "answer" lib)))
+  (egcl-ffi:foreign-call fn :int nil nil))
+```
+
+When building the libraries, assign each dependency a SONAME matching
+its consumer's DT_NEEDED record. The loader resolves embedded dependencies
+first. System dependencies like libc still come from the platform. Cycles
+and collisions with an already loaded SONAME produce an error.
+
+The native loader copies bytes into a sealed Linux memfd and uses
+`dlopen` on its /proc/self/fd path. It retains descriptors for the
+process lifetime. A fresh process must load the libraries again. No
+extracted file, C compiler or original build directory is required.
+
+Only load trusted code. Library constructors execute with process
+permissions. Environment writes are disabled after native loading begins.
+The current call interface accepts only an exported C function with
+signature `int answer(void)`. The caller must supply the correct ABI.
+The symbol designator is opaque and cannot be used for pointer arithmetic.
+General CFFI calls and unloading are outside this first implementation.
+
+Run `python3 tests/ffi/embedded.py` for a two-library build, image save,
+input removal and two independent launches.

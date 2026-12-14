@@ -1,4 +1,7 @@
 #!/usr/bin/python3
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
 """Create a Makefile-based EGCL Android application."""
 import argparse
 import json
@@ -32,9 +35,9 @@ def main():
         parser.error('runtime path cannot contain newline, $, or #')
     # Installed templates live with the runtime; source-tree use is supported for tests.
     source = Path(__file__).resolve().parent
-    templates = args.runtime / 'templates'
+    templates = source / 'templates'
     if not templates.is_dir():
-        templates = source / 'templates'
+        templates = args.runtime / 'templates'
     if not templates.is_dir():
         parser.error(f'missing templates: install egcl-target-android or set --runtime')
     version = 'source'
@@ -42,6 +45,7 @@ def main():
     if metadata.exists():
         version = json.loads(metadata.read_text())['version']
     args.directory.mkdir(parents=True)
+    shutil.copy2(source / 'build-apk.py', args.directory / 'build-apk.py')
     assets = args.directory / 'assets'
     assets.mkdir()
     for name in ('android.lisp', 'egl.lisp'):

@@ -82,6 +82,26 @@ def install_tools(args, manifest):
     print('SDK manager finished. Run make doctor to check application build prerequisites.')
 
 
+def check_elf(path, machine):
+    """Check ELF64 machine and 16 KiB load/RELRO layout without a host binutils dependency."""
+    import struct
+    data = path.read_bytes()
+    if data[:6] != b'\x7fELF\x02\x01' or int.from_bytes(data[18:20], 'little') != machine:
+        raise ValueError(f'Wrong Android ELF architecture: {path}')
+    phoff = struct.unpack_from('<Q', data, 32)[0]
+    size, count = struct.unpack_from('<HH', data, 54)
+    loads = 0
+    for i in range(count):
+        kind, flags, offset, address, physical, filesz, memsz, align = struct.unpack_from('<IIQQQQQQ', data, phoff + i * size)
+        if kind == 1:
+            loads += 1
+            if align < 16384 or (address - offset) % 16384:
+                raise ValueError(f'ELF LOAD is not 16 KiB aligned: {path}')
+        if kind == 0x6474e552 and (address + memsz) % 16384:
+            raise ValueError(f'ELF RELRO end is not 16 KiB aligned: {path}')
+    if not loads: raise ValueError(f'No ELF LOAD segments: {path}')
+
+
 def runtime_libraries(root, hosts, config):
     metadata_path = root / 'runtime.json'
     if not metadata_path.is_file():
@@ -96,8 +116,7 @@ def runtime_libraries(root, hosts, config):
         abi, machine = HOSTS[host]
         path = root / host / 'libegcl_android.so'
         data = path.read_bytes()
-        if data[:6] != b'\x7fELF\x02\x01' or int.from_bytes(data[18:20], 'little') != machine:
-            raise ValueError(f'Runtime is not a 64-bit {abi} ELF: {path}')
+        check_elf(path, machine)
         if hashlib.sha256(data).hexdigest() != metadata['hosts'][host]['sha256']:
             raise ValueError(f'Runtime checksum mismatch: {path}')
         libraries[abi] = path

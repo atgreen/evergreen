@@ -1,0 +1,880 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Tagged and single-float register allocation for selected T2 operations.
+(in-package #:egcl.xc)
+
+(defstruct fragment name segment start end location (weight 0))
+(defstruct frame-recipe point depth sources)
+(defstruct fragment-index pieces (cursor 0))
+(defstruct assignment bank single-bank singles fragments splits edges indexes
+  (fixed (make-hash-table))
+  (recipes (make-hash-table :test #'equal)) (spill-count 0))
+
+(defvar *direct-operands* t "Use allocated inputs for vector reads and guarded arithmetic.")
+
+(defun guard-result-register (target kind dst lhs rhs recipe)
+  "Return a result register and the input to restore on overflow.
+A tag miss always sees both inputs untouched. A distinct second input
+lets the overflow edge invert an in-place operation modulo word size."
+  (cond ((or (not *direct-operands*) (not (eq :reg (first dst)))) 0)
+        ((and (equal lhs rhs) (equal dst lhs)) 0)
+        ((equal dst lhs) (values (second dst) :left))
+        ((equal dst rhs)
+         ;; Two-operand SUB cannot reuse its right input as the result.
+         (if (and (member target '(:x64 :s390x)) (eq kind :guard-sub)) 0
+             (values (second dst) :right)))
+        ((find dst (frame-recipe-sources recipe) :key #'second :test #'equal) 0)
+        (t (second dst))))
+
+(defun canonical-location (name)
+  (list :slot (ssa-name-variable name)))
+
+(defun index-fragments (allocation name parts)
+  ;; Small ranges keep the list alone. Boundaries are final at this point,
+  ;; but locations are still being assigned, so share the fragments.
+  (when (nthcdr 8 parts)
+    (loop for (a b) on parts while b
+          do (assert (<= (fragment-end a) (fragment-start b))))
+    (unless (assignment-indexes allocation)
+      (setf (assignment-indexes allocation) (make-hash-table)))
+    (setf (gethash name (assignment-indexes allocation))
+          (make-fragment-index :pieces (coerce parts 'simple-vector)))))
+
+(defun indexed-fragment-at (index point)
+  (let* ((v (fragment-index-pieces index))
+         (i (fragment-index-cursor index))
+         (piece (aref v i))
+         (lo 0) (hi (length v)))
+    ;; Nearby uses usually stay in this piece or advance one. A new
+    ;; pass can jump backwards and a point may fall in a lifetime hole.
+    (cond ((< point (fragment-start piece)) (setf hi i))
+          ((< point (fragment-end piece)) (return-from indexed-fragment-at piece))
+          (t (setf lo (1+ i))
+             (when (< lo hi)
+               (let ((next (aref v lo)))
+                 (when (< point (fragment-end next))
+                   (when (<= (fragment-start next) point)
+                     (setf (fragment-index-cursor index) lo)
+                     (return-from indexed-fragment-at next))
+                   (return-from indexed-fragment-at nil)))
+               (incf lo))))
+    (loop while (< lo hi)
+          for mid = (ash (+ lo hi) -1)
+          for f = (aref v mid) do
+            (cond ((< point (fragment-start f)) (setf hi mid))
+                  ((>= point (fragment-end f)) (setf lo (1+ mid)))
+                  (t (setf (fragment-index-cursor index) mid)
+                     (return f))))))
+
+(defun fragment-at (allocation name point)
+  (let* ((indexes (assignment-indexes allocation))
+         (index (and indexes (gethash name indexes))))
+    (or (if index (indexed-fragment-at index point)
+            (loop for f in (gethash name (assignment-fragments allocation))
+                  when (and (<= (fragment-start f) point) (< point (fragment-end f)))
+                    return f))
+        (error "No live location for home ~D at ~D" (ssa-name-variable name) point))))
+
+(defun assigned-location (allocation name point)
+  (fragment-location (fragment-at allocation name point)))
+
+;; S and XMM registers carry an unboxed copy of a checked single.
+;; The tagged assignment remains valid at every recovery point, so
+;; dropping a copy never requires another spill slot or a root map.
+(defstruct single-placement op inputs loads result)
+
+(defun single-register-count (target)
+  (ecase target (:x64 16) (:arm64 32) (:s390x 16)))
+
+(defun single-register-bank (target)
+  ;; Reserve registers 0 and 1 for checked inputs. Each scalar occupies
+  ;; the entire architectural vector register, including upper lanes.
+  (loop for i from 2 below (single-register-count target) collect i))
+
+(defstruct single-demand reg uses)
+
+(defun allocate-single-run (ops bank table)
+  ;; Index demand by SSA name and by physical register. A missing
+  ;; input or a result with another use can request a register.
+  (let ((demands (make-hash-table)) (resident (make-array 32 :initial-element nil)))
+    (loop for op in (reverse ops) for p downfrom (length ops) do
+      (dolist (name (machine-op-inputs op))
+        (let ((demand (or (gethash name demands)
+                          (setf (gethash name demands) (make-single-demand)))))
+          (push p (single-demand-uses demand)))))
+    (labels ((reserve (demand &optional locked)
+               ;; A later input cannot evict the first before the ALU
+               ;; reads it. An unread second input has next use P, so
+               ;; it cannot lose to any future use of the first.
+               (let* ((next (and demand (first (single-demand-uses demand))))
+                      (dst (when next
+                             (loop with farthest = next with victim
+                                   for r in bank
+                                   for old = (aref resident r)
+                                   for needed = (and old (first (single-demand-uses old)))
+                                   unless (eql r locked) do
+                                     (unless needed (return r))
+                                     (when (> needed farthest)
+                                       (setf farthest needed victim r))
+                                   finally (return victim)))))
+                 (when dst
+                   (let ((old (aref resident dst)))
+                     (when old (setf (single-demand-reg old) nil))
+                     (setf (aref resident dst) demand (single-demand-reg demand) dst)))))
+             (consume (demand p)
+               (assert (= p (pop (single-demand-uses demand))))))
+      (loop for op in ops for p from 1
+            for (left right) = (machine-op-inputs op)
+            for a = (gethash left demands) for b = (gethash right demands)
+            for same = (eq a b)
+            for loads = 0 do
+        (consume a p)
+        (when same (consume a p))
+        (let* ((x (or (single-demand-reg a)
+                      (progn (setf loads 1) (or (reserve a) 0))))
+               (y (if same x
+                      (progn
+                        (consume b p)
+                        (or (single-demand-reg b)
+                            (progn (incf loads 2) (or (reserve b x) 1))))))
+               (dst (reserve (gethash (first (machine-op-outputs op)) demands))))
+          (setf (gethash (instruction-id (machine-op-source op)) table)
+                (make-single-placement :op op :inputs (list x y) :loads loads :result dst)))))))
+
+(defun verify-single-registers (machine plan)
+  (let ((limit (single-register-count (machine-function-target machine)))
+        (table (assignment-singles plan)) (count 0) (mask 0))
+    (dolist (r (assignment-single-bank plan))
+      (assert (and (integerp r) (<= 2 r) (< r limit) (not (logbitp r mask))))
+      (setf mask (logior mask (ash 1 r))))
+    (dolist (run (machine-function-single-runs machine))
+      (let ((state (make-array limit :initial-element nil)))
+        (dolist (op run)
+          (let* ((id (instruction-id (machine-op-source op)))
+                 (choice (gethash id table))
+                 (dst (single-placement-result choice)))
+            (incf count)
+            (assert (and (eq op (single-placement-op choice))
+                         (= 2 (length (single-placement-inputs choice)))))
+            (setf (aref state 0) nil (aref state 1) nil)
+            (let ((loads (single-placement-loads choice)))
+              (assert (typep loads '(unsigned-byte 2)))
+              (loop for reg in (single-placement-inputs choice)
+                    for name in (machine-op-inputs op) for i from 0
+                    when (logbitp i loads) do
+                      (assert (or (= reg i) (logbitp reg mask)))
+                      (setf (aref state reg) name)))
+            ;; Both reads occur after both loads. Check for accidental
+            ;; aliasing even when each load was individually legal.
+            (loop for reg in (single-placement-inputs choice)
+                  for name in (machine-op-inputs op)
+                  do (assert (eq name (aref state reg))))
+            (when dst
+              (assert (logbitp dst mask))
+              (setf (aref state dst) (first (machine-op-outputs op))))))))
+    (assert (= count (hash-table-count table)))))
+
+(defun single-locations (machine choice)
+  (let* ((op (single-placement-op choice))
+         (plan (machine-function-assignment machine))
+         (at (gethash op (live-plan-positions (machine-function-liveness machine)))))
+    (values (loop for name in (machine-op-inputs op)
+                  collect (assigned-location plan name at))
+            (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))))
+
+(defun split-interval (range live)
+  ;; Shared templates consume and commit homes. Reserve the complete
+  ;; input/clobber/output window. Empty gaps and recovery-only portions
+  ;; can stay in their homes without a register round trip.
+  (let ((name (live-interval-name range)) parts)
+    (dolist (segment (live-interval-segments range))
+      (let* ((b (live-segment-block segment))
+             (block (aref (live-plan-blocks live) (bb-index b)))
+             (cursor (live-segment-start segment))
+             (end (live-segment-end segment))
+             (uses (live-segment-uses segment)))
+        (flet ((emit-until (limit fixed)
+                 (let ((stop (min limit end)))
+                   (when (< cursor stop)
+                     (let ((cost 0))
+                       (loop while (and uses (< (live-use-point (first uses)) stop))
+                             for use = (pop uses)
+                             when (and (eq :input (live-use-kind use))
+                                       (not (eq :return (instruction-op
+                                                         (machine-op-source (live-use-owner use))))))
+                               do (incf cost (live-use-weight use)))
+                       (push (make-fragment :name name :segment segment :start cursor :end stop
+                                            :weight (if fixed 0 cost)
+                                            :location (when fixed (canonical-location name)))
+                             parts))
+                     (setf cursor stop)))))
+          (unless (live-segment-stay-home segment)
+            (loop for barrier in (live-block-barriers block) while (< cursor end) do
+              (emit-until (1- barrier) nil)
+              (emit-until (+ barrier 2) t)))
+          (emit-until end (live-segment-stay-home segment)))))
+    (nreverse parts)))
+
+(defun fragments-conflict-p (a b)
+  (and (< (fragment-start a) (fragment-end b))
+       (< (fragment-start b) (fragment-end a))))
+
+(defvar *coalesce-phis* t "Carry register demand through SSA joins.")
+
+(defun allocation-families (machine)
+  ;; SSA construction guarantees each phi argument is the reaching
+  ;; definition of the same Core variable. Connect only those names,
+  ;; leaving unrelated definitions of a reused home independent.
+  (let ((links (make-hash-table)) (seen (make-hash-table))
+        (live (machine-function-liveness machine)))
+    (when *coalesce-phis*
+      (dolist (b (cfg-blocks (machine-function-cfg machine)))
+        (dolist (edge (bb-incoming b))
+          (loop for name in (bb-parameters b) for arg in (arc-arguments edge)
+                when (and (eq :tagged (ssa-name-kind name)) (not (eq name arg)))
+                  do (assert (= (ssa-name-variable name) (ssa-name-variable arg)))
+                     (push arg (gethash name links))
+                     (push name (gethash arg links))))))
+    ;; Iterate in interval order, independent of host hash iteration.
+    (loop for range in (live-plan-intervals live)
+          for root = (live-interval-name range)
+          unless (gethash root seen)
+            collect (loop with pending = (list root)
+                          while pending for name = (pop pending)
+                          unless (gethash name seen)
+                            do (setf (gethash name seen) t)
+                               (dolist (other (gethash name links)) (push other pending))
+                            and collect (gethash name (live-plan-by-name live))))))
+
+(defun extend-register-demand (parts live)
+  ;; Each family has at most one reaching value at a block exit.
+  ;; Walk backward from real uses, stopping at forced home windows.
+  (let ((exits (make-hash-table)) work)
+    (dolist (f parts)
+      (let* ((b (live-segment-block (fragment-segment f)))
+             (block (aref (live-plan-blocks live) (bb-index b))))
+        (when (and (bb-incoming b) (not (fragment-location f))
+                   (< (fragment-start f) (live-block-exit block))
+                   (= (1- (fragment-end f)) (live-block-exit block)))
+          (assert (not (gethash b exits)))
+          (setf (gethash b exits) f))
+        (when (plusp (fragment-weight f)) (push f work))))
+    (loop while work for f = (pop work)
+          for b = (live-segment-block (fragment-segment f))
+          when (= (fragment-start f) (live-block-start (aref (live-plan-blocks live) (bb-index b))))
+            do (dolist (edge (bb-incoming b))
+                 (let ((pred (gethash (arc-from edge) exits)))
+                   (when (and pred (zerop (fragment-weight pred)))
+                     (setf (fragment-weight pred) (if (arc-samples edge)
+                                                     (1+ (arc-samples edge)) 1))
+                     (push pred work))))))
+  parts)
+
+(defun recovery-literal (machine range)
+  ;; The constant has no ordinary use left after immediate selection.
+  ;; Require one segment with no edge or canonical template dependency.
+  (let* ((name (live-interval-name range)) (origin (ssa-name-origin name))
+         (segments (live-interval-segments range)) (part (first segments)))
+    (when (and (instruction-p origin) (eq :constant (instruction-op origin))
+               (gethash (instruction-id origin) (machine-function-sites machine))
+               (null (rest segments)) (not (live-segment-stay-home part))
+               (every (lambda (u) (eq (live-use-kind u) :recovery)) (live-segment-uses part))
+               (let* ((blocks (live-plan-blocks (machine-function-liveness machine)))
+                      (block (aref blocks (bb-index (live-segment-block part)))))
+                 (not (loop for p in (live-block-barriers block)
+                            thereis (and (< (live-segment-start part) (+ p 2))
+                                         (< (1- p) (live-segment-end part)))))))
+      (list :immediate (instruction-immediate origin) (instruction-id origin)))))
+
+(defvar *prefer-ties* nil "Try a common register for copies and two-address chains.")
+
+(defun tie-preferences (machine allocation groups)
+  ;; Keep the original coloring units and priorities for fallback. A chain
+  ;; is only a preference, and must never make overlapping fragments alias.
+  (let ((owner (make-hash-table))
+        (positions (live-plan-positions (machine-function-liveness machine))))
+    (dolist (group groups)
+      (let ((chain (cons (length (rest group)) (copy-list (rest group)))))
+        (dolist (f (rest group)) (setf (gethash f owner) chain))))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (when (or (eq :copy (machine-op-opcode op))
+                  (machine-op-tie op)
+                  (and (eq :x64 (machine-function-target machine))
+                       (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                       (not (eq (first (machine-op-inputs op)) (second (machine-op-inputs op))))))
+          (let* ((p (gethash op positions))
+                 (input (fragment-at allocation (first (machine-op-inputs op)) p))
+                 (result (fragment-at allocation (first (machine-op-outputs op)) (+ p 2)))
+                 (a (gethash input owner)) (b (gethash result owner)))
+            (when (and a b (not (eq a b))
+                       (not (loop for x in (rest a) thereis
+                              (some (lambda (y) (fragments-conflict-p x y)) (rest b)))))
+              ;; Relabel only the smaller chain, even for long reductions.
+              (when (< (car a) (car b)) (rotatef a b))
+              (dolist (f (rest b)) (setf (gethash f owner) a))
+              (incf (car a) (car b))
+              (setf (cdr a) (nconc (rest b) (rest a))))))))
+    owner))
+
+(defun color-spills (allocation blocks spills)
+  ;; Process spills in start order. Only the latest end at each slot
+  ;; can interfere. Prefer incoming slots before placing fresh spills
+  ;; at the same position to avoid extra edge moves.
+  (let ((ends (make-array 4 :adjustable t :fill-pointer 0)))
+    (labels ((incoming-slot (piece)
+               (let* ((b (live-segment-block (fragment-segment piece)))
+                      (start (fragment-start piece))
+                      (name (fragment-name piece)))
+                 (when (= start (live-block-start (aref blocks (bb-index b))))
+                   (loop for edge in (bb-incoming b)
+                         for exit = (live-block-exit (aref blocks (bb-index (arc-from edge))))
+                         when (and (< exit start) (member name (arc-arguments edge))) do
+                           (let ((src (assigned-location allocation name exit)))
+                             (when (and (eq :spill (first src)) (<= (aref ends (second src)) start))
+                               (return (second src))))))))
+             (place (piece i)
+               (setf (aref ends i) (fragment-end piece)
+                     (fragment-location piece) (list :spill i))))
+      (loop with pending = (stable-sort spills #'< :key #'fragment-start)
+            while pending for start = (fragment-start (first pending))
+            do (let (fresh)
+                 (loop while (and pending (= start (fragment-start (first pending))))
+                       for piece = (pop pending) for slot = (incoming-slot piece)
+                       do (if slot (place piece slot) (push piece fresh)))
+                 (dolist (piece (nreverse fresh))
+                   (place piece (or (position-if (lambda (end) (<= end start)) ends)
+                                    (vector-push-extend 0 ends)))))))
+    (setf (assignment-spill-count allocation) (length ends))))
+
+(defun result-registers (target)
+  (ecase target
+    (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
+    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))
+    (:s390x (list egcl.abi::+s390x-results-0+ egcl.abi::+s390x-results-1+ egcl.abi::+s390x-results-2+))))
+
+(defun higher-priority-p (a b)
+  ;; Compare weight per live position without allocating ratios.
+  (> (* (car a) (cdr b)) (* (car b) (cdr a))))
+
+(defun valid-register-bank-p (machine bank)
+  (let ((allowed (register-bank (machine-function-target machine))))
+    (every (lambda (r) (member r allowed)) bank)))
+
+(defun assign-fragments (machine bank)
+  ;; Prefer a single register across profitable pieces connected by
+  ;; phis. Split at existing cuts when no one register covers them.
+  (let* ((live (machine-function-liveness machine))
+         (blocks (live-plan-blocks live))
+         (width (1+ (live-block-exit (aref blocks (1- (length blocks))))))
+         (occupied (make-array 32 :initial-element nil))
+         (registers (loop for r in bank collect (list :reg r)))
+         (table (make-hash-table))
+         (allocation (make-assignment :bank bank :fragments table
+                                      :splits (make-hash-table) :edges (make-hash-table)))
+         (results (result-registers (machine-function-target machine)))
+         groups spills returns)
+    (assert (and (valid-register-bank-p machine bank)
+                 (= (length bank) (length (remove-duplicates bank)))))
+    ;; Priority order is unrelated to program order. Index each used
+    ;; register by live position, including holes between family members.
+    (labels ((available (location pieces)
+               (let ((bits (aref occupied (second location))))
+                 (or (null bits)
+                     (loop for piece in pieces
+                           never (position 1 #+egcl bits #-egcl (the simple-bit-vector bits)
+                                           :start (fragment-start piece)
+                                           :end (fragment-end piece))))))
+             (place (location piece)
+               (let* ((r (second location))
+                      (bits (or (aref occupied r)
+                                (setf (aref occupied r)
+                                      (make-array width #-egcl :element-type #-egcl 'bit :initial-element 0)))))
+                 ;; The bootstrap vector library has no packed bits yet.
+                 #+egcl
+                 (loop for i from (fragment-start piece) below (fragment-end piece)
+                       do (setf (aref bits i) 1))
+                 #-egcl
+                 (fill (the simple-bit-vector bits) 1
+                       :start (fragment-start piece) :end (fragment-end piece))
+                 (setf (fragment-location piece) location)))
+             (choose (pieces)
+               (find-if (lambda (loc) (available loc pieces)) registers))
+             (try-result (name &optional hint)
+               ;; Restrict promotion to computed names whose entire
+               ;; range is free of forced homes and ordinary demand.
+               (let ((pieces (gethash name table)))
+                 (when (and (instruction-p (ssa-name-origin name))
+                            (loop for f in pieces always
+                              (and (zerop (fragment-weight f)) (null (fragment-location f)))))
+                   (let ((loc (if hint
+                                  (let ((reg (find hint registers :key #'second)))
+                                    (and reg (available reg pieces) reg))
+                                  (choose pieces))))
+                     (when loc (dolist (piece pieces) (place loc piece))))))))
+      ;; Terminal returns can consume existing homes directly. Give
+      ;; computed results spare registers only after ordinary uses have
+      ;; been colored. Try secondary and tertiary ABI registers first,
+      ;; including when one value also supplies the primary result.
+      (loop for block across (machine-function-blocks machine)
+            for op = (car (last block))
+            when (and op (eq :return (instruction-op (machine-op-source op)))
+                      (null (machine-op-clobbers op)))
+              do (push (machine-op-inputs op) returns))
+      (dolist (family (allocation-families machine))
+        (let* ((parts (loop for range in family
+                            for pieces = (split-interval range live)
+                            for literal = (recovery-literal machine range)
+                            do (setf (gethash (live-interval-name range) table) pieces)
+                               (index-fragments allocation (live-interval-name range) pieces)
+                               (when literal
+                                 (assert (and (null (rest pieces))
+                                              (zerop (fragment-weight (first pieces)))))
+                                 (setf (fragment-location (first pieces)) literal))
+                            append pieces))
+               (active (loop for part in (extend-register-demand parts live)
+                             when (plusp (fragment-weight part)) collect part)))
+          ;; A family shares a register only if all live pieces are disjoint.
+          (when (rest family)
+            (setf active (stable-sort active #'< :key #'fragment-start))
+            (loop for (a b) on active while b do (assert (not (fragments-conflict-p a b)))))
+          (when active
+            (push (cons (cons (loop for f in active sum (fragment-weight f))
+                           (loop for f in active sum (- (fragment-end f) (fragment-start f))))
+                        active)
+                  groups))))
+      (let ((ties (when *prefer-ties* (tie-preferences machine allocation groups))))
+        (loop for (priority . pieces) in (stable-sort (nreverse groups) #'higher-priority-p :key #'car)
+              unless (fragment-location (first pieces)) do
+                (let* ((chain (and ties (gethash (first pieces) ties)))
+                       (try (and chain (> (car chain) (length pieces))))
+                       (shared (and try (choose (rest chain))))
+                       (common (or shared (choose pieces))))
+                  ;; Occupancy only grows. A failed chain cannot fit later.
+                  (when try (setf (car chain) 0))
+                  (dolist (piece (if shared (rest chain) pieces))
+                    (let ((loc (or common (choose (list piece)))))
+                      (if loc (place loc piece) (push piece spills)))))))
+      (dolist (args returns)
+        (loop for name in (rest args) for r in (rest results) do (try-result name r)))
+      (dolist (args returns) (mapc #'try-result args))
+      (maphash (lambda (name parts)
+                 (dolist (part parts)
+                   (when (and (zerop (fragment-weight part)) (not (fragment-location part)))
+                     (setf (fragment-location part) (canonical-location name))))) table)
+      ;; Color the spill pool independently of the canonical root slots.
+      ;; Spill slots are traced in place across slow polls.
+      (when spills
+        (color-spills allocation blocks spills)))
+    allocation))
+
+(defun count-register (target)
+  (ecase target (:x64 egcl.abi::+x64-count+) (:arm64 egcl.abi::+arm64-count+)
+    (:s390x egcl.abi::+s390x-count+)))
+
+(defstruct fixed-transfer prefix tail count-register count result)
+
+(defun fixed-prefix (target op)
+  (case op
+    ((:call :save-call :forward-call) (argument-registers target))
+    ((:return :save-values :inline-publish) (result-registers target))))
+
+(defun assign-fixed-transfers (machine allocation)
+  ;; Materialize the tail before loading the fixed prefix. Register
+  ;; arguments may repeat a source. Only normal primary calls commit.
+  (let ((target (machine-function-target machine))
+        (positions (live-plan-positions (machine-function-liveness machine))))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (let* ((inst (machine-op-source op)) (kind (instruction-op inst))
+               (regs (fixed-prefix target kind)) (point (gethash op positions)))
+          (when regs
+            (let ((sources (loop for name in (machine-op-inputs op)
+                                 collect (assigned-location allocation name point))))
+              (setf (gethash (instruction-id inst) (assignment-fixed allocation))
+                    (make-fixed-transfer
+                     :prefix (parallel-moves
+                              (loop for r in regs for src in sources collect (list (list :reg r) src)))
+                     :tail (nthcdr (length regs) sources)
+                     :count-register (count-register target) :count (length sources)
+                     :result (when (eq kind :call)
+                               (list (assigned-location allocation (first (machine-op-outputs op))
+                                                        (+ point 2))
+                                     (list :reg (first (result-registers target)))))))))))))
+  allocation)
+
+(defun assign-recipes (machine allocation)
+  ;; Sources are read into staging storage before writing any T1 slot.
+  ;; Packet values remain on the execution's traced packet stack.
+  (let ((positions (live-plan-positions (machine-function-liveness machine)))
+        (recipes (assignment-recipes allocation)))
+    (flet ((record-state (snapshot point)
+             (when snapshot
+               (let ((key (resume-state-key snapshot)))
+                 (assert (not (gethash key recipes)))
+                 (setf (gethash (copy-list key) recipes)
+                       (make-frame-recipe
+                        :point point :depth (resume-state-depth snapshot)
+                        :sources (loop for name in (recovery-names snapshot)
+                                       collect (list (ssa-name-variable name)
+                                                     (copy-list (assigned-location allocation name point))))))))))
+      (loop for block across (machine-function-blocks machine) do
+        (loop for op in block for inst = (machine-op-source op)
+              for at = (gethash op positions) do
+                (record-state (instruction-before inst) at)
+                (record-state (instruction-after inst) (+ at 2))))))
+  allocation)
+
+(defun stage-tagged-frame (recipe physical)
+  (loop for (home location) in (frame-recipe-sources recipe)
+        collect (list home (or (gethash location physical)
+                               (error "Missing recovery source ~S" location)))))
+
+(defun assign-moves (machine allocation)
+  (let* ((live (machine-function-liveness machine))
+         (blocks (live-plan-blocks live))
+         (splits (assignment-splits allocation)))
+    (dolist (range (live-plan-intervals live))
+      (loop for (a b) on (gethash (live-interval-name range) (assignment-fragments allocation))
+            when (and b (eq (fragment-segment a) (fragment-segment b))
+                      (not (equal (fragment-location a) (fragment-location b)))) do
+              (push (list (fragment-location b) (fragment-location a))
+                    (gethash (fragment-start b) splits))))
+    (maphash (lambda (point pairs)
+               (setf (gethash point splits) (parallel-moves (reverse pairs)))) splits)
+    (dolist (b (cfg-blocks (machine-function-cfg machine)))
+      (let ((exit (live-block-exit (aref blocks (bb-index b)))))
+        (dolist (edge (bb-outgoing b))
+          (let* ((target (arc-to edge))
+                 (start (live-block-start (aref blocks (bb-index target))))
+                 (pairs (loop for arg in (arc-arguments edge) for param in (bb-parameters target)
+                              when (eq :tagged (ssa-name-kind arg))
+                                collect (list (assigned-location allocation param start)
+                                              (assigned-location allocation arg exit)))))
+            (setf (gethash edge (assignment-edges allocation)) (parallel-moves pairs))))))
+    (assign-fixed-transfers machine allocation)
+    (assign-recipes machine allocation)))
+
+(defun check-physical-ranges (machine allocation)
+  ;; Require a complete, non-overlapping partition of each live segment.
+  ;; Scan per physical location as an independent interference check.
+  (let* ((live (machine-function-liveness machine))
+         (occupied (make-hash-table :test #'equal))
+         (bank (assignment-bank allocation)))
+    (assert (valid-register-bank-p machine bank))
+    (dolist (range (live-plan-intervals live))
+      (let* ((name (live-interval-name range))
+             (parts (gethash name (assignment-fragments allocation))))
+        (dolist (segment (live-interval-segments range))
+          (let* ((cursor (live-segment-start segment))
+                 (block (aref (live-plan-blocks live) (bb-index (live-segment-block segment)))))
+            (loop while (< cursor (live-segment-end segment))
+                  for part = (pop parts) for location = (fragment-location part) do
+              (assert (and (eq name (fragment-name part)) (eq segment (fragment-segment part))
+                           (= cursor (fragment-start part))
+                           (< cursor (fragment-end part))))
+              (destructuring-bind (kind index &optional site) location
+                (assert (or (eq kind :immediate) (null site)))
+                (ecase kind
+                  (:immediate (assert (equal location (recovery-literal machine range))))
+                  (:reg (assert (member index bank)))
+                  (:slot (assert (= index (ssa-name-variable name))))
+                  (:spill (assert (and (typep index '(integer 0 *))
+                                       (< index (assignment-spill-count allocation)))))))
+              (when (or (live-segment-stay-home segment)
+                        (loop for p in (live-block-barriers block)
+                              thereis (and (< cursor (+ p 2)) (< (1- p) (fragment-end part)))))
+                (assert (equal location (canonical-location name))))
+              (push part (gethash location occupied))
+              (setf cursor (fragment-end part)))
+            (assert (= cursor (live-segment-end segment)))))
+        (assert (null parts))))
+    (maphash (lambda (loc parts)
+               (declare (ignore loc))
+               (loop for (a b) on (sort parts #'< :key #'fragment-start)
+                     when b do (assert (<= (fragment-end a) (fragment-start b)))))
+             occupied)))
+
+(defun replay-shuffle (state moves)
+  (remhash '(:scratch) state)
+  (loop for (dst src) in moves do
+    (setf (gethash dst state) (or (gethash src state) (error "Uninitialized move source ~S" src)))))
+
+(defun verify-fixed-transfer (target inst state allocation point)
+  (let* ((kind (instruction-op inst))
+         (regs (fixed-prefix target kind))
+         (plan (gethash (instruction-id inst) (assignment-fixed allocation))))
+    (when regs
+      (let* ((args (tagged-operands (instruction-inputs inst)))
+             (prefix (make-hash-table :test #'equal)))
+        (assert (= (length args) (fixed-transfer-count plan)))
+        (assert (= (count-register target) (fixed-transfer-count-register plan)))
+        (assert (equal (fixed-transfer-tail plan)
+                       (mapcar #'canonical-location (nthcdr (length regs) args))))
+        (dolist (name args)
+          (let ((src (if (and (eq kind :return) (<= (length args) (length regs)))
+                         (assigned-location allocation name point)
+                         (canonical-location name))))
+            (setf (gethash src prefix) (gethash src state))))
+        (replay-shuffle prefix (fixed-transfer-prefix plan))
+        (loop for r in regs for name in args do
+          (assert (eq (gethash (list :reg r) prefix) name)))
+        (assert (equal (fixed-transfer-result plan)
+                       (when (eq kind :call)
+                         (list (canonical-location (first (instruction-results inst)))
+                               (list :reg (first (result-registers target)))))))))))
+
+(defun verify-fixnum-guards (machine)
+  ;; Check an inductive invariant instead of trusting the optimizer's
+  ;; fixed point. Every claimed block input needs a witness on EVERY
+  ;; edge. A skipped check can never serve as its own witness.
+  (let* ((cfg (machine-function-cfg machine))
+         (entries (machine-function-fixnum-entries machine))
+         (checks (machine-function-entry-checks machine)))
+    (dolist (block (cfg-blocks cfg))
+      (let* ((i (bb-index block)) (known (and entries (aref entries i))))
+        (dolist (name known)
+          (assert (and (member name (bb-parameters block)) (eq :tagged (ssa-name-kind name))))
+          (assert (not (member block (machine-function-osr-headers machine))))
+          (when (eq block (cfg-entry cfg))
+            (assert (and (eq :entry (ssa-name-origin name))
+                         (member (list (ssa-name-variable name)) checks :test #'equal)))))
+        (dolist (op (aref (machine-function-blocks machine) i))
+          (let* ((code (machine-op-opcode op)) (args (machine-op-inputs op))
+                 (mask (machine-op-fixnum-mask op)) (dst (first (machine-op-outputs op))))
+            (when (machine-op-no-overflow op)
+              (assert (and (member code '(:guard-add :guard-sub))
+                           (not (cfg-origins cfg))
+                           (guarded-range-safe-p machine op block))))
+            (unless (zerop mask)
+              (assert (and (<= 1 mask 3) (= 2 (length args))
+                           (or (member code '(:guard-add :guard-sub))
+                               (and (eq code :template)
+                                    (member (instruction-op (machine-op-source op))
+                                            '(:exit-lt :exit-ge))))))
+              (loop for arg in args for bit from 0
+                    when (logbitp bit mask) do (assert (member arg known))))
+            (case code
+              ((:guard-add :guard-sub)
+               (loop for arg in args for bit from 0
+                     unless (logbitp bit mask) do (pushnew arg known))
+               (pushnew dst known))
+              ((:literal :add :sub :logand) (pushnew dst known))
+              (:copy (when (member (first args) known) (pushnew dst known))))))
+        (when entries
+          (dolist (edge (bb-outgoing block))
+            (let* ((to (arc-to edge)) (required (aref entries (bb-index to))))
+              (when required
+                (assert (not (member (arc-kind edge) '(:attempt :transfer :unwind :landing))))
+                (loop for param in (bb-parameters to) for arg in (arc-arguments edge)
+                      when (member param required) do (assert (member arg known)))))))))))
+
+(defun verify-assignment (machine allocation)
+  ;; Symbolically execute moves and definition writes. Establish each
+  ;; block's entry independently and prove each successor's contract
+  ;; with the predecessor's actual arguments, including critical edges.
+  (check-physical-ranges machine allocation)
+  (verify-fixnum-guards machine)
+  (if (machine-function-single-runs machine)
+      (verify-single-registers machine allocation)
+      (assert (null (assignment-singles allocation))))
+  (let* ((cfg (machine-function-cfg machine))
+         (live (machine-function-liveness machine))
+         (blocks (live-plan-blocks live))
+         (recipes (assignment-recipes allocation)) (checked 0))
+    (dolist (b (cfg-blocks cfg))
+      (let* ((index (bb-index b)) (block (aref blocks index))
+             (state (make-hash-table :test #'equal)))
+        (labels ((location (name point) (assigned-location allocation name point))
+                 (put (name point) (setf (gethash (location name point) state) name))
+                 (require-names (names point)
+                   (dolist (name names)
+                     (unless (eq name (gethash (location name point) state))
+                       (error "Lost home ~D at ~D" (ssa-name-variable name) point))))
+                 (check-frame (snapshot point)
+                   (when snapshot
+                     (let* ((recipe (gethash (resume-state-key snapshot) recipes))
+                            (names (recovery-names snapshot)))
+                       (incf checked)
+                       (assert (= point (frame-recipe-point recipe)))
+                       (assert (= (resume-state-depth snapshot) (frame-recipe-depth recipe)))
+                       (assert (equal (mapcar (lambda (name) (list (ssa-name-variable name) name))
+                                              names)
+                                      (stage-tagged-frame recipe state)))
+                       ;; Even a stale copy of the right name can be invalid
+                       ;; after relocation. Only read its live location.
+                       (loop for name in names for (home src) in (frame-recipe-sources recipe)
+                             do (assert (equal src (location name point)))))))
+                 (shuffle (point)
+                   (replay-shuffle state (gethash point (assignment-splits allocation)))))
+          (dolist (name (tagged-operands (bb-parameters b)))
+            (let ((start (live-block-start block)))
+              (when (eq b (cfg-entry cfg))
+                (assert (equal (canonical-location name) (location name start))))
+              (put name start)))
+          (dolist (op (aref (machine-function-blocks machine) index))
+            (let* ((inst (machine-op-source op))
+                   (at (gethash op (live-plan-positions live)))
+                   (out (+ at 2)))
+              (shuffle at)
+              (require-names (machine-op-inputs op) at)
+              (check-frame (instruction-before inst) at)
+              (verify-fixed-transfer (machine-function-target machine) inst state allocation at)
+              (when (or (member :slow-poll (machine-op-clobbers op))
+                        (member :slow-arithmetic (machine-op-clobbers op)))
+                ;; Cold calls preserve every register in the input snapshot.
+                ;; A poll can relocate the saved values.
+                (assert (if (member :slow-poll (machine-op-clobbers op))
+                            (eq :poll (instruction-op inst))
+                            (member (instruction-op inst) '(:add :sub))))
+                (let ((names (recovery-names (instruction-before inst))))
+                  (assert (= (length names)
+                             (length (remove-duplicates names :key #'ssa-name-variable))))
+                  (clrhash state)
+                  (loop for (name . seg) in (live-block-segments block)
+                        when (<= (live-segment-start seg) at (1- (live-segment-end seg)))
+                          do (assert (member name names))
+                             (put name at))))
+              (when (member :all (machine-op-clobbers op))
+                ;; Keep only current roots. Neither stale stack copies nor
+                ;; register copies can be used after a moving collection.
+                (loop for (name . seg) in (live-block-segments block)
+                      when (and (<= (live-segment-start seg) at)
+                                (< at (live-segment-end seg)))
+                        do (require-names (list name) at))
+                (let ((roots (make-hash-table :test #'equal)))
+                  (loop for (name . seg) in (live-block-segments block)
+                        when (< (live-segment-start seg) (1+ at) (live-segment-end seg))
+                          do (setf (gethash (canonical-location name) roots) name))
+                  (setf state roots)))
+              (dolist (name (machine-op-outputs op)) (put name out))
+              (check-frame (instruction-after inst) out)))
+          (let ((exit (live-block-exit block)))
+            (shuffle exit)
+            (dolist (edge (bb-outgoing b))
+              (let* ((to (arc-to edge))
+                     (start (live-block-start (aref blocks (bb-index to))))
+                     (next (make-hash-table :test #'equal)))
+                (dolist (name (tagged-operands (arc-arguments edge)))
+                  (require-names (list name) exit)
+                  (setf (gethash (location name exit) next) name))
+                (replay-shuffle next (gethash edge (assignment-edges allocation)))
+                (loop for name in (arc-arguments edge) for dst in (bb-parameters to)
+                      when (eq :tagged (ssa-name-kind dst))
+                        do (assert (eq name (gethash (location dst start) next))))))))))
+    (assert (= checked (hash-table-count recipes))))
+  allocation)
+
+(defun assign-machine (machine &key (bank (register-bank (machine-function-target machine)))
+                                   (single-bank (and (machine-function-single-runs machine)
+                                                     (single-register-bank (machine-function-target machine)))))
+  (let ((plan (assign-moves machine (assign-fragments machine bank))))
+    (when (machine-function-single-runs machine)
+      (setf (assignment-single-bank plan) single-bank
+            (assignment-singles plan) (make-hash-table)))
+    (dolist (run (machine-function-single-runs machine))
+      (allocate-single-run run single-bank (assignment-singles plan)))
+    (verify-assignment machine plan)))
+
+(defun attach-assignment (machine bank)
+  (setf (machine-function-assignment machine) (assign-machine machine :bank bank))
+  machine)
+
+(defun build-assigned-machine (core definition revision &key (target egcl.abi::*machine-target*) (optimize t) guard-fixnums rotate group
+                                                         (bank (register-bank target)))
+  (attach-assignment (build-live-machine core definition revision :target target :optimize optimize
+                                         :guard-fixnums guard-fixnums :rotate rotate :group group)
+                     bank))
+
+(defun retarget-branch (form target)
+  ;; A checked branch may carry a failure link after its destination.
+  (let* ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second form))))
+         (copy (copy-list form)))
+    (setf (nth (+ 2 (position :imm roles)) copy) target)
+    copy))
+
+(defstruct assigned-comparison left right fixnum-mask)
+
+(defstruct assigned-leaf inputs output)
+
+(defstruct move-schedule entry (leaves (make-hash-table)) (before (make-hash-table)) (after (make-hash-table))
+  (targets (make-hash-table)) (comparisons (make-hash-table))
+  (poll-saves (make-hash-table)) (numeric-saves (make-hash-table)) stubs)
+
+(defun schedule-assignment (machine)
+  (let* ((allocation (machine-function-assignment machine))
+         (live (machine-function-liveness machine))
+         (schedule (make-move-schedule))
+         (splits (assignment-splits allocation)))
+    (labels ((edge-moves (edge)
+               ;; Preheaders with no Core operation join incoming names
+               ;; before the final shuffle into the loop header.
+               (loop for e = edge then (first (bb-outgoing to))
+                     for to = (arc-to e)
+                     append (gethash e (assignment-edges allocation))
+                     while (and (null (bb-instructions to)) (bb-outgoing to))
+                     do (assert (null (rest (bb-outgoing to))))))
+             (after (id moves)
+               (when moves
+                 (setf (gethash id (move-schedule-after schedule))
+                       (append (gethash id (move-schedule-after schedule)) moves)))))
+      (dolist (b (cfg-blocks (machine-function-cfg machine)))
+        (let* ((index (bb-index b))
+               (ops (aref (machine-function-blocks machine) index))
+               (last (when ops (machine-op-source (car (last ops)))))
+               (id (when last (instruction-id last))))
+          (dolist (op ops)
+            (let* ((inst (machine-op-source op))
+                   (moves (gethash (gethash op (live-plan-positions live)) splits)))
+              (when (member (machine-op-opcode op) '(:leaf :generic-arithmetic))
+                (let ((at (gethash op (live-plan-positions live)))
+                      (dst (first (machine-op-outputs op))))
+                  (assert (null (rest (machine-op-outputs op))))
+                  (setf (gethash (instruction-id inst) (move-schedule-leaves schedule))
+                        (make-assigned-leaf
+                         :inputs (append (loop for name in (machine-op-inputs op)
+                                               collect (assigned-location allocation name at))
+                                         (when (machine-op-immediate op)
+                                           (list (list :immediate (machine-op-immediate op)))))
+                         :output (and dst (assigned-location allocation dst (+ at 2)))))))
+              (when (and (eq :template (machine-op-opcode op))
+                         (equal '(:flags) (machine-op-clobbers op)))
+                (assert (member (instruction-op inst) '(:exit-ge :exit-lt :short-group :full-group :branch-eq)))
+                (destructuring-bind (left right) (machine-op-inputs op)
+                  (let ((at (gethash op (live-plan-positions live))))
+                    (setf (gethash (instruction-id inst) (move-schedule-comparisons schedule))
+                          (make-assigned-comparison
+                           :left (assigned-location allocation left at)
+                           :right (assigned-location allocation right at)
+                           :fixnum-mask (machine-op-fixnum-mask op))))))
+              (when (or (member :slow-poll (machine-op-clobbers op))
+                        (member :slow-arithmetic (machine-op-clobbers op)))
+                (let* ((key (resume-state-key (instruction-before inst)))
+                       (recipe (gethash key (assignment-recipes allocation))))
+                  (setf (gethash (instruction-id inst)
+                                 (if (eq :poll (instruction-op inst))
+                                     (move-schedule-poll-saves schedule)
+                                     (move-schedule-numeric-saves schedule)))
+                        (loop for (home src) in (frame-recipe-sources recipe)
+                              when (eq :reg (first src)) collect (list (list :slot home) src)))))
+              (when moves
+                (assert (not (member (instruction-op inst) '(:commit :label))))
+                (setf (gethash (instruction-id inst) (move-schedule-before schedule)) moves))))
+          ;; Splits after a full clobber end in homes already. All
+          ;; nontrivial exit moves belong to an individual CFG edge.
+          (assert (not (gethash (live-block-exit (aref (live-plan-blocks live) index)) splits)))
+          (when (or ops (eq b (cfg-entry (machine-function-cfg machine))))
+            (dolist (edge (bb-outgoing b))
+              (let ((moves (edge-moves edge)))
+                (ecase (arc-kind edge)
+                  (:entry (setf (move-schedule-entry schedule) moves))
+                  ((:transfer :attempt :unwind :landing) (assert (null moves)))
+                  ((:next :success :after-call) (after id moves))
+                  ((:eq :nil :exit :jump :miss)
+                   (when moves
+                     (let ((stub (gensym)))
+                       (setf (gethash id (move-schedule-targets schedule)) stub)
+                       (push (list stub moves (instruction-immediate last))
+                             (move-schedule-stubs schedule))))))))))))
+    schedule))

@@ -1,0 +1,300 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! T1 writes approximate counts directly into non-executable site records.
+//! Only the window owner takes snapshots, between managed invocations.
+use super::{Callable, Compilation, LoadError, Window};
+use crate::abi::*;
+use std::mem::{offset_of, size_of};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Site {
+    pub definition: u32,
+    pub revision: u32,
+    pub operation: u32,
+    pub kind: u32,
+}
+
+// No Rust references to these records may survive entry into managed code.
+// x86-64 claims dynamic keys with CMPXCHG and AArch64 with LDXR/STXR.
+// Counts are approximate aligned 32-bit words. The window has one mutator.
+#[repr(C, align(64))]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct Counts {
+    pub heat: u32,
+    next: u32,
+    pub keys: [u64; 4],
+    pub hits: [u32; 4],
+    pub other: u32,
+    seed: u32,
+}
+
+const _: () = {
+    assert!(offset_of!(Callable, version) == CALLABLE_VERSION_OFFSET as usize);
+    assert!(size_of::<Counts>() == PROFILE_STRIDE as usize);
+    assert!(offset_of!(Counts, keys) == PROFILE_KEYS as usize);
+    assert!(offset_of!(Counts, hits) == PROFILE_COUNTS as usize);
+    assert!(offset_of!(Counts, other) == PROFILE_OTHER as usize);
+    assert!(offset_of!(Counts, seed) == PROFILE_SEED as usize);
+};
+
+impl Site {
+    pub(super) fn initial(self) -> Counts {
+        Counts {
+            next: 1,
+            seed: self.definition.rotate_left(5) ^ self.operation ^ self.revision.rotate_left(17),
+            ..Counts::default()
+        }
+    }
+}
+
+fn hot_threshold(kind: u32) -> Option<u32> {
+    match kind {
+        PROFILE_ENTRY => Some(1024),
+        PROFILE_BACKEDGE => Some(16384),
+        _ => None,
+    }
+}
+
+impl Window {
+    /// Iterate active counters in definition/revision order. Multiple
+    /// loops in one function contribute to the same backedge total.
+    pub fn tiering_counts(&self) -> impl Iterator<Item = (Site, u32)> + '_ {
+        self.profiles.iter().filter_map(|(&site, &offset)| {
+            hot_threshold(site.kind)?;
+            // SAFETY: only the window owner examines initialized counters
+            // between managed invocations. Never return a reference to one.
+            let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
+            (heat != 0).then_some((site, heat))
+        })
+    }
+
+    /// Non-consuming snapshot at a managed invocation boundary. Keep
+    /// observations live for diagnostics and subsequent compilation.
+    pub fn hot_sites(&self) -> Vec<(Site, u32)> {
+        self.tiering_counts()
+            .filter(|(site, heat)| *heat >= hot_threshold(site.kind).unwrap())
+            .collect()
+    }
+
+    pub fn has_profiles(&self) -> bool {
+        !self.profiles.is_empty()
+    }
+
+    // Each loader checks site uniqueness within the object. Reinstalling
+    // a revision reuses its records. Publish new offsets only after RX.
+    pub(super) fn profile_offset(
+        &self,
+        site: Site,
+        start: usize,
+        fresh: &mut Vec<(Site, usize)>,
+    ) -> Result<usize, super::LoadError> {
+        if let Some(&offset) = self.profiles.get(&site) {
+            return Ok(offset);
+        }
+        let offset = start + fresh.len() * size_of::<Counts>();
+        if offset > super::WINDOW - size_of::<Counts>() {
+            return Err(super::LoadError::Memory);
+        }
+        fresh.push((site, offset));
+        Ok(offset)
+    }
+
+    // The loader has made the aligned suffix containing these offsets RW.
+    pub(super) unsafe fn initialize_profiles(&mut self, fresh: &[(Site, usize)]) {
+        for &(site, offset) in fresh {
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .add(offset)
+                    .cast::<Counts>()
+                    .write(site.initial())
+            };
+        }
+    }
+
+    fn revision_sites(
+        &self,
+        definition: u32,
+        revision: u32,
+    ) -> impl Iterator<Item = (&Site, &usize)> {
+        let start = Site {
+            definition,
+            revision,
+            operation: 0,
+            kind: 0,
+        };
+        let end = Site {
+            operation: u32::MAX,
+            kind: u32::MAX,
+            ..start
+        };
+        self.profiles.range(start..=end)
+    }
+
+    fn arithmetic_profile(
+        &self,
+        definition: u32,
+        revision: u32,
+    ) -> impl Iterator<Item = (Site, &Counts)> {
+        self.revision_sites(definition, revision)
+            .filter(|(site, _)| site.kind == PROFILE_TAGS)
+            .filter_map(|(&site, &offset)| {
+                // SAFETY: the owner is between invocations. The loader
+                // aligned and initialized each record before publishing it.
+                let counts = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
+                (counts.heat != 0).then_some((site, counts))
+            })
+    }
+
+    /// Copy observations without consuming heat or retaining heap pointers.
+    pub fn arithmetic_profile_batch(&self, definition: u32, revision: u32) -> String {
+        Self::encode_batch(
+            self.arithmetic_profile(definition, revision)
+                .map(|(site, counts)| (site, counts.clone()))
+                .collect(),
+        )
+    }
+
+    pub fn arithmetic_heat(&self, definition: u32, revision: u32) -> u64 {
+        self.arithmetic_profile(definition, revision)
+            .map(|(_, counts)| u64::from(counts.heat))
+            .sum()
+    }
+
+    /// Freeze operation, fixnum-pair hits and total samples as triples
+    /// for the Lisp selector. Token one is the normalized (0, 0) pair.
+    pub fn arithmetic_samples(&self, definition: u32, revision: u32) -> Vec<usize> {
+        self.arithmetic_profile(definition, revision)
+            .flat_map(|(site, counts)| {
+                let mut total = counts.other as usize;
+                let mut fixnums = 0;
+                for (k, h) in counts.keys.iter().zip(counts.hits) {
+                    if *k == 1 {
+                        fixnums += h as usize;
+                    }
+                    total += h as usize;
+                }
+                [site.operation as usize, fixnums, total]
+            })
+            .collect()
+    }
+
+    pub fn awaiting_arithmetic_samples(&self, site: Site, heat: u32, min_samples: u32) -> bool {
+        if min_samples == 0 || heat >= 16384 {
+            return false;
+        }
+        let mut rows = self
+            .arithmetic_profile(site.definition, site.revision)
+            .peekable();
+        rows.peek().is_some()
+            && rows.all(|(_, counts)| {
+                counts
+                    .hits
+                    .iter()
+                    .fold(counts.other, |a, &b| a.saturating_add(b))
+                    < min_samples
+            })
+    }
+
+    /// Between native invocations, admit a hot T1 entry using accumulated
+    /// counters. A cold probe consumes no observations. Only the owner and
+    /// its captured dependencies contribute to this compilation epoch.
+    pub fn hot_compilation(
+        &mut self,
+        slot: u32,
+        id: usize,
+        dependencies: &[(u32, usize)],
+    ) -> Result<Option<(Compilation, Site, u32, String)>, LoadError> {
+        self.sampled_compilation(slot, id, dependencies, 0)
+    }
+
+    /// Let active arithmetic sites accumulate usable evidence before
+    /// consuming their epoch. A rarely taken arithmetic branch must not
+    /// keep the entire function in T1 indefinitely.
+    pub fn sampled_compilation(
+        &mut self,
+        slot: u32,
+        id: usize,
+        dependencies: &[(u32, usize)],
+        min_samples: u32,
+    ) -> Result<Option<(Compilation, Site, u32, String)>, LoadError> {
+        let body = self.bodies.get(id).ok_or(LoadError::Bounds)?;
+        if body.specialized || self.entry(id) != Some(self.base.as_ptr().addr() + body.start) {
+            return Ok(None);
+        }
+        let owner = &body.metadata;
+        let trigger = self
+            .revision_sites(owner.definition, owner.revision)
+            .find_map(|(&site, &offset)| {
+                let threshold = hot_threshold(site.kind)?;
+                // The window owner is outside native execution. Each record
+                // was initialized at this aligned offset during installation.
+                let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
+                (heat >= threshold).then_some((site, heat))
+            });
+        let Some((site, heat)) = trigger else {
+            return Ok(None);
+        };
+        if self.awaiting_arithmetic_samples(site, heat, min_samples) {
+            return Ok(None);
+        }
+        let job = self.begin_compilation(slot, id, dependencies)?;
+        let mut revisions = vec![(owner.definition, owner.revision)];
+        for &(_, dep) in dependencies {
+            let m = &self.bodies[dep].metadata;
+            revisions.push((m.definition, m.revision));
+        }
+        let rows = self.take_profiles(|s| revisions.contains(&(s.definition, s.revision)));
+        Ok(Some((job, site, heat, Self::encode_batch(rows))))
+    }
+
+    /// Serialize one owner-drained epoch for the Lisp optimizer.
+    pub fn drain_profile_batch(&mut self) -> String {
+        Self::encode_batch(self.drain_profiles())
+    }
+
+    fn encode_batch(rows: Vec<(Site, Counts)>) -> String {
+        let mut batch = String::from("(:egcl-profile 1");
+        for (site, counts) in rows {
+            batch.push_str(&format!(
+                " ({} {} {} {} {} {}",
+                site.definition,
+                site.revision,
+                site.operation,
+                site.kind,
+                counts.heat,
+                counts.other
+            ));
+            for (key, hits) in counts.keys.into_iter().zip(counts.hits) {
+                if hits != 0 {
+                    batch.push_str(&format!(" ({key} {hits})"));
+                }
+            }
+            batch.push(')');
+        }
+        batch.push(')');
+        batch
+    }
+
+    /// Freeze one batch in stable site order. Reopen the four buckets for
+    /// new targets each epoch. Never retain a pointer into the code window.
+    pub fn drain_profiles(&mut self) -> Vec<(Site, Counts)> {
+        self.take_profiles(|_| true)
+    }
+
+    fn take_profiles(&mut self, include: impl Fn(&Site) -> bool) -> Vec<(Site, Counts)> {
+        self.profiles
+            .iter()
+            .filter(|(site, _)| include(site))
+            .map(|(&site, &offset)| {
+                // Exclusive window access. Every offset was allocated, initialized
+                // and aligned in the RW suffix by the loader.
+                let live = unsafe { &mut *self.base.as_ptr().add(offset).cast::<Counts>() };
+                let mut empty = site.initial();
+                empty.seed = live.seed;
+                (site, std::mem::replace(live, empty))
+            })
+            .collect()
+    }
+}

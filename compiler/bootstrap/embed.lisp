@@ -1,0 +1,21 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Stage zero embeds the target sources for on-demand cold linking.
+(format t "(in-package #:egcl.xc)~%")
+(dolist (group '((reader "reader") (syntax "../compiler/bootstrap/reader") (package "packages" "pathnames" "system") (repl "repl") (mop "classes" "characters" "mop") (input "input") (number "numbers" "integers" "floats")
+                 (sequence "case-table" "case" "sequences" "lists" "strings")
+                 (condition "conditions") (stream "streams" "format") (hash "hash-tables") (vector "vectors" "arrays")))
+  (format t "(defun cold-~A-source () ~S)~%" (first group)
+          (with-output-to-string (out)
+            (dolist (file (rest group))
+              (with-open-file (in (format nil "lisp/~A.lisp" file) :external-format :utf-8)
+                (loop for line = (read-line in nil) while line do (write-line line out)))))))
+
+;; The resident compiler shares the native helper installer. Exclude the
+;; standalone linker so the source bundle never includes itself.
+(when (second sb-ext:*posix-argv*)
+  (format t "(defun cold-resident-source () ~S)~%"
+          (with-open-file (in (second sb-ext:*posix-argv*) :external-format :utf-8)
+            (with-output-to-string (out)
+              (loop for line = (read-line in nil) while line do (write-line line out))))))

@@ -1,0 +1,872 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Bridge the assigned graph to the shared x86-64 object and map writer.
+(in-package #:egcl.xc)
+
+(defun x64-assigned-register (loc)
+  (case (first loc) (:reg (second loc)) (:scratch 11)))
+
+(defun x64-assigned-slot (loc homes)
+  (ecase (first loc) (:slot (second loc)) (:spill (+ homes (second loc)))))
+
+(defun x64-rr (c opcode dst src)
+  (egcl.abi::octets c (+ #x48 (if (> src 7) 4 0) (if (> dst 7) 1 0))
+                    opcode (+ #xc0 (* 8 (mod src 8)) (mod dst 8))))
+
+(defun encode-assigned-move (c homes load store dst src)
+  ;; R11 may be holding the saved side of a parallel copy cycle.
+  ;; Use the separately reserved RAX for a memory-to-memory copy.
+  (unless (equal dst src)
+    (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
+      (cond ((eq (first src) :immediate)
+             (let ((r (or d 0)))
+               (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 (mod r 8)))
+               (egcl.abi::little-tagged-difference c (second src))
+               (unless d (funcall store (x64-assigned-slot dst homes) r))))
+            ((and d s) (x64-rr c #x89 d s))
+            (d (funcall load d (x64-assigned-slot src homes)))
+            (t (unless s (funcall load 0 (x64-assigned-slot src homes)))
+               (funcall store (x64-assigned-slot dst homes) (or s 0)))))))
+
+(defun encode-assigned-single (machine choice c homes load store bad-number)
+  (multiple-value-bind (inputs dst) (single-locations machine choice)
+    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
+           (output (single-placement-result choice))
+           (r (or output 0)))
+      (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+               (sse (prefix opcode reg rm)
+                 (when prefix (emit prefix))
+                 (when (or (> reg 7) (> rm 7))
+                   (emit (+ #x40 (if (> reg 7) 4 0) (if (> rm 7) 1 0))))
+                 (emit #x0f opcode (+ #xc0 (* 8 (mod reg 8)) (mod rm 8))))
+               (input (i)
+                 (let ((reg (nth i (single-placement-inputs choice))))
+                   (when (logbitp i (single-placement-loads choice))
+                     (encode-assigned-move c homes load store '(:reg 0) (nth i inputs))
+                     (emit #x83 #xf8 egcl.abi::+single-tag+ #x0f #x85)
+                     (egcl.abi::reference c 0 bad-number)
+                     (emit #x48 #xc1 #xe8 32)
+                     (sse #x66 #x6e reg 0))
+                   reg)))
+        (let ((a (input 0)) (b (input 1)))
+          ;; Both operations commute after computed NaNs are canonicalized.
+          (when (= r b) (rotatef a b))
+          (unless (= r a) (sse nil #x28 r a))
+          (sse #xf3 (ecase op (:single-add #x58) (:single-mul #x59)) r b)
+          (sse nil #x2e r r)
+          (sse #x66 #x7e r 0)
+          ;; Only further ADD/MUL operations consume the raw register.
+          ;; Canonicalize each tagged result, including recovery copies.
+          (emit #x41 #xbb)
+          (egcl.abi::little c #x7fc00000 4)
+          (emit #x41 #x0f #x4a #xc3) ; CMOVP eax,r11d
+          (emit #x48 #xc1 #xe0 32 #x0c egcl.abi::+single-tag+)
+          (encode-assigned-move c homes load store dst '(:reg 0))
+          t)))))
+
+(defun x64-vector-read (c owner index result)
+  ;; MOV result,[owner + tagged-index * 4 + data-offset]. Use disp8
+  ;; for every base, including R13, and REX.X for high index registers.
+  (assert (/= 4 index))
+  (egcl.abi::octets c (+ #x48 (if (> result 7) 4 0)
+                         (if (> index 7) 2 0) (if (> owner 7) 1 0))
+                    #x8b (+ #x44 (* 8 (mod result 8)))
+                    (+ #x80 (* 8 (mod index 8)) (mod owner 8))
+                    (- 16 egcl.abi::+heap-tag+)))
+
+(defun x64-test-fixnum (c reg)
+  ;; A REX prefix selects SIL/DIL instead of the legacy high bytes.
+  (if (zerop reg) (egcl.abi::octets c #xa8 1)
+      (egcl.abi::octets c (if (> reg 7) #x41 #x40) #xf6 (+ #xc0 (mod reg 8)) 1)))
+
+(defun encode-assigned-operation (machine op c load store)
+  (let* ((plan (machine-function-assignment machine))
+         (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
+         (point (gethash op (live-plan-positions (machine-function-liveness machine))))
+         (dst (assigned-location plan (first (machine-op-outputs op)) (+ point 2)))
+         (inputs (loop for name in (machine-op-inputs op)
+                       collect (assigned-location plan name point)))
+         (lhs (first inputs)) (rhs (second inputs))
+         (code (machine-op-opcode op)) (imm (machine-op-immediate op))
+         ;; A noncommutative operation can reuse the dying RHS register
+         ;; only after its value has been consumed. Use RAX in that case.
+         (result (if (and (x64-assigned-register dst)
+                          (or (not (equal dst rhs)) (equal lhs rhs)))
+                     dst '(:reg 0)))
+         (r (second result)))
+    (when (eq (first dst) :immediate)
+      (assert (and (eq code :literal) (= imm (second dst))))
+      (return-from encode-assigned-operation))
+    (when (eq code :vector-read)
+      (let ((owner (or (and *direct-operands* (x64-assigned-register lhs)) 0))
+            (index (or (and *direct-operands* (x64-assigned-register rhs)) 11))
+            (out (or (and *direct-operands* (x64-assigned-register dst)) 0)))
+        (encode-assigned-move c homes load store (list :reg owner) lhs)
+        (encode-assigned-move c homes load store (list :reg index) rhs)
+        (x64-vector-read c owner index out)
+        (return-from encode-assigned-operation
+          (encode-assigned-move c homes load store dst (list :reg out)))))
+    (when (eq code :copy)
+      (return-from encode-assigned-operation (encode-assigned-move c homes load store dst lhs)))
+    (if (eq code :literal)
+        (progn
+          (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 (mod r 8)))
+          (egcl.abi::little-tagged-difference c imm))
+        (progn
+          (assert (eql 0 (machine-op-tie op)))
+          (encode-assigned-move c homes load store result lhs)
+          (cond (imm
+                 (let ((short (typep imm '(signed-byte 8))))
+                   (egcl.abi::octets c (if (> r 7) #x49 #x48) (if short #x83 #x81)
+                                     (+ (mod r 8) (ecase code (:add #xc0) (:sub #xe8) (:logand #xe0))))
+                   (egcl.abi::little c imm (if short 1 4))))
+                ((x64-assigned-register rhs)
+                 (x64-rr c (ecase code (:add #x01) (:sub #x29) (:logand #x21))
+                         r (second rhs)))
+                (t
+                 (egcl.abi::octets c (if (> r 7) #x4c #x48)
+                                   (ecase code (:add #x03) (:sub #x2b) (:logand #x23))
+                                   (+ #x85 (* 8 (mod r 8))))
+                 (egcl.abi::little c (* -8 (1+ (x64-assigned-slot rhs homes))) 4)))))
+    (encode-assigned-move c homes load store dst result)))
+
+(defun resize-assigned-frame (c homes minimum)
+  ;; OSR and recovery both move the raw count before any spill or
+  ;; safepoint can touch its former address. RAX is reserved scratch.
+  (when minimum (egcl.abi::octets c #x48 #x8b #x04 #x24))
+  (egcl.abi::octets c #x48 #x8d #xa5)
+  (egcl.abi::little c (- (egcl.abi::entry-frame-size homes minimum)) 4)
+  (when minimum (egcl.abi::octets c #x48 #x89 #x04 #x24)))
+
+(defun emit-frame-exit (c homes minimum id phase)
+  (resize-assigned-frame c homes minimum)
+  ;; Preserve the exact tagged extent even when alignment hides a word.
+  (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
+                      #x4d #x8d #x5f egcl.abi::+exec-deopts+ #xb8)
+  (egcl.abi::little c homes 4)
+  (egcl.abi::octets c #xe9)
+  (egcl.abi::reference c (ecase phase
+                            (:before egcl.abi::+exit-before+)
+                            (:after-call egcl.abi::+exit-after-call+)
+                            (:after-poll egcl.abi::+exit-after-poll+)) id))
+
+(defun restore-tagged-homes (c core recipe load store)
+  (let ((homes (core-function-homes core)))
+    (loop for (dst src) in
+          (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
+                                collect (list (list :slot home) loc)))
+          do (encode-assigned-move c homes load store dst src))))
+
+(defun emit-recipe-exit (c core recipe id phase load store)
+  (restore-tagged-homes c core recipe load store)
+  (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
+
+(defun encode-guarded-operation (machine op c load store &optional forward)
+  (let* ((plan (machine-function-assignment machine))
+         (core (cfg-core (machine-function-cfg machine)))
+         (key (resume-state-key (instruction-before (machine-op-source op))))
+         (recipe (gethash key (assignment-recipes plan)))
+         (at (frame-recipe-point recipe))
+         (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))
+         (result '(:reg 0)) (fail (gensym)) repair)
+    (flet ((move (dst src)
+             (encode-assigned-move c (core-function-homes core) load store dst src))
+           (branch (cc target)
+             (egcl.abi::octets c #x0f cc)
+             (egcl.abi::reference c 0 target)))
+      (destructuring-bind (left right) (machine-op-inputs op)
+        (let* ((lhs (assigned-location plan left at)) (rhs (assigned-location plan right at))
+               (kind (machine-op-opcode op)))
+          (if (eq kind :guard-aref)
+              (let ((layout (machine-op-immediate op)))
+                (move '(:reg 0) lhs)
+                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+                (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+)) layout)
+                (branch #x85 fail)
+                (egcl.abi::check-array-index c (lambda () (move '(:reg 11) rhs)) fail)
+                (egcl.abi::emit-array-payload c layout)
+                (egcl.abi::emit-array-tag c layout))
+              (multiple-value-bind (out undo) (guard-result-register :x64 kind dst lhs rhs recipe)
+                (let ((a (or (and *direct-operands* (x64-assigned-register lhs)) 0))
+                      (b (or (and *direct-operands* (x64-assigned-register rhs)) 11)))
+                  (setf result (list :reg out))
+                  (move (list :reg a) lhs)
+                  (move (list :reg b) rhs)
+                  (unless (logbitp 0 (machine-op-fixnum-mask op))
+                    (x64-test-fixnum c a)
+                    (branch #x85 fail))
+                  (unless (logbitp 1 (machine-op-fixnum-mask op))
+                    (x64-test-fixnum c b)
+                    (branch #x85 fail))
+                  ;; ADD can commute when the right input dies into DST.
+                  (when (eq undo :right) (rotatef a b))
+                  (move result (list :reg a))
+                  (x64-rr c (ecase kind (:guard-add #x01) (:guard-sub #x29)) out b)
+                  (unless (machine-op-no-overflow op)
+                    (when undo
+                      (setf repair (list (gensym) (if (eq kind :guard-add) #x29 #x01) out b)))
+                    (branch #x80 (if repair (first repair) fail))))))))
+      (if forward
+          (assert (and (equal dst (list :slot forward)) (equal result '(:reg 0))))
+          (move dst result))
+      (unless (and (machine-op-no-overflow op) (= 3 (machine-op-fixnum-mask op)))
+        (list fail repair (third key) recipe)))))
+
+(defun x64-clear-recovery-holes (c homes recipe)
+  ;; The recipe has already consumed all register and spill sources.
+  ;; MOVUPS clears adjacent holes, MOVLPS clears a single tagged word.
+  ;; Homes descend from RBP, so address the last word in each run.
+  (let ((sources (frame-recipe-sources recipe)) (zeroed nil))
+    (loop for i from 0 below homes unless (assoc i sources) do
+      (unless zeroed
+        (egcl.abi::octets c #x0f #x57 #xc0) ; XORPS XMM0,XMM0
+        (setf zeroed t))
+      (let* ((pair (and (< (1+ i) homes) (not (assoc (1+ i) sources))))
+             (opcode (if pair #x11 #x13)))
+        (when pair (incf i))
+        (if (< i 16)
+            (egcl.abi::octets c #x0f opcode #x45 (- 256 (* 8 (1+ i))))
+            (progn
+              (egcl.abi::octets c #x0f opcode #x85)
+              (egcl.abi::little c (* -8 (1+ i)) 4)))))))
+
+(defun emit-guard-exit (stub cfg c load store inline-encoder exits return-roots)
+  (destructuring-bind (fail repair id recipe) stub
+    ;; Only overflow can have destroyed a live input. Tag misses
+    ;; arrive with both originals intact and must skip this repair.
+    (when repair
+      (destructuring-bind (label opcode out other) repair
+        (egcl.abi::mark-label c label)
+        (x64-rr c opcode out other)))
+    (egcl.abi::mark-label c fail)
+    (let* ((core (cfg-core cfg)) (origins (cfg-origins cfg))
+           (source (and origins (gethash id origins))))
+      (cond (inline-encoder (funcall inline-encoder :exit id c load store))
+            (source
+             ;; Clones share the original exit after restoring their homes.
+             (restore-tagged-homes c core recipe load store)
+             (egcl.abi::octets c #xe9)
+             (egcl.abi::reference c 0 (gethash source exits)))
+            (t
+             (restore-tagged-homes c core recipe load store)
+             ;; The T1 walker scans every home. Fill holes only after
+             ;; restoring all sources (including spills and registers).
+             (when return-roots
+               (x64-clear-recovery-holes c (core-function-homes core) recipe))
+             (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
+             (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))))
+
+(defun emit-return-barrier (c core recipe id phase load store)
+  ;; A successful poll or managed call may have invalidated this body.
+  ;; Test only after GC has rewritten homes or results have committed.
+  (let ((valid (gensym)))
+    (egcl.abi::octets c #x4c #x8b #x1d)
+    (egcl.abi::reference c egcl.abi::+return-barrier+ id)
+    (egcl.abi::octets c #x4d #x85 #xdb #x0f #x84)
+    (egcl.abi::reference c 0 valid)
+    (emit-recipe-exit c core recipe id phase load store)
+    (egcl.abi::mark-label c valid)))
+
+(defun x64-entry-checks (c core checks load id inline-encoder)
+  ;; The first :before PC owns this exit. All arguments still occupy
+  ;; their canonical homes and the body has performed no effects.
+  (let ((fail (gensym)) (pass (gensym)))
+    (flet ((reject (cc)
+             (egcl.abi::octets c #x0f cc)
+             (egcl.abi::reference c 0 fail)))
+      (loop for (home . length) in checks do
+        (funcall load 0 home)
+        (if length
+            (progn
+              (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+              (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                                egcl.abi::+simple-vector-layout+)
+              (reject #x85)
+              (egcl.abi::octets c #x48 #x81 #x78 (- 8 egcl.abi::+heap-tag+))
+              (egcl.abi::little c (ash length 1) 4)
+              (reject #x82))
+            (progn (egcl.abi::octets c #xa8 1) (reject #x85)))))
+    (egcl.abi::octets c #xe9)
+    (egcl.abi::reference c 0 pass)
+    (egcl.abi::mark-label c fail)
+    (if inline-encoder
+        (funcall inline-encoder :entry id c load nil)
+        (emit-frame-exit c (core-function-homes core) nil id :before))
+    (egcl.abi::mark-label c pass)))
+
+(defun encode-x64-leaf (leaf context c homes load store)
+  (destructuring-bind (op args bad-list bad-arity bad-number) context
+    (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
+           (src (first inputs)) (r (or (x64-assigned-register dst) 0)))
+      (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+               (input (reg source)
+                 (encode-assigned-move c homes load store (list :reg reg) source))
+               (finish (reg)
+                 (encode-assigned-move c homes load store dst (list :reg reg)))
+               (branch (cc target)
+                 (emit #x0f cc) (egcl.abi::reference c 0 target))
+               (compare-nil (reg)
+                 (emit (if (> reg 7) #x4d #x49) #x3b (+ #x47 (* 8 (mod reg 8)))
+                       egcl.abi::+exec-nil+)))
+        (case op
+          ((:symbol :string :literal)
+           ;; A root load into RAX must immediately publish a frame slot.
+           (emit (if (> r 7) #x4c #x48) #x8b (+ 5 (* 8 (mod r 8))))
+           (egcl.abi::reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) (second args))
+           (finish r))
+          (:nil
+           (emit (if (> r 7) #x4d #x49) #x8b (+ #x47 (* 8 (mod r 8))) egcl.abi::+exec-nil+)
+           (finish r))
+          ((:branch-nil :check-end)
+           (let ((a (or (x64-assigned-register src) 0)))
+             (input a src)
+             (compare-nil a)
+             (if (eq op :branch-nil) (branch #x84 (second args)) (branch #x85 bad-arity))))
+          ((:car :cdr :require-cons)
+           (let ((a (or (x64-assigned-register src) 0)))
+             (input a src)
+             ;; R11D is reserved even if RDX holds a live argument.
+             (emit (if (> a 7) #x45 #x41) #x89 (+ #xc3 (* 8 (mod a 8)))
+                   #x41 #x83 #xe3 egcl.abi::+tag-mask+ #x41 #x83 #xfb egcl.abi::+list-tag+)
+             (branch #x85 (egcl.abi::unary-failure-label c a (third args) bad-list))
+             (if (eq op :require-cons)
+                 (progn (compare-nil a) (branch #x84 bad-arity))
+                 (progn
+                   (emit (+ #x48 (if (> r 7) 4 0) (if (> a 7) 1 0))
+                         #x8b (+ #x40 (* 8 (mod r 8)) (mod a 8)))
+                   (when (= (mod a 8) 4) (emit #x24))
+                   (emit (ldb (byte 8 0) (- (if (eq op :car) egcl.abi::+car-offset+
+                                                egcl.abi::+cdr-offset+) egcl.abi::+list-tag+)))
+                   (finish r)))))
+          (otherwise
+           (when src (input 0 src))
+           (ecase op
+             (:character (egcl.abi::emit-character c (second args)))
+             (:tag-test (egcl.abi::emit-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
+             (:fixnum-test (egcl.abi::emit-fixnum-test c (fourth args) (fifth args)
+                                                       (lambda () (input 0 (second inputs)))))
+             ((:char-code :code-char)
+              (let ((miss (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
+                (if (eq op :char-code)
+                    (egcl.abi::emit-char-code c miss)
+                    (egcl.abi::emit-code-char c miss))))
+             ((:single-bits :bits-single) (egcl.abi::emit-single-cast c op bad-list))
+             ((:array-size :svref)
+              (egcl.abi::emit-vector-access c op (lambda () (input 11 (second inputs))) bad-list
+                                             :svref-slot (fourth args)))
+             ((:logand :ash-right)
+              (emit #xa8 1) (branch #x85 bad-number)
+              (when (eq (first (second inputs)) :immediate)
+                (assert (eq op :logand))
+                (emit #x48 #x25)
+                (egcl.abi::little c (* 2 (second (second inputs))) 4)
+                (return-from encode-x64-leaf (finish 0)))
+              (input 11 (second inputs))
+              (emit #x41 #xf6 #xc3 1) (branch #x85 bad-number)
+              (if (eq op :logand) (emit #x4c #x21 #xd8)
+                  (progn (emit #x49 #x83 #xfb 124) (branch #x87 bad-number)
+                         (emit #x4c #x89 #xd9 #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe))))
+             ((:double-low :double-high :complex-real :complex-imag)
+              (let ((double (member op '(:double-low :double-high))))
+                (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ bad-list)
+                (emit #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                      (if double egcl.abi::+double-layout+ egcl.abi::+complex-layout+))
+                (branch #x85 bad-list)
+                (unless double (emit #x48))
+                (emit #x8b #x40 (- (case op (:double-high 12) (:complex-imag 16) (t 8))
+                                   egcl.abi::+heap-tag+))
+                (when double (emit #x48 #xd1 #xe0)))))
+           (finish 0)))))))
+
+(defun x64-dead-entry-literal-p (cfg schedule literal test)
+  ;; Both successors, including later recovery points, must be done
+  ;; with the home. No scheduled copy may read the omitted definition.
+  (let* ((entry (arc-to (first (bb-outgoing (cfg-entry cfg)))))
+         (insts (bb-instructions entry))
+         (cmp (second insts)))
+    (and (eq (second test) :branch-real-ge)
+         cmp (= (instruction-id (first insts)) (first literal))
+         (= (instruction-id cmp) (first test))
+         (not (mask-member-p (third literal) (instruction-live-after cmp)))
+         (null (gethash (first literal) (move-schedule-after schedule)))
+         (null (gethash (first test) (move-schedule-before schedule))))))
+
+(defun x64-early-return (ops arity cfg schedule)
+  ;; Split a side-effect-free return arm before spilling incoming arguments.
+  ;; On a tag miss use the original checked branch with its full frame.
+  (let ((literal (first ops)) (test (second ops)) (ret (third ops)))
+    (when (and (eq (second literal) :constant)
+               (typep (fourth literal) '(signed-byte 7))
+               (>= (third literal) arity)
+               (member (second test) '(:exit-ge :exit-lt :branch-real-ge))
+               (= (fourth test) (third literal))
+               (< (third test) (min arity 6))
+               (eq (second ret) :return) (= (length ret) 3)
+               (< (third ret) (min arity 6)))
+      (lambda (c args branch epilogue)
+        (let ((a (aref args (third test))) (normal (gensym)))
+          (x64-test-fixnum c a)
+          (funcall branch #x85 normal)
+          (egcl.abi::octets c (if (> a 7) #x49 #x48) #x83 (+ #xf8 (mod a 8))
+                            (logand 255 (* 2 (fourth literal))))
+          (funcall branch (if (eq (second test) :exit-lt) #x8c #x8d) normal)
+          (x64-rr c #x89 0 (aref args (third ret)))
+          (unless (= arity 1) (egcl.abi::octets c #xb9 1 0 0 0))
+          (funcall epilogue #xf8)
+          (egcl.abi::mark-label c normal)
+          (cons (first test)
+                (when (x64-dead-entry-literal-p cfg schedule literal test)
+                  (fourth literal))))))))
+
+(defvar *argument-offsets* t)
+
+(defun x64-argument-offsets (machine schedule ops forwards)
+  ;; Forwarding already excludes intervening register writes. Form RDI
+  ;; at the fixed prefix, after the producer's register-to-home stores.
+  (let ((offsets (make-hash-table))
+        (sites (machine-function-sites machine))
+        (plan (machine-function-assignment machine))
+        (live (machine-function-liveness machine)))
+    (loop for (literal producer call) on ops
+          for id = (first producer)
+          when (and (eq (second literal) :constant) (typep (fourth literal) '(signed-byte 32))
+                    (member (second producer) '(:add :sub)) (eq (second call) :call)
+                    (gethash id forwards) (gethash (first literal) sites)) do
+      (let* ((op (gethash id sites)) (lit (gethash (first literal) sites))
+             (inst (machine-op-source op))
+             (args (machine-op-inputs op))
+             (at (gethash op (live-plan-positions live)))
+             (base (x64-assigned-register (assigned-location plan (first args) at)))
+             (value (fourth literal)) (home (third literal))
+             (delta (* (if (eq (second producer) :sub) -2 2) value)))
+        (when (and base (typep delta '(signed-byte 32))
+                   (machine-op-no-overflow op) (logbitp 1 (machine-op-fixnum-mask op))
+                   (eq (machine-op-opcode lit) :literal)
+                   (eq (second args) (first (machine-op-outputs lit)))
+                   (not (eq (first args) (second args)))
+                   (not (mask-member-p home (instruction-live-after inst)))
+                   (null (gethash (first literal) (move-schedule-after schedule)))
+                   (null (gethash id (move-schedule-before schedule))))
+          (setf (gethash (first literal) offsets) :omit
+                (gethash id offsets) (list base home value)
+                (gethash (first call) offsets) (list base delta)))))
+    offsets))
+
+(defun x64-offset-guard (machine op c offset)
+  ;; No literal was materialized. Recreate it only on the tag miss.
+  (unless (logbitp 0 (machine-op-fixnum-mask op))
+    (destructuring-bind (base home value) offset
+      (let* ((key (resume-state-key (instruction-before (machine-op-source op))))
+             (plan (machine-function-assignment machine))
+             (recipe (copy-frame-recipe (gethash key (assignment-recipes plan))))
+             (fail (gensym)))
+        (assert (assoc home (frame-recipe-sources recipe)))
+        (setf (frame-recipe-sources recipe)
+              (cons (list home (list :immediate value))
+                    (remove home (frame-recipe-sources recipe) :key #'first)))
+        (x64-test-fixnum c base)
+        (egcl.abi::octets c #x0f #x85)
+        (egcl.abi::reference c 0 fail)
+        (list fail nil (third key) recipe)))))
+
+(defun x64-offset-argument (c offset)
+  (destructuring-bind (base delta) offset
+    (let ((short (typep delta '(signed-byte 8))) (rm (mod base 8)))
+      (egcl.abi::octets c (if (> base 7) #x49 #x48) #x8d
+                        (+ (if short #x78 #xb8) rm))
+      (when (= rm 4) (egcl.abi::octets c #x24))
+      (egcl.abi::little c delta (if short 1 4)))))
+
+(defun x64-call-forwards (machine schedule ops self-sites)
+  ;; Bypass a dead argument home when the preceding checked operation
+  ;; leaves the exact SSA argument in RAX. Only register-to-home stores
+  ;; may intervene before the fixed argument shuffle.
+  (let* ((plan (machine-function-assignment machine))
+         (sites (machine-function-sites machine))
+         (live (machine-function-liveness machine))
+         (calls (make-hash-table)) (forwards (make-hash-table)))
+    (loop for block across (machine-function-blocks machine) do
+      (dolist (op block)
+        (let ((inst (machine-op-source op)))
+          (when (eq (instruction-op inst) :call)
+            (setf (gethash (instruction-id inst) calls) op)))))
+    (loop for (producer call) on ops
+          for id = (first producer) for next = (first call)
+          when (and (eq (second call) :call) (member next self-sites)
+                    (= (length call) 5) (member (second producer) '(:add :sub))
+                    (gethash id sites) (gethash next calls)) do
+            (let* ((op (gethash id sites)) (consumer (gethash next calls))
+                   (home (fifth call)) (slot (list :slot home))
+                   (value (first (machine-op-outputs op)))
+                   (point (gethash op (live-plan-positions live)))
+                   (fixed (gethash next (assignment-fixed plan))))
+              (when (and (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                         (eq value (first (machine-op-inputs consumer)))
+                         (equal slot (assigned-location plan value (+ point 2)))
+                         (not (mask-member-p home (instruction-live-after (machine-op-source consumer))))
+                         (null (gethash next (move-schedule-before schedule)))
+                         (every (lambda (move)
+                                  (and (eq (caar move) :slot) (not (equal slot (first move)))
+                                       (eq (caadr move) :reg)))
+                                (gethash id (move-schedule-after schedule)))
+                         fixed (equal (fixed-transfer-prefix fixed) (list (list '(:reg 7) slot))))
+                (setf (gethash id forwards) home (gethash next forwards) home))))
+    forwards))
+
+(defun x64-self-dispatch (c slot miss transfer prefix)
+  ;; Compare the currently loaded callable's entry with this body's
+  ;; start. Even a promotion in place can change that entry. Neither
+  ;; address spans a safepoint. RAX still carries the actual callable.
+  (egcl.abi::octets c #x48 #x8b #x05)
+  (egcl.abi::reference c egcl.abi::+self-slot+ slot)
+  (egcl.abi::octets c #x4c #x8d #x1d)
+  (egcl.abi::little c (- (+ (egcl.abi::pc c) 4)) 4)
+  (egcl.abi::octets c #x4c #x3b #x58 (- egcl.abi::+entry-offset+ egcl.abi::+callable-tag+)
+                    #x0f #x85)
+  (egcl.abi::reference c 0 miss)
+  (egcl.abi::octets c #xe8)
+  ;; ECX already holds the verified fixed arity. Skip only the six
+  ;; bytes of CMP/JNE at an otherwise ordinary register-only entry.
+  (egcl.abi::little c (- (if prefix 6 0) (+ (egcl.abi::pc c) 4)) 4)
+  (push (egcl.abi::pc c) (egcl.abi::body-code-calls c))
+  (egcl.abi::octets c #x0f #x82)
+  (egcl.abi::reference c 0 transfer)
+  t)
+
+(defvar *register-call-results* t)
+
+(defun x64-result-registers (plan schedule roots)
+  ;; At a normal call edge the verified assignment starts with the
+  ;; result in its canonical home. Fuse that store with a unique load
+  ;; when the whole edge is independent home-to-register copies.
+  (let ((registers (make-hash-table)) (after (move-schedule-after schedule)))
+    (maphash
+     (lambda (id mask)
+       (declare (ignore mask))
+       (let* ((fixed (gethash id (assignment-fixed plan)))
+              (result (and fixed (fixed-transfer-result fixed)))
+              (slot (first result)) (moves (gethash id after))
+              (load (find slot moves :key #'second :test #'equal)))
+         (when (and load (eq (first slot) :slot) (equal (second result) '(:reg 0))
+                    (= 1 (count slot moves :key #'second :test #'equal))
+                    (every (lambda (move) (and (eq (caar move) :reg)
+                                               (eq (caadr move) :slot))) moves)
+                    (= 1 (count (first load) moves :key #'first :test #'equal)))
+           (setf (gethash id registers) (second (first load))
+                 (gethash id after) (remove load moves)))))
+     roots)
+    registers))
+
+(defvar *sparse-return-roots* t)
+
+(defun x64-return-roots (machine ops total forwards)
+  ;; At an all-register clobber VERIFY-ASSIGNMENT keeps precisely the
+  ;; canonical homes of segments spanning the barrier. A call input
+  ;; dying at the barrier is already owned by the callee.
+  (let* ((cfg (machine-function-cfg machine))
+         (arity (core-function-arity (cfg-core cfg)))
+         (live (machine-function-liveness machine))
+         (roots (make-hash-table)))
+    (when (and *sparse-return-roots* (<= total 32) (< arity total)
+               (every (lambda (name) (< (ssa-name-variable name) arity))
+                      (tagged-operands (cfg-initial cfg)))
+               (every (lambda (form)
+                        (member (second form)
+                                '(:constant :copy :add :sub :logand :branch-real-ge
+                                  :exit-ge :exit-lt :branch-eq :label :jump :call :return)))
+                      ops))
+      (loop for block across (machine-function-blocks machine) for index from 0 do
+        (dolist (op block)
+          (let ((inst (machine-op-source op)))
+            (when (eq (instruction-op inst) :call)
+              (let* ((id (instruction-id inst))
+                     (point (1+ (gethash op (live-plan-positions live))))
+                     (mask 0))
+                (assert (member :all (machine-op-clobbers op)))
+                (loop for (name . segment) in
+                      (live-block-segments (aref (live-plan-blocks live) index))
+                      when (< (live-segment-start segment) point (live-segment-end segment))
+                        do (let ((home (ssa-name-variable name)))
+                             (assert (not (eql home (and forwards (gethash id forwards)))))
+                             (setf mask (logior mask (ash 1 home)))))
+                (setf (gethash id roots) mask))))))
+      ;; Core may retain unreachable calls that have no SSA block.
+      ;; The object directory still needs an entry for each emitted PC.
+      (when (and (plusp (hash-table-count roots))
+                 (= (hash-table-count roots) (count :call ops :key #'second)))
+        roots))))
+
+(defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
+                                    return-barriers inline-encoder osr-entries)
+  (assert (eq :x64 (machine-function-target machine)))
+  (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (homes (core-function-homes core))
+         (plan (verify-assignment machine (machine-function-assignment machine)))
+         (schedule (schedule-assignment machine)) (numeric-stubs nil) (guard-stubs nil)
+         (checks (machine-function-entry-checks machine))
+         (exits (make-hash-table))
+         (recipe (when force-exit
+                   (or (gethash force-exit (assignment-recipes plan))
+                       (error "Unknown assigned exit ~S" force-exit))))
+         (ops (loop for form in (core-function-operations core)
+                    for target = (gethash (first form) (move-schedule-targets schedule))
+                    collect (if target (retarget-branch form target) form)))
+         (direct (and self-sites (not (or force-exit return-barriers inline-encoder osr-entries
+                                          (cfg-origins cfg) (core-function-minimum core)
+                                          egcl.abi::*profile-t1*))))
+         (forwards (and direct (x64-call-forwards machine schedule ops self-sites)))
+         (offsets (when (and forwards *argument-offsets*)
+                    (x64-argument-offsets machine schedule ops forwards)))
+         (return-roots
+           (unless (or checks force-exit return-barriers inline-encoder osr-entries
+                       (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)
+             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards)))
+         (result-registers (when (and *register-call-results* return-roots)
+                             (x64-result-registers plan schedule return-roots))))
+    (when (or checks (cfg-origins cfg))
+      (assert (not (or osr-entries force-exit))))
+    ;; Inline misses reconstruct logical frames directly for each copy.
+    (when (and (cfg-origins cfg) (not inline-encoder))
+      (maphash (lambda (id op)
+                 (let ((source (gethash id (cfg-origins cfg))))
+                   (when (and source (guarded-operation-p op))
+                     (setf (gethash source exits) (gensym)))))
+               (machine-function-sites machine)))
+    (when (and recipe (eq (fourth force-exit) :before)
+               (not (gethash (third force-exit) (machine-function-sites machine))))
+      (error "Pre-commit exit needs selected arithmetic"))
+    (flet ((self-dispatch (c id slot transfer prefix)
+             (when (and (member id self-sites) (= (1+ slot) (cfg-definition cfg)))
+               (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
+                      (state (gethash key (assignment-recipes plan))))
+                 ;; Argument staging can overwrite registers, but never
+                 ;; the canonical homes or spills in this recipe.
+                 (when (and state (every (lambda (source)
+                                           (member (car (second source)) '(:slot :spill)))
+                                         (frame-recipe-sources state)))
+                   (let ((miss (gensym)) (home (gethash id forwards)))
+                     ;; A miss occurs after staging but before CALL.
+                     ;; Restore the skipped argument store from RDI.
+                     (when home
+                       (let ((sources (frame-recipe-sources state)))
+                         (assert (equal (second (assoc home sources)) (list :slot home)))
+                         (setf state (make-frame-recipe
+                                      :sources (cons (list home '(:reg 7))
+                                                     (remove home sources :key #'first))))))
+                     (push (list miss nil id state) guard-stubs)
+                     (x64-self-dispatch c slot miss transfer prefix))))))
+           (encode (op c load store)
+             (let ((offset (and offsets (gethash (instruction-id (machine-op-source op)) offsets))))
+               (when offset
+                 (unless (eq offset :omit)
+                   (let ((stub (x64-offset-guard machine op c offset)))
+                     (when stub (push stub guard-stubs))))
+                 (return-from encode nil)))
+             (if (guarded-operation-p op)
+                 (let* ((id (instruction-id (machine-op-source op)))
+                        (stub (encode-guarded-operation machine op c load store
+                                                        (and forwards (gethash id forwards)))))
+                   (if (eq (machine-op-opcode op) :guard-aref)
+                       (let ((done (gensym)))
+                         (egcl.abi::octets c #xe9)
+                         (egcl.abi::reference c 0 done)
+                         (emit-guard-exit stub cfg c load store inline-encoder exits return-roots)
+                         (egcl.abi::mark-label c done))
+                       (when stub (push stub guard-stubs))))
+                 (encode-assigned-operation machine op c load store)))
+           (shuffle (phase id c load store &optional bad-number)
+             (flet ((moves (pairs)
+                      (loop for (dst src) in pairs
+                            do (encode-assigned-move c homes load store dst src))))
+               (when (and recipe (eql id (third force-exit))
+                          (eq phase (if (eq (fourth force-exit) :before) :before :after)))
+                 ;; Before snapshots follow input splits. After snapshots
+                 ;; precede normal edge moves and follow result publication.
+                 (when (eq phase :before)
+                   (moves (gethash id (move-schedule-before schedule))))
+                 (emit-recipe-exit c core recipe id (fourth force-exit) load store)
+                 (return-from shuffle t))
+               (ecase phase
+                 (:leaf
+                  (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
+                                   bad-number c homes load store))
+                 (:numeric
+                  (destructuring-bind (kind overflow transfer failure) bad-number
+                    (let* ((leaf (gethash id (move-schedule-leaves schedule)))
+                           (miss (gensym)) (done (gensym))
+                           (undo (and failure (gensym))))
+                      (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
+                        (let ((b (or (x64-assigned-register rhs) 11)))
+                          (moves (list (list '(:reg 0) lhs) (list (list :reg b) rhs)))
+                          ;; Keep RHS in its register until the helper needs RDX.
+                          (dolist (r (list 0 b))
+                            (x64-test-fixnum c r)
+                            (egcl.abi::octets c #x0f #x85)
+                            (egcl.abi::reference c 0 miss))
+                          (x64-rr c (if (eq kind :add) #x01 #x29) 0 b)
+                          (egcl.abi::octets c #x0f #x80)
+                          (egcl.abi::reference c 0 (or undo overflow))
+                          (egcl.abi::mark-label c done)
+                          (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
+                          (push (list miss done id kind transfer b undo failure) numeric-stubs))))))
+                 (:single
+                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
+                    (when choice
+                      (encode-assigned-single machine choice c homes load store bad-number))))
+                 (:inline-guard (funcall inline-encoder :guard id c load store) t)
+                 ((:prefix :result)
+                  (let ((fixed (gethash id (assignment-fixed plan))))
+                    (when fixed
+                      (cond ((eq phase :result)
+                             (let ((reg (and result-registers (gethash id result-registers))))
+                               (if reg
+                                   (x64-rr c #x89 reg 0)
+                                   (moves (list (fixed-transfer-result fixed))))))
+                            ((and offsets (gethash id offsets))
+                             (x64-offset-argument c (gethash id offsets)))
+                            ((and forwards (gethash id forwards)) (x64-rr c #x89 7 0))
+                            (t (moves (fixed-transfer-prefix fixed))))
+                      t)))
+                 (:landing
+                  (when return-barriers
+                    (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
+                           (recipe (gethash key (assignment-recipes plan))))
+                      (assert recipe)
+                      (emit-return-barrier c core recipe id :before load store))))
+                 (:entry (unless checks (moves (move-schedule-entry schedule))))
+                 (:before
+                  (when (and checks (= id (caar ops)))
+                    (x64-entry-checks c core checks load id inline-encoder)
+                    (moves (move-schedule-entry schedule)))
+                  (let ((exit (gethash id exits))
+                        (op (gethash id (machine-function-sites machine))))
+                    ;; A stronger scalar proof can remove the last guard.
+                    (when (and exit (not (and op (guarded-operation-p op))))
+                      (let ((skip (gensym)))
+                        (egcl.abi::octets c #xe9)
+                        (egcl.abi::reference c 0 skip)
+                        (egcl.abi::mark-label c exit)
+                        (emit-frame-exit c homes (core-function-minimum core) id :before)
+                        (egcl.abi::mark-label c skip))))
+                  (moves (gethash id (move-schedule-before schedule))))
+                 ((:distance :compare)
+                  (let ((test (gethash id (move-schedule-comparisons schedule))))
+                    (when test
+                      (let* ((left (assigned-comparison-left test))
+                             (right (assigned-comparison-right test))
+                             (a (or (x64-assigned-register left) 11))
+                             (b (or (and (eq phase :compare) (x64-assigned-register right)) 0)))
+                        (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                        (when bad-number
+                          (loop for r in (list a b) for bit from 0
+                                unless (logbitp bit (assigned-comparison-fixnum-mask test)) do
+                                  (x64-test-fixnum c r)
+                                  (egcl.abi::octets c #x0f #x85)
+                                  (egcl.abi::reference c 0 bad-number)))
+                        (if (eq phase :distance)
+                            (progn (x64-rr c #x29 b a)
+                                   (egcl.abi::octets c #x48 #x83 #xf8 8))
+                            (x64-rr c #x39 a b)))
+                      t)))
+                 (:save-poll
+                  ;; RAX already contains the helper address. Only direct
+                  ;; register-to-slot stores are legal here.
+                  (moves (gethash id (move-schedule-poll-saves schedule))))
+                 (:after-poll
+                  (when return-barriers
+                    ;; No Core definition commits inside a poll. In
+                    ;; particular CONS has not allocated its result yet.
+                    (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
+                           (before (gethash key (assignment-recipes plan))))
+                      ;; The verifier requires the barrier at the exact
+                      ;; resume PC. Recover saved registers from slots on
+                      ;; invalidation and reload only on the valid edge.
+                      (let ((saved (copy-frame-recipe before)))
+                        (setf (frame-recipe-sources saved)
+                              (loop for (home loc) in (frame-recipe-sources before)
+                                    collect (list home (if (eq :reg (first loc))
+                                                           (list :slot home) loc))))
+                        (emit-return-barrier c core saved id :after-poll load store))))
+                  (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
+                        do (encode-assigned-move c homes load store reg slot)))
+                 (:after
+                  (when return-barriers
+                    (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
+                           (after (gethash key (assignment-recipes plan))))
+                      (when after (emit-return-barrier c core after id :after-call load store))))
+                  (moves (gethash id (move-schedule-after schedule))))
+                 (:stubs
+                  (dolist (stub (nreverse guard-stubs))
+                    (emit-guard-exit stub cfg c load store inline-encoder exits return-roots))
+                  (loop for (miss done site kind transfer b undo failure) in numeric-stubs
+                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    (when undo
+                      ;; Invert the wrapped add/sub modulo 2^64. RHS is
+                      ;; untouched, even when it occupies RDI.
+                      (egcl.abi::mark-label c undo)
+                      (x64-rr c (if (eq kind :add) #x29 #x01) 0 b)
+                      (unless (= b 6) (x64-rr c #x89 6 b))
+                      (x64-rr c #x89 7 0)
+                      (egcl.abi::octets c #xe9)
+                      (egcl.abi::reference c 0 failure))
+                    (egcl.abi::mark-label c miss)
+                    (moves saves)
+                    (unless (= b 2) (x64-rr c #x89 2 b))
+                    (x64-rr c #x89 6 0)
+                    (egcl.abi::octets c #x4c #x89 #xff #xb9)
+                    (egcl.abi::little c (if (eq kind :add) 0 1) 4)
+                    ;; The noncollecting host helper clobbers its inputs.
+                    ;; Preserve alignment and pop into Lisp argument order.
+                    (when failure (egcl.abi::octets c #x56 #x52))
+                    (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+)
+                    (when failure (egcl.abi::octets c #x5e #x5f))
+                    (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                    (egcl.abi::reference c 0 (or failure transfer))
+                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 done))
+                  (when inline-encoder (funcall inline-encoder :stubs nil c load store))
+                  (when osr-entries
+                    (funcall osr-entries c load store))
+                  (loop for (label pairs target) in (move-schedule-stubs schedule) do
+                    (egcl.abi::mark-label c label)
+                    (moves pairs)
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 target)))))))
+      (egcl.abi::emit-baseline
+       (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
+       (+ homes (assignment-spill-count plan)) ops
+       (core-function-minimum core) (core-function-rest-p core)
+       (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
+       (unless (or checks force-exit return-barriers inline-encoder osr-entries
+                   (core-function-minimum core) egcl.abi::*profile-t1*)
+         (x64-early-return ops (core-function-arity core) cfg schedule))
+       (when direct #'self-dispatch) return-roots result-registers))))
+
+#+egcl
+(defun compile-linked-t2 (definition revision observations)
+  ;; Each triple contains a Core operation ID, fixnum-pair hits and
+  ;; total samples (including all other bins). A hint selects a guarded
+  ;; operation. It cannot discharge the guard or prove a result range.
+  (let ((core (linked-core definition revision)))
+    (when core
+      (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+        (let ((sites (and observations (make-hash-table))))
+          (when observations
+            (loop for i from 0 below (length observations) by 3
+                  for samples = (aref observations (+ i 2))
+                  when (dominant-profile-p (aref observations (1+ i)) samples)
+                    do (setf (gethash (aref observations i) sites) t))
+            (dolist (block (cfg-blocks cfg))
+              (dolist (inst (bb-instructions block))
+                (when (and (member (instruction-op inst) '(:add :sub))
+                           (gethash (instruction-id inst) sites))
+                  (setf (instruction-tag-hint inst) '((0 0)))))))
+          (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
+            ;; Check loop-invariant argument tags once before the first
+            ;; effect. Liveness accounts for the new recovery edges.
+            (when sites (hoist-loop-guards machine analysis sites))
+            (attach-assignment (attach-liveness machine) (register-bank :x64))
+            (coerce (emit-assigned-x64 machine) 'simple-vector)))))))

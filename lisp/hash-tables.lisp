@@ -1,0 +1,248 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Each bucket holds NIL or a global slot offset. Entry pages contain
+;;; 256 records of four traced slots (hash, key, value, next). Bucket
+;;; pages contain 1024 heads. Directories grow independently of pages.
+(defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
+  test capacity buckets entries (count 0) free)
+
+(defun %directory (words)
+  (make-array (ash (+ words 1023) -10) :initial-element nil))
+
+(defun %page (directory index size)
+  (let ((i (ash index -10)))
+    (or (aref directory i)
+        (setf (aref directory i)
+              (make-array (if (typep size '(integer 0 1024)) size 1024)
+                          :initial-element nil)))))
+
+(defun %entry-directory (size)
+  (let ((n (+ size size))) (%directory (+ n n))))
+
+(defun %make-hash-table (&key (test 'eql) (size 8))
+  (%require (member test '(eq eql equal equalp)))
+  (%require (typep size '(integer 0 2147483648)))
+  (let ((capacity 8))
+    (loop while (typep (- size capacity) '(integer 1 2147483648))
+          do (setf capacity (+ capacity capacity)))
+    (%new-table test capacity (%directory capacity) (%entry-directory capacity))))
+
+(defun %eql (a b)
+  (if (%same-number-or-object a b) t nil))
+
+(defun %equal (a b)
+  (let ((same t))
+    (loop while (if same (if (eq a b) nil (if (consp a) (consp b)))) do
+      (progn
+        (setf same (%equal (car a) (car b)))
+        (setf a (cdr a))
+        (setf b (cdr b))))
+    (if same
+        (if (%eql a b) t
+            (if (stringp a)
+                (if (stringp b)
+                    (if (eq (length a) (length b))
+                        (let ((i 0))
+                          (loop while (if same (not (eq i (length a)))) do
+                            (progn
+                              (setf same (eq (char a i) (char b i)))
+                              (setf i (+ i 1))))
+                          same))))))))
+
+(defun %mix (a b)
+  (let* ((x (+ a a)) (y (+ x x)) (z (+ y y)))
+    (logand (+ (+ z a) b) 4294967295)))
+
+(defun %equal-hash (key depth)
+  (if (consp key)
+      (if (eq depth 0) 17
+          (%mix (%equal-hash (car key) (- depth 1))
+                (%equal-hash (cdr key) (- depth 1))))
+      (if (stringp key)
+          ;; Same 32-bit recurrence as %MIX, without a call per character.
+          (let* ((n (length key)) (hash n))
+            (dotimes (i n hash)
+              (let* ((x (+ hash hash)) (y (+ x x)) (z (+ y y)))
+                (setf hash (logand (+ (+ z hash) (char-code (char key i))) 4294967295)))))
+          (%key-hash key))))
+
+;; Strings and vectors of characters can be EQUALP. Sample both the
+;; same way, bounding traversal even for nested or circular vectors.
+(defun %equalp-hash (key depth)
+  (cond ((zerop depth) 17)
+        ((characterp key) (char-code (char-upcase key)))
+        ((consp key) (%mix (%equalp-hash (car key) (1- depth))
+                           (%equalp-hash (cdr key) (1- depth))))
+        ((vectorp key)
+         (let ((hash (length key)))
+           (dotimes (i (min 4 (length key)) hash)
+             (setf hash (%mix hash (%equalp-hash (aref key (- (length key) i 1))
+                                                 (1- depth)))))))
+        (t (%key-hash key))))
+
+(defun %hash (table key)
+  (case (%table-test table)
+    (equal (%equal-hash key 6))
+    (equalp (%equalp-hash key 6))
+    (otherwise (%key-hash key))))
+
+(defun %matches (test a b)
+  (if (eq test 'eq) (eq a b)
+      (if (eq test 'eql) (%eql a b)
+          (if (eq test 'equal) (%equal a b) (equalp a b)))))
+
+(defun %find-entry (table key hash)
+  (let* ((index (logand hash (- (%table-capacity table) 1)))
+         (heads (aref (%table-buckets table) (ash index -10)))
+         (pages (%table-entries table))
+         (entry (if heads (aref heads (logand index 1023))))
+         (previous nil) (found nil))
+    (loop while (if found nil entry) do
+      (let* ((page (aref pages (ash entry -10))) (at (logand entry 1023))
+             (candidate (aref page (+ at 1))))
+        (if (or (eq key candidate)
+                (and (eq hash (aref page at))
+                     (%matches (%table-test table) key candidate)))
+            (setf found page)
+            (setf previous entry entry (aref page (+ at 3))))))
+    (values found entry previous)))
+
+(defun %gethash (key table &optional default)
+  (multiple-value-bind (page entry) (%find-entry table key (%hash table key))
+    (if page
+        (values (aref page (+ (logand entry 1023) 2)) t)
+        (values default nil))))
+
+(defun %grow (table)
+  ;; All slots are occupied. Keep full pages and copy just the directory.
+  (let* ((size (%table-capacity table)) (capacity (+ size size))
+         (old (%table-entries table)) (entries (%entry-directory capacity))
+         (buckets (%directory capacity)))
+    (if (typep size '(integer 0 255))
+        (let* ((src (aref old 0)) (n (length src)) (out (%page entries 0 (+ n n))))
+          (dotimes (i n) (setf (aref out i) (aref src i))))
+        (dotimes (i (length old)) (setf (aref entries i) (aref old i))))
+    ;; Allocate before changing any links shared with the old table.
+    ;; Grow only full tables, so the new head pages can be dense.
+    (dotimes (i (length buckets))
+      (setf (aref buckets i)
+            (make-array (if (typep capacity '(integer 0 1024)) capacity 1024)
+                        :initial-element nil)))
+    (let ((old-heads (%table-buckets table)))
+      (dotimes (i (length old-heads))
+        (let ((heads (aref old-heads i)))
+          (when heads
+            (dotimes (j (length heads))
+              (let ((entry (aref heads j)))
+                (loop while entry do
+                  (let* ((page (aref entries (ash entry -10)))
+                         (at (logand entry 1023)) (next (aref page (+ at 3)))
+                         (index (logand (aref page at) (- capacity 1)))
+                         (out (aref buckets (ash index -10))) (k (logand index 1023)))
+                    (setf (aref page (+ at 3)) (aref out k)
+                          (aref out k) entry entry next)))))))))
+    (setf (%table-entries table) entries (%table-buckets table) buckets
+          (%table-capacity table) capacity)))
+
+(defun %put (key table default value)
+  (declare (ignore default))
+  (let ((hash (%hash table key)))
+    (multiple-value-bind (current entry) (%find-entry table key hash)
+      (if current
+        (setf (aref current (+ (logand entry 1023) 2)) value)
+        (let* ((count (%table-count table)) (old (%table-capacity table))
+               (size (if (eq count old) (%grow table) old))
+               (index (logand hash (- size 1))) (j (logand index 1023))
+               (heads (%page (%table-buckets table) index size))
+               (free (%table-free table)) (n (+ count count))
+               (offset (if free free (+ n n))) (at (logand offset 1023))
+               (twice (+ size size))
+               (page (%page (%table-entries table) offset (+ twice twice))))
+          (if free (setf (%table-free table) (aref page (+ at 3))))
+          (setf (aref page at) hash
+                (aref page (+ at 1)) key
+                (aref page (+ at 2)) value
+                (aref page (+ at 3)) (aref heads j)
+                (aref heads j) offset
+                (%table-count table) (+ count 1)))))
+    value))
+
+(defun %fill-literal-table (table objects edges)
+  ;; NIL objects selects inline unsigned words. Otherwise EMG1 has
+  ;; allocated all shells and checked the edge indices. Keys
+  ;; must be strictly increasing fixnums, so every insertion is new
+  ;; and all four tests use %KEY-HASH. Values may point back to TABLE.
+  (let* ((size (%table-capacity table)) (mask (- size 1))
+         (buckets (%table-buckets table)) (entries (%table-entries table))
+         (words (+ size size)) (limit (length edges)) (previous nil)
+         (page nil))
+    (%require (and (eq 0 (%table-count table)) (null (%table-free table))
+                   (<= limit words) (evenp limit)))
+    (loop for j from 0 below limit by 2 do
+      (let* ((word (aref edges j)) (key (if objects (aref objects word) word)))
+        (unless (and (typep key 'fixnum) (or (not previous) (< previous key)))
+          (error "Invalid literal hash key order"))
+        (let* ((hash (%key-hash key)) (index (logand hash mask))
+               (heads (%page buckets index size)) (slot (logand index 1023))
+               (offset (+ j j)) (at (logand offset 1023)))
+          (when (eq at 0) (setf page (%page entries offset (+ words words))))
+          (setf (aref page at) hash
+                (aref page (+ at 1)) key
+                (aref page (+ at 2)) (let ((v (aref edges (+ j 1))))
+                                       (if objects (aref objects v) v))
+                (aref page (+ at 3)) (aref heads slot)
+                (aref heads slot) offset
+                previous key))))
+    (setf (%table-count table) (ash limit -1))))
+
+(defun %remhash (key table)
+  (let ((hash (%hash table key)) (entries (%table-entries table)))
+    (multiple-value-bind (page entry previous) (%find-entry table key hash)
+      (if page
+          (let* ((at (logand entry 1023))
+                 (next (aref page (+ at 3))))
+            (if previous
+                (setf (aref (aref entries (ash previous -10))
+                            (+ (logand previous 1023) 3)) next)
+                (let ((index (logand hash (- (%table-capacity table) 1))))
+                  (setf (aref (aref (%table-buckets table) (ash index -10))
+                              (logand index 1023)) next)))
+            (setf (aref page at) nil
+                  (aref page (+ at 1)) nil
+                  (aref page (+ at 2)) nil
+                  (aref page (+ at 3)) (%table-free table)
+                  (%table-free table) entry
+                  (%table-count table) (- (%table-count table) 1))
+            t)))))
+
+(defun %table-values (table &optional keys)
+  (let ((buckets (%table-buckets table)) (entries (%table-entries table))
+        (offset (if keys 1 2))
+        (result (make-array (%table-count table))) (index 0))
+    (dotimes (i (length buckets) result)
+      (let ((heads (aref buckets i)))
+        (when heads
+          (dotimes (j (length heads))
+            (let ((entry (aref heads j)))
+              (loop while entry do
+                (let ((page (aref entries (ash entry -10))) (at (logand entry 1023)))
+                  (setf (svref result index) (aref page (+ at offset)))
+                  (setf index (+ index 1) entry (aref page (+ at 3))))))))))))
+
+(defun %hash-table-count (table) (%table-count table))
+(defun %hash-table-size (table) (%table-capacity table))
+(defun %hash-table-test (table) (%table-test table))
+(defun %hash-table-p (obj) (%table-p obj))
+(defun %clrhash (table)
+  (let ((buckets (%table-buckets table)) (entries (%table-entries table)))
+    (dotimes (i (length buckets)) (setf (aref buckets i) nil))
+    (dotimes (i (length entries)) (setf (aref entries i) nil))
+    (setf (%table-free table) nil (%table-count table) 0)
+    table))
+
+;;; EQUAL objects share the EQUAL table hash. Tables never rehash by
+;;; ratio, so report SBCL's defaults.
+(defun %sxhash (object) (logand (%equal-hash object 4) 4611686018427387903))
+(defun %hash-table-rehash-size (table) (%require (%table-p table)) 1.5)
+(defun %hash-table-rehash-threshold (table) (%require (%table-p table)) 1.0)

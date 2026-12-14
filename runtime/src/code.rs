@@ -1,0 +1,1964 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Single-mutator Linux bootstrap code window.
+mod bridge;
+mod control;
+mod embedded;
+mod environment;
+mod events;
+mod files;
+mod helpers;
+mod image;
+mod live;
+pub use live::{LiveRequest, LiveWorker};
+mod packets;
+mod perf;
+mod publication;
+mod text;
+pub use publication::Compilation;
+pub mod profile;
+pub mod recovery;
+mod specials;
+use crate::{
+    abi::*,
+    data::{Numbers, PackedString, Real, complex_key, rational_parts},
+    heap::ConsSpace,
+    object::{Destination, LoadError, Metadata, Phase, Verified},
+    verify::{Target, header},
+};
+use packets::Packets;
+use std::{
+    ptr::NonNull,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+#[cfg(target_arch = "aarch64")]
+mod arm64;
+#[cfg(target_arch = "aarch64")]
+core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
+    include_str!("entry-aarch64.S")
+);
+#[cfg(target_arch = "x86_64")]
+core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
+    include_str!("entry-x86_64.S"),
+    options(att_syntax)
+);
+#[cfg(target_arch = "s390x")]
+core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
+    include_str!("entry-s390x.S")
+);
+
+const WINDOW: usize = 7 << 28;
+const PAGE: usize = 4096;
+
+/// The 32-bit relative field at window offset FIELD that reaches TARGET.
+/// x86-64 counts bytes from the end of the field in little-endian order.
+/// s390x RIL immediates count halfwords from the instruction start, two
+/// bytes before the field, in big-endian order.
+fn relative_field(field: usize, target: usize) -> Result<[u8; 4], LoadError> {
+    if cfg!(target_arch = "s390x") {
+        let delta = target as i64 - (field as i64 - 2);
+        if delta % 2 != 0 {
+            return Err(LoadError::Fixup);
+        }
+        let halfwords = i32::try_from(delta / 2).map_err(|_| LoadError::Fixup)?;
+        Ok(halfwords.to_be_bytes())
+    } else {
+        let delta =
+            i32::try_from(target as i64 - (field as i64 + 4)).map_err(|_| LoadError::Fixup)?;
+        Ok(delta.to_le_bytes())
+    }
+}
+
+fn protection_granule() -> usize {
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe extern "C" {
+            fn getpagesize() -> i32;
+        }
+        // Linux may use 4, 16 or 64 KiB pages. ADRP always uses 4 KiB.
+        unsafe { getpagesize() as usize }
+    }
+    #[cfg(any(target_arch = "x86_64", target_arch = "s390x"))]
+    {
+        PAGE
+    }
+}
+const NONE: i32 = 0;
+const RW: i32 = 3;
+const RX: i32 = 5;
+const PRIVATE_ANONYMOUS: i32 = 0x22;
+
+unsafe extern "C" {
+    fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+    fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
+    fn munmap(addr: *mut u8, len: usize) -> i32;
+    fn egcl_closure_entry();
+    fn egcl_enter(
+        exec: *mut Execution,
+        callable: usize,
+        count: usize,
+        args: *const usize,
+        prefix: *mut usize,
+    ) -> usize;
+}
+
+#[repr(C)]
+struct Execution {
+    scratch: *mut usize,
+    capacity: usize,
+    pending: usize,
+    arity_error: usize,
+    nil: usize,
+    cons_next: usize,
+    cons_end: usize,
+    type_error: usize,
+    storage_error: usize,
+    number_error: usize,
+    poll: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
+    host_fp: usize,
+    arithmetic: unsafe extern "C" fn(*mut Execution, usize, usize, usize) -> usize,
+    deopts: usize,
+    numbers: *mut std::ffi::c_void,
+    context: *mut std::ffi::c_void,
+    prepare: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    capture: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize),
+    restore: unsafe extern "C" fn(*mut Execution) -> *const usize,
+    packets: *mut std::ffi::c_void,
+    control: unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize,
+    chain: *mut std::ffi::c_void,
+    checkpoint: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
+    format: unsafe extern "C" fn(*mut Execution, usize, *const usize, usize) -> usize,
+    text_state: *mut std::ffi::c_void,
+    literals: *const std::ffi::c_void,
+    heap: *mut std::ffi::c_void,
+    combine: unsafe extern "C" fn(*mut Execution, usize, usize) -> *const usize,
+    pop_value: unsafe extern "C" fn(*mut Execution) -> packets::Popped,
+    extend_values: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    pack: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    save_rest:
+        unsafe extern "C" fn(*mut Execution, *const usize, *const usize, usize, usize) -> usize,
+    instance: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    store_slot: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    vector: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    inline_entry: usize,
+    inline_data: *mut usize,
+    key: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    undefined_function: usize,
+    symbol_cell: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    install_code: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    process_env: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    environment_writable: bool,
+    directory_writable: bool,
+    directory_removal: bool,
+    directory_creation: bool,
+    file_output: bool,
+    file_management: bool,
+    subprocesses: bool,
+    poll_requested: bool,
+    compiler_id: u64,
+    inputs: *mut std::ffi::c_void,
+    bridges: bool,
+    native_libraries: bool,
+}
+
+const _: () = {
+    use std::mem::offset_of;
+    assert!(offset_of!(Execution, process_env) == EXEC_PROCESS_ENV as usize);
+    assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
+    assert!(offset_of!(Execution, symbol_cell) == EXEC_SYMBOL_CELL as usize);
+    assert!(offset_of!(Execution, undefined_function) == EXEC_UNDEFINED_FUNCTION as usize);
+    assert!(offset_of!(Symbol, linkage) == SYMBOL_LINK_OFFSET as usize);
+    assert!(offset_of!(Execution, inline_entry) == EXEC_INLINE_ENTRY as usize);
+    assert!(offset_of!(Execution, inline_data) == EXEC_INLINE_DATA as usize);
+    assert!(offset_of!(Execution, key) == EXEC_KEY as usize);
+    assert!(offset_of!(Execution, vector) == EXEC_VECTOR as usize);
+    assert!(offset_of!(Execution, instance) == EXEC_INSTANCE as usize);
+    assert!(offset_of!(Execution, store_slot) == EXEC_STORE_SLOT as usize);
+    assert!(offset_of!(Execution, pack) == EXEC_PACK as usize);
+    assert!(offset_of!(Execution, save_rest) == EXEC_SAVE_REST as usize);
+    assert!(offset_of!(Execution, extend_values) == EXEC_EXTEND_VALUES as usize);
+    assert!(offset_of!(Execution, pop_value) == EXEC_POP_VALUE as usize);
+    assert!(offset_of!(Execution, combine) == EXEC_COMBINE as usize);
+    assert!(offset_of!(Execution, format) == EXEC_FORMAT as usize);
+    assert!(offset_of!(Execution, checkpoint) == EXEC_CHECKPOINT as usize);
+    assert!(offset_of!(Execution, chain) == EXEC_CHAIN as usize);
+    assert!(offset_of!(Execution, control) == EXEC_CONTROL as usize);
+    assert!(offset_of!(Execution, prepare) == EXEC_PREPARE as usize);
+    assert!(offset_of!(Execution, capture) == EXEC_CAPTURE as usize);
+    assert!(offset_of!(Execution, restore) == EXEC_RESTORE as usize);
+    assert!(offset_of!(Execution, arithmetic) == EXEC_ARITHMETIC as usize);
+    assert!(offset_of!(Execution, deopts) == EXEC_DEOPTS as usize);
+    assert!(offset_of!(Execution, poll) == EXEC_POLL as usize);
+    assert!(offset_of!(Execution, poll_requested) == EXEC_POLL_REQUESTED as usize);
+    assert!(offset_of!(Execution, host_fp) == EXEC_HOST_FP as usize);
+    assert!(offset_of!(Execution, scratch) == EXEC_SCRATCH as usize);
+    assert!(offset_of!(Execution, capacity) == EXEC_CAPACITY as usize);
+    assert!(offset_of!(Execution, pending) == EXEC_PENDING as usize);
+    assert!(offset_of!(Execution, arity_error) == EXEC_ARITY_ERROR as usize);
+    assert!(offset_of!(Execution, nil) == EXEC_NIL as usize);
+    assert!(offset_of!(Execution, cons_next) == EXEC_CONS_NEXT as usize);
+    assert!(offset_of!(Execution, cons_end) == EXEC_CONS_END as usize);
+    assert!(offset_of!(Execution, type_error) == EXEC_TYPE_ERROR as usize);
+    assert!(offset_of!(Execution, storage_error) == EXEC_STORAGE_ERROR as usize);
+    assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
+};
+
+// Native callers supply a stack slice of tagged words. Allocation may
+// arm the next mapped poll, but neither helper can collect or enter Lisp.
+unsafe extern "C" fn instance(
+    exec: *mut Execution,
+    layout: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    let result = if layout == DOUBLE_LAYOUT {
+        // Both arguments are tagged unsigned 32-bit words. Concatenate
+        // them without converting through the machine floating point unit.
+        let &[lo, hi] = slots else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        if (lo | hi) & 1 != 0 || (lo | hi) >> 33 != 0 {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+        objects.double(((hi as u64) << 31) | ((lo as u64) >> 1))
+    } else if layout == COMPLEX_LAYOUT {
+        let &[a, b] = slots else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let (Some(x), Some(y)) = (unsafe { Real::decode(a) }, unsafe { Real::decode(b) }) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let double = matches!(x, Real::Double(_)) || matches!(y, Real::Double(_));
+        if double {
+            let mut widen = |r: Real, v| match r {
+                Real::Double(_) => Some(v),
+                _ => objects.double(r.widened(true)),
+            };
+            widen(x, a)
+                .zip(widen(y, b))
+                .and_then(|(re, im)| objects.complex(re, im))
+        } else if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
+            let word = |r: Real| ((r.widened(false) as usize) << 32) | SINGLE_TAG as usize;
+            objects.complex(word(x), word(y))
+        } else {
+            objects.complex(a, b)
+        }
+    } else if layout == SYMBOL_LAYOUT {
+        let &[name, home] = slots else {
+            return allocation_result(exec, None, false);
+        };
+        objects.symbol(0, name, home, exec.nil)
+    } else if layout == CALLABLE_LAYOUT {
+        // Only a pinned function descriptor can back a closure. As with
+        // indirect calls, operands must be valid tagged Lisp values.
+        let &[body, env] = slots else {
+            return allocation_result(exec, None, false);
+        };
+        if body & TAG_MASK as usize != CALLABLE_TAG as usize || objects.layout(body).is_some() {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+        let descriptor =
+            std::ptr::with_exposed_provenance::<Callable>(body - CALLABLE_TAG as usize);
+        let version = unsafe { (*descriptor).version };
+        objects.closure(
+            egcl_closure_entry as *const () as usize,
+            env,
+            version as usize,
+            body,
+        )
+    } else {
+        objects.instance(layout, slots)
+    };
+    allocation_result(exec, result, objects.due())
+}
+
+// Only tagged operands from native frames. No collection or Lisp calls.
+// The buffer ABI reserves zero for a pending transfer.
+unsafe extern "C" fn key_operation(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    match (mode, args) {
+        (0, &[key]) => {
+            let mut hash = DefaultHasher::new();
+            if let Some(pair) = unsafe { rational_parts(key) } {
+                pair.hash(&mut hash);
+            } else if let Some(bits) = unsafe { crate::data::double_bits(key) } {
+                bits.hash(&mut hash);
+            } else if let Some(parts) = unsafe { complex_key(key) } {
+                parts.hash(&mut hash);
+            } else {
+                let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+                heap.advance(exec.cons_next);
+                // Pinned identities must survive ASLR when restoring a core.
+                if matches!(
+                    (key & 15) as u32,
+                    LIST_TAG | CALLABLE_TAG | INSTANCE_TAG | HEAP_TAG
+                ) {
+                    heap.ensure_hash(key).hash(&mut hash);
+                } else {
+                    key.hash(&mut hash);
+                }
+            }
+            (hash.finish() as u32 as usize + 1) << 1
+        }
+        (1, &[a, b]) => {
+            if unsafe { control::eql(a, b) } {
+                2
+            } else {
+                exec.nil
+            }
+        }
+        _ => {
+            exec.pending = exec.type_error;
+            0
+        }
+    }
+}
+
+unsafe extern "C" fn allocate_vector(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    let result = match (mode, args) {
+        (0, values) => objects.vector(values.iter().copied()),
+        (1, &[size, initial]) => objects.vector(std::iter::repeat_n(initial, size >> 1)),
+        (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
+            objects.octets(size >> 1, (initial >> 1) as u8)
+        }
+        (4, &[size, initial]) if size & 1 == 0 && matches!(initial, 0 | 2) => {
+            objects.bits(size >> 1, initial == 2)
+        }
+        (3, &[size, initial]) if size & 1 == 0 => {
+            crate::data::character(initial).and_then(|ch| objects.filled_string(size >> 1, ch))
+        }
+        _ => None,
+    };
+    allocation_result(exec, result, objects.due())
+}
+
+fn allocation_result(exec: &mut Execution, result: Option<usize>, due: bool) -> usize {
+    if let Some(word) = result {
+        if due && !exec.context.is_null() {
+            exec.poll = Some(poll);
+            exec.poll_requested = true;
+        }
+        word
+    } else {
+        exec.pending = exec.storage_error;
+        0
+    }
+}
+
+unsafe extern "C" fn store_slot(
+    exec: *mut Execution,
+    index: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    // Publish inline cons allocations before testing the new edge for youth.
+    heap.advance(exec.cons_next);
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let stored = match *args {
+        [cell, value] if index == 0 && cell & TAG_MASK as usize == LIST_TAG as usize => {
+            heap.store(cell, false, value)
+        }
+        [object, value] => heap.store_slot(object, index as usize, value),
+        [vector, subscript, value] => heap.store_element(vector, subscript >> 1, value),
+        _ => false,
+    };
+    if stored {
+        return 1;
+    }
+    // A string store can only target managed, mutable character storage.
+    exec.pending = if len == 3 && index == 1 {
+        exec.type_error
+    } else {
+        exec.storage_error
+    };
+    0
+}
+
+// Noncollecting helper. The managed frame has spilled all live operands.
+// The bootstrap numerator and denominator widths bound products to i128.
+unsafe extern "C" fn arithmetic(
+    exec: *mut Execution,
+    l: usize,
+    r: usize,
+    operation: usize,
+) -> usize {
+    // All arguments come from the active trusted template invocation.
+    let ctx = unsafe { &mut *exec };
+    if matches!(operation, 0..=2 | 5 | 6) {
+        let (Some(x), Some(y)) = (unsafe { Real::decode(l) }, unsafe { Real::decode(r) }) else {
+            ctx.pending = if operation == 6 {
+                ctx.type_error
+            } else {
+                ctx.number_error
+            };
+            return 0;
+        };
+        if operation == 6 {
+            return match x.compare(y) {
+                Some(order) => (order as isize * 2) as usize,
+                None => {
+                    ctx.pending = ctx.number_error;
+                    0
+                }
+            };
+        }
+        // Round once at the wider operand's precision. The boxed double
+        // uses the same noncollecting allocation path as WORDS-DOUBLE.
+        macro_rules! calculate {
+            ($a:expr, $b:expr) => {{
+                let (a, b) = ($a, $b);
+                let result = match operation {
+                    0 => a + b,
+                    1 => a - b,
+                    2 => a / b,
+                    _ => a * b,
+                };
+                if !result.is_finite() {
+                    ctx.pending = ctx.number_error;
+                    return 0;
+                }
+                result.to_bits()
+            }};
+        }
+        if matches!(x, Real::Double(_)) || matches!(y, Real::Double(_)) {
+            let bits = calculate!(
+                f64::from_bits(x.widened(true)),
+                f64::from_bits(y.widened(true))
+            );
+            let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+            return allocation_result(ctx, objects.double(bits), objects.due());
+        }
+        if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
+            let bits = calculate!(
+                f32::from_bits(x.widened(false) as u32),
+                f32::from_bits(y.widened(false) as u32)
+            );
+            return ((bits as usize) << 32) | SINGLE_TAG as usize;
+        }
+    }
+    let result = (|| {
+        let (a, b) = unsafe { rational_parts(l) }?;
+        // Components are signed 64-bit integers. Negate only widened
+        // products so that even the minimum numerator is safe.
+        let (n, den) = match operation {
+            3 => (a, 1),
+            4 => (b, 1),
+            _ => {
+                let (c, d) = unsafe { rational_parts(r) }?;
+                match operation {
+                    0 => (a * d + c * b, b * d),
+                    1 => (a * d - c * b, b * d),
+                    2 if c < 0 => (-a * d, -b * c),
+                    2 if c > 0 => (a * d, b * c),
+                    5 => (a * c, b * d),
+                    _ => return None,
+                }
+            }
+        };
+        // The host entry retains exclusive ownership of this arena.
+        unsafe { &mut *ctx.numbers.cast::<Numbers>() }.rational(n, den)
+    })();
+    result.unwrap_or_else(|| {
+        ctx.pending = ctx.number_error;
+        0
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PollMode {
+    Forced,
+    Allocating,
+    Strings,
+}
+
+// A removed definition retains its pinned body for ordered DEFUN load
+// actions. The signaling closure in its slot is a moving heap root.
+struct RemovedFunction {
+    original: usize,
+    epoch: u64,
+}
+
+struct PollContext<'a> {
+    live: Option<live::Live<'a>>,
+    removed: &'a mut std::collections::BTreeMap<u32, RemovedFunction>,
+    bodies: &'a [Body],
+    bindings: &'a [AtomicUsize],
+    epochs: &'a [std::cell::Cell<u64>],
+    dependents: &'a std::collections::BTreeMap<u32, Vec<usize>>,
+    route: Option<&'a mut recovery::Route>,
+    moved: usize,
+    packet_moves: usize,
+    callers: usize,
+    registry: Vec<crate::walk::CodeRange<'a>>,
+    helpers: Option<&'a mut helpers::Arena>,
+    force: bool,
+    keep_armed: bool,
+    external: &'a mut [usize],
+    literal_roots: *mut [usize],
+}
+
+unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+    // Called synchronously from a mapped poll with the adapter's execution.
+    let exec = unsafe { &mut *exec };
+    let context = unsafe { &mut *exec.context.cast::<PollContext>() };
+    // The compiler and interactive windows keep the callback armed for inline cons exhaustion.
+    // Ordinary loop polls can return before enumerating frames and roots.
+    if context.keep_armed
+        && !context.force
+        && context.route.is_none()
+        && exec.cons_next < exec.cons_end
+        && !unsafe { &*exec.heap.cast::<ConsSpace>() }.objects.due()
+    {
+        return 0;
+    }
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let helpers = context.helpers.as_deref();
+        let mut failure = 0;
+        let mut collect = |slots: &mut [usize]| {
+            let started = events::begin();
+            // Managed execution is suspended. The entry adapter owns the
+            // unique borrow of the heap for the duration of this call.
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+            heap.advance(exec.cons_next);
+            let mut roots = Vec::with_capacity(slots.len() + context.external.len());
+            roots.extend_from_slice(slots);
+            roots.extend_from_slice(context.external);
+            let literal_start = roots.len();
+            // Native code only reads this RW table while the visitor is inactive.
+            let literals = unsafe { &mut *context.literal_roots };
+            roots.extend_from_slice(literals);
+            let helper_start = roots.len();
+            if let Some(arena) = helpers {
+                roots.extend(arena.roots().map(|r| r.load(Ordering::Relaxed)));
+            }
+            let removed_start = roots.len();
+            // A newer publication supersedes the closure, including a
+            // definition installed between interactive invocations.
+            context
+                .removed
+                .retain(|&slot, record| context.epochs[slot as usize].get() == record.epoch);
+            roots.extend(
+                context
+                    .removed
+                    .keys()
+                    .map(|&slot| context.bindings[slot as usize].load(Ordering::Acquire)),
+            );
+            let packet_start = roots.len();
+            let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+            let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
+            roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
+            if let Ok(report) = heap.collect(&mut roots, false) {
+                context.moved = report.moved();
+                // A completely live nursery needs immediate promotion to
+                // make room. Even if promotion fails, publish the first move.
+                let (next, end) = heap.allocation_range();
+                if next == end {
+                    match heap.collect(&mut roots, false) {
+                        Ok(report) => context.moved += report.moved(),
+                        Err(_) => failure = exec.storage_error,
+                    }
+                }
+                slots.copy_from_slice(&roots[..slots.len()]);
+                context
+                    .external
+                    .copy_from_slice(&roots[slots.len()..literal_start]);
+                literals.copy_from_slice(&roots[literal_start..helper_start]);
+                if let Some(arena) = helpers {
+                    arena.update_roots(pc, &roots[helper_start..removed_start]);
+                }
+                for (&slot, &value) in context
+                    .removed
+                    .keys()
+                    .zip(&roots[removed_start..packet_start])
+                {
+                    // Relocation preserves identity and the publication epoch.
+                    context.bindings[slot as usize].store(value, Ordering::Release);
+                }
+                let mut rewritten = roots[packet_start..].iter();
+                context.packet_moves = 0;
+                for (root, moved) in packets.roots().zip(&mut rewritten) {
+                    context.packet_moves += usize::from(*root != *moved);
+                    *root = *moved;
+                }
+                for (root, moved) in chain.roots().zip(rewritten) {
+                    *root = *moved;
+                }
+                events::finish("gc-moved", context.moved, started);
+            } else {
+                failure = exec.storage_error;
+            }
+            (exec.cons_next, exec.cons_end) = heap.allocation_range();
+            exec.poll_requested = context.force || context.route.is_some() || heap.objects.due();
+            if !context.keep_armed && !exec.poll_requested {
+                exec.poll = None;
+            }
+        };
+        // The trusted generated frame chain ends at the current host adapter.
+        let registry = context
+            .registry
+            .iter()
+            .copied()
+            .chain(helpers.into_iter().flat_map(helpers::Arena::ranges))
+            .chain(context.live.iter().flat_map(live::Live::ranges));
+        context.callers =
+            unsafe { crate::walk::visit(fp, pc, exec.host_fp, registry, &mut collect) }?;
+        if failure == 0
+            && let Some(route) = context.route.as_deref_mut()
+            && let Some((at, slot, value)) = route.rebind
+            && at == pc
+        {
+            publish(
+                &context.bindings[slot as usize],
+                &context.epochs[slot as usize],
+                value,
+                context.bodies,
+                context.dependents.get(&slot),
+            );
+            route.rebind = None;
+        }
+        Ok::<_, ()>(failure)
+    }));
+    match outcome {
+        Ok(Ok(0)) => 0,
+        Ok(Ok(token)) => {
+            exec.pending = token;
+            1
+        }
+        Ok(Err(())) => {
+            exec.pending = 5;
+            1
+        }
+        // A panic can occur mid-evacuation. Resuming with stale roots
+        // would corrupt the heap. Do not unwind through generated frames.
+        Err(_) => std::process::abort(),
+    }
+}
+
+#[repr(C, align(16))]
+struct Callable {
+    header: u64,
+    entry: AtomicUsize,
+    environment: usize,
+    version: u64,
+}
+
+const _: () = {
+    assert!(std::mem::offset_of!(Callable, environment) == ENVIRONMENT_OFFSET as usize);
+    assert!(std::mem::offset_of!(Callable, version) == CALLABLE_VERSION_OFFSET as usize);
+    assert!(size_of::<Callable>() == CLOSURE_BODY_OFFSET as usize);
+};
+
+struct Body {
+    name: Option<String>,
+    counter: Option<NonNull<profile::Counts>>,
+    version: publication::Version,
+    start: usize,
+    len: usize,
+    specialized: bool,
+    osr_baseline: Option<usize>,
+    // A per-version invalidation word in the pinned RW guard suffix
+    // and the same-revision T1 entry for future invocations.
+    revocation: Option<(NonNull<AtomicUsize>, usize)>,
+    callable: Box<Callable>,
+    metadata: Metadata,
+}
+
+// The bootstrap host assigns identity and package/name pairs. The runtime
+// only creates one pinned object per supplied index.
+#[repr(C, align(16))]
+struct Symbol {
+    header: u64,
+    // The pinned slot belongs to this window. Rebinding publishes a
+    // new callable in the slot without changing the symbol.
+    linkage: AtomicUsize,
+}
+
+// All publication occurs on the single mutator, including cooperative
+// redefinition during a poll. A revoked version never becomes valid again.
+fn publish(
+    cell: &AtomicUsize,
+    epoch: &std::cell::Cell<u64>,
+    value: usize,
+    bodies: &[Body],
+    dependents: Option<&Vec<usize>>,
+) {
+    if cell.load(Ordering::Acquire) == value {
+        return;
+    }
+    if let Some(ids) = dependents {
+        for &id in ids {
+            let body = &bodies[id];
+            let (word, fallback) = body.revocation.unwrap();
+            // The guard suffix and both bodies live for the whole window.
+            unsafe { word.as_ref() }.store(1, Ordering::Release);
+            let old = body.callable.entry.swap(fallback, Ordering::AcqRel);
+            if old != fallback {
+                let owner = &bodies[body.version.baseline.unwrap()];
+                // A retired version cannot demote a newer installation.
+                if owner
+                    .callable
+                    .entry
+                    .compare_exchange(old, fallback, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    owner.version.advance();
+                }
+            }
+        }
+    }
+    publication::bump(epoch);
+    cell.store(value, Ordering::Release);
+}
+
+pub struct Window {
+    removed: std::collections::BTreeMap<u32, RemovedFunction>,
+    helpers: Option<Box<helpers::Arena>>,
+    identity: std::sync::Arc<()>,
+    epochs: Box<[std::cell::Cell<u64>]>,
+    dependents: std::collections::BTreeMap<u32, Vec<usize>>,
+    base: NonNull<u8>,
+    next: usize,
+    slots: usize,
+    bodies: Vec<Body>,
+    profiles: std::collections::BTreeMap<profile::Site, usize>,
+    symbols: Box<[Symbol]>,
+    writers: Vec<usize>,
+    strings: Vec<PackedString>,
+    pool_capacity: usize,
+    literal_roots: *mut [usize],
+    text_state: text::TextState,
+    globals: Box<[AtomicUsize]>,
+    plists: Box<[usize]>,
+    pub conses: ConsSpace,
+    pub numbers: Numbers,
+    pub last_deopts: usize,
+    packets: Packets,
+    inline_data: Vec<usize>,
+    environment_writable: bool,
+    directory_writable: bool,
+    directory_removal: bool,
+    directory_creation: bool,
+    file_output: bool,
+    file_management: bool,
+    subprocesses: bool,
+    bridges: bool,
+    native_libraries: bool,
+    compiler_id: u64,
+    inputs: files::Inputs,
+}
+
+struct LiteralNode<'a> {
+    pair: bool,
+    edges: &'a [u64],
+}
+
+// Decode the private preview stream before sizing the nursery. A zero
+// descriptor reserves a cons, all other descriptors encode vector length + 1.
+fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
+    let mut nodes = Vec::new();
+    while let Some((&descriptor, rest)) = graph.split_first() {
+        let pair = descriptor == 0;
+        let size = if pair { 2 } else { descriptor - 1 };
+        if size > u64::from(u32::MAX - 2) {
+            return Err(LoadError::Bounds);
+        }
+        let (edges, remaining) = rest
+            .split_at_checked(size as usize)
+            .ok_or(LoadError::Format)?;
+        nodes.push(LiteralNode { pair, edges });
+        graph = remaining;
+    }
+    Ok(nodes)
+}
+
+#[derive(Clone, Copy)]
+enum LinkMode {
+    Live,
+    Helper,
+    Unit,
+    // The unpublished compiler window owns the writable span up to end.
+    Packed { end: usize },
+}
+
+impl Window {
+    pub fn reserve(slots: usize) -> Result<Self, LoadError> {
+        Self::with_symbols(slots, 0)
+    }
+
+    pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
+        Self::with_literals(slots, symbols, &[], 0, &[], 0, false)
+    }
+
+    fn with_literals(
+        slots: usize,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+        pool_capacity: usize,
+        compiler: bool,
+    ) -> Result<Self, LoadError> {
+        let nodes = literal_nodes(graph)?;
+        if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
+            return Err(LoadError::Bounds);
+        }
+        let size = slots
+            .checked_add(symbols)
+            .and_then(|n| n.checked_add(strings.len().max(pool_capacity)))
+            .and_then(|n| n.checked_add(root_count.max(pool_capacity)))
+            .ok_or(LoadError::Bounds)?
+            .checked_mul(size_of::<AtomicUsize>())
+            .and_then(|n| n.checked_next_multiple_of(protection_granule()))
+            .filter(|&n| n > 0 && n < WINDOW)
+            .ok_or(LoadError::Bounds)?;
+        let strings = strings
+            .iter()
+            .map(|s| PackedString::literal(s).ok_or(LoadError::Bounds))
+            .collect::<Result<Vec<_>, _>>()?;
+        // No requested address or fixed mapping. The window owns this whole range.
+        let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, PRIVATE_ANONYMOUS, -1, 0) };
+        if p.addr() == usize::MAX {
+            return Err(LoadError::Memory);
+        }
+        let Some(base) = NonNull::new(p) else {
+            // A successful zero-address mapping cannot back Rust references.
+            unsafe { munmap(p, WINDOW) };
+            return Err(LoadError::Memory);
+        };
+        // Layout of the writable part is slots, symbols, strings, moving roots.
+        let first = slots + symbols + strings.len().max(pool_capacity);
+        let literal_roots = std::ptr::slice_from_raw_parts_mut(
+            unsafe { base.as_ptr().cast::<usize>().add(first) },
+            root_count,
+        );
+        // Choose space before constructing literals. Their tagged addresses
+        // cannot be invalidated by resizing the nursery after linking.
+        let cells = 4096 + pool_capacity + nodes.iter().filter(|node| node.pair).count();
+        let conses = if compiler {
+            ConsSpace::compiler(cells)
+        } else {
+            ConsSpace::program(cells)
+        };
+        let mut window = Self {
+            helpers: None,
+            identity: Default::default(),
+            epochs: (0..slots).map(|_| std::cell::Cell::new(0)).collect(),
+            literal_roots,
+            pool_capacity,
+            base,
+            next: size,
+            slots,
+            bodies: Vec::new(),
+            profiles: Default::default(),
+            removed: Default::default(),
+            dependents: Default::default(),
+            strings,
+            text_state: text::TextState::default(),
+            globals: (0..symbols)
+                .map(|_| AtomicUsize::new(MARKER_TAG as usize))
+                .collect(),
+            writers: Vec::new(),
+            symbols: (0..symbols)
+                .map(|_| Symbol {
+                    header: header(SYMBOL_LAYOUT, 2).unwrap(),
+                    linkage: AtomicUsize::new(0),
+                })
+                .collect(),
+            plists: vec![conses.nil(); symbols + 1].into_boxed_slice(),
+            conses,
+            numbers: Numbers::default(),
+            last_deopts: 0,
+            packets: Packets::default(),
+            inline_data: Vec::new(),
+            environment_writable: false,
+            directory_writable: false,
+            directory_removal: false,
+            directory_creation: false,
+            file_output: false,
+            file_management: false,
+            subprocesses: false,
+            bridges: false,
+            native_libraries: false,
+            compiler_id: 0,
+            inputs: Default::default(),
+        };
+        window.protect(0, size, RW)?;
+        // Pinned literal roots follow the binding slots on RW pages.
+        let roots = (0..symbols)
+            .map(|i| window.symbol(i).unwrap())
+            .chain(window.strings.iter().map(PackedString::tagged));
+        for (index, value) in roots.enumerate() {
+            unsafe {
+                window
+                    .base
+                    .as_ptr()
+                    .cast::<usize>()
+                    .add(slots + index)
+                    .write(value)
+            };
+        }
+        window.install_literals(&nodes, 0)?;
+        Ok(window)
+    }
+
+    fn install_literals(
+        &mut self,
+        nodes: &[LiteralNode<'_>],
+        start: usize,
+    ) -> Result<(), LoadError> {
+        // Reserve every address before following even one edge. No
+        // collection or publication can occur while the graph is partial.
+        let mut addresses = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let address = if node.pair {
+                self.conses.cons(0, 0)
+            } else {
+                self.conses.vector(node.edges.len(), 0)
+            };
+            addresses.push(address.ok_or(LoadError::Memory)?);
+        }
+        for (&address, node) in addresses.iter().zip(nodes) {
+            for (i, &edge) in node.edges.iter().enumerate() {
+                let index = (edge >> 4) as usize;
+                let value = if edge & 1 == 0 {
+                    edge as usize
+                } else {
+                    match (edge as u32) & TAG_MASK {
+                        EDGE_NIL if index == 0 => self.conses.nil(),
+                        EDGE_NODE => *addresses.get(index).ok_or(LoadError::Bounds)?,
+                        EDGE_SYMBOL => self.symbol(index).ok_or(LoadError::Bounds)?,
+                        EDGE_STRING => self.strings.get(index).ok_or(LoadError::Bounds)?.tagged(),
+                        CHARACTER_TAG
+                            if u32::try_from(index).ok().and_then(char::from_u32).is_some() =>
+                        {
+                            edge as usize
+                        }
+                        _ => return Err(LoadError::Format),
+                    }
+                };
+                let stored = if node.pair {
+                    self.conses.store(address, i == 1, value)
+                } else {
+                    self.conses.store_element(address, i, value)
+                };
+                if !stored {
+                    return Err(LoadError::Bounds);
+                }
+            }
+        }
+        // This prefix was bounds checked before reserving the RW table.
+        let roots = &mut unsafe { &mut *self.literal_roots }[start..];
+        roots.copy_from_slice(&addresses[..roots.len()]);
+        Ok(())
+    }
+
+    /// Reserve stable PC-relative slots for a single-mutator interactive image.
+    pub fn interactive() -> Result<Self, LoadError> {
+        Self::with_literals(16384, 16384, &[], 0, &[], 16384, false)
+    }
+
+    /// Install a trusted T1 batch between invocations. Existing closures retain
+    /// their bodies and all named callers see the newly published bindings.
+    pub fn extend_interactive(
+        &mut self,
+        objects: Vec<Verified<'_>>,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+    ) -> Result<Vec<usize>, LoadError> {
+        let nodes = literal_nodes(graph)?;
+        let start = self.literal_roots.len();
+        if self.pool_capacity == 0
+            || strings.len() > self.pool_capacity
+            || strings.len() < self.strings.len()
+            || root_count > self.pool_capacity
+            || root_count
+                .checked_sub(start)
+                .is_none_or(|n| n > nodes.len())
+        {
+            return Err(LoadError::Bounds);
+        }
+        for (i, text) in strings.iter().enumerate().skip(self.strings.len()) {
+            let string = PackedString::literal(text).ok_or(LoadError::Bounds)?;
+            // The RW prefix reserves pool_capacity words before the moving roots.
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .cast::<usize>()
+                    .add(self.slots + self.symbols.len() + i)
+                    .write(string.tagged())
+            };
+            self.strings.push(string);
+        }
+        self.literal_roots =
+            std::ptr::slice_from_raw_parts_mut(self.literal_roots.cast::<usize>(), root_count);
+        if let Err(error) = self.install_literals(&nodes, start) {
+            self.literal_roots =
+                std::ptr::slice_from_raw_parts_mut(self.literal_roots.cast::<usize>(), start);
+            return Err(error);
+        }
+        let slots = objects
+            .iter()
+            .map(|obj| {
+                let slot = obj
+                    .metadata
+                    .definition
+                    .checked_sub(1)
+                    .ok_or(LoadError::Format)?;
+                self.slot(slot)?;
+                Ok(slot)
+            })
+            .collect::<Result<Vec<_>, LoadError>>()?;
+        let mut ids = Vec::new();
+        for obj in objects {
+            for (_, dest) in &obj.patches {
+                if let Destination::Slot(i) = dest
+                    && self.slot(*i)?.load(Ordering::Acquire) == 0
+                    && !slots.contains(i)
+                {
+                    return Err(LoadError::Undefined(*i));
+                }
+            }
+            ids.push(self.install_body(obj, None, &[], LinkMode::Unit, 0)?);
+        }
+        for (slot, &id) in slots.into_iter().zip(&ids) {
+            self.bind(slot, id)?;
+        }
+        Ok(ids)
+    }
+
+    fn symbol_offset(&self, index: u32) -> Result<usize, LoadError> {
+        self.symbols.get(index as usize).ok_or(LoadError::Bounds)?;
+        Ok((self.slots + index as usize) * size_of::<usize>())
+    }
+
+    /// Link an interned name once, before executing the unit. Symbol
+    /// indices come from the compiler's identity table, never display text.
+    pub fn link_symbol(&mut self, index: usize, slot: u32) -> Result<(), LoadError> {
+        self.link_function(index, slot, false)
+    }
+
+    /// SETF names have independent slots. Allocate the side table only
+    /// for windows with writers and leave the fast symbol call unchanged.
+    pub fn link_function(
+        &mut self,
+        index: usize,
+        slot: u32,
+        writer: bool,
+    ) -> Result<(), LoadError> {
+        let address = std::ptr::from_ref(self.slot(slot)?).expose_provenance();
+        let symbol = self.symbols.get_mut(index).ok_or(LoadError::Bounds)?;
+        let link = if writer {
+            if self.writers.len() <= index {
+                self.writers.resize(index + 1, 0);
+            }
+            &mut self.writers[index]
+        } else {
+            symbol.linkage.get_mut()
+        };
+        if *link != 0 && *link != address {
+            return Err(LoadError::Format);
+        }
+        *link = address;
+        Ok(())
+    }
+
+    pub fn symbol(&self, index: usize) -> Option<usize> {
+        self.symbols
+            .get(index)
+            .map(|symbol| std::ptr::from_ref(symbol).expose_provenance() | HEAP_TAG as usize)
+    }
+
+    pub fn global_string(&self, index: usize) -> Option<String> {
+        self.string_value(self.globals.get(index)?.load(Ordering::Acquire))
+    }
+
+    pub fn dynamic_symbol_text(&self, value: usize) -> Option<String> {
+        text::symbol_text(&self.conses, value, true, |v| self.string_value(v))
+    }
+
+    pub fn string_value(&self, value: usize) -> Option<String> {
+        self.strings
+            .iter()
+            .find(|s| s.tagged() == value)
+            .map(PackedString::text)
+            .or_else(|| self.conses.string_value(value))
+    }
+
+    /// Build a rooted bootstrap special from the compiler's symbol pool.
+    pub fn initialize_symbol_list(
+        &mut self,
+        index: usize,
+        items: &[usize],
+    ) -> Result<(), LoadError> {
+        let mut list = self.conses.nil();
+        for &item in items.iter().rev() {
+            let key = self.symbol(item).ok_or(LoadError::Bounds)?;
+            list = self.conses.cons(key, list).ok_or(LoadError::Memory)?;
+        }
+        self.globals
+            .get(index)
+            .ok_or(LoadError::Bounds)?
+            .store(list, Ordering::Release);
+        Ok(())
+    }
+
+    fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
+        // Private callers supply page-aligned, disjoint subranges.
+        assert!(start <= WINDOW && size <= WINDOW - start);
+        if unsafe { mprotect(self.base.as_ptr().add(start), size, prot) } != 0 {
+            return Err(LoadError::Memory);
+        }
+        Ok(())
+    }
+
+    fn slot(&self, index: u32) -> Result<&AtomicUsize, LoadError> {
+        if index as usize >= self.slots {
+            return Err(LoadError::Bounds);
+        }
+        // The aligned RW prefix is zero-initialized and only accessed atomically.
+        Ok(unsafe { &*self.base.as_ptr().cast::<AtomicUsize>().add(index as usize) })
+    }
+
+    pub fn install(&mut self, obj: Verified<'_>) -> Result<usize, LoadError> {
+        self.install_body(obj, None, &[], LinkMode::Live, 0)
+    }
+
+    pub fn install_specialized(
+        &mut self,
+        obj: Verified<'_>,
+        baseline: usize,
+        observed: &[usize],
+    ) -> Result<usize, LoadError> {
+        self.install_at_offset(obj, Some(baseline), observed, 0)
+    }
+
+    /// Control entry placement for paired code layout experiments. Padding
+    /// precedes the entry and is never executed or part of the PC maps.
+    pub fn install_at_offset(
+        &mut self,
+        obj: Verified<'_>,
+        baseline: Option<usize>,
+        observed: &[usize],
+        offset: usize,
+    ) -> Result<usize, LoadError> {
+        if offset >= PAGE {
+            return Err(LoadError::Bounds);
+        }
+        let Some(baseline) = baseline else {
+            if !observed.is_empty() {
+                return Err(LoadError::Fixup);
+            }
+            return self.install_body(obj, None, &[], LinkMode::Live, offset);
+        };
+        let old = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
+        let a = &old.metadata;
+        let b = &obj.metadata;
+        if old.specialized
+            || a.definition != b.definition
+            || a.revision != b.revision
+            || a.arity != b.arity
+            || a.rest_start != b.rest_start
+        {
+            return Err(LoadError::Resume);
+        }
+        // Independent frames can have different spill extents. Check each
+        // transfer separately so a resizing exit cannot excuse a legacy
+        // jump elsewhere in the same body that retains SP.
+        for entry in &b.osr_entries {
+            if !a.osr_sources.iter().any(|s| {
+                s.operation == entry.operation && s.homes == entry.homes && s.depth == entry.depth
+            }) {
+                return Err(LoadError::Resume);
+            }
+        }
+        for (_, dest) in &obj.patches {
+            let extent = match dest {
+                Destination::Inline(t) if t.base == 0 => t.homes * WORD,
+                Destination::Resume(_, _, Some(bytes)) => *bytes,
+                Destination::Resume(_, _, None) => {
+                    if a.frame.size != b.frame.size {
+                        return Err(LoadError::Resume);
+                    }
+                    b.frame.tagged_end
+                }
+                _ => continue,
+            };
+            if extent != a.frame.tagged_end {
+                return Err(LoadError::Resume);
+            }
+        }
+        self.install_body(obj, Some(baseline), observed, LinkMode::Live, offset)
+    }
+
+    /// Link a whole compilation unit in a private window. Every slot has
+    /// exactly one definition, so forward and recursive references are safe
+    /// to relocate. A failed installation drops the entire unpublished unit.
+    pub fn link_unit(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+    ) -> Result<Self, LoadError> {
+        Self::link_with_graph(objects, symbols, strings, 0, &[])
+    }
+
+    pub fn link_with_graph(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+    ) -> Result<Self, LoadError> {
+        Self::link_graph(objects, symbols, strings, root_count, graph, false)
+    }
+
+    /// Link a compiler image with space for transient IR and native output.
+    pub fn link_compiler(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+    ) -> Result<Self, LoadError> {
+        Self::link_graph(objects, symbols, strings, root_count, graph, true)
+    }
+
+    fn link_graph(
+        objects: Vec<Verified<'_>>,
+        symbols: usize,
+        strings: &[&str],
+        root_count: usize,
+        graph: &[u64],
+        compiler: bool,
+    ) -> Result<Self, LoadError> {
+        if objects.is_empty() {
+            return Err(LoadError::Format);
+        }
+        let mut w = Self::with_literals(
+            objects.len(),
+            symbols,
+            strings,
+            root_count,
+            graph,
+            0,
+            compiler,
+        )?;
+        // Only a fresh, unpublished unit can share one W^X transition.
+        // Instrumented T1 bodies need interleaved writable counter pages.
+        let first = w.next;
+        let mode = if compiler
+            && cfg!(target_arch = "x86_64")
+            && objects.iter().all(|obj| {
+                obj.patches
+                    .iter()
+                    .all(|(_, d)| !matches!(d, Destination::Profile { .. }))
+            }) {
+            let end = objects
+                .iter()
+                .try_fold(first, |at, obj| {
+                    at.checked_add(obj.text.len().next_multiple_of(16))
+                        .filter(|&end| end <= WINDOW)
+                        .ok_or(LoadError::Memory)
+                })?
+                .next_multiple_of(PAGE);
+            w.protect(first, end - first, RW)?;
+            LinkMode::Packed { end }
+        } else {
+            LinkMode::Unit
+        };
+        for (slot, obj) in objects.into_iter().enumerate() {
+            if obj.metadata.definition as usize != slot + 1 {
+                return Err(LoadError::Format);
+            }
+            let id = w.install_body(obj, None, &[], mode, 0)?;
+            w.bind(slot as u32, id)?;
+        }
+        if let LinkMode::Packed { end } = mode {
+            w.protect(first, end - first, RX)?;
+            w.next = end;
+        }
+        Ok(w)
+    }
+
+    fn install_body(
+        &mut self,
+        obj: Verified<'_>,
+        baseline: Option<usize>,
+        observed: &[usize],
+        mode: LinkMode,
+        offset: usize,
+    ) -> Result<usize, LoadError> {
+        // Install only text verified for the host instruction set.
+        let host = if cfg!(target_arch = "x86_64") {
+            Some(Target::LinuxX64)
+        } else if cfg!(target_arch = "s390x") {
+            Some(Target::LinuxS390x)
+        } else {
+            None
+        };
+        if host != Some(obj.target) {
+            return Err(LoadError::Format);
+        }
+        if !obj.metadata.osr_entries.is_empty() && baseline.is_none() {
+            return Err(LoadError::Resume);
+        }
+        let page = self.next;
+        let start = page + offset;
+        let packed = matches!(mode, LinkMode::Packed { .. });
+        let n = (offset + obj.text.len()).next_multiple_of(if packed { 16 } else { PAGE });
+        let revocable = obj
+            .patches
+            .iter()
+            .any(|(_, d)| matches!(d, Destination::ReturnBarrier(_)));
+        if revocable && baseline.is_none() {
+            return Err(LoadError::Resume);
+        }
+        let mut dependencies = std::collections::BTreeSet::new();
+        let guard_bytes = observed
+            .len()
+            .checked_add(usize::from(revocable))
+            .ok_or(LoadError::Bounds)?
+            .checked_mul(8)
+            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .ok_or(LoadError::Bounds)?;
+        if n > WINDOW - page || guard_bytes > WINDOW - page - n {
+            return Err(LoadError::Memory);
+        }
+        let guards = observed
+            .iter()
+            .map(|&id| self.callable(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Independent helper compilations may reuse an object definition
+        // number. Keep the verified identity intact and isolate only heat.
+        let profile_definition = if matches!(mode, LinkMode::Helper) {
+            u32::try_from(self.bodies.len() + 1).map_err(|_| LoadError::Bounds)?
+        } else {
+            obj.metadata.definition
+        };
+        let mut new_sites = Vec::new();
+        let data_start = page + n + guard_bytes;
+        let mut text = obj.text.to_vec();
+        let mut guard_slots = Vec::new();
+        let mut next_arity = None;
+        let mut staging = 0;
+        for (pos, to) in obj.patches {
+            let target = match to {
+                Destination::Profile { kind, operation } => {
+                    let site = profile::Site {
+                        definition: profile_definition,
+                        revision: obj.metadata.revision,
+                        operation,
+                        kind,
+                    };
+                    self.profile_offset(site, data_start, &mut new_sites)?
+                }
+                Destination::Local(off) => start + off as usize,
+                Destination::Inline(t) => {
+                    let id = if t.base == 0 {
+                        baseline.ok_or(LoadError::Resume)?
+                    } else {
+                        if next_arity.take() != Some(t.arity) {
+                            return Err(LoadError::Resume);
+                        }
+                        *observed
+                            .iter()
+                            .find(|&&id| {
+                                let m = &self.bodies[id].metadata;
+                                m.definition == t.definition && m.revision == t.revision
+                            })
+                            .ok_or(LoadError::Resume)?
+                    };
+                    let body = &self.bodies[id];
+                    let m = &body.metadata;
+                    if body.specialized
+                        || m.definition != t.definition
+                        || m.revision != t.revision
+                        || m.frame.tagged_end != t.homes * WORD
+                        || m.arity != (t.arity..=t.arity)
+                        || m.rest_start.is_some()
+                    {
+                        return Err(LoadError::Resume);
+                    }
+                    let phase = if t.descend {
+                        Phase::AfterCall
+                    } else {
+                        Phase::Before
+                    };
+                    let label = m
+                        .resumes
+                        .iter()
+                        .find(|r| r.operation == t.operation && r.phase == phase)
+                        .ok_or(LoadError::Resume)?;
+                    if label.primary_register.is_some() || label.packet != t.packet {
+                        return Err(LoadError::Resume);
+                    }
+                    staging = staging.max(t.total as usize);
+                    let pc = if t.descend {
+                        let (pc, arity) = label.direct_call.ok_or(LoadError::Resume)?;
+                        next_arity = Some(arity);
+                        pc
+                    } else {
+                        label.pc
+                    };
+                    body.start + pc as usize
+                }
+                Destination::ReturnBarrier(_) => page + n + observed.len() * 8,
+                Destination::Resume(op, phase, _) => {
+                    let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
+                    let label = body
+                        .metadata
+                        .resumes
+                        .iter()
+                        .find(|r| r.operation == op && r.phase == phase)
+                        .ok_or(LoadError::Resume)?;
+                    if phase == Phase::AfterCall
+                        && (label.primary_register.is_some()
+                            || !obj.metadata.resumes.iter().any(|r| {
+                                r.operation == op
+                                    && r.phase == phase
+                                    && r.packet == label.packet
+                                    && r.primary_register.is_none()
+                            }))
+                    {
+                        return Err(LoadError::Resume);
+                    }
+                    body.start + label.pc as usize
+                }
+                Destination::Expected(def, slot) => {
+                    let i = observed
+                        .iter()
+                        .position(|&id| {
+                            let m = &self.bodies[id].metadata;
+                            m.definition == def && m.revision == 1
+                        })
+                        .ok_or(LoadError::Fixup)?;
+                    guard_slots.push((slot, Some(observed[i])));
+                    page + n + i * 8
+                }
+                Destination::Literal(i) => {
+                    if i as usize >= self.literal_roots.len() {
+                        return Err(LoadError::Bounds);
+                    }
+                    (self.slots
+                        + self.symbols.len()
+                        + self.strings.len().max(self.pool_capacity)
+                        + i as usize)
+                        * size_of::<usize>()
+                }
+                Destination::String(i) => {
+                    self.strings.get(i as usize).ok_or(LoadError::Bounds)?;
+                    (self.slots + self.symbols.len() + i as usize) * size_of::<usize>()
+                }
+                Destination::Symbol(i) => self.symbol_offset(i)?,
+                Destination::Slot(i) => {
+                    let slot = self.slot(i)?;
+                    if revocable {
+                        dependencies.insert(i);
+                    }
+                    if matches!(mode, LinkMode::Live) && slot.load(Ordering::Acquire) == 0 {
+                        return Err(LoadError::Undefined(i));
+                    }
+                    i as usize * size_of::<AtomicUsize>()
+                }
+            };
+            let p = pos as usize;
+            text[p..p + 4].copy_from_slice(&relative_field(start + p, target)?);
+        }
+        let data_size = (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(PAGE);
+        if data_size > WINDOW - data_start {
+            return Err(LoadError::Memory);
+        }
+        // One mutator owns this buffer. It holds tagged data only in
+        // a no-poll interval, ending before the first T1 instruction.
+        if staging > self.inline_data.len() {
+            self.inline_data
+                .try_reserve(staging - self.inline_data.len())
+                .map_err(|_| LoadError::Memory)?;
+            self.inline_data.resize(staging, 0);
+        }
+        if let LinkMode::Packed { end } = mode {
+            if data_start > end || guard_bytes != 0 || data_size != 0 {
+                return Err(LoadError::Bounds);
+            }
+        } else {
+            self.protect(page, n + guard_bytes + data_size, RW)?;
+        }
+        unsafe { self.initialize_profiles(&new_sites) };
+        if !guards.is_empty() {
+            // The extra page holds pinned expected identities, never executable.
+            unsafe {
+                self.base
+                    .as_ptr()
+                    .add(page + n)
+                    .cast::<usize>()
+                    .copy_from_nonoverlapping(guards.as_ptr(), guards.len());
+            }
+        }
+        let revocation = if revocable {
+            // Guard words are naturally aligned and disjoint from identities.
+            let ptr = unsafe {
+                self.base
+                    .add(page + n + observed.len() * 8)
+                    .cast::<AtomicUsize>()
+            };
+            unsafe { ptr.write(AtomicUsize::new(0)) };
+            Some((
+                ptr,
+                self.base.as_ptr().addr() + self.bodies[baseline.unwrap()].start,
+            ))
+        } else {
+            None
+        };
+        // This unshared range is writable only until the RX transition.
+        let entry = unsafe {
+            let dest = self.base.as_ptr().add(start);
+            dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            dest
+        };
+        if !packed && let Err(e) = self.protect(page, n, RX) {
+            self.protect(page, n + guard_bytes + data_size, NONE)?;
+            return Err(e);
+        }
+        let callable = Box::new(Callable {
+            header: header(CALLABLE_LAYOUT, 4).unwrap(),
+            entry: AtomicUsize::new(entry.addr()),
+            environment: 0,
+            version: (u64::from(obj.metadata.definition) << 32) | u64::from(obj.metadata.revision),
+        });
+        self.next = data_start + data_size;
+        self.profiles.extend(new_sites);
+        let id = self.bodies.len();
+        for slot in dependencies {
+            guard_slots.push((slot, None));
+            self.dependents.entry(slot).or_default().push(id);
+        }
+        let name = baseline.and_then(|id| self.bodies[id].name.clone());
+        let counter = self
+            .profiles
+            .get(&profile::Site {
+                definition: profile_definition,
+                revision: obj.metadata.revision,
+                operation: 0,
+                kind: PROFILE_ENTRY,
+            })
+            .map(|offset| unsafe {
+                NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
+            });
+        self.bodies.push(Body {
+            name,
+            counter,
+            version: publication::Version::new(baseline, guard_slots),
+            revocation,
+            start,
+            len: text.len(),
+            specialized: baseline.is_some(),
+            osr_baseline: baseline,
+            callable,
+            metadata: obj.metadata,
+        });
+        if let Some(label) = self.bodies[id].name.as_ref() {
+            perf::publish("T2", label, self.text(id).unwrap());
+        }
+        Ok(id)
+    }
+
+    pub fn name_body(&mut self, id: usize, name: &str) {
+        let Some(body) = self.bodies.get_mut(id) else {
+            return;
+        };
+        if body.name.is_none() {
+            body.name = Some(name.to_owned());
+            let tier = if body.specialized { "T2" } else { "T1" };
+            perf::publish(tier, name, self.text(id).unwrap());
+        }
+    }
+
+    fn callable(&self, id: usize) -> Result<usize, LoadError> {
+        let body = self.bodies.get(id).ok_or(LoadError::Bounds)?;
+        Ok((&*body.callable as *const Callable).expose_provenance() | CALLABLE_TAG as usize)
+    }
+
+    pub fn bind(&self, slot: u32, id: usize) -> Result<(), LoadError> {
+        publish(
+            self.slot(slot)?,
+            &self.epochs[slot as usize],
+            self.callable(id)?,
+            &self.bodies,
+            self.dependents.get(&slot),
+        );
+        Ok(())
+    }
+
+    pub fn metadata(&self, id: usize) -> Option<&Metadata> {
+        self.bodies.get(id).map(|b| &b.metadata)
+    }
+
+    pub fn text(&self, id: usize) -> Option<&[u8]> {
+        let body = self.bodies.get(id)?;
+        // Body text stays RX and is retained until this window is dropped.
+        Some(unsafe { std::slice::from_raw_parts(self.base.as_ptr().add(body.start), body.len) })
+    }
+
+    pub fn entry(&self, id: usize) -> Option<usize> {
+        self.bodies
+            .get(id)
+            .map(|b| b.callable.entry.load(Ordering::Acquire))
+    }
+
+    /// Invoke a bootstrap template, returning the count and three prefix registers.
+    /// Unused registers are unspecified. A transfer returns its pending token.
+    ///
+    /// # Safety
+    /// The complete reachable call graph must be trusted, noncollecting,
+    /// fit the available stack and obey the ABI. Excess values are discarded.
+    /// Arguments must be valid tagged words for that graph.
+    pub unsafe fn invoke(&mut self, id: usize, args: &[usize]) -> Result<[usize; 4], usize> {
+        // Same call contract, no cooperative visitor.
+        unsafe { self.invoke_with_gc(id, args, None) }
+    }
+
+    /// Copy the exact returned values before scratch is reused.
+    ///
+    /// # Safety
+    /// See [Self::invoke_with_gc] for stack and rooting requirements.
+    pub unsafe fn invoke_values(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+    ) -> Result<Vec<usize>, usize> {
+        let prefix = unsafe { self.invoke_with_gc(id, args, external) }?;
+        Ok(self.copy_values(prefix))
+    }
+
+    fn copy_values(&self, prefix: [usize; 4]) -> Vec<usize> {
+        let n = prefix[0];
+        let mut result = Vec::with_capacity(n);
+        result.extend_from_slice(&prefix[1..1 + n.min(3)]);
+        result.extend_from_slice(&self.packets.scratch[..n.saturating_sub(3)]);
+        result
+    }
+
+    /// With external roots supplied, force nursery evacuation on every poll.
+    /// An empty slice enables this even when all roots are in native frames.
+    ///
+    /// # Safety
+    /// The call graph must obey the bounds and tagging rules of [Self::invoke].
+    /// Every live managed reference outside the mapped frames must be in
+    /// the supplied root slice. Original argument words may be stale on exit.
+    pub unsafe fn invoke_with_gc(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+    ) -> Result<[usize; 4], usize> {
+        unsafe { self.enter(id, args, external, None, PollMode::Forced, None) }
+    }
+
+    /// Keep the poll callback armed for inline cons allocation, but
+    /// evacuate only when the nursery or object budget is exhausted.
+    ///
+    /// # Safety
+    /// See [Self::invoke_with_gc]. No external managed references may
+    /// survive outside the live roots in this invocation.
+    pub unsafe fn invoke_allocating(
+        &mut self,
+        id: usize,
+        args: &[usize],
+    ) -> Result<Vec<usize>, usize> {
+        let prefix =
+            unsafe { self.enter(id, args, Some(&mut []), None, PollMode::Allocating, None) }?;
+        Ok(self.copy_values(prefix))
+    }
+
+    /// Run a string-allocating unit. Service allocation pressure at mapped
+    /// polls, leaving the poll flag clear while below the nursery budget.
+    ///
+    /// # Safety
+    /// The rooting rules of [Self::invoke_with_gc] apply. Units allocating
+    /// conses require the forced visitor except in interactive windows,
+    /// which keep a pressure-driven visitor armed across loop polls.
+    pub unsafe fn invoke_with_strings(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: &mut [usize],
+    ) -> Result<Vec<usize>, usize> {
+        let prefix =
+            unsafe { self.enter(id, args, Some(external), None, PollMode::Strings, None) }?;
+        Ok(self.copy_values(prefix))
+    }
+
+    /// # Safety
+    /// As for invoke_allocating. Worker results must originate from the
+    /// trusted resident OSR compiler for this image and request.
+    pub unsafe fn invoke_live(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        worker: &mut dyn LiveWorker,
+        stress: bool,
+    ) -> Result<Vec<usize>, usize> {
+        let candidate = self.bodies.len();
+        let prefix = unsafe {
+            self.enter(
+                id,
+                args,
+                Some(&mut []),
+                None,
+                if stress {
+                    PollMode::Forced
+                } else {
+                    PollMode::Allocating
+                },
+                Some(worker),
+            )
+        };
+        if self.bodies.len() > candidate
+            && let Some(body) = self.bodies.last()
+            && !body.metadata.osr_entries.is_empty()
+            && let Some(owner) = body.osr_baseline
+            && self.bodies[owner].callable.entry.load(Ordering::Acquire)
+                == self.base.as_ptr().addr() + body.start
+        {
+            let m = &body.metadata;
+            worker.published(
+                self.bodies.len() - 1,
+                m.definition,
+                m.revision,
+                self.arithmetic_heat(m.definition, m.revision),
+            );
+        }
+        Ok(self.copy_values(prefix?))
+    }
+
+    unsafe fn enter(
+        &mut self,
+        id: usize,
+        args: &[usize],
+        external: Option<&mut [usize]>,
+        route: Option<&mut recovery::Route>,
+        mode: PollMode,
+        worker: Option<&mut dyn LiveWorker>,
+    ) -> Result<[usize; 4], usize> {
+        let force = mode == PollMode::Forced;
+        if args.len() >= COUNT_LIMIT as usize {
+            return Err(1);
+        }
+        let callable = self.callable(id).unwrap();
+        let nil = self.conses.nil();
+        let (cons_next, cons_end) = self.conses.allocation_range();
+        let mut context = external.map(|external| PollContext {
+            live: worker.map(|worker| live::Live {
+                worker,
+                base: self.base,
+                start: self.next,
+                symbols: self.symbols.len(),
+                strings: self.strings.len(),
+                capacity: self.strings.len().max(self.pool_capacity),
+                literals: self.literal_roots.len(),
+                seen_entries: Default::default(),
+                installed: Vec::new(),
+            }),
+            bodies: &self.bodies,
+            keep_armed: mode == PollMode::Allocating
+                || self.helpers.is_some()
+                || self.pool_capacity != 0,
+            helpers: self.helpers.as_deref_mut(),
+            removed: &mut self.removed,
+            dependents: &self.dependents,
+            // The aligned linkage prefix is pinned for the whole invocation.
+            epochs: &self.epochs,
+            bindings: unsafe { std::slice::from_raw_parts(self.base.as_ptr().cast(), self.slots) },
+            literal_roots: self.literal_roots,
+            route,
+            moved: 0,
+            packet_moves: 0,
+            callers: 0,
+            external,
+            force,
+            registry: self
+                .bodies
+                .iter()
+                .map(|b| crate::walk::CodeRange {
+                    start: self.base.as_ptr().addr() + b.start,
+                    metadata: &b.metadata,
+                })
+                .collect(),
+        });
+        let mut padded = [0; 7];
+        let vector = &mut self.packets.vector;
+        let argv = if args.len() > STACK_ARGUMENT_LIMIT as usize {
+            vector.begin(args.len() - 6).map_err(|_| 3usize)?;
+            for &word in &args[6..] {
+                vector.push(word);
+            }
+            padded[..6].copy_from_slice(&args[..6]);
+            padded[6] = vector.tagged();
+            &padded[..]
+        } else if args.len() < 6 {
+            padded[..args.len()].copy_from_slice(args);
+            &padded[..]
+        } else {
+            args
+        };
+        let mut prefix = [0; 4];
+        let mut chain = control::Chain::new(
+            &mut self.globals,
+            &self.symbols,
+            &mut self.plists,
+            &self.writers,
+        );
+        // An armed allocation slow path alone requires no loop exit.
+        let poll_requested = context
+            .as_ref()
+            .is_some_and(|ctx| force || ctx.route.is_some() || self.conses.objects.due());
+        let requested = poll_requested || context.as_ref().is_some_and(|ctx| ctx.keep_armed);
+        let mut exec = Execution {
+            heap: std::ptr::from_mut(&mut self.conses).cast(),
+            format: text::text_op,
+            text_state: std::ptr::from_mut(&mut self.text_state).cast(),
+            literals: std::ptr::from_ref(&self.strings).cast(),
+            checkpoint: if context.is_some() {
+                Some(recovery::checkpoint)
+            } else {
+                None
+            },
+            chain: std::ptr::from_mut(&mut chain).cast(),
+            control: control::control,
+            scratch: self.packets.scratch.as_mut_ptr(),
+            capacity: self.packets.scratch.len(),
+            packets: std::ptr::from_mut(&mut self.packets).cast(),
+            prepare: packets::prepare,
+            capture: packets::capture,
+            restore: packets::restore,
+            combine: packets::combine,
+            pop_value: packets::pop_value,
+            extend_values: packets::extend_values,
+            pack: packets::pack,
+            save_rest: packets::save_rest,
+            instance,
+            store_slot,
+            vector: allocate_vector,
+            key: key_operation,
+            undefined_function: 9,
+            symbol_cell: control::symbol_cell,
+            install_code: helpers::install,
+            process_env: environment::access,
+            environment_writable: self.environment_writable,
+            directory_writable: self.directory_writable,
+            directory_removal: self.directory_removal,
+            directory_creation: self.directory_creation,
+            file_output: self.file_output,
+            file_management: self.file_management,
+            subprocesses: self.subprocesses,
+            bridges: self.bridges,
+            native_libraries: self.native_libraries,
+            compiler_id: self.compiler_id,
+            inputs: (&mut self.inputs as *mut files::Inputs).cast(),
+            inline_entry: 0,
+            inline_data: self.inline_data.as_mut_ptr(),
+            pending: 0,
+            arity_error: 1,
+            nil,
+            cons_next,
+            cons_end,
+            type_error: 2,
+            storage_error: 3,
+            number_error: 4,
+            poll_requested,
+            poll: if requested && context.is_some() {
+                Some(poll)
+            } else {
+                None
+            },
+            host_fp: 0,
+            arithmetic,
+            deopts: 0,
+            numbers: std::ptr::from_mut(&mut self.numbers).cast(),
+            context: context
+                .as_mut()
+                .map_or(std::ptr::null_mut(), |ctx| std::ptr::from_mut(ctx).cast()),
+        };
+        // Prefix, padded argv and execution remain live through the synchronous call.
+        let status = unsafe {
+            egcl_enter(
+                &mut exec,
+                callable,
+                args.len(),
+                argv.as_ptr(),
+                prefix.as_mut_ptr(),
+            )
+        };
+        assert!(chain.empty(), "native return left live dynamic records");
+        let installed = context
+            .and_then(|c| c.live)
+            .map(|live| live.installed)
+            .unwrap_or_default();
+        for (body, epoch) in installed {
+            let owner = body.osr_baseline.unwrap();
+            self.next = body.start + body.len.next_multiple_of(PAGE);
+            let candidate = self.bodies.len();
+            self.bodies.push(body);
+            if !self.bodies[candidate].metadata.osr_entries.is_empty()
+                && exec.deopts == 0
+                && self.epochs[owner].get() == epoch
+                && let Ok(ticket) = self.begin_compilation(owner as u32, owner, &[])
+            {
+                let _ = self.promote(ticket, candidate);
+            }
+        }
+        if status == 0 {
+            assert_eq!(self.packets.depth(), 0, "unbalanced native result stack");
+        }
+        // An escaping transfer can abandon pending consumers.
+        self.packets.reset();
+        if exec.deopts != 0 {
+            events::record("deopts-at-return", exec.deopts);
+        }
+        self.last_deopts = exec.deopts;
+        self.conses.advance(exec.cons_next);
+        if status == 0 {
+            Ok(prefix)
+        } else {
+            Err(exec.pending)
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // Exclusive ownership and synchronous invocation exclude active PCs.
+        unsafe { munmap(self.base.as_ptr(), WINDOW) };
+    }
+}

@@ -1,0 +1,380 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Read in both the bootstrap compiler and the target numeric library.
+;;; Keep all intermediate differences within the signed target fixnum range.
+(defun %plusp (n)
+  #+egcl
+  (unless (typep n 'fixnum) (return-from %plusp (eq (%real-compare n 0) 1)))
+  #-egcl (plusp n)
+  #+egcl (typep n '(integer 1 4611686018427387903)))
+
+;;; Subtractive lagged Fibonacci with lags 55 and 24 modulo 2^62.
+;;; The cursor follows the 55 history words. No object addresses or host
+;;; random state enter the reproducible initial stream.
+(defun %draw (state)
+  (let* ((i (aref state 55)) (j (+ i 31))
+         (k (if (typep j '(integer 55 85)) (- j 55) j))
+         (word (logand (- (aref state i) (aref state k)) 4611686018427387903)))
+    (setf (aref state i) word)
+    (setf (aref state 55) (if (eq i 54) 0 (+ i 1)))
+    word))
+
+(defun %initial-state ()
+  (let ((state (make-array 56 :initial-element 0))
+        (index 0) (a 3141592653589793238) (b 1))
+    (dotimes (i 55)
+      (setf (aref state index) a)
+      (let ((next (logand (- a b) 4611686018427387903)))
+        (setf a b)
+        (setf b next))
+      (setf index (+ index 21))
+      (when (typep index '(integer 55 75)) (setf index (- index 55))))
+    (dotimes (i 220) (%draw state))
+    state))
+
+(defun %bounded-random (limit state)
+  (%require (and (typep limit 'fixnum) (%plusp limit)))
+  ;; Reject the unused high end of the next power of two to avoid bias.
+  (let ((mask 0) (top (- limit 1)) (value limit))
+    (loop while (%plusp (- top mask)) do (setf mask (+ (+ mask mask) 1)))
+    (loop while (not (%plusp (- limit value))) do
+      (setf value (logand mask (%draw state))))
+    value))
+
+(declaim (special *generator*))
+(defun %random (limit &optional state)
+  ;; Saved applications resume outside the initial file entry's binding.
+  (unless (and (boundp '*generator*) *generator*)
+    (setf *generator* (%initial-state)))
+  (%bounded-random limit (if state (%random-state-words state) *generator*)))
+
+(defun %zerop (x)
+  #-egcl (zerop x)
+  #+egcl (if (typep x 'fixnum) (eq x 0) (%number-equal x 0)))
+
+;;; Only subtract like-signed fixnums. Opposite signs determine the
+;;; order even when the mathematical difference would require a bignum.
+(defun %less (x y)
+  (let ((negative-x (typep x '(integer -4611686018427387904 -1)))
+        (negative-y (typep y '(integer -4611686018427387904 -1))))
+    (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
+
+(defun %ordered (relation first more)
+  (unless more (%real-compare first first))
+  (loop for next in more do
+    (let ((order (%real-compare first next)))
+      (unless (cond ((eq order 0) (not (or (eq relation :<) (eq relation :>))))
+                    ((eq order -1) (or (eq relation :<) (eq relation :<=)))
+                    (t (or (eq relation :>) (eq relation :>=))))
+        (return-from %ordered nil)))
+    (setf first next))
+  t)
+
+(defun %< (x &rest xs) (%ordered :< x xs))
+(defun %> (x &rest xs) (%ordered :> x xs))
+(defun %<= (x &rest xs) (%ordered :<= x xs))
+(defun %>= (x &rest xs) (%ordered :>= x xs))
+;;; Equality accepts complex numbers, unlike ordered comparisons.
+(defun %number-equal (x y)
+  (when (and (typep x 'fixnum) (typep y 'fixnum))
+    (return-from %number-equal (eq x y)))
+  (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
+  (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
+  (if (or (complexp x) (complexp y))
+      (and (eq (%real-compare (realpart x) (realpart y)) 0)
+           (eq (%real-compare (imagpart x) (imagpart y)) 0))
+      (eq (%real-compare x y) 0)))
+
+(defun %= (x &rest xs)
+  (unless xs (unless (numberp x) (error 'type-error :datum x :expected-type 'number)))
+  (dolist (y xs t)
+    (unless (%number-equal x y) (return-from %= nil))
+    (setf x y)))
+
+;;; The preview's only integer representation is the tagged fixnum.
+;;; All unbounded interval tests enter here, including bare INTEGER.
+(defun %integer-range (value low low-open high high-open)
+  (and (typep value 'fixnum)
+       (or (null low) (if low-open (%less low value) (not (%less value low))))
+       (or (null high) (if high-open (%less value high) (not (%less high value))))))
+
+(defun %1+ (n) (+ n 1))
+(defun %1- (n) (- n 1))
+
+(defun %/= (first &rest more)
+  ;; Compare each argument with every later argument, not just its neighbor.
+  (unless more (unless (numberp first) (error 'type-error :datum first :expected-type 'number)))
+  (loop while more do
+    (dolist (next more)
+      (when (%number-equal first next) (return-from %/= nil)))
+    (setf first (car more) more (cdr more)))
+  t)
+
+;;; %PRODUCT multiplies tagged fixnums directly and passes ratios to
+;;; the same exact arithmetic helper as %RATIONAL-DIVIDE.
+#-egcl
+(defun %product (x y)
+  ;; The hosted reader runs %PARSE-INTEGER before target lowering.
+  (* x y))
+
+(defun %* (&optional (x 1) (y 1) &rest more)
+  (let ((product (%product x y)))
+    (dolist (factor more) (setf product (%product product factor)))
+    product))
+
+(defun %byte (size position)
+  (%require (and (typep size '(integer 0 4611686018427387903))
+                 (typep position '(integer 0 4611686018427387903))))
+  (cons size position))
+
+(defun %extract-bits (size position number)
+  ;; Above the sign bit an arithmetic shift yields only sign extension.
+  (when (%less 62 position) (setf position 62))
+  (when (%less 62 size)
+    (%require (not (%less number 0)))
+    (setf size 62))
+  ;; Shift a word of 62 ones to avoid constructing positive 2^62.
+  (logand (%ash-right number position)
+          (%ash-right 4611686018427387903 (- 62 size))))
+
+(defun %ldb (spec number)
+  (%require (typep number 'fixnum))
+  (%extract-bits (car spec) (cdr spec) number))
+
+(defun %min (x &rest more)
+  (unless more (%real-compare x x))
+  (dolist (y more)
+    (when (eq (%real-compare y x) -1) (setf x y)))
+  x)
+
+(defun %max (x &rest more)
+  (unless more (%real-compare x x))
+  (dolist (y more)
+    (when (eq (%real-compare x y) -1) (setf x y)))
+  x)
+
+(defun %lognot (x) (- -1 x))
+(defun %logandc2 (x y) (logand x (%lognot y)))
+
+(defun %logxor (&rest numbers)
+  (let ((result 0))
+    ;; The two sets of bits are disjoint, so addition has no carry.
+    (dolist (x numbers)
+      (setf result (+ (%logandc2 result x) (%logandc2 x result))))
+    result))
+
+(defun %logior (&rest numbers)
+  (let ((inverse -1))
+    (dolist (x numbers) (setf inverse (logand inverse (%lognot x))))
+    (%lognot inverse)))
+
+(defun %logbitp (index number)
+  (eq 1 (%ldb (%byte 1 index) number)))
+
+(defun %ash (x count)
+  (%require (and (typep x 'fixnum) (typep count 'fixnum)))
+  (cond ((eq x 0) 0)
+        ((%less count -61) (if (%less x 0) -1 0))
+        ;; Saturate before negating the count, including MIN-FIXNUM.
+        ((%less count 0) (%ash-right x (- 0 count)))
+        (t (dotimes (i count) (setf x (+ x x))) x)))
+
+;;; Keep magnitudes negative so the most negative fixnum is representable.
+;;; Double the divisor until the next multiple would exceed the dividend,
+;;; then recover quotient bits while unwinding.
+(defun %negative-divide (n d)
+  (cond ((%less d n) (values 0 n))
+        ((not (%less d (- n d)))
+         (multiple-value-bind (q r) (%negative-divide n (+ d d))
+           (if (%less d r) (values (+ q q) r)
+               (values (- (+ q q) 1) (- r d)))))
+        (t (values -1 (- n d)))))
+
+;;; Keep the public arguments until after validation. Reducing a ratio
+;;; first would report cross products instead of the caller's operands.
+#+egcl
+(defun %check-division (operation x y)
+  (unless (realp x) (error 'type-error :datum x :expected-type 'real))
+  (unless (realp y) (error 'type-error :datum y :expected-type 'real))
+  (when (or (eq y 0) (and (floatp y) (eq (%real-compare y 0) 0)))
+    (error 'division-by-zero :operation operation :operands (list x y))))
+
+(defun %division (x y)
+  (%require (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0))))
+  (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
+
+(defun %ceiling (x &optional (y 1))
+  #+egcl
+  (unless (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
+    (%check-division 'ceiling x y)
+    (return-from %ceiling (%ceiling-rational x y)))
+  (multiple-value-bind (q r) (%division x y)
+    (let ((rem (if (%plusp x) (- 0 r) r)))
+      (cond ((eq (%less x 0) (%less y 0))
+             (if (eq r 0) (values (- 0 q) 0) (values (- 1 q) (- rem y))))
+            (t (values q rem))))))
+
+(defun %mod (x y)
+  #+egcl
+  (unless (and (typep x 'fixnum) (typep y 'fixnum) (not (eq y 0)))
+    (%check-division 'mod x y)
+    (return-from %mod (nth-value 1 (%floor x y))))
+  (multiple-value-bind (q r) (%division x y)
+    (declare (ignore q))
+    (let ((rem (if (%plusp x) (- 0 r) r)))
+      (if (or (eq r 0) (eq (%less x 0) (%less y 0))) rem (+ rem y)))))
+
+(defun %digit-char-p (character &optional (radix 10))
+  (%require (typep radix '(integer 2 36)))
+  (let* ((code (char-code character))
+         (digit (cond ((typep code '(integer 48 57)) (- code 48))
+                      ((typep code '(integer 65 90)) (- code 55))
+                      ((typep code '(integer 97 122)) (- code 87)))))
+    (and digit (%less digit radix) digit)))
+
+(defun %integer-space (c)
+  (or (eq c #\Space) (eq c #\Tab) (eq c #\Newline) (eq c #\Return) (eq c #\Page)))
+
+;;; Adapted from Evergreen lib/boot.lisp, Copyright (C) 2026 Anthony Green.
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(defun %parse-integer (string &key (start 0) end (radix 10) junk-allowed)
+  (%require (and (stringp string) (typep radix '(integer 2 36))))
+  (let ((limit (or end (length string))) (i start) (negative nil) (any nil) (value 0))
+    (%require (and (typep start '(integer 0 4294967293))
+                   (typep limit '(integer 0 4294967293))
+                   (not (%less limit start)) (not (%less (length string) limit))))
+    (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
+    (when (%less i limit)
+      (let ((sign (char string i)))
+        (cond ((eq sign #\+) (incf i))
+              ((eq sign #\-) (setf negative t) (incf i)))))
+    (block digits
+      (loop while (%less i limit) do
+        (let ((digit (%digit-char-p (char string i) radix)))
+          (unless digit (return-from digits nil))
+          ;; Accumulate with the requested sign so MIN-FIXNUM fits.
+          (setf value (+ (%product value radix) (if negative (- 0 digit) digit))
+                any t)
+          (incf i))))
+    (unless junk-allowed
+      (loop while (and (%less i limit) (%integer-space (char string i))) do (incf i))
+      (unless (and any (eq i limit)) (error 'parse-error)))
+    (values (and any value) i)))
+
+#+egcl
+(progn
+  (defun %integerp (x) (typep x 'fixnum))
+
+  (defun %minusp (x)
+    (if (typep x 'fixnum) (typep x '(integer -4611686018427387904 -1))
+        (eq (%real-compare x 0) -1)))
+
+  (defun %abs (x)
+    ;; Clearing the sign bit takes -0.0 to +0.0 without changing precision.
+    (cond ((typep x 'single-float)
+           (egcl-prim:bits-single (logand #x7fffffff (egcl-prim:single-bits x))))
+          ((typep x 'double-float)
+           (egcl-prim:words-double (egcl-prim:double-low x)
+                                   (logand #x7fffffff (egcl-prim:double-high x))))
+          ((typep x 'complex)
+           (let ((re (%complex-real x)) (im (%complex-imag x)))
+             (%sqrt (+ (* re re) (* im im)))))
+          ((not (numberp x)) (error 'type-error :datum x :expected-type 'number))
+          ((%minusp x) (- 0 x))
+          (t x)))
+
+  (defun %gcd (&rest integers)
+    ;; Keep the divisor signed until the last step. MIN-FIXNUM can
+    ;; occur even when the final positive answer fits in a fixnum.
+    (let ((a 0))
+      (dolist (b integers)
+        (%require (typep b 'fixnum))
+        (loop while (not (eq b 0)) do
+          (let ((r (%mod a b)))
+            (setf a b b r))))
+      (%abs a)))
+
+  (defun %integer-length (x)
+    (%require (typep x 'fixnum))
+    (let ((n (if (%minusp x) (%lognot x) x)) (bits 0))
+      (dolist (shift '(32 16 8 4 2 1))
+        (let ((upper (%ash n (- 0 shift))))
+          (unless (eq upper 0)
+            (setf n upper bits (+ bits shift)))))
+      (+ bits n)))
+
+  (defun %nonfixnum-zero-divisor-p (x)
+    (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
+    (and (floatp x) (eq (%real-compare x 0) 0)))
+
+  (defun %/ (x &optional (y nil supplied) &rest more)
+    (if supplied
+        (progn
+          (unless (or (typep x 'fixnum) (numberp x))
+            (error 'type-error :datum x :expected-type 'number))
+          (when (if (typep y 'fixnum) (eq y 0) (%nonfixnum-zero-divisor-p y))
+            (error 'division-by-zero :operation '/ :operands (list* x y more)))
+          (let ((result (%rational-divide x y)))
+            (dolist (divisor more result)
+              (when (if (typep divisor 'fixnum) (eq divisor 0) (%nonfixnum-zero-divisor-p divisor))
+                (error 'division-by-zero :operation '/ :operands (list* x y more)))
+              (setf result (%rational-divide result divisor)))))
+        (progn
+          (when (if (typep x 'fixnum) (eq x 0) (%nonfixnum-zero-divisor-p x))
+            (error 'division-by-zero :operation '/ :operands (list x)))
+          (%rational-divide 1 x))))
+
+  ;; Keep the exponent nonpositive so MIN-FIXNUM needs no negation.
+  ;; Square only when another bit remains, avoiding spurious overflow.
+  (defun %integer-power (base exponent)
+    (let ((result 1))
+      (loop while (not (eq exponent 0)) do
+        (progn
+          (when (eq (logand exponent 1) 1)
+            (setf result (%product result base) exponent (+ exponent 1)))
+          (setf exponent (%ash exponent -1))
+          (unless (eq exponent 0) (setf base (%product base base)))))
+      result))
+
+  (defun %expt (base power)
+    (unless (typep power 'fixnum)
+      (return-from %expt (%real-expt base power)))
+    ;; A float base with an integer power multiplies in its format.
+    (when (and (floatp base) (typep power 'fixnum))
+      (let ((result (if (typep base 'double-float) 1d0 1.0))
+            (n (if (%less power 0) (- 0 power) power)) (square base))
+        (loop while (not (eq n 0)) do
+          (when (eq (logand n 1) 1) (setf result (* result square)))
+          (setf n (%ash n -1))
+          (unless (eq n 0) (setf square (* square square))))
+        (return-from %expt (if (%less power 0) (/ 1 result) result))))
+    (%require (and (typep power 'fixnum) (typep base '(or fixnum ratio))))
+    (let* ((negative (%less power 0))
+           (n (if negative power (- 0 power)))
+           (top (%integer-power (%rational-numerator base) n))
+           (bottom (%integer-power (%rational-denominator base) n)))
+      (if negative (%rational-divide bottom top) (%rational-divide top bottom))))
+
+  (defun %numerator (x) (%rational-numerator x))
+  (defun %denominator (x) (%rational-denominator x))
+
+  (defun %complexp (x) (typep x 'complex))
+
+  (defun %complex (real &optional (imag 0))
+    ;; Only an exact rational zero collapses the pair. Floating zeros
+    ;; keep both their format and their sign.
+    (if (and (eq imag 0) (typep real '(or fixnum ratio)))
+        real
+        (%make-complex real imag)))
+
+  (defun %realpart (x)
+    (if (typep x '(or fixnum ratio single-float double-float))
+        x
+        (%complex-real x)))
+
+  (defun %imagpart (x)
+    (cond ((typep x '(or fixnum ratio)) 0)
+          ((typep x 'single-float) (egcl-prim:bits-single 0))
+          ((typep x 'double-float) (egcl-prim:words-double 0 0))
+          (t (%complex-imag x)))))

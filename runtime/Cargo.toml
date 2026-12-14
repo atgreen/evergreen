@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+[package]
+name = "egcl-runtime"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+publish = false
+autobins = false
+
+# Keep Cargo builds separate from the CLI with its bundled heap.
+[[bin]]
+name = "egcl-bootstrap"
+path = "src/bin/egcl/main.rs"
+
+[target.'cfg(all(target_arch = "x86_64", target_os = "linux"))'.dependencies]
+iced-x86 = { version = "1.21.0", default-features = false, features = ["decoder", "nasm", "std"] }

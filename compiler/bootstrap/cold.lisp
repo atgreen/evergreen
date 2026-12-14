@@ -1,0 +1,444 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Standalone T1 file linker.
+(in-package #:egcl.xc)
+
+(defun cold-libraries (s)
+  (setup-cold-world s)
+  (let ((w (session-world s)))
+      (list (cons (world-reader-package w)
+                  (lambda () (reader-library-source (cold-reader-source) (cold-syntax-source))))
+            (cons (world-package-library w) #'cold-package-source)
+            (cons (world-mop-package w) #'cold-mop-source)
+            (cons (world-input-package w) #'cold-input-source)
+            (cons (world-number-package w) #'cold-number-source)
+            (cons (world-sequence-package w) #'cold-sequence-source)
+            (cons (world-condition-package w) #'cold-condition-source)
+            (cons (world-stream-package w) #'cold-stream-source)
+            (cons (world-hash-package w) #'cold-hash-source)
+            (cons (world-vector-package w) #'cold-vector-source))))
+
+(defun cold-library-session (source)
+  ;; Libraries use the same output indices but cannot inherit source
+  ;; macros, compiler macros or local declarations.
+  (let ((s (new-session (session-world source))))
+    (setf (session-layouts s) (session-layouts source)
+          (session-layout-order s) (session-layout-order source)
+          (session-symbol-pool s) (session-symbol-pool source)
+          (session-string-pool s) (session-string-pool source)
+          (session-literal-roots s) (session-literal-roots source)
+          (session-literal-indices s) (session-literal-indices source)
+          (session-helper-installer s) (session-helper-installer source)
+          (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
+    (install-conditionals s)
+    (install-condition-macros s)
+    s))
+
+(defun cold-package-entry (s entry descriptors startup current initializers path truename)
+  ;; A compiler image can be entered repeatedly. Publish its registry
+  ;; and run the load thunks only on the first entry.
+  (let* ((pkg (world-package-library (session-world s)))
+         (run (intern "%RUN" pkg)) (registry (intern "*REGISTRY*" pkg))
+         (args (gensym)) (store (standard-name s "SETF")))
+    (install-definition s
+      `(,(standard-name s "DEFUN") ,run (&rest ,args)
+         (declare (special ,registry))
+         (if (,(intern "%READ-CELL" pkg) ',registry nil) nil
+             (progn
+               (,store ,registry (,(intern "%LOAD" pkg) ',descriptors ',startup))
+               (,store ,(standard-name s "*PACKAGE*")
+                       (,(standard-name s "FIND-PACKAGE") ,current))
+               (,store ,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")
+                       (,(intern "%PATHNAME" pkg) (or (,(intern "%GETCWD" pkg)) "")))
+               ,@(loop for binding in (standard-stream-bindings s) collect (cons store binding))
+               (,store ,(target-symbol (session-world s) "EGCL-EXT" "*INIT-HOOKS*") nil)
+               (,store ,(standard-name s "*GENSYM-COUNTER*") 0)
+               ,@(loop for binding in (io-bindings s nil) collect (cons store binding))
+               ,@(if (and path initializers)
+                     (list `(let ,(source-load-bindings s path truename) ,@initializers))
+                     initializers)))
+         (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
+    run))
+
+(defun cold-objects (s stream &optional path truename lambda-form)
+  ;; Assign linkage slots at first reference. Process each definition
+  ;; immediately while its lexical and compile-time environment is active.
+  (let ((unresolved nil) (slots (make-hash-table :test #'equal))
+        (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
+        (archive nil)
+        (names (make-array 8 :adjustable t :fill-pointer 0))
+        (bodies (make-array 8 :adjustable t :fill-pointer 0))
+        (initializers nil) (entry nil) (serial 0) (source-session s)
+        (startup (public-package-names (session-world s)))
+        (start-package (public-package-name (session-world s) (world-current (session-world s))))
+        (world (session-world s)))
+    (labels ((private-name (prefix)
+               ;; Keep compiler-owned identities independent of host GENSYM
+               ;; activity. MAKE-SYMBOL still allocates a fresh identity.
+               (make-symbol (format nil "~A~D" prefix (incf serial))))
+             (slot (name)
+               (or (gethash name slots)
+                   (let ((base (if (consp name) (second name) name)))
+                     ;; EVAL is supplied by a resident compiler. A file can
+                     ;; refer to it even in a standalone load-only unit.
+                     (when (or (eq name (standard-name s "EVAL"))
+                               (not (member (symbol-home (session-world s) base)
+                                            '("COMMON-LISP" "KEYWORD") :test #'equal)))
+                       (vector-push-extend nil bodies)
+                       (setf (gethash name slots)
+                             (cons name (vector-push-extend name names)))))))
+             (primitive (name)
+               (or (gethash name slots)
+                   (let ((body (primitive-adapter s name)))
+                     (when body
+                       (vector-push-extend body bodies)
+                       (setf (gethash name slots)
+                             (cons name (vector-push-extend name names)))))))
+             (needed (pkg)
+               (some (lambda (name)
+                       (eq pkg (symbol-package (if (consp name) (second name) name))))
+                     names))
+             (lift (compile-body)
+               (let* ((name (private-name "LAMBDA")) (index (cdr (slot name))))
+                 (setf (aref bodies index) (funcall compile-body name))
+                 index))
+             (define (form)
+               (let* ((name (second form)) (index (cdr (slot name))))
+                 (when (aref bodies index) (error "Duplicate definition ~S" name))
+                 (setf (aref bodies index) (lower-seed s form #'slot :primitive-slot #'primitive :lift #'lift))
+                 index))
+             (initializer (body id)
+               (declare (ignore id))
+               (let ((name (private-name "INIT")))
+                 (push (list name) initializers)
+                 (list (standard-name s "DEFUN") name nil body)))
+             (accept (form id)
+               ;; The file driver consumes each action immediately.
+               (setf (aref (session-actions s) (1- id)) nil)
+               (cond ((eq (car form) (standard-name s "DEFUN")) (define form))
+                     ((eq (car form) (standard-name s "DEFPACKAGE"))
+                      (define (initializer
+                               (list (intern "%PUBLISH-PACKAGE" (world-package-library world))
+                                     (string (second form))) id)))
+                     ((eq (car form) (standard-name s "IN-PACKAGE"))
+                      (define (initializer
+                               (list (standard-name s "SETF") (standard-name s "*PACKAGE*")
+                                     (list (intern "%RESOLVE" (world-package-library world))
+                                           (string (second form)))) id)))
+                     ((and (eq s source-session) (eq (car form) (standard-name s "DEFMACRO")))
+                      ;; Keep the definition in source order until we know
+                      ;; whether this unit has a resident compiler.
+                      (push form initializers))
+                     ((special-definition-p s (car form))
+                      (when (cddr form)
+                        (let* ((name (second form))
+                               (store (list (standard-name s "SETF") name (third form)))
+                               (marker (private-name "UNBOUND"))
+                               (read (intern "%READ-CELL" (world-package-library world))))
+                          (define (initializer
+                                   (if (eq (car form) (standard-name s "DEFVAR"))
+                                       `(if (eq (,read ',name ',marker) ',marker) ,store nil)
+                                       store)
+                                   id)))))
+                     ((not (member (car form)
+                                   (mapcar (lambda (x) (standard-name s (symbol-name x)))
+                                           '(defmacro define-compiler-macro deftype
+                                             defconstant declaim
+                                             defsetf define-setf-expander define-modify-macro))))
+                      (error "Unsupported cold load action ~S" (car form))))))
+      #+egcl
+      (unless stream
+        (return-from cold-objects
+          (interactive-compiler s slots names bodies #'slot #'lift #'primitive)))
+      (unwind-protect
+           (progn (setf (session-on-action s) #'accept
+                        (session-load-initializer s) #'initializer)
+                  (let ((libraries (cold-libraries s)))
+                    (if lambda-form
+                        (define (list* (standard-name s "DEFUN")
+                                       (intern "MAIN" (world-current world)) (cdr lambda-form)))
+                        (process-source s stream))
+                    ;; Private libraries use the target's initial features.
+                    (setf (world-feature-reader world) nil)
+                    (emit-generic-entries s)
+                    ;; Discover function designators inside quoted lists
+                    ;; before package initialization adds the CL exports.
+                    ;; Sequence fallbacks may invoke a quoted predicate even
+                    ;; when no source body contains an explicit FUNCALL.
+                    (when (or (needed (world-sequence-package world))
+                              (gethash (library-binding s (standard-name s "FDEFINITION")) slots)
+                              (gethash (library-binding s (standard-name s "SYMBOL-FUNCTION")) slots)
+                              (some (lambda (body)
+                                      (and body
+                                           (some (lambda (op)
+                                                   (member (second op) '(:invoke :save-invoke :invoke-packet)))
+                                                 (core-function-operations body))))
+                                    bodies))
+                      (encode-literal-graph s)
+                      (loop for sym across (session-symbol-pool s)
+                            for binding = (library-binding s sym)
+                            do (if binding (slot binding) (primitive sym))))
+                    (let ((repl (intern "%RESIDENT-REPL" (lookup-package world "EGCL-EXT")))
+                          (loader (library-binding s (standard-name s "LOAD")))
+                          (compiler (library-binding s (standard-name s "COMPILE-FILE"))))
+                      (if (not (or (gethash repl slots) (gethash loader slots) (gethash compiler slots)))
+                          (setf initializers (remove (standard-name s "DEFMACRO") initializers :key #'car))
+                        (let ((source s) (current (world-current world))
+                              (user-actions initializers)
+                              (key (intern "LIBRARY-HELPER" (lookup-package world "EGCL-PRIM"))))
+                          (unwind-protect
+                               (progn
+                                 (setf s (cold-library-session source)
+                                       (session-on-action s) #'accept
+                                       (session-load-initializer s) #'initializer
+                                       (gethash key (session-macros s)) (gethash key (session-macros source))
+                                       initializers nil)
+                                 (with-input-from-string (input (cold-resident-source))
+                                   (process-source s input))
+                                 (initialization-plan s)
+                                 ;; The entry and registrar share one literal root.
+                                 (dolist (plan (world-generics world))
+                                   (let ((name (generic-plan-name plan)))
+                                     (define (initializer
+                                              `(,(mop-symbol s "%REGISTER-GENERIC")
+                                                (function ,(or (library-binding s name) name))
+                                                ',(generic-plan-state plan)) nil))))
+                                 ;; The new resident session needs declarations,
+                                 ;; including DEFVARs without initializers. The
+                                 ;; values themselves stay in the saved cells.
+                                 (when (session-load-specials source)
+                                   (define (initializer
+                                            (list (standard-name s "SETF")
+                                                  (intern "*LINKED-SPECIALS*" (lookup-package world "EGCL.XC"))
+                                                  (list 'quote (session-load-specials source))) nil)))
+                                 (when heat
+                                   (setf archive (vector 1 nil))
+                                   (define (initializer
+                                            (list (standard-name s "SETF")
+                                                  (intern "*LINKED-CORE*" (lookup-package world "EGCL.XC"))
+                                                  (list 'quote archive)) nil)))
+                                 (when (gethash repl slots)
+                                   (define `(,(standard-name s "DEFUN") ,repl (&optional reporter step)
+                                              (,(intern "RESIDENT-REPL" (lookup-package world "EGCL.XC"))
+                                               (,(intern "%TTY-INPUT" (world-input-package world))) reporter step))))
+                                 (define `(,(standard-name s "DEFUN") ,(standard-name s "EVAL") (form)
+                                            (,(intern "EVALUATE-SOURCE" (lookup-package world "EGCL.XC")) form)))
+                                 (define `(,(standard-name s "DEFUN") ,compiler (&rest args)
+                                            (apply (function ,(intern "COMPILE-SOURCE" (lookup-package world "EGCL.XC"))) args)))
+                                 (define `(,(standard-name s "DEFUN") ,loader (&rest args)
+                                            (apply (function ,(intern "LOAD-SOURCE" (lookup-package world "EGCL.XC"))) args)))
+                                 (define (initializer
+                                          (list (standard-name s "SETF") (standard-name s "*PACKAGE*")
+                                                (list (intern "%RESOLVE" (world-package-library world))
+                                                      start-package)) nil))
+                                 (let ((register (intern "REGISTER-SOURCE-MACRO" (lookup-package world "EGCL.XC"))))
+                                   (dolist (action (reverse user-actions))
+                                     (if (eq (car action) (standard-name s "DEFMACRO"))
+                                         (define (initializer (list register (list 'quote action)) nil))
+                                         (push action initializers)))))
+                            (setf s source (world-current world) current)))))
+                    (setf entry (find-symbol "MAIN" (world-current world)))
+                    (let ((main (gethash entry slots)))
+                      (unless (and main (aref bodies (cdr main)))
+                        (error "Missing MAIN definition")))
+                    ;; The source may refer to functions supplied by later
+                    ;; loads. Signal only on invocation. Private library links
+                    ;; still have to resolve during the link below.
+                    (dotimes (i (length names))
+                      (let* ((name (aref names i))
+                             (base (if (consp name) (second name) name)))
+                        (when (and (not (aref bodies i))
+                                   (public-package-name world (symbol-package base)))
+                          (when lambda-form (error "Unknown seed callee ~S" name))
+                          (push name unresolved)
+                          (let ((args (private-name "ARGS")))
+                            (define `(,(standard-name s "DEFUN") ,name (&rest ,args)
+                                       (,(standard-name s "APPLY")
+                                        (,(standard-name s "FDEFINITION") ',name) ,args)))))))
+                    ;; Numeric and sequence errors reach reporting and stream
+                    ;; endpoints after the package library's turn has passed.
+                    (when (or (needed (world-reader-package world))
+                              (needed (world-mop-package world))
+                              (needed (world-number-package world))
+                              (needed (world-condition-package world))
+                              (needed (world-hash-package world))
+                              (needed (world-sequence-package world))
+                              (needed (world-input-package world))
+                              (needed (world-stream-package world))
+                              (some (lambda (sym) (position sym (session-symbol-pool s))) (session-io-specials s))
+                              (position (standard-name s "*PACKAGE*") (session-symbol-pool s))
+                              (position (target-symbol world "EGCL-EXT" "*INIT-HOOKS*") (session-symbol-pool s))
+                              (position (standard-name s "*DEFAULT-PATHNAME-DEFAULTS*") (session-symbol-pool s))
+                              (position (standard-name s "*GENSYM-COUNTER*") (session-symbol-pool s)))
+                      (slot (library-binding s (standard-name s "FIND-PACKAGE"))))
+                    ;; The cold wrapper is emitted after library selection.
+                    (when (needed (world-package-library world))
+                      (dolist (binding (standard-stream-bindings s))
+                        (slot (car (second binding)))))
+                    (let ((current (world-current world)) (source s)
+                          (package-session nil) (package-target nil))
+                      (unwind-protect
+                          (progn
+                           (dolist (library libraries)
+                             (when (needed (car library))
+                               (setf s (cold-library-session source)
+                                     (session-on-action s) #'accept
+                                     (world-current world) (car library))
+                               (with-input-from-string (input (funcall (cdr library)))
+                                 (process-source s input))
+                               (when (eq (car library) (world-mop-package world))
+                                 (emit-initialization-state s))
+                               (when (eq (car library) (world-package-library world))
+                                 ;; Reserve the wrapper now so outer dynamic
+                                 ;; bindings still surround package setup.
+                                 (setf package-session s package-target entry
+                                       entry (intern "%RUN" (car library)))
+                                 (slot entry))
+                               (when (eq (car library) (world-number-package world))
+                                 (let ((args (gensym)) (run (intern "%RUN" (car library))))
+                                   (install-definition s
+                                     `(,(standard-name s "DEFUN") ,run (&rest ,args)
+                                        (let ((,(intern "*GENERATOR*" (car library)) nil))
+                                          (,(standard-name s "APPLY") (function ,entry) ,args))) nil t)
+                                   (setf entry run)))
+                               (when (eq (car library) (world-condition-package world))
+                                 (emit-condition-constructors s)
+                                 (let ((args (gensym)) (run (condition-symbol s "%RUN")))
+                                   (install-definition s
+                                     `(,(standard-name s "DEFUN") ,run (&rest ,args)
+                                        (let ((,(condition-symbol s "*RESTARTS*") nil)
+                                              (,(condition-symbol s "*ASSOCIATIONS*") nil))
+                                          (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
+                                            (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
+                                   (setf entry run)))))
+                           ;; Later libraries can introduce &KEY names.
+                           ;; Publish their exact identities in KEYWORD.
+                           (when package-session
+                             (setf s package-session
+                                   (world-current world) (world-package-library world))
+                             (cold-package-entry s package-target (package-descriptors world)
+                                                 startup start-package
+                                                 (reverse initializers) path truename)
+                             (setf initializers nil)))
+                        (setf (world-current world) current s source)))))
+        (setf (session-on-action s) nil (session-load-initializer s) nil))
+      (let* ((pair (gethash entry slots))
+             (args (gensym "ARGS"))
+             (start (cond ((null pair) (error "Missing MAIN definition"))
+                          ((null initializers) (cdr pair))
+                          (t (define `(,(standard-name s "DEFUN") ,(private-name "START") (&rest ,args)
+                                        ,@(nreverse initializers)
+                                        (,(standard-name s "APPLY") (function ,entry) ,args))))))
+             (objects (make-array (length names))))
+        (dotimes (i (length names))
+          (unless (aref bodies i)
+            (let ((name (aref names i)))
+              (if (consp name) (error "Undefined setter ~S" (second name))
+                  (error "Undefined function ~S" name)))))
+        (link-structures s bodies (lambda (name) (cdr (gethash name slots))))
+        ;; Count only the linked unit. Transient helpers reuse definition 1.
+        (when archive (setf (aref archive 1) (make-array (length names))))
+        (let ((egcl.abi::*profile-t1* (when heat :arithmetic)))
+          (dotimes (i (length names))
+            (setf (aref objects i)
+                  (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector))
+            (when archive
+              (setf (aref (aref archive 1) i) (pack-linked-core (aref bodies i))))
+            (setf (aref bodies i) nil)))
+        ;; Direct references can call a signaling stub, but a stub does
+        ;; not establish a global function binding.
+        (dolist (name unresolved) (remhash name slots))
+        (values objects start names slots)))))
+
+#+egcl
+(defun cold-lambda (s stream)
+  (let* ((world (session-world s)) (form (read-target world stream)))
+    (unless (and (consp form) (eq (car form) 'lambda)
+                 (eq stream (read-target world stream nil stream)))
+      (error "Expected one lambda expression"))
+    ;; Read exactly one lambda with read-time evaluation disabled. Share
+    ;; file-mode library discovery and linking, including macro helpers.
+    (cold-objects s stream nil nil form)))
+
+(defun cold-unit-fields (s objects entry names slots &optional (start 0))
+  ;; Same wire order as PREVIEW-OUTPUT. Keep large byte vectors intact.
+  ;; The driver writes words and length-prefixed UTF-8 strings or blobs.
+  (let* ((w (session-world s)) (fields (make-array 256 :adjustable t :fill-pointer 0))
+         (edges (encode-literal-graph s start))
+         (features (symbol-index s (standard-name s "*FEATURES*")))
+         (keywords (loop for k in (world-features w) collect (symbol-index s k)))
+         (symbols (session-symbol-pool s)) (strings (session-string-pool s)))
+    (labels ((field (value) (vector-push-extend value fields))
+             (identity-fields (name)
+               (let ((base (if (consp name) (second name) name)))
+                 (field (or (symbol-home w base) #xffffffff))
+                 (field (if (consp name) (format nil "(SETF ~A)" (symbol-name base))
+                            (symbol-name base))))))
+      (field (length objects))
+      (field entry)
+      (field (length symbols))
+      (loop for sym across symbols
+            for binding = (gethash (or (library-binding s sym) sym) slots)
+            for writer = (gethash (list (standard-name s "SETF") sym) slots)
+            do (identity-fields sym)
+               (field (if binding (1+ (cdr binding)) 0))
+               (field (if writer (1+ (cdr writer)) 0)))
+      (field features)
+      (dolist (name '("*HANDLERS*" "%UNHANDLED"))
+        (let ((index (position (condition-symbol s name) symbols)))
+          (field (if index (1+ index) 0))))
+      (field (length keywords))
+      (map nil #'field keywords)
+      (field (length strings))
+      (map nil #'field strings)
+      (field (length (session-literal-roots s)))
+      (field (ash (length edges) -1))
+      (map nil #'field edges)
+      (field 0) ; reserved in the native unit header
+      (dotimes (i (length objects))
+        (identity-fields (aref names i))
+        (field 1) ; conservatively enable cons collection for file units
+        (field (aref objects i)))
+      (coerce fields 'simple-vector))))
+
+#+egcl
+(defvar *interactive-compiler* nil)
+
+#+egcl
+(defun main (source &optional filep package)
+  (when (eq filep 2)
+    ;; The dump request has no user source. Do not freeze its directory.
+    (unless source (setf *default-pathname-defaults* nil))
+    (unless *interactive-compiler*
+      (setf *interactive-compiler* (cold-objects (cold-session) nil)))
+    (return-from main (funcall *interactive-compiler* source package)))
+  (let ((session (cold-session)))
+    ;; Only trusted source files install the read-time evaluator.
+    (when filep
+      (let ((world (session-world session)))
+        (setf (world-evaluator world)
+              (lambda (form) (funcall (compile-helper session nil (list form))))
+              (world-literal-validator world) #'literal-graph)))
+    (with-input-from-string (input source)
+      (if filep
+          (let* ((world (session-world session))
+                 ;; File mode carries the absolute input spelling and
+                 ;; resolved filename. Genesis rebuilds stay path-free.
+                 (path (and (stringp filep) filep))
+                 (*compile-file-pathname* (and path (read-physical-path world path)))
+                 (*compile-file-truename* (and path (read-physical-path world package)))
+                 (*features* (copy-list (world-features world))))
+            (setf (world-feature-reader world) (lambda () *features*))
+            (multiple-value-bind (objects entry names slots) (cold-objects session input path package)
+              (cold-unit-fields session objects entry names slots)))
+          (multiple-value-bind (objects entry names slots) (cold-lambda session input)
+            (when (> (length objects) 1)
+              (return-from main (cold-unit-fields session objects entry names slots)))
+            (let ((edges (encode-literal-graph session)))
+              (values objects
+                      (coerce (session-symbol-pool session) 'simple-vector)
+                      (coerce (session-string-pool session) 'simple-vector)
+                      (length (session-literal-roots session))
+                      (coerce edges 'simple-vector)
+                      entry)))))))

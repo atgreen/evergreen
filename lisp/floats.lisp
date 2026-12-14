@@ -1,0 +1,442 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Float decomposition, conversion and rounding for the target number
+;;; library. Arithmetic and contagion are native. Everything here reads
+;;; or builds IEEE bit patterns through the EGCL-PRIM accessors.
+
+(defun %double-p (x) (typep x 'double-float))
+
+(defun %check-float (x)
+  (unless (floatp x) (error 'type-error :datum x :expected-type 'float)))
+
+;;; MANTISSA, EXPONENT and NEGATIVE such that |X| = MANTISSA * 2^EXPONENT.
+;;; Zero has a zero mantissa. Infinities and NaNs have no decomposition.
+(defun %float-parts (x)
+  (%check-float x)
+  (multiple-value-bind (field fraction negative hidden bias)
+      (if (%double-p x)
+          (let ((hi (egcl-prim:double-high x)))
+            (values (ldb (byte 11 20) hi)
+                    (logior (ash (ldb (byte 20 0) hi) 32) (egcl-prim:double-low x))
+                    (logbitp 31 hi) 4503599627370496 1075))
+          (let ((bits (egcl-prim:single-bits x)))
+            (values (ldb (byte 8 23) bits) (ldb (byte 23 0) bits)
+                    (logbitp 31 bits) 8388608 150)))
+    (when (eql field (if (%double-p x) 2047 255))
+      (error "~S is an infinity or NaN" x))
+    (if (eql field 0)
+        (values fraction (- 1 bias) negative)
+        (values (+ hidden fraction) (- field bias) negative))))
+
+(defun %integer-decode-float (x)
+  (multiple-value-bind (mantissa exponent negative) (%float-parts x)
+    (if (eql mantissa 0)
+        (values 0 0 (if negative -1 1))
+        (values mantissa exponent (if negative -1 1)))))
+
+(defun %float-digits (x) (%check-float x) (if (%double-p x) 53 24))
+
+(defun %float-precision (x)
+  (multiple-value-bind (mantissa) (%float-parts x)
+    (min (integer-length mantissa) (%float-digits x))))
+
+;;; 2^N as a double, built directly while N is a normal exponent.
+(defun %double-power-of-two (n)
+  (egcl-prim:words-double 0 (ash (+ n 1023) 20)))
+
+;;; Multiplying by a power of two is exact until the result overflows
+;;; or becomes denormal. Large shifts go in normal-sized steps.
+(defun %scale-float (x n)
+  (%check-float x)
+  (unless (integerp n) (error 'type-error :datum n :expected-type 'integer))
+  (let ((result (if (%double-p x) x (%single-to-double x))))
+    (loop while (> n 1000) do (setf result (* result (%double-power-of-two 1000)) n (- n 1000)))
+    (loop while (< n -1000) do (setf result (* result (%double-power-of-two -1000)) n (+ n 1000)))
+    (setf result (* result (%double-power-of-two n)))
+    (if (%double-p x) result (%double-to-single result))))
+
+(defun %float-sign (x &optional (y (if (%double-p x) 1d0 1.0)))
+  (%check-float x)
+  (%check-float y)
+  (let ((magnitude (abs y))
+        (negative (logbitp 31 (if (%double-p x) (egcl-prim:double-high x) (egcl-prim:single-bits x)))))
+    (if negative (- magnitude) magnitude)))
+
+(defun %decode-float (x)
+  (multiple-value-bind (mantissa exponent negative) (%float-parts x)
+    (let ((one (if (%double-p x) 1d0 1.0)))
+      (if (eql mantissa 0)
+          (values (if (%double-p x) 0d0 0.0) 0 (if negative (- one) one))
+          (let ((n (integer-length mantissa)))
+            (values (%scale-float (%float-of-integer mantissa x) (- n))
+                    (+ exponent n)
+                    (if negative (- one) one)))))))
+
+;;; Round MANTISSA * 2^-SHIFT to an integer, ties to even.
+(defun %round-shift (mantissa shift)
+  (if (<= shift 0)
+      (ash mantissa (- shift))
+      (let* ((q (ash mantissa (- shift)))
+             (r (- mantissa (ash q shift)))
+             (half (ash 1 (- shift 1))))
+        (if (or (> r half) (and (eql r half) (oddp q))) (+ q 1) q))))
+
+(defun %single-to-double (x)
+  (multiple-value-bind (mantissa exponent negative) (%float-parts x)
+    (let ((magnitude (* (* 1d0 mantissa) (%double-power-of-two exponent))))
+      (if negative (- magnitude) magnitude))))
+
+;;; Round a double to the nearest single, ties to even, including
+;;; denormal results. A result past the largest single overflows.
+(defun %double-to-single (x)
+  (multiple-value-bind (mantissa exponent negative) (%float-parts x)
+    (let ((sign (if negative #x80000000 0)))
+      (if (eql mantissa 0)
+          (egcl-prim:bits-single sign)
+          (let* ((n (integer-length mantissa))
+                 (biased (+ exponent n 126)))
+            (if (>= biased 1)
+                (let ((m (%round-shift mantissa (- n 24))))
+                  (when (eql m 16777216) (setf m 8388608 biased (+ biased 1)))
+                  (when (>= biased 255)
+                    (error "Floating-point overflow converting ~S to SINGLE-FLOAT" x))
+                  (egcl-prim:bits-single (logior sign (ash biased 23) (- m 8388608))))
+                ;; A denormal counts units of 2^-149. Rounding up to 2^23
+                ;; yields the smallest normal through the same bits.
+                (egcl-prim:bits-single
+                 (logior sign (%round-shift mantissa (- -149 exponent))))))))))
+
+;;; An integer in the format of PROTOTYPE. Native conversion rounds.
+(defun %float-of-integer (n prototype)
+  (let ((d (* 1d0 n)))
+    (if (%double-p prototype) d (%double-to-single d))))
+
+(defun %float (x &optional (prototype nil prototype-p))
+  (when prototype-p (%check-float prototype))
+  (cond ((floatp x)
+         (cond ((not prototype-p) x)
+               ((eq (%double-p x) (%double-p prototype)) x)
+               ((%double-p prototype) (%single-to-double x))
+               (t (%double-to-single x))))
+        ((integerp x) (%float-of-integer x (if prototype-p prototype 1.0)))
+        ((typep x 'ratio)
+         (let ((d (/ (* 1d0 (numerator x)) (* 1d0 (denominator x)))))
+           (if (and prototype-p (%double-p prototype)) d (%double-to-single d))))
+        (t (error 'type-error :datum x :expected-type 'real))))
+
+;;; The exact rational value. Strip low zero bits first so the
+;;; denominator stays as small as possible within fixnum range.
+(defun %rational (x)
+  (cond ((rationalp x) x)
+        ((floatp x)
+         (multiple-value-bind (mantissa exponent negative) (%float-parts x)
+           (loop while (and (< exponent 0) (> mantissa 0) (evenp mantissa))
+                 do (setf mantissa (ash mantissa -1) exponent (+ exponent 1)))
+           (when (> (+ exponent (integer-length mantissa)) 61)
+             (error "~S is too large for a fixnum rational" x))
+           (when (< exponent -61)
+             (error "~S needs a denominator beyond fixnum range" x))
+           (let ((magnitude (if (>= exponent 0) (ash mantissa exponent)
+                                (/ mantissa (ash 1 (- exponent))))))
+             (if negative (- magnitude) magnitude))))
+        (t (error 'type-error :datum x :expected-type 'real))))
+
+;;; The simplest continued-fraction convergent that rereads as X.
+(defun %rationalize (x)
+  (cond ((rationalp x) x)
+        ((floatp x)
+         (when (zerop x) (return-from %rationalize 0))
+         (let ((p0 0) (q0 1) (p1 1) (q1 0) (y (abs x)))
+           (loop
+             (let* ((a (%float-truncate-integer y))
+                    (p (+ (* a p1) p0)) (q (+ (* a q1) q0)))
+               (setf p0 p1 q0 q1 p1 p q1 q)
+               (let ((value (/ p q)))
+                 (when (= (%float value x) (abs x))
+                   (return (if (minusp x) (- value) value))))
+               (let ((fraction (- y a)))
+                 (when (zerop fraction)
+                   (let ((value (/ p q))) (return (if (minusp x) (- value) value))))
+                 (setf y (/ 1 fraction)))))))
+        (t (error 'type-error :datum x :expected-type 'real))))
+
+;;; The integer part of a float, toward zero. It must fit a fixnum.
+(defun %float-truncate-integer (f)
+  (multiple-value-bind (mantissa exponent negative) (%float-parts f)
+    (when (> (+ exponent (integer-length mantissa)) 61)
+      (error "~S is too large to truncate to a fixnum" f))
+    (let ((magnitude (ash mantissa exponent)))
+      (if negative (- magnitude) magnitude))))
+
+(defun %truncate-floats (x y operation)
+  (%check-division operation x y)
+  (let ((q (%float-truncate-integer (/ x y))))
+    (values q (- x (* q y)))))
+
+;;; The float quotient of each rounding operator. The format follows
+;;; contagion, and rationals give single floats.
+(defun %float-quotient (q x y)
+  (%float q (if (or (%double-p x) (%double-p y)) 1d0 1.0)))
+
+(defun %ffloor (x &optional (y 1))
+  (multiple-value-bind (q r) (floor x y) (values (%float-quotient q x y) r)))
+(defun %fceiling (x &optional (y 1))
+  (multiple-value-bind (q r) (ceiling x y) (values (%float-quotient q x y) r)))
+(defun %ftruncate (x &optional (y 1))
+  (multiple-value-bind (q r) (truncate x y) (values (%float-quotient q x y) r)))
+(defun %fround (x &optional (y 1))
+  (multiple-value-bind (q r) (round x y) (values (%float-quotient q x y) r)))
+
+;;; Transcendental functions. Each computes in double precision. Single
+;;; and rational arguments give single results, rounded once at the end.
+;;; Constants are bit patterns, because float literals cannot yet live
+;;; in the cold image.
+(defun %bits-double (high low) (egcl-prim:words-double low high))
+
+(defun %ln2-hi () (%bits-double #x3FE62E42 #xFEE00000))
+(defun %ln2-lo () (%bits-double #x3DEA39EF #x35793C76))
+(defun %pi-double () (%bits-double #x400921FB #x54442D18))
+(defun %half-pi () (%bits-double #x3FF921FB #x54442D18))
+(defun %quarter-pi () (%bits-double #x3FE921FB #x54442D18))
+(defun %pio2-1 () (%bits-double #x3FF921FB #x54400000))
+(defun %pio2-1t () (%bits-double #x3DD0B461 #x1A626331))
+
+(defun %real-double (x)
+  (cond ((typep x 'double-float) x)
+        ((realp x) (%float x 1d0))
+        (t (error 'type-error :datum x :expected-type 'real))))
+
+;;; Apply a double function to X and return the result in X's format.
+(defun %in-format (x value)
+  (if (typep x 'double-float) value (%double-to-single value)))
+
+;;; Sum INIT and each later term from NEXT, which sees the previous
+;;; TERM and the index K. Stop once a term no longer changes INIT, then
+;;; add the terms smallest first to limit rounding error.
+(defmacro %series ((term init) next)
+  `(let* ((first ,init) (,term first) (k 1) (terms nil))
+     (loop
+       (setf ,term ,next k (+ k 1))
+       (when (= (+ first ,term) first) (return))
+       (push ,term terms))
+     (let ((sum 0d0))
+       (dolist (v terms) (setf sum (+ sum v)))
+       (+ first sum))))
+
+;;; Veltkamp splitting and Dekker's exact product: A*B = P + ERR.
+(defun %two-product (a b)
+  (flet ((split (v)
+           (let* ((c (* 134217729d0 v)) (hi (- c (- c v))))
+             (values hi (- v hi)))))
+    (multiple-value-bind (ahi alo) (split a)
+      (multiple-value-bind (bhi blo) (split b)
+        (let ((p (* a b)))
+          (values p (+ (+ (+ (- (* ahi bhi) p) (* ahi blo)) (* alo bhi)) (* alo blo))))))))
+
+(defun %sqrt-double (x)
+  (cond ((zerop x) x)
+        (t
+         ;; Scale into [1, 4) by an even power of two, iterate, then take
+         ;; one more step from the exact residual X - Y^2.
+         (multiple-value-bind (mantissa exponent) (%float-parts x)
+           (let* ((e (+ exponent (integer-length mantissa) -1))
+                  (k (if (evenp e) (ash e -1) (ash (- e 1) -1)))
+                  (f (%scale-float x (- (* 2 k))))
+                  (y (%scale-float 1d0 0)))
+             (setf y (* 0.5d0 (+ 1d0 f)))
+             (dotimes (i 6) (setf y (* 0.5d0 (+ y (/ f y)))))
+             (multiple-value-bind (p err) (%two-product y y)
+               (setf y (+ y (/ (- (- f p) err) (* 2d0 y)))))
+             (%scale-float y k))))))
+
+(defun %sqrt (x)
+  (cond ((complexp x) (error "SQRT of a complex number is not supported yet"))
+        ((minusp x)
+         (let ((root (%in-format (if (floatp x) x 1.0) (%sqrt-double (- (%real-double x))))))
+           (complex (* root 0) root)))
+        (t (%in-format (if (floatp x) x 1.0) (%sqrt-double (%real-double x))))))
+
+(defun %exp-double (x)
+  (cond ((> x 709.782712893384d0)
+         (error "Floating-point overflow in EXP of ~S" x))
+        ((< x -745.1332191019412d0) 0d0)
+        (t
+         (let* ((k (%float-truncate-integer (+ (* x 1.4426950408889634d0) (if (minusp x) -0.5d0 0.5d0))))
+                (r (- (- x (* k (%ln2-hi))) (* k (%ln2-lo))))
+                (sum (%series (term 1d0) (/ (* term r) k))))
+           (%scale-float sum k)))))
+
+(defun %exp (x) (%in-format (if (floatp x) x 1.0) (%exp-double (%real-double x))))
+
+;;; 2 atanh S = log ((1 + S) / (1 - S)) for small S.
+(defun %atanh-series (s)
+  (let ((s2 (* s s)) (power s))
+    (* 2d0 (%series (term s) (progn (setf power (* power s2)) (/ power (+ (* 2 k) 1)))))))
+
+(defun %log-double (x)
+  (multiple-value-bind (mantissa exponent) (%float-parts x)
+    (let* ((n (integer-length mantissa))
+           (e (+ exponent n -1))
+           (f (%scale-float x (- e))))
+      ;; Keep F in [sqrt(1/2), sqrt(2)) so the series converges fast.
+      (when (> f 1.4142135623730951d0) (setf f (* f 0.5d0) e (+ e 1)))
+      (+ (* e (%ln2-hi)) (+ (%atanh-series (/ (- f 1d0) (+ f 1d0))) (* e (%ln2-lo)))))))
+
+;;; log(1 + U) without cancellation when U is small.
+(defun %log1p-double (u)
+  (if (< (abs u) 0.5d0)
+      (%atanh-series (/ u (+ 2d0 u)))
+      (%log-double (+ 1d0 u))))
+
+(defun %log (x &optional (base nil base-p))
+  ;; With a base, a double in either argument makes both logs double.
+  (when base-p
+    (if (and (realp x) (realp base) (plusp x) (plusp base))
+        (return-from %log
+          (%in-format (if (or (typep x 'double-float) (typep base 'double-float)) 1d0 1.0)
+                      (/ (%log-double (%real-double x)) (%log-double (%real-double base)))))
+        (return-from %log (/ (%log x) (%log base)))))
+  (cond ((complexp x) (error "LOG of a complex number is not supported yet"))
+        ((zerop x) (error 'division-by-zero :operation 'log :operands (list x)))
+        ((minusp x)
+         (let ((proto (if (floatp x) x 1.0)))
+           (complex (%in-format proto (%log-double (- (%real-double x))))
+                    (%in-format proto (%pi-double)))))
+        (t (%in-format (if (floatp x) x 1.0) (%log-double (%real-double x))))))
+
+;;; Reduce X by multiples of pi/2. Return R in [-pi/4, pi/4] and the
+;;; quadrant K mod 4.
+(defun %reduce-half-pi (x)
+  (when (> (abs x) 1d15) (error "~S is too large for trigonometric reduction" x))
+  (let* ((k (%float-truncate-integer (+ (* x 0.6366197723675814d0) (if (minusp x) -0.5d0 0.5d0))))
+         (r (- (- x (* k (%pio2-1))) (* k (%pio2-1t)))))
+    (values r (logand k 3))))
+
+(defun %sin-kernel (r)
+  (let ((r2 (* r r)))
+    (%series (term r) (/ (* (- term) r2) (* (* 2 k) (+ (* 2 k) 1))))))
+
+(defun %cos-kernel (r)
+  (let ((r2 (* r r)))
+    (%series (term 1d0) (/ (* (- term) r2) (* (- (* 2 k) 1) (* 2 k))))))
+
+(defun %sin-double (x)
+  (multiple-value-bind (r q) (%reduce-half-pi x)
+    (case q (0 (%sin-kernel r)) (1 (%cos-kernel r)) (2 (- (%sin-kernel r))) (t (- (%cos-kernel r))))))
+
+(defun %cos-double (x)
+  (multiple-value-bind (r q) (%reduce-half-pi x)
+    (case q (0 (%cos-kernel r)) (1 (- (%sin-kernel r))) (2 (- (%cos-kernel r))) (t (%sin-kernel r)))))
+
+(defun %tan-double (x)
+  (multiple-value-bind (r q) (%reduce-half-pi x)
+    (let ((s (%sin-kernel r)) (c (%cos-kernel r)))
+      (if (evenp q) (/ s c) (- (/ c s))))))
+
+(defun %sin (x) (%in-format (if (floatp x) x 1.0) (%sin-double (%real-double x))))
+(defun %cos (x) (%in-format (if (floatp x) x 1.0) (%cos-double (%real-double x))))
+(defun %tan (x) (%in-format (if (floatp x) x 1.0) (%tan-double (%real-double x))))
+
+;;; atan for 0 <= T <= 1, reduced once more around pi/4.
+(defun %atan-unit (v)
+  (if (> v 0.41421356237309503d0)
+      (+ (%quarter-pi) (%atan-unit-series (/ (- v 1d0) (+ v 1d0))))
+      (%atan-unit-series v)))
+
+(defun %atan-unit-series (v)
+  (let ((v2 (* v v)) (power v))
+    (%series (term v) (progn (setf power (* (- power) v2)) (/ power (+ (* 2 k) 1))))))
+
+(defun %atan-double (x)
+  (let* ((a (abs x))
+         (r (if (> a 1d0) (- (%half-pi) (%atan-unit (/ 1d0 a))) (%atan-unit a))))
+    (if (minusp x) (- r) r)))
+
+(defun %atan2-double (y x)
+  (cond ((> x 0d0) (%atan-double (/ y x)))
+        ((< x 0d0) (if (minusp (%float-sign y)) (- (%atan-double (/ y x)) (%pi-double))
+                       (+ (%atan-double (/ y x)) (%pi-double))))
+        ((> y 0d0) (%half-pi))
+        ((< y 0d0) (- (%half-pi)))
+        ;; Both zero: the signs choose among 0, -0, pi and -pi.
+        ((minusp (%float-sign x)) (if (minusp (%float-sign y)) (- (%pi-double)) (%pi-double)))
+        (t y)))
+
+(defun %atan (y &optional (x nil x-p))
+  (if x-p
+      (%in-format (if (or (typep y 'double-float) (typep x 'double-float)) 1d0 1.0)
+                  (%atan2-double (%real-double y) (%real-double x)))
+      (%in-format (if (floatp y) y 1.0) (%atan-double (%real-double y)))))
+
+(defun %check-unit (x name)
+  (when (> (abs x) 1)
+    (error "~A of ~S needs a complex result, which is not supported yet" name x)))
+
+(defun %asin (x)
+  (%check-unit x 'asin)
+  (let ((d (%real-double x)))
+    (%in-format (if (floatp x) x 1.0)
+                (%atan2-double d (%sqrt-double (* (- 1d0 d) (+ 1d0 d)))))))
+
+(defun %acos (x)
+  (%check-unit x 'acos)
+  (let ((d (%real-double x)))
+    (%in-format (if (floatp x) x 1.0)
+                (%atan2-double (%sqrt-double (* (- 1d0 d) (+ 1d0 d))) d))))
+
+(defun %sinh-double (x)
+  (if (< (abs x) 0.5d0)
+      (let ((x2 (* x x)))
+        (%series (term x) (/ (* term x2) (* (* 2 k) (+ (* 2 k) 1)))))
+      (let ((e (%exp-double x))) (* 0.5d0 (- e (/ 1d0 e))))))
+
+(defun %cosh-double (x)
+  (let ((e (%exp-double (abs x)))) (* 0.5d0 (+ e (/ 1d0 e)))))
+
+(defun %tanh-double (x)
+  (cond ((> (abs x) 22d0) (if (minusp x) -1d0 1d0))
+        ((< (abs x) 0.5d0) (/ (%sinh-double x) (%cosh-double x)))
+        (t (let ((e (%exp-double (* 2d0 x)))) (/ (- e 1d0) (+ e 1d0))))))
+
+(defun %sinh (x) (%in-format (if (floatp x) x 1.0) (%sinh-double (%real-double x))))
+(defun %cosh (x) (%in-format (if (floatp x) x 1.0) (%cosh-double (%real-double x))))
+(defun %tanh (x) (%in-format (if (floatp x) x 1.0) (%tanh-double (%real-double x))))
+
+(defun %asinh (x)
+  (let* ((d (%real-double x)) (a (abs d))
+         (r (%log1p-double (+ a (/ (* a a) (+ 1d0 (%sqrt-double (+ 1d0 (* a a)))))))))
+    (%in-format (if (floatp x) x 1.0) (if (minusp d) (- r) r))))
+
+(defun %acosh (x)
+  (when (< x 1) (error "ACOSH of ~S needs a complex result, which is not supported yet" x))
+  (let* ((d (%real-double x)) (u (- d 1d0)))
+    (%in-format (if (floatp x) x 1.0)
+                (%log1p-double (+ u (%sqrt-double (* u (+ d 1d0))))))))
+
+(defun %atanh (x)
+  (%check-unit x 'atanh)
+  (when (= (abs x) 1) (error 'division-by-zero :operation 'atanh :operands (list x)))
+  (let ((d (%real-double x)))
+    (%in-format (if (floatp x) x 1.0) (* 0.5d0 (%log1p-double (/ (* 2d0 d) (- 1d0 d)))))))
+
+(defun %cis (x)
+  (let ((d (%real-double x)) (proto (if (floatp x) x 1.0)))
+    (complex (%in-format proto (%cos-double d)) (%in-format proto (%sin-double d)))))
+
+(defun %phase (x)
+  (if (complexp x)
+      (%atan (imagpart x) (realpart x))
+      (let ((proto (if (floatp x) x 1.0)))
+        (if (minusp (if (floatp x) (%float-sign x) x))
+            (%in-format proto (%pi-double))
+            (%in-format proto 0d0)))))
+
+;;; EXPT with a non-integer power goes through EXP and LOG.
+(defun %real-expt (base power)
+  (let ((proto (if (or (typep base 'double-float) (typep power 'double-float)) 1d0 1.0)))
+    (cond ((zerop base)
+           (if (plusp power) (%in-format proto 0d0)
+               (error 'division-by-zero :operation 'expt :operands (list base power))))
+          ((minusp base) (error "EXPT of negative ~S to ~S needs a complex result" base power))
+          (t (%in-format proto (%exp-double (* (%real-double power) (%log-double (%real-double base)))))))))

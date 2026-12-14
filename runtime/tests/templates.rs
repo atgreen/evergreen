@@ -1,0 +1,3249 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use egcl_runtime::{
+    abi::FIRST_INSTANCE_LAYOUT,
+    code::Window,
+    object::{LoadError, Phase, verify},
+};
+use std::{collections::HashMap, fs, process::Command};
+
+#[path = "../../tests/targets/array.rs"]
+mod array;
+#[path = "../../tests/targets/branching.rs"]
+mod branching;
+#[path = "../../tests/targets/closures.rs"]
+mod closures;
+#[path = "../../tests/targets/pressure.rs"]
+mod pressure;
+#[path = "../../tests/targets/publication.rs"]
+mod publication;
+#[path = "../../tests/targets/rotation.rs"]
+mod rotation;
+#[path = "../../tests/targets/single.rs"]
+mod single;
+
+fn fixtures() -> HashMap<String, Vec<u8>> {
+    struct FixtureDir(std::path::PathBuf);
+    impl Drop for FixtureDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("egcl-test-{}-{nonce}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let _guard = FixtureDir(path.clone());
+    let result = Command::new("sbcl")
+        .args([
+            "--noinform",
+            "--no-sysinit",
+            "--no-userinit",
+            "--load",
+            concat!(env!("OUT_DIR"), "/abi.lisp"),
+            "--load",
+            "../compiler/core.lisp",
+            "--load",
+            "../compiler/template.lisp",
+            "--script",
+            "tests/fixtures.lisp",
+        ])
+        .arg(format!("{}/", path.display()))
+        .status()
+        .unwrap();
+    assert!(result.success());
+    let files = fs::read_dir(&path)
+        .unwrap()
+        .map(|entry| {
+            let file = entry.unwrap();
+            (
+                file.file_name().into_string().unwrap(),
+                fs::read(file.path()).unwrap(),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    assert!(!files.contains_key("COMPILE-ONLY"));
+
+    files
+}
+
+#[test]
+fn native_pipeline() {
+    let files = fixtures();
+    check_entry_clear(&files);
+    check_layout_guard(&files["char-layout"]);
+    check_values(&files);
+    check_recovery(&files);
+    check_control(&files);
+    check_bindings(&files);
+    check_lexical_transfers(&files);
+    check_moving_gc(&files);
+    check_split_gc(&files);
+    check_register_arguments(&files);
+    check_result_list(&files);
+    check_values_list(&files);
+    check_apply(&files);
+    check_rest(&files);
+    check_stack_arguments(&files);
+    check_argument_ranges(&files);
+    check_structure_guard(&files);
+    check_octet_guard(&files);
+    array::check(&mut Window::reserve(1).unwrap(), |w, id| {
+        let body = |tier| verify(&files[&format!("ARRAY-{tier}-{id}")]).unwrap();
+        let base = w.install(body("BASE")).unwrap();
+        w.install_specialized(body("HOT"), base, &[]).unwrap()
+    });
+    check_literal_roots(&files);
+    let mut w = Window::reserve(2).unwrap();
+    let read = w.install(verify(&files["PARENT-X"]).unwrap()).unwrap();
+    let make = w.install(verify(&files["MAKE-CHILD"]).unwrap()).unwrap();
+    let child = unsafe { w.invoke(make, &[8, 10]) }.unwrap()[1];
+    assert_eq!(unsafe { w.invoke(read, &[child]) }.unwrap()[1], 8);
+    check_argument_vectors(&files);
+    check_allocation_poll(&files["STACK-ONLY"], None);
+    check_allocation_poll(&files["STACK-ONLY"], Some(&files["STACK-ONLY-T2"]));
+    check_profile(&files);
+    check_pruned_ssa(&files);
+    check_assigned(&files);
+    check_list_leaves(&files);
+    check_inline_recovery(&files);
+    check_grouped_inline(&files);
+    check_osr(&files);
+    check_suspended_callers(&files);
+    check_dynamic_exit(&files);
+    check_revoked_catch(&files);
+    let mut loops = Window::reserve(1).unwrap();
+    check_spill_publication(&files);
+    let base = loops
+        .install(verify(&files["SPILL-CHAIN-T1"]).unwrap())
+        .unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["SPILL-CHAIN-T2"]).unwrap(), base, &[])
+        .unwrap();
+    pressure::check(&mut loops, [base, hot]);
+    let base = loops.install(verify(&files["PREFIX-T1"]).unwrap()).unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["PREFIX-T2"]).unwrap(), base, &[])
+        .unwrap();
+    pressure::prefix(&mut loops, [base, hot]);
+    let base = loops.install(verify(&files["ROTATE-T1"]).unwrap()).unwrap();
+    let [off, on] = ["ROTATE-OFF", "ROTATE-ON"].map(|key| {
+        loops
+            .install_specialized(verify(&files[key]).unwrap(), base, &[])
+            .unwrap()
+    });
+    rotation::check(&mut loops, [base, off, on]);
+    let base = loops.install(verify(&files["GROUP-T1"]).unwrap()).unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["GROUP-T2"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::grouped(&mut loops, [base, hot], false);
+    let profiled = loops
+        .install_specialized(verify(&files["GROUP-PROFILE"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::grouped(&mut loops, [base, profiled], true);
+    let base = loops
+        .install(verify(&files["ENTRY-BASE"]).unwrap())
+        .unwrap();
+    let [scalar, group, high, spill] = ["ENTRY-SCALAR", "ENTRY-GROUP", "ENTRY-HIGH", "ENTRY-SPILL"]
+        .map(|key| {
+            loops
+                .install_specialized(verify(&files[key]).unwrap(), base, &[])
+                .unwrap()
+        });
+    rotation::entry_guards(&mut loops, [base, scalar, group]);
+    rotation::entry_guards(&mut loops, [base, high, spill]);
+    let base = loops
+        .install(verify(&files["EXTREME-T1"]).unwrap())
+        .unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["EXTREME-T2"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::extremes(&mut loops, [base, hot]);
+    let base = loops.install(verify(&files["BOUND-T1"]).unwrap()).unwrap();
+    let hot = loops
+        .install_specialized(verify(&files["BOUND-T2"]).unwrap(), base, &[])
+        .unwrap();
+    rotation::changing_bound(&mut loops, [base, hot]);
+    check_callable_identity(&files);
+    closures::check(|w, id| {
+        w.install(verify(&files[&format!("CLOSURE-{id}")]).unwrap())
+            .unwrap()
+    });
+    check_publication(&files);
+    check_active_poll(&files);
+    check_exit_records(&files);
+    check_assigned_guards(&files);
+    check_guard_chain(&files);
+    check_ssa(&files["SSA"], &files["ADD"]);
+    check_offset(&files["SSA"], &files["ADD"]);
+    check_library(&files["WHEN"], &files["UNLESS"]);
+    check_kernels(&files);
+    check_declared(&files);
+    check_loop_codegen(&files);
+    check_unroll(&files);
+    let mut floats = Window::reserve(1).unwrap();
+    let mut bindings = Window::with_symbols(1, 1).unwrap();
+    let scopes =
+        ["PROGV-T1", "PROGV-T2"].map(|key| bindings.install(verify(&files[key]).unwrap()).unwrap());
+    single::progv(&mut bindings, &scopes);
+    let reads =
+        ["U16LE-T1", "U16LE-T2"].map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::u16le(&mut floats, &reads);
+    let products = ["PRODUCT-T1", "PRODUCT-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::products(&mut floats, &products);
+    let shifts =
+        ["SHIFT-T1", "SHIFT-T2"].map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::right_shifts(&mut floats, &shifts);
+    let chars = ["CHARACTER-T1", "CHARACTER-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::characters(&mut floats, &chars);
+    let sums = ["GENERIC-HOMES", "GENERIC-0", "GENERIC-1", "GENERIC-2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::generic_sum(&mut floats, &sums);
+    let before = hit_counts(&floats, sums[0], 3);
+    let after = hit_counts(&floats, sums[3], 3);
+    eprintln!("Generic +/- (instructions, frame accesses) {before:?} -> {after:?}");
+    assert!(after.0 < before.0 && after.1 < before.1);
+    // Run unspecialized arithmetic directly, without a guard exit to T1.
+    let mut numbers = Window::reserve(1).unwrap();
+    let nil = numbers.conses.nil();
+    let min = 1usize << 63;
+    let max = min - 2;
+    for (side, name) in ["NUMERIC-LEFT", "NUMERIC-RIGHT"].iter().enumerate() {
+        let handler = numbers.install(verify(&files[*name]).unwrap()).unwrap();
+        numbers.bind(0, handler).unwrap();
+        let id = numbers
+            .install(verify(&files["GENERIC-LINKED"]).unwrap())
+            .unwrap();
+        assert_eq!(hit_counts(&numbers, id, 3), after);
+        for (inputs, operands) in [
+            ([max, 2, 0], [max, 2]),
+            ([min, 0, 2], [min, 2]),
+            ([nil, 6, 0], [nil, 6]),
+            ([4, 6, nil], [10, nil]),
+        ] {
+            // Trusted fixture and tagged fixnums or NIL. The probe returns
+            // one of the two original operands instead of signalling.
+            let result = unsafe { numbers.invoke_values(id, &inputs, None) }.unwrap();
+            assert_eq!(result, [operands[side]]);
+        }
+    }
+    let ratios = ["RATIONAL-T1", "RATIONAL-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::rationals(&mut floats, &ratios);
+    let complexes = ["COMPLEX-T1", "COMPLEX-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::complexes(&mut floats, &complexes);
+    let doubles = ["F64-CAST-T1", "F64-CAST-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::doubles(&mut floats, &doubles);
+    let casts = ["F32-CAST-T1", "F32-CAST-T2"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::casts(&mut floats, &casts);
+    let ids = ["F32-TEMPLATE", "F32-SSA", "F32-ASSIGNED"]
+        .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    let base = floats
+        .install(verify(&files["F32-EXIT-T1"]).unwrap())
+        .unwrap();
+    let exit = floats
+        .install_specialized(verify(&files["F32-EXIT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    single::check(&mut floats, &ids, exit);
+    let pressure = [
+        "F32-PRESSURE-T1",
+        "F32-PRESSURE-0",
+        "F32-PRESSURE-1",
+        "F32-PRESSURE-2",
+    ]
+    .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    let reuse = [
+        "F32-REUSE-T1",
+        "F32-REUSE-0",
+        "F32-REUSE-1",
+        "F32-REUSE-2",
+        "F32-REUSE-3",
+        "F32-REUSE-4",
+    ]
+    .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::reuse(&mut floats, &reuse);
+    single::pressure(&mut floats, &pressure);
+    check_source(
+        &files["BIAS-FORM"],
+        &files["WITH-BIAS"],
+        &files["ADD"],
+        &files["EXAMPLE"],
+        &files["ENDPOINTS"],
+    );
+    for (key, compact) in [("caller", false), ("compact-caller", true)] {
+        check_linkage(
+            &files["add1"],
+            &files["add2"],
+            files[key].clone(),
+            &files["wrong"],
+            compact,
+        );
+    }
+    for (key, compact) in [("record65535", true), ("record65536", false)] {
+        let object = &files[key];
+        assert_eq!(object[51] & 128 != 0, compact);
+        verify(object).unwrap();
+    }
+    let mut changes = Window::reserve(1).unwrap();
+    for (body, expected) in [(&files["BEFORE-CHANGE"], 6), (&files["AFTER-CHANGE"], 18)] {
+        let f = changes.install(verify(body).unwrap()).unwrap();
+        // Constant-returning seed functions with no calls or memory reads.
+        unsafe {
+            assert_eq!(changes.invoke(f, &[]).unwrap()[1], expected);
+        }
+    }
+}
+
+fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    for n in [7, 8, 9, 382, 383, 384, 385, 1021] {
+        let id = w
+            .install(verify(&files[&format!("CLEAR-{n}")]).unwrap())
+            .unwrap();
+        let code = w.text(id).unwrap();
+        assert_eq!(code.windows(3).any(|b| b == [0xf3, 0x48, 0xab]), n >= 384);
+        assert_eq!(
+            code.windows(3).any(|b| b == [0x0f, 0x57, 0xc0]),
+            (8..384).contains(&n)
+        );
+        for args in [&[42, 84][..], &[42][..]] {
+            // The poll walks all tagged homes including the unused ones.
+            let result = unsafe { w.invoke_values(id, args, Some(&mut [])) }.unwrap();
+            assert_eq!(
+                result,
+                [
+                    42,
+                    if args.len() == 2 { 84 } else { 0 },
+                    args.len() * 2,
+                    0,
+                    0
+                ]
+            );
+        }
+    }
+    let rest = w.install(verify(&files["CLEAR-REST"]).unwrap()).unwrap();
+    w.bind(0, rest).unwrap();
+    let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
+    let invoke = w.install(verify(&files["CLOSURE-542"]).unwrap()).unwrap();
+    // Capture a value in the home next to the count. The first incoming
+    // argument has to survive until the rest packet is saved.
+    let closure = unsafe { w.invoke_values(make, &[24], None) }.unwrap()[0];
+    let result = unsafe { w.invoke_values(invoke, &[closure, 36], Some(&mut [])) }.unwrap();
+    assert_eq!(result, [24, 36, 2, 0]);
+}
+
+fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact: bool) {
+    // Fresh compiler units share RX pages. A later live install must start
+    // on its own page and preserve both the old code and the linkage cell.
+    let mut packed = Window::link_compiler(
+        vec![verify(one).unwrap(), verify(&caller).unwrap()],
+        0,
+        &[],
+        0,
+        &[],
+    )
+    .unwrap();
+    let first = packed.entry(0).unwrap();
+    let second = packed.entry(1).unwrap();
+    assert_eq!(
+        second - first,
+        packed.text(0).unwrap().len().next_multiple_of(16)
+    );
+    assert_eq!(first / 4096, second / 4096);
+    check_rx(second);
+    // SAFETY: These fixtures only call the verified fixnum leaf in slot 0.
+    unsafe {
+        assert_eq!(packed.invoke(1, &[80]), Ok([3, 84, 82, 80]));
+        let next = packed.install(verify(two).unwrap()).unwrap();
+        assert_eq!(packed.entry(next).unwrap() % 4096, 0);
+        packed.bind(0, next).unwrap();
+        assert_eq!(packed.invoke(1, &[80]), Ok([3, 88, 84, 80]));
+        assert_eq!(packed.invoke(0, &[80]).unwrap()[1], 82);
+    }
+    drop(packed);
+    for end in 0..caller.len() {
+        assert!(verify(&caller[..end]).is_err());
+    }
+    assert_eq!(caller[51] & 128 != 0, compact);
+    for index in [0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14] {
+        let mut bad = caller.clone();
+        bad[index * 4..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(verify(&bad).is_err(), "word {index}");
+    }
+    let word = |i: usize| u32::from_le_bytes(caller[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+    if compact {
+        let first_return = 60 + 5 * (word(12) & 0x7fff_ffff);
+        let first_resume = first_return + 4 * word(13);
+        for at in [51, 60, 62, first_return, first_resume + 2, first_resume + 8] {
+            let mut bad = caller.clone();
+            bad[at] ^= if at == 51 { 128 } else { 255 };
+            assert!(verify(&bad).is_err(), "byte {at}");
+        }
+    } else {
+        let first_return = 15 + 3 * word(12);
+        let first_resume = first_return + word(13);
+        for (index, value) in [
+            (15, u32::MAX as usize),
+            (16, u32::MAX as usize),
+            (17, u32::MAX as usize),
+            (18, word(15)), // overlapping patch fields
+            (first_return, word(first_return) + 1),
+            (first_resume + 1, 3),                          // unsupported phase
+            (first_resume + 5, word(first_resume + 5) - 1), // before the store completes
+            (first_resume + 6, word(first_resume)),         // duplicate resume key
+        ] {
+            let mut bad = caller.clone();
+            bad[index * 4..][..4].copy_from_slice(&(value as u32).to_le_bytes());
+            assert!(verify(&bad).is_err(), "word {index}");
+        }
+    }
+    let mut window = Window::reserve(1).unwrap();
+    assert_eq!(
+        window.install(verify(&caller).unwrap()),
+        Err(LoadError::Undefined(0))
+    );
+    let first = window.install(verify(one).unwrap()).unwrap();
+    window.bind(0, first).unwrap();
+    let id = window.install(verify(&caller).unwrap()).unwrap();
+    let meta = window.metadata(id).unwrap();
+    assert_eq!(meta.definition, 2);
+    assert_eq!(meta.returns.len(), 2);
+    assert_eq!(
+        meta.resumes
+            .iter()
+            .filter(|s| s.phase == Phase::AfterCall)
+            .map(|s| s.operation)
+            .collect::<Vec<_>>(),
+        [10, 11]
+    );
+    check_rx(window.entry(id).unwrap());
+    let fail = window.install(verify(wrong).unwrap()).unwrap();
+    // The test emitter produces only bounded leaf arithmetic and two calls
+    // with tagged fixnums. No fixture can collect or escape the test window.
+    unsafe {
+        assert_eq!(window.invoke(id, &[80]), Ok([3, 84, 82, 80]));
+        assert_eq!(window.invoke(id, &[]), Err(1));
+        assert_eq!(window.invoke(fail, &[]), Err(1));
+        assert_eq!(
+            window.invoke(first, &[i64::MAX as usize - 1]).unwrap()[1],
+            (-2isize) as usize
+        );
+        let second = window.install(verify(two).unwrap()).unwrap();
+        window.bind(0, second).unwrap();
+        assert_eq!(window.invoke(id, &[80]), Ok([3, 88, 84, 80]));
+        assert_eq!(window.invoke(first, &[80]).unwrap()[1], 82);
+    }
+}
+
+fn check_rx(pc: usize) {
+    let maps = fs::read_to_string("/proc/self/maps").unwrap();
+    assert!(maps.lines().any(|line| {
+        let (start, end) = line
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .split_once('-')
+            .unwrap();
+        (usize::from_str_radix(start, 16).unwrap()..usize::from_str_radix(end, 16).unwrap())
+            .contains(&pc)
+            && line.contains(" r-xp ")
+    }));
+}
+
+fn check_source(helper: &[u8], expander: &[u8], add: &[u8], example: &[u8], endpoints: &[u8]) {
+    let mut w = Window::reserve(2).unwrap();
+    let helper = w.install(verify(helper).unwrap()).unwrap();
+    w.bind(0, helper).unwrap();
+    let expander = w.install(verify(expander).unwrap()).unwrap();
+    let add = w.install(verify(add).unwrap()).unwrap();
+    w.bind(1, add).unwrap();
+    let example = w.install(verify(example).unwrap()).unwrap();
+    let endpoints = w.install(verify(endpoints).unwrap()).unwrap();
+    let nil = w.conses.nil();
+    let last = w.conses.cons(14, nil).unwrap();
+    let args = w.conses.cons(90, last).unwrap();
+    let form = w.conses.cons(92, args).unwrap();
+    // Trusted seed source, acyclic calls, small bounded allocation and
+    // initialized tags. The expander copies opaque operator and value words.
+    unsafe {
+        let expansion = w.invoke(expander, &[form, nil]).unwrap()[1];
+        let (op, tail) = w.conses.fields(expansion).unwrap();
+        let (value, tail) = w.conses.fields(tail).unwrap();
+        assert_eq!((op, value, w.conses.fields(tail)), (90, 14, Some((6, nil))));
+        assert_eq!(w.invoke(expander, &[args, nil]), Err(1));
+        assert_eq!(w.invoke(example, &[68]).unwrap()[1], 84);
+        assert_eq!(w.invoke(example, &[0]).unwrap()[1], 16);
+        assert_eq!(w.invoke(example, &[nil]).unwrap()[1], (-14isize) as usize);
+        assert_eq!(w.invoke(example, &[i64::MAX as usize - 1]), Err(4));
+        assert_eq!(w.invoke(endpoints, &[0]), Err(2));
+        let pair = w.invoke(endpoints, &[nil]).unwrap()[1];
+        let (head, tail) = w.conses.fields(pair).unwrap();
+        assert_eq!((head, w.conses.fields(tail)), (nil, Some((nil, nil))));
+        while w.conses.cons(0, nil).is_some() {}
+        assert_eq!(w.invoke(endpoints, &[nil]), Err(3));
+    }
+}
+
+fn check_library(when: &[u8], unless: &[u8]) {
+    let mut missing = Window::reserve(1).unwrap();
+    assert_eq!(
+        missing.install(verify(when).unwrap()),
+        Err(LoadError::Bounds)
+    );
+    let mut w = Window::with_symbols(0, 2).unwrap();
+    let nil = w.conses.nil();
+    // Host asserts this pool order from the seed library before writing code.
+    let if_symbol = w.symbol(0).unwrap();
+    let progn = w.symbol(1).unwrap();
+    assert_ne!(if_symbol, progn);
+    let end = w.conses.cons(6, nil).unwrap();
+    let body = w.conses.cons(4, end).unwrap();
+    let args = w.conses.cons(2, body).unwrap();
+    let whole = w.conses.cons(nil, args).unwrap();
+    for (bytes, inverted) in [(when, false), (unless, true)] {
+        let expander = w.install(verify(bytes).unwrap()).unwrap();
+        // Each trusted library expander receives a proper list. The operator
+        // is unused and all newly constructed lists stay in this window.
+        let expansion = unsafe { w.invoke(expander, &[whole, nil]) }.unwrap()[1];
+        let (head, rest) = w.conses.fields(expansion).unwrap();
+        let (test, rest) = w.conses.fields(rest).unwrap();
+        let (yes, rest) = w.conses.fields(rest).unwrap();
+        let (no, end) = w.conses.fields(rest).unwrap();
+        assert_eq!((head, test, end), (if_symbol, 2, nil));
+        let (active, inactive) = if inverted { (no, yes) } else { (yes, no) };
+        assert_eq!(inactive, nil);
+        assert_eq!(w.conses.fields(active), Some((progn, body)));
+    }
+}
+
+fn check_offset(bytes: &[u8], add: &[u8]) {
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = w
+        .install_at_offset(verify(add).unwrap(), None, &[], 4095)
+        .unwrap();
+    w.bind(0, leaf).unwrap();
+    assert_eq!(w.entry(leaf).unwrap() % 4096, 4095);
+    assert_eq!(
+        w.install_at_offset(verify(bytes).unwrap(), None, &[], 4096),
+        Err(LoadError::Bounds)
+    );
+    let base = w.install(verify(bytes).unwrap()).unwrap();
+    let id = w
+        .install_at_offset(verify(bytes).unwrap(), Some(base), &[], 17)
+        .unwrap();
+    assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
+    // The same trusted caller and callee as check_ssa, crossing an RX page.
+    assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
+}
+
+fn check_grouped_inline(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = w.install(body("GROUP-LEAF")).unwrap();
+    w.bind(0, leaf).unwrap();
+    let caller = w.install(body("GROUP-CALLER")).unwrap();
+    let hot = w
+        .install_specialized(body("GROUP-INLINE"), caller, &[leaf])
+        .unwrap();
+    let mut root = [w.conses.vector(12, 2).unwrap()];
+    for n in 0..=12 {
+        let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 6], Some(&mut root)) }.unwrap();
+        assert_eq!(got, [6 + 2 * n, 2 * n, root[0]]);
+        assert_eq!(w.last_deopts, 0);
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for i in 4..8 {
+        assert!(w.conses.store_element(root[0], i, half));
+        let got = unsafe { w.invoke_values(hot, &[22, root[0], 6], None) }.unwrap();
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(got[0]) },
+            Some((27, 2))
+        );
+        assert_eq!(&got[1..], &[22, root[0]]);
+        assert_eq!(w.last_deopts, 1);
+        assert!(w.conses.store_element(root[0], i, 2));
+        let seed = (isize::MAX as usize - 1) - i * 2;
+        assert_eq!(unsafe { w.invoke(hot, &[22, root[0], seed]) }, Err(4));
+        assert_eq!(w.last_deopts, 1);
+    }
+    let sub = w.install(body("GROUP-NEW")).unwrap();
+    w.bind(0, sub).unwrap();
+    for n in [1, 11] {
+        let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
+        assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
+        assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    for id in [341, 342] {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let child = w.install(body("BRANCH-340")).unwrap();
+        w.bind(0, child).unwrap();
+        let caller = w.install(body(&format!("BRANCH-{id}"))).unwrap();
+        let replacement = w.install(body("BRANCH-NEW")).unwrap();
+        let hot = w
+            .install_specialized(body(&format!("BRANCH-HOT-{id}")), caller, &[child])
+            .unwrap();
+        branching::check(&mut w, hot, replacement, id == 342);
+    }
+    let mut w = Window::with_symbols(3, 1).unwrap();
+    // Inline recovery must reenter the exact instrumented parents.
+    // The trampoline skips the sampler when resuming the pending CALL.
+    let leaf = w.install(body("SAMPLED-33")).unwrap();
+    w.bind(1, leaf).unwrap();
+    let mid = w.install(body("SAMPLED-32")).unwrap();
+    w.bind(0, mid).unwrap();
+    let root = w.install(body("SAMPLED-31")).unwrap();
+    w.bind(2, root).unwrap();
+    let job = w
+        .begin_compilation(2, root, &[(0, mid), (1, leaf)])
+        .unwrap();
+    let hot = w.install_compilation(&job, body("PATH-HOT-0")).unwrap();
+    w.promote(job, hot).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    let values = unsafe { w.invoke_values(root, &[half, 6], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(
+        unsafe { egcl_runtime::data::rational_parts(values[0]) },
+        Some((3, 2))
+    );
+    assert_eq!(&values[1..], &[6, 2, 6]);
+    assert!(
+        w.drain_profiles()
+            .iter()
+            .all(|(site, row)| site.kind != egcl_runtime::abi::PROFILE_CALL || row.heat == 0)
+    );
+
+    let mut w = Window::with_symbols(3, 1).unwrap();
+    let leaf = w.install(body("PATH-33")).unwrap();
+    w.bind(1, leaf).unwrap();
+    let middle = w.install(body("PATH-32")).unwrap();
+    w.bind(0, middle).unwrap();
+    let base = w.install(body("PATH-31")).unwrap();
+    let new_mid = w.install(body("PATH-NEW-MIDDLE")).unwrap();
+    let new_leaf = w.install(body("PATH-NEW-LEAF")).unwrap();
+    let obj = &files["PATH-HOT-0"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let start = obj.len() - word(44);
+    let fix = (60..60 + 12 * word(48))
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::INLINE_CALL as usize)
+        .unwrap();
+    let jump = start + word(fix);
+    let child = jump + 28;
+    // Private entry address, child prologue, copy bounds and frame stride.
+    for at in [
+        jump - 19,
+        child,
+        child + 8,
+        child + 21,
+        child + 34,
+        jump + 20,
+        jump + 24,
+    ] {
+        let mut bad = obj.clone();
+        bad[at] ^= 1;
+        assert!(verify(&bad).is_err(), "offset {at}");
+    }
+    // Valid encoding but wrong revision, continuation, packet shape or arity.
+    for at in [jump + 8, fix + 8, jump + 19, jump + 16] {
+        let mut bad = obj.clone();
+        bad[at] ^= if at == jump + 19 {
+            128
+        } else if at == jump + 8 {
+            2
+        } else {
+            1
+        };
+        assert_eq!(
+            w.install_specialized(verify(&bad).unwrap(), base, &[middle, leaf]),
+            Err(LoadError::Resume)
+        );
+    }
+    assert!(
+        w.install_specialized(body("PATH-HOT-0"), base, &[middle, new_leaf])
+            .is_err()
+    );
+    let half = w.numbers.rational(1, 2).unwrap();
+    let caller = w.install(body("PROFILE-CALLER")).unwrap();
+    let selected = w
+        .install_specialized(body("PROFILE-INLINE"), caller, &[leaf])
+        .unwrap();
+    publication::check(&mut w, caller, leaf, new_leaf, selected);
+    assert!(w.metadata(selected).unwrap().returns.is_empty());
+    for (arg, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
+        let result = unsafe { w.invoke_values(selected, &[arg], None) }.unwrap();
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(result[0]) },
+            Some(expected)
+        );
+        assert_eq!(&result[1..], &[2]);
+        assert_eq!(w.last_deopts, exits);
+    }
+    w.bind(1, new_leaf).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(selected, &[4], None) }.unwrap(),
+        [84, 0]
+    );
+    assert_eq!(w.last_deopts, 1);
+    w.bind(1, leaf).unwrap();
+    for key in ["PATH-HOT-0", "PATH-HOT-1", "PATH-HOT-2"] {
+        let hot = w
+            .install_specialized(body(key), base, &[middle, leaf])
+            .unwrap();
+        assert!(w.metadata(hot).unwrap().returns.is_empty());
+        for (arg, expected, exits) in [(4, (3, 1), 0), (half, (3, 2), 1)] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(8);
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(hot, &[arg, old], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, exits, "{key}");
+            assert_eq!(values.len(), 4);
+            assert_eq!(
+                unsafe { egcl_runtime::data::rational_parts(values[0]) },
+                Some(expected)
+            );
+            assert_ne!(values[1], old);
+            assert_eq!(values[1], values[3]);
+            assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
+            assert_eq!(values[2], 2);
+        }
+        assert_eq!(
+            unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) },
+            Err(4)
+        );
+        assert_eq!(w.last_deopts, 1);
+        // A miss before entering either callee resumes its caller's
+        // original lookup. The new leaf does not perform the increment.
+        w.bind(1, new_leaf).unwrap();
+        assert_eq!(
+            unsafe { w.invoke_values(hot, &[4, 6], Some(&mut [])) }.unwrap(),
+            [84, 6, 0, 6]
+        );
+        assert_eq!(w.last_deopts, 1);
+        w.bind(1, leaf).unwrap();
+        w.bind(0, new_mid).unwrap();
+        assert_eq!(
+            unsafe { w.invoke_values(hot, &[4, 6], Some(&mut [])) }.unwrap(),
+            [6, 4, 0, 6]
+        );
+        assert_eq!(w.last_deopts, 1);
+        w.bind(0, middle).unwrap();
+    }
+}
+
+fn check_spill_publication(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(body("WEIGHT-T1")).unwrap();
+    w.bind(0, base).unwrap();
+    let left = w.install_specialized(body("WEIGHT-0"), base, &[]).unwrap();
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let right = w.install_compilation(&job, body("WEIGHT-1")).unwrap();
+    for id in [left, right] {
+        assert!(
+            w.metadata(id).unwrap().frame.tagged_end > w.metadata(base).unwrap().frame.tagged_end
+        );
+    }
+    branching::pressure(&mut w, [base, left, right]);
+    w.promote(job, right).unwrap();
+    assert_eq!(w.entry(base), w.entry(right));
+    branching::pressure(&mut w, [base]);
+}
+
+fn check_callable_identity(files: &HashMap<String, Vec<u8>>) {
+    let bytes = &files["INVOKE"];
+    let call = bytes.windows(3).position(|b| b == [0xff, 0x50, 5]).unwrap();
+    let resolver = bytes
+        .windows(4)
+        .position(|b| b == [0x49, 0x3b, 0x47, 32])
+        .unwrap();
+    for index in [
+        call - 7,
+        call - 6,
+        call + 2,
+        resolver,
+        resolver + 23,
+        resolver + 33,
+    ] {
+        let mut bad = bytes.clone();
+        bad[index] ^= 1;
+        assert!(verify(&bad).is_err());
+    }
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::with_symbols(2, 2).unwrap();
+    let symbol = w.symbol(0).unwrap();
+    w.link_symbol(0, 1).unwrap();
+    assert_eq!(w.link_symbol(0, 0), Err(LoadError::Format));
+    assert_eq!(w.link_symbol(1, 2), Err(LoadError::Bounds));
+    assert_eq!(w.link_symbol(2, 0), Err(LoadError::Bounds));
+    let leaf = w.install(body("add1")).unwrap();
+    w.bind(0, leaf).unwrap();
+    let base = w.install(body("REBIND-INNER-T1")).unwrap();
+    w.bind(1, base).unwrap();
+    let load = w.install(body("CAPTURE")).unwrap();
+    let invoke = w.install(body("INVOKE")).unwrap();
+    let capture = |w: &mut Window| unsafe { w.invoke_values(load, &[], None).unwrap()[0] };
+    let call = |w: &mut Window, f| unsafe { w.invoke_values(invoke, &[f, 0], None).unwrap() };
+    let saved = capture(&mut w);
+    assert_eq!(call(&mut w, symbol), [4]);
+    let job = w.begin_compilation(1, base, &[(0, leaf)]).unwrap();
+    let hot = w.install_compilation(&job, body("REBIND-INNER")).unwrap();
+    w.promote(job, hot).unwrap();
+    assert_eq!(w.entry(base), w.entry(hot));
+    assert_eq!(capture(&mut w), saved);
+    assert_eq!(call(&mut w, saved), [4]);
+    w.bind(1, leaf).unwrap();
+    let fresh = capture(&mut w);
+    assert_ne!(fresh, saved);
+    assert_eq!(call(&mut w, saved), [4]);
+    assert_eq!(call(&mut w, fresh), [2]);
+    assert_eq!(call(&mut w, symbol), [2]);
+
+    let base = w.install(body("CLOSURE-541")).unwrap();
+    w.bind(0, base).unwrap();
+    let make = w.install(body("CLOSURE-540")).unwrap();
+    let apply = w.install(body("CLOSURE-552")).unwrap();
+    let saved = unsafe { w.invoke_values(make, &[42], None).unwrap()[0] };
+    let run = |w: &mut Window| unsafe { w.invoke_values(apply, &[saved, 12], None).unwrap() };
+    assert_eq!(run(&mut w), [42, 12]);
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let hot = w.install_compilation(&job, body("CLOSURE-HOT")).unwrap();
+    w.promote(job, hot).unwrap();
+    assert_eq!(run(&mut w), [12, 42]);
+}
+
+fn check_publication(files: &HashMap<String, Vec<u8>>) {
+    check_direct_recursion(files);
+    check_frameless_return(files);
+    check_sparse_return_maps(files);
+    check_register_result(files);
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(3).unwrap();
+    let old = w.install(body("add1")).unwrap();
+    let replacement = w.install(body("add2")).unwrap();
+    w.bind(0, old).unwrap();
+    let base = w.install(body("ACTIVE-POLL-T1")).unwrap();
+    w.bind(1, base).unwrap();
+    let original = w.entry(base);
+    let snapshot = |w: &Window| w.begin_compilation(1, base, &[(0, old)]).unwrap();
+    let install = |w: &mut Window| {
+        w.install_specialized(body("ACTIVE-POLL"), base, &[])
+            .unwrap()
+    };
+    // Force the owner to replace and restore a dependency while the
+    // worker holds the job. No code pointer or managed root crosses threads.
+    let job = snapshot(&w);
+    let (send, recv) = std::sync::mpsc::sync_channel(0);
+    let worker = std::thread::spawn(move || {
+        recv.recv().unwrap();
+        job
+    });
+    w.bind(0, replacement).unwrap();
+    w.bind(0, old).unwrap();
+    send.send(()).unwrap();
+    let late = worker.join().unwrap();
+    assert_eq!(
+        w.install_compilation(&late, body("ACTIVE-POLL")),
+        Err(LoadError::Stale)
+    );
+    let first = install(&mut w);
+    assert_eq!(w.promote(late, first), Err(LoadError::Stale));
+    let missing = w.begin_compilation(1, base, &[]).unwrap();
+    assert_eq!(w.promote(missing, first), Err(LoadError::Stale));
+    assert_eq!(w.entry(base), original);
+    let valid = snapshot(&w);
+    w.bind(2, replacement).unwrap(); // unrelated changes do not invalidate
+    w.promote(valid, first).unwrap();
+    let second = install(&mut w);
+    w.promote(snapshot(&w), second).unwrap();
+    assert_eq!(w.entry(base), w.entry(second));
+    let late = snapshot(&w);
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(base, &[4, 4, 6], &mut [], second, 0, replacement) }.unwrap();
+    assert!(changed);
+    assert_eq!(result.unwrap(), [4, 6]);
+    assert_eq!(w.last_deopts, 1);
+    for id in [base, first, second] {
+        assert_eq!(w.entry(id), original);
+    }
+    w.bind(0, old).unwrap();
+    let third = install(&mut w);
+    assert_eq!(w.promote(late, third), Err(LoadError::Stale));
+    assert_eq!(w.promote(snapshot(&w), first), Err(LoadError::Stale));
+    assert_eq!(w.promote(snapshot(&w), second), Err(LoadError::Stale));
+    let mut foreign = Window::reserve(1).unwrap();
+    assert_eq!(foreign.promote(snapshot(&w), third), Err(LoadError::Stale));
+    w.promote(snapshot(&w), third).unwrap();
+    assert_eq!(w.entry(base), w.entry(third));
+    // Replace the revocable body with an independent body. Invalidating
+    // the retired version must leave the newer callable entry intact.
+    let independent = w.begin_compilation(1, base, &[]).unwrap();
+    let newer = w
+        .install_compilation(&independent, body("ACTIVE-POLL-T1"))
+        .unwrap();
+    w.promote(independent, newer).unwrap();
+    w.bind(0, replacement).unwrap();
+    assert_eq!(w.entry(third), original);
+    assert_eq!(w.entry(base), w.entry(newer));
+    assert_ne!(w.entry(newer), original);
+    // A delayed guard miss for an older version cannot demote a newer one.
+    assert_eq!(w.demote(third), Err(LoadError::Stale));
+    assert_eq!(w.entry(base), w.entry(newer));
+    let pending = w.begin_compilation(1, base, &[]).unwrap();
+    w.demote(newer).unwrap();
+    assert_eq!(w.entry(base), original);
+    assert_eq!(w.demote(newer), Err(LoadError::Stale));
+    assert_eq!(w.promote(pending, newer), Err(LoadError::Stale));
+    assert_eq!(w.demote(base), Err(LoadError::Resume));
+}
+
+fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let obj = &files["ACTIVE-POLL"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let rows = 60 + 12 * word(48) + 4 * word(52);
+    let after = (rows..rows + 12 * word(56))
+        .step_by(12)
+        .find(|i| word(i + 4) == 2)
+        .unwrap();
+    let landing = obj.len() - word(44) + word(after + 8);
+    // Incorrect site, packet phase, shifted PC or damaged transfer check.
+    for (at, v) in [
+        (after, 9),
+        (after + 4, 1),
+        (after + 8, obj[after + 8] ^ 1),
+        (landing - 8, 0),
+    ] {
+        let mut bad = obj.clone();
+        bad[at] = v;
+        assert!(verify(&bad).is_err());
+    }
+    for name in ["POLL", "CONS"] {
+        let mut w = Window::reserve(1).unwrap();
+        let old = w.install(body("add1")).unwrap();
+        let new = w.install(body("add2")).unwrap();
+        w.bind(0, old).unwrap();
+        let t1 = w.install(body(&format!("ACTIVE-{name}-T1"))).unwrap();
+        let hot = w
+            .install_specialized(body(&format!("ACTIVE-{name}")), t1, &[])
+            .unwrap();
+        for id in [t1, hot] {
+            let meta = w.metadata(id).unwrap();
+            assert!(meta.resumes.iter().any(|r| r.operation == 1
+                && r.phase == Phase::AfterPoll
+                && r.pc == meta.polls[0] + 8));
+        }
+        w.conses = egcl_runtime::heap::ConsSpace::new(2);
+        let root = w.conses.cons(22, 44).unwrap();
+        w.conses.cons(0, 0).unwrap(); // Force the allocation slow path.
+        let (result, changed) =
+            unsafe { w.invoke_rebinding(hot, &[root, root, root], &mut [], hot, 0, new) }.unwrap();
+        assert!(changed);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(w.entry(hot), w.entry(t1));
+        let values = result.unwrap();
+        let moved = values[0];
+        assert_ne!(moved, root);
+        assert_eq!(w.conses.fields(moved), Some((22, 44)));
+        // A repeated poll would promote the survivor. The slow path
+        // must still allocate precisely one new pair with updated fields.
+        if name == "CONS" {
+            assert_eq!(w.conses.fields(values[1]), Some((moved, moved)));
+            assert_eq!(w.conses.nursery_bytes(), 32);
+        } else {
+            assert_eq!(values[1], moved);
+            assert_eq!(w.conses.nursery_bytes(), 16);
+        }
+    }
+}
+
+fn check_revoked_catch(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::reserve(2).unwrap();
+    let thrower = w.install(body("REBIND-THROW")).unwrap();
+    let replacement = w.install(body("add2")).unwrap();
+    for (t1, t2) in [
+        ("REBIND-CATCH-T1", "REBIND-CATCH-T2"),
+        ("REBIND-CLEANUP-T1", "REBIND-CLEANUP-T2"),
+    ] {
+        w.bind(1, thrower).unwrap();
+        let base = w.install(body(t1)).unwrap();
+        let hot = w.install_specialized(body(t2), base, &[]).unwrap();
+        let (values, changed) =
+            unsafe { w.invoke_rebinding(hot, &[4], &mut [], thrower, 1, replacement) }.unwrap();
+        assert!(changed);
+        assert_eq!(values.unwrap(), [4, 4]);
+        assert_eq!(w.last_deopts, 1, "exceptional return bypassed revocation");
+    }
+}
+
+fn check_dynamic_exit(files: &HashMap<String, Vec<u8>>) {
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let mut w = Window::with_symbols(3, 1).unwrap();
+    let old = w.install(body("REBIND-LEAF")).unwrap();
+    let new = w.install(body("add2")).unwrap();
+    let escape = w.install(body("EXIT-ESCAPE")).unwrap();
+    w.bind(0, old).unwrap();
+    w.bind(1, escape).unwrap();
+    let base = w.install(body("EXIT-SHADOW-T1")).unwrap();
+    let hot = w
+        .install_specialized(body("EXIT-SHADOW"), base, &[])
+        .unwrap();
+    w.bind(2, hot).unwrap();
+    let owner = w.install(body("EXIT-OWNER")).unwrap();
+    // The discarded local copies cannot keep either the binding value
+    // or the lexical target alive. The call publishes exactly one +1.
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(owner, &[], &mut [], old, 0, new) }.unwrap();
+    assert!(changed);
+    assert_eq!(w.last_deopts, 1);
+    let values = result.unwrap();
+    assert_eq!(w.conses.fields(values[0]), Some((10, 10)));
+    assert_eq!(values[1..], [12, 20]);
+    // Re-enter with fresh control records. The shadow must unwind again,
+    // and only the replacement +2 may affect the second delivered value.
+    let values = unsafe { w.invoke_values(owner, &[], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(w.conses.fields(values[0]), Some((10, 10)));
+    assert_eq!(values[1..], [14, 20]);
+}
+
+fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["REBIND-INNER"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let barriers: Vec<_> = (60..60 + 12 * word(48))
+        .step_by(12)
+        .filter(|i| word(i + 4) == egcl_runtime::abi::RETURN_BARRIER as usize)
+        .collect();
+    assert_eq!(barriers.len(), 2);
+    let fix = barriers[0];
+    let pos = obj.len() - word(44) + word(fix);
+    // Corrupt the branch condition, source operation and valid landing.
+    for at in [pos + 8, fix + 8, fix + 20] {
+        let mut bad = obj.clone();
+        bad[at] ^= 1;
+        assert!(verify(&bad).is_err());
+    }
+    let body = |name: &str| verify(&files[name]).unwrap();
+    let install = |w: &mut Window, name: &str| {
+        let t1 = w.install(body(&format!("REBIND-{name}-T1"))).unwrap();
+        let hot = w
+            .install_specialized(body(&format!("REBIND-{name}")), t1, &[])
+            .unwrap();
+        (t1, hot)
+    };
+    let mut w = Window::reserve(3).unwrap();
+    assert_eq!(w.install(body("REBIND-INNER")), Err(LoadError::Resume));
+    let old = w.install(body("REBIND-LEAF")).unwrap();
+    let new = w.install(body("add2")).unwrap();
+    w.bind(0, old).unwrap();
+    let (base, inner) = install(&mut w, "INNER");
+    w.bind(1, inner).unwrap();
+    let (slow, outer) = install(&mut w, "OUTER");
+    let entries = (w.entry(inner), w.entry(outer));
+    // An unrelated binding and an idempotent write leave both versions live.
+    w.bind(2, new).unwrap();
+    w.bind(0, old).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(outer, &[0], Some(&mut [])) },
+        Ok(vec![6])
+    );
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(entries, (w.entry(inner), w.entry(outer)));
+    // The first addition is still +1. Both subsequent calls see +2.
+    let result = unsafe { w.invoke_rebinding(outer, &[0], &mut [], old, 0, new) }.unwrap();
+    assert_eq!(result, (Ok(vec![10]), true));
+    assert_eq!(w.last_deopts, 2);
+    assert_eq!(w.entry(inner), w.entry(base));
+    assert_eq!(w.entry(outer), w.entry(slow));
+    assert_eq!(
+        unsafe { w.invoke_values(outer, &[0], Some(&mut [])) },
+        Ok(vec![12])
+    );
+    assert_eq!(w.last_deopts, 0);
+    // Restoring the old callable does not resurrect invalidated code.
+    w.bind(0, old).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(outer, &[0], Some(&mut [])) },
+        Ok(vec![6])
+    );
+    assert_eq!(w.entry(outer), w.entry(slow));
+
+    let producer = w.install(body("REBIND-PRODUCER")).unwrap();
+    w.bind(0, producer).unwrap();
+    let (_, caller) = install(&mut w, "VALUES");
+    w.conses = egcl_runtime::heap::ConsSpace::new(8);
+    let root = w.conses.cons(14, 22).unwrap();
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(caller, &[root], &mut [], producer, 0, new) }.unwrap();
+    assert!(changed);
+    let values = result.unwrap();
+    assert_eq!(values.len(), 130);
+    assert!(values.iter().all(|v| *v == values[0]));
+    assert_ne!(values[0], root);
+    assert_eq!(w.conses.fields(values[0]), Some((14, 22)));
+    assert_eq!(w.last_deopts, 1);
+
+    let fail = w.install(body("REBIND-FAIL")).unwrap();
+    w.bind(0, fail).unwrap();
+    let (base, caller) = install(&mut w, "INNER");
+    assert_eq!(
+        unsafe { w.invoke_rebinding(caller, &[0], &mut [], fail, 0, new) }.unwrap(),
+        (Err(4), true)
+    );
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(w.entry(caller), w.entry(base));
+}
+
+fn check_register_result(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let callee = w.install(verify(&files["RESULT-PAIR"]).unwrap()).unwrap();
+    w.bind(0, callee).unwrap();
+    let base = w.install(verify(&files["RESULT-T1"]).unwrap()).unwrap();
+    let generic = w
+        .install(verify(&files["RESULT-GENERIC"]).unwrap())
+        .unwrap();
+    let exit = || verify(&files["RESULT-EXIT"]).unwrap();
+    // A canonical T1 continuation accepts a forced exit. A register
+    // continuation would read an uninitialized register at the same PC.
+    let resumed = w.install_specialized(exit(), base, &[]).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(resumed, &[6, 8], None) }.unwrap(),
+        [14]
+    );
+    assert_eq!(w.last_deopts, 1);
+    assert!(w.install_specialized(exit(), generic, &[]).is_err());
+    assert_eq!(
+        unsafe { w.invoke_values(generic, &[6, 8], None) }.unwrap(),
+        [14]
+    );
+    let obj = &files["RESULT-T2"];
+    let hot = w
+        .install_specialized(verify(obj).unwrap(), base, &[])
+        .unwrap();
+    let meta = w.metadata(hot).unwrap();
+    let resume = meta
+        .resumes
+        .iter()
+        .find(|r| r.primary_register.is_some())
+        .unwrap();
+    assert_eq!(resume.operation, 1);
+    let end = obj.len() - w.text(hot).unwrap().len() + resume.pc as usize;
+    // Neither a different source/destination nor a mismatched record
+    // can establish the promised result at the after-call PC.
+    for (pos, bit) in [(end - 1, 1), (end - 1, 8), (end - 3, 1)] {
+        let mut bad = obj.clone();
+        bad[pos] ^= bit;
+        assert!(verify(&bad).is_err());
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (args, expected, exits) in [([6, 8], 14, 0), ([half, half], 2, 1)] {
+        let result = unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(result, [expected]);
+        assert_eq!(w.last_deopts, exits);
+    }
+}
+
+fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["ROOT-CALLER"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    assert_eq!(word(52), 0x8000_0002);
+    let masks = 60 + 12 * word(48) + 8;
+    for (pos, value) in [(52, 2u32), (masks, 16), (masks + 4, 1 << 31)] {
+        let mut bad = obj.clone();
+        bad[pos..pos + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(verify(&bad).is_err());
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let poll = w.install(verify(&files["ROOT-POLL"]).unwrap()).unwrap();
+    w.bind(0, poll).unwrap();
+    let caller = w.install(verify(obj).unwrap()).unwrap();
+    assert_eq!(w.metadata(caller).unwrap().return_masks, [2, 4]);
+    let dense = w.install(verify(&files["ROOT-DENSE"]).unwrap()).unwrap();
+    assert!(w.metadata(dense).unwrap().return_masks.is_empty());
+    let nil = w.conses.nil();
+    let x = w.conses.cons(42, nil).unwrap();
+    let y = w.conses.cons(84, nil).unwrap();
+    let results = unsafe { w.invoke_values(caller, &[x, y], Some(&mut [])) }.unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(w.conses.fields(results[0]), Some((42, nil)));
+    assert_eq!(w.conses.fields(results[1]), Some((84, nil)));
+
+    let base = w.install(verify(&files["ROOT-EXIT-T1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["ROOT-EXIT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(w.metadata(hot).unwrap().return_masks, [2]);
+    let half = w.numbers.rational(1, 2).unwrap();
+    let pair = w.conses.cons(86, nil).unwrap();
+    let results = unsafe { w.invoke_values(hot, &[half, pair], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(w.conses.fields(results[0]), Some((86, nil)));
+    assert_eq!(results[1], 2); // 1/2 + 1/2 as a tagged fixnum
+
+    let base = w.install(verify(&files["ROOT-WIDE-T1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["ROOT-WIDE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(w.metadata(hot).unwrap().return_masks, [0xc001_0000]);
+    let text = w.text(hot).unwrap();
+    // MOVLPS at -128 and -240 must each stop just before a live home.
+    assert!(text.windows(4).any(|b| b == [0x0f, 0x13, 0x45, 0x80]));
+    assert!(
+        text.windows(7)
+            .any(|b| b == [0x0f, 0x13, 0x85, 0x10, 0xff, 0xff, 0xff])
+    );
+    for (arg, expected, exits) in [(2, 4, 0), (half, 2, 1)] {
+        let pair = w.conses.cons(88, nil).unwrap();
+        let results = unsafe { w.invoke_values(hot, &[arg, pair], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, exits);
+        assert_eq!(w.conses.fields(results[0]), Some((88, nil)));
+        assert_eq!(results, [results[0], results[0], results[0], expected]);
+    }
+}
+
+fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["EARLY-SIX"];
+    let start = obj.len() - u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize;
+    let prefix = &obj[start..start + 28];
+    assert_eq!(&prefix[26..], &[0xf8, 0xc3]);
+    // Bad arity, wrong targets, mismatched TEST and CMP registers,
+    // odd tagged literal, invalid return register, count and carry.
+    for (at, value) in [
+        (3, 5),
+        (5, 0),
+        (7, 0xff),
+        (11, 1),
+        (14, 0xfa),
+        (15, 3),
+        (16, 0x74),
+        (17, 0),
+        (20, 0xd8),
+        (22, 2),
+        (26, 0xf9),
+        (27, 0x90),
+    ] {
+        let mut bad = obj.clone();
+        bad[start + at] = value;
+        assert!(verify(&bad).is_err(), "accepted prefix corruption at {at}");
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let id = w.install(verify(obj).unwrap()).unwrap();
+    let mut args = [0, 42, 4, 6, (-6isize) as usize, 84];
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [84]);
+    assert_eq!(unsafe { w.invoke(id, &args[..5]) }, Err(1));
+    assert_eq!(unsafe { w.invoke(id, &[0; 7]) }, Err(1));
+    args[4] = (-4isize) as usize;
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [42]);
+    args[4] = w.numbers.rational(-5, 2).unwrap();
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [84]);
+    args[4] = w.numbers.rational(-3, 2).unwrap();
+    assert_eq!(unsafe { w.invoke_values(id, &args, None) }.unwrap(), [42]);
+
+    let mut w = Window::reserve(1).unwrap();
+    // T2 omits the literal's frame store on a split entry. Have the
+    // failure probe return the original RHS to check reconstruction.
+    let right = w.install(verify(&files["NUMERIC-RIGHT"]).unwrap()).unwrap();
+    w.bind(0, right).unwrap();
+    let linked = w.install(verify(&files["EARLY-LINKED"]).unwrap()).unwrap();
+    args[4] = w.conses.nil();
+    assert_eq!(
+        unsafe { w.invoke_values(linked, &args, None) }.unwrap(),
+        [(-4isize) as usize]
+    );
+
+    let id = w.install(verify(&files["EARLY-LIVE"]).unwrap()).unwrap();
+    let literal = (-4isize) as usize;
+    let fraction = w.numbers.rational(-3, 2).unwrap();
+    for argument in [0, fraction] {
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[argument], None) }.unwrap(),
+            [literal]
+        );
+    }
+}
+
+fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let other = w.install(verify(&files["SELF-OTHER"]).unwrap()).unwrap();
+    w.bind(0, other).unwrap();
+    let base = w.install(verify(&files["OFFSET-T1"]).unwrap()).unwrap();
+    w.bind(0, base).unwrap();
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let hot = w
+        .install_compilation(&job, verify(&files["OFFSET-T2"]).unwrap())
+        .unwrap();
+    w.promote(job, hot).unwrap();
+    let arg = (-2isize) as usize; // tagged -1
+    assert_eq!(
+        unsafe { w.invoke_values(hot, &[arg], None) }.unwrap(),
+        [198]
+    );
+    assert_eq!(w.last_deopts, 0);
+    // The stale direct call must resume with 99 already in its home.
+    w.bind(0, other).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(hot, &[arg], None) }.unwrap(),
+        [202]
+    );
+    assert_eq!(w.last_deopts, 1);
+
+    let obj = &files["SELF-T2"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let fix = (60..60 + 12 * word(48))
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::SELF_SLOT as usize)
+        .unwrap();
+    let end = obj.len() - word(44) + word(fix) + 4;
+    for index in [
+        fix + 8,
+        end - 11, // CALL may skip CMP/JNE only with the exact ECX value
+        end + 3,
+        end + 10,
+        end + 12,
+        end + 17,
+        end + 18,
+        end + 23,
+    ] {
+        let mut bad = obj.clone();
+        bad[index] ^= 1;
+        assert!(
+            verify(&bad).is_err(),
+            "accepted corrupted self call at {index}"
+        );
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let other = w.install(verify(&files["SELF-OTHER"]).unwrap()).unwrap();
+    w.bind(0, other).unwrap();
+    let base = w.install(verify(&files["SELF-T1"]).unwrap()).unwrap();
+    w.bind(0, base).unwrap();
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let hot = w.install_compilation(&job, verify(obj).unwrap()).unwrap();
+    w.promote(job, hot).unwrap();
+    assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 0);
+    let result = unsafe { w.invoke_rebinding(base, &[10], &mut [], hot, 0, other) }.unwrap();
+    // Resume at (self 4) with the new binding, which adds two.
+    assert_eq!(result, (Ok(vec![12]), true));
+    assert_eq!(w.last_deopts, 1);
+    w.bind(0, base).unwrap();
+    assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 0);
+    // Same callable, different installed entry. Entering a pinned old
+    // body must resume the original call and pick up the new entry.
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let newer = w.install_compilation(&job, verify(obj).unwrap()).unwrap();
+    w.promote(job, newer).unwrap();
+    assert_eq!(unsafe { w.invoke(hot, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(unsafe { w.invoke(base, &[10]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 0);
+}
+
+fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    // Only the tag checks can fail in (if (< n 2) (+ n 1) (- n 2)).
+    let mut bounded = Window::reserve(1).unwrap();
+    let base = bounded
+        .install(verify(&files["REAL-BOUND-T1"]).unwrap())
+        .unwrap();
+    let hot = bounded
+        .install_specialized(verify(&files["REAL-BOUND-T2"]).unwrap(), base, &[])
+        .unwrap();
+    let half = bounded.numbers.rational(1, 2).unwrap();
+    let five_halves = bounded.numbers.rational(5, 2).unwrap();
+    let min = isize::MIN as usize;
+    let max = isize::MAX as usize - 1;
+    for (arg, expected) in [(min, min + 2), (2, 4), (4, 0), (max, max - 4)] {
+        assert_eq!(unsafe { bounded.invoke(hot, &[arg]) }.unwrap()[1], expected);
+        assert_eq!(bounded.last_deopts, 0);
+    }
+    for (arg, expected) in [(half, (3, 2)), (five_halves, (1, 2))] {
+        let got = unsafe { bounded.invoke(hot, &[arg]) }.unwrap()[1];
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(got) },
+            Some(expected)
+        );
+        assert_eq!(bounded.last_deopts, 1);
+    }
+    // Recovery lives after the final return. Neither the other ADD
+    // nor the physically nearest resume point owns the first exit.
+    let chain = &files["CHAIN-PROVED"];
+    let word = |i: usize| u32::from_le_bytes(chain[i..i + 4].try_into().unwrap());
+    let record = (60..60 + 12 * word(48) as usize)
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE && word(i + 8) == 1)
+        .unwrap();
+    for wrong in [2u32, 3] {
+        let mut bad = chain.clone();
+        bad[record + 8..record + 12].copy_from_slice(&wrong.to_le_bytes());
+        assert!(matches!(verify(&bad), Err(LoadError::Resume)));
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["CHAIN-T1"]).unwrap()).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    for (name, expected_tests) in [("CHAIN-CHECKED", 2), ("CHAIN-PROVED", 0)] {
+        let obj = verify(&files[name]).unwrap();
+        assert_eq!(obj.frame_exits(), 2);
+        let hot = w.install_specialized(obj, base, &[]).unwrap();
+        let pc = |site| {
+            w.metadata(hot)
+                .unwrap()
+                .resumes
+                .iter()
+                .find(|r| r.operation == site && r.phase == Phase::Before)
+                .unwrap()
+                .pc as usize
+        };
+        let text = &w.text(hot).unwrap()[pc(2)..pc(3)];
+        let ops: Vec<_> = Decoder::new(64, text, DecoderOptions::NONE)
+            .into_iter()
+            .map(|ins| ins.mnemonic())
+            .collect();
+        assert_eq!(
+            ops.iter().filter(|&&m| m == Mnemonic::Test).count(),
+            expected_tests
+        );
+        assert!(ops.contains(&Mnemonic::Jo));
+        assert!(!ops.contains(&Mnemonic::Jno));
+        assert!(!ops.contains(&Mnemonic::Jmp));
+        eprintln!(
+            "{name} second add has {} instructions, {expected_tests} tag tests",
+            ops.len()
+        );
+        assert_eq!(unsafe { w.invoke(hot, &[10, 4]) }.unwrap()[1], 18);
+        assert_eq!(w.last_deopts, 0);
+        assert_eq!(unsafe { w.invoke(hot, &[10, half]) }.unwrap()[1], 12);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(
+            unsafe { w.invoke(hot, &[isize::MAX as usize - 3, 2]) },
+            Err(4)
+        );
+        assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["GUARD-T1"]).unwrap()).unwrap();
+    let half = w.numbers.rational(1, 2).unwrap();
+    for key in ["GUARD-0", "GUARD-1", "GUARD-2", "GUARD-PROFILE"] {
+        let guarded_sub = usize::from(key != "GUARD-PROFILE");
+        let obj = verify(&files[key]).unwrap();
+        assert_eq!(obj.frame_exits(), 1 + guarded_sub);
+        let hot = w.install_specialized(obj, base, &[]).unwrap();
+        for (a, b, c, expected, exits) in [
+            (10, 6, 2, (7, 1), 0),
+            (half, 6, 2, (5, 2), 1),
+            (10, half, 2, (9, 2), 1),
+            (10, 6, half, (15, 2), guarded_sub),
+        ] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(hot, &[a, b, c, old], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, exits, "{key}");
+            assert_eq!(values.len(), 2);
+            assert_eq!(
+                unsafe { egcl_runtime::data::rational_parts(values[0]) },
+                Some(expected)
+            );
+            assert_ne!(old, values[1]);
+            assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
+        }
+        for (args, exits) in [
+            ([isize::MAX as usize - 1, 2, 0, 0], 1),
+            ([isize::MIN as usize, 0, 2, 0], guarded_sub),
+        ] {
+            assert_eq!(unsafe { w.invoke(hot, &args) }, Err(4));
+            assert_eq!(w.last_deopts, exits);
+        }
+    }
+}
+
+fn check_exit_records(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["EXIT-0"];
+    let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
+    let fix = (60..60 + 12 * word(48))
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE as usize)
+        .unwrap();
+    let jump = obj.len() - word(44) + word(fix);
+    // Wrong opcode, adjustment, phase, site and legacy relocation.
+    for (at, v) in [
+        (jump - 21, 0),
+        (jump - 18, 0),
+        (fix + 4, 19),
+        (fix + 8, 8),
+        (fix + 4, 4),
+    ] {
+        let mut bad = obj.clone();
+        bad[at] = v;
+        assert!(verify(&bad).is_err());
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["ASSIGN-T1"]).unwrap()).unwrap();
+    let mut wrong = obj.clone();
+    wrong[jump - 5] = 6; // Five and six homes both round to 48 bytes.
+    assert_eq!(
+        w.install_specialized(verify(&wrong).unwrap(), base, &[]),
+        Err(LoadError::Resume)
+    );
+    assert_eq!(w.install(verify(obj).unwrap()), Err(LoadError::Resume));
+    let leaf = w.install(verify(&files["add1"]).unwrap()).unwrap();
+    w.bind(0, leaf).unwrap();
+    let single = w.install(verify(&files["PRIMARY-T1"]).unwrap()).unwrap();
+    assert_eq!(
+        w.install_specialized(verify(&files["PACKET-EXIT"]).unwrap(), single, &[]),
+        Err(LoadError::Resume)
+    );
+
+    let t1 = w.install(verify(&files["RANGE-T1"]).unwrap()).unwrap();
+    for key in ["RANGE-EXIT-0", "RANGE-EXIT-1"] {
+        let id = w
+            .install_specialized(verify(&files[key]).unwrap(), t1, &[])
+            .unwrap();
+        for n in [2, 3] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(2, 4).unwrap();
+            let args = [14, 22, old];
+            let values = unsafe { w.invoke_values(id, &args[..n], Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, 1);
+            assert_eq!(values[..2], [58, 2 * n]);
+            if n == 3 {
+                assert_ne!(old, values[2]);
+                assert_eq!(w.conses.fields(values[2]), Some((2, 4)));
+            }
+        }
+    }
+}
+
+// Follow the successful tag checks (all fall through) and skip inline
+// helper blocks. Count the same resume interval in both installed bodies.
+fn hit_counts(w: &Window, id: usize, end: u32) -> (usize, usize) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, Register};
+    let pc = |site| {
+        w.metadata(id)
+            .unwrap()
+            .resumes
+            .iter()
+            .find(|r| r.operation == site && r.phase == Phase::Before)
+            .unwrap()
+            .pc as usize
+    };
+    let bytes = &w.text(id).unwrap()[pc(1)..pc(end)];
+    let mut decoder = Decoder::new(64, bytes, DecoderOptions::NONE);
+    let (mut instructions, mut frame) = (0, 0);
+    while decoder.can_decode() {
+        let ins = decoder.decode();
+        assert!(!ins.is_invalid());
+        instructions += 1;
+        if ins.mnemonic() == Mnemonic::Jmp {
+            let next = ins.near_branch_target();
+            assert!(next >= decoder.ip() && next <= bytes.len() as u64);
+            decoder.set_position(next as usize).unwrap();
+            decoder.set_ip(next);
+        }
+        if ins.memory_base() == Register::RBP {
+            frame += 1;
+        }
+    }
+    (instructions, frame)
+}
+
+fn check_list_leaves(files: &HashMap<String, Vec<u8>>) {
+    let mut counts = Vec::new();
+    for i in 0..5 {
+        let mut w = Window::reserve(1).unwrap();
+        let id = w
+            .install(verify(&files[&format!("LEAF-{i}")]).unwrap())
+            .unwrap();
+        let nil = w.conses.nil();
+        for tail in [nil, 42] {
+            let next = w.conses.cons(18, tail).unwrap();
+            let head = w.conses.cons(14, next).unwrap();
+            assert_eq!(
+                unsafe { w.invoke(id, &[head, 66]) }.unwrap(),
+                [3, 14, if tail == nil { 18 } else { nil }, 66]
+            );
+        }
+        assert_eq!(
+            unsafe { w.invoke(id, &[nil, 66]) }.unwrap(),
+            [3, nil, nil, 66]
+        );
+        assert!(unsafe { w.invoke(id, &[42, 66]) }.is_err());
+        counts.push(hit_counts(&w, id, 6));
+    }
+    eprintln!("List prefix (instructions, frame accesses) {counts:?}");
+    assert!(counts[4].0 < counts[0].0);
+    assert!(counts[4].1 < counts[0].1);
+}
+
+fn check_assigned(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["REMAT-T1"]).unwrap()).unwrap();
+    let exit = w
+        .install_specialized(verify(&files["REMAT-EXIT"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(
+        unsafe { w.invoke(exit, &[]) }.unwrap()[1],
+        (-2isize) as usize
+    );
+    assert_eq!(w.last_deopts, 1);
+    for key in [
+        "ASSIGN-T1",
+        "ASSIGN-0",
+        "ASSIGN-1",
+        "ASSIGN-2",
+        "ASSIGN-3",
+        "EXIT-0",
+        "EXIT-1",
+        "EXIT-2",
+        "EXIT-3",
+    ] {
+        let mut w = Window::reserve(1).unwrap();
+        let exit = key.starts_with("EXIT-");
+        let obj = verify(&files[key]).unwrap();
+        let id = if exit {
+            let t1 = w.install(verify(&files["ASSIGN-T1"]).unwrap()).unwrap();
+            let id = w.install_specialized(obj, t1, &[]).unwrap();
+            if key == "EXIT-0" {
+                assert!(w.metadata(id).unwrap().frame.size > w.metadata(t1).unwrap().frame.size);
+            }
+            id
+        } else {
+            w.install(obj).unwrap()
+        };
+        assert_eq!(w.metadata(id).unwrap().polls.len(), 1);
+        for (x, y) in [(0isize, 0isize), (-1, 127), (7, 103), (127, 0), (8, 9)] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(22, 44).unwrap();
+            let args = [(x * 2) as usize, (y * 2) as usize, old];
+            // One live cons, rooted only by generated code across a moving poll.
+            let [count, sum, diff, moved] =
+                unsafe { w.invoke_with_gc(id, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(w.last_deopts, usize::from(exit));
+            assert_eq!(count, 3);
+            assert_eq!(sum, (2 * ((x & 127) + (y & 127))) as usize, "{key}");
+            assert_eq!(diff, (2 * ((x & 127) - (y & 127))) as usize, "{key}");
+            assert_ne!(moved, old, "{key}");
+            assert_eq!(w.conses.fields(moved), Some((22, 44)));
+        }
+    }
+    for (name, leaf) in [("PRIMARY", "add1"), ("PACKET", "LONG")] {
+        let mut w = Window::reserve(1).unwrap();
+        let f = w.install(verify(&files[leaf]).unwrap()).unwrap();
+        w.bind(0, f).unwrap();
+        let t1 = w
+            .install(verify(&files[&format!("{name}-T1")]).unwrap())
+            .unwrap();
+        let id = w
+            .install_specialized(verify(&files[&format!("{name}-EXIT")]).unwrap(), t1, &[])
+            .unwrap();
+        if name == "PRIMARY" {
+            assert_eq!(unsafe { w.invoke_values(id, &[12], None) }.unwrap(), [14]);
+        } else {
+            w.conses = egcl_runtime::heap::ConsSpace::new(2);
+            let old = w.conses.cons(22, 44).unwrap();
+            let values = unsafe { w.invoke_values(id, &[old], Some(&mut [])) }.unwrap();
+            assert_eq!(values.len(), 130);
+            assert_ne!(values[0], old);
+            assert!(values.iter().all(|v| *v == values[0]));
+            assert_eq!(w.conses.fields(values[0]), Some((22, 44)));
+        }
+        assert_eq!(w.last_deopts, 1);
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let leaf = w.install(verify(&files["ASSIGN-POLL"]).unwrap()).unwrap();
+    w.bind(0, leaf).unwrap();
+    let caller = w
+        .install(verify(&files["ASSIGN-PRESSURE"]).unwrap())
+        .unwrap();
+    w.conses = egcl_runtime::heap::ConsSpace::new(8);
+    let mut args = [0, 6, 0, 0, 0, 0];
+    for (i, root) in args[2..].iter_mut().enumerate() {
+        *root = w.conses.cons(2 * i, 14).unwrap();
+    }
+    // All four conses survive three leaf polls solely via the calling frame.
+    let values = unsafe { w.invoke_values(caller, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(values.len(), 5);
+    assert_eq!(values[0], 6);
+    for (i, moved) in values[1..].iter().enumerate() {
+        assert_ne!(*moved, args[i + 2]);
+        assert_eq!(w.conses.fields(*moved), Some((2 * i, 14)));
+    }
+    for key in ["TIED-T1", "TIED-0", "TIED-1", "TIED-2"] {
+        let id = w.install(verify(&files[key]).unwrap()).unwrap();
+        for x in 0usize..128 {
+            for y in [0usize, 7, 63, 127] {
+                // Bounded tagged arithmetic, no allocation or external references.
+                let result = unsafe { w.invoke(id, &[2 * x, 2 * y]) }.unwrap();
+                let value = 4 * (y as isize - 2 * x as isize);
+                assert_eq!((result[0], result[1]), (1, value as usize), "{key}");
+            }
+        }
+    }
+}
+
+fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let [base, off, on, folded] =
+        ["RANGES-T1", "RANGES-OFF", "RANGES-ON", "SELECT-FOLD"].map(|key| {
+            let body = w.install(verify(&files[key]).unwrap()).unwrap();
+            assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+            body
+        });
+    for x in [isize::MIN, -2, 0, 2, isize::MAX - 3, isize::MAX - 1] {
+        // Each body takes one tagged fixnum and increments it after a poll.
+        let args = [x as usize];
+        let expected = unsafe { w.invoke_values(base, &args, None) };
+        assert_eq!(expected.is_err(), x == isize::MAX - 1);
+        for body in [off, on, folded] {
+            assert_eq!(unsafe { w.invoke_values(body, &args, None) }, expected);
+        }
+    }
+    assert_eq!(files["SELECT-T1"], files["SELECT-OFF"]);
+    let [checked, selected] = ["SELECT-OFF", "SELECT-ON"].map(|key| {
+        let body = w.install(verify(&files[key]).unwrap()).unwrap();
+        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+        body
+    });
+    assert!(w.text(selected).unwrap().len() < w.text(checked).unwrap().len());
+    for x in -256isize..256 {
+        let expected = (1 << 30) - ((((x & 255) - 65) * 2) & 127) + 3;
+        for body in [checked, selected] {
+            // Each function masks one tagged input before the bounded arithmetic.
+            let result = unsafe { w.invoke(body, &[(x * 2) as usize]) }.unwrap();
+            assert_eq!((result[0], result[1]), (1, (expected * 2) as usize));
+        }
+    }
+    for key in ["LOOP-PLAIN", "LOOP-PADDED"] {
+        let body = w.install(verify(&files[key]).unwrap()).unwrap();
+        assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
+        for n in [-1isize, 0, 1, 127] {
+            // The loop polls before each signed comparison with the tagged limit.
+            let result = unsafe { w.invoke(body, &[0, (2 * n) as usize]) }.unwrap();
+            assert_eq!((result[0], result[1]), (1, (2 * n.max(0)) as usize));
+        }
+    }
+    for case in ["DIAMOND", "IRREDUCIBLE", "PREHEADER"] {
+        let mut window = Window::reserve(1).unwrap();
+        for suffix in ["-T1", "-ORACLE", ""] {
+            let body = window
+                .install(verify(&files[&format!("{case}{suffix}")]).unwrap())
+                .unwrap();
+            for x in -12isize..=12 {
+                for y in -12isize..=12 {
+                    let expected = if case == "DIAMOND" {
+                        if x == y { 8 } else { 7 }
+                    } else {
+                        x.max(y)
+                    };
+                    let args = [(x * 2) as usize, (y * 2) as usize];
+                    // Generated leaf code uses two bounded tagged fixnums and no polls.
+                    let result = unsafe { window.invoke(body, &args) }.unwrap();
+                    assert_eq!(
+                        (result[0], result[1]),
+                        (1, (expected * 2) as usize),
+                        "{case}{suffix} {x} {y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn check_ssa(bytes: &[u8], add: &[u8]) {
+    let mut w = Window::reserve(1).unwrap();
+    let add = w.install(verify(add).unwrap()).unwrap();
+    w.bind(0, add).unwrap();
+    let id = w.install(verify(bytes).unwrap()).unwrap();
+    let meta = w.metadata(id).unwrap();
+    assert_eq!(meta.definition, 42);
+    assert!(
+        meta.resumes
+            .iter()
+            .any(|r| r.phase == Phase::AfterCall && r.operation == 5)
+    );
+    // The fixture computes X + (2 + 3) via a single bounded direct call.
+    unsafe {
+        for x in -1000isize..=1000 {
+            assert_eq!(
+                w.invoke(id, &[(x * 2) as usize]).unwrap()[1],
+                ((x + 5) * 2) as usize
+            );
+        }
+        assert_eq!(w.invoke(id, &[i64::MAX as usize - 1]), Err(4));
+    }
+}
+
+fn check_moving_gc(files: &HashMap<String, Vec<u8>>) {
+    for (name, caller) in [
+        ("POLL-BASE", "POLL-OUTER"),
+        ("POLL-SSA", "POLL-OUTER"),
+        ("POLL-BASE", "POLL-INVOKE-T2"),
+        ("POLL-SSA", "POLL-INVOKE"),
+    ] {
+        let bytes = &files[name];
+        let mut w = Window::reserve(1).unwrap();
+        let inner = w.install(verify(bytes).unwrap()).unwrap();
+        assert_eq!(w.metadata(inner).unwrap().polls.len(), 1);
+        w.bind(0, inner).unwrap();
+        let outer = w.install(verify(&files[caller]).unwrap()).unwrap();
+        let pair = w.conses.cons(42, 84).unwrap();
+        let hash = w.conses.identity_hash(pair);
+        let mut external = [pair];
+        // The inner function polls with both frames fully mapped. The only
+        // live host alias is in external. Re-read it after every call.
+        unsafe {
+            for (offset, expected) in [(16, 84), (0, 42)] {
+                let before = external[0];
+                let [count, inside, outside, allocated] = w
+                    .invoke_with_gc(outer, &[before, offset], Some(&mut external))
+                    .unwrap();
+                assert_ne!(external[0], before);
+                assert_eq!((count, inside, outside), (3, expected, expected));
+                assert_eq!(w.conses.fields(allocated), Some((expected, external[0])));
+                assert_eq!(w.conses.identity_hash(external[0]), hash);
+            }
+            let old = external[0];
+            assert_eq!(
+                w.invoke_with_gc(outer, &[old, 32], Some(&mut external)),
+                Err(2)
+            );
+            assert_eq!(old, external[0]);
+        }
+    }
+}
+
+fn check_allocation_poll(bytes: &[u8], optimized: Option<&[u8]>) {
+    let mut w = Window::reserve(1).unwrap();
+    w.conses = egcl_runtime::heap::ConsSpace::new(2);
+    let id = w.install(verify(bytes).unwrap()).unwrap();
+    let id = match optimized {
+        Some(body) => w
+            .install_specialized(verify(body).unwrap(), id, &[])
+            .unwrap(),
+        None => id,
+    };
+    let old = w.conses.cons(2, 4).unwrap();
+    let hash = w.conses.identity_hash(old);
+    w.conses.cons(6, 8).unwrap(); // unreachable
+    // Only one live argument, exclusively in the mapped native frame.
+    // No external root can keep it alive or supply a corrected address.
+    let [n, pair, moved, _] = unsafe { w.invoke_with_gc(id, &[old], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, usize::from(optimized.is_some()));
+    assert_eq!(n, 2);
+    assert_ne!(moved, old);
+    assert_eq!(w.conses.fields(old), None);
+    assert_eq!(w.conses.fields(moved), Some((2, 4)));
+    assert_eq!(w.conses.fields(pair), Some((moved, 32)));
+    assert_eq!(w.conses.identity_hash(moved), hash);
+
+    for old_capacity in [0, 1] {
+        w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(1, old_capacity);
+        let mut root = [w.conses.cons(2, 4).unwrap()];
+        let old = root[0];
+        // The entire nursery survives. Promotion can fail only after the
+        // first copy has updated the roots, even on the transfer path.
+        let result = unsafe { w.invoke_with_gc(id, &[old], Some(&mut root)) };
+        assert_ne!(root[0], old);
+        assert_eq!(w.conses.fields(root[0]), Some((2, 4)));
+        if old_capacity == 0 {
+            assert_eq!(result, Err(3));
+        } else {
+            assert_eq!(result.unwrap()[2], root[0]);
+        }
+    }
+
+    // The high bit in the sole map PC distinguishes the active poll from a
+    // suspended named call. Corrupt it without changing any instruction.
+    let mut corrupt = bytes.to_vec();
+    let count = u32::from_le_bytes(bytes[48..52].try_into().unwrap()) as usize;
+    corrupt[60 + count * 12 + 3] ^= 0x80;
+    assert!(verify(&corrupt).is_err());
+}
+
+fn check_kernels(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::rational_parts;
+    for tier in ["BASE", "SSA", "SPLIT", "SPEC"] {
+        let mut w = Window::reserve(1).unwrap();
+        let body = |name: &str, suffix: &str| verify(&files[&format!("{name}-{suffix}")]).unwrap();
+        let inc = w.install(body("BENCH-INC", "BASE")).unwrap();
+        w.bind(0, inc).unwrap();
+        let replacement = w.install(body("REPLACEMENT", "BASE")).unwrap();
+        let install = |w: &mut Window, name: &str| {
+            if matches!(tier, "BASE" | "SSA") {
+                return w.install(body(name, tier)).unwrap();
+            }
+            let baseline = w.install(body(name, "BASE")).unwrap();
+            assert_eq!(
+                w.install_specialized(body(name, tier), inc, &[inc]),
+                Err(LoadError::Resume)
+            );
+            w.install_specialized(body(name, tier), baseline, &[inc])
+                .unwrap()
+        };
+        let named = install(&mut w, "BENCH-NAMED");
+        let arith = install(&mut w, "BENCH-ARITHMETIC");
+        let counted = install(&mut w, "COUNTED");
+        let ordered = install(&mut w, "ORDERED");
+        let v = w.conses.vector(8192, 0).unwrap();
+        for i in 0..8192 {
+            assert!(w.conses.store_element(v, i, (i % 4) * 2));
+        }
+        // Trusted source with bounded calls, tagged arguments, and an array
+        // whose backing allocation lives throughout all native invocations.
+        unsafe {
+            assert_eq!(w.invoke(ordered, &[20]).unwrap()[1], 26);
+            assert_eq!(w.invoke(counted, &[200]).unwrap()[1], 9900);
+            assert_eq!(w.invoke(named, &[0, v]).unwrap()[1], 0);
+            assert_eq!(w.invoke(named, &[32768, v]).unwrap()[1], 49152);
+            assert_eq!(w.last_deopts, 0);
+            if tier == "SPEC" {
+                assert!(w.metadata(named).unwrap().returns.is_empty());
+            }
+            if tier == "SPLIT" {
+                assert_eq!(w.metadata(named).unwrap().returns.len(), 1);
+            }
+            assert_eq!(w.invoke(arith, &[32768, v, 8]).unwrap()[1], 49160);
+            assert_eq!(w.invoke(named, &[2, 0]), Err(2));
+            let empty = w.conses.vector(0, 0).unwrap();
+            assert_eq!(w.invoke(named, &[2, empty]), Err(2));
+            // A speculative length check may fail even for a legal access.
+            // Resume at entry, before any effect, including on a zero-trip loop.
+            let tiny = w.conses.vector(1, 0).unwrap();
+            assert!(w.conses.store_element(tiny, 0, 12));
+            assert_eq!(w.invoke(named, &[2, tiny]).unwrap()[1], 12);
+            if matches!(tier, "SPEC" | "SPLIT") {
+                assert_eq!(w.last_deopts, 1);
+            }
+            assert_eq!(w.invoke(named, &[0, 0]).unwrap()[1], 0);
+            assert_eq!(w.invoke(named, &[4, tiny]), Err(2));
+            let half = w.numbers.rational(1, 2).unwrap();
+            let result = w.invoke(arith, &[4, v, half]).unwrap()[1];
+            assert_eq!(rational_parts(result), Some((3, 2)));
+            // The counter increment is proven safe. The running sum is not.
+            assert_eq!(w.invoke(arith, &[4, v, isize::MAX as usize - 1]), Err(4));
+            if tier == "SPEC" {
+                assert_eq!(w.last_deopts, 1);
+            }
+            assert!(
+                w.conses
+                    .store_element(v, 777, w.numbers.rational(3, 2).unwrap())
+            );
+            for id in [named, arith] {
+                let args = [16384, v, 0];
+                let val = w
+                    .invoke(id, &args[..if id == named { 2 } else { 3 }])
+                    .unwrap()[1];
+                assert_eq!(rational_parts(val), Some((24577, 2)));
+                if tier == "SPEC" {
+                    assert_eq!(w.last_deopts, 1);
+                }
+            }
+            w.bind(0, replacement).unwrap();
+            let val = w.invoke(named, &[16384, v]).unwrap()[1];
+            assert_eq!(rational_parts(val), Some((-24577, 2)));
+            if tier == "SPEC" {
+                assert_eq!(w.last_deopts, 1);
+            }
+        }
+    }
+}
+
+fn check_argument_ranges(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let bytes = &files["RANGE"];
+    let body = verify(bytes).unwrap();
+    assert_eq!(body.argument_counts(), 1..=257);
+    let base = w.install(body).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["RANGE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    assert_eq!(
+        w.install_specialized(verify(&files["OTHER-RANGE"]).unwrap(), base, &[]),
+        Err(LoadError::Resume)
+    );
+    let spill = bytes
+        .windows(4)
+        .position(|b| b == [0x48, 0x89, 0x0c, 0x24])
+        .unwrap();
+    let mut damaged = bytes.clone();
+    damaged[spill + 2] = 0x04;
+    assert!(matches!(verify(&damaged), Err(LoadError::Format)));
+    for target in [base, hot] {
+        assert_eq!(unsafe { w.invoke(target, &[]) }, Err(1));
+        assert_eq!(unsafe { w.invoke(target, &[0; 258]) }, Err(1));
+        let text = w.conses.string("root").unwrap();
+        let object = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[text]).unwrap();
+        let hash = w.conses.identity_hash(object).unwrap();
+        let result = unsafe { w.invoke_values(target, &[object; 7], Some(&mut [])) }.unwrap();
+        let moved = result[1];
+        assert_ne!(object, moved);
+        assert_eq!(result[2], moved);
+        assert_eq!(w.conses.identity_hash(moved), Some(hash));
+        let leaf = w.conses.slot(moved, 0).unwrap();
+        assert_ne!(leaf, text);
+        assert_eq!(w.conses.string_value(leaf).as_deref(), Some("root"));
+        for n in [1, 5, 6, 7, 8, 9, 255, 256, 257] {
+            let cell = w.conses.cons(10, 12).unwrap();
+            let args = vec![cell; n];
+            let result = unsafe { w.invoke_values(target, &args, Some(&mut [])) }.unwrap();
+            let moved = result[1];
+            assert_ne!(moved, cell);
+            assert_eq!(w.conses.fields(moved), Some((10, 12)));
+            let arg = |i| if i < n { moved } else { 0 };
+            assert_eq!(result, [n * 2, moved, arg(6), arg(255), arg(256)]);
+        }
+    }
+}
+
+fn check_argument_vectors(files: &HashMap<String, Vec<u8>>) {
+    for n in [257, 513, 1024] {
+        let mut w = Window::reserve(1).unwrap();
+        let base = w
+            .install(verify(&files[&format!("VECTOR-{n}")]).unwrap())
+            .unwrap();
+        let opt = w
+            .install_specialized(
+                verify(&files[&format!("VECTOR-{n}-T2")]).unwrap(),
+                base,
+                &[],
+            )
+            .unwrap();
+        for target in [base, opt] {
+            let mut args: Vec<_> = (0..n).map(|i| 2 * i).collect();
+            let cell = w.conses.cons(8, 12).unwrap();
+            args[6] = cell;
+            args[n - 1] = cell;
+            let result = unsafe { w.invoke_values(target, &args, Some(&mut [])) }.unwrap();
+            assert_ne!(result[6], cell);
+            assert_eq!(w.conses.fields(result[6]), Some((8, 12)));
+            args[6] = result[6];
+            args[n - 1] = result[6];
+            assert_eq!(result, args);
+            assert_eq!(unsafe { w.invoke(target, &args[..n - 1]) }, Err(1));
+        }
+        if n != 257 {
+            continue;
+        }
+        let padded = w.install(verify(&files["SEVEN-PADDED"]).unwrap()).unwrap();
+        assert_eq!(
+            w.install_specialized(verify(&files["VECTOR-257-T2"]).unwrap(), padded, &[]),
+            Err(LoadError::Resume)
+        );
+        w.bind(0, base).unwrap();
+        let caller = w.install(verify(&files["PACK"]).unwrap()).unwrap();
+        let fast = w
+            .install_specialized(verify(&files["PACK-T2"]).unwrap(), caller, &[])
+            .unwrap();
+        for target in [base, opt] {
+            w.bind(0, target).unwrap();
+            for id in [caller, fast] {
+                for force in [false, true] {
+                    let cell = w.conses.cons(8, 12).unwrap();
+                    let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+                    let result = unsafe { w.invoke_values(id, &[cell], roots) }.unwrap();
+                    assert_eq!(result.len(), n);
+                    assert_eq!(result[6] != cell, force);
+                    assert_eq!(result[6], result[256]);
+                    assert_eq!(w.conses.fields(result[6]), Some((8, 12)));
+                    assert_eq!(
+                        w.last_deopts,
+                        if force {
+                            usize::from(id == fast) + usize::from(target == opt)
+                        } else {
+                            0
+                        }
+                    );
+                    for (i, &v) in result.iter().enumerate() {
+                        if i != 6 && i != 256 {
+                            assert_eq!(v, 2 * i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn check_stack_arguments(files: &HashMap<String, Vec<u8>>) {
+    for n in [7, 8, 127, 128, 255, 256] {
+        let mut w = Window::reserve(1).unwrap();
+        let mut install = |kind: &str| {
+            let name = format!("{kind}-{n}");
+            let base = w.install(verify(&files[&name]).unwrap()).unwrap();
+            if kind == "WIDE" {
+                w.bind(0, base).unwrap();
+            }
+            let opt = w
+                .install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+                .unwrap();
+            [base, opt]
+        };
+        let targets = install("WIDE");
+        let direct = install("DIRECT");
+        let packed = install("PACKED");
+        for (tier, target) in targets.into_iter().enumerate() {
+            w.bind(0, target).unwrap();
+            for caller in direct.into_iter().chain(packed) {
+                for force in [false, true] {
+                    let mut args: Vec<_> = (0..n).map(|i| 2 * i).collect();
+                    let cell = w.conses.cons(18, 20).unwrap();
+                    args[0] = cell;
+                    args[n - 1] = cell;
+                    let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+                    let result = unsafe { w.invoke_values(caller, &args, roots) }.unwrap();
+                    assert_eq!(w.last_deopts, if force { tier } else { 0 });
+                    assert_eq!(result.len(), n);
+                    assert_eq!(result[0] != cell, force);
+                    assert_eq!(w.conses.fields(result[0]), Some((18, 20)));
+                    args[0] = result[0];
+                    args[n - 1] = result[0];
+                    args.reverse();
+                    assert_eq!(result, args);
+                }
+            }
+            let short = vec![0; n - 1];
+            assert_eq!(unsafe { w.invoke(target, &short) }, Err(1));
+        }
+    }
+    let mut bad = files["WIDE-8"].clone();
+    bad[42] = 1; // declared overflow disagrees with arity
+    assert!(verify(&bad).is_err());
+    bad[42] = 0;
+    assert!(verify(&bad).is_err());
+    let mut bad = files["DIRECT-7"].clone();
+    let cleanup = bad
+        .windows(3)
+        .rposition(|v| v == [0x48, 0x8d, 0xa5])
+        .unwrap();
+    bad[cleanup + 3] ^= 16;
+    assert!(verify(&bad).is_err());
+}
+
+fn check_rest(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let initial = w.install(verify(&files["REST-ALL"]).unwrap()).unwrap();
+    w.bind(0, initial).unwrap();
+    let mut install = |name: &str| {
+        let base = w.install(verify(&files[name]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+            .unwrap();
+        [base, hot]
+    };
+    let spread = install("SPREAD-SIX");
+    let all = install("REST-ALL");
+    let seven = install("REST-SEVEN");
+    for id in seven {
+        for n in [7, 8, 255, 256, 257, 513] {
+            w.conses = egcl_runtime::heap::ConsSpace::new(n + 1);
+            let cell = w.conses.cons(42, 44).unwrap();
+            let values = unsafe { w.invoke_values(id, &vec![cell; n], Some(&mut [])) }.unwrap();
+            let mut xs = values[1];
+            if n > 7 {
+                assert_ne!(values[0], cell);
+            }
+            for _ in 7..n {
+                let (item, next) = w.conses.fields(xs).unwrap();
+                assert_eq!(item, values[0]);
+                xs = next;
+            }
+            assert_eq!(xs, w.conses.nil());
+            assert_eq!(w.conses.fields(values[0]), Some((42, 44)));
+        }
+    }
+    for target in all {
+        w.bind(0, target).unwrap();
+        for caller in spread {
+            for n in [4, 6, 7, 256, 257, 65_536, 1_000_000] {
+                if n > 257 && caller != spread[1] {
+                    continue;
+                }
+                let force = n <= 257;
+                w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(
+                    2 * n,
+                    if force { 2 * n } else { 0 },
+                );
+                let nil = w.conses.nil();
+                let mut input = nil;
+                for i in (4..n).rev() {
+                    input = w.conses.cons(i * 2, input).unwrap();
+                }
+                let alias = w.conses.cons(2, 4).unwrap();
+                let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+                let result = unsafe { w.invoke_values(caller, &[alias, input], roots) }.unwrap();
+                let mut xs = result[0];
+                let mut first = 0;
+                for i in 0..n {
+                    let (item, next) = w.conses.fields(xs).unwrap();
+                    match i {
+                        0 => {
+                            first = item;
+                            assert_eq!(w.conses.fields(first), Some((2, 4)));
+                        }
+                        3 => assert_eq!(item, first),
+                        _ => assert_eq!(item, i * 2),
+                    }
+                    xs = next;
+                }
+                assert_eq!(xs, nil);
+            }
+        }
+    }
+}
+
+fn check_apply(files: &HashMap<String, Vec<u8>>) {
+    for optimized in [false, true] {
+        let mut w = Window::reserve(1).unwrap();
+        let six = w.install(verify(&files["SIX"]).unwrap()).unwrap();
+        w.bind(0, six).unwrap();
+        let mut install = |name: &str| {
+            let base = w.install(verify(&files[name]).unwrap()).unwrap();
+            if optimized {
+                w.install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+                    .unwrap()
+            } else {
+                base
+            }
+        };
+        let spread = install("SPREAD-VALUES");
+        let fixed = install("SPREAD-SIX");
+        for count in [4, 6, 36, 37, 255, 256, 257, 65_536, 1_000_000] {
+            // Force every traversal poll only on small heaps. The large
+            // cases exercise growth without repeatedly copying the input.
+            let force = count <= 257;
+            w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(
+                count,
+                if force { count } else { 0 },
+            );
+            let old = w.conses.cons(42, 44).unwrap();
+            let mut xs = w.conses.nil();
+            for i in (4..count).rev() {
+                xs = w.conses.cons(2 * i, xs).unwrap();
+            }
+            let called = unsafe { w.invoke_values(fixed, &[old, xs], None) };
+            if count == 6 {
+                assert_eq!(called.unwrap(), [old, 2, 4, old, 8, 10]);
+            } else {
+                assert_eq!(called, Err(1));
+            }
+            let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+            let values = unsafe { w.invoke_values(spread, &[old, xs], roots) }.unwrap();
+            assert_eq!(values.len(), count);
+            assert_eq!(values[0], values[3]);
+            assert_eq!(w.conses.fields(values[0]), Some((42, 44)));
+            assert_eq!(values[0] != old, force && count > 36);
+            assert_eq!(w.last_deopts, usize::from(optimized && force && count > 36));
+            for (i, value) in values.iter().enumerate() {
+                if i != 0 && i != 3 {
+                    assert_eq!(*value, i * 2);
+                }
+            }
+        }
+    }
+}
+
+fn check_values_list(files: &HashMap<String, Vec<u8>>) {
+    for force in [false, true] {
+        let mut w = Window::reserve(1).unwrap();
+        let base = w.install(verify(&files["VALUES-LIST"]).unwrap()).unwrap();
+        let caller = w
+            .install_specialized(verify(&files["VALUES-LIST-T2"]).unwrap(), base, &[])
+            .unwrap();
+        let original = w.conses.cons(14, 16).unwrap();
+        let mut list = w.conses.nil();
+        for i in (0..130).rev() {
+            let item = if i == 5 || i == 129 { original } else { 2 * i };
+            list = w.conses.cons(item, list).unwrap();
+        }
+        let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+        let values = unsafe { w.invoke_values(caller, &[list], roots) }.unwrap();
+        assert_eq!(w.last_deopts, usize::from(force));
+        assert_eq!(values.len(), 130);
+        assert_eq!(values[5] != original, force);
+        assert_eq!(w.conses.fields(values[5]), Some((14, 16)));
+        for (i, value) in values.iter().enumerate() {
+            assert_eq!(*value, if i == 5 || i == 129 { values[5] } else { 2 * i });
+        }
+
+        // Fail on a zero dotted tail exactly at the helper boundary.
+        let mut dotted = 0;
+        for _ in 0..32 {
+            dotted = w.conses.cons(2, dotted).unwrap();
+        }
+        assert_eq!(unsafe { w.invoke(caller, &[dotted]) }, Err(2));
+
+        // A cycle spanning chunks must be detected even when its anchor moves.
+        let last = w.conses.cons(4, w.conses.nil()).unwrap();
+        let mut cycle = last;
+        for _ in 0..40 {
+            cycle = w.conses.cons(2, cycle).unwrap();
+        }
+        assert!(w.conses.store(last, true, cycle));
+        assert_eq!(
+            unsafe { w.invoke_with_gc(caller, &[cycle], Some(&mut [])) },
+            Err(2)
+        );
+        let nil = w.conses.nil();
+        assert!(
+            unsafe { w.invoke_values(caller, &[nil], None) }
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+fn check_result_list(files: &HashMap<String, Vec<u8>>) {
+    // Deopt either at the loop poll or on the first allocation after
+    // removing an item but before adding it to the partial list.
+    for (force, full) in [(false, false), (true, false), (true, true)] {
+        let mut w = Window::reserve(1).unwrap();
+        if full {
+            w.conses = egcl_runtime::heap::ConsSpace::with_old_capacity(2, 160);
+            w.conses.cons(0, 0).unwrap();
+        }
+        let callee = w.install(verify(&files["LONG"]).unwrap()).unwrap();
+        w.bind(0, callee).unwrap();
+        let base = w.install(verify(&files["DRAIN"]).unwrap()).unwrap();
+        let caller = w
+            .install_specialized(verify(&files["DRAIN-T2"]).unwrap(), base, &[])
+            .unwrap();
+        let old = w.conses.cons(4, 6).unwrap();
+        let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
+        let [count, mut list, _, _] = unsafe { w.invoke_with_gc(caller, &[old], roots) }.unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(w.last_deopts, usize::from(force));
+        let item = w.conses.fields(list).unwrap().0;
+        assert_eq!(item != old, force);
+        assert_eq!(w.conses.fields(item), Some((4, 6)));
+        for _ in 0..130 {
+            let (head, tail) = w.conses.fields(list).unwrap();
+            assert_eq!(head, item);
+            list = tail;
+        }
+        assert_eq!(list, w.conses.nil());
+    }
+}
+
+fn check_register_arguments(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let callee = w.install(verify(&files["SIX"]).unwrap()).unwrap();
+    w.bind(0, callee).unwrap();
+    let base = w.install(verify(&files["SWAP-SIX"]).unwrap()).unwrap();
+    let caller = w
+        .install_specialized(verify(&files["SWAP-SIX-T2"]).unwrap(), base, &[])
+        .unwrap();
+    let cell = w.conses.cons(4, 6).unwrap();
+    // Trusted T2 caller with a T1 callee. The fourth argument moves at its poll.
+    let args = [2, 4, cell, 8, 10, 12];
+    let results = unsafe { w.invoke_values(caller, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(results, [4, 2, 8, results[3], 12, 10]);
+    assert_ne!(results[3], cell);
+    assert_eq!(w.conses.fields(results[3]), Some((4, 6)));
+    assert_eq!(w.last_deopts, 0);
+
+    let base = w.install(verify(&files["COMBINE-SIX"]).unwrap()).unwrap();
+    let caller = w
+        .install_specialized(verify(&files["COMBINE-SIX-T2"]).unwrap(), base, &[])
+        .unwrap();
+    // Pass the fourth value of a suspended packet across the same poll.
+    let args = [2, 4, 6, results[3], 10, 12];
+    let returned = unsafe { w.invoke_values(caller, &args, Some(&mut [])) }.unwrap();
+    assert_eq!(returned, [2, 4, 6, returned[3], 10, 12]);
+    assert_ne!(returned[3], args[3]);
+    assert_eq!(w.conses.fields(returned[3]), Some((4, 6)));
+    assert_eq!(w.last_deopts, 0);
+
+    let base = w.install(verify(&files["LIVE-PAIR"]).unwrap()).unwrap();
+    let caller = w
+        .install_specialized(verify(&files["LIVE-PAIR-T2"]).unwrap(), base, &[])
+        .unwrap();
+    let [count, pair, head, tail] =
+        unsafe { w.invoke_with_gc(caller, &[12, 14], Some(&mut [])) }.unwrap();
+    assert_eq!([count, head, tail], [3, 12, 14]);
+    assert_eq!(w.conses.fields(pair), Some((12, 14)));
+    assert_eq!(w.last_deopts, 0);
+}
+
+fn check_split_gc(files: &HashMap<String, Vec<u8>>) {
+    for force_miss in [false, true] {
+        let mut w = Window::reserve(1).unwrap();
+        w.conses = egcl_runtime::heap::ConsSpace::new(4);
+        let effect = w.install(verify(&files["ALLOCATE-ONCE"]).unwrap()).unwrap();
+        w.bind(0, effect).unwrap();
+        let base = w.install(verify(&files["AFTER-GC"]).unwrap()).unwrap();
+        let split = w
+            .install_specialized(verify(&files["AFTER-GC-SPLIT"]).unwrap(), base, &[])
+            .unwrap();
+        let value = if force_miss {
+            w.numbers.rational(3, 2).unwrap()
+        } else {
+            40
+        };
+        let root = w.conses.cons(value, 0).unwrap();
+        // The live list must be spilled across the call. No other root
+        // retains it. The helper polls and then consumes exactly one cell.
+        let result = unsafe { w.invoke_with_gc(split, &[root], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, usize::from(force_miss));
+        assert_eq!(w.conses.fields(root), None);
+        // The caller returns either a tagged fixnum or a pinned ratio.
+        assert_eq!(
+            unsafe { egcl_runtime::data::rational_parts(result[1]) },
+            Some(if force_miss { (5, 2) } else { (21, 1) })
+        );
+        // A repeated effect would leave only one free cell.
+        assert!(w.conses.cons(0, 0).is_some());
+        assert!(w.conses.cons(0, 0).is_some());
+        assert!(w.conses.cons(0, 0).is_none());
+    }
+}
+
+fn check_values(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(3).unwrap();
+    let install = |w: &mut Window, name: &str| w.install(verify(&files[name]).unwrap()).unwrap();
+    for (slot, name) in ["PRODUCE", "GC-CLEANUP", "INNER"].into_iter().enumerate() {
+        let body = install(&mut w, name);
+        w.bind(slot as u32, body).unwrap();
+    }
+    // A resume at the ordinary single-value PC would skip part of
+    // publication, leaving the packet empty and the tail untraced.
+    let mut broken = files["OUTER"].clone();
+    let word = |i: usize| u32::from_le_bytes(broken[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
+    let calls = 15 + 3 * word(12);
+    let after = (calls + word(13) + 5) * 4;
+    let early = (word(calls) + 13) as u32;
+    broken[after..after + 4].copy_from_slice(&early.to_le_bytes());
+    assert!(matches!(verify(&broken), Err(LoadError::Resume)));
+    let outer = install(&mut w, "OUTER");
+    let discard = install(&mut w, "DISCARD");
+    let failed = install(&mut w, "FAIL-AFTER-SAVE");
+    let long = install(&mut w, "LONG");
+    let mutate = install(&mut w, "MUTATE");
+    let none = install(&mut w, "NONE");
+    let nil = w.conses.nil();
+    // All live references are in the native frames or suspended packets.
+    unsafe {
+        assert_eq!(w.invoke_values(long, &[42], None).unwrap(), vec![42; 130]);
+        assert_eq!(w.invoke(none, &[]).unwrap()[..2], [0, nil]);
+        assert_eq!(w.invoke_values(mutate, &[4], None).unwrap(), [4, 18, 18]);
+        assert_eq!(w.invoke_values(failed, &[], Some(&mut [])), Err(1));
+        assert_eq!(w.invoke_values(discard, &[], Some(&mut [])).unwrap(), [2]);
+        assert_eq!(w.conses.nursery_bytes(), 0);
+        let result = w.invoke_values(outer, &[], Some(&mut [])).unwrap();
+        assert_eq!(result.len(), 5);
+        assert_eq!([result[0], result[2], result[4]], [2, 6, 10]);
+        assert_eq!(w.conses.fields(result[1]), Some((4, nil)));
+        assert_eq!(w.conses.fields(result[3]), Some((8, nil)));
+        let pass = install(&mut w, "PASS");
+        let meta = w.metadata(pass).unwrap();
+        assert_eq!(meta.returns.len(), 1);
+        assert!(meta.resumes.iter().all(|s| s.phase != Phase::AfterCall));
+        let mut broken = files["PASS"].clone();
+        let start = broken.len() - w.text(pass).unwrap().len();
+        broken[start + meta.returns[0] as usize + 6] = 0xf9; // STC instead of CLC
+        assert!(matches!(verify(&broken), Err(LoadError::Resume)));
+        assert_eq!(w.invoke_values(pass, &[nil], None).unwrap(), [14, 16]);
+        let values = w.invoke_values(pass, &[0], None).unwrap();
+        assert_eq!(values.len(), 5);
+        assert_eq!(w.conses.fields(values[3]), Some((8, nil)));
+        let list = install(&mut w, "ORDER-LIST");
+        let cons = install(&mut w, "ORDER-CONS");
+        let pair = w.invoke(cons, &[4]).unwrap()[1];
+        assert_eq!(w.conses.fields(pair), Some((4, nil)));
+        let head = w.invoke(list, &[4]).unwrap()[1];
+        let (car, cdr) = w.conses.fields(head).unwrap();
+        assert_eq!(car, 4);
+        assert_eq!(w.conses.fields(cdr), Some((18, nil)));
+        // A redefinition may change the number of returned values.
+        let cleanup = install(&mut w, "GC-CLEANUP");
+        w.bind(0, cleanup).unwrap();
+        assert_eq!(
+            w.invoke_values(pass, &[0], Some(&mut [])).unwrap(),
+            [198; 6]
+        );
+        w.bind(0, none).unwrap();
+        assert!(w.invoke_values(pass, &[0], None).unwrap().is_empty());
+        assert!(
+            w.invoke_values(outer, &[], Some(&mut []))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+fn check_declared(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["BOUNDED"]).unwrap()).unwrap();
+    let padded = w
+        .install(verify(&files["BOUNDED-PADDED"]).unwrap())
+        .unwrap();
+    // The legacy entry guard jumps into T1 without adjusting SP.
+    assert_eq!(
+        w.install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), padded, &[]),
+        Err(LoadError::Resume)
+    );
+    let id = w
+        .install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), base, &[])
+        .unwrap();
+    let v = w.conses.vector(5, 0).unwrap();
+    for i in 0..5 {
+        assert!(w.conses.store_element(v, i, 2 * i + 10));
+    }
+    // These calls run without collection. Pass values outside the
+    // declared domain to test both cold edges against the checked baseline.
+    unsafe {
+        for x in -3isize..=3 {
+            let args = [(2 * x) as usize, v];
+            let expected = w.invoke_values(base, &args, None);
+            assert_eq!(w.invoke_values(id, &args, None), expected);
+            assert_eq!(w.last_deopts, usize::from(x.abs() > 2));
+        }
+        let short = w.conses.vector(3, 0).unwrap();
+        assert_eq!(w.invoke(id, &[0, short]).unwrap()[1], 0);
+        assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_control(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(4).unwrap();
+    let install = |w: &mut Window, name: &str| w.install(verify(&files[name]).unwrap()).unwrap();
+    for (slot, name) in ["GC-CLEANUP", "ESCAPE", "PROTECT", "REPLACE-EXIT"]
+        .into_iter()
+        .enumerate()
+    {
+        let body = install(&mut w, name);
+        w.bind(slot as u32, body).unwrap();
+    }
+    let nil = w.conses.nil();
+    // The fixtures call only the bound functions above and every cleanup
+    // poll has a complete native frame map. No external roots are required.
+    for name in ["RECEIVE", "ABANDON-RESULT"] {
+        let id = install(&mut w, name);
+        let words = unsafe { w.invoke_values(id, &[42], Some(&mut [])) }.unwrap();
+        assert_eq!(words.len(), 5);
+        assert_eq!([words[0], words[2], words[4]], [2, 6, 10]);
+        assert_eq!(w.conses.fields(words[1]), Some((4, nil)));
+        assert_eq!(w.conses.fields(words[3]), Some((8, nil)));
+    }
+    for (name, expected) in [
+        ("REPLACEMENT-EXIT", vec![18, 16, 14, 12]),
+        ("LOCAL-RESULT", vec![22, 44, 66, 88]),
+        ("SELECT-INNER", vec![22]),
+        ("TAG-ORDER", vec![22]),
+        ("EMPTY-EXIT", vec![]),
+        ("CLEANUP-ORDER", vec![22]),
+    ] {
+        let id = install(&mut w, name);
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[42], Some(&mut [])) }.unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    let cmp = install(&mut w, "COMPARE-TAGS");
+    let a = w.numbers.rational(1, 2).unwrap();
+    let b = w.numbers.rational(2, 4).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(unsafe { w.invoke_values(cmp, &[a, b], None) }, Ok(vec![74]));
+    assert_eq!(unsafe { w.invoke_values(cmp, &[2, 4], None) }, Err(5));
+    let relocate = install(&mut w, "RELOCATE-TAG");
+    let tag = w.conses.cons(42, nil).unwrap();
+    let result = unsafe { w.invoke_values(relocate, &[tag], Some(&mut [])) }.unwrap();
+    assert_ne!(result[0], tag);
+    assert_eq!(w.conses.fields(result[0]), Some((42, nil)));
+    assert_eq!(result[1], 16);
+}
+
+fn check_lexical_transfers(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(6).unwrap();
+    let install = |w: &mut Window, n: &str| w.install(verify(&files[n]).unwrap()).unwrap();
+    let clean = install(&mut w, "GC-CLEANUP");
+    let leave = install(&mut w, "LEAVE-BLOCK");
+    let go = install(&mut w, "LEAVE-TAGS");
+    w.bind(0, clean).unwrap();
+    w.bind(4, leave).unwrap();
+    w.bind(5, go).unwrap();
+    // Trusted bound helpers use the generated hidden target convention.
+    for (name, expected) in [
+        ("SHADOW-BLOCK", vec![24]),
+        ("GO-ORDER", vec![14]),
+        ("REPLACE-GO", vec![110]),
+        ("REMOTE-BLOCK", vec![14; 4]),
+        ("REMOTE-GO", vec![36]),
+    ] {
+        let id = install(&mut w, name);
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[], Some(&mut [])) }.unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    let block = install(&mut w, "BLOCK-EXIT");
+    let result = unsafe { w.invoke_values(block, &[], Some(&mut [])) }.unwrap();
+    assert_eq!(&result[..3], &[20, 40, 60]);
+    assert_eq!(w.conses.fields(result[3]), Some((80, w.conses.nil())));
+    let token = install(&mut w, "TOKEN");
+    let stale = unsafe { w.invoke(token, &[]) }.unwrap()[1];
+    assert_eq!(unsafe { w.invoke(leave, &[stale]) }, Err(5));
+    assert_eq!(unsafe { w.invoke(go, &[stale]) }, Err(5));
+}
+
+fn check_loop_codegen(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let install = |w: &mut Window, name: &str| {
+        let base = w.install(verify(&files[name]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files[&format!("{name}-HOT")]).unwrap(), base, &[])
+            .unwrap();
+        (base, hot)
+    };
+    let hi = isize::MAX as usize - 1;
+    let lo = isize::MIN as usize;
+    let neg = (-2isize) as usize;
+    // Tagged fixnums. Every first case overflows, the second is in range.
+    for (name, miss, hit) in [
+        ("PLUS-TWO", vec![hi, 2], vec![hi, neg]),
+        ("MINUS-TWO", vec![lo, 2], vec![lo, neg]),
+        ("PLUS-NEG", vec![lo], vec![hi]),
+        ("MINUS-NEG", vec![hi], vec![lo]),
+        ("DOUBLE-IT", vec![hi], vec![4]),
+    ] {
+        let (base, hot) = install(&mut w, name);
+        for (args, exits) in [(miss, 1), (hit, 0)] {
+            let expected = unsafe { w.invoke_values(base, &args, None) };
+            assert_eq!(expected.is_err(), exits == 1);
+            assert_eq!(
+                unsafe { w.invoke_values(hot, &args, None) },
+                expected,
+                "{name}"
+            );
+            assert_eq!(w.last_deopts, exits, "{name}");
+        }
+    }
+    let (_, saved) = install(&mut w, "SAVED-LHS");
+    assert_eq!(unsafe { w.invoke_values(saved, &[20], None) }, Ok(vec![32]));
+    let (_, nested) = install(&mut w, "NESTED");
+    for n in [0usize, 1, 2, 15] {
+        let answer = vec![n * n * n.saturating_sub(1)];
+        assert_eq!(
+            unsafe { w.invoke_values(nested, &[n * 2], None) }.unwrap(),
+            answer
+        );
+        assert_eq!(w.last_deopts, 0);
+        assert_eq!(
+            unsafe { w.invoke_values(nested, &[n * 2], Some(&mut [])) }.unwrap(),
+            answer
+        );
+        assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_unroll(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::rational_parts;
+    let mut w = Window::reserve(1).unwrap();
+    let base = w
+        .install(verify(&files["BENCH-ARITHMETIC-BASE"]).unwrap())
+        .unwrap();
+    let mut v = w.conses.vector(8192, 0).unwrap();
+    for i in 0..32 {
+        assert!(w.conses.store_element(v, i, 2));
+    }
+    let half = w.numbers.rational(1, 2).unwrap();
+    for copies in [1, 2, 4, 8] {
+        let name = format!("UNROLL-{copies}");
+        let id = w
+            .install_specialized(verify(&files[&name]).unwrap(), base, &[])
+            .unwrap();
+        // All tests use the same baseline for
+        // recovery. Exercise every exit and every duplicated guard.
+        unsafe {
+            for n in 0..=2 * copies + 1 {
+                assert_eq!(w.invoke(id, &[2 * n, v, 10]).unwrap()[1], 2 * n + 10);
+                assert_eq!(w.last_deopts, 0);
+            }
+            for lane in 0..copies {
+                let index = copies + lane;
+                assert!(w.conses.store_element(v, index, half));
+                let result = w.invoke(id, &[34, v, 0]).unwrap()[1];
+                assert_eq!(rational_parts(result), Some((33, 2)));
+                assert_eq!(w.last_deopts, 1);
+                assert!(w.conses.store_element(v, index, 2));
+                let seed = isize::MAX as usize - 1 - 2 * index;
+                assert_eq!(w.invoke(id, &[34, v, seed]), Err(4));
+                assert_eq!(w.last_deopts, 1);
+            }
+            let answer = w
+                .invoke_with_gc(id, &[34, v, 0], Some(std::slice::from_mut(&mut v)))
+                .unwrap();
+            assert_eq!(answer[1], 34);
+            assert_eq!(w.last_deopts, 1);
+        }
+    }
+}
+
+fn check_bindings(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::with_symbols(7, 2).unwrap();
+    let mut ids = HashMap::new();
+    for (slot, name) in [
+        "GC-CLEANUP",
+        "READ-CURRENT",
+        "SET-CURRENT",
+        "INSTALL-PAIR",
+        "NOTE-CURRENT",
+        "LEAVE-BOUND",
+        "OBSERVE-UNWIND",
+        "NORMAL-SHADOW",
+        "PARALLEL-BIND",
+        "SEQUENTIAL-BIND",
+        "NESTED-ROOTS",
+        "ESCAPE-UNMATCHED",
+        "LEXICAL-UNWIND",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = w.install(verify(&files[name]).unwrap()).unwrap();
+        if slot < 6 {
+            w.bind(slot as u32, id).unwrap();
+        }
+        ids.insert(name, id);
+    }
+    let nil = w.conses.nil();
+    // This closed fixture graph uses two session-local special indexes.
+    // CLEAN collects on every invocation. The test retains no unrooted
+    // external references across calls.
+    let call = |w: &mut Window, name: &str, args: &[usize]| unsafe {
+        w.invoke_values(ids[name], args, Some(&mut []))
+    };
+    assert_eq!(call(&mut w, "READ-CURRENT", &[]), Err(7));
+    assert_eq!(call(&mut w, "SET-CURRENT", &[34]), Ok(vec![34]));
+    w.bind(6, ids["LEAVE-BOUND"]).unwrap();
+    let relay = w.install(verify(&files["BOUND-RELAY"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["BOUND-RELAY-T2"]).unwrap(), relay, &[])
+        .unwrap();
+    for target in [ids["LEAVE-BOUND"], relay, hot] {
+        w.bind(5, target).unwrap();
+        let result = call(&mut w, "OBSERVE-UNWIND", &[6, nil]).unwrap();
+        assert_eq!(result[0], 6);
+        let (outer, rest) = w.conses.fields(result[1]).unwrap();
+        assert_eq!(outer, 6);
+        assert_eq!(w.conses.fields(rest), Some((8, nil)));
+    }
+    let mut log = call(&mut w, "LEXICAL-UNWIND", &[6, nil]).unwrap()[0];
+    for expected in [6, 14, 6, 12] {
+        let (event, rest) = w.conses.fields(log).unwrap();
+        assert_eq!(event, expected);
+        log = rest;
+    }
+    assert_eq!(log, nil);
+    assert_eq!(call(&mut w, "NORMAL-SHADOW", &[]), Ok(vec![20, 20]));
+    assert_eq!(call(&mut w, "PARALLEL-BIND", &[]), Ok(vec![44, 34]));
+    assert_eq!(call(&mut w, "SEQUENTIAL-BIND", &[]), Ok(vec![44, 44]));
+    call(&mut w, "INSTALL-PAIR", &[110]).unwrap();
+    // The only roots for these three objects during collection are
+    // the global cell, a saved binding record and the active radix leaf.
+    let values = call(&mut w, "NESTED-ROOTS", &[]).unwrap();
+    assert_eq!(w.conses.fields(values[0]), Some((66, nil)));
+    assert_eq!(w.conses.fields(values[1]), Some((88, nil)));
+    assert_eq!(call(&mut w, "ESCAPE-UNMATCHED", &[246]), Err(5));
+    let global = call(&mut w, "READ-CURRENT", &[]).unwrap()[0];
+    assert_eq!(w.conses.fields(global), Some((110, nil)));
+}
+
+fn check_recovery(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::code::recovery::Transition;
+    let mut damaged = files["loop"].clone();
+    let jump = damaged
+        .windows(4)
+        .position(|b| b == [0xff, 0xe0, 0x48, 0x8b])
+        .unwrap();
+    damaged[jump + 1] = 0xe1;
+    assert!(matches!(verify(&damaged), Err(LoadError::Resume)));
+    for change in [-1isize, 0, 20000, 39999] {
+        for switch in [false, true] {
+            let mut w = Window::with_symbols(1, 1).unwrap();
+            w.conses = egcl_runtime::heap::ConsSpace::new(125000);
+            let step = w.install(verify(&files["step"]).unwrap()).unwrap();
+            w.bind(0, step).unwrap();
+            let [base, alt, stale] = ["loop", "alternate", "stale"]
+                .map(|key| w.install(verify(&files[key]).unwrap()).unwrap());
+            let half = w.numbers.rational(1, 2).unwrap();
+            let args = [80000, (change * 2) as usize, half];
+            let header = Transition {
+                to: alt,
+                operation: 10,
+                phase: Phase::Before,
+                visit: 10001,
+            };
+            let post = Transition {
+                to: base,
+                operation: 20,
+                phase: Phase::AfterCall,
+                visit: 10001,
+            };
+            let values = unsafe {
+                if switch {
+                    for bad in [
+                        Transition { to: stale, ..post },
+                        Transition { visit: 0, ..post },
+                        Transition {
+                            operation: 21,
+                            ..post
+                        },
+                        Transition {
+                            phase: Phase::Before,
+                            ..post
+                        },
+                    ] {
+                        assert!(matches!(
+                            w.invoke_transitions(base, &args, &mut [], &[header, bad]),
+                            Err(LoadError::Resume)
+                        ));
+                    }
+                    let run = w
+                        .invoke_transitions(base, &args, &mut [], &[header, post])
+                        .unwrap();
+                    assert_eq!(run.events.len(), 2);
+                    for (event, (from, key, depth)) in
+                        run.events.iter().zip([(base, header, 0), (alt, post, 1)])
+                    {
+                        assert_eq!(
+                            (event.from, event.step, event.packet_depth),
+                            (from, key, depth)
+                        );
+                        assert!(event.moved > 0);
+                        assert_eq!(event.packet_moves, depth);
+                    }
+                    run.result.unwrap()
+                } else {
+                    w.invoke_values(base, &args, None).unwrap()
+                }
+            };
+            assert_eq!(
+                &values[2..],
+                &[
+                    79998,
+                    22,
+                    24,
+                    w.conses.nil(),
+                    if switch { 20002 } else { 0 }
+                ]
+            );
+            if change < 0 {
+                assert_eq!(values[0], 80000);
+            } else {
+                assert_eq!(
+                    unsafe { egcl_runtime::data::rational_parts(values[0]) },
+                    Some((79999, 2))
+                );
+            }
+            let mut log = values[1];
+            for i in (0..40000).rev() {
+                let (index, tail) = w.conses.fields(log).unwrap();
+                assert_eq!(index, 2 * i);
+                log = tail;
+            }
+            assert_eq!(log, w.conses.nil());
+        }
+    }
+}
+
+fn check_layout_guard(bytes: &[u8]) {
+    use egcl_runtime::{abi::*, verify::header};
+    #[repr(C, align(16))]
+    struct Leaf([usize; 4]);
+    let mut window = Window::reserve(1).unwrap();
+    let body = window.install(verify(bytes).unwrap()).unwrap();
+    for layout in [LATIN1_STRING_LAYOUT, BMP_STRING_LAYOUT, STRING_LAYOUT] {
+        for id in [layout, layout + 256] {
+            // A future layout can have the same low byte and different meaning.
+            let leaf = Leaf([header(id, 3).unwrap() as usize, 2, 65, 0]);
+            let value = std::ptr::from_ref(&leaf).expose_provenance() | HEAP_TAG as usize;
+            // The aligned header and payload outlive this noncollecting read.
+            let result = unsafe { window.invoke(body, &[value]) };
+            if id == layout {
+                assert_eq!(result.unwrap()[1], (65 << 4) | CHARACTER_TAG as usize);
+            } else {
+                assert_eq!(result, Err(2));
+            }
+        }
+    }
+}
+
+fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["STORE-SLOT"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["STORE-SLOT-T2"]).unwrap(), base, &[])
+        .unwrap();
+    for target in [base, hot] {
+        let obj = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[2]).unwrap();
+        for bad in [12, usize::MAX - 1, w.conses.nil()] {
+            assert_eq!(unsafe { w.invoke(target, &[obj, bad]) }, Err(2));
+            assert_eq!(w.last_deopts, usize::from(target == hot));
+            assert_eq!(w.conses.slot(obj, 0), Some(2));
+        }
+        assert_eq!(unsafe { w.invoke(target, &[obj, 0]) }.unwrap()[1], 0);
+        assert_eq!(w.conses.slot(obj, 0), Some(0));
+    }
+}
+
+fn check_literal_roots(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::abi::{CHARACTER_TAG, EDGE_NIL, EDGE_NODE, EDGE_STRING, EDGE_SYMBOL};
+    let node = u64::from(EDGE_NODE);
+    let nil = u64::from(EDGE_NIL);
+    let link = |n, graph: &[u64]| {
+        Window::link_with_graph(vec![verify(&files["LITERAL"]).unwrap()], 0, &[], n, graph)
+    };
+    assert!(matches!(link(0, &[]), Err(LoadError::Bounds)));
+    assert!(matches!(link(2, &[0, nil, nil]), Err(LoadError::Bounds)));
+    for truncated in [&[0, nil][..], &[3, nil], &[u64::MAX], &[2, node + 16]] {
+        assert!(matches!(
+            link(1, truncated),
+            Err(LoadError::Bounds | LoadError::Format)
+        ));
+    }
+    for bad in [
+        node + 16,
+        EDGE_STRING.into(),
+        EDGE_SYMBOL.into(),
+        0xd8000 + u64::from(CHARACTER_TAG),
+        u64::MAX,
+    ] {
+        assert!(matches!(
+            link(1, &[0, nil, bad]),
+            Err(LoadError::Bounds | LoadError::Format)
+        ));
+    }
+    // Only the outer cell owns a root slot. The shared interior cell has
+    // a backedge. Drop all native frame roots between invocations.
+    // Repeat with cons and vector roots, including a two-element vector.
+    for descriptor in [0, 3] {
+        let mut w = link(1, &[descriptor, node + 16, node + 16, 0, 42, node]).unwrap();
+        let hot = w
+            .install_specialized(verify(&files["LITERAL-T2"]).unwrap(), 0, &[])
+            .unwrap();
+        let mut previous = unsafe { w.invoke(hot, &[]) }.unwrap()[1];
+        for (target, moving) in [(hot, true), (0, true), (hot, false)] {
+            let [n, before, after, _] =
+                unsafe { w.invoke_with_gc(target, &[], Some(&mut [])) }.unwrap();
+            assert_eq!(n, 2);
+            assert_eq!(before, after);
+            assert_eq!(after != previous, moving);
+            let (a, b) = if descriptor == 0 {
+                w.conses.fields(after).unwrap()
+            } else {
+                (
+                    w.conses.element(after, 0).unwrap(),
+                    w.conses.element(after, 1).unwrap(),
+                )
+            };
+            assert_eq!(a, b);
+            assert_eq!(w.conses.fields(a), Some((42, after)));
+            previous = after;
+        }
+    }
+}
+
+fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(3).unwrap();
+    let make = w.install(verify(&files["OCTET-BUFFER"]).unwrap()).unwrap();
+    let read = w.install(verify(&files["OCTET-READ"]).unwrap()).unwrap();
+    let words = w.install(verify(&files["ARRAY-WORDS"]).unwrap()).unwrap();
+    w.bind(0, read).unwrap();
+    let caller = w.install(verify(&files["ARRAY-CALLER"]).unwrap()).unwrap();
+    let selected = w
+        .install_specialized(verify(&files["ARRAY-INLINE"]).unwrap(), caller, &[read])
+        .unwrap();
+    for (constructor, exits) in [(make, 0), (words, 1)] {
+        let old = unsafe { w.invoke(constructor, &[4, 510]) }.unwrap()[1];
+        let result = unsafe { w.invoke_values(selected, &[old, 2], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, exits);
+        assert_ne!(result[1], old);
+        assert_eq!(result[0], 510);
+        assert_eq!(unsafe { w.invoke(read, &[result[1], 0]) }.unwrap()[1], 510);
+    }
+    let base = w.install(verify(&files["OCTET-STORE"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])
+        .unwrap();
+    for target in [base, hot] {
+        let bytes = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
+        for (index, bad) in [
+            (2, 512),
+            (2, usize::MAX - 1),
+            (2, w.conses.nil()),
+            (4, 10),
+            (1, 10),
+        ] {
+            assert_eq!(unsafe { w.invoke(target, &[bytes, index, bad]) }, Err(2));
+            assert_eq!(w.last_deopts, usize::from(target == hot));
+            for i in [0, 2] {
+                assert_eq!(unsafe { w.invoke(read, &[bytes, i]) }.unwrap()[1], 14);
+            }
+        }
+    }
+}
+
+fn check_profile(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::abi::*;
+    let mut w = Window::reserve(2).unwrap();
+    let mut leaves = Vec::new();
+    for rev in 1..=6 {
+        let obj = verify(&files[&format!("PROFILE-LEAF-{rev}")]).unwrap();
+        leaves.push(w.install(obj).unwrap());
+    }
+    w.bind(0, leaves[0]).unwrap();
+    let bytes = &files["PROFILE"];
+    let first = w.install(verify(bytes).unwrap()).unwrap();
+    let second = w.install(verify(bytes).unwrap()).unwrap();
+    // The leaf adds its revision to a bounded tagged input. Rebinding
+    // changes the exact target while both callers share the same sites.
+    for (i, leaf) in leaves.iter().enumerate() {
+        w.bind(0, *leaf).unwrap();
+        let caller = if i % 2 == 0 { first } else { second };
+        let result = unsafe { w.invoke(caller, &[0, 2 * 720]) }.unwrap();
+        assert_eq!(result[..3], [2, 1440, 1440 / (i + 1)]);
+    }
+    let batch = w.drain_profiles();
+    assert_eq!(batch.len(), 5);
+    let count = 720 + 360 + 240 + 180 + 144 + 120;
+    for (site, row) in &batch {
+        assert_eq!((site.definition, site.revision), (901, 7));
+        match (site.operation, site.kind) {
+            (0, PROFILE_ENTRY) => assert_eq!(row.heat, 6),
+            (3, PROFILE_BRANCH) => {
+                assert_eq!(row.heat, count + 6);
+                assert_eq!(row.keys[0], 1); // fallthrough
+            }
+            (4, PROFILE_CALL) => {
+                assert_eq!(row.heat, count);
+                assert_eq!(row.keys, [1, 2, 3, 4].map(|rev| (902_u64 << 32) | rev));
+                assert!(row.hits.iter().all(|&hits| hits > 0));
+                assert!(row.other > 0);
+            }
+            (5, PROFILE_TAGS) => {
+                assert_eq!(row.heat, count);
+                assert_eq!(row.keys, [1, 0, 0, 0]); // two fixnums
+            }
+            (6, PROFILE_BACKEDGE) => assert_eq!(row.heat, count),
+            _ => panic!("unexpected profile site {site:?}"),
+        }
+    }
+    assert!(w.drain_profiles().iter().all(|(_, row)| row.heat == 0));
+    // The new epoch admits a previously overflowing target.
+    assert_eq!(unsafe { w.invoke(first, &[0, 120]) }.unwrap()[1], 120);
+    let next = w.drain_profiles();
+    let target = &next
+        .iter()
+        .find(|(site, _)| site.kind == PROFILE_CALL)
+        .unwrap()
+        .1;
+    assert_eq!(target.keys[0], (902_u64 << 32) | 6);
+    assert_eq!(target.other, 0);
+    assert_eq!(batch[0].1.heat, 6);
+
+    w.drain_profiles();
+    w.bind(1, first).unwrap();
+    for _ in 0..1023 {
+        unsafe { w.invoke(first, &[0, 0]) }.unwrap();
+    }
+    assert!(w.hot_compilation(1, first, &[]).unwrap().is_none());
+    unsafe { w.invoke(first, &[0, 0]) }.unwrap();
+    w.bind(1, second).unwrap();
+    assert!(matches!(
+        w.hot_compilation(1, first, &[]),
+        Err(LoadError::Stale)
+    ));
+    let (_, trigger, heat, _) = w.hot_compilation(1, second, &[]).unwrap().unwrap();
+    assert_eq!((trigger.kind, heat), (PROFILE_ENTRY, 1024));
+    assert!(w.hot_compilation(1, second, &[]).unwrap().is_none());
+
+    // A hot loop has enough branch evidence for the grouping policy
+    // by admission. Sampling then backs off within the same epoch.
+    w.bind(0, leaves[0]).unwrap();
+    for (visits, min, max) in [(16384, 1093, 2049), (65536, 2138, 5121)] {
+        unsafe { w.invoke(first, &[0, visits * 2]) }.unwrap();
+        let batch = w.drain_profiles();
+        let (_, counts) = batch
+            .iter()
+            .find(|(s, _)| s.kind == PROFILE_BRANCH)
+            .unwrap();
+        assert_eq!(counts.heat as usize, visits + 1);
+        let samples = counts.hits.iter().sum::<u32>();
+        assert!((min..=max).contains(&samples), "{samples} branch samples");
+    }
+
+    // A sample must have a real Core site and the dispatch must retain
+    // its exact slot/load, profile relocation and slow-call sequence.
+    for kind in [PROFILE_CALL, PROFILE_SLOT, PROFILE_SAMPLE] {
+        let mut broken = bytes.clone();
+        let fixes = u32::from_le_bytes(bytes[48..52].try_into().unwrap()) as usize;
+        let patch = broken[60..60 + 12 * fixes]
+            .chunks_exact_mut(12)
+            .find(|p| p[4..8] == kind.to_le_bytes())
+            .unwrap();
+        if kind == PROFILE_CALL {
+            patch[8..12].copy_from_slice(&999_u32.to_le_bytes());
+        } else {
+            patch[4..8].copy_from_slice(&0_u32.to_le_bytes());
+        }
+        assert!(verify(&broken).is_err());
+    }
+}
+
+#[path = "../../tests/osr.rs"]
+mod osr;
+fn check_osr(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::{code::recovery::Refusal, data::rational_parts};
+    let mut w = Window::with_symbols(1, 1).unwrap();
+    for i in 0..3 {
+        let base_bytes = &files[&format!("OSR-BASE-{i}")];
+        let hot_bytes = &files[&format!("OSR-HOT-{i}")];
+        let base = w.install(verify(base_bytes).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(hot_bytes).unwrap(), base, &[])
+            .unwrap();
+        let entry = &w.metadata(hot).unwrap().osr_entries[0];
+        assert!(entry.imports > 0);
+        let text_start =
+            hot_bytes.len() - u32::from_le_bytes(hot_bytes[44..48].try_into().unwrap()) as usize;
+        let at = text_start + entry.pc as usize;
+        for off in [0, 5, 11, 14, 18, 20] {
+            let mut bad = hot_bytes.clone();
+            bad[at + off] ^= 1;
+            assert!(verify(&bad).is_err(), "stub byte {off}");
+        }
+        let mut bad = hot_bytes.clone();
+        bad[at + 7] ^= 1;
+        assert_eq!(
+            w.install_specialized(verify(&bad).unwrap(), base, &[]),
+            Err(LoadError::Resume)
+        );
+        assert_eq!(
+            w.install(verify(hot_bytes).unwrap()),
+            Err(LoadError::Resume)
+        );
+        if i == 0 {
+            assert!(w.metadata(hot).unwrap().frame.size > w.metadata(base).unwrap().frame.size);
+        }
+        let cell = w.conses.cons(22, 44).unwrap();
+        let (result, stats) = unsafe { w.invoke_osr(base, &[40, 6, cell], hot, 7, 4) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, stats.visits, w.last_deopts), (1, 4, 0));
+        let values = result.unwrap();
+        assert_eq!(values, [40, 120, values[2], 2]);
+        assert_ne!(cell, values[2]);
+        assert_eq!(w.conses.fields(values[2]), Some((22, 44)));
+        let half = w.numbers.rational(1, 2).unwrap();
+        let cell = w.conses.cons(12, 16).unwrap();
+        let (result, stats) = unsafe { w.invoke_osr(base, &[256, half, cell], hot, 7, 1) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!(
+            (stats.entries, stats.visits, w.last_deopts),
+            (128, 128, 128)
+        );
+        assert!(stats.packet_moves > 0);
+        let values = result.unwrap();
+        assert_eq!(values[0], 256);
+        assert_eq!(unsafe { rational_parts(values[1]) }, Some((64, 1)));
+        assert_eq!(w.conses.fields(values[2]), Some((12, 16)));
+        assert_eq!(values[3], 2);
+        let wrong = w.install(verify(base_bytes).unwrap()).unwrap();
+        let (result, stats) = unsafe { w.invoke_osr(wrong, &[16, 4, 8], hot, 7, 1) }.unwrap();
+        assert_eq!(stats.refused, Some(Refusal::WrongBaseline));
+        assert_eq!(stats.entries, 0);
+        assert_eq!(result.unwrap(), [16, 32, 8, 2]);
+    }
+
+    let base = w.install(verify(&files["OSR-BASE-1"]).unwrap()).unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-HOT-1"]).unwrap(), base, &[])
+        .unwrap();
+    w.bind(0, base).unwrap();
+    let callers = ["OSR-CALLER-45", "OSR-CALLER-46", "OSR-CALLER-48"]
+        .map(|name| w.install(verify(&files[name]).unwrap()).unwrap());
+    osr::protected(&mut w, base, hot, callers);
+    let rec = w.install(verify(&files["OSR-REC-BASE"]).unwrap()).unwrap();
+    w.bind(0, rec).unwrap();
+    let target = w
+        .install_specialized(verify(&files["OSR-REC-HOT"]).unwrap(), rec, &[])
+        .unwrap();
+    osr::recursive(&mut w, rec, target);
+    let base = w
+        .install(verify(&files["OSR-LOCAL-BASE"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-LOCAL-HOT"]).unwrap(), base, &[])
+        .unwrap();
+    osr::local(&mut w, base, hot);
+    let base = w
+        .install(verify(&files["OSR-LEXICAL-BASE"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-LEXICAL-HOT"]).unwrap(), base, &[])
+        .unwrap();
+    osr::lexical(&mut w, base, hot);
+
+    let base = w.install(verify(&files["OSR-REST-BASE"]).unwrap()).unwrap();
+    let bytes = &files["OSR-REST-HOT"];
+    let hot = w
+        .install_specialized(verify(bytes).unwrap(), base, &[])
+        .unwrap();
+    let meta = w.metadata(hot).unwrap();
+    assert!(meta.frame.size > w.metadata(base).unwrap().frame.size);
+    let start = bytes.len() - w.text(hot).unwrap().len();
+    for entry in &meta.osr_entries {
+        // The count load, frame adjustment, and count store are mandatory.
+        for offset in [11, 14, 15, 18, 22, 25] {
+            let mut bad = bytes.clone();
+            bad[start + entry.pc as usize + offset] ^= 1;
+            assert!(verify(&bad).is_err(), "bad ranged import at {offset}");
+        }
+    }
+    w.bind(0, base).unwrap();
+    let caller = w
+        .install(verify(&files["OSR-REST-CALLER"]).unwrap())
+        .unwrap();
+    osr::rest(&mut w, base, hot, caller);
+
+    let base = w
+        .install(verify(&files["OSR-COUNTED-BASE"]).unwrap())
+        .unwrap();
+    let hot = w
+        .install_specialized(verify(&files["OSR-COUNTED-HOT"]).unwrap(), base, &[])
+        .unwrap();
+    let mut headers: Vec<_> = w
+        .metadata(base)
+        .unwrap()
+        .osr_sources
+        .iter()
+        .map(|s| s.operation)
+        .collect();
+    headers.sort_unstable();
+    assert_eq!(headers.len(), 2);
+    for header in headers {
+        let (result, stats) = unsafe { w.invoke_osr(base, &[10, 6, 22], hot, header, 3) }.unwrap();
+        assert_eq!(stats.refused, None);
+        assert_eq!((stats.entries, stats.visits), (1, 3));
+        assert_eq!(result.unwrap(), [10, 22]);
+        let (result, stats) = unsafe { w.invoke_osr(base, &[0, 6, 22], hot, header, 4) }.unwrap();
+        assert_eq!(stats.entries, 0);
+        assert_eq!(result.unwrap(), [0, 22]);
+    }
+}

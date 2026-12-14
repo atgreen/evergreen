@@ -1,0 +1,1788 @@
+# Speculative SSA, deoptimization and on-stack replacement
+
+All three capabilities are required for T2. Promotion changes future calls. OSR changes the current invocation at a loop boundary. Deoptimization resumes the same logical computation in T1. All three destinations are native. The [ordinary ABI](abi.md) remains independent of compilation policy.
+
+## Shared contract from T1
+
+Assign stable operation, block, lexical binding and loop IDs in shared core before optimization. A resume key is (definition identity, semantic revision, core operation, phase, incoming edge). Code version is separate. Never resume a redefined function using its new source. Pin the original core, baseline and literal pool until all dependents retire.
+
+| Phase | Exact state on entry |
+|---|---|
+| Before operation | Operands evaluated in order, including pending outer operands. The operation has not executed. |
+| After operation | Effects committed once. Result count and live values available. Continue at the successor. |
+| Loop header | Incoming edge selected and parallel assignments completed. Next iteration's test and body have not run. |
+| After poll | Collector updates committed and transfer status checked. On an allocation slow path the bump and object stores have yet to execute. |
+| After call | Normal return consumed into homes, including any needed result packet. A transfer instead follows the existing exceptional edge. |
+
+T1 emits a compact index from resume keys to canonical tagged homes and native labels. Include loop headers and every potential guard, call continuation and invalidation poll selected by core lowering. Use cold landing stubs to reload the template register cache. Normal execution does not construct packets for deoptimization. A later pass may introduce a guard only if it can prove equivalence to an indexed state. Otherwise keep generic code. Compress shared layouts and measure the baseline cost.
+
+## Speculation and recovery metadata
+
+Collect bounded per-site histograms for tags, callable identities, layouts and misses. Profiles suggest hypotheses. Guards or verified dependencies establish correctness. Start with fixnum arithmetic plus overflow checks, monomorphic calls and simple array layout checks. Keep bounds checks unless proven redundant. Guard the actual resolved function at the semantic call point, preserving evaluated arguments. A miss after resolution retains that callable if selection has committed. Guard generic dispatch against method and class changes. Respect NOTINLINE. Do not carry assumptions about mutable array storage across calls or polls without revalidation.
+
+Attach immutable, shareable FrameState nodes to guards, invalidation polls, OSR entries and suspended call continuations. Each node contains the resume key, effect position, parent inline state, callable and closure, live bindings and temporaries, pending evaluated operands, result context and exact packet when live, dynamic-chain anchor, control tokens and suspended cleanup state. Model signaling and potential non-local transfer as effects. Never move a guard across a visible effect unless its new state describes that exact position.
+
+FrameState inputs are real SSA uses. Dead-code elimination preserves recovery-only values. After register allocation lower each input to a tagged register or slot, raw typed location, literal handle, alias or bounded pure reconstruction recipe. Raw numeric values need exact boxing semantics. Preserve float bits. For virtual objects allocate once per identity, root all shells, then fill fields so aliases and cycles survive. Initially forbid virtualization of escaping objects, dynamic records and captured mutable cells. Never replay loads from mutable storage, calls, user allocation hooks or conditions. Reject missing inputs, invalid PC ranges, cyclic recipes, incompatible shapes and unmapped tagged roots. GC maps identify roots. Recovery maps additionally describe how to rebuild logical frames.
+
+## Transition protocol
+
+1. A backedge poll or optimized cold exit spills into mapped homes. Pin both code owners. Link a per-execution transition descriptor with source PC, target key, phase, live-location map and rooted staging storage. Collector and debugger can observe the source and staged roots during preparation.
+2. Validate revision, target label, dynamic prefix, stack capacity, dependency epochs and all conversions. Stage parallel moves before overwriting any source. Collection during boxing updates writable homes. Reserve mandatory recovery space before entering optimized code, including worst-case suspended inline continuations and materialization. Decline optimization when recovery cannot be bounded. Failed OSR admission simply continues baseline. An invalid optimized assumption may never resume unchecked code.
+3. Commit in a bounded no-poll window using the [private jump convention](abi.md). Install destination homes, change the active map and body, then release staging roots. No allocation, user code, condition delivery or lock acquisition during commit. Preserve the original return address, physical caller, pending transfers, handlers, restarts, special bindings and catch identities. Transition alone runs no entry defaults, cleanup or exit hooks.
+4. For an inlined chain, stage caller continuations from outermost to innermost. Enter the outer baseline resume stub. Use real native calls to private resume stubs for nested inline frames, building proper return PCs and maps. The innermost resumes at its exact key. On return each parent consumes values or propagates transfer status at its saved call continuation. Preflight all frames before commit. Initially reject inlining that would require relocating an address-exposed dynamic record. Keep such calls ordinary and fully optimizable inside their own bodies.
+
+## On-stack replacement
+
+At a hot backedge queue a job keyed by definition, revision, loop ID, entry shape and dependencies. Continue baseline during compilation. Poll for a ready target at subsequent bounded backedges, including a single invocation with no further calls. Compile an extra SSA predecessor supplying loop-carried phi inputs from the baseline header state. Recheck every assumption that normal entry dominates but this predecessor bypasses. Import pending expression operands, closure cells and current dynamic context. If a check fails, continue at that same header without incrementing or repeating an iteration. Background workers operate on immutable snapshots and never inspect a running stack.
+
+Install a loop target separately from ordinary entry. OSR replaces the current frame suffix. A matching deopt restores it without adding another physical caller. Repeated round trips must use bounded stack and staging memory. Exercise loops inside handlers and protected forms. Defer admission during an active transfer or incomplete entry. Record explicit refusal reasons.
+
+### Forced x86-64 and AArch64 paths
+
+The x86-64 preview pairs a fixed or ranged T1 body with a separately
+installed assigned T2 body. The AArch64 harness installs both bodies
+together using [target-specific records](targets.md). Both support
+optional and rest arguments. Each natural loop gets an alternate edge from tagged
+T1 homes to the header parameter assignments. The compiler checks
+backedge variable identities and the header recovery recipe. Seed every
+importable header as reachable with unknown parameter ranges. These
+synthetic inputs participate in both widening and narrowing, including
+when the ordinary entry cannot reach the header. A checked comparison
+and a new literal in the loop can prove a safe increment. A literal
+imported from a bypassed preheader cannot justify folding an addition.
+Keep checked arithmetic wherever the combined proof is insufficient.
+
+On x86-64, EGC1 resume kinds 3 and 4 identify a T1 header checkpoint and a T2
+import stub by Core operation. Installation pairs the original body,
+home count and saved packet depth. The loader checks the frame adjustment,
+spill initialization, disjoint import destinations and final jump to the
+same operation's before-state. The compiler owns the SSA value mapping.
+
+A ranged entry reserves an untraced count word at the bottom of the
+frame. Both the import stub and the reverse transfer load that word
+from the current stack pointer before resizing relative to the frame
+pointer and store it at the new stack pointer before any spills or polls.
+Use RSP and RBP on x86-64, SP and X29 on AArch64. Require the same sequence even for
+equally padded frame sizes. The object verifier checks both moves and
+the size against the destination's tagged extent plus the raw word.
+The stack walker uses the count to skip incoming stack arguments or
+the one packed vector slot.
+
+The forced route collects before reading imports. The CLI selects the
+outer invocation. The runtime can also select a callee by its managed
+caller count. The validated stack walk provides this count at the T1
+entry checkpoint (operation zero) and again at the loop. Entry captures
+the frame pointer and computes inherited packet depth before executing
+the function body. A rest prologue has already saved one local packet.
+Subtract it from the observed depth so a switch can occur either inside
+rest-list construction or after that packet has been consumed.
+Admission requires the same frame at the selected depth and compares
+only the local packet suffix with the SSA recipe. Visits restart on each
+selected activation, including reuse of the same native stack address.
+
+A T1 caller may own catches, saved results and cleanup records. An
+active transfer or one suspended in a cleanup defers entry. A later
+call can still enter T2 after the transfer finishes. The diagnostic
+retains the last refusal across retries. The same optimized frame can own
+the catch and cleanup surrounding an OSR loop.
+
+Admission also checks revocation and the stack extent already touched
+by the callback. After the callback returns, the stub extends the frame below the same FP, initializes the
+spill suffix and copies the relocated values without polling. The
+existing guard exit shrinks the frame on recovery. No suspended Rust
+callback or extra native caller accumulates across retries. Background
+compilation and adaptive retry policy remain separate from this test.
+
+## Invalidation and feedback
+
+On guard failure, jump to exact baseline recovery or a verified generic slow edge for a local miss. Require real deoptimization paths even when local repairs are available. A fixnum overflow resumes before generic addition with original operands, never with the wrapped result. A type failure following a side-effecting call resumes after the call.
+
+Publish only after rechecking definition and dependency versions under the installation lock. For assumptions elided across operations, request a cooperative rendezvous before exposing an incompatible mutation. Revoke ordinary and loop entries, mark affected active frames and suspended callers, then publish the change. Resume active frames through deoptimization and suspended callers through mapped return barriers before stale assumptions can be used. Never wait for a rendezvous holding the installation lock. Preserve exceptional returns. For assumptions that cannot be protected by this protocol, guard each use. Redefinition changes subsequent global lookups while existing invocations and captured functions retain their own definitions.
+
+Log definition, code version, loop, site, reason, source and destination keys, bytes reconstructed and elapsed time. Count misses by site and assumption. As an initial policy double the heat threshold on repeated exits, disable that speculation after three consecutive failures in a revision and keep generic optimization available. Reset on new revision. Cap logs and compilation queues. Expose forced entry, forced OSR, forced deopt and disabled modes for deterministic tests.
+
+### Publication in the single-mutator window
+
+The [publication API](../runtime/src/code/publication.rs) separates
+installing immutable text and maps from selecting an entry. A
+`Compilation` ticket captures the window identity, the canonical T1
+body index and entry generation, and each observed slot's body index
+and binding epoch. Indices are stable while the window retains all
+versions. A worker can hold the ticket without accessing the heap,
+callable addresses or executable pages. Capturing the ticket belongs
+at observation time. The forced CLI links the whole unit first and
+uses the same API synchronously.
+
+The x86-64 installer checks freshness before allocating space.
+Direct and queued x86-64 installation share one frame check. A candidate
+with no transfers to T1 may reserve its own spill slots. Check every
+transfer independently. Legacy jumps retain SP and require identical
+frame size and tagged extent. Shrinking exits and inline reconstruction
+must restore the exact T1 extent. OSR imports must match the original
+operation, home count and packet depth.
+
+Both targets check again at promotion, under exclusive window access.
+The candidate must name the exact baseline and cover its inline
+identity guards and revocable linkage dependencies with the ticket.
+A change followed by restoration still advances the slot epoch.
+Competing promotions advance the callable generation even when the
+binding stays fixed. A stale job cannot publish. Unrelated changes
+and promoting a guarded callee preserve its callable identity.
+
+Promotion release-stores the registered entry into the original
+callable. Redefinition revokes each affected body before publishing
+the new binding. The fallback always names the original T1 text.
+Only a callable still pointing to the revoked body is redirected.
+A retired dependency cannot evict a newer independent version.
+
+The owner can also demote an individual candidate at a managed boundary.
+It compares the original callable's entry with the installed address of
+that exact candidate before restoring T1. Success advances the generation
+and invalidates pending tickets. A stale request leaves the current entry
+unchanged. Demotion preserves the old text and maps for stack walks.
+Per-use guards continue to check the current slot at each lookup.
+
+This is an owner-mediated protocol. The window stays on its owner
+thread. The worker interleaving test passes a ticket across a channel
+while the owner rebinds a dependency. The compiler queue and a
+rendezvous across multiple mutators remain separate milestones.
+
+## Profile-guided optimization and inlining
+
+Use shared aligned 32-bit approximate heat per definition revision and loop, independent of workers and fibers. Keep it in a nearby nonmoving writable data page. Increment by relaxed atomic load and relaxed atomic store. Concurrent bumps can be lost. No ordinary Rust data races, locked increments or per-fiber allocation. For x86-64 budget MOV from RIP-relative slot, ADD, MOV back, CMP and JAE to cold handling. For Arm budget ADRP, LDR, ADD, STR, CMP and B.HS. Check the threshold in the slow path, claim the queued state with a separate CAS, reset the interval and back off if full. Saturate before wrap. A stale bump affects sampling only. Neither correctness nor version publication depends on heat. Test shared hot sites spread across many fibers and measure cache-line contention against no instrumentation.
+
+Assign stable site IDs before lowering. Collect detailed profiles only on sampled slow paths for edges, loop trips, type pairs, call targets, closure code identity and effective method versions. Sample hot sites into four-entry histograms plus other. Merge sampled batches at epoch boundaries, decay counts by halving and freeze a revision-keyed snapshot for each compiler job. Use weak identity tokens. No profile data keeps arbitrary closures alive. Record profile age, decisions and decline reasons. Replay snapshots in deterministic tests.
+
+Use edge frequencies for block layout, cold splitting and register priorities. Initially consider dynamic inlining after 256 samples and 95% dominance. Try a two-way guarded chain if two targets cover 98% and the combined site passes the budget. Always keep a generic miss. Start with depth four, 64 core operations per candidate, no recursive expansion and 25% caller growth with a minimum allowance of 16 operations. Charge guards, slow paths and recovery metadata. Tune against code size, instruction misses and total elapsed time.
+
+Inline direct lexical bodies and guarded named calls. For closures guard code identity and pass the actual live environment. For generic calls guard applicable class layout and effective method version including method combination. Preserve CALL-NEXT-METHOD context or decline. For sequence functions specialize a known traversal with a profiled closure, retaining evaluation order, termination and element semantics. Materialize each inlined frame in debugger scopes and recovery metadata. Compare disabled, static-only and profile-guided builds under stable, bimorphic and phase-changing distributions. Require redefinition and type-shift tests to miss or deopt correctly.
+
+### Saved ASDF application profiles
+
+On Linux x86-64, build an instrumented REPL and run the probe with
+
+```sh
+compiler/bootstrap/build-asdf-repl.sh --profile
+python3 tests/asdf/profile.py
+python3 tests/asdf/auto.py
+python3 tests/asdf/tags.py
+python3 tests/asdf/linked-core.py
+python3 tests/asdf/ssa.py
+python3 tests/asdf/range-limits.py
+python3 tests/asdf/ssa.py --ranges
+python3 tests/asdf/ssa.py --select
+python3 tests/asdf/ssa.py --assign
+```
+
+`target/release/egcl` counts entries and loop backedges in
+the linked T1 unit, including ASDF, UIOP and the resident compiler.
+Transient helpers and subsequently loaded bodies are outside this unit.
+The profile bundle also samples operand tags at T1 addition, subtraction
+and rational product sites. To inspect one definition at exit, use
+
+```sh
+EGCL_PROFILE_TAGS='UIOP/LAUNCH-PROGRAM::%SIGNAL-TO-EXIT-CODE' target/release/egcl
+```
+
+The extra `T1-tags` row contains the quoted name and a versioned
+`:egcl-profile` batch. Each site records the definition, revision, Core
+operation, kind 15, executions, unclassified samples and (token count)
+pairs. Subtract one from a token to get the two four-bit tags, left
+operand first. An integer pair encodes as 1 when both are fixnums.
+Reading this snapshot leaves call and backedge counters intact.
+
+Each process links fresh counters. On return the runtime prints nonzero
+sites to stderr in tab-separated columns (T1, definition, revision, Core
+operation, kind, count, quoted name). Compare counts within one build.
+Run `compiler/bootstrap/build-cold.sh` again to replace the instrumented
+`egcl` with the ordinary build.
+
+The probe starts a fresh process per row, loads the system definition
+once, calls LOAD-SYSTEM and checks the two-file system returns 42. Only
+the first row compiles the files. One local run measured these entries.
+
+| LOAD-SYSTEM calls | ASDF/COMPONENT::FIND-COMPONENT | ASDF/SESSION::SESSION-CACHE | EGCL.XC::SESSION-WORLD |
+| --- | ---: | ---: | ---: |
+| One cold | 435 | 312 | 6,266 |
+| One warm | 464 | 306 | 3,516 |
+| Five warm | 1,708 | 1,082 | 4,036 |
+
+At 1,024 entries or 16,384 visits to a single backedge, neither single
+load crossed a threshold in ASDF or UIOP. Five warm loads crossed it in
+both ASDF functions above. FIND-COMPONENT counts the generic entry across
+methods. The probe replays those candidates on cold and warm loads in
+fresh processes. It checks the answer, compilation log, published slots
+and absence of further entries to the original T1 bodies.
+
+To force those two functions into T2 before the REPL starts, run
+
+```sh
+EGCL_FORCE_T2='ASDF/COMPONENT::FIND-COMPONENT,ASDF/SESSION::SESSION-CACHE' \
+  target/release/egcl
+```
+
+This diagnostic takes comma-separated exact linked names. Each name must
+resolve uniquely. After restore, the window owner captures the binding
+and generation, calls the resident Lisp compiler and copies its returned
+object before reentering managed code. The loader verifies the bytes,
+checks the job against the original binding and publishes the new entry
+through the original callable. A T2 line on stderr records definition,
+revision, mode and name. Compiler counts are cleared before application
+entry. Unknown names or absent Core stop startup. The ordinary REPL
+omits Core. Both builds default to T1.
+
+The profile build keeps linked Core in the traced literal graph, after
+call forwarding and home packing. It shares the nine FASL Core fields
+and stores each operation as a length followed by its original ID, opcode
+and operands. References to labels share their original symbol identity.
+Literal and linkage indices refer to this same unit. The resident
+`EGCL.XC::LINKED-CORE` decoder takes a one-based definition ID and revision,
+checks operand contracts and returns fresh operation lists. Only revision
+one of the original linked unit is available. Check the current binding
+and revision before using a body for promotion.
+
+The offline round-trip test restores the application, re-emits every
+T1 object and compares its complete bytes against the executable. Before
+adding SSA, keeping Core increased the profile executable from 28,385,968
+to 49,813,360 bytes on Linux x86-64. The ordinary build omits this archive.
+
+The resident compiler includes the same CFG and pruned SSA passes used
+by the hosted compiler. The SSA probe restores the application offline,
+builds a graph for each linked definition and checks the entry count of
+each analysis and verification pass against the unit header. In the first
+Linux x86-64 build this covered 5,043 graphs and 209,146 blocks, including
+529 definitions with more than 62 homes. The range probe also normalizes
+loop entries, discovers natural loops and propagates fixnum intervals.
+The selection probe runs both selectors on every graph, emits x86-64
+objects with stack allocation and checks each with the runtime verifier.
+The assignment probe runs liveness, live-range splitting and register
+allocation on each graph and installs each emitted object for verification.
+It counts fragments assigned to registers and includes wide frames.
+Forced and automatic resident T2 use this x86-64 register allocator.
+The resident allocator uses ordinary vectors for occupancy until packed
+bit vectors are available. It compares weights per live position by
+cross multiplication, preserving exact priority and stable tie order.
+
+### Automatic promotion in the saved REPL
+
+Build the profile bundle above and start it with
+`EGCL_AUTO_T2=1 target/release/egcl`. This mode and `EGCL_FORCE_T2`
+are mutually exclusive. Ordinary saved applications retain their
+zero-argument entry and never use this protocol.
+
+The REPL yields to the window owner after a complete input line.
+An incomplete form stays in the reader. At this boundary the owner
+snapshots hot sites without clearing counters. The thresholds are
+1,024 T1 entries or 16,384 backedges at one site. The owner tries at
+most one new definition per boundary, choosing the highest count.
+In background mode, a definition with observed arithmetic waits until
+one arithmetic site has 256 samples or the triggering counter reaches
+16,384. This limits the wait for rarely taken arithmetic paths. These
+observations guide selection but do not prove operand types.
+Only package-qualified names from the saved unit are eligible.
+Names beginning with `EGCL-` or `EGCL.` are excluded to avoid
+compiling the compiler and runtime. A failed attempt leaves T1 active
+and is not retried in this session.
+
+The same compiler, verifier and publication checks serve forced and
+automatic mode. A T2 trace row records definition, revision, trigger
+(`auto-entry` or `auto-backedge`), count and quoted name. A promotion
+changes the entry of the existing callable. The T1 invocation counter
+therefore stops increasing even for calls through a saved reference.
+The reader resumes without rerunning startup hooks or resetting the
+current package and REPL history.
+
+[The automatic probe](../tests/asdf/auto.py) checks the threshold on
+ASDF-VERSION, a hot UIOP loop, redefinition and a repeated ASDF load.
+The value `1` compiles synchronously for deterministic measurements.
+
+Use `EGCL_AUTO_T2=background target/release/egcl` with the same profile
+bundle to compile on the native `egcl-t2` thread. The worker restores
+a second copy of the embedded image with a private heap and code window.
+It skips application startup and never reads REPL input. This costs
+additional memory and image restore work. Process environment writes
+are disabled while using this mode because libc can read the environment
+on another thread.
+
+The owner retains the publication ticket and sends the definition,
+revision and sampled arithmetic counts. While one job is outstanding, each complete input checks
+for a result without blocking. The owner verifies the returned object
+bytes and checks the captured generation and bindings before publishing.
+A redefinition while the job was pending leaves the old reference on T1
+and the new binding intact. Successful rows use `background-entry` or
+`background-backedge`. On exit the owner disconnects and joins the worker,
+discarding unpublished results. The automatic probe exercises both
+outcomes followed by a second job on the same thread.
+
+The fixed modes do not interrupt a running loop. Both worker modes consider
+named functions defined at the REPL or loaded from a FASL. Their entry
+and backedge counters are keyed by helper arena body number. Helper
+object definition numbers can repeat, so the owner keeps a separate
+set of attempted helper IDs. One hot helper can be submitted per input
+boundary, sharing the same single outstanding job with saved functions.
+
+Interactive DEFUN and FASL installation both register Core under the
+exact T1 callable. The resident compiler can retrieve a fresh copy of
+the operations with `loaded-core` and emit assigned T2 against the
+original pools of call targets, symbols, strings and literals. A second
+DEFUN with the same name gets a separate record. The REPL test compiles
+the first definition after replacement and checks both the result and
+the identity of an uninterned symbol. This explicit compilation creates
+a separate callable.
+
+Automatic promotion instead preserves the callable and changes its
+entry point. The owner checks the current function binding and sends
+the worker a metadata graph containing only the packed Core fields.
+The worker reconstructs the graph in its own world and runs assigned
+T2 without speculative type hints. Unsupported metadata, unavailable
+packages or unsupported lowering leave the baseline in place. On return
+the owner verifies the object, checks the ticket generation and binding
+again, and relinks against the original pools after any GC. No heap
+address crosses the channel. The helper linker accepts only ordinary
+pool and local relocations plus counters. This path has no speculative
+exits. Diagnostic rows identify helper-entry or helper-backedge.
+The automatic test covers both REPL and FASL publication and stale
+results when DEFUN intervenes before the next input boundary.
+
+Temporary evaluation helpers have no such record. The registry strongly
+retains published definitions for the image lifetime, including older
+versions that application code might still hold.
+
+### Experimental adaptive scheduling
+
+Use `EGCL_AUTO_T2=adaptive` with the same profiled bundle. This runs
+the background worker and keeps the original `background` policy
+available as a control. Both sample at complete input boundaries.
+Adaptive mode also checks hot entries and live loops during evaluation.
+
+The owner groups counters by arena, definition and revision, summing
+all backedges with saturation. At normal pressure it accepts any of
+these conditions.
+
+* At least 1,024 calls.
+* At least 16,384 backedges.
+* At least 128 calls and at least 16,384 calls and backedges together.
+
+The combined case reports `helper-combined` or `background-combined`.
+The normal arithmetic sample requirement still applies to saved bodies.
+Rank both arenas together by the most recent change in weighted counts
+per elapsed second. Weight one entry like 16 backedges so that the two
+original thresholds contribute equally. Use at least 1 ms per sample.
+Reduce a previous rate by dividing by one plus the age in 50 ms units.
+Ignore bodies with no new activity for 250 ms until their counts change.
+This discards idle candidates before submission. It does not cancel
+an in-flight compilation. A single large burst can still win immediately.
+
+While the compiler is occupied, count other eligible bodies and scale
+all thresholds at the next boundary by one plus that count, capped at
+four. Halve the scale at each available boundary down to one. This is
+an experiment with one outstanding job. These constants are tuning
+parameters, not performance claims. Time at the REPL includes input
+waits, and the rate estimates neither machine cycles nor compile cost.
+
+Run `python3 tests/asdf/adaptive.py` to compare the two policies on a
+function with 800 calls and 16,000 backedges. Run
+`python3 bench/fasl/promotion.py target/release/egcl` with the pinned
+Babel ports to time profiled T1 and both worker policies. Each uses its
+own cache, checks the same 51 files and executes a UTF-8 round trip.
+Total elapsed time includes startup and joining the worker. Publication
+counts alone cannot establish that the optimized code ran during LOAD.
+
+### Live entry promotion on x86-64
+
+Every 16,384 calls, a profiled fixed-arity T1 prologue can notify
+the owner after spilling arguments. An odd second argument to the
+checkpoint callback identifies a pinned entry counter plus one. The
+third argument holds the definition number. This path never walks the
+stack, collects or calls Lisp. Ordinary checkpoints pass an aligned
+frame pointer. A helper with the same definition number cannot qualify
+because the counter address must also match the saved body.
+
+The first notification in each invocation records activity. On a later
+one the adaptive owner can submit retained Core to the background
+compiler, including EGCL library functions. Wait for the worker to finish
+restoring before admitting these jobs. This keeps startup lookups from
+occupying the only queue slot when a short first input qualifies for
+boundary promotion. The worker uses its own
+heap and compiles without arithmetic observations. Subsequent visits
+of that definition can install a verified result if the epoch, callable,
+T1 entry and signature still match. Reject recovery exits and speculative
+dependencies. An active T1 frame finishes in T1. Only future calls use
+the new entry. This separate trigger does not use the boundary ranking.
+
+Keep new maps visible to GC and diagnostics while the main body table
+is borrowed. Append them in placement order on return. Allow up to
+16 live entry installations per invocation, reserving the final eight
+for non-internal names. A successful OSR ends admission for that invocation.
+There is still just one outstanding job. A job for a function that stops
+running can occupy the worker slot until the next input boundary.
+
+Run `python3 tests/asdf/live-entry.py` against the profiled ASDF bundle
+for two switches inside one form and unbinding during compilation.
+The Babel benchmark records Linux per-thread running time around LOAD,
+including any overlapping worker startup. Its live count includes
+publications through completion of LOAD, before the UTF-8 check.
+
+#### Babel measurement on Linux x86-64
+
+Build with `compiler/bootstrap/build-cold.sh --bundle --profile --preload
+tests/asdf/loop-worker.lisp`. Run the promotion benchmark above with
+`--samples 6`. On this machine CPUs 6 and 7 are Atom cores. With both
+threads confined to that pair, the following are medians in milliseconds
+over six fresh processes per policy, rotating the order. The single cold
+run includes compilation. Total includes startup, the UTF-8 check and exit.
+
+| Mode | Cold load | Cached load | Owner CPU during cached load | Other CPU | Cached total | Live entries by load |
+|---|---:|---:|---:|---:|---:|---:|
+| Profiled T1 | 13688 | 506 | 503 | 0 | 848 | 0 |
+| Background | 13786 | 521 | 515 | 197 | 951 | 0 |
+| Adaptive | 13903 | 521 | 516 | 268 | 969 | 5 |
+
+There were no reported declines, backoffs or OSR transitions. Adaptive
+installed eight entries during cold load. No speedup is demonstrated.
+These timings preceded the live perf address correction, with perf off.
+
+For a separate attribution run, point `TREE/native` at the checkout and
+run `taskset -c 6,7 python3 bench/fasl/request_samples.py TREE --adaptive
+--event cpu_atom/cycles/u --samples 5`. The perf control pipe brackets
+LOAD. Across five cached processes, 119 of 19,624 owner samples landed
+in newly published T2 ranges. Of these, 99 hit %EQL, 14 %TABLE-CAPACITY
+and six %TABLE-BUCKETS. Another 4,737 samples belonged to the worker.
+This measures exclusive sampled execution after publication. It excludes
+callees and cannot estimate time saved. Frequent tiny accessors account
+for very little CPU even when they cross the threshold many times.
+
+### Resident OSR target generation
+
+The saved compiler includes `compile-linked-osr`. It reconstructs the
+requested Core revision and emits an assigned x86-64 body with alternate
+entries for natural loops, without regenerating T1. Every such header is
+an unknown entry for range analysis. The importer takes loop-carried
+values from the original T1 homes and initializes spills before reaching
+any safepoint. The resident loop-worker probe compares this result with
+the paired emitter, then verifies both the T1 and T2 objects. This checks
+code generation.
+
+### Live OSR on x86-64
+
+In an arithmetic-profiled saved unit, T1 finds backward jumps to
+labels in fixed-arity bodies without local packet pushes. These headers
+have zero local packet depth. Caller packets remain rooted and untouched.
+The common path tests the low 14 bits of the updated backedge count.
+Every 16,384 trips it visits a mapped checkpoint before the next loop
+test. Initial fallthrough bypasses the checkpoint.
+
+With `EGCL_AUTO_T2=adaptive`, the first eligible checkpoint submits
+the saved definition, revision and header operation to the same worker.
+The owner records the binding epoch. Later visits check for completion
+without waiting. The caller continues in T1 if another job is outstanding,
+if the activation ends early or if the source, binding epoch, pending
+transfer state, target architecture, frame extent or header mismatches.
+The worker reconstructs retained Core in its own image. No managed
+references or live stack addresses cross the channel.
+
+The owner verifies and links into the unused page-aligned suffix of
+the current window. This path accepts ordinary pool references, local
+jumps and checked frame exits to T1 before an operation. It rejects
+inlining dependencies and return barriers. The new range becomes
+executable only after the write phase. A separate frame map extends
+the GC walk while the original registry is borrowed. The checkpoint
+returns a landing address and generated code jumps there after the
+Rust frame has returned. At the outer adapter return, append the body
+to the registry and promote future calls only if there was no deopt
+and the binding still matches. One live OSR admission is possible per
+adapter invocation. Dynamic helpers still use boundary promotion.
+
+Build the profiled loop-worker bundle above and run
+`python3 tests/asdf/live-osr.py`. The test checks partial T1 heat,
+one entry side effect, inherited values, float deoptimization and
+a moving GC during the imported loop. `python3 bench/arithmetic/osr.py`
+times a single long call per process after worker startup where enabled.
+It runs all six orderings of profiled T1, fixed and adaptive modes.
+Check the OSR trace and T1 count, and measure elapsed time and per-thread
+Linux scheduler CPU time over the invocation. These measurements exclude
+worker startup, and fixed-policy compilation can finish after the timed
+call ends.
+
+### Speculative arithmetic in the background worker
+
+For each observed arithmetic operation, the owner freezes three integers
+at submission. They identify the Core operation, the number of sampled
+fixnum pairs and the total sample count including overflow bins.
+The worker builds a local vector and applies the hosted selector's
+dominance rule. With at least 256 samples and 95% fixnum pairs, an
+addition or subtraction can become guarded arithmetic. Mixed pairs stay
+generic. The guard checks and recovery recipe are part of register
+allocation. Only proved facts may remove a check.
+
+The owner records T1 arithmetic counters at publication so that calls
+made during compilation cannot look like guard failures. After a deopt,
+a guard that resumed at its T1 operation advances the corresponding
+function's counters. At the next complete input boundary the owner
+demotes those versions, leaving other optimized functions installed.
+The session's single-attempt policy prevents immediate re-promotion.
+This is function-level feedback. Repeated misses within one input can
+still deopt before the boundary, and saturated counters can hide a miss.
+`T2-guards` reports frame exits at installation and `T2-backoff` records
+successful demotion.
+
+For a small example from UIOP, train the worker on the following form
+and evaluate another input after compilation finishes.
+
+```lisp
+(loop repeat 16384 do (uiop/launch-program::%signal-to-exit-code 7))
+(egcl-ext:function-tier 'uiop/launch-program::%signal-to-exit-code)
+(uiop/launch-program::%signal-to-exit-code 1.5)
+```
+
+This function adds 128. With integer training on Linux x86-64, the
+installed T2 text in the perf jitdump was 152 bytes with one tag test,
+an overflow branch and no calls. The float returned 129.5 via T1.
+With half integer and half single-float training, the installed text
+was 263 bytes with two tag tests and two call sites. It stayed in T2.
+
+
+Run `python3 bench/arithmetic/resident.py` on a profile build for a
+paired timing check. It trains separate processes, checks the installed
+tier and guard trace, then measures a T1 caller that passes the result
+of each call to the next one. Timings include the loop and call overhead.
+On one Linux x86-64 machine the median paired guarded/generic ratios
+were 1.001 and 0.993 across two eight-pair runs. Neither run establishes
+a speedup.
+
+### Preloading a caller and checking loop guards
+
+Build an instrumented application with one additional trusted Lisp file.
+The builder reads the file in CL-USER after ASDF and before the REPL,
+then saves its definitions in the same linked unit. Use a named package
+for the functions to be promoted. The file path is relative to the
+repository root unless absolute. Building replaces the release REPL.
+
+```sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+python3 tests/asdf/loop-worker.py
+python3 bench/arithmetic/resident.py --saved-caller
+python3 bench/arithmetic/resident.py
+```
+
+On Linux, run `python3 bench/arithmetic/links.py [binary]` with that
+same profiled image to compare T1 call costs. Pass `--background` to
+warm all four callers and the UIOP callee and require T2 before and
+after the timed rounds. Each process times a saved
+caller, a REPL caller using the UIOP function by name, a REPL caller
+given the function as an argument, and local addition. The script pins
+one CPU, shuffles the order, and reports median main-thread CPU time
+after one warmup round. The FDEFINITION count shows whether named calls
+still run the general name lookup on every iteration. Reading the
+function cell directly still observes redefinitions. Passing a function
+object explicitly instead keeps the original function.
+
+A sampled arithmetic operation dominated by the loop's body successor
+can justify considering its signed exit test for optimization. This
+decision only estimates traffic. The compiler separately traverses
+all incoming SSA values, including backedges. For a fixed-arity
+function it can check initial arguments before the first effect and
+rely on successful checked arithmetic for subsequent iterations.
+Entry failure resumes T1 before any effect. The object verifier and
+liveness checks still cover the overflow exits.
+
+The Linux x86-64 probe reads actual T2 code from a perf jitdump using
+GNU objdump. It checks for a poll and overflow branch and rejects
+repeated tag tests in the accumulation loop. A float input must compute
+the right sum with exactly one counter increment. A second loop checks
+that both its caller and its UIOP callee reach T2.
+
+The timing script reports wall time and main-thread CPU time from Linux
+schedstat. The saved caller can promote alongside its callee. The
+default caller is defined at the REPL, where the caller stays in T1
+and uses different linkage. Keep those comparisons separate. On one
+busy machine, eight paired runs of the saved loop gave a median
+guarded/generic CPU ratio of 0.997 and guarded/instrumented-T1 ratio
+of 0.806. The first ratio provides no clear evidence for a benefit
+from speculation alone.
+
+### Native profile collection
+
+On Linux x86-64, run a T1 training job with
+
+```sh
+target/release/egcl --profile --script tests/preview/sum.lisp 20000
+```
+
+The result is 199990000. Standard error receives two readable forms.
+The first begins with `(:egcl-profile 1 ...)`. Its rows contain definition,
+revision, Core operation, kind, heat, overflow count and up to four
+`(token count)` pairs. The second begins with `:egcl-decisions` and
+reports branch samples, tag hints, call candidates, sample age and
+remaining growth allowance. A cold or declined site has no inline target.
+The preview uses definition numbers local to one linked unit. Never
+apply a batch to a different unit just because those numbers match.
+
+The host retains that unit until it receives the sample batch. It builds
+the pruned SSA graph directly from the retained Core, without reading
+the source again. The general T2 decoder decides which bodies it can
+compile, including computed calls and dynamic control. Inlining has
+separate restrictions on the caller and callee. A T1-only operation
+still yields a decline with its Core site and operation name.
+Only compiler-produced numeric data passes back over
+the pipe. No Lisp object or machine address crosses it. This diagnostic
+mode builds an assigned general T2 machine function after the invocation.
+It reports selected guards under `:GUARDS`. It leaves the installed code
+unchanged and executes the source only once.
+
+Branch samples weight live ranges before allocation. For ADD and SUB,
+constant folding and proven fixnum operations take precedence. Otherwise
+a site needs at least 256 samples with at least 95% fixnum pairs, including
+overflow bins in the denominator. The selected guard checks both operands
+and arithmetic overflow before committing a result. A miss resumes T1 at
+that operation. Cold, mixed below threshold and mismatched revision sites
+keep the generic template. In the example, ADD gets a guard at site 1
+while MAIN's loop increment has a static proof at site 12.
+
+For a named call example run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-calls.lisp 20000
+```
+
+The result is 200010000. STEP-SUM selects SUM-PAIR and reports
+`:INLINE-PATH (2 3)` with `:INLINE-BYTES` counting the complete emitted
+x86-64 object, including metadata. This diagnostic discards the object.
+The native tests install bodies selected by the same planner from
+replayed batches on both architectures.
+
+The planner follows one monomorphic chain of fixed-arity bodies with
+branches, loops and early returns. It accepts named primary and saved
+packet calls, checks arity, NOTINLINE, ancestry, depth, frame extent and
+a shared growth budget, and requires revision one for the current inline
+descriptors. Each selected call checks the current callable identity at
+the original lookup. A replacement resumes T1 before that lookup. No
+assumption about a global binding survives unguarded across a call or
+poll. After cloning, operand samples come from the innermost original
+definition and operation ID. A cold addition in a hot child still uses
+generic arithmetic. Bimorphic sites and newer revisions keep ordinary
+calls in this path. Decline jobs whose homes and allocated spills exceed
+the backend frame limit.
+
+Each cloned body gets private labels and homes. A branch that skips the
+call also skips the guard. Each child return publishes the packet or
+copies the primary value (NIL for zero values) before joining the caller
+continuation. Rebuild SSA over that graph. For a primary consumer,
+`inline-keep` records the remaining return operands as uses without
+emitting an instruction. The original T1 child still reads those values
+if a preceding guard fails. They need recovery locations and must remain
+roots at any intervening poll.
+
+For layout feedback run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-array.lisp 20000
+```
+
+The result is 5100000. The x86-64 sampler uses optional relocation 24
+for AREF. A non-heap argument records token one. A heap argument records
+one plus its unsigned 32-bit layout, leaving zero available for an empty
+bin. No address is recorded. A monomorphic site meeting the arithmetic
+sample thresholds selects `:GUARD-AREF` for a simple vector, packed
+octet vector or one of the three packed string widths. Other sites retain
+the generic read. Writes keep the existing store and barrier protocol.
+
+For a local guard both native backends check the heap tag, require
+the exact layout and compare the tagged fixnum index against the current
+tagged length as unsigned. A mismatch resumes before AREF with the original
+operands, including when the destination aliases the owner. Each read
+checks again after any poll or call. The payload address exists only
+during the load. AArch64 tests replay layout samples and exercise the
+generic recovery path under QEMU. Native sampling is currently x86-64 only.
+
+For the entry guard diagnostic run
+
+```sh
+target/release/egcl --profile --script tests/preview/profile-entry.lisp 20000
+```
+
+The result is 50000. ACCUMULATE reports `:ENTRY-CHECKS ((0 . 4) (1) (2))`.
+Argument zero must be a simple vector of length at least four. The
+trip limit and seed must be fixnums for this version. The decision
+log describes a proposed compilation.
+The [native fixtures](../tests/targets/rotation.rs) actually run scalar
+and grouped profiled code with these kinds of assumptions.
+
+Only ordinary fixed-arity entry supports this optimization. Inline paths,
+rotated jobs and OSR imports keep their previous checks. Before moving
+arguments to allocated locations, test the original homes. A miss enters
+T1 before its first operation, including when that operation has no
+snapshot. No Lisp effects have run. This preserves zero-trip behavior,
+early exits and the order of type and bounds errors. The x86-64 object
+uses its existing first-operation resume relocation. AArch64 jumps into
+the paired T1 body just past initialization with the canonical frame size.
+
+A profiled simple vector read in a natural loop qualifies if its owner
+is an entry argument through copies and its index has a proven nonnegative
+fixnum range. Require the maximum of all necessary lengths for that owner.
+Cap the tagged length at a positive signed 32-bit immediate. The layout
+and length of a simple vector are immutable. Its contents and address
+can change. Load each element through the current tagged owner, leaving
+no payload pointer live across a poll.
+
+For each guarded addition or subtraction, follow copies and all incoming
+phi arguments. Every reachable source must be an entry fixnum check,
+a proved fixnum result or the successful result of guarded arithmetic.
+Otherwise retain the operand test. Overflow still exits at the exact
+arithmetic operation. A mutable vector element always needs its own
+type check. Profile frequency alone cannot justify removing a test.
+
+A signed loop exit with at least 256 sampled fallthroughs can reuse
+the same proof for each comparison operand. This threshold is a cost
+heuristic. An index initialized to zero and advanced by a proved unit
+addition needs no additional check. A bound from an argument requires
+an entry check. If any backedge supplies an unchecked value such as a
+mutable array element, keep the affected operand check at the comparison.
+The move schedule carries a two-bit mask into both native emitters.
+The signed comparison and exit remain in the loop. Cold comparisons,
+T1 templates and OSR jobs still test both operands.
+
+Native entry and backward jump sites count visits. Named calls observe
+the actual callable version loaded for dispatch. Conditional branches
+sample taken and fallthrough outcomes. ADD and SUB sample low tag pairs
+with even nibbles normalized to fixnum. The first visit samples, then a
+deterministic per-site generator selects intervals of 16–47 visits.
+For branch outcomes on both ISAs, use 8–15 visits while the site's
+epoch heat is below 16,384. This supplies at least 1,093 observations
+for an uninterrupted 16,384-visit test in the single-owner window.
+Then return to the ordinary interval. Independent trip counts keep
+one long run from justifying grouping in mostly short invocations.
+The compiler still requires 1,024 observed outcomes and all existing
+trip, side-exit and code-size checks. An early drain or an infrequently
+visited branch can still leave the first compilation undersampled.
+Individual samples can miss rare behavior. A zero edge count never
+proves that an edge is unreachable.
+
+For DOTIMES and counted LOOP, the front end marks an exhaustion test
+only when the body leaves its zero-based counter alone. A nested write
+to the same home disqualifies the outer test. The x86-64 and standalone
+AArch64 T1 samplers use the frame's tagged counter at the taken exit.
+Kind 25 uses the test's operation ID and records one heat event per
+normal completion. Sample keys 1 through 4 represent zero, 1–3, 4–15
+and at least 16 completed iterations. Recursion and suspended callers
+need no shared current count. Early transfers supply no exhaustion
+sample, so retain independent branch and side-exit evidence.
+
+The window drains its non-executable counters between invocations.
+The [Lisp policy](../compiler/profiles.lisp) halves the prior epoch once,
+merges batches, sorts by descending count then token and retains four
+keys. Overflow remains in the denominator. Each new snapshot owns its
+bins. The resolver rejects retired revisions. A call costs one shared
+slow path plus each candidate's Core length, guard and two recovery
+points. These are preliminary operation estimates. The future machine
+selector must also account for actual text and metadata sizes.
+
+The [cost experiment](../bench/calls/README.md#profiling-cost) keeps
+instrumentation opt-in. The preview has a single mutator. Closure and method tokens, worker contention and
+threshold-triggered enqueue are outside this measurement.
+
+## From the preview to a general optimizer
+
+The following is the migration design. The [current implementation](#first-ssa-implementation)
+covers only the seed subset. Keep three independently testable paths during
+the migration. Templates define executable recovery points. Canonical-home
+SSA remains a differential test oracle. The production optimizer builds
+a control-flow graph, optimizes it and selects target instructions before
+allocating registers. It must be possible to disable each transformation
+in a compiler job without changing any other job.
+
+| Current code | Keep | Replace |
+|---|---|---|
+| [Core](../compiler/front.lisp) | Ordered effects, source operation IDs and value contexts | Fixed home limit and implicit single-result assumptions |
+| [SSA builder](../compiler/optimize.lisp) | Explicit effects, recovery uses and join edges | Linear label scan with a phi per home at every label |
+| [Facts](../compiler/facts.lisp) | Checked interval arithmetic and widening | Facts indexed by mutable home and inferred from loop shape |
+| [Inliner](../compiler/x64.lisp) | Binding guard, exact argument order and ordinary miss | Callee opcode matching and supplied slot observations |
+| [Allocator](../compiler/regalloc.lisp) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
+| [Selection](../compiler/x64.lisp) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
+
+### Migration boundaries
+
+The preview T2 is frozen for language feature work. Correctness fixes and
+measurement controls still apply. Put new language semantics in Lisp, in
+the shared front end and Core operations. T1 must be able to execute and
+resume each operation. A T2 job lacking support for an operation must
+decline before publication, record the reason and leave T1 installed.
+Count declines separately from successful native T2 executions and
+guard exits. A decline fails a parity test. Do not add a second lowering
+to the preview just to satisfy a test.
+
+The Beads graph under eg2-dik defines the cutover. The mixed-call
+investigation (eg2-1ay) precedes the shared operation contract
+(eg2-dik.10). From that contract the profile collector (eg2-dik.6) and
+pruned SSA builder (eg2-dik.11) can proceed independently. Profiles are
+captured by running the program, keyed by definition revision and stable
+Core site. Supplied observations remain test inputs only.
+
+Graph verification precedes recovery (eg2-dik.2) and the facts, loop
+and instruction-selection passes (eg2-dik.12). Global splitting
+(eg2-dik.13) uses those selected instructions. Specialization (eg2-dik.4)
+joins allocation, recovery and profiles. Inlining (eg2-dik.7) clones
+callee graphs with renamed values and nested recovery states, independent
+of any caller/callee opcode match.
+
+Removal of the preview paths (eg2-dik.14) requires inlining, OSR,
+multi-bank allocation and the broader call matrix (eg2-dik.9). Keep
+the canonical-home oracle isolated from production selection. Before
+removal, exercise opt-in heat-triggered promotion (eg2-pcr), require
+[preview performance parity](validation.md#preview-t2-retirement) and
+resolve the independent transition review findings. Default automatic
+promotion (eg2-dik.5) remains downstream of removal.
+
+### Local transfer edges
+
+The general graph propagates a stack of dynamic owners through reachable
+blocks. Joins must agree on the owners and which cleanup is running.
+A synthetic dispatch splits a potentially transferring operation from
+its successful definitions. The unwind edges carry the old values of
+homes, including a call destination that the callee never filled. Tags
+are dynamic, so each enclosing catch is a candidate up to the first
+armed cleanup. A running cleanup cannot reenter itself. A second throw
+can supersede the first before the original transfer resumes.
+
+The graph resolves a direct lexical exit by the unique writer of its
+active token home. Copied tokens, calls and resumption after cleanup
+can require several candidate edges. The runtime checks the actual
+token, target kind and tag index. RETURN-FROM consumes the block
+record. GO restores the packet prefix without adding a result and
+reinstalls the TAGBODY record for another transfer. Each GO edge has
+a separate delivery block so a backward jump enters the source label
+even when the first visit also comes through GO. Unreachable labels
+retain their original indices in the native landing table.
+
+Delivery establishes a fresh effect. A block exit, catch or cleanup
+also receives one packet above the saved prefix. Normal completion,
+RETURN-FROM and THROW each provide one
+packet, which can hold zero or more values. Before arming a cleanup,
+the runtime reserves space for an empty packet so an error or GO can
+enter at the same depth without allocating during unwind. Resuming
+that transfer removes the placeholder.
+
+The allocator conservatively keeps the dispatch, protected operation,
+delivery and landing blocks in canonical homes. These edges require no
+register shuffle after the unwinder clobbers registers. Narrowing the
+constraint requires preserving every exceptional live value at each
+transfer, including values dead on the successful path.
+
+### Graph and inference
+
+The [CFG builder](../compiler/cfg.lisp) and [pruned SSA
+builder](../compiler/pruned.lisp) implement the first graph path for the
+current recoverable Core subset. Each block has one parameter per live
+incoming variable. Edges carry values in increasing variable order.
+A parameter needs a phi only at a live iterated dominance frontier.
+Every other parameter must be identical on every incoming edge. Tagged
+homes, the ordered effect and the live packet stack get distinct names.
+Checked arithmetic commits its output and effect on the success edge.
+The miss retains the old definitions. Terminal transfer edges leave the
+activation. Local catch and cleanup transfers also have successors
+within the current function.
+
+Liveness and phi sets use a nonnegative fixnum for the low 62 variables.
+Wider sets pair that word with an immutable higher set. Dropping the last
+high bit collapses the pair to its low word, so structural equality detects
+convergence and zero denotes the empty set. NIL means no recovery state.
+This also covers effect and packet variables beyond the last tagged home.
+
+The verifier checks the renamed graph against block liveness, packet
+depths, definition order, dominator intervals and recovery keys. Before
+and after-call snapshots reference live names. A packet token records
+the version of the stack whose depth accompanies the snapshot. Physical
+packet locations and nested inline frames belong to recovery lowering.
+
+[Native comparison tests](../tests/cfg.lisp) give each tagged name a
+separate home and materialize edge copies with T1 templates. The test
+projection covers branches and arithmetic. It is independent of the
+preview T2 emitter. Forced T2 builds and verifies the graph for each
+body. The preview backend still compiles user and provider bodies in
+`--tier T2` mode. Linked library bodies use general T2 with register
+assignment so they can use the full Core call and control inventory.
+`--tier allocated` uses general T2 throughout. T1 startup omits these
+optimizer sources from the host script.
+
+[Loop normalization](../compiler/loops.lisp) runs for profile jobs and
+graph verification. A backedge has a target that dominates its source.
+Group latches by target and route outside entries through a dedicated
+preheader before placing phis. Recompute dominance after splitting.
+Reverse traversal stops at the header and includes every latch. Record
+nested regions and all outgoing edges, including exceptional transfers.
+A cycle with no dominating header receives no natural-loop transforms.
+
+Assigned T2 can request rotation with `:rotate t`. The pass follows
+copies from a header phi through a single latch, looking for addition
+or subtraction of a constant and a bound that dominates the preheader.
+A positive stride describes successful updates only. Arithmetic guards
+and overflow recovery remain necessary.
+
+For a contiguous label, poll and >= exit test with a jump immediately
+before the exit label, reuse the jump to enter the test and let the body
+fall through to it. A signed < branch now returns to a fresh body label.
+The first poll and comparison still execute on a zero-trip loop. Side
+exits bypass the latch as before. Rebuild SSA on a private Core copy
+with original operation IDs and reverse the branch edges when applying
+profile counts and range constraints. T1 keeps its original order.
+
+[Native tests](../tests/targets/rotation.rs) compare T1 and both T2
+layouts on x86-64 and AArch64 under moving GC. Rotation stays opt-in
+given the [mixed timing results](../bench/arithmetic/README.md#ssa-rotation).
+The preview emitter still handles its own rotation and grouping.
+
+### Four-way grouping in general T2
+
+With `:group t`, assigned T2 tries to put three copies before the
+original scalar body. The copies and the scalar body share one poll.
+Require a single latch, a unit stride, an invariant bound and at most
+16 operations drawn from constants, copies, arithmetic, LOGAND, AREF
+and equality branches to the same exit. On x86-64 a flattened body
+may also contain inline identity guards. No internal labels, calls or
+polls are allowed. The first signed comparison proves both tags and
+I < N. Compare the tagged difference N-I as an unsigned word against
+eight. Even across the full signed fixnum range that difference fits.
+Each copy retains the side exits in source order.
+
+With the original layout, SHORT-GROUP branches to the scalar body
+when fewer than four iterations remain. With rotation, the initial
+jump enters the header below the body. The last copy falls through to
+the header poll. FULL-GROUP branches back to the first copy when at
+least four elements remain. A short remainder jumps to the scalar
+copy. On x86-64 the full body starts on a 16-byte boundary for aligned
+entries. The initial jump and backedges skip the padding.
+Automatic non-inline promotion uses `:rotate :groups` so that
+loops declined for grouping retain their original order. Explicit
+`:rotate t` also tries scalar rotation when no group was formed.
+
+After rebuilding SSA, refine only the full edge (SHORT-GROUP
+fallthrough or FULL-GROUP taken). Require that the distance test's
+sole predecessor falls through a signed I ≥ N exit
+on the identical pair of SSA inputs. Without that ordering, unsigned
+subtraction can wrap. On the full-group path, intersect the upper
+bound of I with max(N) − 4 and the lower bound of N with min(I) + 4.
+The first three unit increments leave at least one step available.
+The short path reaches the scalar join with the original I < N fact.
+Both incoming intervals therefore justify the final unit increment.
+Use normal range propagation for the actual arithmetic in each copy,
+so the proof leaves unrelated accumulator checks intact.
+
+Rebuild SSA with fresh IDs and check each cloned snapshot against the
+original live mask and packet depth. On x86-64 each failed guard moves
+its values to T1 homes and jumps locally to the original operation's
+frame exit. This keeps one verified resume relocation per original
+guard. AArch64 uses each clone's own move recipe and the corresponding
+landing label in a baseline built from the unmodified Core. Neither
+target needs a new object format. Grouped jobs currently use ordinary
+entry without OSR imports. The x86-64 profiled inliner transfers both
+branch observations and completed trip counts from the original
+caller. Each grouped copy checks the current callable. An inline miss
+uses the clone's physical allocation and the source site's logical
+frames to resume the caller or child. AArch64 keeps inline loops
+ungrouped.
+
+The profiled builder accepts the same opt-in switch with additional
+filters. Require a current header sample of at least 1,024 observations
+and at least 16 body entries per observed exit, counting at least one
+exit. Also require a current completion histogram with a strict majority
+in the longest bin. This rejects a skewed workload where a few large
+invocations account for most backedges. Each side exit needs at least
+256 current samples with 99% or more
+fallthrough. Charge three extra bodies and two control operations
+(four with rotation) to an experimental per-job budget of 50 Core
+operations on x86-64 or 38 on AArch64. Rotation admits bodies up to
+15 or 11 operations respectively. The original layout admits 16 or 12.
+Copies share operand and layout evidence with their
+source. Branch counts stay attached to the original site. These are
+experimental selection limits. The x86-64 `--profile` report runs this
+policy on the retained unit and emits an assigned candidate when grouping
+succeeds. `:grouped-loops` counts the distance tests in the transformed
+Core and `:grouped-bytes` counts the complete relocatable object, including
+metadata. The invocation has already returned from T1. Reporting compiles
+the candidate without publishing it or rerunning the program.
+
+### SSA verification and range analysis
+
+Split blocks at transfers, resumable continuations and handler entries.
+Build a dominator tree and insert phis on iterated dominance frontiers
+for live bindings. Rename along the tree. Captured mutable bindings have
+shared cells. Keep ordinary values, value packets and effect tokens
+distinct. A signaling operation consumes an effect and has an exceptional
+successor. Include nonlocal targets and cleanup edges in reachability.
+Intern snapshots by semantic resume key and parent inline state. The
+baseline home is a recovery destination, never the identity of an SSA
+definition. Verify dominance, phi arity, effect continuity and snapshot
+availability after each graph rewrite.
+
+[Fixnum analysis](../compiler/ranges.lisp) carries inclusive intervals on
+SSA edge arguments. Missing edges are unreachable. Unknown arguments
+start at top. Successful EXIT-GE comparisons constrain both operands
+independently on each successor. Transfer edges retain their original
+facts. Widen expanding bounds on non-forward edges, including irreducible
+cycles, then perform two narrowing sweeps. Check the resulting bounds
+against every propagated edge before using arithmetic proofs. An unknown
+generic sum may return a non-fixnum. Sampled tags provide no proof.
+
+The resident compiler must calculate bounds within the same signed
+63-bit domain as its inputs. Check the available distance to the relevant
+limit before adding or subtracting an endpoint. If either endpoint
+overflows, discard the result's fixnum fact. For a comparison with a
+positive gap, an overflowing lower bound makes the edge unreachable.
+The offline limits probe compares both gap sizes and both arithmetic
+operations against exact integers and checks narrowing on a counted loop.
+
+The profile report lists proven arithmetic sites under `:ARITHMETIC`
+with either a constant result or a safe fixnum operation. The native
+test projection consumes constant folds with an off switch.
+
+[Instruction selection](../compiler/select.lisp) runs before allocation
+in `--tier ssa`. Each block retains its SSA operands and source operations.
+Select a literal, proven arithmetic or a shared template. The
+x86-64 arithmetic result is tied to the first operand and clobbers flags.
+Use sign-extended immediates when the tagged value fits. AArch64 selects
+independent results and unshifted 12-bit unsigned add/sub immediates.
+Both backends consume the assigned graph. By default shared templates
+require canonical homes and conservatively clobber all registers.
+Selected comparisons, standalone polls and short returns have narrower
+contracts.
+
+The stack assignment coalesces all versions of a home, so synthetic
+preheaders and edge moves emit no bytes. Original site IDs, polls and
+resume keys pass through the shared object writer. The register-allocated
+preview T2 still uses its own arithmetic analysis and instruction selection.
+
+Propagate facts over executable edges to a fixed point. Start unreachable
+edges at bottom and unknown arguments at top. Track unions of tag classes,
+integer intervals, float widths, known constants, array rank, element
+layout and length intervals. Limit union size by joining to a common
+supertype. Refine success and failure edges of predicates independently.
+At a loop header widen expanding bounds, then narrow using the exit test.
+A declaration requiring a runtime check contributes a fact only on its
+success edge. A sampled type justifies proposing a guard. Only a dominating
+proof or successful guard permits unchecked code. For example, a vector
+length bound proves an index safe without proving that a loaded element
+is numeric. A call that may adjust an array invalidates its storage and
+length facts. Keep immutable shape facts and kill mutable facts at unknown
+writes, calls and invalidation points. Preserve guard dependencies through
+common subexpression elimination and loop motion.
+
+### Profile input and graph inlining
+
+Use the [profile policy](#profile-guided-optimization-and-inlining) to
+freeze a snapshot for a job. Key each site by defining revision and core
+operation ID. Track the chain of caller sites on clones. Reject mismatched
+revisions and dead weak targets. Use explicit feedback for cloned contexts
+when available, otherwise discount the callee's aggregate counts. Keep
+manual observations as replay fixtures. Publish only after revalidating
+dependencies. A changing profile can affect profitability without
+invalidating a correct body.
+
+Split a call block **after** evaluating the operator and arguments once.
+Check the callee identity there. Clone eligible callee blocks into the hit
+edge with fresh value IDs, map parameters to evaluated operands, thread
+the incoming effect through argument binding and give every snapshot the
+caller continuation as parent. Execute optional defaults in the callee
+context. Remap local exits and preserve outward transfers. Merge normal
+returns and the generic miss through phis for effects and result packets.
+Apply the original consumer's value context at the join. A failed guard
+before callee effects can take the original call. A miss inside the clone
+must reconstruct the active callee and its callers at their exact resume
+keys. Until those states are representable, decline the inline. Re-run
+inference and dead-code elimination after cloning. Charge the resulting
+graph and all recovery states against the job budget.
+
+### Loop transforms and allocation
+
+Find natural loops from dominance backedges. Normalize preheaders, latches
+and exits before deriving induction strides from phis. Leave irreducible
+regions in ordinary control flow. Require invariant bounds, safe arithmetic,
+preserved exit effects and a bounded poll distance for grouping. Choose a
+factor from expected trip counts, code growth and target costs. Keep the
+current four-copy loop as a regression case. Never infer profitability
+from source syntax alone.
+
+Lower to machine operations with virtual operands, register classes,
+fixed inputs, tied results, clobbers and early definitions. Number use
+and definition positions separately. Compute live segments including
+snapshot uses and phi uses on predecessor edges. Split at bank conflicts,
+fixed-register uses, calls, pressure peaks and hot/cold boundaries. Weight
+spill and reload costs by edge frequency and next use, discounting safe
+rematerialization. Coalesce compatible moves and color disjoint spill
+ranges within the same root class. Resolve critical-edge moves after
+allocation. Verify physical aliases, stack maps and all recovery recipes
+against the allocated machine graph before publication.
+
+### Evidence for replacing the preview paths
+
+Compare templates, canonical SSA and allocated code on diamonds, nested
+loops with multiple exits, closures, optional arguments, multiple values
+and cleanup transfers. Force misses before and after visible writes,
+move objects at polls and rebind a nested callee during execution. Compare
+results, ordered effects, transfer destinations and reconstructed frames.
+Replay stable, bimorphic and phase-changing profiles on both ISAs. Report
+compilation time, text and metadata bytes, spills, moves and deopts
+alongside application timings. The arithmetic experiment alone cannot
+qualify this pipeline.
+
+## First SSA implementation
+
+[The bootstrap optimizer](../compiler/optimize.lisp) versions each tagged
+home and a separate effect chain. Joins link incoming edges after graph
+construction so backedges and forward branches use the same representation.
+A failing checked addition contributes the pre-write home and effect to the
+slow edge. A successful call captures the result home and advanced effect.
+
+The first allocator assigns each value the baseline slot of its original
+home. This coalesces join inputs without moves and retains every home at
+recovery sites. It favors verifiability over register pressure. Live SSA
+definitions feed the same low-level templates as baseline. Only proven
+in-range integer additions of known constants fold. Test inputs and
+negative recovery cases are in [tests/ssa.lisp](../tests/ssa.lisp).
+Native tier transitions are separate from this construction test.
+
+## Split register allocation
+
+### General T2 live intervals
+
+[Live interval construction](../compiler/live.lisp) runs on selected
+instructions for `--tier ssa` and graph verification. A tagged SSA
+definition owns a sequence of half-open segments in reverse postorder.
+Block boundaries remain explicit even when consecutive segments touch.
+Number inputs, clobbers and results separately. Before snapshots consume
+the original values even if selection folded their operation. After-call
+snapshots consume the committed result. A phi uses one incoming name on
+each predecessor edge. Effect and packet tokens remain in recovery state
+outside the tagged register bank.
+
+The reverse verifier starts with outgoing arguments, checks the last
+use and definition of every segment, and checks clobber positions.
+Observed edge counts weight operand and phi uses when available.
+Use both outcomes to weight the branch itself. In reverse postorder,
+carry counts through a unique normal continuation, including across
+polls. Sum incoming counts at a join only when all are known. A missing
+backedge or an unmeasured split leaves loop depth as the fallback.
+Keep inferred costs local to allocation. Only measured counts may drive
+speculative policy. A zero count still gets weight one. Values
+carried unchanged through a loop with a call and used only for recovery
+or exit are marked to stay in their homes.
+
+### Single-float register assignment
+
+The general allocator assigns unboxed binary32 copies to XMM2–15 on
+x86-64 and S2–31 on AArch64. Each scalar reserves its entire vector
+register. Registers 0 and 1 in each vector bank are temporary inputs.
+Across a straight-line sequence of single ADD and MUL operations, track
+the next use of each SSA input and result. A two-bit mask requests a
+tag check and extraction for each missing operand. Load directly into
+a persistent register when the value has another use and space permits.
+Repeated operands share one check even with only temporary registers.
+Keep both operands available until the instruction reads them. The
+verifier checks both reads after applying all loads, clearing temporary
+registers at each instruction. Reuse dying operands, then evict the
+value whose next use is farthest away, including the new value among
+the candidates. On x86-64 commute these operations when the destination
+reuses the second input. Keep separate arithmetic instructions.
+
+A selected integer operation can preserve these registers on its fast
+path. A label, branch, poll, call or unknown template ends the sequence.
+Each result also has a tagged assignment for recovery and for uses
+outside that sequence. Only the tagged assignment enters root maps.
+Eviction drops the raw copy. A later use extracts the payload from the
+tagged value. The verifier replays vector register writes independently
+of the tagged assignment and checks the reaching SSA name on every read.
+
+### General T2 tagged assignment
+
+[The global allocator](../compiler/assign.lisp) cuts live segments at
+shared template boundaries. A template with a full clobber mask needs
+all live names in their canonical slots from its first input through
+result commit. A selected arithmetic input creates register demand.
+Build connected components of tagged SSA names by linking each phi
+to its reaching arguments. The pruned SSA verifier requires these to
+represent the same Core variable. Separate definitions of a reused
+home remain independent unless connected by a phi. Traverse components
+in interval order to keep allocation deterministic across builds.
+
+Walk register demand backward through each component. A live block
+parameter can request the unique reaching piece at each predecessor
+exit. Stop at a definition or a forced home window. A phi used only
+for recovery or by a full-clobber template creates no demand. Check
+that active pieces in a component have disjoint half-open intervals.
+Rank components by weighted uses per live position. Prefer one register
+for all active pieces, then try each piece separately if pressure
+requires splitting. Each SSA name still owns its recovery locations
+and each edge keeps its parallel copies. OSR imports the final header
+assignment.
+
+Coloring processes register requests by priority, so the allocator
+indexes each used register with a bit per live position. A request
+checks the half-open range of each fragment, leaving gaps available to
+other values. The spill pass processes requests by increasing start
+position. Its latest end per slot suffices to decide availability.
+At equal starts, give incoming values first choice of their previous
+slots. The verifier still sorts all assigned intervals by physical
+location and start and checks for overlap independently. See the
+[assignment measurements](../bench/allocator/README.md#register-occupancy-and-spill-reuse).
+
+A terminal RETURN of up to three values consumes allocated locations
+directly. Its parallel move may read the same value more than once.
+A return alone contributes no ordinary register demand. After coloring,
+try spare secondary and tertiary result registers for computed values
+with no other demand or forced homes, then any free register for the
+whole range. Keep the primary register reserved for legalization. If
+no register fits, load from the existing home. The verifier replays the
+shuffle from the assigned sources. A longer return can call a helper to
+grow the tail, so all sources must still occupy canonical homes there.
+Saved packets and inline publication keep their own full clobbers.
+
+The optional `*prefer-ties*` policy considers register-demanding copies,
+two-address operands and guarded x86-64 arithmetic with distinct inputs.
+Connect the left input and result components only if every pair of active
+ranges across the two components is disjoint. When the highest-priority
+member comes up, try a register free for the entire chain. If none fits,
+fall back to the original component order. The policy never merges SSA
+names or recovery records. When an in-place guarded operation overflows,
+the cold path reverses it before restoring the pre-commit inputs. Keep the
+preference off by default pending [placement measurements](../bench/arithmetic/README.md).
+
+Color spills in a separate tagged pool.
+At each block entry, first give carried names their incoming slots
+when those slots are available. Only already colored predecessors
+participate. Assign remaining pieces the first nonoverlapping slot.
+This avoids rotating live values through the stack when a new result
+takes the slot of a dying operand.
+
+### Loop tests and standalone polls
+
+Assigned comparisons consume the current operand locations. Equality
+compares tagged words directly. Signed exits still reject non-fixnums.
+The grouped tail test computes the unsigned tagged distance in scratch
+after the signed bounds check. All three preserve live registers. This
+matters at the loop header where the tests immediately follow a poll.
+
+Explicit polls in optimized or guarded jobs keep the current allocation
+on the disabled edge. The verifier checks the before-state against every
+live tagged interval and discards stale locations in its symbolic state.
+On the helper edge, save each register in its unique canonical slot.
+Tagged spills remain in the traced frame suffix. Recovery-only fixnum
+constants require no root. The helper target is already in RAX or X9,
+so saves must go directly from a managed register to the frame.
+The mapped return checks for a transfer before any reload.
+
+On AArch64 the loader derives the save count from the instruction stream,
+checks distinct permitted registers and aligned home offsets, and requires
+matching reloads and a CBZ spanning the complete slow path. Reload before
+the common continuation checks revocation. On x86-64 the disabled branch
+skips the entire helper continuation. The revocation check, when present,
+must begin at the exact mapped resume position. It reads saved register
+values from collector-updated slots on an exit. Reload registers only on
+the valid continuation. T1 and allocation helpers retain their original
+canonical frame contracts.
+
+### Copies and recovery
+
+Optimized jobs select Core copies and fixnum constants directly.
+Neither consumes the full template clobber window. A constant used
+only by recovery in one segment can use an `(:immediate value site)`
+location. Both this value and a selected literal hold the mathematical
+fixnum until emission. A tagged 64-bit word may exceed the compiler's
+fixnum range. Arithmetic instruction immediates are tagged during
+selection after checking their untagged bounds. The site distinguishes
+equal constants with separate SSA definitions. Reject this location
+for any real operand, edge, home constraint or overlapping template
+barrier. Verify the literal against its defining instruction and emit
+it only on an exit where T1 needs the value. Forced recovery tests
+cover an addition with both inputs folded away. OSR jobs use the same
+selection rules after accounting for every alternate entry. Unoptimized
+jobs keep their canonical template behavior.
+
+Each split and CFG edge has a parallel move schedule. Replay assignments
+symbolically from each block entry, dropping stale copies at clobbers.
+Check all operand and recovery reads, require complete disjoint coverage
+of every segment, and prove outgoing moves establish the successor's
+parameter locations. The allocated path builds one frame recipe for
+each reachable SSA snapshot. Its key is definition, revision, Core site
+and phase. It records the machine position, pending packet depth and a
+physical source for each live tagged T1 home. Read all sources before
+overwriting any destination. The effect token orders commits and has
+no physical word. Packet payloads stay on the traced packet stack.
+The verifier stages each recipe against simulated registers and slots
+and checks both SSA identity and current location. The recipe stays
+in the compiler. For an enabled exit it becomes a sequence of physical
+copies followed by a phase-specific relocation.
+The `--tier ssa` mode emits the fixed-home reference path.
+
+[Assigned x86-64 emission](../compiler/assigned-x64.lisp) runs under
+`--tier allocated`. It uses the destination register for two-address
+arithmetic when the old right operand survives the initial move. Otherwise
+it computes in reserved RAX. R11 holds parallel-copy cycle temporaries,
+leaving RAX available for memory-to-memory moves. Spills extend the
+initialized tagged portion of the EGC1 frame and count toward the home
+limit. Dense maps trace that entire area. Before emission the allocator schedules argument and return
+register moves from tagged homes. The verifier replays these copies,
+checks the count register and tail homes, and checks primary publication
+on normal return. Shared x86-64 templates still emit overflow words,
+counts, dispatch, transfer checks and polls.
+
+After the entry guard proves a simple vector access safe, read directly
+into the assigned destination. On x86-64 use the tagged index at scale
+four and a displacement of 16 minus the heap tag. On AArch64 use a
+shifted ADD into X0 followed by LDUR. Neither path carries a derived
+address through a poll. Unproven accesses retain the full guard.
+
+Fallthrough copies follow the normal continuation, including any
+after-call resume point. A taken branch with moves targets a separate
+stub which copies its arguments before jumping to the destination.
+Synthetic preheaders concatenate the incoming and outgoing sequences.
+The allocated CLI path currently requires Linux x86-64.
+The AArch64 target tests exercise these schedules through both a
+freestanding harness and the Linux runtime under QEMU.
+
+### Assigned AArch64 frame exits
+
+Guarded arithmetic uses the assigned inputs directly, reserving X0 and
+X9 for spills and scratch. Test any unproven tags before arithmetic.
+If ADDS or SUBS reuses a dying operand, branch on no overflow. On
+overflow, undo the operation modulo word size before recovery. For a
+right-hand destination in A − B, reconstruct B as A − (A − B). Use
+scratch if both inputs alias the destination or the destination holds
+an unrelated snapshot value. A tag miss skips the undo. A miss
+restores the before-state using the shared parallel move scheduler
+and drops spill space by setting SP relative to X29. The static linker
+resolves a local landing by definition, revision, site and phase in
+a second body generated from the same Core with optimization disabled
+and all values in canonical homes. Both bodies share the saved FP and
+LR. The fallback calls the noncollecting execution arithmetic helper.
+
+Optional return barriers read a per-version revocation word after
+committing a primary result. Transfers skip the barrier. The QEMU
+probe revokes the caller inside the callee and checks exactly one
+invocation, result publication, stack extent and pending transfers.
+The freestanding test substitutes a numeric helper. The runtime test
+installs both bodies in one window with separate frame maps, forces
+a ratio miss and collects across the recovered frame. A poll barrier
+uses the incoming canonical homes after GC rewrites them and resumes
+after the successful poll. The tests exercise replacement in a child
+and at an active poll with aliased register and stack arguments.
+Fixed-arity callers may reserve a traced packet before a call. On
+normal return they capture X0–X2, X6 and the scratch tail before the
+revocation test. A transfer skips capture. A forwarding call leaves
+the count and result locations intact. A consumer either restores
+the complete packet or binds selected positions with NIL padding.
+The compiler compares packet depth at each exit with the corresponding
+canonical snapshot. Recovery preserves the execution's packet stack.
+The installed probes include 130 results, a guard failure with a live
+packet, nested packets and a moving object rooted only in a saved tail.
+The direct T1 emitter also accepts Core bodies with dynamic landing
+blocks. It walks source operations without SSA reachability pruning,
+so exceptional successors remain available. X29 identifies the owner
+of each control record across a same-frame exit. A transfer discards
+outgoing stack arguments before calling the shared unwinder. Only
+frames with local obligations dispatch to landing numbers. Other
+frames propagate X8 and the pending token. The tests force a lexical
+return through a recovered caller that shadows a special binding.
+The T1 owner then runs cleanup and delivers the saved values. Separate
+source tests exercise a cleanup that replaces the original throw,
+normal cleanup, RETURN-FROM and GO. The shared lexical loop tests a
+moving argument and a protected backward GO followed by RETURN-FROM
+in the same frame across repeated OSR and guard failures.
+
+### Forced inline recovery on AArch64
+
+Both backends check the flattened recovery recipe against the original
+SSA snapshots. Each parent contributes its after-call live values
+except the result that T1 will commit. The leaf contributes its
+before-state. Packet depths add across these logical frames.
+
+On Arm the reserved gaps between consecutive slices of tagged homes
+become the saved X29 and X30 pairs. Restore live homes in parallel,
+keeping SP below the entire flattened frame. For each parent, ADR sets
+X9 to a local child stub. Branch to the original T1 BLR X9 instruction
+so X30 gets the existing mapped return PC. The stub writes the saved
+pair in the gap and advances X29. Only the last stub sets SP to the
+canonical leaf extent and branches to the failing operation. No helper,
+poll or allocation intervenes. Returning from the leaf now runs each
+original T1 result consumer in turn.
+
+The Linux musl QEMU tests use explicit and profile-selected paths with distinct
+revision-one bodies, up to six arguments and at most 32 total words
+including spills. They rebind each callee and replace the leaf while
+the reconstructed callers are suspended. Physical Arm validation
+remains open under eg2-n1l. The native feedback test trains T1 callers
+and a looping child, compiles the observed paths, then checks early
+returns, moving collection, prior special writes and redefinition.
+
+### Sparse suspended callers on Linux x86-64
+
+For small fixed frames with ordinary named calls, the assigned backend
+can omit clearing local homes on entry. It uses the same barrier point
+as assignment verification. A tagged SSA segment spanning the call
+clobber must survive in its canonical home. Set that bit in the
+[return mask](abi.md#roots-host-calls-and-lifetime). An argument dying
+at the call belongs to the callee. The result has yet to arrive. For
+recursive Fibonacci the first call retains N in slot 0 and the second
+retains the first result in slot 4.
+
+Require that only arguments are live at entry and every emitted call
+has an SSA block. Restrict operations to arithmetic, simple data moves,
+branches, calls and returns. Keep dense frames for other operations,
+polls, inline frames, OSR, entry guards, forced exits, return barriers
+and profiling instrumentation. A guard miss first repairs any destructive
+arithmetic and restores live recipe sources. Only then may it zero all
+remaining T1 homes before switching to a dense scan. Spills outside the
+resumed frame disappear when the frame is resized. At this point the
+recipe no longer needs XMM0. Zero it once and use MOVUPS for adjacent
+dead homes and MOVLPS for an isolated word. The stack grows downward,
+so a pair at indices i and i+1 begins at RBP − 8(i+2). Neither store
+can cross a live home or the end of the resumed frame.
+
+### Register results on Linux x86-64
+
+After assignment verification, a fixed primary store and its only
+immediate reload on the normal edge can become one register move.
+Require a sparse caller, a canonical result home, a unique register
+destination and an edge made entirely of independent home-to-register
+copies. Emit the move from RAX after the transfer check and remove
+that reload from the edge. A callee returning multiple values still
+supplies its primary in RAX. Packet consumers retain their publication
+sequence. A result needed across another call must reach its canonical
+home before that call's GC map takes effect.
+
+The [register record](abi.md#roots-host-calls-and-lifetime) describes
+the location at the normal continuation. No asynchronous scan occurs
+there. A later guard uses its own assigned recipe to reconstruct T1
+and can resume before the guarded operation without replaying the call.
+
+### Register-only returns on Linux x86-64
+
+Assigned T2 can recognize a leading fixnum literal, a comparison
+against a register argument, and a fallthrough return of one register
+argument. For one to six fixed arguments, check RCX, the argument tag
+and the signed comparison before allocating a frame. A hit puts the
+chosen argument in RAX, sets the result count to one if necessary,
+clears carry and returns. On every miss all registers and the stack
+are intact at the usual prologue. The full path repeats the arity
+check and handles numeric fallback, including real comparison.
+
+For the exact `:branch-real-ge` tested by the prefix, a fixnum reaching
+the framed comparison must take the branch. Every smaller fixnum has
+already returned. Retest only the argument tag and jump to the original
+edge, including any scheduled moves. A non-fixnum
+can take either edge, so this proof gives no type guarantee at the
+branch target. Framed-only entries retain the full comparison.
+
+The literal can move to the tag-miss path when the first two instructions
+of the entry successor match the literal and comparison, the home is
+dead on both outgoing edges, and no scheduled moves intervene. Live
+homes include those needed for later frame reconstruction. Preserve both
+before-PC records at the same offset in the absence of a literal store.
+The helper receives the signed, tagged immediate in RDX. Otherwise emit
+the ordinary literal definition and reload its home on a tag miss.
+
+The verifier recognizes the exact 23-byte unary or 28-byte multi-argument
+sequence. Both test and comparison must read the same supplied register.
+The return register must also be supplied. All short branches target
+the prologue. The arity must agree with the ordinary count check.
+The prefix has no relocations, mapped calls, polls or resume points.
+Managed stack walks still see only fully established frames at mapped
+PCs. An asynchronous unwinder observing this prefix must use the
+incoming stack pointer, with the return address at [RSP] and the
+caller's RBP unchanged. The normal prologue rules begin after it.
+
+### Guarded direct recursion on x86-64
+
+For the automatic script driver, a named primary-value call is a
+candidate if its slot denotes this definition, its dominant sampled
+target matches the current definition and revision (at least 95% of
+256 or more samples), and the call permits inlining. Require a fixed
+arity matching the register prefix, with no stacked arguments. Exclude
+OSR imports, cloned bodies, inline encoders and return barriers. Keep
+the generic dispatch if argument setup could overwrite recovery inputs.
+
+EGC1 relocation 28 loads the live callable from its normal slot. Compare
+the entry field to the installed body start computed with RIP-relative
+LEA. An equal entry admits a relative CALL with RAX still holding the
+callable. The destination is byte zero unless the body starts with a
+verified register-only return. In that case the caller has already
+set ECX to the verified fixed argument count and the call targets byte
+six, immediately after CMP/JNE. The identity check still uses byte
+zero. The ordinary prologue, carry check, return map,
+polls and result publication remain in force. A mismatch takes a cold
+exit to T1 before dispatch. Both an in-place promotion and a replacement
+binding are visible. Code and callable storage remain pinned throughout
+this single-mutator window.
+
+For a unary self call immediately after a guarded add or subtract, a
+dead argument home can be bypassed. The producer must supply the same
+SSA value, and the only intervening moves allowed are stores from
+registers to other homes. Normally move RAX straight into RDI. On the miss
+edge restore that argument from RDI before resizing the frame. The
+normal path has no poll between the arithmetic and the call. The
+object verifier checks both relative addresses, slot identity, arity,
+call and carry sequence, and matching before and after-call states.
+The native test rebinds the slot during a poll and checks the argument
+received by the replacement and the number of exits.
+
+An immediately preceding fixnum literal can supply a signed displacement
+when it is the exact right-hand SSA operand, dies at the arithmetic
+instruction, and no scheduled move intervenes. Require the verified
+no-overflow proof and a register left operand. LEA cannot signal signed
+overflow. Scale the offset by two for the fixnum tag, negate for SUB
+and require a signed 32-bit displacement. Keep any remaining left tag
+guard at its original operation and rematerialize the literal in the
+guard's T1 recovery recipe. On success the fixed argument prefix emits
+LEA into RDI after all intervening stores have read their registers.
+At a subsequent entry mismatch the normal argument recovery from RDI
+still applies. No call or safepoint separates these two recovery states.
+
+### Assigned x86-64 frame exits
+
+For unproven addition and subtraction the allocated CLI selects
+guarded machine operations before live interval construction. As on
+AArch64, check unproven tags before any destructive update and undo
+aliased arithmetic only on overflow. Commute ADD when reusing the right
+input. Use RAX for SUB when the destination aliases the right input.
+R11 handles a spilled right input. Byte tests use REX to address SIL
+and DIL correctly. A successful guard has no call clobbers. This is a
+forced specialization policy for exercising recovery. The pressure
+benchmarks continue to use their explicit non-speculative graphs.
+
+The native pipeline tests force an exit by definition, revision, site
+and phase. Before selected arithmetic, execute incoming splits first.
+After a call, wait until the primary store or packet capture succeeds,
+then exit before successor moves. A transfer bypasses the exit. Restore
+live T1 homes with a parallel copy while the whole T2 frame is present.
+Copy a ranged entry's raw argument count across the stack adjustment.
+No safepoint, allocation or user call occurs in this interval. FP and
+the caller's return address remain unchanged.
+
+For a guarded x86-64 add or subtract with a local integer literal,
+walk backwards from the use through copies and SSA edge arguments.
+Every path must establish sufficient bounds by comparison with a
+literal. Stop at unknown definitions, unsupported transfers, unproved
+backedges or OSR imports. An interval inferred from a real comparison
+only applies if the value passes its fixnum test. Keep it out of
+unconditional type facts. The assignment verifier retraces the proof
+for every omitted overflow branch. Keep the normal exit when only the
+type remains uncertain. With both tags and the range proven, emit no
+exit for the operation.
+
+EGC1 relocation 18 selects the before key and 19 the after-call key.
+For assigned x86-64 arithmetic the normal path falls through after
+any remaining tests. The overflow target lies beyond the last resume
+point. It undoes a destructive update, then joins tag failures at the home restores.
+Neither repair nor restoration contains a relocation. For a standalone
+exit the first relocation from that target must therefore identify the
+before state of the operation containing the entire guard branch
+(`JO` or a byte fixnum test followed by `JNE`).
+Reject a different site, phase or a second overflow owner. Cloned
+operations can instead jump to the original exit after their own
+restores. Inlined operations use their logical frame descriptors.
+
+The verifier checks the source PC against the operation and phase,
+the adjustment sequence and its aligned displacement. The installer
+checks the exact tagged extent against the T1 body, even when padding
+would hide a mismatch. After-call publication must agree on primary
+versus packet. Legacy relocation 4 still requires equal frames.
+
+This path supports a synchronous top-frame exit with tagged values.
+Both bodies remain resident in the same window. It uses the preview
+counter marker in R11. It does not publish the general transition
+descriptor or support asynchronous inspection during the copy,
+unboxed materialization. Inline expansion uses a separate exit sequence.
+
+### Forced inline recovery on x86-64
+
+`compile-inline-path` takes an explicit chain of fixed-arity Core
+bodies. Each body passes independent SSA checks before the
+compiler combines their homes. A named call compares the current slot
+with the observed callable before passing arguments. A mismatch resumes
+T1 before that call. A multiple-value caller reserves its result packet
+after the guard and before the child starts, just as T1 does.
+
+On a failed arithmetic guard, parallel moves restore tagged homes and
+the exit copies them into preallocated execution scratch. Relocation 22
+returns to the original parent's indirect CALL with a temporary entry
+point for the next frame. This pushes a real mapped return PC so the
+existing T1 result consumer and transfer branch run unchanged. The last
+stub uses relocation 23 to resume before the failing operation. The
+installer checks the chain, pinned body revisions, frame sizes, arities
+and packet consumers. No collection or scheduling is allowed until all
+frames are in place.
+
+The native tests force three frames and change each named callee
+independently. This single-mutator experiment excludes local dynamic
+records and uses explicitly selected sites. Profile-driven selection
+and general control flow remain separate work under eg2-dik.7.
+
+The optional `:return-barriers` mode adds EGC1 relocation 20 at each
+normal after-call and after-poll continuation and at labels reached
+by local unwind dispatch. Its R11 load checks one aligned writable
+invalidation word per installed version. The loader checks coverage,
+operation, phase, placement and the branch over the corresponding exit.
+For a local catch, GO or cleanup, the unwinder first installs the
+destination's dynamic state and packet. A revoked frame then resumes
+at the corresponding T1 label, preserving both and consuming the
+transfer only once. AArch64 also guards those labels and keeps the OSR
+import address at the start of the guard when a loop header shares one.
+A transfer to an outer frame continues unwinding. Forwarding has no
+normal continuation.
+
+Phase 2 labels the instruction after the poll status check. EGC1
+relocation 21 resumes there. The loader requires a mapped return PC
+eight bytes before that landing and verifies the test and transfer
+branch. Explicit polls publish register roots as described above.
+The CONS slow path retains every live name in its canonical tagged
+home, with any moved references rewritten by the collector. The fast allocation path does not poll.
+On a slow allocation T1 resumes by reloading the allocation cursor,
+limit and operands. Repeating the poll could collect a second time.
+The native probes check the number of nursery survivors and new pairs
+in a branch that skips all subsequent named calls.
+
+The single-mutator window indexes these versions by their referenced
+linkage slots. A changed binding marks dependent versions, redirects
+future entries to their own T1 bodies and then publishes the new
+callable. Restoring an old binding cannot reactivate revoked code.
+The walker uses immutable text addresses even after redirection.
+`invoke_rebinding` exercises this same publication path after a
+successful collection at a chosen body's first mapped poll.
+The native tests cover two suspended callers, 130 packet values,
+exceptional return and unrelated binding changes. No dependency
+assumptions are elided in the CLI. These probes do not implement
+concurrent rendezvous or reclaim old versions.
+
+### Preview register allocator
+
+[The split allocator](../compiler/regalloc.lisp) computes live-in sets to a
+fixed point. Each instruction has input and result locations, a pre-commit
+recovery map, and separate normal and branch moves. A value can have
+register, stack and rematerialized fragments. A hole consumes no register.
+When pressure forces eviction the allocator spills the farthest next use in
+the block. Copies can reuse dying inputs. Each join has a common incoming
+layout. Serialize parallel assignments with a reserved cycle temporary.
+The symbolic verifier checks use locations and edge moves before emission.
+Arbitrary core fixtures retain all recovery homes by default. The restricted
+source subset retains continuation inputs using liveness, without support
+for extra debugger-visible locals yet.
+
+The first [x86-64 selector](../compiler/x64.lisp) reserves RAX for results
+and R11 for cycle moves. Ordinary calls force live values into tagged homes
+before argument shuffle. Returning results enter the designated home before
+any use. Poll requests and failed speculation use cold blocks that restore
+the baseline homes, preserving the caller frame and return PC. EGC1 fixup
+4 resolves an operation to the matching baseline definition, revision and
+frame. Fixups 5 and 6 compare a current binding to a pinned identity from
+an observed revision-one body. The first inliner accepts only complete
+two-argument arithmetic bodies. A guard miss resumes the original operation
+with its already evaluated operands. The bootstrap window retains both
+bodies for its lifetime and uses a counter in the execution prefix to
+observe exits. This subset does not handle inlined frames with pending
+effects, asynchronous invalidation or OSR.
+
+Run `cargo test --offline --test templates`. The allocator checks both
+target masks. Native split execution is currently x86-64 only. Stress with
+two allocatable registers, a suspended caller whose sole live list moves
+during the call, and a guard miss after allocation. The helper must allocate
+exactly once. The unspecialized template path remains available.
+
+### Reusing successful arithmetic guards in assigned T2
+
+After instruction selection and entry guard placement, [live.lisp](../compiler/live.lisp)
+computes which SSA values must be fixnums at each block entry. A
+successful guarded addition or subtraction establishes both input
+types and the result type. A generic operation can return a ratio, so
+its success provides no such evidence. Copies preserve known facts.
+Reusing a frame slot for a new definition gives it a new identity.
+
+Map outgoing arguments to the successor's parameters before taking
+the intersection at a join. Iterate until backedges stop changing
+the result. An unseen predecessor is distinct from a reachable path
+with no facts. Exceptional entries and every T1 OSR import start with
+no fixnum assumptions. Only then set the bits for redundant tests.
+
+[The assignment verifier](../compiler/assign.lisp) treats each block's
+input facts as a claim. It checks the entry guards, replays the checks
+still present, and requires every edge to supply every claimed fact.
+This also checks cyclic claims against the edges that enter the cycle.
+Keep the overflow branch and the original pre-operation recovery recipe
+even if both input tag tests disappear.
+
+The [native chain test](../runtime/tests/templates.rs) compares installed
+versions of two successive additions using identical profile feedback
+and placement. On Linux x86-64 the second addition went from 15 to 11
+decoded instructions when both tag tests were removed. The test forces
+a ratio on entry and an overflow at the second addition separately.
+These counts include the recovery sequence and do not measure elapsed time.
+
+### Speculative loop facts
+
+The [flow pass](../compiler/facts.lisp) propagates inclusive fixnum
+intervals and minimum simple-vector lengths. In a loop, trace copies and
+phi inputs to suggest argument guards. Only a successful test establishes
+a fact. Entry checks run with canonical homes and failures resume before
+the first operation, so a short vector can still support a legal traversal
+of a prefix. Zero-trip loops preserve their original behavior.
+
+Join facts by home, widen expanding intervals on backedges and forget
+overwritten destinations. A successful less-than fallthrough constrains
+the induction variable. A nonnegative LOGAND mask bounds the index. Drop
+the bounds check only when the entire index interval fits the established
+minimum length. The vector layout and length are immutable in this subset.
+Always reload mutable elements and validate the named binding at each
+guarded inline site.
+
+The selector uses signed immediate operands when their tagged bits fit.
+A proven nonoverflowing operation may write its destination directly.
+For checked addition and subtraction with the destination in the first
+operand register and a distinct second operand, the cold overflow path
+undoes the operation modulo 2^64 before reconstructing baseline homes.
+Aliased inputs and other checked cases retain scratch until success.
+
+### General T2 loop alignment
+
+The machine layout pass keys padding requests by the stable label IDs
+of innermost natural loops. The x86-64 stack path assumes a page-aligned
+entry by default. An alternate placement must supply the entry offset
+when planning layout. Consume at most one byte when the header would
+start at byte 63 modulo 64. Emit padding before binding the label and
+recording the resume PC. Passing a NIL layout disables padding per job.
+The register preview accepts the same plan as a measurement control.
+Its default remains unchanged during migration. The
+[placement experiments](../bench/calls/README.md#loop-header-alignment)
+compare both callers with both tiers of callee.
+
+### Counted loop layout
+
+The preview x86-64 selector rotates a single straight-line loop ending at its
+own exit label. The initial shuffle runs once and a jump reaches the
+bottom poll and comparison before any iteration. A call-free body of
+at most 16 Core operations from the arithmetic, copy, constant and AREF
+subset can be duplicated four times. Every cycle crosses a poll. Each
+copy replays the register moves and retains its operand guards. A miss
+restores the homes for the current iteration at the original operation.
+
+When the tested induction home is incremented exactly once by one and
+the limit is invariant, compare the unsigned remaining distance after a
+signed exhaustion check. Enter the first copy for a full group and the
+last copy for one remainder iteration. Other steps retain each individual
+trip test. The [paired experiments](../bench/arithmetic/README.md)
+separate loop layout, overflow recovery, placement and polling frequency.
+
+### Remaining allocation work
+
+Track FP and SIMD banks, aliasing subregisters, multi-result constraints,
+frequency-weighted split costs, slot reuse and allocation latency in
+eg2-5s1. Preserve fixed operand interference, writable root maps and
+reconstructible states through every added register class. Test forced
+shortages and randomized legal move cycles against the symbolic verifier.
+
+### Bootstrap declaration subset
+
+The seed front end accepts TYPE declarations for FIXNUM, closed integer
+intervals within the target fixnum domain and fixed-size SIMPLE-VECTOR.
+It records types by home. Only argument types seed speculative guards.
+A declared vector size provides a minimum length after the runtime check.
+Integer endpoints outside the immediate encoding range retain only the
+fixnum guard. Local declarations and single-value THE do not justify guard
+elimination on their own. General lexical type checking, safety policies
+and multiple-value THE remain open in eg2-mhi.

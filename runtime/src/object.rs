@@ -1,0 +1,1259 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Internal bootstrap object transport, distinct from the persistent FASL.
+use crate::{
+    abi::*,
+    verify::{self, Frame, Location, Map, Site, Target},
+};
+use std::collections::HashSet;
+
+mod s390x;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError {
+    Format,
+    Bounds,
+    Abi(verify::Error),
+    Fixup,
+    Resume,
+    Memory,
+    Undefined(u32),
+    Stale,
+}
+
+pub(crate) enum Destination {
+    Local(u32),
+    Slot(u32),
+    Symbol(u32),
+    String(u32),
+    Literal(u32),
+    Resume(u32, Phase, Option<u32>),
+    ReturnBarrier(u32),
+    Inline(InlineTarget),
+    Expected(u32, u32),
+    Profile { kind: u32, operation: u32 },
+}
+
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub enum Phase {
+    Before,
+    AfterCall,
+    AfterPoll,
+}
+
+// Most operations are numbered densely. Size the mask by the verified
+// record count, never by an operation supplied by the object.
+struct ResumeKeys {
+    masks: Vec<u8>,
+    sparse: HashSet<(u32, Phase)>,
+}
+
+impl ResumeKeys {
+    fn new(states: u32) -> Self {
+        Self {
+            masks: vec![0; states as usize + 1],
+            sparse: HashSet::new(),
+        }
+    }
+
+    fn insert(&mut self, operation: u32, phase: Phase) -> bool {
+        let Some(mask) = self.masks.get_mut(operation as usize) else {
+            return self.sparse.insert((operation, phase));
+        };
+        let bit = 1 << phase as u8;
+        let fresh = *mask & bit == 0;
+        *mask |= bit;
+        fresh
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Resume {
+    pub operation: u32,
+    pub phase: Phase,
+    pub pc: u32,
+    /// An assigned continuation with no canonical primary-result store.
+    pub primary_register: Option<u8>,
+    pub(crate) packet: bool,
+    #[cfg(target_arch = "aarch64")]
+    pub(crate) slot: Option<u32>,
+    pub(crate) direct_call: Option<(u32, u32)>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Checkpoint {
+    pub operation: u32,
+    pub phase: Phase,
+    pub return_pc: u32,
+    pub landing: u32,
+}
+
+pub struct Metadata {
+    pub osr_sources: Vec<crate::osr::Entry>,
+    pub osr_entries: Vec<crate::osr::Entry>,
+    pub(crate) checkpoints: Vec<Checkpoint>,
+    pub definition: u32,
+    pub revision: u32,
+    pub arity: std::ops::RangeInclusive<u32>,
+    pub rest_start: Option<u32>,
+    pub frame: Frame,
+    pub returns: Vec<u32>,
+    /// Empty for dense frames, otherwise one tagged-home bitmap per return PC.
+    pub return_masks: Vec<u32>,
+    pub polls: Vec<u32>,
+    pub resumes: Vec<Resume>,
+}
+
+pub struct Verified<'a> {
+    /// The instruction set the text was verified against.
+    pub(crate) target: Target,
+    pub(crate) metadata: Metadata,
+    pub(crate) text: &'a [u8],
+    pub(crate) patches: Vec<(u32, Destination)>,
+}
+
+struct Reader<'a>(&'a [u8]);
+impl Reader<'_> {
+    // Fixups and states have the same field widths. Decode both forms
+    // before the common relocation and continuation checks.
+    fn record(&mut self, compact: bool) -> Result<(u32, u32, u32), LoadError> {
+        if !compact {
+            return Ok((self.word()?, self.word()?, self.word()?));
+        }
+        let (&[a, b, kind, c, d], rest) = self.0.split_first_chunk().ok_or(LoadError::Bounds)?;
+        self.0 = rest;
+        Ok((
+            u16::from_le_bytes([a, b]).into(),
+            kind.into(),
+            u16::from_le_bytes([c, d]).into(),
+        ))
+    }
+
+    fn word(&mut self) -> Result<u32, LoadError> {
+        let (word, rest) = self.0.split_first_chunk().ok_or(LoadError::Bounds)?;
+        self.0 = rest;
+        Ok(u32::from_le_bytes(*word))
+    }
+}
+
+impl Verified<'_> {
+    pub fn argument_counts(&self) -> std::ops::RangeInclusive<u32> {
+        self.metadata.arity.clone()
+    }
+
+    /// Assigned exit sites that require a matching T1 body.
+    pub fn frame_exits(&self) -> usize {
+        self.patches
+            .iter()
+            .filter(|(_, dest)| matches!(dest, Destination::Resume(_, _, Some(_))))
+            .count()
+    }
+
+    /// Definitions whose installed callable identities guard inlined sites.
+    pub fn guard_definitions(&self) -> impl Iterator<Item = u32> + '_ {
+        self.patches.iter().filter_map(|(_, dest)| match dest {
+            Destination::Expected(id, _) => Some(*id),
+            _ => None,
+        })
+    }
+}
+
+fn callable_home(code: &[u8], opcode: u8, homes: u32) -> bool {
+    let [0x48, op, 0x85, a, b, c, d, ..] = code else {
+        return false;
+    };
+    let offset = u32::from_le_bytes([*a, *b, *c, *d]).wrapping_neg();
+    *op == opcode && offset > 0 && offset.is_multiple_of(WORD) && offset / WORD <= homes
+}
+
+// Follow the six local relocations in the symbol fallback. A successful
+// lookup rejoins the original indirect CALL with all arguments intact.
+fn symbol_dispatch(
+    text: &[u8],
+    patches: &[(u32, Destination)],
+    start: u32,
+    call: u32,
+    frame: u32,
+) -> Option<()> {
+    let mut pc = start as usize;
+    let mut index = patches.partition_point(|&(pos, _)| pos < start);
+    let mut branch = |bytes: &[u8]| {
+        if !text.get(pc..)?.starts_with(bytes) {
+            return None;
+        }
+        pc += bytes.len();
+        let (pos, Destination::Local(target)) = patches.get(index)? else {
+            return None;
+        };
+        if *pos as usize != pc {
+            return None;
+        }
+        index += 1;
+        pc += 4;
+        Some(*target)
+    };
+    let undefined = branch(&[0x49, 0x3b, 0x47, EXEC_NIL as u8, 0x0f, 0x84])?;
+    let invalid = branch(&[0x41, 0x83, 0xfb, HEAP_TAG as u8, 0x0f, 0x85])?;
+    if branch(&[0x83, 0x78, 0xf9, SYMBOL_LAYOUT as u8, 0x0f, 0x85])? != invalid
+        || branch(&[0x48, 0x8b, 0x40, 1, 0x48, 0x85, 0xc0, 0x0f, 0x84])? != undefined
+        || branch(&[0x48, 0x8b, 0x00, 0x48, 0x85, 0xc0, 0x0f, 0x84])? != undefined
+        || branch(&[0xe9])? != call
+    {
+        return None;
+    }
+    for target in [undefined, invalid] {
+        let cold = text
+            .get(target as usize..)?
+            .strip_prefix(&[0x48, 0x8d, 0xa5])?;
+        let cold = cold.strip_prefix(&frame.wrapping_neg().to_le_bytes())?;
+        if target == undefined {
+            cold.strip_prefix(&[0x49, 0x8b, 0x87])?
+                .strip_prefix(&EXEC_UNDEFINED_FUNCTION.to_le_bytes())?;
+        } else {
+            cold.strip_prefix(&[0xe9])?;
+        }
+    }
+    (undefined != invalid).then_some(())
+}
+
+fn literal_load(before: &[u8], after: &[u8]) -> bool {
+    // MOV r64,[RIP+disp32]. Templates materialize a home via RAX.
+    // Register-selected code targets an allocatable tagged register.
+    let [.., rex @ (0x48 | 0x4c), 0x8b, modrm] = before else {
+        return false;
+    };
+    if modrm & 0xc7 != 5 {
+        return false;
+    }
+    let reg = ((rex & 4) << 1) | ((modrm >> 3) & 7);
+    if reg == 0 {
+        after.starts_with(&[0x48, 0x89, 0x85])
+    } else {
+        X64_ROOT_MASK & (1 << reg) != 0
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct InlineTarget {
+    pub definition: u32,
+    pub revision: u32,
+    pub homes: u32,
+    pub arity: u32,
+    pub base: u32,
+    pub total: u32,
+    pub operation: u32,
+    pub descend: bool,
+    pub packet: bool,
+}
+
+// A chain consists of consecutive cold stubs. Check the slice of
+// staging memory, the reconstructed stack extent and the private
+// entry address before making any of the jumps executable.
+fn inline_target(
+    text: &[u8],
+    jump: usize,
+    operation: u32,
+    descend: bool,
+    capacity: u32,
+    next: &mut Option<(usize, u32, u32)>,
+) -> Result<InlineTarget, LoadError> {
+    let mut r = Reader(text.get(jump + 4..).ok_or(LoadError::Bounds)?);
+    let mut t = InlineTarget {
+        definition: r.word()?,
+        revision: r.word()?,
+        homes: r.word()?,
+        arity: r.word()?,
+        base: r.word()?,
+        total: r.word()?,
+        operation,
+        descend,
+        packet: false,
+    };
+    t.packet = t.arity & 0x8000_0000 != 0;
+    t.arity &= 0x7fff_ffff;
+    if (t.packet && !descend)
+        || t.total > capacity
+        || t.base > t.total
+        || t.homes == 0
+        || t.homes > t.total - t.base
+        || t.arity > 6
+        || t.arity > t.homes
+        || t.definition == 0
+        || t.revision == 0
+    {
+        return Err(LoadError::Resume);
+    }
+    let size = (t.homes * WORD).next_multiple_of(ALIGNMENT);
+    let head = if t.base == 0 { 33 } else { 40 };
+    let start = jump
+        .checked_sub(1 + head + if descend { 21 } else { 0 })
+        .ok_or(LoadError::Resume)?;
+    if next.take() != (t.base != 0).then_some((start, t.base, t.total)) {
+        return Err(LoadError::Resume);
+    }
+    let mut code = &text[start..jump];
+    let mut take = |expected: &[u8]| -> Result<(), LoadError> {
+        code = code.strip_prefix(expected).ok_or(LoadError::Resume)?;
+        Ok(())
+    };
+    if t.base == 0 {
+        take(&[0x49, 0xff, 0x47, EXEC_DEOPTS as u8, 0x49, 0x8b, 0xbf])?;
+        take(&EXEC_INLINE_DATA.to_le_bytes())?;
+        take(&[0x48, 0x8d, 0xb5])?;
+        take(&(t.total * WORD).wrapping_neg().to_le_bytes())?;
+        take(&[0xb9])?;
+        take(&t.total.to_le_bytes())?;
+        take(&[0xf3, 0x48, 0xa5, 0x48, 0x8d, 0xa5])?;
+        take(&size.wrapping_neg().to_le_bytes())?;
+    } else {
+        take(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec])?;
+        take(&size.to_le_bytes())?;
+        take(&[0x49, 0x8b, 0xb7])?;
+        take(&EXEC_INLINE_DATA.to_le_bytes())?;
+        take(&[0x48, 0x81, 0xc6])?;
+        take(&((t.total - t.base - t.homes) * WORD).to_le_bytes())?;
+        take(&[0x48, 0x8d, 0xbd])?;
+        take(&(t.homes * WORD).wrapping_neg().to_le_bytes())?;
+        take(&[0xb9])?;
+        take(&t.homes.to_le_bytes())?;
+        take(&[0xf3, 0x48, 0xa5])?;
+    }
+    if descend {
+        take(&[0x4c, 0x8d, 0x1d, 43, 0, 0, 0, 0x4d, 0x89, 0x9f])?;
+        take(&EXEC_INLINE_ENTRY.to_le_bytes())?;
+        take(&[0x49, 0x8d, 0x87])?;
+        take(&(EXEC_INLINE_ENTRY - (ENTRY_OFFSET - CALLABLE_TAG)).to_le_bytes())?;
+        *next = Some((jump + 28, t.base + size / WORD + 2, t.total));
+    }
+    take(&[0xe9])?;
+    if !code.is_empty() {
+        return Err(LoadError::Resume);
+    }
+    Ok(t)
+}
+
+// Both OSR and recovery preserve the raw count at [rsp], even when
+// alignment leaves the frame size unchanged. Return the verified length.
+pub(super) fn frame_adjustment(code: &[u8], ranged: bool, homes: u32) -> Option<usize> {
+    let (adj, len) = if ranged {
+        if code.get(..4)? != [0x48, 0x8b, 0x04, 0x24]
+            || code.get(11..15)? != [0x48, 0x89, 0x04, 0x24]
+        {
+            return None;
+        }
+        (&code[4..11], 15)
+    } else {
+        (code.get(..7)?, 7)
+    };
+    let size = ((homes + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    (adj[..3] == [0x48, 0x8d, 0xa5] && adj[3..] == size.wrapping_neg().to_le_bytes()).then_some(len)
+}
+
+// Check the complete no-poll stack adjustment ending at a resume fixup.
+// The immediate home count distinguishes equally padded frame sizes.
+fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError> {
+    let n = if ranged { 29 } else { 21 };
+    let start = before.len().checked_sub(n).ok_or(LoadError::Resume)?;
+    let code = &before[start..];
+    let suffix = [
+        0x49,
+        0xff,
+        0x47,
+        EXEC_DEOPTS as u8,
+        0x4d,
+        0x8d,
+        0x5f,
+        EXEC_DEOPTS as u8,
+        0xb8,
+    ];
+    if code[n - 14..n - 5] != suffix || code[n - 1] != 0xe9 {
+        return Err(LoadError::Resume);
+    }
+    let count = u32::from_le_bytes(code[n - 5..n - 1].try_into().unwrap());
+    if count > homes || frame_adjustment(code, ranged, count).is_none() {
+        return Err(LoadError::Resume);
+    }
+    Ok(count * WORD)
+}
+
+/// Accept exactly the no-frame single-value path. No memory operand
+/// except RET, no stack adjustment and no mutation on a miss.
+fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
+    let [0x48, 0x83, 0xf9, arity @ 1..=6, ..] = text else {
+        return Ok(0);
+    };
+    let end = if *arity == 1 { 23 } else { 28 };
+    let code = text.get(..end).ok_or(LoadError::Format)?;
+    let regs = [
+        X64_ARGS_0, X64_ARGS_1, X64_ARGS_2, X64_ARGS_3, X64_ARGS_4, X64_ARGS_5,
+    ];
+    let args = &regs[..*arity as usize];
+    // The byte TEST needs REX even on low registers for SIL and DIL.
+    let checked = args.iter().any(|&reg| {
+        let r = reg as u8;
+        code[6..10] == [0x40 + (r >> 3), 0xf6, 0xc0 + (r & 7), 1]
+            && code[12..15] == [0x48 + (r >> 3), 0x83, 0xf8 + (r & 7)]
+    });
+    let returned = args.iter().any(|&reg| {
+        let r = reg as u8;
+        code[18..21] == [0x48 + ((r >> 3) << 2), 0x89, 0xc0 + ((r & 7) << 3)]
+    });
+    if !checked
+        || !returned
+        || code[15] & 1 != 0
+        || code[4..6] != [0x75, end as u8 - 6]
+        || code[10..12] != [0x75, end as u8 - 12]
+        || !matches!(code[16], 0x7c | 0x7d)
+        || code[17] != end as u8 - 18
+        || (*arity != 1 && code[21..26] != [0xb9, 1, 0, 0, 0])
+        || code[end - 2..] != [0xf8, 0xc3]
+    {
+        return Err(LoadError::Format);
+    }
+    Ok(end)
+}
+
+/// Only accepts the fixed-home x86-64 template subset. Treat all homes as
+/// tagged at every call. Instruction selection itself is trusted.
+pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
+    if bytes.get(4..8) == Some(LINUX_S390X.to_le_bytes().as_slice()) {
+        return s390x::verify(bytes);
+    }
+    let mut r = Reader(bytes);
+    if r.word()? != OBJECT_MAGIC {
+        return Err(LoadError::Format);
+    }
+    let target = r.word()?;
+    let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
+    Target::LinuxX64
+        .check_versions(target, versions)
+        .map_err(LoadError::Abi)?;
+    let definition = r.word()?;
+    let revision = r.word()?;
+    let size = r.word()?;
+    let layout = r.word()?;
+    let homes = layout & 0xffff;
+    let ranged = layout & 0x8000_0000 != 0;
+    let width = (layout >> 16) & 0x7fff;
+    let incoming_words = if ranged { 0 } else { width };
+    let rest_start = if ranged { width.checked_sub(1) } else { None };
+    let storage = (homes + u32::from(ranged)) * WORD;
+    let len = r.word()?;
+    let encoded = r.word()?;
+    let compact = encoded & 0x8000_0000 != 0;
+    let fixes = encoded & 0x7fff_ffff;
+    let call_header = r.word()?;
+    let sparse = call_header & 0x8000_0000 != 0;
+    let calls = call_header & 0x7fff_ffff;
+    if sparse && (ranged || homes > 32 || calls == 0) {
+        return Err(LoadError::Format);
+    }
+    let states = r.word()?;
+    if definition == 0
+        || revision == 0
+        || homes > HOME_LIMIT
+        || incoming_words > STACK_ARGUMENT_LIMIT - 6
+        || (incoming_words != 0 && incoming_words + 6 > homes)
+        || states == 0
+        || size != storage.next_multiple_of(ALIGNMENT)
+    {
+        return Err(LoadError::Format);
+    }
+    let stride = if compact { 5 } else { 12 };
+    let required = stride * (u64::from(fixes) + u64::from(states))
+        + (if sparse { 8 } else { 4 }) * u64::from(calls)
+        + u64::from(len);
+    if required != r.0.len() as u64 {
+        return Err(LoadError::Bounds);
+    }
+    let text = &bytes[bytes.len() - len as usize..];
+    // Both emitters check the full count before copying incoming words
+    // into canonical homes. The walker depends on this exact stack extent.
+    // The call matrix can prefix an execution-local entry counter.
+    let body = match text {
+        [0x49, 0xff, 0x87, a, b, c, d, rest @ ..]
+            if u32::from_le_bytes([*a, *b, *c, *d]) == EXEC_DEOPTS =>
+        {
+            rest
+        }
+        _ => text,
+    };
+    let prefix = frameless_prefix(body)?;
+    let early_arity = (prefix != 0).then(|| u32::from(body[3]));
+    let body = &body[prefix..];
+    let prologue = (text.len() - body.len()) as u32;
+    if !body.starts_with(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec])
+        || body.get(7..11) != Some(size.to_le_bytes().as_slice())
+    {
+        return Err(LoadError::Format);
+    }
+    let arity = if ranged {
+        // Both unsigned bounds precede the raw count spill at [rsp].
+        let code = body.get(11..41).ok_or(LoadError::Format)?;
+        if code[..3] != [0x48, 0x81, 0xf9]
+            || code[7..9] != [0x0f, 0x82]
+            || code[13..16] != [0x48, 0x81, 0xf9]
+            || code[20..22] != [0x0f, 0x87]
+            || code[26..30] != [0x48, 0x89, 0x0c, 0x24]
+        {
+            return Err(LoadError::Format);
+        }
+        let min = u32::from_le_bytes(code[3..7].try_into().unwrap());
+        let max = u32::from_le_bytes(code[16..20].try_into().unwrap());
+        if let Some(start) = rest_start {
+            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
+                return Err(LoadError::Format);
+            }
+        } else if min >= max || max >= homes {
+            return Err(LoadError::Format);
+        }
+        min..=max
+    } else {
+        let arity = match body.get(11..) {
+            Some([0x48, 0x83, 0xf9, n @ 0..=127, 0x0f, 0x85, ..]) => u32::from(*n),
+            Some([0x48, 0x81, 0xf9, a, b, c, d, 0x0f, 0x85, ..]) => {
+                u32::from_le_bytes([*a, *b, *c, *d])
+            }
+            _ => return Err(LoadError::Format),
+        };
+        let expected = if arity > STACK_ARGUMENT_LIMIT {
+            1
+        } else {
+            arity.saturating_sub(6)
+        };
+        if arity > homes || expected != incoming_words {
+            return Err(LoadError::Format);
+        }
+        arity..=arity
+    };
+    if early_arity.is_some_and(|n| ranged || n != *arity.start()) {
+        return Err(LoadError::Format);
+    }
+    // A stack call restores RSP with LEA before testing carry. Require
+    // exactly the caller's fixed frame displacement on that path.
+    let result_start = |pc: usize| -> Option<usize> {
+        let tail = text.get(pc..)?;
+        let cleanup = if tail.starts_with(&[0x48, 0x8d, 0xa5]) {
+            if tail.get(3..7)? != (-(size as i32)).to_le_bytes() {
+                return None;
+            }
+            7
+        } else {
+            0
+        };
+        tail.get(cleanup..)?
+            .starts_with(&[0x0f, 0x82])
+            .then_some(pc + cleanup + 6)
+    };
+    let mut checkpoints = Vec::new();
+    // The record widths already account for the input bytes. Bound eager
+    // reservations so an invalid large header can still fail on record one.
+    let reserve = |count: u32| (count as usize).min(4096);
+    let mut patches = Vec::with_capacity(reserve(fixes));
+    let mut sites = Vec::with_capacity(reserve(calls));
+    let mut profile_sites = Vec::new();
+    let mut sampled_calls = Vec::new();
+    let mut self_calls = Vec::new();
+    let mut symbol_calls = Vec::new();
+    let mut profile_keys = HashSet::new();
+    let mut required_patch = None;
+    let mut next_inline = None;
+    let mut end = prologue;
+    for _ in 0..fixes {
+        let (pos, kind, value) = r.record(compact)?;
+        if pos < end || pos.checked_add(4).is_none_or(|p| p > len) {
+            return Err(LoadError::Fixup);
+        }
+        end = pos + 4;
+        let before = &text[..pos as usize];
+        if text[pos as usize..end as usize] != [0; 4] {
+            return Err(LoadError::Fixup);
+        }
+        // A sampled dispatch still calls the exact callable loaded from
+        // the slot. Require the whole relocation chain and its return map.
+        let expected = required_patch.take();
+        if expected.is_some_and(|pair| pair != (pos, kind))
+            || (matches!(kind, PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
+        {
+            return Err(LoadError::Fixup);
+        }
+        if next_inline.is_some() && !matches!(kind, INLINE_CALL | INLINE_LEAF) {
+            return Err(LoadError::Resume);
+        }
+        let destination = match kind {
+            INLINE_CALL | INLINE_LEAF if !ranged => Destination::Inline(inline_target(
+                text,
+                pos as usize,
+                value,
+                kind == INLINE_CALL,
+                homes,
+                &mut next_inline,
+            )?),
+            PROFILE_SLOT if before.ends_with(&[0x48, 0x8b, 0x05]) => {
+                let call = end.checked_add(32).ok_or(LoadError::Fixup)?;
+                let pc = call.checked_add(3).ok_or(LoadError::Fixup)?;
+                if text.get(call as usize..pc as usize)
+                    != Some(&[0xff, 0x50, (ENTRY_OFFSET - CALLABLE_TAG) as u8])
+                    || result_start(pc as usize).is_none()
+                {
+                    return Err(LoadError::Fixup);
+                }
+                // Recovery enters CALL with a private callable in RAX.
+                // The verified sampler is skipped, including its profile
+                // update. Look up arity at the original slot load.
+                sampled_calls.push((pc, end));
+                required_patch = Some((end + 3, PROFILE_CALL));
+                sites.push((pc, Site::Return));
+                Destination::Slot(value)
+            }
+            PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
+            | PROFILE_LAYOUT | PROFILE_TRIPS
+                if before.ends_with(&[0x4c, 0x8d, 0x1d]) =>
+            {
+                let sampled = matches!(
+                    kind,
+                    PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS | PROFILE_LAYOUT | PROFILE_TRIPS
+                );
+                let tail = &text[end as usize..];
+                let skip = if sampled { 17 } else { 6 };
+                if !tail.starts_with(&[
+                    0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, skip, 0x83, 0xc3, 1, 0x41, 0x89, 0x1b,
+                ]) || !profile_keys.insert((kind, value))
+                {
+                    return Err(LoadError::Fixup);
+                }
+                if sampled {
+                    if !tail[14..].starts_with(&[0x41, 0x3b, 0x5b, 4, 0x72, 5, 0xe8]) {
+                        return Err(LoadError::Fixup);
+                    }
+                    required_patch = Some((end + 21, PROFILE_SAMPLE));
+                }
+                profile_sites.push((pos, kind, value));
+                Destination::Profile {
+                    kind,
+                    operation: value,
+                }
+            }
+            PROFILE_SAMPLE if value < len => Destination::Local(value),
+            0 if value < len
+                && (before.ends_with(&[0xe9])
+                    || matches!(before, [.., 0x0f, 0x80..=0x87 | 0x8c | 0x8d | 0x8f])) =>
+            {
+                Destination::Local(value)
+            }
+            SELF_SLOT if !ranged && value.checked_add(1) == Some(definition) => {
+                // MOV ECX,argc / MOV RAX,[slot] / LEA R11,[entry] /
+                // CMP R11,[RAX+5] / JNE miss / CALL entry / JC transfer.
+                let [.., 0xb9, a, b, c, d, 0x48, 0x8b, 0x05] = before else {
+                    return Err(LoadError::Fixup);
+                };
+                let argc = u32::from_le_bytes([*a, *b, *c, *d]);
+                let tail = &text[end as usize..];
+                // With an exact ECX contract, a direct self call may
+                // bypass the count test alone. Identity still uses PC 0.
+                let entry = if prefix != 0 && prologue == prefix as u32 {
+                    6u32
+                } else {
+                    0
+                };
+                if argc > 6
+                    || !arity.contains(&argc)
+                    || tail.len() < 28
+                    || tail[..3] != [0x4c, 0x8d, 0x1d]
+                    || tail[3..7] != (end + 7).wrapping_neg().to_le_bytes()
+                    || tail[7..13]
+                        != [
+                            0x4c,
+                            0x3b,
+                            0x58,
+                            (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                            0x0f,
+                            0x85,
+                        ]
+                    || tail[17] != 0xe8
+                    || tail[18..22] != entry.wrapping_sub(end + 22).to_le_bytes()
+                    || tail[22..24] != [0x0f, 0x82]
+                {
+                    return Err(LoadError::Fixup);
+                }
+                self_calls.push((patches.len(), end));
+                sites.push((end + 22, Site::Return));
+                Destination::Slot(value)
+            }
+            1 if before.ends_with(&[0x48, 0x8b, 0x05])
+                && text[end as usize..].starts_with(&[
+                    0xff,
+                    0x50,
+                    (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                ])
+                && result_start(end as usize + 3).is_some() =>
+            {
+                sites.push((end + 3, Site::Return));
+                Destination::Slot(value)
+            }
+            FUNCTION_SLOT
+                if before.ends_with(&[0x48, 0x8b, 0x05])
+                    && callable_home(&text[end as usize..], 0x89, homes) =>
+            {
+                Destination::Slot(value)
+            }
+            INVOKE_GUARD
+                if value < len
+                    && before.len() >= 20
+                    && callable_home(&before[before.len() - 20..], 0x8b, homes)
+                    && before.ends_with(&[
+                        0x41,
+                        0x89,
+                        0xc3, // mov r11d,eax
+                        0x41,
+                        0x83,
+                        0xe3,
+                        TAG_MASK as u8, // and r11d,mask
+                        0x41,
+                        0x83,
+                        0xfb,
+                        CALLABLE_TAG as u8, // cmp r11d,tag
+                        0x0f,
+                        0x85, // jne bad-call
+                    ])
+                    && text[end as usize..].starts_with(&[
+                        0xff,
+                        0x50,
+                        (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                    ])
+                    && result_start(end as usize + 3).is_some() =>
+            {
+                sites.push((end + 3, Site::Return));
+                symbol_calls.push((value, end));
+                Destination::Local(value)
+            }
+            10 if literal_load(before, &text[end as usize..]) => Destination::Literal(value),
+            2 | 9 if literal_load(before, &text[end as usize..]) => {
+                if kind == 2 {
+                    Destination::Symbol(value)
+                } else {
+                    Destination::String(value)
+                }
+            }
+            3 if before.ends_with(&[0x48, 0x8d, 0x15])
+                && text[end as usize..].starts_with(&[0xff, 0xd0, 0x85, 0xc0, 0x0f, 0x85])
+                && value == end + 2 =>
+            {
+                sites.push((value, Site::Poll));
+                Destination::Local(value)
+            }
+            7 | 8 if value == end + 2 && before.ends_with(&[0x48, 0x8d, 0x15]) => {
+                // Verify the complete checkpoint template. The local skips
+                // both land just beyond the indirect jump.
+                let start = value.checked_sub(31).ok_or(LoadError::Resume)?;
+                let landing = value
+                    .checked_add(18)
+                    .filter(|&v| v < len)
+                    .ok_or(LoadError::Resume)?;
+                let block = &text[start as usize..landing as usize];
+                if !block.starts_with(&[0x49, 0x8b, 0x87])
+                    || block[3..7] != EXEC_CHECKPOINT.to_le_bytes()
+                    || block[7..12] != [0x48, 0x85, 0xc0, 0x0f, 0x84]
+                    || block[16..25] != [0x4c, 0x89, 0xff, 0x48, 0x89, 0xee, 0x48, 0x8d, 0x15]
+                    || block[29..37] != [0xff, 0xd0, 0x48, 0x83, 0xf8, 1, 0x0f, 0x84]
+                    || block[41..43] != [0x0f, 0x82]
+                    || block[47..] != [0xff, 0xe0]
+                {
+                    return Err(LoadError::Resume);
+                }
+                let phase = if kind == 7 {
+                    Phase::Before
+                } else {
+                    Phase::AfterCall
+                };
+                checkpoints.push(Checkpoint {
+                    operation: 0,
+                    phase,
+                    return_pc: value,
+                    landing,
+                });
+                sites.push((value, Site::Poll));
+                Destination::Local(value)
+            }
+            4 if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
+                Destination::Resume(value, Phase::Before, None)
+            }
+            RETURN_BARRIER
+                if before.ends_with(&[0x4c, 0x8b, 0x1d])
+                    && text[end as usize..].starts_with(&[0x4d, 0x85, 0xdb, 0x0f, 0x84]) =>
+            {
+                Destination::ReturnBarrier(value)
+            }
+            EXIT_BEFORE | EXIT_AFTER_CALL | EXIT_AFTER_POLL => {
+                let phase = match kind {
+                    EXIT_BEFORE => Phase::Before,
+                    EXIT_AFTER_CALL => Phase::AfterCall,
+                    _ => Phase::AfterPoll,
+                };
+                Destination::Resume(value, phase, Some(exit_extent(before, ranged, homes)?))
+            }
+            5 if before.ends_with(&[0x4c, 0x8b, 0x1d])
+                && text[end as usize..].starts_with(&[0x4c, 0x3b, 0x1d]) =>
+            {
+                required_patch = Some((end + 3, 6));
+                Destination::Slot(value)
+            }
+            6 if before.ends_with(&[0x4c, 0x3b, 0x1d])
+                && text[end as usize..].starts_with(&[0x0f, 0x85]) =>
+            {
+                let Some((_, Destination::Slot(slot))) = patches.last() else {
+                    return Err(LoadError::Fixup);
+                };
+                if expected.is_none() {
+                    return Err(LoadError::Fixup);
+                }
+                Destination::Expected(value, *slot)
+            }
+            _ => return Err(LoadError::Fixup),
+        };
+        if prefix != 0 && matches!(destination, Destination::Local(target) if target < prologue) {
+            return Err(LoadError::Fixup);
+        }
+        patches.push((pos, destination));
+    }
+    for (start, call) in symbol_calls {
+        symbol_dispatch(text, &patches, start, call, size).ok_or(LoadError::Fixup)?;
+    }
+    let frame = Frame {
+        tagged_end: homes * WORD,
+        scalar_end: if ranged { size } else { storage },
+        control_end: if ranged { size } else { storage },
+        size,
+        outgoing_bytes: 0,
+        incoming_words,
+    };
+    let live: Vec<_> = (1..=homes)
+        .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
+        .collect();
+    let mut returns = Vec::new();
+    let mut polls = Vec::new();
+    let mut maps = Vec::with_capacity(reserve(calls));
+    for _ in 0..calls {
+        let word = r.word()?;
+        let pc = word & 0x7fff_ffff;
+        let site = if word == pc {
+            returns.push(pc);
+            Site::Return
+        } else {
+            polls.push(pc);
+            Site::Poll
+        };
+        maps.push(Map {
+            pc,
+            site,
+            live: &live,
+        });
+    }
+    let mut return_masks = Vec::new();
+    let mut selected = Vec::new();
+    if sparse {
+        if !polls.is_empty() {
+            return Err(LoadError::Format);
+        }
+        for _ in &returns {
+            let mask = r.word()?;
+            if u64::from(mask) >> homes != 0 {
+                return Err(LoadError::Format);
+            }
+            return_masks.push(mask);
+            selected.push(
+                live.iter()
+                    .enumerate()
+                    .filter_map(|(i, &loc)| (mask & (1 << i) != 0).then_some(loc))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for (map, slots) in maps.iter_mut().zip(&selected) {
+            map.live = slots;
+        }
+    }
+    verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
+    let mut resumes = Vec::with_capacity(reserve(states));
+    let mut keys = ResumeKeys::new(states);
+    let mut packet_returns = HashSet::new();
+    // A forwarding call needs its return map for stack walks in the
+    // callee. Its normal edge goes straight from JC rel32 to the epilogue,
+    // with no after-call point where a raw result packet could be resumed.
+    let mut pending = returns.iter().filter(|&&pc| {
+        let Some(start) = result_start(pc as usize) else {
+            return true;
+        };
+        text.get(start..start + 7) != Some(&[0xf8, 0x48, 0x8d, 0x65, 0, 0x5d, 0xc3])
+    });
+    let mut osr_sources: Vec<crate::osr::Entry> = Vec::new();
+    let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();
+    let mut prev = None;
+    for _ in 0..states {
+        let (operation, kind, pc) = r.record(compact)?;
+        if prefix != 0 && pc < prologue + 11 {
+            return Err(LoadError::Resume);
+        }
+        if matches!(kind, 3 | 4) {
+            if kind == 3 {
+                if prev != Some((operation, pc))
+                    || !osr_entries.is_empty()
+                    || osr_sources.iter().any(|e| e.operation == operation)
+                {
+                    return Err(LoadError::Resume);
+                }
+                osr_sources.push(crate::osr::source(operation, pc, homes, text)?);
+            } else {
+                if !osr_sources.is_empty()
+                    || prev.is_none_or(|(_, p)| p >= pc)
+                    || osr_entries
+                        .iter()
+                        .any(|e| e.operation == operation || e.pc >= pc)
+                {
+                    return Err(LoadError::Resume);
+                }
+                osr_entries.push(
+                    crate::osr::target(operation, pc, homes, ranged, text, &patches, &resumes)
+                        .ok_or(LoadError::Resume)?,
+                );
+            }
+            continue;
+        }
+        if !osr_entries.is_empty() {
+            return Err(LoadError::Resume);
+        }
+        let phase = match kind {
+            0 => Phase::Before,
+            1 => Phase::AfterCall,
+            2 => Phase::AfterPoll,
+            17..=31 if sparse && X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
+            _ => return Err(LoadError::Resume),
+        };
+        let primary_register = kind.checked_sub(16).map(|reg| reg as u8);
+        if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert(operation, phase) {
+            return Err(LoadError::Resume);
+        }
+        if phase == Phase::AfterPoll {
+            // TEST EAX,EAX and JNE transfer follow the mapped return.
+            // The landing is exactly after the status check.
+            let ret = pc.checked_sub(8).ok_or(LoadError::Resume)?;
+            if prev.is_none_or(|(op, start)| op != operation || start >= ret)
+                || polls.binary_search(&ret).is_err()
+                || !text[ret as usize..].starts_with(&[0x85, 0xc0, 0x0f, 0x85])
+                || !matches!(
+                    patches
+                        .binary_search_by_key(&(ret + 4), |(p, _)| *p)
+                        .ok()
+                        .map(|i| &patches[i].1),
+                    Some(Destination::Local(_))
+                )
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        let mut direct_call = None;
+        if phase == Phase::AfterCall {
+            let call = *pending.next().ok_or(LoadError::Resume)?;
+            // Both named call forms have a verified slot load and
+            // CALL. Only direct fixed-prefix sites set ECX immediately
+            // before that load. APPLY computes its count dynamically.
+            let slot_end = sampled_calls
+                .binary_search_by_key(&call, |&(pc, _)| pc)
+                .map_or(call - 3, |i| sampled_calls[i].1);
+            if let [.., 0xb9, a, b, c, d, 0x48, 0x8b, 0x05, _, _, _, _] = &text[..slot_end as usize]
+            {
+                direct_call = Some((call - 3, u32::from_le_bytes([*a, *b, *c, *d])));
+            }
+            // After JC rel32 the entire primary move or packet
+            // publication must complete before an after-call resume.
+            let result = text
+                .get(result_start(call as usize).ok_or(LoadError::Resume)?..pc as usize)
+                .ok_or(LoadError::Resume)?;
+            let single = result.len() == 7 && result.starts_with(&[0x48, 0x89, 0x85]);
+            let packet = result.len() == 13
+                && result.starts_with(&[0x48, 0x89, 0xc6, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97])
+                && result[9..] == EXEC_CAPTURE.to_le_bytes();
+            if packet {
+                packet_returns.insert(pc);
+            }
+            let published = match primary_register {
+                Some(reg) => result == [0x48 | (reg >> 3), 0x89, 0xc0 | (reg & 7)],
+                None => single || packet,
+            };
+            if prev.is_none_or(|(op, p)| op != operation || p >= call) || !published {
+                return Err(LoadError::Resume);
+            }
+        }
+        resumes.push(Resume {
+            operation,
+            phase,
+            pc,
+            primary_register,
+            direct_call,
+            #[cfg(target_arch = "aarch64")]
+            slot: None,
+            packet: phase == Phase::AfterCall && packet_returns.contains(&pc),
+        });
+        prev = Some((operation, pc));
+    }
+    if next_inline.is_some() {
+        return Err(LoadError::Resume);
+    }
+    if required_patch.is_some() {
+        return Err(LoadError::Fixup);
+    }
+    // A revocable caller must check every normal continuation immediately
+    // after publishing the result. The valid edge skips exactly one exit.
+    let mut barriers = HashSet::new();
+    let mut overflow_exits = HashSet::new();
+    let mut tag_exits = HashSet::new();
+    for (index, end) in self_calls {
+        let Some(
+            [
+                (guard, Destination::Local(miss)),
+                (carry, Destination::Local(_)),
+            ],
+        ) = patches.get(index + 1..index + 3)
+        else {
+            return Err(LoadError::Fixup);
+        };
+        if *guard != end + 13 || *carry != end + 24 {
+            return Err(LoadError::Fixup);
+        }
+        let next = patches.partition_point(|(at, _)| at < miss);
+        let Some((jump, Destination::Resume(op, Phase::Before, Some(_)))) = patches.get(next)
+        else {
+            return Err(LoadError::Resume);
+        };
+        let i = resumes.partition_point(|r| r.pc <= end - 12);
+        if i == 0
+            || resumes[i - 1].phase != Phase::Before
+            || resumes[i - 1].operation != *op
+            || resumes.get(i).is_none_or(|r| {
+                r.phase != Phase::AfterCall || r.operation != *op || r.pc <= end + 28
+            })
+            || *miss <= resumes.last().unwrap().pc
+            || jump - miss < 21
+            || !tag_exits.insert(next)
+        {
+            return Err(LoadError::Resume);
+        }
+    }
+    for (index, (pos, dest)) in patches.iter().enumerate() {
+        // A checked arithmetic site can have tag branches, an overflow
+        // branch, or both. Each must agree with the cold exit's owner.
+        // Repair and home moves contain no relocations.
+        if let Destination::Local(target) = dest
+            && resumes.last().is_some_and(|last| *target > last.pc)
+            && let Some(width) = match &text[..*pos as usize] {
+                [.., 0x0f, 0x80] => Some(2),
+                [.., 0xa8, 1, 0x0f, 0x85] => Some(4),
+                [.., 0x40 | 0x41, 0xf6, 0xc0..=0xc7, 1, 0x0f, 0x85] => Some(6),
+                _ => None,
+            }
+        {
+            let next = patches.partition_point(|(at, _)| at < target);
+            if let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) {
+                let i = resumes.partition_point(|r| r.pc <= pos - width);
+                if i == 0
+                    || resumes[i - 1].phase != Phase::Before
+                    || resumes[i - 1].operation != *op
+                    || *phase != Phase::Before
+                    || resumes.get(i).is_none_or(|r| r.pc < pos + 4)
+                    || jump - target < if ranged { 29 } else { 21 }
+                    || (width == 2 && !overflow_exits.insert(next))
+                {
+                    return Err(LoadError::Resume);
+                }
+                if width != 2 {
+                    tag_exits.insert(next);
+                }
+            }
+        }
+        if let Destination::ReturnBarrier(op) = dest {
+            let Some(
+                [
+                    (skip, Destination::Local(valid)),
+                    (jump, Destination::Resume(site, phase, Some(_))),
+                ],
+            ) = patches.get(index + 1..index + 3)
+            else {
+                return Err(LoadError::Resume);
+            };
+            if *skip != pos + 9
+                || *valid != jump + 4
+                || site != op
+                || !barriers.insert((*op, *phase, pos - 3))
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        if let Destination::Resume(op, phase, Some(_)) = dest {
+            if overflow_exits.remove(&index) | tag_exits.remove(&index) {
+                continue;
+            }
+            let i = resumes.partition_point(|r| r.pc <= *pos);
+            let span = if ranged { 29 } else { 21 };
+            if i == 0
+                || resumes[i - 1].operation != *op
+                || resumes[i - 1].phase != *phase
+                || resumes[i - 1].pc > pos - span
+                || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+    }
+    if !barriers.is_empty() {
+        if resumes
+            .iter()
+            .filter(|r| r.phase == Phase::AfterPoll)
+            .count()
+            != polls.len()
+        {
+            return Err(LoadError::Resume);
+        }
+        // The dispatch table branches after the unwinder has already
+        // installed the target's dynamic state and packet.
+        let unwind = [
+            &[0x48, 0x89, 0xee, 0xba][..],
+            &CTRL_UNWIND.to_le_bytes(),
+            &[
+                0xb9, 0, 0, 0, 0, 0x45, 0x31, 0xc0, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97,
+            ],
+            &EXEC_CONTROL.to_le_bytes(),
+        ]
+        .concat();
+        for (at, _) in text
+            .windows(unwind.len())
+            .enumerate()
+            .filter(|(_, w)| *w == unwind)
+        {
+            let start = at + unwind.len();
+            for (i, row) in text[start..].chunks_exact(11).enumerate() {
+                if row[0] != 0x3d || row[5..7] != [0x0f, 0x84] {
+                    break;
+                }
+                let pos = (start + i * 11 + 7) as u32;
+                let index = patches.partition_point(|(at, _)| *at < pos);
+                let Some((at, Destination::Local(target))) = patches.get(index) else {
+                    return Err(LoadError::Resume);
+                };
+                if *at != pos
+                    || !resumes.iter().any(|r| {
+                        r.pc == *target
+                            && r.phase == Phase::Before
+                            && barriers.contains(&(r.operation, r.phase, r.pc))
+                    })
+                {
+                    return Err(LoadError::Resume);
+                }
+            }
+        }
+        for r in &resumes {
+            if !barriers.remove(&(r.operation, r.phase, r.pc)) && r.phase != Phase::Before {
+                return Err(LoadError::Resume);
+            }
+        }
+        if !barriers.is_empty() {
+            return Err(LoadError::Resume);
+        }
+    }
+    for (pos, kind, operation) in profile_sites {
+        let index = resumes.partition_point(|r| r.pc <= pos);
+        if kind == PROFILE_ENTRY {
+            if operation != 0 || index != 0 {
+                return Err(LoadError::Resume);
+            }
+        } else if index == 0
+            || resumes[index - 1].operation != operation
+            || resumes[index - 1].phase != Phase::Before
+        {
+            return Err(LoadError::Resume);
+        }
+    }
+    if pending.next().is_some() {
+        return Err(LoadError::Resume);
+    }
+    for point in &mut checkpoints {
+        let start = point.return_pc - 31;
+        if !patches
+            .iter()
+            .any(|(p, d)| *p == start + 37 && matches!(d, Destination::Local(_)))
+        {
+            return Err(LoadError::Resume);
+        }
+        for pos in [start + 12, start + 43] {
+            if !patches
+                .iter()
+                .any(|(p, d)| *p == pos && matches!(d, Destination::Local(t) if *t==point.landing))
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        let r = resumes
+            .iter()
+            .rev()
+            .find(|r| r.phase == point.phase && r.pc == start)
+            .ok_or(LoadError::Resume)?;
+        if point.phase == Phase::AfterCall && !packet_returns.contains(&start) {
+            return Err(LoadError::Resume);
+        }
+        point.operation = r.operation;
+    }
+    for source in &osr_sources {
+        if !checkpoints.iter().any(|c| {
+            c.operation == source.operation
+                && c.phase == Phase::Before
+                && c.return_pc == source.pc + 31
+        }) {
+            return Err(LoadError::Resume);
+        }
+    }
+    Ok(Verified {
+        target: Target::LinuxX64,
+        metadata: Metadata {
+            osr_sources,
+            osr_entries,
+            checkpoints,
+            definition,
+            revision,
+            arity,
+            rest_start,
+            frame,
+            returns,
+            return_masks,
+            polls,
+            resumes,
+        },
+        text,
+        patches,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Phase, ResumeKeys, literal_load};
+
+    #[test]
+    fn resume_keys_reject_duplicates_across_dense_and_sparse_ids() {
+        let mut keys = ResumeKeys::new(24);
+        for fresh in [true, false] {
+            for phase in [Phase::Before, Phase::AfterCall, Phase::AfterPoll] {
+                for op in [0, 24, 25, u32::MAX] {
+                    assert_eq!(keys.insert(op, phase), fresh);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn literal_relocations_require_rip_relative_tagged_destinations() {
+        assert!(literal_load(&[0x48, 0x8b, 0x05], &[0x48, 0x89, 0x85]));
+        assert!(literal_load(&[0x4c, 0x8b, 0x05], &[])); // R8
+        assert!(!literal_load(&[0x48, 0x8b, 0x05], &[])); // RAX without publication
+        assert!(!literal_load(&[0x48, 0x8b, 0x25], &[])); // RSP
+        assert!(!literal_load(&[0x4c, 0x8b, 0x3d], &[])); // R15
+        assert!(!literal_load(&[0x4c, 0x8b, 0x85], &[])); // RBP-relative
+    }
+}

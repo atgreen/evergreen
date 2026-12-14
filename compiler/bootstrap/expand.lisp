@@ -1,0 +1,656 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; The stage-zero driver compiles expander code on SBCL, never target calls.
+(in-package #:egcl.xc)
+
+(defstruct (session (:constructor %session (world)))
+  ;; Native lowering copies the session to isolate pools and FASL definitions.
+  (expansion-owner (list nil))
+  world helper-installer function-publisher native-file-p on-action load-initializer function-removal-p seed-definitions source-macros root compile-conditions
+  (layouts (make-hash-table))
+  (layout-order (make-array 8 :adjustable t :fill-pointer 0))
+  (place-expanders (make-hash-table))
+  (functions (make-hash-table :test #'equal))
+  (declarations (make-hash-table))
+  (literal-roots (make-array 8 :adjustable t :fill-pointer 0))
+  (literal-indices (make-hash-table :test #'eq))
+  (string-pool (make-array 8 :adjustable t :fill-pointer 0))
+  (symbol-pool (make-array 8 :adjustable t :fill-pointer 0))
+  (constants (make-hash-table))
+  io-specials special-names load-specials
+  (compile-values (make-hash-table))
+  (helpers (make-hash-table :test #'equal))
+  (helper-generics (make-hash-table :test #'equal))
+  (helper-links (make-hash-table :test #'equal))
+  (condition-constructors (make-hash-table))
+  (macros (make-hash-table))
+  (compiler-macros (make-hash-table :test #'equal))
+  (types (make-hash-table))
+  (actions (make-array 16 :adjustable t :fill-pointer 0)))
+
+(defstruct (environment (:constructor environment (session &key shadowed notinline)))
+  session shadowed notinline inlining macros variables extent local-functions
+  function-facts user-declarations declaration-names
+  (policy '((speed 1) (safety 1) (debug 1) (space 1) (compilation-speed 1))))
+
+(defvar *source-environment* nil)
+(defvar *source-form* nil)
+
+(defun standard-name (s name)
+  ;; An external NIL is a hit. Never intern a missing standard name.
+  (multiple-value-bind (symbol status)
+      (find-symbol name (world-cl-package (session-world s)))
+    (unless (eq status :external)
+      (error "Unavailable target symbol COMMON-LISP:~A" name))
+    symbol))
+
+(defun known-constant-p (s form)
+  (cond ((symbolp form)
+         (or (keywordp form) (eq form t) (null form)
+             (nth-value 1 (gethash form (session-constants s)))))
+        ((consp form) (and (eq (car form) 'quote) (= 2 (length form))))
+        (t t)))
+
+#+(or sbcl egcl-host)
+(defvar *target-runtime* nil)
+
+(defun check-target-function-name (s name)
+  (unless (or (symbolp name)
+              (and (consp name) (eq (car name) (standard-name s "SETF"))
+                   (consp (cdr name)) (symbolp (second name)) (null (cddr name))))
+    (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
+  name)
+
+(defun target-fmakunbound (s name)
+  (check-target-function-name s name)
+  ;; Keep forwarding cells alive for callers compiled before a later
+  ;; redefinition. Previously captured function objects remain callable.
+  (let ((link (gethash name (session-helper-links s))))
+    (when link (setf (car link) nil)))
+  (when (session-function-publisher s) (fmakunbound name))
+  (remhash name (session-helper-generics s))
+  (remhash name (session-helpers s))
+  (when (remhash name (session-macros s))
+    (setf (session-source-macros s)
+          (remove name (session-source-macros s) :key #'car)))
+  name)
+
+;; Expansion sees the current target function itself, not the forwarding
+;; closure used by direct calls to a possibly redefined source function.
+(defun target-fdefinition (s name)
+  (check-target-function-name s name)
+  (or (gethash name (session-helpers s))
+      ;; Shared primitives compile directly and need no helper binding.
+      (case name
+        (car #'car) (cdr #'cdr) (cons #'cons) (list #'list)
+        (eq #'eq) (not #'not) (+ #'+) (- #'-))
+      (and (world-resident (session-world s)) (fdefinition name))
+      (error 'undefined-function :name name)))
+
+(defun target-implementation-type () "Evergreen Common Lisp")
+
+(defun new-session (&optional (world (make-world)))
+  (let ((s (%session world)))
+    (loop for name in '("MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "CALL-ARGUMENTS-LIMIT"
+                       "ARRAY-DIMENSION-LIMIT" "ARRAY-TOTAL-SIZE-LIMIT" "CHAR-CODE-LIMIT")
+          ;; Positive 2^62 would overflow before subtracting one on target.
+          for value in (list 4611686018427387903 -4611686018427387904 (ash 1 30)
+                             ;; A general vector uses two of the u32 word count for metadata.
+                             4294967294 4294967294 #x110000)
+          do (setf (gethash (standard-name s name) (session-constants s)) value))
+    (loop for (name value) in *library-constants*
+          do (setf (gethash (standard-name s name) (session-constants s)) value))
+    #+(or sbcl egcl-host)
+    (when *target-runtime*
+      (destructuring-bind (version fingerprint) *target-runtime*
+        (setf (gethash (standard-name s "LISP-IMPLEMENTATION-VERSION") (session-helpers s))
+              (lambda () (copy-seq version))
+              (gethash (intern "%BUILD-FINGERPRINT" (lookup-package world "EGCL-EXT"))
+                       (session-helpers s))
+              (lambda () (copy-seq fingerprint)))))
+    ;; These syntax symbols are shared by the host and the target world.
+    ;; Do not import implementation-specific lambda list extensions.
+    (setf (gethash (standard-name s "LAMBDA-LIST-KEYWORDS") (session-constants s))
+          '(&optional &rest &body &key &whole &environment &aux &allow-other-keys))
+    (setf (gethash (standard-name s "LISP-IMPLEMENTATION-TYPE") (session-helpers s))
+          #'target-implementation-type)
+    ;; EVAL sees the global environment of this compilation, including
+    ;; target macros and specials, without inheriting the caller's lexicals.
+    (setf (gethash (standard-name s "FDEFINITION") (session-helpers s))
+          (lambda (name) (target-fdefinition s name))
+          (gethash (standard-name s "FMAKUNBOUND") (session-helpers s))
+          (lambda (name) (target-fmakunbound s name))
+          (gethash (standard-name s "SYMBOL-FUNCTION") (session-helpers s))
+          (lambda (name)
+            (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+            (target-fdefinition s name))
+          (gethash (standard-name s "EVAL") (session-helpers s))
+          (lambda (form) (funcall (compile-helper s nil (list form) (session-root s))))
+          (gethash (standard-name s "VALUES") (session-helpers s)) #'values
+          (gethash (standard-name s "FUNCALL") (session-helpers s))
+          (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
+          (gethash (standard-name s "APPLY") (session-helpers s)) #'apply
+          (gethash (standard-name s "ERROR") (session-helpers s)) #'error)
+    (setf (session-io-specials s)
+          (append (loop for setting in *initial-special-defaults* collect (standard-name s (car setting)))
+                  (loop for name in '("*READTABLE*" "*READ-DEFAULT-FLOAT-FORMAT*"
+                                      "*PRINT-PPRINT-DISPATCH*" "*STANDARD-INPUT*"
+                                      "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*" "*TERMINAL-IO*"
+                                      "*DEBUG-IO*" "*QUERY-IO*" "*TRACE-OUTPUT*")
+                        collect (standard-name s name)))
+          (session-root s) (environment s))
+    (install-environment-helpers s)
+    (install-place-helpers s)
+    (install-cltl2 s)
+    s))
+
+(defun binding-order (s a b)
+  (when (or (consp a) (consp b))
+    (return-from binding-order
+      (and (consp a) (or (atom b) (binding-order s (second a) (second b))))))
+  (let ((pa (symbol-home (session-world s) a))
+        (pb (symbol-home (session-world s) b)))
+    (if (equal pa pb) (string< (symbol-name a) (symbol-name b))
+        (string< pa pb))))
+
+(defvar *active-compile-session* nil)
+
+(defun call-with-compile-bindings (s fn args)
+  ;; Only the outermost helper installs the session defaults. Nested calls
+  ;; must observe enclosing LET bindings. PROGV leaves trailing names unbound.
+  ;; A method installed by LOAD can run long after its file has returned.
+  ;; Resident specials already live in the application and may be rebound.
+  (if (or (world-resident (session-world s))
+          (eq *active-compile-session* s) (null (session-special-names s)))
+      (apply fn args)
+      (let ((*active-compile-session* s) (table (session-compile-values s))
+            (bound nil) (unbound nil) (values nil))
+        #+(or sbcl egcl-host)
+        (when (world-package-library (session-world s))
+          (push (standard-name s "*PACKAGE*") bound)
+          (push (world-current (session-world s)) values))
+        (dolist (name (session-special-names s))
+          (multiple-value-bind (value present) (gethash name table)
+            (if present (progn (push name bound) (push value values))
+                (push name unbound))))
+        (progv (append bound unbound) values
+          (unwind-protect (apply fn args)
+            (dolist (name (session-special-names s))
+              (if (boundp name) (setf (gethash name table) (symbol-value name))
+                  (remhash name table))))))))
+
+;; Session specials already have private host symbols. Give every other
+;; name a temporary proxy so even shared CL syntax never binds a host cell.
+(defvar *host-progv* nil)
+
+(defun host-binding-name (s symbol)
+  (if (member symbol (session-special-names s))
+      symbol
+      (loop for entry in *host-progv*
+            when (and (eq s (first entry)) (eq symbol (second entry)))
+              return (third entry))))
+
+(defun call-with-host-progv (s names values thunk)
+  (let ((*host-progv* *host-progv*) (keys nil))
+    (dolist (symbol names)
+      (check-type symbol symbol)
+      (when (or (null symbol) (eq symbol t) (keywordp symbol))
+        (error "Cannot bind constant ~S" symbol))
+      (let ((key (or (host-binding-name s symbol) (make-symbol (symbol-name symbol)))))
+        (push (list s symbol key) *host-progv*)
+        (push key keys)))
+    (progv (nreverse keys) values (funcall thunk))))
+
+(defun host-handlers (s op first rest)
+  ;; Translate only built-in condition names. User-defined target classes
+  ;; cannot be looked up in the host's class registry.
+  (flet ((clause (entry)
+           (let ((name (car entry)))
+             (cond ((eq name :no-error) entry)
+                   ((and (symbolp name)
+                         (equal (symbol-home (session-world s) name) "COMMON-LISP")
+                         (find-symbol (symbol-name name) :cl))
+                    (cons (find-symbol (symbol-name name) :cl) (cdr entry)))
+                   (t (error "Unsupported bootstrap handler ~S" name))))))
+    (if (eq op 'handler-case)
+        (list* op first (mapcar #'clause rest))
+        (list* op (mapcar #'clause first) rest))))
+
+(defun host-local-functions (s operator definitions body)
+  ;; SBCL recognizes CL:SETF only in compound function names. Keep the
+  ;; target accessor itself as the binding key and quoted forms opaque.
+  (let ((writer (standard-name s "SETF")))
+    (labels ((name (x)
+               (if (and (consp x) (eq (car x) writer)) (cons 'setf (cdr x)) x))
+             (walk (x)
+               (cond ((or (atom x) (eq (car x) 'quote)) x)
+                     ((and (eq (car x) 'function) (consp (cdr x))
+                           (consp (second x)) (eq (caadr x) writer))
+                      (list 'function (name (second x))))
+                     (t (mapcar #'walk x)))))
+      (if (some (lambda (def) (consp (car def))) definitions)
+          (list* operator
+                 (loop for (fname . rest) in definitions
+                       collect (cons (name fname) (mapcar #'walk rest)))
+                 (mapcar #'walk body))
+          (list* operator definitions body)))))
+
+#+egcl
+(defun compile-helper (s args body &optional env)
+  ;; The target compiler owns the installation boundary. During cold
+  ;; start, ordinary functions can be lowered before it is installed.
+  (let ((install (session-helper-installer s)))
+    (unless install (error "No native helper installer in this session"))
+    (let ((fn (funcall install s (list* 'lambda args body) (or env (session-root s)))))
+      (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))
+
+#+(or sbcl egcl-host)
+(defun compile-helper (s args body &optional env)
+  ;; Only expose definitions with a compile-time effect. Do not install
+  ;; target function or value bindings in the global host environment.
+  ;; Wrap the lambda itself so &OPTIONAL and &KEY initforms share its
+  ;; target environment. Compile the factory once per definition.
+  (let ((bindings nil) (constants nil) (names nil)
+        (body `((function (lambda ,args ,@body)))))
+    (maphash (lambda (name fn)
+               (declare (ignore fn))
+               (push name names))
+             (session-helpers s))
+    (dolist (name (sort names (lambda (a b) (binding-order s a b))))
+      (let ((rest (gensym)))
+        (push `(,(if (consp name) (cons 'setf (cdr name)) name) (&rest ,rest)
+                      (apply (gethash ',name ',(session-helpers s)) ,rest))
+              bindings)))
+    (maphash (lambda (name value) (push `(,name ',value) constants))
+             (session-constants s))
+    ;; Enclosed code may expand local macros during host compilation.
+    ;; Give expanders a target view, never the host lexical environment.
+    (let* ((env (or env (session-root s)))
+           (macros (append (environment-macros env) (session-source-macros s))))
+      (when macros
+        (let ((seen nil) (locals nil))
+          (loop for (name . fn) in macros unless (member name seen)
+                do (push name seen)
+                   (let ((whole (gensym)) (args (gensym)))
+                     (push `(,name (&whole ,whole &rest ,args)
+                                    (declare (ignore ,args))
+                                    (invoke-expander ',fn ,whole ',env)) locals)))
+          (setf body `((macrolet ,locals ,@body))))))
+    ;; Expand target control names only inside the compiled host helper.
+    ;; Quoted source keeps its target symbols and never receives host macros.
+    (when (world-package-library (session-world s))
+      (let ((table `(world-plists ',(session-world s))))
+        (push `((setf ,(standard-name s "DOCUMENTATION")) (value object kind)
+                (store-target-documentation ',(session-world s) object kind value)) bindings)
+        (push `((setf ,(standard-name s "SYMBOL-VALUE")) (value name)
+                (funcall (gethash ',(standard-name s "SET") ',(session-helpers s)) name value))
+              bindings)
+        (push `((setf ,(standard-name s "GETHASH")) (value key table &optional default)
+                (declare (ignore default))
+                (setf (gethash key table) value)) bindings)
+        (push `((setf ,(standard-name s "SYMBOL-PLIST")) (value symbol)
+                (check-type symbol symbol)
+                (check-type value list)
+                (setf (gethash symbol ,table) value)) bindings)
+        (push `((setf ,(standard-name s "GET")) (value symbol key &optional default)
+                (declare (ignore default))
+                (check-type symbol symbol)
+                (setf (getf (gethash symbol ,table) key) value)) bindings))
+      (let ((aliases
+              (loop for op in '(when unless dolist dotimes do do* destructuring-bind with-input-from-string with-output-to-string with-open-stream catch throw unwind-protect assert block return return-from ecase multiple-value-bind multiple-value-list multiple-value-prog1 tagbody go)
+                    for rest = (gensym)
+                    collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
+                              (cons ',op ,rest)))))
+        (push `(,(standard-name s "PROGV") (names values &body forms)
+                 (list 'call-with-host-progv (list 'quote ',s) names values
+                       (list* 'lambda nil forms)))
+              aliases)
+        (dolist (op '("SETF" "ROTATEF" "PUSH" "PUSHNEW" "POP" "INCF" "DECF"))
+          (push `(,(standard-name s op) (&whole form &rest args)
+                   (declare (ignore args))
+                   (host-place-form ',s form ',(or env (session-root s))))
+                aliases))
+        (dolist (op '(handler-case handler-bind))
+          (push `(,(standard-name s (symbol-name op)) (first &rest more)
+                   (host-handlers ',s ',op first more))
+                aliases))
+        (dolist (op '(flet labels))
+          (push `(,(standard-name s (symbol-name op)) (definitions &body forms)
+                   (host-local-functions ',s ',op definitions forms))
+                aliases))
+        (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
+          (push `(,(standard-name s op) (&whole form &rest args)
+                   (declare (ignore args))
+                   (expand-do-symbols ',s form :host t))
+                aliases))
+        (push `(,(standard-name s "WITH-COMPILATION-UNIT") (&whole form &rest args)
+                 (declare (ignore args))
+                 (compilation-unit-form ',s form))
+              aliases)
+        (push `(,(standard-name s "WITH-STANDARD-IO-SYNTAX") (&body forms)
+                 (standard-io-form ',s forms))
+              aliases)
+        (push `(,(standard-name s "LOOP") (&whole form &rest args)
+                 (declare (ignore args))
+                 (expand-loop ',s form :host t))
+              aliases)
+        (push `(,(standard-name s "CHECK-TYPE") (&whole form &rest args)
+                 (declare (ignore args))
+                 (expand-check-type ',s form :host t))
+              aliases)
+        (push `(,(standard-name s "TYPEP") (&rest args)
+                 (or (constant-type-test ',s args :host t)
+                     (error "Unsupported cross-host TYPEP arguments ~S" args)))
+              aliases)
+        (dolist (name '("TYPECASE" "ETYPECASE"))
+          (push `(,(standard-name s name) (&whole form &rest args)
+                   (declare (ignore args))
+                   (expand-typecase ',s form :host t))
+                aliases))
+        (setf body `((macrolet ,aliases (locally ,@body))))))
+    (let ((form `(lambda ()
+                   (flet ,bindings
+                     (symbol-macrolet
+                         (,@(sort constants (lambda (a b) (binding-order s (car a) (car b))))
+                          (,(standard-name s "*FEATURES*") (world-features ',(session-world s))))
+                       (locally ,@body))))))
+      (multiple-value-bind (factory warnings failed) (compile nil form)
+        (declare (ignore warnings))
+        (when failed (error "Failed to compile target helper ~S" body))
+        (let ((fn (funcall factory)))
+          (lambda (&rest actuals) (call-with-compile-bindings s fn actuals)))))))
+
+(defun definition-body (body)
+  ;; Declarations may precede or follow the docstring. A final string
+  ;; is executable, and a second string starts the executable body.
+  (let ((rest body))
+    (loop while (and (consp (car rest)) (eq (caar rest) 'declare)) do (pop rest))
+    (if (and (stringp (car rest)) (cdr rest))
+        (append (ldiff body rest) (cdr rest))
+        body)))
+
+(defun expander-lambda (s lambda-list body compiler-p)
+  ;; DESTRUCTURING-BIND here belongs to the driver. The original target
+  ;; lambda list is retained for the target compiler in the load action.
+  (let ((whole (gensym)) (env (gensym)) (bindings nil)
+        (pattern (copy-list lambda-list)))
+    (when (eq (first pattern) '&whole)
+      (pop pattern)
+      (push (list (pop pattern) whole) bindings))
+    (let ((tail (member '&environment pattern)))
+      (when tail
+        (unless (and (second tail) (symbolp (second tail)))
+          (error "Missing &environment binding"))
+        (push (list (second tail) env) bindings)
+        (setf pattern (append (ldiff pattern tail) (cddr tail)))))
+    `(lambda (,whole ,env)
+       (let ,bindings
+         (destructuring-bind ,pattern
+             ,(if compiler-p
+                  `(if (eq (car ,whole) ',(standard-name s "FUNCALL"))
+                       (cddr ,whole) (cdr ,whole))
+                  `(cdr ,whole))
+           ,@(definition-body body))))))
+
+(defun build-expander (s lambda-list body compiler-p &optional env)
+  (let ((form (expander-lambda s lambda-list body compiler-p)))
+    (compile-helper s (second form) (cddr form) env)))
+
+(defun call-name (s form)
+  (cond ((not (consp form)) nil)
+        ((eq (car form) (standard-name s "FUNCALL"))
+         (let ((fn (second form)))
+           (when (and (consp fn) (eq (car fn) 'function)
+                      (not (and (consp (second fn)) (eq (car (second fn)) 'lambda))))
+             (second fn))))
+        ((symbolp (car form)) (car form))))
+
+(defun record-action (s form)
+  (let ((index (vector-push-extend form (session-actions s))))
+    (when (session-on-action s)
+      (funcall (session-on-action s) form (1+ index)))))
+
+(defun named-function-body (name body block-operator)
+  ;; Keep declarations in lambda scope and parameter initializers
+  ;; outside the implicit function block.
+  (setf body (definition-body body))
+  (let ((decls (loop while (and (consp (car body)) (eq (caar body) 'declare))
+                     collect (pop body))))
+    (append decls (list (list* block-operator (if (consp name) (second name) name) body)))))
+
+(defun install-target-constant (s name value)
+  (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
+  (multiple-value-bind (old present) (gethash name (session-constants s))
+    (when (and present (not (eql old value)))
+      (error "Incompatible redefinition of ~S" name)))
+  ;; COMPILE-FILE has its own table and no resident publisher. Only a
+  ;; top-level evaluation or LOAD may publish into the live symbol cell.
+  #+egcl
+  (when (session-function-publisher s) (set name value))
+  (setf (gethash name (session-constants s)) value))
+
+(defun install-definition (s form now loadp)
+  (destructuring-bind (op name &rest tail) form
+    (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
+                         (= 2 (length name))) (second name) name)))
+      (unless (and (symbolp base) (symbol-package base)
+                   (or (and (eq op (standard-name s "DEFMACRO"))
+                            (member name (session-seed-definitions s)))
+                       (not (member (symbol-home (session-world s) base)
+                                    '("COMMON-LISP" "KEYWORD") :test #'equal))))
+        (error "Invalid bootstrap definition name ~S" name)))
+    (cond
+      ((eq op (standard-name s "DEFCONSTANT"))
+       (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
+       (let ((value (funcall (compile-helper s nil (list (first tail))))))
+         (literal-graph (session-world s) value)
+         (install-target-constant s name value)))
+      ((eq op (standard-name s "DEFUN"))
+       (when loadp
+         (let ((known (session-functions s)))
+           (when (and (eq (gethash name known) :loaded) (session-load-initializer s))
+             ;; Retain the first body for earlier load forms and saved
+             ;; function objects. The new body has its own immutable slot.
+             (let* ((w (session-world s))
+                    (pkg (world-package-library w))
+                    (private (intern (format nil "%REPLACEMENT-~D"
+                                             (incf (world-replacement-count w))) pkg))
+                    (base (if (consp name) (second name) name)))
+               (record-action s (list* op private (first tail)
+                                       (named-function-body name (rest tail) (standard-name s "BLOCK"))))
+               (setf form (funcall (session-load-initializer s)
+                                   (list (intern "%RESTORE-FUNCTION" pkg)
+                                         (list 'quote base) (consp name) (list 'function private))
+                                   (1+ (length (session-actions s)))))))
+           (setf (gethash name known) :loaded)))
+       (when now
+         (let ((body (named-function-body name (rest tail) 'block)))
+           (if (session-function-publisher s)
+               (funcall (session-function-publisher s) s name
+                        (funcall (session-helper-installer s) s
+                                 (list* 'lambda (first tail) body) nil nil nil name))
+               (let ((fn (compile-helper s (first tail) body))
+                     (link (gethash name (session-helper-links s))))
+                 (setf (gethash name (session-helpers s)) fn)
+                 (when link (setf (car link) fn)))))))
+      (t
+       (let* ((compiler-p (eq op (standard-name s "DEFINE-COMPILER-MACRO")))
+              (modify-p (eq op (standard-name s "DEFINE-MODIFY-MACRO")))
+              (table (cond (compiler-p (session-compiler-macros s))
+                           ((or modify-p (eq op (standard-name s "DEFMACRO"))) (session-macros s))
+                           ((eq op (standard-name s "DEFTYPE")) (session-types s))
+                           (t (error "Unsupported bootstrap definition ~A" (if (symbolp op) (symbol-name op) op))))))
+         (setf (gethash name table)
+               (if modify-p (build-modify-expander s tail)
+                   (build-expander s (first tail) (rest tail) compiler-p)))
+         (when (eq table (session-macros s))
+           (let ((old (assoc name (session-source-macros s))))
+             (if old (setf (cdr old) (gethash name table))
+                 (push (cons name (gethash name table)) (session-source-macros s))))))))
+    ;; File bodies are linked before load actions run. After an earlier
+    ;; action can remove a binding, make DEFUN visible again at its own
+    ;; place in the load sequence. Private library definitions are static.
+    (when (and loadp (eq op (standard-name s "DEFUN"))
+               (eq name (second form)) (session-function-removal-p s) (session-load-initializer s)
+               (public-package-name (session-world s)
+                                    (symbol-package (if (consp name) (second name) name))))
+      (let ((restore (intern "%RESTORE-FUNCTION" (world-package-library (session-world s)))))
+        (record-action s (funcall (session-load-initializer s)
+                                  (list restore (list 'quote (if (consp name) (second name) name))
+                                        (consp name))
+                                  (1+ (length (session-actions s)))))))
+    (when loadp (record-action s form))))
+
+(defun process-top-forms (s forms mode loadp env)
+  ;; A DECLAIM in a top-level PROGN or EVAL-WHEN is visible to its
+  ;; following siblings, even before control returns to PROCESS-SOURCE.
+  (let ((global (eq env (session-root s))))
+    (loop while forms do
+      (let ((form (pop forms)) (scope (if global (session-root s) env)))
+        (unless forms
+          (return-from process-top-forms (process-top-level s form mode loadp scope)))
+        (process-top-level s form mode loadp scope)))))
+
+(defun special-definition-p (s op)
+  (or (eq op (standard-name s "DEFVAR")) (eq op (standard-name s "DEFPARAMETER"))))
+
+(defun declare-target-special (s name)
+  ;; Only dedicated target symbols may receive a host proclamation.
+  (unless (and (symbolp name) (symbol-package name)
+               (not (known-constant-p s name))
+               (not (member (symbol-home (session-world s) name)
+                            '("COMMON-LISP" "KEYWORD") :test #'equal)))
+    (error "Invalid special variable ~S" name))
+  (unless (member name (session-special-names s))
+    #+(or sbcl egcl-host) (proclaim `(special ,name))
+    (push name (session-special-names s))
+    (setf (session-root s) (apply-declarations (session-root s) `((special ,name))))))
+
+(defun process-special-definition (s form now loadp env)
+  (destructuring-bind (op name &optional (init nil supplied) (doc nil docp)) form
+    (let ((parameter (eq op (standard-name s "DEFPARAMETER")))
+          (table (session-compile-values s)))
+      (when (and parameter (not supplied)) (error "Missing DEFPARAMETER initializer"))
+      (when docp (check-type doc string))
+      (declare-target-special s name)
+      (when (and now supplied)
+        (if (world-resident (session-world s))
+            (when (or parameter (not (boundp name)))
+              (set name (funcall (compile-helper s nil (list init) env))))
+            (when (or parameter (not (nth-value 1 (gethash name table))))
+              (setf (gethash name table) (funcall (compile-helper s nil (list init) env))))))
+      (when loadp
+        (pushnew name (session-load-specials s))
+        (record-action s form)))))
+
+(defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
+  (let* ((*source-form* (if (and *source-offsets* (gethash input *source-offsets*))
+                            input *source-form*))
+         (*source-environment* env)
+         (form (expand-for-core input env :compiler-macros nil))
+         (op (and (consp form) (car form))) (w (session-world s)))
+    (cond
+      ((eq op 'progn)
+       (process-top-forms s (cdr form) mode loadp env))
+      ((scope-operator-p s op)
+       (multiple-value-bind (inner body) (scope-body env form)
+         (loop while (and (consp (first body)) (eq (caar body) 'declare)) do (pop body))
+         (process-top-forms s body mode loadp inner)))
+      ((eq op (standard-name s "EVAL-WHEN"))
+       (let* ((situations (second form))
+              (now (or (and loadp (member :compile-toplevel situations))
+                       (and mode (member :execute situations))))
+              (later (and loadp (member :load-toplevel situations))))
+         (when (or now later)
+           (process-top-forms s (cddr form) now later env))))
+      ((eq op (cltl2-name s "DEFINE-DECLARATION"))
+       (destructuring-bind (operator name args &rest body) form
+         (declare (ignore operator))
+         (setf (gethash name (session-declarations s)) (compile-helper s args body))
+         (when loadp (record-action s form))))
+      ((and (world-mop-package w) (eq op (standard-name s "DEFCLASS")))
+       (register-class s form mode loadp env))
+      ((and (world-mop-package w) (eq op (standard-name s "DEFGENERIC")))
+       (when (and mode (session-helper-installer s)) (register-generic s form t))
+       (when loadp (register-generic s form nil))
+       (when (and mode (session-function-publisher s))
+         (target-fdefinition s (second form))))
+      ((and (world-mop-package w) (eq op (standard-name s "DEFMETHOD")))
+       (prog1 (when (and mode (session-helper-installer s))
+                (register-method s (second form) (cddr form) t))
+         (when loadp (register-method s (second form) (cddr form) nil))))
+      ((and (world-condition-package w) (eq op (standard-name s "DEFINE-CONDITION")))
+       (register-condition s form loadp (and mode (session-helper-installer s))))
+      ((eq op (standard-name s "DEFSTRUCT"))
+       (when (and (or mode (not loadp)) (not (session-helper-installer s)))
+         (error "Compile-time DEFSTRUCT execution is not available"))
+       (let* ((layouts (session-layouts s))
+              (plan (structure-plan w form layouts))
+              (name (getf plan :name)))
+         (register-structure-plan s plan (session-helper-installer s))
+         (when (and loadp (session-native-file-p s))
+           (record-action s (list :layout plan)))
+         (dolist (definition (structure-definitions w plan))
+           (install-definition s definition mode loadp))
+         name))
+      ((or (eq op (standard-name s "DEFSETF"))
+           (eq op (standard-name s "DEFINE-SETF-EXPANDER")))
+       (install-place-definition s form loadp))
+      ((special-definition-p s op)
+       (process-special-definition s form mode loadp env))
+      ((eq op (standard-name s "DECLAIM"))
+       (setf (session-root s) (apply-declarations (session-root s) (cdr form)))
+       (when loadp (record-action s form)))
+      ((eq op (standard-name s "DEFPACKAGE"))
+       (let ((options (cddr form)))
+         (dolist (option options)
+           (unless (member (car option) '(:documentation :use :export :nicknames :shadow :import-from :shadowing-import-from :intern))
+             (error "Unsupported package option ~S" option)))
+         (flet ((names (key)
+                  (loop for (option . symbols) in options when (eq key option)
+                        append (mapcar #'string symbols)))
+                (imports (key)
+                  (loop for (option . args) in options when (eq key option) append
+                    (let ((source (lookup-package w (string (first args)))))
+                      (loop for item in (rest args) for name = (string item) collect
+                        (multiple-value-bind (symbol status) (find-symbol name source)
+                          (unless (and status (or (not (eq source (find-package :keyword)))
+                                                  (gethash name (world-keywords w))))
+                            (error "Missing target import ~A from ~A" name (first args)))
+                          symbol))))))
+           (let ((doc (assoc :documentation options)))
+             (when doc
+               (unless (and (= (length doc) 2) (stringp (second doc))
+                            (= (count :documentation options :key #'car) 1))
+                 (error "Invalid package documentation ~S" options)))
+             (let ((pkg (define-package w (string (second form)) :use (names :use)
+                           :shadowing-imports (imports :shadowing-import-from)
+                           :imports (imports :import-from) :interns (names :intern)
+                           :shadows (names :shadow) :exports (names :export) :nicknames (names :nicknames))))
+               (when doc (store-target-documentation w pkg t (second doc)))))))
+       (when loadp (record-action s form)))
+      ((eq op (standard-name s "IN-PACKAGE"))
+       (select-package w (string (second form)))
+       (when loadp (record-action s form)))
+      ((member op (mapcar (lambda (name) (standard-name s name))
+                          '("DEFUN" "DEFMACRO" "DEFTYPE" "DEFCONSTANT" "DEFINE-COMPILER-MACRO"
+                            "DEFINE-MODIFY-MACRO")))
+       (install-definition s form mode loadp))
+      (t
+       (when mode
+         (let ((fn (compile-helper s nil (list form) env)))
+           (unless loadp (return-from process-top-level (funcall fn)))
+           (funcall fn)))
+       (when loadp
+         (unless (session-load-initializer s)
+           (error "No load initializer for ~S" form))
+         (record-action s (funcall (session-load-initializer s) form
+                                   (1+ (length (session-actions s))))))))))
+
+(defun process-source (s stream)
+  (loop with end = (gensym)
+        for form = (progn (when *source-offsets* (clrhash *source-offsets*))
+                          (read-target (session-world s) stream nil end))
+        until (eq form end) do (process-top-level s form))
+  s)
