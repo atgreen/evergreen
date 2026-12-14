@@ -1,5 +1,35 @@
 # Recursive Fibonacci on Linux x86-64
 
+## Script invocation cost after deferring package indexes
+
+The matched batches below predate the package change. Profiling a tiny
+call found roughly a microsecond preparing the runtime and hundreds of
+microseconds inside Lisp. Each --next creates a new package registry.
+The package library now defers building symbol indexes until first use.
+The generated FIB body and the condition wrapper are unchanged.
+
+Reproduce on an available CPU with each release binary. Check 31 pairs
+of 1 and 196418 followed by 8.0 and 987, with 12 exits on the float
+and zero on the following integer. Take the median invoke-cpu-ns for
+each input separately after the initial FIB(20).
+
+```bash
+args=()
+for ((i=0; i<31; i++)); do args+=(--next 1 --next 27); done
+taskset -c 6 target/release/egcl --tier auto --trace --entry fib \
+  --script tests/preview/real-fib.lisp 20 "${args[@]}" --next 6.0 --next 16
+```
+
+| Process in run order | FIB(1) ns | FIB(27) ns |
+| --- | ---: | ---: |
+| e65cea0 | 1034514 | 1540049 |
+| Deferred | 25459 | 767125 |
+| Deferred | 24699 | 769083 |
+| e65cea0 | 1029603 | 1550760 |
+
+These are single script invocations in a warm process. A program that
+immediately queries every symbol table will still pay to populate them.
+
 ## Matched batches supersede earlier cross-system timings
 
 Earlier automatic comparisons charged EGCL for a full script invocation

@@ -787,6 +787,18 @@ package library, PACKAGE-ENTRY builds its registry
 and binds the current package, read-eval switch and gensym counter before
 load actions. Address-taken primitives use the same adapters as stage zero.
 
+The registry publishes package identities, nicknames, documentation and
+use relationships immediately. Each package initially retains its list of
+symbol descriptors. The first access through %PACKAGE-ENTRIES builds the
+name table for that package. Independently, %REGISTRY-HOMES keeps the
+original lists paired with their packages until a home lookup or mutation
+builds the EQ table. Only home entries participate, so an imported name
+cannot claim another package's symbol. Each accessor publishes a finished
+table under the current single-mutator execution model. Pending packages
+join the home table only after successful registration. Script invocations
+share literal descriptors and create fresh mutable indexes, including on
+each --next. The reader and REPL update the same indexes as Lisp code.
+
 The cold compiler shares the host build's local home packing pass for
 functions exceeding the frame limit. In particular, EMIT-BASELINE itself
 needs this pass. The cold test compiles compiler/template.lisp together

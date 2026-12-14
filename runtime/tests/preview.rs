@@ -2992,6 +2992,30 @@ fn replace_method_across_files() {
 }
 
 #[test]
+fn independent_package_indexes() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/packages.lisp"
+    );
+    run(
+        &[
+            "--tier",
+            "auto",
+            "--entry",
+            "package-index-order",
+            "--script",
+            script,
+            "0",
+            "--next",
+            "1",
+            "--next",
+            "0",
+        ],
+        Ok("T\nT\nT\nT\nT\nT\nT\nT\nT\nT\nT\nT\n"),
+    );
+}
+
+#[test]
 fn target_packages_and_conditionals() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

@@ -6,6 +6,17 @@
 (defpackage :lookup-consumer (:use :cl :lp) (:shadow :car))
 (in-package :cl-user)
 
+;; Exercise both index construction orders in fresh registries for one unit.
+(defun package-index-order (homes-first)
+  (let ((pkg (find-package :lp)))
+    (when (= homes-first 1)
+      (unless (eq (symbol-package 'lp:visible) pkg) (error "Wrong home")))
+    (let ((symbol (find-symbol "VISIBLE" :lookup-consumer)))
+      (values (eq symbol 'lp:visible)
+              (eq (symbol-package symbol) pkg)
+              (null (find-symbol "ADDED-AT-RUN-TIME" pkg))
+              (eq (symbol-package (intern "ADDED-AT-RUN-TIME" pkg)) pkg)))))
+
 (defmacro host-lookup ()
   (cond ((find-package "SB-EXT") (error "Host package escaped"))
         ((find-symbol "HOST-ONLY-MARKER" :keyword) (error "Host keyword escaped"))

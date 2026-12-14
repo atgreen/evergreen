@@ -63,29 +63,42 @@
       t
       (error 'file-error :pathname (pathname namestring))))
 
-(defstruct (%package (:constructor %new (canonical aliases uses entries shadows)) (:copier nil))
-  canonical aliases uses entries shadows users)
+(defstruct (%package (:constructor %new (canonical aliases uses index shadows)) (:copier nil))
+  canonical aliases uses index shadows users)
 
-(defstruct (%registry (:constructor %new-registry (names homes packages docs pending)) (:copier nil))
-  names homes packages docs pending)
+(defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
+  names home-index packages docs pending)
 
-;; Preserve the symbol objects embedded in compiled code. Delay exposure
-;; through SYMBOL-PACKAGE until the registration itself has succeeded.
+;; A fresh script needs package identities immediately. Retain the immutable
+;; descriptor lists until a lookup or mutation needs the corresponding index.
 (defun %descriptor-package (row)
-  (let* ((entries (fourth row))
-         (symbols (make-hash-table :test 'equal :size (length entries))))
-    (dolist (entry entries)
-      (setf (gethash (first entry) symbols) (cddr entry)))
-    (%new (first row) (second row) nil symbols (fifth row))))
+  (%new (first row) (second row) nil (fourth row) (fifth row)))
 
-(defun %install-homes (row pkg homes docs)
-  (when (sixth row) (setf (gethash (cons pkg t) docs) (sixth row)))
-  (dolist (entry (fourth row))
+(defun %package-entries (pkg)
+  (let ((entries (%package-index pkg)))
+    (if (hash-table-p entries) entries
+        (let ((symbols (make-hash-table :test 'equal :size (length entries))))
+          (dolist (entry entries)
+            (setf (gethash (first entry) symbols) (cddr entry)))
+          (setf (%package-index pkg) symbols)))))
+
+(defun %install-homes (entries pkg homes)
+  (dolist (entry entries)
     (when (second entry)
       (setf (gethash (cdddr entry) homes) pkg))))
 
+(defun %registry-homes (registry)
+  ;; Keep the original entries independently of name-index materialization.
+  ;; Imported symbols have only one home, even if several packages list them.
+  (let ((rows (%registry-home-index registry)))
+    (if (hash-table-p rows) rows
+        (let ((homes (make-hash-table :test 'eq)))
+          (dolist (row rows)
+            (%install-homes (cdr row) (car row) homes))
+          (setf (%registry-home-index registry) homes)))))
+
 (defun %load (descriptors &optional startup)
-  (let ((table (make-hash-table :test 'equal)) (homes (make-hash-table :test 'eq))
+  (let ((table (make-hash-table :test 'equal)) (homes nil)
         (pending (make-hash-table :test 'equal)))
     (let ((packages nil) (docs (make-hash-table :test 'equal)))
       (dolist (row descriptors)
@@ -93,7 +106,8 @@
           (if (and startup (not (member name startup :test #'equal)))
               (setf (gethash name pending) row)
               (let ((pkg (%descriptor-package row)))
-                (%install-homes row pkg homes docs)
+                (when (fourth row) (push (cons pkg (fourth row)) homes))
+                (when (sixth row) (setf (gethash (cons pkg t) docs) (sixth row)))
                 (setf (%package-uses pkg) (third row))
                 (push pkg packages)
                 (setf (gethash name table) pkg)
@@ -519,7 +533,8 @@
                   (%new canonical nil nil (make-hash-table :test 'equal) nil))))
     (%register pkg name nicknames use t)
     (when row
-      (%install-homes row pkg (%registry-homes *registry*) (%registry-docs *registry*))
+      (when (sixth row) (setf (gethash (cons pkg t) (%registry-docs *registry*)) (sixth row)))
+      (%install-homes (fourth row) pkg (%registry-homes *registry*))
       (remhash canonical pending))
     pkg))
 
