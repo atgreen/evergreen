@@ -378,3 +378,43 @@ pub fn census(event: &str, moved: [usize; 8], (live, capacity): (usize, usize)) 
     LAST.with_borrow(|file| eprintln!("census {stage} {event} {phase} {} {a} {b} {c} {d} {e} {f} {g} {h} {live} {capacity} {file}", TOTAL.get()));
 }
 """)
+
+if "--cpu" in sys.argv:
+    # Disposable Linux x86-64 builds. CLOCK_THREAD_CPUTIME_ID excludes
+    # descheduling. Prefix nested phases to reconstruct inclusive LOAD.
+    timing = src / "timing.rs"
+    change(timing, "time::{Duration, Instant}", "time::Duration")
+    change(timing, "since: Instant,", "since: Duration,")
+    change(timing, "since: Instant::now()", "since: cpu_now()")
+    change(timing, "let now = Instant::now();", "let now = cpu_now();")
+    change(timing, "pub fn enter(name: &'static str) -> Scope {", """
+fn cpu_now() -> Duration {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, ts: *mut i64) -> i32;
+    }
+    let mut ts = [0i64; 2];
+    // Linux x86-64 timespec contains two signed 64-bit words.
+    assert_eq!(unsafe { clock_gettime(3, ts.as_mut_ptr()) }, 0);
+    Duration::new(ts[0] as u64, ts[1] as u32)
+}
+
+thread_local! {
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn enter(name: &'static str) -> Scope {
+    let name = if DEPTH.get() == 0 { name } else {
+        match name {
+""" + "".join(f'            "{n}" => "inside_{n}",\n' for n in
+              phases + ["preflight", "install", "slow_poll", "gc_load", "gc_other", "reuse"]) + """
+            _ => panic!("unexpected timer {name}"),
+        }
+    };""")
+    change(timing, "if index == 0 { stack.pop().unwrap(); }",
+           """if index == 0 {
+            let (name, scope) = stack.pop().unwrap();
+            if name == "load" { DEPTH.set(DEPTH.get() - 1); }
+            drop(scope);
+        }""")
+    change(timing, "stack.push((labels[index], enter(labels[index])));",
+           """stack.push((labels[index], enter(labels[index])));
+            if labels[index] == "load" { DEPTH.set(DEPTH.get() + 1); }""")
