@@ -171,8 +171,10 @@ establish hardware performance or feature parity. See the
 ## Development
 
 The compiler lives in `compiler/`, the Lisp library in `lisp/`, and the Rust
-runtime in `runtime/`. The workspace version in [Cargo.toml](Cargo.toml)
-supplies both `egcl --version` and `(lisp-implementation-version)`.
+runtime in `runtime/`. `make` builds `target/release/egcl`, `make test` runs
+the quick checks before a pull request, and `make help` lists every target.
+The workspace version in [Cargo.toml](Cargo.toml) supplies both
+`egcl --version` and `(lisp-implementation-version)`.
 
 ```sh
 cargo test --release --lib
