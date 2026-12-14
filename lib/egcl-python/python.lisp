@@ -7,9 +7,8 @@
   (:export :exec :import :resolve :call :call-method :getattr :str :typep
            :object :objectp :release :exception :exception-kind :exception-text))
 (in-package :py)
-(defclass object () ((id :initarg :id :accessor object-id)))
-(defun objectp (x) (cl:typep x (quote object)))
-(defun %object (id) (make-instance (quote object) :id id))
+(defstruct (object (:constructor %object (id)) (:predicate objectp) (:copier nil))
+  id)
 (define-condition exception (error)
   ((kind :initarg :kind :reader exception-kind)
    (text :initarg :text :reader exception-text))
