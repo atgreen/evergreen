@@ -35,3 +35,24 @@
     (read-target (make-world :features *features*)
                  (if (eq stream t) *terminal-io* (or stream *standard-input*))
                  errorp value nil *read-suppress*)))
+
+(defun %read (&optional stream (errorp t) value recursive)
+  (declare (ignore recursive))
+  (let ((*source-offsets* nil) (*reading-line* nil)
+        (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
+    (read-target (make-world :features *features*)
+                 (if (eq stream t) *terminal-io* (or stream *standard-input*))
+                 errorp value t *read-suppress*)))
+
+;;; Read forms until CHAR, which is consumed. Whitespace before it is skipped.
+(defun %read-delimited-list (char &optional stream recursive)
+  (declare (ignore recursive))
+  (let* ((in (if (eq stream t) *terminal-io* (or stream *standard-input*)))
+         (head (cons nil nil)) (tail head))
+    (loop while t do
+      (when (eq (peek-char t in) char)
+        (read-char in)
+        (return-from %read-delimited-list (cdr head)))
+      (let ((cell (list (%read in t nil t))))
+        (setf (cdr tail) cell)
+        (setf tail cell)))))

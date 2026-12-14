@@ -143,7 +143,10 @@
     (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK")
     (:mop :helpers)
     (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
-     "WRITE-TO-STRING" "CLEAR-OUTPUT" "DESCRIBE" "INSPECT" "ROOM" "DRIBBLE" "ED")))
+     "WRITE-TO-STRING" "CLEAR-OUTPUT" "DESCRIBE" "INSPECT" "ROOM" "DRIBBLE" "ED"
+     "PPRINT-FILL" "PPRINT-LINEAR" "PPRINT-TABULAR" "PPRINT-NEWLINE" "PPRINT-INDENT"
+     "PPRINT-TAB" "COPY-PPRINT-DISPATCH" "SET-PPRINT-DISPATCH" "PPRINT-DISPATCH")
+    (:reader "READ" "READ-DELIMITED-LIST")))
 
 ;;; Standard integer constants, with SBCL's values so host helpers agree.
 (defparameter *library-constants*
@@ -165,7 +168,8 @@
     (:hash (world-hash-package w))
     (:package (world-package-library w))
     (:condition (world-condition-package w))
-    (:input (world-input-package w))))
+    (:input (world-input-package w))
+    (:reader (world-reader-package w))))
 
 (defun library-helper-names ()
   (loop for row in *library-functions*
