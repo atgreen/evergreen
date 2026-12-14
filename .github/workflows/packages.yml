@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+name: Linux test packages
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - packaging/linux/**
+      - .github/workflows/packages.yml
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Build the standalone compiler and both packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl rpm
+          cargo fetch --locked
+          compiler/bootstrap/build-cold.sh --bundle
+          packaging/linux/build.sh
+
+      - name: Install and test on Ubuntu and Fedora
+        run: packaging/linux/check.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-linux-x86_64
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
