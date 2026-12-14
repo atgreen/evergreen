@@ -277,7 +277,8 @@
             (:poll
              ;; Transfer to the original mapped poll if service is requested.
              (unless (eq mode :shuffle)
-               (egcl.abi::s390-sil c #xe558 egcl.abi::+exec-poll+ 13 0) ; CGHSI
+               (let ((d egcl.abi::+exec-poll-requested+))     ; CLI D(R13),0
+                 (egcl.abi::octets c #x95 0 (logior #xd0 (ldb (byte 4 8) d)) (ldb (byte 8 0) d)))
                (branch 7 (guard-target p))))
             ((:add :sub :logand) (binary op dst a b p))
             (:character

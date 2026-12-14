@@ -21,7 +21,8 @@
     (let ((d (s390x-assigned-register dst)) (s (s390x-assigned-register src)))
       (cond ((eq (first src) :immediate)
              (let ((r (or d 2)))
-               (egcl.abi::s390-load-constant c r (ldb (byte 64 0) (second src)))
+               ;; Immediate sources are mathematical; add the tag here.
+               (egcl.abi::s390-load-constant c r (ldb (byte 64 0) (ash (second src) 1)))
                (unless d (funcall store (s390x-assigned-slot dst homes) r))))
             ((and d s) (egcl.abi::s390-lgr c d s))
             (d (funcall load d (s390x-assigned-slot src homes)))
@@ -98,7 +99,7 @@
       (when (eq code :copy)
         (return-from encode-assigned-operation-s390x (move dst lhs)))
       (if (eq code :literal)
-          (egcl.abi::s390-load-constant c r (ldb (byte 64 0) imm))
+          (egcl.abi::s390-load-constant c r (ldb (byte 64 0) (ash imm 1)))
           (progn
             (assert (eql 0 (machine-op-tie op)))
             (move result lhs)

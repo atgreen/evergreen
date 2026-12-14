@@ -28,6 +28,21 @@
       (2 3 ,fixnum ,(list 6 8))
       (2 3 ,fixnum ,(list (ash most-positive-fixnum 1) 2))
       (2 3 ,fixnum ,(list 6 (logior (ash 7 32) +single-tag+)))
+      ;; Fixnum products, including signs and an overflow.
+      ,@(loop for (a b) in '((6 7) (-3 5) (-4 -9) (0 -1) (1073741824 2147483648) (4611686018427387903 2))
+              collect `(2 3 ((1 :rational-product 2 0 1) (2 :return 2)) ,(list (* 2 a) (* 2 b))))
+      ;; Arithmetic right shifts by tagged counts, with rejected counts.
+      ,@(loop for (v n) in '((100 3) (-100 3) (-1 62) (4611686018427387903 62) (5 63) (5 -1))
+              collect `(2 3 ((1 :ash-right 2 0 1) (2 :return 2)) ,(list (* 2 v) (ldb (byte 64 0) (* 2 n)))))
+      ;; Little-endian halfwords from bytes 12 56 00 9a, including misses.
+      ,@(loop for i in '(0 1 2 3 -1)
+              collect `(1 6 ((1 :constant 1 4) (2 :constant 2 #x12) (3 :vector-call 3 :octets 1 2)
+                             (4 :constant 4 1) (5 :constant 5 #x56)
+                             (6 :vector-call 2 :store 3 4 5)
+                             (7 :constant 4 2) (8 :constant 5 0) (9 :vector-call 2 :store 3 4 5)
+                             (10 :constant 4 3) (11 :constant 5 #x9a) (12 :vector-call 2 :store 3 4 5)
+                             (13 :u16le 4 3 0) (14 :return 4))
+                          ,(list (ldb (byte 64 0) (* 2 i)))))
       ;; CAR and CDR of a fresh cons by tagged byte offset.
       ,@(loop for offset in '(0 8)
               collect `(0 4 ((1 :constant 0 5) (2 :constant 1 7) (3 :cons 2 0 1)

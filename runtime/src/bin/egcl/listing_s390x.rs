@@ -65,6 +65,7 @@ fn rre(op: u16) -> Option<(&'static str, bool, bool)> {
         0xb90a => ("algr", false, false),
         0xb90b => ("slgr", false, false),
         0xb90c => ("msgr", false, false),
+        0xb986 => ("mlgr", false, false),
         0xb913 => ("lcgfr", false, false),
         0xb914 => ("lgfr", false, false),
         0xb916 => ("llgfr", false, false),
@@ -205,6 +206,7 @@ fn rxy(op: u8) -> Option<&'static str> {
         0x12 => "lt",
         0x14 => "lgf",
         0x16 => "llgf",
+        0x1f => "lrvh",
         0x20 => "cg",
         0x21 => "clg",
         0x24 => "stg",
@@ -278,6 +280,10 @@ pub fn decode(code: &[u8], offset: usize) -> Option<Insn> {
                 } else {
                     format!("{m} {},0x{:x}", r(r1), imm as u16)
                 }
+            } else if matches!(b[0], 0x91 | 0x95) {
+                let m = if b[0] == 0x91 { "tm" } else { "cli" };
+                let disp = (i32::from(b[2] & 0xf) << 8) | i32::from(b[3]);
+                format!("{m} {},{}", address(disp, 0, b[2] >> 4), b[1])
             } else if let Some(m) = rx(b[0]) {
                 let disp = (i32::from(b[2] & 0xf) << 8) | i32::from(b[3]);
                 format!("{m} {},{}", r(r1), address(disp, r2, b[2] >> 4))

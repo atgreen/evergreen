@@ -14,7 +14,8 @@
       (:copy
        (funcall load-home 2 (ssa-name-variable (first inputs))))
       (:literal
-       (egcl.abi::s390-load-constant c 2 (ldb (byte 64 0) imm)))
+       ;; A :LITERAL carries its mathematical value; add the tag here.
+       (egcl.abi::s390-load-constant c 2 (ldb (byte 64 0) (ash imm 1))))
       (t
        (funcall load-home 2 (ssa-name-variable (first inputs)))
        (if imm
