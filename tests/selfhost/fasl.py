@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[4] == 3 and original[10:12] == bytes([48, 3])
+    assert original[4] == 3 and original[10:12] == bytes([49, 3])
     for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         data[offset] ^= 1

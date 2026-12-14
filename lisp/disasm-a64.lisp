@@ -77,12 +77,13 @@
                  ((and (is #x3e800000 #x38000000)
                        (or (logbitp 24 w) (is #x0020ec00 #x00206800)
                            (and (not (logbitp 21 w)) (/= (field w 2 10) 2))))
-                  (let ((op (if loadp "ldr" "str"))
+                  (let ((op (concatenate 'string (if loadp "ldr" "str")
+                                         (aref #("b" "h" "" "") size)))
                         (data (a64-reg d (if (= size 3) 64 32))))
                     (cond ((logbitp 24 w)
-                           (when (>= size 2) (ins op data (address (ash (field w 12 10) size) 2))))
+                           (ins op data (address (ash (field w 12 10) size) 2)))
                           ((logbitp 21 w)
-                           (ins (concatenate 'string op (aref #("b" "h" "" "") size)) data
+                           (ins op data
                                 (format nil "[~A, ~A~@[, lsl #~D~]]" base (a64-reg m)
                                         (and (logbitp 12 w) size))))
                           ((>= size 2)

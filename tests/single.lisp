@@ -4,6 +4,10 @@
   (make-core-function :arity 2 :homes 3
     :operations '((1 :rational-product 2 0 1) (2 :return 2 0 1))))
 
+(defun u16le-core ()
+  (make-core-function :arity 2 :homes 3
+    :operations '((1 :u16le 2 0 1) (2 :return 2 0 1))))
+
 (defun right-shift-core ()
   (make-core-function :arity 2 :homes 3
     :operations '((1 :ash-right 2 0 1) (2 :return 2 0 1))))

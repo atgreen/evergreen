@@ -1352,6 +1352,25 @@
                (load-home 0 owner)
                (emit-string-ref c (lambda () (load-home 11 index)) bad-list)
                (store-home dst 0)))
+            (:u16le
+             (destructuring-bind (dst array index) operands
+               (let ((miss (gensym)) (done (gensym)))
+                 (load-home 0 array)
+                 (check-rax-tag c +heap-tag+ miss)
+                 (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+)
+                 (branch #x85 miss)
+                 ;; Reject negative indices before advancing to the second
+                 ;; byte. Neither byte may come from allocation padding.
+                 (check-array-index c (lambda () (load-home 11 index)) miss)
+                 (emit #x49 #x83 #xc3 2 #x4c #x3b #x58 (- 8 +heap-tag+))
+                 (branch #x83 miss)
+                 (emit #x49 #xd1 #xeb #x42 #x0f #xb7 #x44 #x18 (- 15 +heap-tag+)
+                       #x48 #xd1 #xe0)
+                 (branch nil done)
+                 (mark-label c miss)
+                 (emit #x49 #x8b #x47 +exec-nil+)
+                 (mark-label c done)
+                 (store-home dst 0))))
             (:aref
              (destructuring-bind (dst array index) operands
                (load-home 0 array)

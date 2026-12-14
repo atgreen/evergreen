@@ -533,7 +533,7 @@ cons fast path checks exhaustion separately and exits before storing.
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 48. Layout 12 identifies packed bit vectors.
+primitive version 49. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 
@@ -694,3 +694,12 @@ Larger transfers poll between blocks in Lisp. Standalone compiled
 functions can use mode 2 with only the execution heap. It needs no
 installer context and grants no code installation rights. Mode 0 still
 requires the trusted installer arena. Rebuild images and FASLs.
+
+Primitive version 49 adds U16LE. Both tiers read an unsigned
+little-endian word at a byte offset into a simple octet vector.
+The offset must be a nonnegative fixnum and both bytes must fall
+within the logical length. Odd offsets are valid. The result is a
+fixnum in [0, 65535] on success or NIL on failure. No interior pointer
+survives the operation or crosses a poll. FASL readers retain the
+two-byte Lisp fallback for other vector layouts and check section
+bounds and reference ranges separately. Rebuild images and FASLs.

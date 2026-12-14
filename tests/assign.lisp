@@ -550,6 +550,10 @@
   (egcl.abi::save-test "PRODUCT-T1" 397 1 2 3 (core-function-operations core))
   (save-assigned "PRODUCT-T2" (build-assigned-machine core 397 1)))
 
+(let ((core (u16le-core)))
+  (egcl.abi::save-test "U16LE-T1" 399 1 2 3 (core-function-operations core))
+  (save-assigned "U16LE-T2" (build-assigned-machine core 399 1)))
+
 (let ((core (right-shift-core)))
   (egcl.abi::save-test "SHIFT-T1" 395 1 2 3 (core-function-operations core))
   (save-assigned "SHIFT-T2" (build-assigned-machine core 395 1)))

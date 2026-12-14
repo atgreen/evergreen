@@ -2108,3 +2108,41 @@ with babel_rss.py on CPU 4 gave 7.70 and 7.66 s, median ratio 0.9953
 matched all 51 normalized files. In a separate [CPU 3 comparison](babel-table-fill-cpu3.csv)
 EGCL and SBCL cached medians were 302.38 and 157.18 ms, with single
 clean requests taking 7.72 and 1.62 s respectively.
+
+## Checked little-endian word reads (primitive 49)
+
+Compare 2f0d5f4 and the U16LE change on Linux x86-64. Both tiers
+can read an unaligned word without two AREFs and a high-byte table
+lookup. The Lisp decoder still handles general vectors and checks
+metadata boundaries and reference ranges.
+
+On CPU 6, the median across three instrumented cached requests for
+Core validation plus metadata decoding fell from 72.48 to 67.16 ms
+([before](babel-u16-before.csv), [after](babel-u16-after.csv)).
+The corresponding single clean observations were 72.83 and 74.12 ms.
+These are diagnostic runs. The following release runs use
+loader_pair.py --babel on CPU 3 with fresh processes, random order
+within pairs, unchanged FASL timestamps and both UTF-8 checks.
+Intervals are bootstrap 95% intervals for the paired median ratio.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [21 pairs](babel-u16-pairs.csv) | 299.52 | 299.83 | 1.0034 (0.9804–1.0432) |
+| [21 more pairs](babel-u16-repeat.csv) | 327.61 | 336.16 | 1.0011 (0.9731–1.0314) |
+| [63 pairs](babel-u16-long.csv) | 294.02 | 290.66 | 0.9920 (0.9605–1.0051) |
+| 63 pairs through first use | 296.97 | 293.16 | 0.9914 (0.9607–1.0076) |
+
+All intervals include parity. The phase improvement has yet to
+establish an end-to-end gain. [Five CPU 4 pairs](babel-u16-rss.csv)
+gave clean medians of 8.09 and 8.05 seconds, paired median ratio
+0.9949 (range 0.9494–1.0442). Cached peak RSS medians were 116,940
+and 116,880 KiB. [Two independent new builds](babel-u16-clean.csv)
+matched all 51 files after fingerprint normalization. The version
+change requires rebuilding older caches.
+
+In a [separate CPU 3 comparison](babel-u16-cpu3.csv), EGCL and SBCL
+cached medians were 286.02 and 148.33 ms. Single clean requests
+took 7.61 and 1.51 seconds. Of 11,460,239 EGCL bytes, layout.py
+attributes 5,328,968 to native text, 1,731,263 to Core-only records,
+1,769,313 to other graph records, 1,339,873 to fixups, 1,081,259 to
+states and the remaining 209,560 to calls, headers and framing.

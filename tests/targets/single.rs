@@ -1,5 +1,31 @@
 use egcl_runtime::code::Window;
 
+pub fn u16le(w: &mut Window, bodies: &[usize]) {
+    let nil = w.conses.nil();
+    let bytes = w.conses.octets(17, 0xfe).unwrap();
+    let empty = w.conses.octets(0, 0).unwrap();
+    let words = w.conses.vector(3, 2).unwrap();
+    for &id in bodies {
+        for index in [0, 2, 14, 30] {
+            let result = unsafe { w.invoke(id, &[bytes, index]) }.unwrap();
+            assert_eq!(result, [3, 0xfefe << 1, bytes, index]);
+        }
+        for args in [
+            [empty, 0],
+            [words, 0],
+            [nil, 0],
+            [bytes, nil],
+            [bytes, 32],
+            [bytes, 34],
+            [bytes, usize::MAX - 1],
+            [bytes, isize::MAX as usize - 1],
+        ] {
+            let result = unsafe { w.invoke(id, &args) }.unwrap();
+            assert_eq!(result, [3, nil, args[0], args[1]]);
+        }
+    }
+}
+
 pub fn products(w: &mut Window, bodies: &[usize]) {
     let min = -(1i128 << 62);
     let max = -min - 1;

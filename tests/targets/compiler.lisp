@@ -17,6 +17,7 @@
   (assert (null (a64-unit-listing unit)))
   (assert (equalp #(253 123 191 169) (subseq (a64-unit-text unit) 0 4))))
 (assert (equal (egcl-disasm:decode-a64 #xffffffff) ".inst 0xFFFFFFFF"))
+(assert (equal (egcl-disasm:decode-a64 #x79401000) "ldrh w0, [x0, #8]"))
 (assert (equal (multiple-value-list (egcl-disasm:decode-a64 #x17ffffff 8))
                '("b .-4" 4 t)))
 (assert (handler-case (progn (a64-s 8192 14 5) nil) (error () t)))

@@ -561,6 +561,16 @@ with tempfile.TemporaryDirectory() as directory:
         (aref v 0)))
 """)
     assert output == ["(T 42 1 T NIL NIL NIL NIL NIL 42)"], output
+    # Check byte order, unaligned access across a block boundary, and
+    # that the logical end excludes the backing allocation's padding.
+    output = run("""(let ((v (make-array 17 :element-type '(unsigned-byte 8) :initial-element 0))
+      (a (make-array 2 :element-type '(unsigned-byte 8) :adjustable t)))
+  (setf (aref v 15) 52 (aref v 16) 18)
+  (list (egcl-prim:u16le v 0) (egcl-prim:u16le v 14) (egcl-prim:u16le v 15)
+        (egcl-prim:u16le v 16) (egcl-prim:u16le v -1) (egcl-prim:u16le v nil)
+        (egcl-prim:u16le a 0) (egcl-prim:u16le #(1 2) 0)))
+""")
+    assert output == ["(0 13312 4660 NIL NIL NIL NIL NIL)"], output
     # Chaining a partial block must respect the exact range and seed.
     output = run("""(let ((v (make-array 65537 :element-type '(unsigned-byte 8) :initial-element 255)))
   (list (egcl-prim:adler32-block v 1 65537 305419896)
