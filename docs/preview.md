@@ -4,7 +4,7 @@ On Linux x86-64 install Rust with Cargo and SBCL. From the repository root run
 
 ```sh
 cargo fetch --locked  # once for the x86-64 disassembler dependencies
-compiler/bootstrap/build-cold.sh
+make
 target/release/egcl --eval '(values (lisp-implementation-type) *features*)'
 target/release/egcl --script tests/preview/sum.lisp 100
 target/release/egcl --tier T2 --trace --script tests/preview/sum.lisp 100
@@ -32,7 +32,10 @@ optional trace output go to stderr. Errors have nonzero exit status.
   are decimal integers or ratios with positive denominators.
 * `--tier T1` selects the default compiler. T1 emits native code from
   templates and supports the broadest subset.
-* `--tier T2` selects the optimizing compiler. T2 uses SSA, register
+* `--tier T2` selects the older optimizer for user and provider functions.
+  Linked library functions use general T2. To try general T2 throughout
+  on Linux x86-64, use `--tier allocated` as described below.
+  The older optimizer uses SSA, register
   allocation, guarded inlining of eligible
   binary arithmetic functions and native deoptimization. These forced
   choices apply to the whole compilation unit. Unsupported operations
