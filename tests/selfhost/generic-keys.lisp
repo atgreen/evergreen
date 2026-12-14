@@ -19,6 +19,17 @@
 (defmethod resource ((x stream) &key ((:name label) 3)) (list :stream label))
 (defmethod resource ((x pathname) &rest arguments) (cons :path arguments))
 
+;; A nonmatching row after the applicable method must not discard
+;; the remaining keyword arguments before validation.
+(defgeneric routed (x y &key))
+(defmethod routed ((x string) y &key other) other)
+(defmethod routed ((x integer) y &key mode) mode)
+(defgeneric no-required (&key))
+(defmethod no-required (&key (mode :default)) mode)
+
+(defun unknown-key (fn)
+  (handler-case (funcall fn :other 1) (error () :invalid)))
+
 (defun main ()
   (values (gk 1 :verbose t :mode :fast :mode :slow)
           (gk 1 :amount 0)
@@ -29,5 +40,9 @@
             (error () :invalid))
           (maybe nil) (maybe nil nil)
           (extras nil 1 2 3)
+          (routed 1 nil :mode :ok)
+          (handler-case (routed 1 nil :other 1) (error () :invalid))
+          (no-required) (no-required :mode :ok)
+          (unknown-key #'no-required)
           (resource (make-string-input-stream "") :name 42)
           (resource (pathname "foo") :name 43)))
