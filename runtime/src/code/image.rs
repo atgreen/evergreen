@@ -187,6 +187,7 @@ impl Window {
                 );
             }
         }
+        self.team = team::Team::default();
         image.install(&mut self.conses);
         for (slot, &v) in self.globals.iter_mut().zip(globals) {
             *slot.get_mut() = v;

@@ -49,10 +49,19 @@ resuming worker restores the relocated values and reloads its cursor.
 A timed join yields and checks a monotonic clock. A successful join
 consumes the record, so a second join signals an error.
 
-Identities are scoped to one runtime entry (the whole interactive
-session in the bundled REPL). When it ends, pending workers are cancelled
-at handoff, and the scope waits for native exits before freeing the heap.
-Do not persist thread handles or rely on unjoined workers for cleanup.
+Thread handles are opaque Lisp objects. Compare them with EQ. The
+runtime checks the exact registered object before looking up a thread
+by its internal number. The main handle also identifies the session
+that created each fiber and scheduler group. Image restore starts a
+fresh session even when scheduler numbers repeat. A stale handle
+cannot consume a new result or cancel a new fiber.
+
+A window retains quiescent state across compiler calls. Its handle
+table participates in GC, including synchronous worker handoffs.
+A live stack borrows the poll context of its entry. The resident
+REPL defers between-form promotion while workers are live. If the
+entry must end with live workers, cancel them at handoff, join all
+native stacks and discard the session.
 
 ### Mutex and condition state
 
@@ -132,9 +141,9 @@ joins the carriers and caches primary results in submission order.
 FIBER-JOIN replays all entry values. A timeout returns NIL and NIL.
 FIBER-ERROR exposes the failed fiber and the original condition.
 
-Groups belong to one native entry. In the bootstrap --repl, create and
-finish the group in the same form. The bundled CLI keeps the entry
-alive across forms. Idle carriers yield cooperatively and can consume
+In the bootstrap --repl, create and finish a running group in the same
+form. An unscheduled fiber or a completed group may cross forms. The
+bundled CLI can also keep running groups alive across forms. Idle carriers yield cooperatively and can consume
 CPU. Execution on the shared heap is still serialized.
 
 FIBER-SLEEP suspends a fiber until a monotonic deadline. FIBER-PARK

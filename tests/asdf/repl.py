@@ -205,10 +205,10 @@ with tempfile.TemporaryDirectory() as directory:
     # from a timeout. The final unjoined worker must not keep the CLI alive.
     assert run("""
 (eq (find-package :egcl-thread) (find-package :egcl-threads))
-(egcl-thread:current-thread)
-(egcl-thread:all-threads)
+(defparameter *parent* (egcl-thread:current-thread))
+(equal (list *parent*) (egcl-thread:all-threads))
 (defparameter *gate* (list nil))
-(defparameter *child* (egcl-thread:make-thread (lambda () (loop until (car *gate*) do (egcl-thread:thread-yield)) (values (list (not (eq 0 (egcl-thread:current-thread))) 42) 99)) :name "answer"))
+(defparameter *child* (egcl-thread:make-thread (lambda () (loop until (car *gate*) do (egcl-thread:thread-yield)) (values (list (not (eq *parent* (egcl-thread:current-thread))) 42) 99)) :name "answer"))
 (list (egcl-thread:thread-name *child*) (egcl-thread:thread-alive-p *child*) (length (egcl-thread:all-threads)))
 (multiple-value-list (egcl-thread:join-thread *child* :timeout 0))
 (multiple-value-list (egcl-thread:join-thread *child* :timeout 0.005))
@@ -227,7 +227,7 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (error "bad")))) (error () :caught))
 (progn (egcl-thread:make-thread (lambda () (loop (egcl-thread:thread-yield)))) :unjoined)
 (egcl-thread:thread-yield)
-""") == ["T", "0", "(0)", "*GATE*", "*CHILD*", '("answer" T 2)',
+""") == ["T", "*PARENT*", "T", "*GATE*", "*CHILD*", '("answer" T 2)',
         "(NIL NIL)", "(NIL NIL)", "T", "((T 42) T)", "NIL", "(NIL T)",
         "WORKER-FUNCTION", "(42 T)", ":SELF", ":INVALID", "*LOCAL*", "SPAWN",
         "(((99999 . 11) (99999 . 12) (99999 . 13) (99999 . 14)) 90)",

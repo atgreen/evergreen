@@ -282,4 +282,7 @@
             (setf pending nil)
             (write-line (condition-text c reporter) *error-output*)))
         ;; Never split a reader operation or discard a partially read form.
-        (when (and step (not pending)) (return 1))))))
+        ;; Returning to the owner closes the scoped worker stacks.
+        ;; Defer promotion until there are no live workers to cancel.
+        (when (and step (not pending) (not (egcl-prim::library-helper "%LIVE-TEAM-P")))
+          (return 1))))))

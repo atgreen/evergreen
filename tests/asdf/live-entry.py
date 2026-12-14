@@ -3,6 +3,7 @@
 
 """Observe two entry switches before the REPL gets another turn."""
 from pathlib import Path
+import platform
 import subprocess
 import tempfile
 
@@ -12,13 +13,37 @@ version = "asdf:asdf-version"
 tiers = f"(list (egcl-ext:function-tier '{step}) (egcl-ext:function-tier '{version}))"
 
 
-def run(forms):
+def run(forms, mode="adaptive"):
     with tempfile.TemporaryDirectory() as home:
         result = subprocess.run([binary], cwd=home, input=forms, text=True, capture_output=True,
-                                env=dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2="adaptive"),
+                                env=dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2=mode),
                                 timeout=60)
     assert not result.returncode, result.stderr[:500]
     return result.stdout.splitlines(), result.stderr.splitlines()
+
+
+# Between-form promotion must not cancel active workers. After a
+# quiescent boundary the same main handle and cached results survive.
+if platform.machine() == "x86_64":
+    out, log = run("""
+(defparameter *main-worker* (egcl-thread:current-thread))
+(defparameter *gate* (list nil))
+(defparameter *task* (egcl-thread:make-thread (lambda () (loop until (car *gate*) do (egcl-thread:thread-yield)) 42)))
+(loop repeat 1024 do (asdf:asdf-version))
+(egcl-ext:function-tier #'asdf:asdf-version)
+(setf (car *gate*) t)
+(egcl-thread:join-thread *task*)
+(eq *main-worker* (egcl-thread:current-thread))
+(egcl-ext:function-tier #'asdf:asdf-version)
+(defparameter *f* (egcl-fiber:make-fiber (lambda () (values 45 46))))
+(defparameter *g* (egcl-fiber:start-fibers (list *f*) :carrier-count 1))
+(egcl-fiber:finish-fibers *g*)
+(multiple-value-list (egcl-fiber:fiber-join *f*))
+""", mode="1")
+    assert out == ["*MAIN-WORKER*", "*GATE*", "*TASK*", "NIL", "1", "T",
+                   "42", "T", "T", "2", "*F*", "*G*", "(45)", "(45 46)"], (out, log[:5])
+    assert any(row.startswith("T2\t") and "ASDF/UPGRADE::ASDF-VERSION" in row
+               for row in log), log[:5]
 
 
 out, log = run(f"""{tiers}

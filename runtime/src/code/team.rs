@@ -23,6 +23,7 @@ use std::{
 #[derive(Default)]
 struct Record {
     carrier: Option<usize>,
+    handle: Option<usize>,
     cancelled: bool,
     wake_at: u64,
     frames: Vec<usize>,
@@ -89,6 +90,9 @@ impl Team {
         }
         for record in state.threads.values_mut() {
             visit(&mut record.name);
+            if let Some(handle) = &mut record.handle {
+                visit(handle);
+            }
             if let Some(word) = &mut record.start {
                 visit(word);
             }
@@ -159,6 +163,7 @@ impl Team {
 }
 
 pub(super) unsafe fn enter(
+    session: &mut Team,
     exec: &mut Execution,
     callable: usize,
     count: usize,
@@ -168,9 +173,11 @@ pub(super) unsafe fn enter(
     if exec.context.is_null() {
         return unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
     }
-    let team = Team::default();
-    thread::scope(|scope| {
-        exec.team = std::ptr::from_ref(&team).cast();
+    // Only quiescent state can cross host calls. Native stacks must
+    // always leave the scope that owns the borrowed poll context.
+    let team = &*session;
+    let status = thread::scope(|scope| {
+        exec.team = std::ptr::from_ref(team).cast();
         exec.scope = std::ptr::from_ref(scope).cast();
         let status = unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
         if team.busy() {
@@ -194,7 +201,13 @@ pub(super) unsafe fn enter(
         exec.team = std::ptr::null();
         exec.scope = std::ptr::null();
         status
-    })
+    });
+    if session.state.get_mut().unwrap().closing {
+        // Forced shutdown invalidates the whole session, including the
+        // canonical main-thread handle used to validate Lisp descriptors.
+        *session = Team::default();
+    }
+    status
 }
 
 unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
@@ -404,6 +417,24 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         }
         &[38, id] => {
             if state.threads.get(&id).is_some_and(|r| r.wake_at != 0) {
+                0
+            } else {
+                exec.nil
+            }
+        }
+        // A handle is an opaque GC object. Internal numeric IDs can be
+        // reused after a restore; equality of the handle itself cannot.
+        [46, id] | [46, id, _] => {
+            let Some(r) = state.threads.get_mut(id).filter(|r| r.carrier.is_none()) else {
+                return exec.nil;
+            };
+            if r.handle.is_none() {
+                r.handle = args.get(2).copied();
+            }
+            r.handle.unwrap_or(exec.nil)
+        }
+        [48] => {
+            if team.busy() {
                 0
             } else {
                 exec.nil

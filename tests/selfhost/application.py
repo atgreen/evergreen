@@ -3,6 +3,7 @@
 
 """Start a saved native application without source or a host compiler."""
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,58 @@ with tempfile.TemporaryDirectory() as work:
                           input="egcl-ext:*init-hooks*\n", capture_output=True,
                           text=True, timeout=90)
     assert (repl.returncode, repl.stdout, repl.stderr) == (0, "NIL\n", ""), repl
+
+# A restored application can reuse numeric scheduler slots. Saved
+# descriptors must never name new workers, including the new main thread.
+if sys.platform == "linux" and platform.machine() == "x86_64":
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "session.lisp"
+        source.write_text("""
+(defparameter *old-thread* nil)
+(defparameter *old-root* nil)
+(defparameter *old-fiber* nil)
+(defparameter *old-group* nil)
+(defun start ()
+  (let ((fresh (egcl-thread:make-thread (lambda () 42) :name "fresh")))
+    (when (and (not (eq *old-root* (egcl-thread:current-thread)))
+               (not (egcl-thread:thread-alive-p *old-root*))
+               (not (egcl-thread:thread-alive-p *old-thread*))
+               (null (egcl-thread:thread-name *old-thread*))
+               (handler-case (progn (egcl-thread:join-thread *old-thread*) nil) (error () t))
+               (handler-case (progn (egcl-fiber:cancel-fiber *old-fiber*) nil) (error () t))
+               (handler-case (progn (egcl-fiber:finish-fibers *old-group*) nil) (error () t))
+               (= 42 (egcl-thread:join-thread fresh)))
+      (write-string "isolated"))))
+(defun main ()
+  (setq *old-root* (egcl-thread:current-thread)
+        *old-thread* (egcl-thread:make-thread (lambda () 17))
+        *old-fiber* (egcl-fiber:make-fiber (lambda () 18))
+        *old-group* (egcl-fiber:start-fibers (list *old-fiber*) :carrier-count 1))
+  (egcl-fiber:finish-fibers *old-group*)
+  (egcl-thread:join-thread *old-thread*)
+  (egcl-ext:save-lisp-and-die "session" :executable t :application t :toplevel #'start))
+""")
+        run([binary, "--cold-file", image, source], 0, "")
+        run([Path(work) / "session"], 0, "isolated")
+
+        # Quiescent state survives compiler handoffs. A forced shutdown
+        # invalidates a live worker before its internal ID can be reused.
+        repl = subprocess.run([binary, "--repl", image, str(image) + ".core"],
+                              cwd=work, env={"PATH": "/nonexistent"},
+                              input="""
+(defparameter *root* (egcl-thread:current-thread))
+(defparameter *fiber* (egcl-fiber:make-fiber (lambda () 42)))
+(egcl-prim::%call-on-worker (lambda () 11))
+(eq *root* (egcl-thread:current-thread))
+(egcl-fiber:run-fibers (list *fiber*) :carrier-count 1)
+(multiple-value-list (egcl-fiber:fiber-join *fiber*))
+(defparameter *old* (egcl-thread:make-thread (lambda () (loop (egcl-thread:thread-yield)))))
+(let ((new (egcl-thread:make-thread (lambda () 42)))) (list (egcl-thread:thread-alive-p *old*) (handler-case (egcl-thread:join-thread *old*) (error () :stale)) (egcl-thread:join-thread new)))
+""", capture_output=True, text=True, timeout=90)
+        assert repl.returncode == 0 and not repl.stderr, repl
+        assert repl.stdout.splitlines() == [
+            "*ROOT*", "*FIBER*", "11", "T", "(42)", "(42)", "*OLD*", "(NIL :STALE 42)"
+        ], repl
 
 # Preserve identity and recursive policy, but never the saving owner's depth.
 with tempfile.TemporaryDirectory() as work:
