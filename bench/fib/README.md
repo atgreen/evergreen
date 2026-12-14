@@ -28,8 +28,20 @@ Wall times show substantial scheduling noise. Both compilers use
 their ordinary function calling conventions. SBCL still calls GENERIC-+
 on the sum while EGCL speculates on fixnum results and retains deopt.
 No deoptimizations occurred. These results apply to this argument
-declaration and compiler version. A declared return type could change
-SBCL's addition.
+declaration and compiler version.
+
+### Bounded input and result
+
+Run `python3 bench/fib/time.py 6 bench/fib/bounded.lisp` to compare
+the same recurrence under a stronger contract. The argument is in
+0..37 and its single result in 0..24157817. Use only valid inputs,
+since SBCL can trust these promises at safety 0. SBCL replaced
+GENERIC-+ with ADD RDI,RBX and emitted 107 bytes. EGCL's assigned
+body was unchanged after normalizing addresses. In [ten more pairs](bounded-x64.csv)
+at f96a8e6, median CPU time was 294.4 vs 342.8 ms (10/10) and elapsed
+301.3 vs 351.0 ms (9/10). The paired median CPU ratio was 0.859.
+This tests a forced fixnum speculation on the sum with an available
+T1 exit. No OSR, automatic promotion or actual deoptimization occurred.
 
 The front end now lowers a two-operand fixnum comparison in IF directly
 to EXIT-GE. Assigned x86-64 T2 can return a register argument before
