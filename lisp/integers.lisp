@@ -179,3 +179,20 @@
         (multiple-value-bind (minute second) (%floor rest 60)
           ;; 1900-01-01 was a Monday, day 0.
           (values second minute hour date month year (%mod days 7) nil time-zone))))))
+
+;;; A random state owns a copy of the generator's 56 words. NIL copies
+;;; the current generator, T starts a fresh, reproducible sequence.
+(defstruct (%random-state (:constructor %wrap-random-state (words)) (:copier nil))
+  words)
+
+
+(defun %make-random-state (&optional state)
+  (let ((source (cond ((null state)
+                       (unless (and (boundp '*generator*) *generator*)
+                         (setf *generator* (%initial-state)))
+                       *generator*)
+                      ((eq state t) (%initial-state))
+                      (t (%require (%random-state-p state)) (%random-state-words state))))
+        (words (make-array 56)))
+    (dotimes (i 56) (setf (aref words i) (aref source i)))
+    (%wrap-random-state words)))

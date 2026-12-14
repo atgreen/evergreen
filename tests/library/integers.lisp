@@ -34,3 +34,5 @@
 (list (boole boole-clr 1 2) (boole boole-set 1 2) (boole boole-1 1 2) (boole boole-2 1 2) (boole boole-c1 1 2) (boole boole-c2 1 2))
 (list (boole boole-nand 12 10) (boole boole-nor 12 10) (boole boole-andc1 12 10) (boole boole-andc2 12 10) (boole boole-orc1 12 10) (boole boole-orc2 12 10))
 (mapcar #'floor '(7 8) '(2 3))
+(let* ((a (make-random-state t)) (b (make-random-state a))) (list (random-state-p a) (random-state-p 5) (equal (loop repeat 5 collect (random 1000 a)) (loop repeat 5 collect (random 1000 b)))))
+(let ((s (make-random-state))) (list (random-state-p s) (< -1 (random 10 s) 10)))

@@ -38,11 +38,11 @@
     value))
 
 (declaim (special *generator*))
-(defun %random (limit)
+(defun %random (limit &optional state)
   ;; Saved applications resume outside the initial file entry's binding.
   (unless (and (boundp '*generator*) *generator*)
     (setf *generator* (%initial-state)))
-  (%bounded-random limit *generator*))
+  (%bounded-random limit (if state (%random-state-words state) *generator*)))
 
 (defun %zerop (x)
   (%require (typep x 'fixnum))
