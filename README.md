@@ -75,7 +75,7 @@ Try `(asdf:asdf-version)` in the REPL. It returns `"3.3.7"`. For a local
 project under `~/common-lisp/`, use `(asdf:load-system "my-system")`.
 You can also register a file with `(asdf:load-asd (truename "my-system.asd"))`.
 
-For a working example, install the pinned Evergreen ports with ocicl
+For a working example, install the pinned library ports with ocicl
 from the repository root.
 
 ```sh
@@ -112,8 +112,6 @@ Explicit ASDF registries take precedence. If you move the executable,
   inside an executable. On Linux the loader can open embedded ELF libraries
   from memory.
 - **Interoperability.** Use the optional [Java and Python bridges](docs/runtime-tools.md#optional-in-process-bridges).
-  The [Android generator](packaging/android/README.md) builds NativeActivity
-  apps with Lisp and OpenGL ES using a separately installed Evergreen Android runtime.
 
 ### Inspect optimized code
 
