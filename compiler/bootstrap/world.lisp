@@ -137,7 +137,8 @@
      "MACHINE-TYPE" "LONG-SITE-NAME" "SHORT-SITE-NAME")
     (:hash "SXHASH" "HASH-TABLE-REHASH-SIZE" "HASH-TABLE-REHASH-THRESHOLD")
     (:input "UNREAD-CHAR" "LISTEN" "READ-CHAR-NO-HANG" "CLEAR-INPUT" "FILE-LENGTH"
-     "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P")
+     "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P" "Y-OR-N-P" "YES-OR-NO-P")
+    (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK")
     (:mop :helpers)
     (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
      "WRITE-TO-STRING" "CLEAR-OUTPUT")))
@@ -161,6 +162,7 @@
     (:vector (world-vector-package w))
     (:hash (world-hash-package w))
     (:package (world-package-library w))
+    (:condition (world-condition-package w))
     (:input (world-input-package w))))
 
 (defun library-helper-names ()

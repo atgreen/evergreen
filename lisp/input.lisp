@@ -295,3 +295,21 @@
 (defun %interactive-stream-p (stream)
   (let ((in (if (%input-p stream) stream nil)))
     (and (%input-p in) (%input-standard in) t)))
+
+;;; Ask on *QUERY-IO* until the reply starts with an accepted answer.
+(defun %ask (control args yes no)
+  (loop while t do
+    (when control
+      (fresh-line *query-io*)
+      (apply #'format *query-io* control args)
+      (write-string (if (equal yes "yes") " (yes or no) " " (y or n) ") *query-io*))
+    (let ((reply (string-trim " " (read-line *query-io*))))
+      (cond ((string-equal reply yes) (return-from %ask t))
+            ((string-equal reply no) (return-from %ask nil))
+            ((and (equal yes "y") (< 0 (length reply)))
+             (cond ((char-equal (char reply 0) #\y) (return-from %ask t))
+                   ((char-equal (char reply 0) #\n) (return-from %ask nil))))))
+    (format *query-io* "Please answer ~A or ~A.~%" yes no)))
+
+(defun %y-or-n-p (&optional control &rest args) (%ask control args "y" "n"))
+(defun %yes-or-no-p (&optional control &rest args) (%ask control args "yes" "no"))
