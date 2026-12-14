@@ -214,6 +214,7 @@ struct Background {
     thread: Option<std::thread::JoinHandle<()>>,
     pending: Option<Pending>,
     live: Option<LiveRequest>,
+    completed: Vec<(LiveRequest, Response)>,
     guarded: Vec<(usize, u32, u32, u64)>,
 }
 
@@ -250,6 +251,7 @@ impl Background {
             thread: Some(thread),
             pending: None,
             live: None,
+            completed: Vec::new(),
             guarded: Vec::new(),
         })
     }
@@ -335,6 +337,7 @@ impl Background {
                     false
                 });
         }
+        self.completed.clear();
         if self.live.is_some() {
             // The invocation ended before a later visit could take the
             // result. Drain it before sending an ordinary promotion.
@@ -425,7 +428,7 @@ fn eligible(name: &str) -> bool {
 }
 
 #[test]
-fn live_entry_leaves_the_queue_free_until_worker_restore() {
+fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let (sender, requests) = std::sync::mpsc::channel();
     let restored = Arc::new(AtomicBool::new(false));
     let mut owner = ResidentTiering {
@@ -438,6 +441,7 @@ fn live_entry_leaves_the_queue_free_until_worker_restore() {
             thread: Some(std::thread::spawn(|| {})),
             pending: None,
             live: None,
+            completed: Vec::new(),
             guarded: Vec::new(),
         }),
         attempted: Default::default(),
@@ -459,6 +463,44 @@ fn live_entry_leaves_the_queue_free_until_worker_restore() {
     restored.store(true, Ordering::Release);
     assert!(owner.check(request, name).is_none());
     assert!(matches!(requests.try_recv(), Ok(Request::Linked(40, 1, _))));
+    let (replies, receiver) = std::sync::mpsc::channel();
+    owner.background.as_mut().unwrap().results = receiver;
+    let next = LiveRequest {
+        definition: 41,
+        operation: Some(2),
+        ..request
+    };
+    let loop_name = "CL-USER::LOOP";
+    // No second job until the first one finishes.
+    assert!(owner.check(next, loop_name).is_none());
+    assert!(matches!(
+        requests.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    replies.send(Ok(vec![40])).unwrap();
+    assert!(owner.check(next, loop_name).is_none());
+    assert!(matches!(requests.try_recv(), Ok(Request::Osr(r)) if r == next));
+
+    // Returning to the first function can claim its result even while
+    // the worker is compiling an unrelated loop.
+    assert_eq!(owner.check(request, name), Some(vec![40]));
+    replies.send(Ok(vec![41])).unwrap();
+    let later = LiveRequest {
+        definition: 42,
+        ..request
+    };
+    assert!(owner.check(later, name).is_none());
+    assert!(matches!(requests.try_recv(), Ok(Request::Linked(42, 1, _))));
+    let rebound = LiveRequest {
+        epoch: next.epoch + 1,
+        ..next
+    };
+    assert!(owner.check(rebound, loop_name).is_none());
+    replies.send(Ok(vec![42])).unwrap();
+    assert!(owner.check(rebound, loop_name).is_none());
+    assert!(matches!(requests.try_recv(), Ok(Request::Osr(r)) if r == rebound));
+    replies.send(Ok(vec![43])).unwrap();
+    assert_eq!(owner.check(rebound, loop_name), Some(vec![43]));
 }
 
 impl LiveWorker for ResidentTiering {
@@ -474,29 +516,31 @@ impl LiveWorker for ResidentTiering {
         {
             return None;
         }
+        // Only the matching callback may link a reply. A different hot
+        // site can still free the compiler slot when a burst ends.
+        if let Some(i) = bg.completed.iter().position(|(key, _)| *key == request) {
+            let (_, result) = bg.completed.remove(i);
+            return self.take_live(request, name, result);
+        }
         if let Some(old) = bg.live {
-            if old != request {
-                return None;
-            }
-            match bg.results.try_recv() {
+            let result = match bg.results.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                result => {
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     bg.live = None;
-                    self.attempted.insert(request.definition);
-                    match result.ok()? {
-                        Ok(bytes) => return Some(bytes),
-                        Err(reason) => {
-                            let kind = if request.operation.is_some() {
-                                "OSR"
-                            } else {
-                                "T2"
-                            };
-                            eprintln!("{kind}-declined\t{name:?}\t{reason}");
-                            return None;
-                        }
-                    }
+                    return None;
                 }
+                Ok(result) => result,
+            };
+            bg.live = None;
+            if old == request {
+                return self.take_live(request, name, result);
             }
+            // Bound unlinked objects even if no sampled site ever returns.
+            // Eviction leaves T1 intact and allows a later retry.
+            if bg.completed.len() == 8 {
+                drop(bg.completed.remove(0));
+            }
+            bg.completed.push((old, result));
         }
         let job = if request.operation.is_some() {
             Request::Osr(request)
@@ -530,6 +574,22 @@ impl LiveWorker for ResidentTiering {
 }
 
 impl ResidentTiering {
+    fn take_live(&mut self, request: LiveRequest, name: &str, result: Response) -> Option<Vec<u8>> {
+        self.attempted.insert(request.definition);
+        match result {
+            Ok(bytes) => Some(bytes),
+            Err(reason) => {
+                let kind = if request.operation.is_some() {
+                    "OSR"
+                } else {
+                    "T2"
+                };
+                eprintln!("{kind}-declined\t{name:?}\t{reason}");
+                None
+            }
+        }
+    }
+
     pub(super) fn live(&self) -> bool {
         self.adaptive.is_some()
     }

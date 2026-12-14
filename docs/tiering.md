@@ -414,8 +414,14 @@ Keep new maps visible to GC and diagnostics while the main body table
 is borrowed. Append them in placement order on return. Allow up to
 16 live entry installations per invocation, reserving the final eight
 for non-internal names. A successful OSR ends admission for that invocation.
-There is still just one outstanding job. A job for a function that stops
-running can occupy the worker slot until the next input boundary.
+Only one compilation runs at a time. Any eligible sampled site can
+collect a completed reply and submit its own job. If the reply belongs
+to a different site, keep it on the owner until that site returns.
+Match the definition, revision, binding epoch and operation exactly
+before handing the bytes to the verifier. An entry request has no
+operation and cannot consume a loop reply. Keep up to eight unlinked
+replies, evict the oldest first and clear them at the input boundary.
+Eviction leaves the caller in T1 and allows a later retry.
 
 Run `python3 tests/asdf/live-entry.py` against the profiled ASDF bundle
 for two switches inside one form and unbinding during compilation.
@@ -494,7 +500,9 @@ and the binding still matches. One live OSR admission is possible per
 adapter invocation. Dynamic helpers still use boundary promotion.
 
 Build the profiled loop-worker bundle above and run
-`python3 tests/asdf/live-osr.py`. The test checks partial T1 heat,
+`python3 tests/asdf/live-osr.py`. The test stops calling an entry candidate
+immediately after its second sample, then demands OSR in another
+function within the same input. It checks partial T1 heat,
 one entry side effect, inherited values, float deoptimization and
 a moving GC during the imported loop. `python3 bench/arithmetic/osr.py`
 times a single long call per process after worker startup where enabled.

@@ -35,10 +35,14 @@ with tempfile.TemporaryDirectory() as home:
                 time.sleep(0.01)
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
             # Keep a caller-owned multiple-value packet live during OSR.
-            result = call(f"(multiple-value-call #'list (values :before 99) "
-                          f"({name} {trips} 7 3) (values :after))")
+            # Stop calling the entry candidate immediately after its second
+            # sample. Its completed reply must not starve the loop's OSR job.
+            result = call("(progn (dotimes (i 32768) (uiop/launch-program::%signal-to-exit-code 1)) "
+                          "(multiple-value-call #'list (values :before 99) "
+                          f"({name} {trips} 7 3) (values :after)))")
             assert result == f"(:BEFORE 99 {trips * 3 + 7} :AFTER)", result
-            assert call(f"(list loop-worker::*calls* (egcl-ext:function-tier '{name}))") == "(1 2)"
+            state = call(f"(list loop-worker::*calls* (egcl-ext:function-tier '{name}))")
+            assert state == "(1 2)", state
             assert call(f"({name} 6 1 1.5)") == "10.0"
             assert call("loop-worker::*calls*") == "2"
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
