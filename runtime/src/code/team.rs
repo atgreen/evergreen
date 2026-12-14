@@ -4,6 +4,8 @@
 //! One native stack per worker. Only the selected thread may access the
 //! heap, shared dynamic-chain storage or poll context. Parked threads wait
 //! with copied tagged roots and no outstanding borrows of shared state.
+#[cfg(target_arch = "x86_64")]
+mod stack;
 use super::{
     ConsSpace, Execution, Packets, PollContext,
     control::{Chain, Local},
@@ -20,6 +22,7 @@ use std::{
 
 #[derive(Default)]
 struct Record {
+    carrier: Option<usize>,
     name: usize,
     start: Option<usize>,
     result: Option<Result<usize, ()>>,
@@ -34,6 +37,8 @@ struct Held {
 
 #[derive(Default)]
 struct State {
+    #[cfg(target_arch = "x86_64")]
+    stacks: BTreeMap<usize, stack::Stack>,
     locks: Vec<Held>,
     waiters: Vec<(usize, usize)>,
     active: usize,
@@ -87,13 +92,58 @@ impl Team {
         }
     }
 
-    fn park(&self, id: usize, roots: Vec<usize>) -> (Vec<usize>, bool) {
+    fn park(&self, exec: &Execution, roots: Vec<usize>) -> (Vec<usize>, bool) {
+        let id = exec.thread_id;
         let mut state = self.state.lock().unwrap();
         assert_eq!(id, state.active);
         state.threads.get_mut(&id).unwrap().parked = roots;
-        state.select();
-        self.wake.notify_all();
-        let mut state = self.wake.wait_while(state, |s| s.active != id).unwrap();
+        #[cfg(target_arch = "x86_64")]
+        if !exec.fiber.is_null() {
+            // Return to the scheduler on the carrier's stack BEFORE
+            // making this fiber runnable or allowing a different worker
+            // to collect. No mutex guard survives a stack switch.
+            drop(state);
+            unsafe {
+                stack::suspend(exec.fiber);
+            }
+            state = self.state.lock().unwrap();
+            assert_eq!(state.active, id);
+        } else {
+            state.select();
+            loop {
+                self.wake.notify_all();
+                state = self
+                    .wake
+                    .wait_while(state, |s| {
+                        s.active != id && s.threads[&s.active].carrier != Some(id)
+                    })
+                    .unwrap();
+                if state.active == id {
+                    break;
+                }
+                let next = state.active;
+                let stack = state.stacks.remove(&next).unwrap();
+                drop(state);
+                unsafe {
+                    stack.resume();
+                }
+                state = self.state.lock().unwrap();
+                assert_eq!(state.active, next);
+                if state.threads[&next].result.is_none() {
+                    state.stacks.insert(next, stack);
+                } else {
+                    // Only now is it safe to unmap the completed stack.
+                    self.workers.fetch_sub(1, Ordering::Relaxed);
+                }
+                state.select();
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            state.select();
+            self.wake.notify_all();
+            state = self.wake.wait_while(state, |s| s.active != id).unwrap();
+        }
         (
             std::mem::take(&mut state.threads.get_mut(&id).unwrap().parked),
             state.closing,
@@ -151,7 +201,7 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
         chain.swap_local(&mut local);
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
     }
-    let (roots, closing) = team.park(exec.thread_id, roots);
+    let (roots, closing) = team.park(exec, roots);
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     chain.swap_local(&mut local);
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
@@ -240,6 +290,23 @@ impl Worker {
         } else {
             unsafe { super::egcl_enter(exec, callable, 0, [0; 6].as_ptr(), prefix.as_mut_ptr()) }
         };
+        // A native worker cannot leave while its child stacks can still
+        // return to it. Keep the primary result live over the drain.
+        if exec.fiber.is_null() {
+            while team
+                .state
+                .lock()
+                .unwrap()
+                .threads
+                .values()
+                .any(|r| r.carrier == Some(id) && r.result.is_none())
+            {
+                let n = usize::from(status == 0 && prefix[0] != 0);
+                unsafe {
+                    switch(exec, &mut prefix[1..1 + n]);
+                }
+            }
+        }
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.advance(exec.cons_next);
         unsafe { &mut *exec.chain.cast::<Chain>() }.swap_local(&mut Local::default());
         let mut state = team.state.lock().unwrap();
@@ -248,6 +315,9 @@ impl Worker {
         } else {
             Ok(if prefix[0] == 0 { exec.nil } else { prefix[1] })
         });
+        if !exec.fiber.is_null() {
+            return;
+        }
         state.select();
         team.workers.fetch_sub(1, Ordering::Relaxed);
         team.wake.notify_all();
@@ -273,8 +343,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         ..Record::default()
     });
     match args {
-        [0] => exec.thread_id,
-        &[2, callable, name] if !state.closing => {
+        [0] => state.threads[&exec.thread_id]
+            .carrier
+            .unwrap_or(exec.thread_id),
+        &[2, callable, name] | &[26, callable, name, _] if !state.closing => {
+            let fiber = args[0] == 26;
+            let carrier = state.threads[&exec.thread_id]
+                .carrier
+                .unwrap_or(exec.thread_id);
             let ctx = unsafe { &*exec.context.cast::<PollContext>() };
             if ctx.route.is_some()
                 || ctx.handoff.is_some()
@@ -299,6 +375,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let id = state.last;
             let worker = Worker(Execution {
                 thread_id: id,
+                fiber: std::ptr::null_mut(),
                 yield_now: false,
                 slice_end: 0,
                 host_fp: 0,
@@ -313,19 +390,35 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 checkpoint: Some(checkpoint),
                 ..*exec
             });
-            // The adapter that installed this pointer waits for the scope
-            // before destroying the execution and all borrowed window data.
-            let scope = unsafe { &*exec.scope.cast::<Scope<'_, '_>>() };
-            if thread::Builder::new()
-                .stack_size(8 << 20)
-                .spawn_scoped(scope, move || worker.run())
-                .is_err()
-            {
+            if fiber {
+                #[cfg(target_arch = "x86_64")]
+                {
+                    if args[3] & 1 != 0 {
+                        return exec.nil;
+                    }
+                    let Some(stack) = stack::Stack::new(worker, args[3] >> 1) else {
+                        return exec.nil;
+                    };
+                    state.stacks.insert(id, stack);
+                }
+                #[cfg(not(target_arch = "x86_64"))]
                 return exec.nil;
+            } else {
+                // The adapter that installed this pointer waits for the scope
+                // before destroying the execution and all borrowed window data.
+                let scope = unsafe { &*exec.scope.cast::<Scope<'_, '_>>() };
+                if thread::Builder::new()
+                    .stack_size(8 << 20)
+                    .spawn_scoped(scope, move || worker.run())
+                    .is_err()
+                {
+                    return exec.nil;
+                }
             }
             state.threads.insert(
                 id,
                 Record {
+                    carrier: fiber.then_some(carrier),
                     name,
                     start: Some(callable),
                     ..Record::default()
@@ -346,7 +439,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         &[8, after] => state
             .threads
             .range(after.saturating_add(1)..)
-            .find(|(_, r)| r.result.is_none())
+            .find(|(_, r)| r.carrier.is_none() && r.result.is_none())
             .map_or(exec.nil, |(&id, _)| id),
         &[10, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => state
             .threads
