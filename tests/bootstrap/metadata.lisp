@@ -80,6 +80,17 @@
   (setf (aref bytes 21) 0)
   (assert (handler-case (progn (decode-metadata w bytes) nil) (error () t))))
 
+(let ((w (make-world)))
+  (dolist (code '(0 #xd7ff #xe000 #x10ffff))
+    (let ((c (code-char code)))
+      (assert (eql c (decode-metadata w (encode-metadata w c))))))
+  (dolist (code '(#xd800 #xdfff #x110000 #xffffffff))
+    (let ((bytes (encode-metadata w #\a)))
+      (dotimes (i 4) (setf (aref bytes (+ 9 i)) (ldb (byte 8 (* 8 i)) code)))
+      (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t)))))
+  (dolist (n '(0 1 -1 255 -256 4611686018427387903 -4611686018427387903))
+    (assert (= n (decode-metadata w (encode-metadata w n))))))
+
 (defun fixture-session ()
   (let ((w (make-world)))
     (define-package w "SCHEMA" :use '("CL"))

@@ -11,12 +11,14 @@ import time
 from alexandria import DRIVER, ROOT, SBCL, request
 
 
-def trial(binary, home):
+def trial(binary, home, evergreen=False):
     registry = ROOT / "build/babel-ports/ocicl"
     env = dict(PATH=os.environ["PATH"] if binary == "sbcl" else "/nonexistent",
                HOME=str(home), LANG="C.UTF-8",
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
-    if binary == "sbcl":
+    if evergreen:
+        cmd = [Path(binary).resolve(), "--no-init", "--eval", f"(progn (require :asdf) {DRIVER})"]
+    elif binary == "sbcl":
         cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"]
     else:
         cmd = [Path(binary).resolve()]
@@ -35,6 +37,11 @@ def trial(binary, home):
             raise
         finally:
             p.stdin.close()
+        if evergreen:
+            # --eval prints the final LOOP result after the driver sees EOF.
+            out, err = p.stdout.read(), p.stderr.read()
+            if out.strip() != b"NIL" or err.strip():
+                raise RuntimeError((out, err))
     if p.returncode:
         raise RuntimeError(p.returncode)
     return [round(x, 3) for x in (ready, elapsed, check)]
@@ -43,14 +50,19 @@ def trial(binary, home):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", help="egcl-asdf executable or sbcl")
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--evergreen", action="store_true", help="use the older bytecode image")
+    options.add_argument("--layout", action="store_true", help="report EGCL native cache bytes on stderr")
     parser.add_argument("--samples", type=int, default=5)
     args = parser.parse_args()
+    if args.binary == "sbcl" and (args.layout or args.evergreen):
+        parser.error("SBCL uses its own driver and file format")
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow("sample phase ready_ms asdf_ms check_ms files bytes".split())
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
         for sample in range(args.samples + 1):
-            result = trial(args.binary, home)
+            result = trial(args.binary, home, args.evergreen)
             files = {f: f.stat().st_mtime_ns for f in home.rglob("*.fasl")}
             if len(files) != 51 or (sample and files != cached):
                 raise RuntimeError("Missing or changed cache", files)
@@ -58,6 +70,10 @@ def main():
             writer.writerow([sample, "warm" if sample else "cold", *result, len(files),
                              sum(f.stat().st_size for f in files)])
             sys.stdout.flush()
+        if args.layout:
+            from layout import layout
+            for section, size in layout(cached).most_common():
+                print(section, size, file=sys.stderr)
 
 
 if __name__ == "__main__":

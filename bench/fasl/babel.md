@@ -169,3 +169,93 @@ Use these profiles for attribution and the paired runs for timing.
 The single setup builds took 55.77 and 36.62 seconds respectively.
 These combine compilation and loading. The earlier build overlapped
 other test activity so the cold comparison is provisional.
+
+## Integer and Unicode checks
+
+The EMG1 codec now uses closed integer intervals and EQL checks
+for scalar bounds, sign, magnitude width and zero bytes. This avoids
+rest lists in numeric comparisons. The wire format is unchanged.
+
+Against fd1d149 the [21 fresh pairs](babel-scalar-pairs.csv) on CPU 3
+reduced the median cached request from 1845.367 to 1658.969 ms. The
+median paired ratio was 0.9141 with bootstrap 95% interval
+[0.8967, 0.9224]. Including the conversion request gave 0.9144
+[0.8970, 0.9227]. The single setup builds took 25.92 and 25.00 s.
+Other CPUs ran validation and profiling concurrently. Use the paired
+protocol above to reproduce.
+
+The [allocation probe](babel-scalar-allocation.csv) on CPU 5 measured
+17,605,632 cons bytes in decode, down from [52,037,136](babel-arithmetic-allocation.csv).
+Across the whole process cons allocation dropped from 126,175,808 to
+91,744,624 bytes. Collections fell from 34 to 26. See the [GC protocol](gc.md)
+for instrumentation and accounting boundaries.
+
+## Three loaders
+
+Run the three commands in order on an otherwise quiet machine using
+the same ports as above. The older Evergreen binary must be the saved
+image with support for REQUIRE of ASDF. No user init files are loaded.
+
+```sh
+taskset -c 3 python3 bench/fasl/babel.py --layout target/release/egcl-asdf
+taskset -c 3 python3 bench/fasl/babel.py sbcl
+taskset -c 3 python3 bench/fasl/babel.py --evergreen ~/git/evergreen/target/egcl
+```
+
+[Observed times](babel-three.csv) on Linux x86-64 exclude startup.
+Each row covers one empty-cache request and five cached loads.
+These runs were sequential and unpaired. Each implementation
+selects its own reader conditionals. All produced 51 files and
+passed the same UTF-8 check in each fresh process.
+
+| Implementation | Build and load | Cached median | Cached range | Cache bytes |
+|---|---:|---:|---:|---:|
+| EGCL T1 | 24.57 s | 1626 ms | 1616–1682 ms | 24,360,651 |
+| SBCL 2.6.10-1.fc44 | 1.55 s | 152 ms | 149–171 ms | 1,883,146 |
+| Evergreen 0.0.11 musl | 1.96 s | 1045 ms | 1015–1089 ms | 2,633,824 |
+
+The older executable has SHA-256
+`7538e5454ebc99fe6a04fa0e35570789350f6b062e7b2ecfa09b5bdb3e4b19cd`.
+In a separate run, all 51 BFASL files contained a bytecode unit
+(section 12, 2,627,578 bytes in total) and source map (section 5).
+The local Evergreen source at c0926876, crates/egcl/src/cli.rs
+load_bfasl_into_env, dispatches such units to bytecode::load_bbu.
+Eager T1 compilation is opt-in in cli/bytecode/eager_fasl.rs.
+The binary's exact source revision is unknown.
+
+SBCL uses a compact stream of load operations. See src/code/load.lisp
+in the local SBCL checkout at 20b0efd74, an earlier revision than
+the installed binary. LOAD-FASL-GROUP decodes operations using a stack
+and a shared object table. FOP-LIST builds a list from stack entries.
+FOP-LOAD-CODE reads the instruction payload directly into the allocated
+code component and applies fixups. To check the installed implementation,
+repeat the cached load separately with SB-FASL::*SHOW-FOPS-P* set to T
+after requiring ASDF. Summing the second hexadecimal operand of the
+1,029 FOP-LOAD-CODE lines gave 647,552 bytes. This includes component
+payload such as trailers. Components need not correspond one-to-one
+with EGCL functions.
+
+EGCL's [layout probe](layout.py) reads files after the timed trials.
+It removes each pool/Core pair's Core edge and counts records reachable
+from the detached Core roots but unreachable from the remaining action.
+This assigns shared literals to the required load graph.
+
+| EGCL section | Bytes |
+|---|---:|
+| Core-only graph records | 8,180,922 |
+| Native text | 5,744,704 |
+| Other metadata including shared records | 5,553,345 |
+| Fixups | 2,556,408 |
+| State records | 2,115,600 |
+| Calls | 133,204 |
+| Object headers and file framing | 76,468 |
+
+The [instrumented phase medians](babel-scalar-phases.csv) on CPU 5
+show where these sizes matter. Reading all files took about 4 ms.
+Metadata decoding took 400 ms, materialization 182 ms, import resolution
+254 ms, checksum 126 ms and Core operand checking 81 ms. Object preflight
+and installation took about 16 and 29 ms. Instrumentation affects elapsed
+times. The most promising change is to validate and retain compact Core
+bytes, delaying list construction until T2 or introspection needs them,
+as specified in [the FASL design](../../docs/fasl.md). Simply removing
+the Core retention table would save only about 2 ms of insertion time.

@@ -56,15 +56,39 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
     (consumer / "object").write_bytes(damaged)
     (consumer / "truncated").write_bytes(original[:-1])
+    # Add an unreferenced node to a real graph. A skipped check would
+    # let the original package action execute. Keep all framing valid.
+    def word(n):
+        return n.to_bytes(4, "little")
+
+    def extra_node(record):
+        size = int.from_bytes(original[52:56], "little")
+        graph = original[56:56 + size]
+        assert graph[:4] == b"EMG1"
+        count = int.from_bytes(graph[4:8], "little")
+        graph = graph[:4] + word(count + 1) + graph[8:] + record
+        payload = word(len(graph)) + graph + original[56 + size:]
+        return original[:44] + word(len(payload)) + word(zlib.adler32(payload)) + payload
+
+    def integer(sign, width, magnitude):
+        return bytes([3, sign]) + word(width) + magnitude.to_bytes(width, "little")
+
+    invalid = [bytes([4]) + word(code) for code in (0xd800, 0xdfff, 0x110000)]
+    invalid += [integer(1, 0, 0), integer(2, 1, 1), integer(0, 2, 1),
+                integer(0, 8, 1 << 62), integer(1, 8, (1 << 62) + 1),
+                integer(0, 9, 1 << 64)]
+    for i, record in enumerate(invalid):
+        (consumer / f"bad{i}").write_bytes(extra_node(record))
+    (consumer / "boundary").write_bytes(extra_node(integer(1, 8, 1 << 62)))
     trace = run(consumer, """
 (defun main ()
-  (dolist (file '("version" "build" "payload" "truncated" "object"))
+  (dolist (file '("version" "build" "payload" "truncated" "object" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
-  (load "package.fasl")
+  (load "boundary")
   (load "other.fasl")
   (funcall (find-symbol "ANSWER" :egcl-asdf-probe)))
-""")
+""".replace("BAD-NODES", " ".join(f'"bad{i}"' for i in range(len(invalid)))))
     assert not (consumer / "compiled.log").exists()
     assert "helpers=2 " in trace.split("tier=T1")[-1], trace
 print("Native FASL macro, consumer, source-free load and corruption checks passed.")
