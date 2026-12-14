@@ -55,14 +55,26 @@
         (negative-y (typep y '(integer -4611686018427387904 -1))))
     (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
 
+(defun %order-operand (x)
+  (%require (or (typep x 'fixnum) #+egcl (typep x 'ratio))))
+
+;;; Ratios compare by cross multiplication in the target library.
+(defun %order-less (x y)
+  (if (and (typep x 'fixnum) (typep y 'fixnum))
+      (%less x y)
+      #+egcl (%rational-less x y) #-egcl nil))
+
 (defun %ordered (relation first more)
-  (%require (typep first 'fixnum))
+  (%order-operand first)
   (loop for next in more do
-    (%require (typep next 'fixnum))
+    (%order-operand next)
     (unless (cond ((eq first next) (not (or (eq relation :<) (eq relation :>))))
-                  ((eq relation :=) nil)
-                  ((or (eq relation :<) (eq relation :<=)) (%less first next))
-                  (t (%less next first)))
+                  ((eq relation :=)
+                   (not (or (%order-less first next) (%order-less next first))))
+                  ((eq relation :<) (%order-less first next))
+                  ((eq relation :>) (%order-less next first))
+                  ((eq relation :<=) (not (%order-less next first)))
+                  (t (not (%order-less first next))))
       (return-from %ordered nil))
     (setf first next))
   t)
@@ -120,17 +132,17 @@
   (%extract-bits (car spec) (cdr spec) number))
 
 (defun %min (x &rest more)
-  (%require (typep x 'fixnum))
+  (%order-operand x)
   (dolist (y more)
-    (%require (typep y 'fixnum))
-    (when (%less y x) (setf x y)))
+    (%order-operand y)
+    (when (%order-less y x) (setf x y)))
   x)
 
 (defun %max (x &rest more)
-  (%require (typep x 'fixnum))
+  (%order-operand x)
   (dolist (y more)
-    (%require (typep y 'fixnum))
-    (when (%less x y) (setf x y)))
+    (%order-operand y)
+    (when (%order-less x y) (setf x y)))
   x)
 
 (defun %lognot (x) (- -1 x))
@@ -175,6 +187,9 @@
   (%negative-divide (if (%plusp x) (- 0 x) x) (if (%plusp y) (- 0 y) y)))
 
 (defun %ceiling (x &optional (y 1))
+  #+egcl
+  (unless (and (typep x 'fixnum) (typep y 'fixnum))
+    (return-from %ceiling (%ceiling-rational x y)))
   (multiple-value-bind (q r) (%division x y)
     (let ((rem (if (%plusp x) (- 0 r) r)))
       (cond ((eq (%less x 0) (%less y 0))
@@ -280,6 +295,11 @@
            (top (%integer-power (%rational-numerator base) n))
            (bottom (%integer-power (%rational-denominator base) n)))
       (if negative (%rational-divide bottom top) (%rational-divide top bottom))))
+
+  ;; Denominators are positive, so cross products keep the order.
+  (defun %rational-less (x y)
+    (%less (%product (%rational-numerator x) (%rational-denominator y))
+           (%product (%rational-numerator y) (%rational-denominator x))))
 
   (defun %numerator (x) (%rational-numerator x))
   (defun %denominator (x) (%rational-denominator x))

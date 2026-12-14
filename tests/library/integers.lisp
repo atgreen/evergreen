@@ -36,3 +36,8 @@
 (mapcar #'floor '(7 8) '(2 3))
 (let* ((a (make-random-state t)) (b (make-random-state a))) (list (random-state-p a) (random-state-p 5) (equal (loop repeat 5 collect (random 1000 a)) (loop repeat 5 collect (random 1000 b)))))
 (let ((s (make-random-state))) (list (random-state-p s) (< -1 (random 10 s) 10)))
+(list (< 1/2 1) (< 1 1/2) (<= 1/3 1/3) (> 2/3 1/2) (>= -1/2 -1) (= 1/2 2/4) (= 1/2 1/3) (< 1/3 1/2 2/3 1))
+(multiple-value-list (ceiling 7/2))
+(multiple-value-list (ceiling -7/2))
+(multiple-value-list (ceiling 5 1/3))
+(list (max 1/2 1/3) (min 1/2 1/3 1))
