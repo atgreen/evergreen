@@ -546,6 +546,10 @@
         (assert (= (weight 7) (if (zerop hot) 1 1001))))
       (when (eq target :x64) (save-assigned (format nil "WEIGHT-~D" hot) m)))))
 
+(let ((core (right-shift-core)))
+  (egcl.abi::save-test "SHIFT-T1" 395 1 2 3 (core-function-operations core))
+  (save-assigned "SHIFT-T2" (build-assigned-machine core 395 1)))
+
 (let ((core (progv-core)))
   (egcl.abi::save-test "PROGV-T1" 393 1 2 4 (core-function-operations core))
   (save-assigned "PROGV-T2" (build-assigned-machine core 393 1)))

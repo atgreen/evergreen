@@ -23,6 +23,7 @@
       (define '(:car :cdr :array-size :char-code :code-char :bits-single :single-bits) '(:dst :src) :checked :one)
       (define '(:cons-ref :char :aref :svref :add :sub :logand)
               '(:dst :src :src) :checked :one)
+      (define '(:ash-right) '(:dst :src :src) :checked :one :support :general)
       (define '(:cons) '(:dst :src :src) :allocate :one :safepoint :poll)
       (define '(:check-end) '(:src) :checked :none)
       (define '(:format) '(:dst :u32 :inputs) :runtime :one)

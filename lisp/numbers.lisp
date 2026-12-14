@@ -175,13 +175,8 @@
   (%require (and (typep x 'fixnum) (typep count 'fixnum)))
   (cond ((eq x 0) 0)
         ((%less count -61) (if (%less x 0) -1 0))
-        ((%less count 0)
-         ;; The count check bounds both fields. Pass them directly so a
-         ;; right shift never has to allocate a transient byte specifier.
-         (let ((size (+ 62 count)) (position (- 0 count)))
-           (if (%less x 0)
-               (%lognot (%extract-bits size position (%lognot x)))
-               (%extract-bits size position x))))
+        ;; Saturate before negating the count, including MIN-FIXNUM.
+        ((%less count 0) (%ash-right x (- 0 count)))
         (t (dotimes (i count) (setf x (+ x x))) x)))
 
 ;;; Keep magnitudes negative so the most negative fixnum is representable.

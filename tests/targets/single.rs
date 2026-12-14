@@ -1,5 +1,22 @@
 use egcl_runtime::code::Window;
 
+pub fn right_shifts(w: &mut Window, bodies: &[usize]) {
+    for &id in bodies {
+        for value in [-(1isize << 62), -257, -3, -1, 0, 1, 3, 257, (1 << 62) - 1] {
+            for n in 0..=62 {
+                let args = [(value as usize) << 1, n << 1];
+                let expected = ((value >> n) as usize) << 1;
+                let result = unsafe { w.invoke(id, &args) }.unwrap();
+                assert_eq!(result, [3, expected, args[0], args[1]]);
+            }
+        }
+        let nil = w.conses.nil();
+        for args in [[nil, 2], [2, nil], [2, 126], [2, 128], [2, usize::MAX - 1]] {
+            assert!(unsafe { w.invoke(id, &args) }.is_err());
+        }
+    }
+}
+
 fn single(f: f32) -> usize {
     ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize
 }

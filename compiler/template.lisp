@@ -1190,6 +1190,18 @@
                  (branch #x85 bad-number)
                  (emit #x48 #x39 #xd0))
                (decision (if (eq op :exit-ge) #x8d #x8c) done id)))
+            (:ash-right
+             (destructuring-bind (dst value count) operands
+               (load-home 0 value)
+               (load-home 1 count)
+               (emit #x89 #xc2 #x09 #xca #xf6 #xc2 +fixnum-mask+)
+               (branch #x85 bad-number)
+               ;; Reject negative and oversized counts before SAR masks CL.
+               (emit #x48 #x83 #xf9 124)
+               (branch #x87 bad-number)
+               ;; Shift the tagged dividend and clear the discarded bit.
+               (emit #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe)
+               (store-home dst 0)))
             (:logand
              (destructuring-bind (dst a b) operands
                (load-home 0 a)

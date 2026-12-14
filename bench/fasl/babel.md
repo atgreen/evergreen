@@ -968,3 +968,21 @@ A [separate CPU 3 comparison](babel-direct-cpu3.csv) includes both
 direct links and the resident NCONC registration. On the original
 ports EGCL and SBCL had five-run median cached times of 462.7 and
 149.1 ms. One clean request each took 12.12 and 1.51 s respectively.
+
+## Native fixnum right shifts
+
+Babel's encoding initializers and the compiler both use ASH. T1 and
+T2 now shift tagged fixnums directly and clear the discarded bit.
+The Lisp wrapper handles large negative counts before negation.
+
+Against 58fa658 on Linux x86-64, [21 randomized cached pairs](babel-shift-pairs.csv)
+on CPU 3 with unmodified ports took 484.6 and 466.4 ms at the median
+for ASDF alone. The median paired ratio was 0.9675 (bootstrap 95%
+interval 0.9596–0.9814). Including the UTF-8 check gave 488.6 and
+470.1 ms (ratio 0.9667, interval 0.9590–0.9805).
+
+[Five clean pairs](babel-shift-builds.csv) on CPU 4 used the fixed
+macro input order described above. Median compile-and-load times
+were 12.30 and 11.19 s, paired ratio 0.905 (range 0.879–0.939).
+All 51 payloads matched after excluding the compiler fingerprint.
+Other build and test jobs ran concurrently on separate CPUs.

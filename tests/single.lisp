@@ -1,5 +1,9 @@
 (in-package #:egcl.xc)
 
+(defun right-shift-core ()
+  (make-core-function :arity 2 :homes 3
+    :operations '((1 :ash-right 2 0 1) (2 :return 2 0 1))))
+
 (defun single-cast-core ()
   (make-core-function :arity 2 :homes 5
     :operations '((1 :bits-single 2 0)

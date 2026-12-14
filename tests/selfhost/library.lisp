@@ -5,7 +5,7 @@
         (v (make-array 4 :element-type '(unsigned-byte 8) :initial-element 0)))
     (values
      (loop for n in '(-4611686018427387904 -257 -1 0 255 256 4611686018427387903)
-           collect (loop for distance in '(0 -1 -8 -31 -60 -61 -62 -63)
+           collect (loop for distance in '(0 -1 -8 -31 -60 -61 -62 -63 -64 -4611686018427387904)
                          collect (ash n distance)))
      (loop for x in '(-4611686018427387904 -9 -8 -1 0 1 8 9 4611686018427387903)
            collect (loop for y in '(-4611686018427387904 -4 1 4 4611686018427387903)

@@ -201,6 +201,7 @@
                (:cmp `(a64-alu :subs ,wide ,(not (null (find #\# fmt))) 31 ,d ,n 0))
                (:tst `(logior #xf200001f ,(reg d 5) (a64-mask ,n)))
                (:lsrv `(logior #x9ac02400 ,(reg d 0) ,(reg n 5) ,(reg m 16)))
+               (:asrv `(logior #x9ac02800 ,(reg d 0) ,(reg n 5) ,(reg m 16)))
                ((:lsl :lsr)
                 `(logior #xd3400000 ,(reg d 0) ,(reg n 5)
                          ,(if (eq op :lsr) `(logior #xfc00 (a64-u ,m 6 16))

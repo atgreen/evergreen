@@ -957,12 +957,19 @@
                        (line "mov x9,#~D" egcl.abi::+single-tag+)
                        (line "orr x0,x9,x0,lsl #32")
                        (move dst '(:reg 0)))))
-                  (:logand
+                  ((:logand :ash-right)
                    (load-into 0 (list :slot (second args)))
                    (load-into 9 (list :slot (third args)))
                    (line "tbnz x0,#0,~A" (label number-error))
                    (line "tbnz x9,#0,~A" (label number-error))
-                   (line "and x0,x0,x9")
+                   (if (eq kind :logand)
+                       (line "and x0,x0,x9")
+                       (progn
+                         (line "cmp x9,#124")
+                         (line "b.hi ~A" (label number-error))
+                         (line "lsr x9,x9,#1")
+                         (line "asrv x0,x0,x9")
+                         (line "and x0,x0,#-2")))
                    (move (list :slot (first args)) '(:reg 0)))
                   ((:bind-special :write-special :read-special)
                    (destructuring-bind (home index) args

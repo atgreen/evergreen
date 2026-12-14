@@ -185,6 +185,9 @@ fn native_pipeline() {
     let scopes =
         ["PROGV-T1", "PROGV-T2"].map(|key| bindings.install(verify(&files[key]).unwrap()).unwrap());
     single::progv(&mut bindings, &scopes);
+    let shifts =
+        ["SHIFT-T1", "SHIFT-T2"].map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
+    single::right_shifts(&mut floats, &shifts);
     let chars = ["CHARACTER-T1", "CHARACTER-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::characters(&mut floats, &chars);
