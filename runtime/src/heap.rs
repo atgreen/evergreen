@@ -17,6 +17,13 @@ const STRIDE: usize = size_of::<Pair>();
 const PER_CARD: usize = 512 / STRIDE;
 const _: () = assert!(STRIDE == ALIGNMENT as usize);
 
+fn semispace(capacity: usize) -> Box<[Pair]> {
+    // Let the allocator use demand-zero pages for unused nursery space.
+    // SAFETY: Pair contains only two usize words. All-zero bits represent
+    // Pair(0, 0), and no cell is live until allocation writes both fields.
+    unsafe { Box::<[Pair]>::new_zeroed_slice(capacity).assume_init() }
+}
+
 fn word(pair: &Pair) -> usize {
     std::ptr::from_ref(pair).expose_provenance() + LIST_TAG as usize
 }
@@ -98,8 +105,8 @@ impl ConsSpace {
         Self {
             objects: objects::Objects::default(),
             nil,
-            young: vec![Pair::default(); capacity].into_boxed_slice(),
-            spare: vec![Pair::default(); capacity].into_boxed_slice(),
+            young: semispace(capacity),
+            spare: semispace(capacity),
             next: 0,
             survivors: 0,
             mapped: Vec::new().into_boxed_slice().into(),

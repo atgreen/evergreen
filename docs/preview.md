@@ -681,6 +681,14 @@ objects. Major GC traces both spans, recycles dead pairs and removes
 dead variable objects from the address index. The mapping stays alive
 while any range remains in use.
 
+The loader stages the replacement heap with its own NIL, object indexes,
+occupancy bits and clean cards. It waits for root and binding checks
+before taking the existing nursery buffers and old cons reservation.
+Both nursery allocation cursors and the promoted span start empty.
+Allocation overwrites both words of a pair before making it live.
+The first promotion follows the mapped pairs in the logical card index.
+The previous heap retains its storage if the loader rejects the image.
+
 This checkpoint uses layout scans for relocation. It still reads the
 cold image and rebuilds executable mappings and side tables. It does
 not yet support saving arbitrary running applications, foreign resources

@@ -27,6 +27,27 @@ fn checksum(bytes: &[u8]) -> usize {
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP02");
 const HEADER: usize = 12;
 
+// A decoded image has its own NIL, mapped objects and collector metadata.
+// It needs no allocation space until the window accepts the saved roots.
+pub(crate) struct Restored(ConsSpace);
+
+impl Restored {
+    pub(crate) fn heap(&self) -> &ConsSpace {
+        &self.0
+    }
+
+    pub(crate) fn install(self, current: &mut ConsSpace) {
+        let mut heap = self.0;
+        // Both semispaces start empty. Allocation and copying overwrite each
+        // pair before it enters the live prefix. No old card indices survive.
+        heap.young = std::mem::take(&mut current.young);
+        heap.spare = std::mem::take(&mut current.spare);
+        heap.old = std::mem::take(&mut current.old);
+        heap.old.clear();
+        *current = heap;
+    }
+}
+
 impl ConsSpace {
     pub(crate) fn dump(
         &self,
@@ -161,7 +182,7 @@ impl ConsSpace {
         stub: usize,
         mut versions: HashMap<usize, usize>,
         link: impl FnOnce(&mut &[u8], &mut Vec<usize>, &mut HashMap<usize, usize>) -> Result<(), String>,
-    ) -> Result<(Self, Vec<usize>, Vec<u8>), String> {
+    ) -> Result<(Restored, Vec<usize>, Vec<u8>), String> {
         let mapping = unsafe { Mapping::open(file)? };
         let base = file.stream_position().map_err(|e| e.to_string())? as usize;
         if !base.is_multiple_of(16) {
@@ -197,7 +218,7 @@ impl ConsSpace {
             .ok_or("invalid core table")?
             .to_vec();
         let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
-        let mut heap = Self::with_old_capacity(self.young.len(), self.old.capacity());
+        let mut heap = Self::new(0);
         if self.objects.compiler_heap() {
             heap.objects.configure_compiler();
         }
@@ -301,7 +322,7 @@ impl ConsSpace {
             .collect::<Result<_, _>>()?;
         file.seek(SeekFrom::Start(offset as u64))
             .map_err(|e| e.to_string())?;
-        Ok((heap, roots, unit))
+        Ok((Restored(heap), roots, unit))
     }
 }
 
@@ -355,8 +376,30 @@ mod tests {
             }
         };
         assert!(load(0x4007, "different").is_err());
-        let (mut first, mut a, code) = load(0x4007, "same").unwrap();
-        let (other, b, _) = load(0x5007, "same").unwrap();
+        let (image, mut a, code) = load(0x4007, "same").unwrap();
+        let (second, b, _) = load(0x5007, "same").unwrap();
+        let other = second.heap();
+        assert_eq!(h.fields(cell), Some((text, object)));
+        assert_eq!(image.heap().old_capacity_bytes(), 0);
+        let mut first = h;
+        let old = first.promote(Pair(0, 0));
+        assert!(first.store(word(first.old_pair(old)), false, cell));
+        assert_eq!(first.cards[0].load(Ordering::Relaxed), 1);
+        let buffers = |h: &ConsSpace| {
+            (
+                h.young.as_ptr(),
+                h.spare.as_ptr(),
+                h.old.as_ptr(),
+                h.old.capacity(),
+            )
+        };
+        let reserved = buffers(&first);
+        image.install(&mut first);
+        assert_eq!(buffers(&first), reserved);
+        assert!(first.old.is_empty());
+        assert_eq!(first.nursery_bytes(), 0);
+        assert_eq!(first.occupied.len(), first.mapped.len());
+        assert_eq!(first.cards[0].load(Ordering::Relaxed), 0);
         assert!(first.objects.compiler_heap());
         assert!(first.young_hashes.is_empty());
         assert_eq!(code, b"code");
@@ -386,6 +429,7 @@ mod tests {
         assert_eq!(first.element(a[1], 0), Some(moved));
         first.collect(&mut a, true).unwrap();
         let promoted = first.fields(a[0]).unwrap().0;
+        assert_eq!(first.tenured(promoted), Some(first.mapped.len()));
         assert_eq!(first.element(a[1], 0), Some(promoted));
         assert_eq!(first.fields(promoted), Some((84, first.nil())));
         first.collect(&mut [], true).unwrap();

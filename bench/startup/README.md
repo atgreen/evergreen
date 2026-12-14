@@ -1,5 +1,30 @@
 # Mapped REPL startup on Linux x86-64
 
+## Reuse heap storage on restore
+
+Run `python3 bench/startup/saved.py 6 BEFORE AFTER` with fresh ASDF
+executables built by `compiler/bootstrap/build-asdf-repl.sh`. The base
+is 3269c41. The reuse-only build changes runtime/src/heap/image.rs
+and runtime/src/code/image.rs. The final build also requests zeroed
+semispaces from the allocator in runtime/src/heap.rs. This lets Linux
+defer backing untouched pages. Both retain the 1 GiB minimum reservation.
+
+Each row is a separate 16-pair experiment with alternating launch order.
+Times and minor page faults are medians per process. Fault counts come
+from the change in child resource usage around one invocation. Ratios
+are medians of the within-pair elapsed time ratios.
+
+| Comparison | Before ms | After ms | Ratio | Minor faults before / after |
+|---|---:|---:|---:|---:|
+| [Base to reuse](saved-heap-reuse-x64.csv) | 105.73 | 102.69 | 0.963 | 21,828 / 19,850 |
+| [Reuse to final](saved-heap-zero-x64.csv) | 104.16 | 95.18 | 0.917 | 19,850 / 17,978 |
+| [Base to final](saved-heap-total-x64.csv) | 106.83 | 96.09 | 0.907 | 21,828 / 17,977 |
+| [Evergreen to final](saved-heap-evergreen-x64.csv) | 85.45 | 96.14 | 1.120 | 13,627 / 17,977 |
+
+The final build won 13 of 16 pairs against the base and one against
+the installed Evergreen CLI. The last row uses `--evergreen` with
+the same installed musl executable as the ordered-map comparison.
+
 ## Checking saved code with ordered stack maps
 
 The [saved launch comparison](saved-verify-x64.csv) uses the driver

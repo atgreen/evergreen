@@ -96,7 +96,7 @@ impl Window {
         if arena.as_ref().is_some_and(|h| !h.code.bodies.is_empty()) {
             return Err("compiler already active".into());
         }
-        let (heap, roots, unit) = unsafe {
+        let (image, roots, unit) = unsafe {
             self.conses.restore(
                 file,
                 &build,
@@ -126,6 +126,7 @@ impl Window {
                 },
             )?
         };
+        let heap = image.heap();
         let fixed = self.globals.len()
             + self.plists.len()
             + self.literal_roots.len()
@@ -181,7 +182,7 @@ impl Window {
                 );
             }
         }
-        self.conses = heap;
+        image.install(&mut self.conses);
         for (slot, &v) in self.globals.iter_mut().zip(globals) {
             *slot.get_mut() = v;
         }
