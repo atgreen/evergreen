@@ -160,6 +160,10 @@ pub fn mark(index: usize) {
 """)
 with (src / "lib.rs").open("a") as f:
     f.write("\npub mod timing;\n")
+# A Lisp error can bypass a pop marker. When thread exit drops the
+# remaining scopes, CLOCK may already have been destroyed.
+change(src / "timing.rs", "switch(self.0);",
+       "let _ = CLOCK.try_with(|_| switch(self.0));")
 if "--actions" in sys.argv and "--initializers" in sys.argv:
     # Distinguish the first 15 calls from this file in a fresh process.
     # Keep the same label in the timer stack for allocation attribution.
