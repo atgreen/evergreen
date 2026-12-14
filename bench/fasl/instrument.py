@@ -105,6 +105,34 @@ if "--emitter" in sys.argv[2:]:
         measure("octets", "(dolist (b bytes) (vector-push-extend b (body-code-bytes code)))",
                 "../template")
 
+if "--actions" in sys.argv[2:]:
+    # Only time the final dispatch, after all native bodies are installed.
+    # APPLY-FASL-ACTION's caller discards the result.
+    kinds = ("package declaim select execute condition generic method constant "
+             "special function modify place macro compiler-macro type").split()
+    cases = []
+    for kind in kinds:
+        cases.append(f"(:{kind} {len(phases)})")
+        phases.append("action_" + kind.replace("-", "_"))
+    if "--initializers" in sys.argv[2:]:
+        # Group by file stem, so e.g. STRINGS includes both libraries.
+        choices = []
+        for stem in ("enc-jpn", "jpn-table", "gbk-map", "enc-ksc-5601",
+                     "iso-2022-jp-constants", "enc-iso-8859", "enc-gbk", "strings"):
+            choices.append(f'((equal stem "{stem}") {len(phases)})')
+            phases.append("init_" + stem)
+        default = phases.index("action_execute")
+        cases[kinds.index("execute")] = (
+            f"(:execute (let ((stem (pathname-name *load-truename*))) "
+            f"(cond {' '.join(choices)} (t {default}))))")
+    src_text = (lab / "compiler/bootstrap/fasl.lisp").read_text()
+    start = src_text.index("(ecase kind", src_text.index("(defun apply-fasl-action"))
+    dispatch = src_text[start:src_text.index("(defun load-native-file", start)].rstrip()[:-4]
+    assert dispatch.count("(") == dispatch.count(")")
+    change(lab / "compiler/bootstrap/fasl.lisp", dispatch,
+           f"(progn (egcl-prim:install-code 0 (ecase kind {' '.join(cases)})) "
+           f"(prog1 {dispatch} (egcl-prim:install-code 0 0)))")
+
 if "--imports" in sys.argv[2:]:
     # Observe the named path separately from local and special imports.
     measure("named", "(helper-callable s (second link))")
@@ -132,6 +160,20 @@ pub fn mark(index: usize) {
 """)
 with (src / "lib.rs").open("a") as f:
     f.write("\npub mod timing;\n")
+if "--actions" in sys.argv and "--initializers" in sys.argv:
+    # Distinguish the first 15 calls from this file in a fresh process.
+    # Keep the same label in the timer stack for allocation attribution.
+    change(src / "timing.rs", "else { stack.push((labels[index], enter(labels[index]))); }",
+           """else {
+            let mut name = labels[index];
+            if name == "init_enc-jpn" {
+                thread_local! { static N: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+                let names = """ + str([f"jpn_{n:02}" for n in range(1, 16)]).replace("'", '"') + """;
+                name = names.get(N.get()).copied().unwrap_or("jpn_extra");
+                N.set(N.get() + 1);
+            }
+            stack.push((name, enter(name)));
+        }""")
 change(src / "bin/egcl/main.rs", "let result = native::run();",
        "let result = native::run(); egcl_runtime::timing::report();")
 change(src / "code/helpers.rs", "arena.install(heap, code, pools, bounds)", """

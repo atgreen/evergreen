@@ -897,3 +897,34 @@ gave a median paired ratio of 1.0069 (95% bootstrap interval
 There is no clear cached improvement. In a [separate CPU 3 comparison](babel-sections-cpu3.csv)
 the five cached requests gave medians of 476.3 ms for EGCL and
 154.8 ms for SBCL. Single clean requests took 12.45 and 1.52 s.
+
+### Which load actions allocate?
+
+Run instrument.py in two fresh copies of f1894db with
+`--actions --allocations --collections`, adding `--initializers`
+in the second copy. For each instrumented ASDF executable use
+`profile.py LAB --babel --allocations FILE --collections FILE`.
+The [cached rows](babel-actions.csv) pair the exclusive phase times
+and cons counts by sample and label on CPU 6. Each sample checked
+the UTF-8 bytes and round trip. The 779 dispatches exclude installation
+and link resolution. The outer ACTIONS row counts residual work
+around those dispatches. Use these instrumented times to locate work,
+not to predict how much faster the request could be.
+
+The first probe (act) charged 6,471,680 cons bytes and a median
+71.0 ms to 196 EXECUTE actions. In comparison, publishing 198
+functions used 57,024 cons bytes. The second probe (jpn) splits
+EXECUTE by selected file stems, leaving unmatched files in
+action_execute. It numbers executions of enc-jpn in process order.
+The pinned port runs exactly 15 such actions in each cached process.
+DEFVARs run as SPECIAL actions, outside this sequence.
+
+| enc-jpn execution | Median time | Cons bytes per load |
+|---|---:|---:|
+| 1. Populate forward and reverse hash tables | 19.0 ms | 2,255,808 |
+| 2. Convert EUC codes and insert CP932 mappings | 41.6 ms | 3,862,480 |
+
+Together these two forms account for 94.5% of EXECUTE cons bytes.
+Both perform repeated hash table writes. The second also computes
+shifts and comparisons. The probe does not separate their individual
+costs. No library sources were changed for these measurements.
