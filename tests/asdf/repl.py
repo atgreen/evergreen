@@ -22,6 +22,29 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Start a fresh process without source. Keep two generations alive
+    # across nursery collections and optimize the original by identity.
+    source = work / "retained.lisp"
+    source.write_text("(defun retained (n) (if n (+ n (abs -2)) '#:private))")
+    run('(compile-file "retained.lisp")')
+    source.unlink()
+    assert run("""
+(load "retained.fasl")
+(defparameter *first* #'retained)
+(load "retained.fasl")
+(dotimes (i 300000) (cons i i))
+(let ((old (egcl.xc::loaded-core *first*)))
+  (setf (car (egcl.xc::core-function-operations old)) nil))
+(multiple-value-bind (core pools) (egcl.xc::loaded-core *first*)
+  (let* ((machine (egcl.xc::build-selected-ssa core 1 1))
+         (bytes (coerce (egcl.xc::emit-selected-stack machine) 'simple-vector))
+         (optimized (egcl-prim:install-code bytes pools)))
+    (list (eq *first* #'retained)
+          (eq (funcall *first* nil) (retained nil))
+          (eq (funcall *first* nil) (funcall optimized nil))
+          (funcall optimized 40))))
+""") == ["T", "*FIRST*", "T", "NIL", "NIL", "(NIL NIL T 42)"]
+
     for name, message in [("ASDF/UPGRADE::ASDF-VERSION", "no retained Core"),
                           ("NO-SUCH-FUNCTION", "unknown linked definition")]:
         p = subprocess.run([binary], cwd=work, env=dict(env, EGCL_FORCE_T2=name),

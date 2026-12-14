@@ -112,7 +112,7 @@ Edges are indices. Assign an index before traversing any children."
 
 (defun materialize-literal (w nodes &optional consume)
   "Rebuild a trusted graph. CONSUME permits reusing private EMG1 pairs
-whose CAR and CDR are edge indices. Other records have keyword tags."
+and edge vectors. Allocate every shell before replacing indices."
   (let ((objects (make-array (length nodes))))
     (dotimes (i (length nodes))
       (let ((node (aref nodes i)))
@@ -124,7 +124,7 @@ whose CAR and CDR are edge indices. Other records have keyword tags."
                        (ecase kind
                          (:symbol (if a (target-symbol w a b t) (make-symbol b)))
                          (:cons (cons nil nil))
-                         (:vector (make-array (length a)))
+                         (:vector (if consume a (make-array (length a))))
                          (:integer a)
                          (:ratio (/ a b))
                          (:character (code-char a))
@@ -159,5 +159,8 @@ whose CAR and CDR are edge indices. Other records have keyword tags."
                      (setf (car (obj i)) (obj head) (cdr (obj i)) (obj tail))))
                   ((eq (car node) :cons)
                    (setf (car (obj i)) (obj (second node)) (cdr (obj i)) (obj (third node))))
-                  ((eq (car node) :vector) (map-into (obj i) #'obj (second node)))))))
+                  ((eq (car node) :vector)
+                   (let ((edges (second node)) (dest (obj i)))
+                     (dotimes (j (length edges))
+                       (setf (aref dest j) (obj (aref edges j))))))))))
       (obj 0))))

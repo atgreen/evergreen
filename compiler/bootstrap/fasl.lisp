@@ -4,10 +4,18 @@
 
 (defvar *loaded-core* nil)
 
+(defun loaded-core (fn)
+  ;; A redefinition can leave older callers holding the previous function.
+  ;; Each optimizer gets private operation lists for that exact callable.
+  (let ((record (and *loaded-core* (gethash fn *loaded-core*))))
+    (when record
+      (let ((body (cdr record)))
+        (values (unpack-core-fields (car record) (aref body 1)) (aref body 0))))))
+
 (defun fasl-header ()
   (list 0 69 71 70 1 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
-        egcl.abi::+primitive-version+ 1)) ; Core schema
+        egcl.abi::+primitive-version+ 2)) ; Core schema
 
 (defun fasl-word (out n)
   (unless (typep n '(unsigned-byte 32)) (error "FASL field overflow"))
@@ -48,7 +56,7 @@
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
     (labels ((collect-body (bytes pools core)
                (push bytes objects)
-               (push (vector pools (fasl-core core)) bodies)
+               (push (vector pools (packed-core-fields core)) bodies)
                (prog1 (list :local next) (incf next)))
              (emit-body (kind key lambda-form)
                (install-cold-helper s lambda-form *source-environment* #'collect-body)
@@ -147,6 +155,62 @@
          (:name (or (helper-callable s (second link)) (error "Missing FASL import")))
          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
 
+(defun check-fasl-core (nodes count)
+  ;; Inspect raw EMG1 edges before interning any symbols. The action is
+  ;; (kind name bodies), with a #(pools fields) pair for each native body.
+  (let* ((name-cell (aref nodes (cdr (aref nodes 0))))
+         (tail (aref nodes (cdr name-cell)))
+         (null-node (aref nodes (cdr tail)))
+         (bodies (aref nodes (car tail))))
+    (unless (equal null-node '(:symbol "COMMON-LISP" "NIL"))
+      (error "Invalid FASL action tail"))
+    (when (and (zerop count) (eq bodies null-node))
+      (return-from check-fasl-core nil))
+    (unless (and (eq (car bodies) :vector) (= count (length (second bodies))))
+      (error "Missing FASL body"))
+    (let ((contracts (make-array (length nodes) :initial-element nil))
+          (scratch (make-array 8 :adjustable t :fill-pointer 0)))
+      ;; All arities share suffixes of one temporary operand list.
+      ;; DECODE-OPERANDS consumes it synchronously and never mutates it.
+      (vector-push-extend nil scratch)
+      (labels ((fields (index size)
+                 (let ((node (aref nodes index)))
+                   (unless (and (eq (car node) :vector)
+                                (or (not size) (= size (length (second node)))))
+                     (error "Invalid FASL Core vector"))
+                   (second node)))
+               (contract (index)
+                 (or (aref contracts index)
+                     (let ((node (aref nodes index)))
+                       (unless (and (eq (car node) :symbol) (equal (second node) "KEYWORD"))
+                         (error "Invalid FASL opcode"))
+                       (setf (aref contracts index)
+                             (egcl.abi::core-contract (find-symbol (third node) :keyword)))))))
+        (dotimes (i count)
+          (let* ((body (fields (aref (second bodies) i) 2))
+                 (core (fields (aref body 1) 9))
+                 (homes (aref nodes (aref core 3)))
+                 (words (fields (aref core 4) nil))
+                 (end (length words)) (at 0))
+            (unless (and (typep homes '(unsigned-byte 32)) (plusp end))
+              (error "Invalid FASL Core header"))
+            (loop until (eq at end) do
+              (let ((n (aref nodes (aref words at))))
+                (unless (and (typep n '(integer 2 4294967295))
+                             (typep (- (- end at) n) '(integer 1 4611686018427387903))
+                             (typep (aref nodes (aref words (1+ at))) '(unsigned-byte 32)))
+                  (error "Invalid FASL instruction"))
+                (let ((schema (contract (aref words (+ at 2)))) (arity (- n 2)))
+                  (incf at 3)
+                  (loop while (typep (- arity (length scratch)) '(integer 0 4294967295)) do
+                    (vector-push-extend (cons nil (aref scratch (1- (length scratch)))) scratch))
+                  (let ((args (aref scratch arity)))
+                    (loop for cell on args do
+                      (let ((value (aref nodes (aref words at))))
+                        (setf (car cell) (unless (eq value null-node) value)))
+                      (incf at))
+                    (egcl.abi::decode-operands schema args homes)))))))))))
+
 (defun apply-fasl-action (s action objects data)
   (destructuring-bind (kind name bodies) action
     (let* ((w (session-world s)) (n (length objects))
@@ -154,9 +218,6 @@
       (unless (= n (length bodies)) (error "Missing FASL body"))
       (dotimes (i n)
         (let* ((body (aref bodies i)) (pools (aref body 0)) (links (aref pools 0)))
-          (let ((core (aref body 1)))
-            (loop for (nil op . args) in (aref core 4) do
-              (egcl.abi::decode-operands (egcl.abi::core-contract op) args (aref core 3))))
           (let ((symbols (aref pools 1)))
             (dotimes (j (length symbols))
               (let ((sym (aref symbols j)))
@@ -173,7 +234,7 @@
                  (fn (egcl-prim:install-code data pools (car span) (cdr span))))
             (setf (aref installed i) fn)
             (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
-            (setf (gethash fn *loaded-core*) (aref body 1)))))
+            (setf (gethash fn *loaded-core*) (cons name body)))))
       (let ((fn (when (plusp n) (aref installed (1- n)))))
         (ecase kind
           (:package (unless (find-package (string (car name)))
@@ -238,7 +299,9 @@
                     (unless (egcl-prim:install-code data nil (car span) (cdr span))
                       (error "Invalid FASL object"))
                     (setf (aref objects i) span)))
-                (push (cons (decode-metadata nil data (car metadata) (cdr metadata)) objects) actions)))))
+                (let ((nodes (decode-metadata nil data (car metadata) (cdr metadata))))
+                  (check-fasl-core nodes count)
+                  (push (cons nodes objects) actions))))))
         (let ((previous (world-current w)))
           (unwind-protect
                (progn

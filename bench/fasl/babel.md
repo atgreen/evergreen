@@ -259,3 +259,45 @@ times. The most promising change is to validate and retain compact Core
 bytes, delaying list construction until T2 or introspection needs them,
 as specified in [the FASL design](../../docs/fasl.md). Simply removing
 the Core retention table would save only about 2 ms of insertion time.
+
+## Packed Core and in-place linking
+
+[Core schema 2](../../docs/fasl.md#resident-bootstrap-format) shares
+instruction packing with the saved image. The loader checks operands
+in preflight using raw edges and a reusable argument list. It resolves
+private vectors in place after allocating shells. T2 reconstructs
+operation lists on demand. A source-free test loads two revisions of
+the same function, forces T2 on the older one and checks the identity
+of a private symbol. The test explicitly installs the result.
+
+Compared with 68e2a22 on Linux x86-64 using the pinned ports, all
+51 files together shrank from 24,360,651 to 20,829,427 bytes. Run
+`babel.py --layout` with each matching binary. The Core-only records
+fell from 8,180,922 to 4,550,298 bytes. Other graph records grew
+from 5,553,345 to 5,652,745 bytes. Native text, fixups and state
+record sizes stayed the same.
+
+The CPU 5 [allocation probe](babel-packed-allocation.csv) measured
+74,945,744 bytes of cons allocation across the cached process, down
+from 91,744,624. Decoding accounted for 6,018,432 bytes, materialization
+798,544 and Core checking 11,079,696. [Whole-process collection counts](babel-packed-phases.csv)
+fell from 26 to 18, including the first-use checks. Use each revision's
+own instrumentation with both allocation and collection flags because
+operand checking moved into preflight.
+
+[Peak RSS](babel-packed-memory.csv) came from GNU time around each
+child of `babel.py --samples 3 --layout` on CPU 6. The single build
+fell from 707,696 to 634,996 KiB and median cached RSS from 176,796
+to 160,520 KiB. These are fresh processes. The current strong
+callable table keeps older revisions alive in long-running processes.
+
+Using the paired protocol above on CPU 4, the [21 paired requests](babel-packed-pairs.csv)
+fell from a median 1608.336 to 1372.147 ms. The median paired ratio
+was 0.8566 with 95% bootstrap interval [0.8449, 0.8614]. Including
+the UTF-8 check gave 0.8572 [0.8453, 0.8619]. The two setup builds
+took 24.69 and 21.63 seconds. Each is a single observation with
+concurrent work on other CPUs.
+
+A [second series on CPU 3](babel-packed-cpu3.csv) gave a cached ratio
+of 0.8588 [0.8531, 0.8639]. Disregard that series' two setup times
+because another experiment shared CPU 3 during those builds.

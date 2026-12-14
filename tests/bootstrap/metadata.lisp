@@ -42,6 +42,18 @@
     (assert (handler-case (progn (apply #'decode-metadata w data bounds) nil)
               (error () t)))))
 
+(let* ((w (make-world)) (v (vector nil nil)) (inner (vector v)))
+  (setf (aref v 0) inner (aref v 1) inner)
+  (let* ((nodes (decode-metadata nil (encode-metadata w v)))
+         (edges (second (aref nodes 0)))
+         (copy (materialize-literal w nodes))
+         (reused (materialize-literal w nodes t)))
+    (assert (not (eq copy edges)))
+    (assert (eq reused edges))
+    (dolist (root (list copy reused))
+      (assert (eq (aref root 0) (aref root 1)))
+      (assert (eq root (aref (aref root 0) 0))))))
+
 ;; A compact pair may resolve to a keyword-headed cycle. It must never
 ;; be mistaken for a table record during a later pass. Non-consuming
 ;; materialization must leave the same graph available for reuse.

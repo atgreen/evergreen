@@ -4,26 +4,29 @@
 (defvar *pending-macros* nil)
 (defvar *linked-core* nil)
 
+(defun unpack-core-fields (name fields)
+  (let ((words (aref fields 4)) (at 0) (ops nil))
+    (loop while (< at (length words)) do
+      (let ((n (aref words at)) (op nil))
+        (incf at)
+        (dotimes (i n) (push (aref words at) op) (incf at))
+        (setf op (nreverse op))
+        (egcl.abi::decode-operands (egcl.abi::core-contract (second op))
+                                   (cddr op) (aref fields 3))
+        (push op ops)))
+    (make-core-function
+     :name name :arity (aref fields 0) :minimum (aref fields 1)
+     :rest-p (aref fields 2) :homes (aref fields 3) :operations (nreverse ops)
+     :types (copy-tree (aref fields 5)) :notinline (copy-list (aref fields 6))
+     :trip-tests (copy-list (aref fields 7)) :recovery (copy-tree (aref fields 8)))))
+
 (defun linked-core (definition revision)
   ;; Definition numbers are one-based and local to the original unit.
   ;; A replacement must supply its own Core even if the name is unchanged.
   (when (and *linked-core* (= revision 1) (= (aref *linked-core* 0) 1)
              (<= 1 definition (length (aref *linked-core* 1))))
-    (let* ((record (aref (aref *linked-core* 1) (1- definition)))
-           (fields (cdr record)) (words (aref fields 4)) (at 0) (ops nil))
-      (loop while (< at (length words)) do
-        (let ((n (aref words at)) (op nil))
-          (incf at)
-          (dotimes (i n) (push (aref words at) op) (incf at))
-          (setf op (nreverse op))
-          (egcl.abi::decode-operands (egcl.abi::core-contract (second op))
-                                     (cddr op) (aref fields 3))
-          (push op ops)))
-      (make-core-function
-       :name (car record) :arity (aref fields 0) :minimum (aref fields 1)
-       :rest-p (aref fields 2) :homes (aref fields 3) :operations (nreverse ops)
-       :types (copy-tree (aref fields 5)) :notinline (copy-list (aref fields 6))
-       :trip-tests (copy-list (aref fields 7)) :recovery (copy-tree (aref fields 8))))))
+    (let ((record (aref (aref *linked-core* 1) (1- definition))))
+      (unpack-core-fields (car record) (cdr record)))))
 
 (defun publish-loaded-function (s name body)
   ;; Keep calls through previously installed helpers late-bound too.

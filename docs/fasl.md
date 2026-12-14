@@ -31,6 +31,23 @@ previous local body. Native bytes contain relocation indices.
 The last object implements the action. Package and package-selection
 actions have no bodies.
 
+Core schema 2 uses the same flat instruction vector as the saved
+compiler image. Schema 1 files must be rebuilt. The nine fields in
+order are arity, minimum, rest flag, home count, instructions, types,
+NOTINLINE sites, trip tests and recovery data. Each instruction starts
+with a count of the following words, including site ID and opcode.
+The words are ordinary graph references. An uninterned branch label
+has the same identity at its definition and all uses. Core and the
+native pools can refer to the same literal.
+
+Preflight walks graph indices before materialization. It looks up
+existing keyword opcodes and checks each instruction with the shared
+operand decoder. A temporary argument list grows to the largest arity
+in one action. Its suffixes are reused. After preflight the loader
+resolves each private vector in place, replacing indices with the
+corresponding objects after all shells exist. This also works for
+cyclic vectors. Non-consuming callers get independent shells.
+
 In the symbol pool, strings import the image's private condition stack
 symbols and unbound marker. LOAD resolves these four names against the
 executing image. An ordinary uninterned symbol keeps its own identity,
@@ -49,10 +66,14 @@ before numbering children. Allocate all table shells before restoring
 entries so values can refer back to their table. Require increasing
 keys and rebuild hashes using the target table operations.
 
-LOAD checks the envelope, checksum, graph edges and native objects
-before running the first action. It resolves symbols in action order,
-checks Core operands, then installs code through the compiler arena.
-The loader retains Core by callable identity. Macro definitions load
+LOAD checks the envelope, checksum, graph edges, packed instruction
+boundaries, operand contracts and native objects before running the
+first action. It resolves symbols in action order and installs code
+through the compiler arena. The loader retains the packed fields and
+resolved pools by callable identity. EGCL.XC::LOADED-CORE returns
+fresh operation lists and the original pools as its second value.
+The source-free test in tests/asdf/repl.py forces T2 emission and
+executes a previous definition after reload. Macro definitions load
 their compiled expander. Compile-only forms generate no load action.
 The source reader and T1 emitter are unnecessary for these bodies.
 
@@ -63,10 +84,11 @@ the callable and the plan, so later files can define subclasses without
 reading the parent source. Generated helpers for inherited initforms
 and reports use the defining package and condition name in their names.
 
-This milestone uses eager heap decoding. The checksum detects accidental
-damage and provides no authentication. Semantic validation of imports
-and Core still occurs per action, so a later error can leave earlier
-effects visible. Mapped sections, independent semantic digests, complete
+This milestone still decodes graph records into heap vectors at load.
+Only reconstruction of Core functions and operation lists is deferred.
+The checksum detects accidental damage and provides no authentication.
+Import resolution still occurs per action, so a later error can leave
+earlier effects visible. Mapped sections, independent semantic digests, complete
 source and debug metadata, T2 imports and installation in the permanent
 code registry remain part of the full format described above.
 

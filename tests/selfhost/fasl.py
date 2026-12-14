@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    for name, offset in (("version", 4), ("build", 12), ("payload", -1)):
+    assert original[11] == 2
+    for name, offset in (("version", 4), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         data[offset] ^= 1
         (consumer / name).write_bytes(data)
@@ -55,6 +56,14 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     damaged[damaged.index(b"EGC1")] ^= 1
     damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
     (consumer / "object").write_bytes(damaged)
+    # The expander comes after DEFPACKAGE. A valid keyword with the
+    # wrong operand count must fail even when no T2 code is requested.
+    damaged = bytearray(original)
+    at = damaged.index("COPY".encode("utf-32-le"))
+    assert original[56:at].count(b"EMG1") > 1
+    damaged[at:at + 16] = "POLL".encode("utf-32-le")
+    damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
+    (consumer / "operand").write_bytes(damaged)
     (consumer / "truncated").write_bytes(original[:-1])
     # Add an unreferenced node to a real graph. A skipped check would
     # let the original package action execute. Keep all framing valid.
@@ -82,7 +91,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     (consumer / "boundary").write_bytes(extra_node(integer(1, 8, 1 << 62)))
     trace = run(consumer, """
 (defun main ()
-  (dolist (file '("version" "build" "payload" "truncated" "object" BAD-NODES))
+  (dolist (file '("version" "schema" "build" "payload" "truncated" "object" "operand" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")

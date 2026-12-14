@@ -58,17 +58,6 @@
          (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
     run))
 
-(defun pack-linked-core (body)
-  ;; Flatten operation spines. Keep immediate objects in the unit graph
-  ;; so repeated references to a private label retain EQ identity.
-  (let ((fields (fasl-core body))
-        (words (make-array 32 :adjustable t :fill-pointer 0)))
-    (dolist (op (aref fields 4))
-      (vector-push-extend (length op) words)
-      (dolist (word op) (vector-push-extend word words)))
-    (setf (aref fields 4) (coerce words 'simple-vector))
-    (cons (core-function-name body) fields)))
-
 (defun cold-objects (s stream &optional path truename)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.

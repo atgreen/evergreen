@@ -20,6 +20,20 @@
           (core-function-notinline core) (core-function-trip-tests core)
           (core-function-recovery core)))
 
+(defun packed-core-fields (body)
+  ;; Flatten operation spines. Keep immediate objects in the unit graph
+  ;; so repeated references to a private label retain EQ identity.
+  (let ((fields (fasl-core body))
+        (words (make-array 32 :adjustable t :fill-pointer 0)))
+    (dolist (op (aref fields 4))
+      (vector-push-extend (length op) words)
+      (dolist (word op) (vector-push-extend word words)))
+    (setf (aref fields 4) (coerce words 'simple-vector))
+    fields))
+
+(defun pack-linked-core (body)
+  (cons (core-function-name body) (packed-core-fields body)))
+
 (defun symbol-index (s symbol)
   ;; Validate interned symbols against this world. Pool by identity even
   ;; when two uninterned symbols have the same spelling.
