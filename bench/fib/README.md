@@ -1,5 +1,55 @@
 # Recursive Fibonacci on Linux x86-64
 
+## Matched batches supersede earlier cross-system timings
+
+Earlier automatic comparisons charged EGCL for a full script invocation
+per FIB(27) and SBCL for one Lisp loop over 64 calls divided by 64.
+Use the same [batch loop](batch.lisp) on both systems for throughput.
+The difference between one and 64 calls includes all fixed work inside
+the invocation timer. It doesn't isolate any particular runtime routine.
+
+| Implementation | Calls per sample | Median CPU ms per FIB(27) |
+| --- | ---: | ---: |
+| EGCL auto, register result | 1 | 1.7988 |
+| EGCL auto, register result | 64 | 0.8047 |
+| EGCL auto, stack result | 64 | 0.8079 |
+| SBCL 2.6.10, same undeclared source | 64 | 1.6381 |
+| SBCL, fixnum input | 64 | 1.1904 |
+| SBCL, bounded input and result | 64 | 1.1591 |
+
+All SBCL runs use speed 3, debug 0 and safety 1 except the bounded
+control, which trusts the ftype at safety 0. EGCL receives no declarations.
+These are warm execution times. The opt-in auto script driver still uses
+an SBCL-hosted compiler. Startup, training, compilation and publication are
+outside the measured interval. This experiment exercises speculation and
+deoptimization on a recursive kernel. It gives no OSR or REPL performance
+result.
+
+```sh
+python3 bench/fib/interleave.py 6 > build/within.csv
+python3 bench/fib/interleave.py 6 --identical > build/identical.csv
+python3 bench/fib/interleave_summary.py build/within.csv build/identical.csv
+```
+
+Use an available CPU. Raw [experiment](interleave-x64.csv) and
+[control](identical-x64.csv) times are totals in ns. Each of eight EGCL
+processes trains once on FIB(20). EGCL_T2_PAIR selects A (configured)
+or B (defaults) for each --next. The first hot definition supplies one
+profile for both compilations. Both bodies use the same offset within
+their pages. Reverse installation order on the second visit to each
+offset. Warm each body and alternate ABBA or BAAB within each batch
+size. Check sums, machine code, root maps, twelve deoptimizations per
+float invocation and subsequent integer recovery. SBCL controls run in
+separate processes with their order reversed on alternate rounds.
+
+Take eight samples per mode and batch size per process, then the median
+of the eight process medians. For ratios, divide within each round first.
+Resampling the four offset pairs together with their reverse visits gives
+a descriptive central 95% range. Register/stack CPU time for 64 calls
+was 0.983 [0.865, 1.001]. Identical default bodies gave 1.003
+[1.001, 1.003]. Four clusters cannot resolve tiny effects reliably.
+Keep the outliers and avoid claiming a speedup from forwarding alone.
+
 ## Undeclared Fibonacci with automatic promotion
 
 Run `python3 bench/fib/auto.py 6` with an available CPU. To see the

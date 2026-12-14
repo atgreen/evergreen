@@ -497,6 +497,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                            (candidate-tokens (site-for snapshot cfg id egcl.abi::+profile-call+))))
             collect id)))
 
+(defvar *profile-controls* nil)
+
 (defun serve-hot-entries (cores out speculate)
   ;; The owner only requests bodies from this retained unit. No inline
   ;; assumptions about peers are valid without publication dependencies.
@@ -506,16 +508,20 @@ and recovery uses for precisely the arithmetic guards we actually emit."
     (flet ((resolve (def rev)
              (and (= rev 1) (<= 1 def (length cores)) (aref cores (1- def)))))
       (loop for request = (read *standard-input* nil) while request do
-        (destructuring-bind (id batch) request
+        (destructuring-bind (id batch &optional defaults) request
           (let* ((snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve))
                  (bytes (handler-case
-                            (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
-                                                                   :speculate speculate)))
-                              (if (and speculate *direct-self-calls*
-                                       (eq (machine-function-target machine) :x64))
-                                  (emit-assigned-x64 machine :self-sites
-                                                     (profiled-self-sites machine snapshot))
-                                  (emit-assigned-for machine)))
+                            ;; Only the driver can name switches. Both requests
+                            ;; build fresh machines from the same retained Core.
+                            (progv *profile-controls*
+                                (make-list (length *profile-controls*) :initial-element defaults)
+                              (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
+                                                                     :speculate speculate)))
+                                (if (and speculate *direct-self-calls*
+                                         (eq (machine-function-target machine) :x64))
+                                    (emit-assigned-x64 machine :self-sites
+                                                       (profiled-self-sites machine snapshot))
+                                    (emit-assigned-for machine))))
                           (t2-decline () nil))))
             (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) (length bytes)) out))
             (when bytes (write-sequence bytes out))

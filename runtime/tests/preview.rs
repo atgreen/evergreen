@@ -85,6 +85,40 @@ fn typed_early_return() {
 
 #[test]
 #[cfg(target_arch = "x86_64")]
+fn paired_promotions() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/real-fib.lisp"
+    );
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_egcl"));
+    cmd.env("EGCL_DUMP_PROMOTIONS", "1")
+        .env("EGCL_STORE_CALL_RESULTS", "1")
+        .env("EGCL_T2_OFFSET", "16")
+        .args([
+            "--tier", "auto", "--trace", "--entry", "fib", "--script", file, "20", "--next", "6.0",
+            "--next", "16", "--next", "6.0", "--next", "16",
+        ]);
+    let invalid = cmd.env("EGCL_T2_PAIR", "AB").output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("one letter per --next"));
+    let out = cmd.env("EGCL_T2_PAIR", "BAAB").output().unwrap();
+    let trace = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{trace}");
+    assert_eq!(out.stdout, b"6765\n8.0\n987\n8.0\n987\n");
+    let selected: String = trace
+        .lines()
+        .filter_map(|l| l.strip_prefix("selected="))
+        .collect();
+    assert_eq!(selected, "BAAB");
+    assert_eq!(trace.matches("name=FIB heat=21891 exits=4").count(), 2);
+    assert_eq!(trace.matches("offset=16").count(), 2);
+    assert_eq!(trace.matches("resume AfterCall 10, primary=RBX").count(), 1);
+    assert_eq!(trace.matches("deoptimizations=12").count(), 2);
+    assert_eq!(trace.matches("deoptimizations=0").count(), 3);
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
 fn automatic_arithmetic_promotion() {
     let file = concat!(
         env!("CARGO_MANIFEST_DIR"),

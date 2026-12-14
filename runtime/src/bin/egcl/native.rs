@@ -92,6 +92,7 @@ EGCL_DENSE_RETURNS=1 initializes and scans the full T2 frame in auto.
 EGCL_DISABLE_ARGUMENT_OFFSETS=1 keeps arithmetic and argument moves separate in auto.
 EGCL_STORE_CALL_RESULTS=1 publishes all primary results to stack homes in auto.
 EGCL_T2_OFFSET selects a byte offset within the page for promotion experiments.
+EGCL_T2_PAIR=ABBA selects configured (A) or default (B) T2 for each --next.
 --disassemble prints installed code for the requested entry without invoking it.
 EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
@@ -164,26 +165,23 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         );
         if adaptive(tier) {
             program.extend_from_slice(b"(setf *profile-receiver* #'serve-hot-entries)\n");
-            if env::var("EGCL_DISABLE_FRAMELESS_RETURNS").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf egcl.abi::*frameless-returns* nil)\n");
-            }
-            if env::var("EGCL_DISABLE_ENTRY_REUSE").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf egcl.abi::*reuse-entry-test* nil)\n");
-            }
-            if env::var("EGCL_KEEP_ENTRY_LITERAL").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf egcl.abi::*defer-entry-literal* nil)\n");
-            }
-            if env::var("EGCL_DENSE_RETURNS").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf *sparse-return-roots* nil)\n");
-            }
-            if env::var("EGCL_STORE_CALL_RESULTS").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf *register-call-results* nil)\n");
-            }
-            if env::var("EGCL_DISABLE_ARGUMENT_OFFSETS").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf *argument-offsets* nil)\n");
-            }
-            if env::var("EGCL_DISABLE_DIRECT_SELF_CALLS").as_deref() == Ok("1") {
-                program.extend_from_slice(b"(setf *direct-self-calls* nil)\n");
+            for (flag, symbol) in [
+                (
+                    "EGCL_DISABLE_FRAMELESS_RETURNS",
+                    "egcl.abi::*frameless-returns*",
+                ),
+                ("EGCL_DISABLE_ENTRY_REUSE", "egcl.abi::*reuse-entry-test*"),
+                ("EGCL_KEEP_ENTRY_LITERAL", "egcl.abi::*defer-entry-literal*"),
+                ("EGCL_DENSE_RETURNS", "*sparse-return-roots*"),
+                ("EGCL_STORE_CALL_RESULTS", "*register-call-results*"),
+                ("EGCL_DISABLE_ARGUMENT_OFFSETS", "*argument-offsets*"),
+                ("EGCL_DISABLE_DIRECT_SELF_CALLS", "*direct-self-calls*"),
+            ] {
+                if env::var(flag).as_deref() == Ok("1") {
+                    program.extend_from_slice(
+                        format!("(push '{symbol} *profile-controls*)\n").as_bytes(),
+                    );
+                }
             }
         }
     }
