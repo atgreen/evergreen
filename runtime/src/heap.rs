@@ -1,0 +1,568 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
+//! as tagged words and pass writable roots at every collection.
+#[cfg(target_os = "linux")]
+pub(crate) mod image;
+mod objects;
+pub(crate) mod storage;
+use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU8, Ordering},
+};
+
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(16))]
+struct Pair(usize, usize);
+const STRIDE: usize = size_of::<Pair>();
+const PER_CARD: usize = 512 / STRIDE;
+const _: () = assert!(STRIDE == ALIGNMENT as usize);
+
+fn semispace(capacity: usize) -> Box<[Pair]> {
+    // Let the allocator use demand-zero pages for unused nursery space.
+    // SAFETY: Pair contains only two usize words. All-zero bits represent
+    // Pair(0, 0), and no cell is live until allocation writes both fields.
+    unsafe { Box::<[Pair]>::new_zeroed_slice(capacity).assume_init() }
+}
+
+fn word(pair: &Pair) -> usize {
+    std::ptr::from_ref(pair).expose_provenance() + LIST_TAG as usize
+}
+fn index(span: &[Pair], v: usize) -> Option<usize> {
+    let delta = v.checked_sub(span.as_ptr().addr() + LIST_TAG as usize)?;
+    (delta.is_multiple_of(STRIDE) && delta / STRIDE < span.len()).then_some(delta / STRIDE)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Collection {
+    pub copied: usize,
+    pub promoted: usize,
+    pub scanned_cards: usize,
+    pub string_moves: usize,
+    pub instance_moves: usize,
+    pub closure_moves: usize,
+    pub vector_moves: usize,
+    pub symbol_moves: usize,
+}
+
+impl Collection {
+    pub fn moved(&self) -> usize {
+        self.copied
+            + self.promoted
+            + self.string_moves
+            + self.instance_moves
+            + self.closure_moves
+            + self.vector_moves
+            + self.symbol_moves
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromotionFailure;
+
+pub struct ConsSpace {
+    pub(crate) objects: objects::Objects,
+    nil: Box<Pair>,
+    young: Box<[Pair]>,
+    spare: Box<[Pair]>,
+    next: usize,
+    // Survivors occupy the first part of the nursery, before fresh cells.
+    survivors: usize,
+    old: Vec<Pair>,
+    // Mapped cells precede promoted cells in the logical index. Only the
+    // used prefix has cards and occupancy bits. Never grow old past its
+    // reserved capacity, since that would move live tagged addresses.
+    mapped: storage::Storage<Pair>,
+    occupied: Vec<bool>,
+    free: Vec<usize>,
+    cards: Vec<AtomicU8>,
+    hashes: HashMap<usize, u32>,
+    // Weak keys in from-space. Track each on first assignment only.
+    // Old, mapped and pinned keys stay in the main table across minors.
+    young_hashes: Vec<usize>,
+    serial: u32,
+}
+
+impl ConsSpace {
+    pub(crate) fn program(cells: usize) -> Self {
+        Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells))
+    }
+
+    pub(crate) fn compiler(minimum: usize) -> Self {
+        let cells = minimum.max((4 << 20) / STRIDE);
+        let mut heap = Self::program(cells);
+        heap.objects.configure_compiler();
+        heap
+    }
+
+    pub fn new(capacity: usize) -> Self {
+        Self::with_old_capacity(capacity, capacity.saturating_mul(2))
+    }
+
+    pub fn with_old_capacity(capacity: usize, old_size: usize) -> Self {
+        let mut nil = Box::<Pair>::default();
+        let address = word(&nil);
+        *nil = Pair(address, address);
+        Self {
+            objects: objects::Objects::default(),
+            nil,
+            young: semispace(capacity),
+            spare: semispace(capacity),
+            next: 0,
+            survivors: 0,
+            mapped: Vec::new().into_boxed_slice().into(),
+            old: Vec::with_capacity(old_size),
+            occupied: Vec::new(),
+            free: Vec::new(),
+            cards: Vec::new(),
+            hashes: HashMap::new(),
+            young_hashes: Vec::new(),
+            serial: 0,
+        }
+    }
+
+    pub fn old_capacity_bytes(&self) -> usize {
+        self.old.capacity() * STRIDE
+    }
+
+    fn available(&self) -> usize {
+        self.free.len() + (self.old.capacity() - self.old.len())
+    }
+
+    fn promote(&mut self, pair: Pair) -> usize {
+        if let Some(i) = self.free.pop() {
+            *self.old_pair_mut(i) = pair;
+            self.occupied[i] = true;
+            return i;
+        }
+        assert!(
+            self.old.len() < self.old.capacity(),
+            "preflight reserved old space"
+        );
+        let i = self.occupied.len();
+        self.old.push(pair);
+        self.occupied.push(true);
+        if i.is_multiple_of(PER_CARD) {
+            self.cards.push(AtomicU8::new(0));
+        }
+        i
+    }
+
+    pub fn nursery_bytes(&self) -> usize {
+        self.next * STRIDE
+    }
+
+    pub fn nil(&self) -> usize {
+        word(&self.nil)
+    }
+    pub fn cons(&mut self, car: usize, cdr: usize) -> Option<usize> {
+        let pair = self.young.get_mut(self.next)?;
+        *pair = Pair(car, cdr);
+        self.next += 1;
+        Some(word(pair))
+    }
+
+    fn nursery(&self, v: usize) -> Option<usize> {
+        index(&self.young[..self.next], v)
+    }
+    fn tenured(&self, v: usize) -> Option<usize> {
+        index(&self.mapped, v)
+            .or_else(|| index(&self.old, v).map(|i| self.mapped.len() + i))
+            .filter(|&i| self.occupied[i])
+    }
+
+    fn old_pair(&self, i: usize) -> &Pair {
+        if i < self.mapped.len() {
+            &self.mapped[i]
+        } else {
+            &self.old[i - self.mapped.len()]
+        }
+    }
+    fn old_pair_mut(&mut self, i: usize) -> &mut Pair {
+        if i < self.mapped.len() {
+            &mut self.mapped[i]
+        } else {
+            &mut self.old[i - self.mapped.len()]
+        }
+    }
+    pub fn fields(&self, v: usize) -> Option<(usize, usize)> {
+        let Pair(a, d) = if v == self.nil() {
+            *self.nil
+        } else if let Some(i) = self.nursery(v) {
+            self.young[i]
+        } else {
+            *self.old_pair(self.tenured(v)?)
+        };
+        Some((a, d))
+    }
+
+    pub fn double(&mut self, value: f64) -> Option<usize> {
+        self.objects.double(value.to_bits())
+    }
+    pub fn string(&mut self, text: &str) -> Option<usize> {
+        self.objects.string(text)
+    }
+    pub fn string_value(&self, value: usize) -> Option<String> {
+        self.objects.text(value)
+    }
+    pub fn string_bytes(&self) -> usize {
+        self.objects.string_bytes()
+    }
+    pub fn string_moves(&self) -> usize {
+        self.objects.string_moves
+    }
+
+    /// Allocate an instance whose payload consists entirely of tagged fields.
+    pub fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
+        self.objects.instance(layout, slots)
+    }
+
+    pub fn instance_layout(&self, value: usize) -> Option<u32> {
+        self.objects
+            .layout(value)
+            .filter(|_| value & TAG_MASK as usize == INSTANCE_TAG as usize)
+    }
+
+    pub fn slot(&self, value: usize, index: usize) -> Option<usize> {
+        self.instance_layout(value)?;
+        self.objects.read(value, index)
+    }
+
+    pub fn store_slot(&mut self, value: usize, index: usize, new: usize) -> bool {
+        value & TAG_MASK as usize == INSTANCE_TAG as usize && self.store_field(value, index, new)
+    }
+
+    pub fn vector(&mut self, len: usize, initial: usize) -> Option<usize> {
+        self.objects.vector(std::iter::repeat_n(initial, len))
+    }
+
+    pub fn octets(&mut self, len: usize, initial: u8) -> Option<usize> {
+        self.objects.octets(len, initial)
+    }
+
+    pub fn element(&self, value: usize, index: usize) -> Option<usize> {
+        if value & TAG_MASK as usize != HEAP_TAG as usize {
+            return None;
+        }
+        self.objects.read(value, index)
+    }
+
+    pub fn store_element(&mut self, value: usize, index: usize, new: usize) -> bool {
+        value & TAG_MASK as usize == HEAP_TAG as usize && self.store_field(value, index, new)
+    }
+
+    fn store_field(&mut self, value: usize, index: usize, new: usize) -> bool {
+        let nursery = self.nursery(new).is_some();
+        self.objects
+            .write(value, objects::Field::Element(index), new, nursery)
+            .is_some()
+    }
+
+    pub(crate) fn store_symbol_value(&mut self, symbol: usize, value: usize) -> bool {
+        let nursery = self.nursery(value).is_some();
+        self.objects
+            .write(symbol, objects::Field::SymbolValue, value, nursery)
+            .is_some()
+    }
+
+    pub(crate) fn store_symbol_plist(&mut self, symbol: usize, value: usize) -> bool {
+        let nursery = self.nursery(value).is_some();
+        self.objects
+            .write(symbol, objects::Field::SymbolPlist, value, nursery)
+            .is_some()
+    }
+
+    pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
+        let nursery = self.nursery(home).is_some();
+        self.objects
+            .write(symbol, objects::Field::SymbolHome, home, nursery)
+            .is_some()
+    }
+
+    fn young_reference(&self, word: usize) -> bool {
+        self.nursery(word).is_some() || self.objects.is_young(word)
+    }
+
+    pub fn identity_hash(&mut self, v: usize) -> Option<u32> {
+        if self.objects.get(v).is_none() {
+            self.fields(v)?;
+        }
+        Some(self.ensure_hash(v))
+    }
+    pub(crate) fn ensure_hash(&mut self, v: usize) -> u32 {
+        *self.hashes.entry(v).or_insert_with(|| {
+            if index(&self.young[..self.next], v).is_some() || self.objects.is_young(v) {
+                self.young_hashes.push(v);
+            }
+            self.serial = self.serial.wrapping_add(1).max(1);
+            self.serial.wrapping_mul(0x9e3779b9)
+        })
+    }
+
+    /// Both words of an aligned pair lie on the same logical 512-byte card.
+    pub fn store(&mut self, v: usize, cdr: bool, new: usize) -> bool {
+        let old = self.tenured(v);
+        let young = old.is_some() && self.young_reference(new);
+        let pair = if let Some(i) = old {
+            self.old_pair_mut(i)
+        } else if let Some(i) = self.nursery(v) {
+            &mut self.young[i]
+        } else {
+            return false;
+        };
+        if cdr {
+            pair.1 = new;
+        } else {
+            pair.0 = new;
+        }
+        if let Some(i) = old
+            && young
+        {
+            self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+        }
+        true
+    }
+
+    /// Trace both generations before sweeping old space. A dead young
+    /// cell cannot keep an otherwise unreachable old cycle alive.
+    fn sweep(&mut self, roots: &[usize]) -> usize {
+        let mut objects = HashSet::new();
+        let mut marked = vec![false; self.occupied.len()];
+        let mut seen = vec![false; self.next];
+        let mut work = roots.to_vec();
+        while let Some(v) = work.pop() {
+            let Pair(a, d) = if let Some(i) = self.nursery(v) {
+                if std::mem::replace(&mut seen[i], true) {
+                    continue;
+                }
+                self.young[i]
+            } else if let Some(i) = self.tenured(v) {
+                if std::mem::replace(&mut marked[i], true) {
+                    continue;
+                }
+                *self.old_pair(i)
+            } else {
+                if let Some(object) = self.objects.get(v)
+                    && objects.insert(v)
+                {
+                    work.extend(object.fields());
+                }
+                continue;
+            };
+            work.extend([a, d]);
+        }
+        for card in &self.cards {
+            card.store(0, Ordering::Relaxed);
+        }
+        for (i, live) in marked.into_iter().enumerate() {
+            if live {
+                let Pair(a, d) = *self.old_pair(i);
+                if self.young_reference(a) || self.young_reference(d) {
+                    self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+                }
+            } else if self.occupied[i] {
+                self.hashes.remove(&word(self.old_pair(i)));
+                self.occupied[i] = false;
+                self.free.push(i);
+            }
+        }
+        let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
+        self.objects
+            .sweep(&objects, &mut self.hashes, live_cons_bytes);
+        seen[..self.survivors].iter().filter(|&&x| x).count()
+    }
+
+    pub fn collect(
+        &mut self,
+        roots: &mut [usize],
+        major: bool,
+    ) -> Result<Collection, PromotionFailure> {
+        // No forwarding or root mutation until every possible promotion fits.
+        if major || self.objects.major_due() || self.available() < self.survivors {
+            let needed = self.sweep(roots);
+            if needed > self.available() {
+                return Err(PromotionFailure);
+            }
+        }
+        let previous_moves = self.objects.string_moves;
+        let mut evacuation = Evacuation {
+            objects: objects::Copies::default(),
+            forward: vec![0; self.next],
+            work: Vec::with_capacity(roots.len().min(self.next)),
+            stats: Collection {
+                copied: 0,
+                promoted: 0,
+                scanned_cards: 0,
+                string_moves: 0,
+                instance_moves: 0,
+                closure_moves: 0,
+                vector_moves: 0,
+                symbol_moves: 0,
+            },
+        };
+        for slot in roots {
+            evacuation.forward_slot(self, slot);
+        }
+        for i in 0..self.cards.len() {
+            if self.cards[i].swap(0, Ordering::Relaxed) == 0 {
+                continue;
+            }
+            evacuation.stats.scanned_cards += 1;
+            for j in i * PER_CARD..((i + 1) * PER_CARD).min(self.occupied.len()) {
+                if self.occupied[j] {
+                    evacuation.scan_old(self, j);
+                }
+            }
+        }
+        for (value, card) in std::mem::take(&mut self.objects.dirty) {
+            evacuation.stats.scanned_cards += 1;
+            let obj = self.objects.old.remove(&value).unwrap();
+            evacuation.scan_slots(self, obj, true, Some(card));
+        }
+        while let Some(dest) = evacuation.work.pop() {
+            match dest {
+                Destination::Young(i) => {
+                    let mut pair = self.spare[i];
+                    evacuation.scan(self, &mut pair);
+                    self.spare[i] = pair;
+                }
+                Destination::Old(i) => evacuation.scan_old(self, i),
+                Destination::Slots { obj, old } => {
+                    evacuation.scan_slots(self, obj, old, None);
+                }
+            }
+        }
+        // Drop dead hash entries before any address can be reused.
+        // All destinations are published and all sources still exist.
+        // A promoted key keeps its hash but leaves the young set.
+        self.young_hashes.retain_mut(|key| {
+            let hash = self.hashes.remove(key).expect("assigned young hash");
+            let dest = match index(&self.young[..self.next], *key) {
+                Some(i) => evacuation.forward[i],
+                None => self.objects.forwarded(*key).unwrap_or(0),
+            };
+            if dest == 0 {
+                return false;
+            }
+            self.hashes.insert(dest, hash);
+            *key = dest;
+            index(&self.spare[..evacuation.stats.copied], dest).is_some()
+                || evacuation.objects.contains(dest)
+        });
+        evacuation.stats.vector_moves += evacuation.objects.packed_moves;
+        self.objects
+            .account_promoted_conses(evacuation.stats.promoted);
+        evacuation.objects.finish(&mut self.objects);
+        std::mem::swap(&mut self.young, &mut self.spare);
+        #[cfg(debug_assertions)]
+        self.spare[..self.next].fill(Pair(usize::MAX, usize::MAX));
+        self.survivors = evacuation.stats.copied;
+        self.next = self.survivors;
+        evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
+        Ok(evacuation.stats)
+    }
+
+    pub(crate) fn allocation_range(&mut self) -> (usize, usize) {
+        let range = self.young.as_mut_ptr_range();
+        (
+            range.start.wrapping_add(self.next).expose_provenance(),
+            range.end.addr(),
+        )
+    }
+
+    pub(crate) fn advance(&mut self, next: usize) {
+        let (start, end) = self.allocation_range();
+        assert!((start..=end).contains(&next) && next.is_multiple_of(STRIDE));
+        self.next += (next - start) / STRIDE;
+    }
+}
+
+enum Destination {
+    Young(usize),
+    Old(usize),
+    Slots { obj: objects::Object, old: bool },
+}
+struct Evacuation {
+    objects: objects::Copies,
+    forward: Vec<usize>,
+    work: Vec<Destination>,
+    stats: Collection,
+}
+
+impl Evacuation {
+    // Report a move to survivor space, including on forwarding hits.
+    // A promoted pair on a dirty card may be scanned again from the
+    // worklist. That second scan never clears the first scan's mark.
+    fn forward_slot(&mut self, h: &mut ConsSpace, slot: &mut usize) -> bool {
+        let Some(i) = h.nursery(*slot) else {
+            return self
+                .objects
+                .forward_slot(&mut h.objects, slot, &mut self.work);
+        };
+        if self.forward[i] != 0 {
+            *slot = self.forward[i];
+            return i >= h.survivors;
+        }
+        let target = if i < h.survivors {
+            let j = h.promote(h.young[i]);
+            self.stats.promoted += 1;
+            self.work.push(Destination::Old(j));
+            word(h.old_pair(j))
+        } else {
+            let j = self.stats.copied;
+            h.spare[j] = h.young[i];
+            self.stats.copied += 1;
+            self.work.push(Destination::Young(j));
+            word(&h.spare[j])
+        };
+        self.forward[i] = target;
+        *slot = target;
+        i >= h.survivors
+    }
+
+    fn scan(&mut self, h: &mut ConsSpace, pair: &mut Pair) -> bool {
+        let car_young = self.forward_slot(h, &mut pair.0);
+        let cdr_young = self.forward_slot(h, &mut pair.1);
+        car_young || cdr_young
+    }
+
+    fn scan_old(&mut self, h: &mut ConsSpace, i: usize) {
+        let mut pair = *h.old_pair(i);
+        let remember = self.scan(h, &mut pair);
+        *h.old_pair_mut(i) = pair;
+        if remember {
+            h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod reservation_tests {
+    use super::*;
+
+    #[test]
+    fn reserve_old_space_without_materializing_unused_cells() {
+        for mut heap in [ConsSpace::program(128), ConsSpace::compiler(128)] {
+            let capacity = heap.old_capacity_bytes();
+            assert!(capacity >= 1 << 30);
+            assert!(heap.old.is_empty() && heap.cards.is_empty() && heap.free.is_empty());
+            let mut roots = vec![heap.cons(42, heap.nil()).unwrap(); 1];
+            heap.collect(&mut roots, false).unwrap();
+            heap.collect(&mut roots, false).unwrap();
+            let original = roots[0];
+            for _ in 0..PER_CARD {
+                roots.push(heap.cons(original, heap.nil()).unwrap());
+            }
+            heap.collect(&mut roots, false).unwrap();
+            heap.collect(&mut roots, true).unwrap();
+            assert_eq!(roots[0], original);
+            assert_eq!(heap.fields(roots[PER_CARD]).unwrap().0, original);
+            assert_eq!(heap.cards.len(), 2);
+            heap.collect(&mut [], true).unwrap();
+            assert_eq!(heap.free.len(), PER_CARD + 1);
+            assert_eq!(heap.available() * STRIDE, capacity);
+        }
+    }
+}

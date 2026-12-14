@@ -1,0 +1,349 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.xc)
+
+;; Each source session compiles its own method bodies. Only the linked
+;; unit knows the complete set of methods and their final precedence.
+;; Both the compiler and the resident native entry use this same traced
+;; pair of methods and (signature . argument-precedence-order).
+(defstruct generic-plan name arity state)
+
+(defun generic-plan-methods (plan) (car (generic-plan-state plan)))
+(defun generic-plan-signature (plan) (car (cdr (generic-plan-state plan))))
+(defun generic-plan-order (plan) (cdr (cdr (generic-plan-state plan))))
+
+(defun mop-symbol (s name)
+  (intern name (world-mop-package (session-world s))))
+
+(defun required-parameters (parameters)
+  (loop for parameter in parameters
+        until (member parameter lambda-list-keywords)
+        collect parameter))
+
+;; Signature = (optional-count tail-kind keyword-names). Default forms,
+;; supplied-p variables and auxiliary bindings belong to individual methods.
+(defun generic-signature (tail)
+  (let ((optional 0) (kind nil) (keys nil))
+    (when (eq (car tail) '&optional)
+      (pop tail)
+      (loop while (and tail (not (member (car tail) lambda-list-keywords)))
+            do (pop tail) (incf optional)))
+    (when (eq (car tail) '&rest)
+      (pop tail)
+      (unless (and tail (symbolp (car tail)) (not (member (car tail) lambda-list-keywords)))
+        (error "Missing rest variable"))
+      (pop tail)
+      (setf kind :rest))
+    (when (eq (car tail) '&key)
+      (pop tail)
+      (setf kind :key)
+      (loop while (and tail (not (member (car tail) lambda-list-keywords))) do
+        (let* ((spec (pop tail)) (head (if (consp spec) (car spec) spec)))
+          (push (if (consp head) (car head) (intern (symbol-name head) :keyword)) keys)))
+      (when (eq (car tail) '&allow-other-keys)
+        (pop tail)
+        (setf kind :allow)))
+    (when (and tail (not (eq (car tail) '&aux))) (error "Invalid method parameters"))
+    (list optional kind (nreverse keys))))
+
+(defun check-method-signature (name generic method)
+  (unless (and (= (first generic) (first method))
+               (eq (null (second generic)) (null (second method)))
+               (or (member (second method) '(:rest :allow))
+                   (every (lambda (key) (member key (third method))) (third generic))))
+    (error "Incongruent method lambda list for ~S" name)))
+
+;; The compiler and the loaded file may see different definitions. Keep
+;; one mutable plan per compile-time generic so saved function objects
+;; and recursive calls observe subsequent method replacements.
+(defun install-helper-generic (s plan)
+  (let* ((name (generic-plan-name plan))
+         (state (generic-plan-state plan))
+         (dispatch (mop-symbol s "%DISPATCH"))
+         (publish (session-function-publisher s)))
+    (if publish
+        ;; Application function cells require an immutable native entry.
+        ;; Its literal pool roots the live plan across method replacement.
+        (let* ((args (gensym))
+               (form `(lambda (&rest ,args)
+                        (,dispatch ',name (car ',state) (cdr ',state) ,args))))
+          (let ((entry (funcall (session-helper-installer s) s form nil)))
+            (funcall publish s name entry)
+            (funcall (gethash (mop-symbol s "%REGISTER-GENERIC") (session-helpers s))
+                     entry state)))
+        (let* ((invoke (gethash dispatch (session-helpers s)))
+               (link (gethash name (session-helper-links s)))
+               (fn (lambda (&rest args)
+                     (funcall invoke name (car state) (cdr state) args))))
+          (setf (gethash name (session-helpers s)) fn)
+          (when link (setf (car link) fn))))
+    (setf (gethash name (session-helper-generics s)) plan)))
+
+(defun resident-generic-plan (s name)
+  ;; Adopt the linked entry's mutable state. Replacing the callable would
+  ;; strand captured functions and discard the linked methods.
+  (when (session-function-publisher s)
+    (let* ((fn (handler-case (fdefinition name) (undefined-function () nil)))
+           (state (and fn (funcall (gethash (mop-symbol s "%GENERIC-STATE")
+                                            (session-helpers s)) fn))))
+      (when state
+        (setf (gethash name (session-helper-generics s))
+              (make-generic-plan :name name :arity (length (cddr state)) :state state))))))
+
+(defun ensure-generic-plan (s name args signature explicit early)
+  (let* ((w (session-world s))
+         (plan (if early (or (gethash name (session-helper-generics s))
+                             (resident-generic-plan s name))
+                   (find name (world-generics w) :key #'generic-plan-name :test #'equal))))
+    (unless plan
+      ;; An implicit generic inherits arity but no method-specific keys.
+      (let ((initial (list (first signature)
+                           (if (eq (second signature) :allow) :key (second signature)) nil))
+            (order (loop for i below (length args) collect i)))
+        (setf plan (make-generic-plan :name name :arity (length args)
+                                      :state (list* nil initial order))))
+      (if early (install-helper-generic s plan) (push plan (world-generics w))))
+    (unless (= (generic-plan-arity plan) (length args))
+      (error "Incongruent method lambda list for ~S" name))
+    (if explicit
+        (progn
+          (dolist (row (generic-plan-methods plan))
+            (check-method-signature name signature (fourth row)))
+          (setf (car (cdr (generic-plan-state plan))) signature))
+        (check-method-signature name (generic-plan-signature plan) signature))
+    (unless early (setf (gethash name (session-functions s)) t))
+    plan))
+
+(defun method-specializer (s spec)
+  (cond ((and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
+         (let ((form (second spec)))
+           (unless (known-constant-p s form)
+             (unless (session-function-publisher s)
+               (error "Nonconstant EQL specializer ~S" form))
+             (return-from method-specializer
+               (list 'eql (funcall (compile-helper s nil (list form) *source-environment*)))))
+           (list 'eql (cond ((consp form) (second form))
+                            ((symbolp form) (gethash form (session-constants s) form))
+                            (t form)))))
+        ((or (eq spec t) (eq spec (standard-name s "STANDARD-OBJECT"))
+             (assoc spec (world-class-plans (session-world s)))
+             (assoc spec (world-condition-plans (session-world s)))
+             (assoc spec (session-compile-conditions s))
+             (and (session-function-publisher s) (symbolp spec) (find-class spec nil))
+             (member spec (mapcar (lambda (name) (standard-name s name))
+                                   '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
+                                     "METHOD" "STANDARD-METHOD" "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
+                                     "STREAM" "PATHNAME" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"))))
+         spec)
+        (t (error "Unsupported class specializer ~S" spec))))
+
+(defun method-environment (s next)
+  ;; The continuation is lexical. A nested closure can retain it after
+  ;; the original method returns, including across another generic call.
+  (let ((env (copy-environment (checked-environment s *source-environment*))))
+    (push (cons (standard-name s "CALL-NEXT-METHOD")
+                (lambda (form environment)
+                  (declare (ignore environment))
+                  (list* (mop-symbol s "%CALL-NEXT") next (cdr form))))
+          (environment-macros env))
+    (push (cons (standard-name s "NEXT-METHOD-P")
+                (lambda (form environment)
+                  (declare (ignore environment))
+                  (when (cdr form) (error "NEXT-METHOD-P expects no arguments"))
+                  `(not (not ,next))))
+          (environment-macros env))
+    env))
+
+(defun install-method-row (s plan qualifier body specs signature early)
+  ;; Qualifiers and ordered specializers identify a method. Keep the
+  ;; private body identity distinct even when replacing a prior method.
+  (let ((method (when (and early (session-function-publisher s))
+                  (funcall (gethash (mop-symbol s "%METHOD-OBJECT") (session-helpers s))
+                           qualifier body specs signature))))
+    (setf (car (generic-plan-state plan))
+          (cons (list* qualifier body specs signature (when method (list method)))
+                (remove-if (lambda (row) (and (eq qualifier (first row))
+                                              (equal specs (third row))))
+                           (generic-plan-methods plan))))
+    method))
+
+(defun register-method (s name tail early)
+  (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
+         (lambda-list (pop tail))
+         (parameters (required-parameters lambda-list))
+         (extra (nthcdr (length parameters) lambda-list))
+         (signature (generic-signature extra))
+         ;; CLHS 7.6.4 checks keys once at dispatch. Preserve the actual
+         ;; argument list for &REST, including any :ALLOW-OTHER-KEYS pair.
+         (bindings (if (eq (second signature) :key)
+                       (let ((aux (member '&aux extra)))
+                         (append (ldiff extra aux) '(&allow-other-keys) aux))
+                       extra))
+         (args (loop for p in parameters collect (if (consp p) (first p) p)))
+         (plan (ensure-generic-plan s name args signature nil early))
+         (specs (loop for p in parameters
+                      collect (if (consp p)
+                                  (destructuring-bind (var type) p
+                                    (declare (ignore var))
+                                    (method-specializer s type))
+                                  t)))
+         (w (session-world s))
+         (body nil)
+         (next (gensym))
+         (*source-environment* (method-environment s next)))
+    (unless (member qualifier '(:primary :before :after :around))
+      (error "Unsupported method qualifier ~S" qualifier))
+    (when (and (stringp (first tail)) (rest tail)) (pop tail))
+    (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
+                       collect (pop tail))))
+      (let ((params (list* next (append args bindings)))
+            (forms (append decls
+                           (list (list* (standard-name s "BLOCK")
+                                        (if (consp name) (second name) name) tail)))))
+        (when (and (not early) (session-native-file-p s))
+          ;; Keep the lexical next-method continuation in scope while
+          ;; emitting the native body. LOAD attaches it to the live plan.
+          (record-action s (list :method (list name qualifier specs signature)
+                                 (list* 'lambda params forms)))
+          (return-from register-method nil))
+        (if early
+            (setf body (compile-helper s params forms *source-environment*))
+            (progn
+              (setf body (mop-symbol s (format nil "%METHOD-~D" (incf (world-method-count w)))))
+              (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
+    (install-method-row s plan qualifier body specs signature early)))
+
+(defun register-generic (s form early)
+  (destructuring-bind (op name parameters &rest options) form
+    (declare (ignore op))
+    (let* ((args (required-parameters parameters))
+           (signature (generic-signature (nthcdr (length args) parameters)))
+           (plan (ensure-generic-plan s name args signature t early))
+           (order (or (cdr (assoc :argument-precedence-order options)) args)))
+      (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
+                   (= (length order) (length args)) (null (set-exclusive-or args order)))
+        (error "Invalid argument precedence order for ~S" name))
+      (setf (cdr (cdr (generic-plan-state plan)))
+            (mapcar (lambda (arg) (position arg args)) order))
+      (when (and (not early) (session-native-file-p s))
+        (record-action s (list :generic (list name signature (generic-plan-order plan)))))
+      (dolist (option options)
+        (case (car option)
+          (:method (register-method s name (cdr option) early))
+          ((:documentation :argument-precedence-order))
+          (otherwise (error "Unsupported generic option ~S" option)))))))
+
+(defun initialization-plan (s)
+  ;; The standard primary accepts the complete argument list. Its &REST
+  ;; parameter does not make arbitrary keywords valid for MAKE-INSTANCE.
+  (let* ((name (standard-name s "INITIALIZE-INSTANCE"))
+         (plan (ensure-generic-plan s name '(object) '(0 :allow nil) t nil)))
+    (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t))))
+                  (generic-plan-methods plan))
+      (install-method-row s plan :primary (mop-symbol s "%STANDARD-INITIALIZE")
+                          '(t) '(0 :rest nil) nil))
+    plan))
+
+(defun slot-unbound-plan (s)
+  (let ((plan (ensure-generic-plan s (standard-name s "SLOT-UNBOUND")
+                                   '(class instance name) '(0 nil nil) t nil)))
+    (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t t t))))
+                  (generic-plan-methods plan))
+      (install-method-row s plan :primary (condition-symbol s "%STANDARD-SLOT-UNBOUND")
+                          '(t t t) '(0 nil nil) nil))
+    plan))
+
+(defun emit-generic-entry (s plan)
+  (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
+         (signature (generic-plan-signature plan))
+         (name (generic-plan-name plan))
+         (rest (when (or (plusp (first signature)) (second signature)) (gensym))))
+    (install-definition s
+      `(,(standard-name s "DEFUN")
+        ,(or (library-binding s name) name)
+        (,@args ,@(when rest (list '&rest rest)))
+         (,(mop-symbol s "%DISPATCH") ',name (car ',(generic-plan-state plan))
+           (cdr ',(generic-plan-state plan))
+           ,(cond ((null args) rest)
+                  (rest `(list* ,@args ,rest))
+                  (t `(list ,@args))))) nil t)))
+
+(defun emit-initialization-state (s)
+  (install-definition s
+    `(,(standard-name s "DEFUN") ,(mop-symbol s "%CONDITION-HIERARCHY") ()
+      ',(loop for (name . plan) in (reverse (world-condition-plans (session-world s)))
+              collect (list name (condition-plan-parents plan) (condition-plan-precedence plan))))
+    nil t)
+  (emit-generic-entry s (slot-unbound-plan s))
+  (install-definition s
+    `(,(standard-name s "DEFUN") ,(mop-symbol s "%INITIALIZATION-STATE") ()
+      ',(generic-plan-state (initialization-plan s))) nil t))
+
+(defun emit-generic-entries (s)
+  ;; Register before the cold image enumerates generic functions. The
+  ;; MOP unit emits the entry even for the incremental compiler.
+  (slot-unbound-plan s)
+  ;; The MOP library supplies the initialization entry and shares its
+  ;; method set with MAKE-INSTANCE for applicable keyword validation.
+  (dolist (plan (reverse (world-generics (session-world s))))
+    (unless (member (generic-plan-name plan)
+                    (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "SLOT-UNBOUND")))
+      (emit-generic-entry s plan))))
+
+(defun register-class (s form now loadp env)
+  (destructuring-bind (op name parents slots &rest options) form
+    (declare (ignore op))
+    (let* ((w (session-world s))
+           (root (standard-name s "STANDARD-OBJECT"))
+           (bases (or parents (list root)))
+           (seen nil) (rows nil) (methods nil))
+      (unless (and name (symbolp name) (not (assoc name (world-class-plans w)))
+                   (= (length bases) (length (remove-duplicates bases))))
+        (error "Invalid or duplicate class ~S" name))
+      (dolist (option options)
+        (unless (eq (car option) :documentation)
+          (error "Unsupported class option ~S" option)))
+      (dolist (slot slots)
+        (let* ((field (if (consp slot) (car slot) slot))
+               (attrs (and (consp slot) (cdr slot)))
+               (keys nil) (init nil) (allocation nil))
+          (unless (and (symbolp field) (not (member field seen)) (evenp (length attrs)))
+            (error "Invalid slot ~S" slot))
+          (push field seen)
+          (loop for (key value) on attrs by #'cddr do
+            (case key
+              (:initarg (push value keys))
+              (:initform
+               (when init (error "Duplicate initform for ~S" field))
+               (setf init `(function (lambda () ,value))))
+              ((:accessor :reader :writer)
+               (let ((object (gensym)) (arg (gensym))
+                     (read (standard-name s "SLOT-VALUE")) (store (standard-name s "SETF")))
+                 (unless (eq key :writer)
+                   (push (list value `(((,object ,name)) (,read ,object ',field))) methods))
+                 (unless (eq key :reader)
+                   (push (list (if (eq key :writer) value (list store value))
+                               `((,arg (,object ,name)) (,store (,read ,object ',field) ,arg))) methods))))
+              (:allocation
+               (when allocation (error "Duplicate allocation for ~S" field))
+               (unless (member value '(:class :instance))
+                 (error "Unsupported slot allocation ~S" value))
+               (setf allocation value))
+              ((:documentation :type))
+              (otherwise (error "Unsupported slot option ~S" key))))
+          (push `(list ',field ',(nreverse keys) ,init ,(eq allocation :class)) rows)))
+      (let* ((order (class-precedence name bases
+                      (lambda (base)
+                        (cond ((eq base root) (list t))
+                              ((eq base t) nil)
+                              (t (cdr (or (assoc base (world-class-plans w))
+                                          (error "Unknown superclass ~S" base))))))))
+             (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',order
+                        (list ,@(nreverse rows)))))
+        (push (cons name bases) (world-class-plans w))
+        (process-top-level s install now loadp env)
+        (dolist (method (nreverse methods))
+          (when (and now (session-helper-installer s))
+            (register-method s (first method) (second method) t))
+          (when loadp (register-method s (first method) (second method) nil)))))))

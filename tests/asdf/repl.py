@@ -1,0 +1,964 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Exercise the saved ASDF executable in a different directory with no tools."""
+import os
+from pathlib import Path
+import pty
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import zlib
+
+here = Path(__file__).resolve().parent
+binary = here.parents[1] / "target/release/egcl"
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    env = dict(PATH="/nonexistent", HOME=directory,
+               XDG_CONFIG_DIRS=str(work / "etc"), XDG_DATA_DIRS=str(work / "share"))
+    for name in ["egcl-asdf-probe.asd", "package.lisp", "consumer.lisp"]:
+        shutil.copyfile(here / name, work / name)
+
+    # The same movable executable must still dispatch runtime flags.
+    standalone = work / "renamed-egcl"
+    shutil.copy2(binary, standalone)
+    version = subprocess.run([standalone, "--version"], cwd=work, env=env, input="",
+                             text=True, capture_output=True, check=True, timeout=10)
+    manifest = tomllib.loads((here.parents[1] / "Cargo.toml").read_text())
+    expected = manifest["workspace"]["package"]["version"]
+    assert version.stdout.split()[:4] == ["Evergreen", "Common", "Lisp", expected], version
+    for flags in ([], ["--repl"]):
+        result = subprocess.run([standalone, *flags], cwd=work, env=env, text=True,
+                                input="(lisp-implementation-version)\n(asdf:asdf-version)\n", capture_output=True,
+                                check=True, timeout=10)
+        assert result.stdout.splitlines() == [f'"{expected}"', '"3.3.7"'], result
+        assert not result.stderr, result
+
+    def run(forms):
+        p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,
+                           capture_output=True, timeout=90)
+        assert p.returncode == 0 and not p.stderr, p
+        return p.stdout.splitlines()
+
+    # Installed callers must follow replacement and removal, including
+    # setter names, missing optional arguments, NIL values and rest tails.
+    assert run("""
+(defun link-me (&rest args) (values (length args) args))
+(defun link-client ()
+  (list (multiple-value-list (link-me))
+        (multiple-value-list (link-me nil))
+        (multiple-value-list (link-me 1 nil))
+        (multiple-value-list (link-me 1 nil 3 4 5 6 7))))
+(link-client)
+(defun link-me (&rest args) (values :again (length args)))
+(link-client)
+(fmakunbound 'link-me)
+(handler-case (link-client) (undefined-function () :gone))
+(defun link-me (&rest args) (values :back (length args)))
+(link-client)
+(defun (setf link-slot) (v x) (list v x))
+(defun link-write (v x) (funcall #'(setf link-slot) v x))
+(link-write nil 2)
+(defun (setf link-slot) (v x) (list x v))
+(link-write nil 2)
+(defun link-saved (n) (uiop/launch-program::%signal-to-exit-code n))
+(link-saved 7)
+(defun uiop/launch-program::%signal-to-exit-code (n) (- n 10))
+(link-saved 7)
+""") == [
+        "LINK-ME", "LINK-CLIENT", "((0 NIL) (1 (NIL)) (2 (1 NIL)) (7 (1 NIL 3 4 5 6 7)))",
+        "LINK-ME", "((:AGAIN 0) (:AGAIN 1) (:AGAIN 2) (:AGAIN 7))", "LINK-ME", ":GONE",
+        "LINK-ME", "((:BACK 0) (:BACK 1) (:BACK 2) (:BACK 7))",
+        "(SETF LINK-SLOT)", "LINK-WRITE", "(NIL 2)", "(SETF LINK-SLOT)", "(2 NIL)",
+        "LINK-SAVED", "135", "UIOP/LAUNCH-PROGRAM::%SIGNAL-TO-EXIT-CODE", "-3",
+    ]
+
+    # Reader macros run at compile time. A later process can load the
+    # resulting code without the source or the temporary readtable.
+    custom = work / "answer.lisp"
+    custom.write_text("(defun read-answer () #41?)\n")
+    assert run(r"""
+(let ((*readtable* (copy-readtable)))
+  (set-dispatch-macro-character #\# #\?
+    (lambda (s c n) (declare (ignore s c)) (1+ n)))
+  (compile-file "answer.lisp")
+  :compiled)
+""") == [":COMPILED"]
+    custom.unlink()
+    assert run('(load "answer.fasl")\n(read-answer)') == ["T", "42"]
+
+    # The resident REPL catches ERROR. Explicit debugger entry bypasses
+    # handlers and lets the hook select a restart before unwinding.
+    session = subprocess.run([binary], cwd=work, env=env, text=True, input="""
+(let ((*debugger-hook* (lambda (c h) (error "unexpected hook")))) (error "caught"))
+(restart-case
+    (let ((*debugger-hook* (lambda (c h) (invoke-restart 'resume))))
+      (invoke-debugger (make-condition 'simple-error :format-control "stop")))
+  (resume () 42))
+*debugger-hook*
+""", capture_output=True, timeout=90)
+    assert session.returncode == 0 and session.stderr.splitlines() == ["caught"], session
+    assert session.stdout.splitlines() == ["42", "NIL"], session
+
+    # Condition readers and class lookup must share an identity even
+    # when only the FASL survives into a new process.
+    pending = work / "pending.lisp"
+    pending.write_text("(define-condition pending (error) ((payload :reader read-payload)))")
+    run('(compile-file "pending.lisp")')
+    pending.unlink()
+    assert run("""(load "pending.fasl")
+(let ((c (make-condition 'pending)))
+  (handler-case (read-payload c)
+    (unbound-slot (x)
+      (list (eq c (unbound-slot-instance x)) (cell-error-name x)
+            (eq (class-of c) (find-class 'pending))))))
+""") == ["T", "(T PAYLOAD T)"]
+
+    output = run("""(list (*) (* -3) (* 4 -3 2 -1) (* -2 2305843009213693952)
+      (* 3/5 -2/7) (apply #'* '(2 3/2 4))
+      (let ((i 1)) (* (incf i) (incf i) i)))
+""")
+    assert output == ["(1 -3 24 -4611686018427387904 -6/35 12 18)"], output
+
+    # A registered private helper goes directly into the loaded call pool.
+    reads = work / "reads.lisp"
+    reads.write_text("""(defun head-list (x) (list (car x)))
+(defun tail-cell (x) (cdr x))
+(defun character-list (x) (list (code-char x)))
+(defun code-list (x) (list (char-code x)))
+(defun read-vector (v i) (svref v i))
+(defun below-two (x) (if (< x 2) x 2))
+(defun divide-two (x y) (/ x y))
+(defun add-two (x y) (+ x y))
+(defun divide-three (x y z) (/ x y z))
+(defun read-array (v i) (aref v i))
+(defun read-character (v i) (char v i))
+(defun set-letter (v i x) (setf (schar v i) x))
+(defun set-byte (v i x) (setf (aref v i) x))""")
+    run('(compile-file "reads.lisp")')
+    reads.unlink()
+    assert run("""(load "reads.fasl")
+(handler-case (below-two :bad)
+  (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(below-two 1/2)
+(handler-case (divide-two 1.0d300 1.0d-300)
+  (floating-point-overflow (c)
+    (list (arithmetic-error-operation c) (typep c 'arithmetic-error))))
+(handler-case (add-two (egcl-prim:bits-single #x7f800000) 1)
+  (floating-point-overflow () :wrong)
+  (arithmetic-error () :nonfinite))
+(handler-case (add-two 1 :bad)
+  (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+(handler-case (divide-three 12 3 0)
+  (arithmetic-error (c)
+    (list (typep c 'division-by-zero) (arithmetic-error-operation c)
+          (arithmetic-error-operands c))))
+(handler-case (head-list 42) (type-error (c) (type-error-datum c)))
+(handler-case (tail-cell :bad) (type-error (c) (type-error-expected-type c)))
+(handler-case (character-list -1) (type-error (c) (type-error-datum c)))
+(handler-case (code-list 42) (type-error (c) (type-error-expected-type c)))
+(handler-case (read-vector :wrong 0) (type-error (c) (type-error-datum c)))
+(handler-case (read-vector (vector 1 2) 2) (type-error (c) (type-error-expected-type c)))
+(handler-case (read-array :bad 0) (type-error (c) (type-error-expected-type c)))
+(handler-case (read-character "λ" :bad) (type-error (c) (type-error-datum c)))
+(handler-case (set-letter "abc" 0 0) (type-error (c) (type-error-expected-type c)))
+(let ((v (make-array 2 :element-type '(unsigned-byte 8) :initial-element 7)))
+  (handler-case (set-byte v 0 256) (type-error (c) (list (type-error-datum c) (aref v 0)))))
+""") == ["T", "(:BAD REAL)", "1/2", "(/ T)", ":NONFINITE", "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
+         "CHARACTER", "(256 7)"]
+
+    fixed = work / "fixed.lisp"
+    fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))
+""")
+    assert run('(progn (compile-file "fixed.lisp") :compiled)') == [":COMPILED"]
+    fixed.unlink()
+    output = run("""(load "fixed.fasl")
+(in-package :egcl.xc)
+(let* ((s (resident-session)) (w (session-world s))
+       (key (intern "%PUT" (world-hash-package w)))
+       (fn (gethash key (session-helpers s)))
+       (links (aref (nth-value 1 (loaded-core #'cl-user::store-one)) 0)))
+  (list (functionp fn) (length links) (eq fn (aref links 0))))
+""")
+    assert output[-1] == "(T 1 T)", output
+    # A similarly named user package still needs a late-bound call site.
+    output = run("""(defpackage #:egcl.xc.99999 (:use #:cl))
+(in-package #:egcl.xc.99999)
+(defun %put (x) (1+ x))
+(defun caller (x) (%put x))
+(defparameter *original* #'%put)
+(defun %put (x) (+ x 2))
+(list (caller 40) (funcall *original* 40))
+""")
+    assert output[-1] == "(42 41)", output
+
+    join = work / "join.lisp"
+    join.write_text("""(defun splice (a b) (nconc nil a nil b))
+""")
+    assert run('(progn (compile-file "join.lisp") :compiled)') == [":COMPILED"]
+    join.unlink()
+    output = run("""(load "join.fasl")
+(let* ((a (list 1)) (b (list 2)) (v (splice a b)))
+  (list (eq v a) (eq (cdr v) b) v (nconc) (nconc :only)))
+""")
+    assert output == ["T", "(T T (1 2) NIL :ONLY)"], output
+
+    # Compact and full-width names must retain exact spelling in a
+    # fresh process, including two distinct private symbols.
+    names = work / "names.lisp"
+    names.write_text("""(defun private-names () '(#:|aÿ| #:|aÿ| #:|λ🌲|))
+(defun literal-text () "Aÿλ🌲Z")""")
+    run('(compile-file "names.lisp")')
+    names.unlink()
+    assert run("""(load "names.fasl")
+(let ((v (private-names)))
+  (list (mapcar #'symbol-name v) (eq (first v) (second v))
+        (eq (third v) (third (private-names)))))
+(literal-text)
+""") == ["T", '(("aÿ" "aÿ" "λ🌲") NIL T)', '"Aÿλ🌲Z"']
+
+    # Share COPY across two actions as both data and an opcode. The
+    # second frame is too small even though the first action passed.
+    # Exercise the adjustable encoder output without packing it first.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (names (make-array 16 :adjustable t :fill-pointer 0))
+       (ids (make-hash-table :test #'equal)) (high (metadata-high-bytes)))
+  (flet ((action (homes)
+           (let* ((core (make-core-function :homes homes :operations '((1 :copy 0 1))))
+                  (body (vector #(:copy :other-data) (fasl-core-fields core)))
+                  (form (list :function :private-name (vector body)))
+                  (data (encode-metadata w (fasl-program form) ids)))
+             (decode-metadata nil data 0 (length data) high names))))
+    (let ((a (action 2)) (b (action 1)))
+      (check-fasl-core a 1 high)
+      (list (handler-case (progn (check-fasl-core b 1 high) nil) (error () t))
+            (coerce (aref (aref (aref (materialize-literal w a t) 2) 0) 0) 'list)))))
+""")
+    assert output[-1] == "(T (:COPY :OTHER-DATA))", output
+
+    # A method descriptor takes four fields even when qualifiers are NIL.
+    # LIST must not escape its group, consume the wrong number of fields,
+    # or cross the body boundary. Check the wire program independently.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (root (fasl-program (list :method '(inspect nil (panel) (x)) #(1 2))))
+       (code (aref root 1)))
+  (flet ((valid ()
+           (let* ((data (encode-metadata w root (make-hash-table :test #'equal)))
+                  (names (make-array 16 :adjustable t :fill-pointer 0))
+                  (nodes (decode-metadata nil data 0 (length data) (metadata-high-bytes) names)))
+             (handler-case (check-fasl-program nodes 2) (error () nil)))))
+    (list (coerce code 'list) (valid)
+          (progn (setf (aref code 4) 19) (valid))
+          (progn (setf (aref code 4) 20 (aref code 5) 0) (valid)))))
+""")
+    assert output[-1] == "((0 1 2 3 20 32 32 71) :METHOD NIL NIL)", output
+
+    # Fill four complete entry pages from ordered keys. Keep self-references
+    # through GC, then reuse a deleted slot and force ordinary table growth.
+    output = run("""(in-package :egcl.xc)
+(let ((w (session-world (resident-session)))
+      (nodes (make-array 1025)) (edges (make-array 2048 :initial-element 0)))
+  (dotimes (i 1024)
+    (setf (aref nodes (1+ i)) (- i 512) (aref edges (+ i i)) (1+ i)))
+  (loop for test in '(eq eql equal equalp) for id from 0 collect
+    (progn
+      (setf (aref nodes 0) (list :table id edges))
+      (let ((table (materialize-literal w nodes)))
+        (dotimes (i 300000) (cons i i))
+        (and (eq test (hash-table-test table))
+             (loop for k from -512 below 512 always (eq table (gethash k table)))
+             (remhash -1 table)
+             (progn (setf (gethash 512 table) 7 (gethash 513 table) 8) t)
+             (= 1025 (hash-table-count table)) (= 7 (gethash 512 table))
+             (= 8 (gethash 513 table)) (not (gethash -1 table))
+             (eq table (gethash -512 table)))))))
+(let ((w (session-world (resident-session))))
+  (loop for key in '(0 -1 :bad) collect
+    (handler-case
+        (progn (materialize-literal w (vector '(:table 1 #(1 0 2 0)) 0 key) t) nil)
+      (error () t))))
+""")
+    assert output[-2:] == ["(T T T T)", "(T T T)"], output
+
+    # Simulate a detached entry without mutating a protected package.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (name "EGCL-REINTERN-ON-LOAD")
+       (node (list :keyword name nil)))
+  (flet ((resolve () (materialize-literal w (vector node) t)))
+    (let* ((old (resolve)) (same (resolve)))
+      (setf (gethash name (world-keywords w)) (make-symbol name))
+      (let ((new (resolve)))
+        (list (eq old same) (eq old new)
+              (eq new (find-symbol name "KEYWORD"))
+              (eq new (gethash name (world-keywords w))))))))
+""")
+    assert output[-1] == "(T T T T)", output
+
+    # Start a fresh process without source. Keep two generations alive
+    # across nursery collections and optimize the original by identity.
+    source = work / "retained.lisp"
+    source.write_text("(defun retained (n) (if n (+ n (abs -2)) '#:private))")
+    run('(compile-file "retained.lisp")')
+    source.unlink()
+    assert run("""
+(load "retained.fasl")
+(defparameter *first* #'retained)
+(load "retained.fasl")
+(dotimes (i 300000) (cons i i))
+(let ((old (egcl.xc::loaded-core *first*)))
+  (setf (car (egcl.xc::core-function-operations old)) nil))
+(multiple-value-bind (core pools) (egcl.xc::loaded-core *first*)
+  (let* ((machine (egcl.xc::build-selected-ssa core 1 1))
+         (bytes (coerce (egcl.xc::emit-selected-stack machine) 'simple-vector))
+         (optimized (egcl-prim:install-code bytes pools)))
+    (list (eq *first* #'retained)
+          (eq (funcall *first* nil) (retained nil))
+          (eq (funcall *first* nil) (funcall optimized nil))
+          (funcall optimized 40))))
+""") == ["T", "*FIRST*", "T", "NIL", "NIL", "(NIL NIL T 42)"]
+
+    # An interactive DEFUN has no FASL. Keep its private literal and
+    # links through redefinition, then run assigned T2 for the old body.
+    assert run("""
+(defun interactive-old (n) (if n (+ n (abs -2)) '#:private))
+(defparameter *interactive-old* #'interactive-old)
+(defun interactive-old (n) (if n (- n 2) '#:private))
+(dotimes (i 300000) (cons i i))
+(let ((old (egcl.xc::loaded-core *interactive-old*)))
+  (setf (car (egcl.xc::core-function-operations old)) nil))
+(multiple-value-bind (core pools) (egcl.xc::loaded-core *interactive-old*)
+  (let* ((machine (egcl.xc::build-assigned-machine core 1 1))
+         (bytes (coerce (egcl.xc::emit-assigned-x64 machine) 'simple-vector))
+         (optimized (egcl-prim:install-code bytes pools)))
+    (list (egcl.xc::core-function-name core)
+          (eq (funcall *interactive-old* nil) (interactive-old nil))
+          (eq (funcall *interactive-old* nil) (funcall optimized nil))
+          (funcall optimized 40) (interactive-old 40))))
+""") == ["INTERACTIVE-OLD", "*INTERACTIVE-OLD*", "INTERACTIVE-OLD",
+        "NIL", "NIL", "(INTERACTIVE-OLD NIL T 42 38)"]
+
+    for name, message in [("ASDF/UPGRADE::ASDF-VERSION", "no retained Core"),
+                          ("NO-SUCH-FUNCTION", "unknown linked definition")]:
+        p = subprocess.run([binary], cwd=work, env=dict(env, EGCL_FORCE_T2=name),
+                           text=True, input="42\n", capture_output=True, timeout=90)
+        assert p.returncode != 0 and not p.stdout and message in p.stderr, p
+
+    output = run('''(asdf:asdf-version)
+(values (+ 2
+  3) 42) (namestring *default-pathname-defaults*)
+:quit
+(error "unreachable")
+''')
+    assert output == ['"3.3.7"', '5', '42', f'"{directory}/"'], output
+    output = run('''(defun bump (x) (+ x 1))
+(progn (bump 1) (bump 41))
+(list * ** (typep (random 5) 'fixnum))
+''')
+    assert output == ["BUMP", "42", "(42 BUMP T)"], output
+    output = run(r"""(let ((h (make-hash-table :test #'equalp)))
+  (setf (gethash '("Sun") h) 42)
+  (gethash (list (vector #\s #\U #\N)) h))
+""")
+    assert output == ["42", "T"], output
+    # Independent string keys must still match after the table grows.
+    output = run("""(let ((h (make-hash-table :test #'equal :size 1))
+      (s "Héλ🌲-a-long-name-that-wraps-the-hash"))
+  (setf (gethash "" h) 2 (gethash s h) 40)
+  (dotimes (i 64) (setf (gethash i h) i))
+  (list (+ (gethash (make-string 0) h) (gethash (copy-seq s) h))
+        (gethash (string-upcase s) h)))
+""")
+    assert output == ["(42 NIL)"], output
+    # The largest supported size hint used to overflow a single entry
+    # vector's 32-bit word count. A miss must tolerate an absent page.
+    output = run("""(let ((h (make-hash-table :size 2147483648)))
+  (setf (gethash 0 h) 42 (gethash 2147483647 h) 99)
+  (list (hash-table-size h) (gethash 0 h) (gethash 2147483647 h)
+        (gethash 1000000 h :absent) (hash-table-count h)))
+""")
+    assert output == ["(2147483648 42 99 :ABSENT 2)"], output
+    # Bounded EQUAL hashing cannot see the final element, so entry 256
+    # links back across a page boundary to entry 255.
+    output = run("""(let ((h (make-hash-table :test 'equal :size 512)))
+  (dotimes (i 257) (setf (gethash (list 1 2 3 4 5 6 7 i) h) i))
+  (list (remhash '(1 2 3 4 5 6 7 255) h)
+        (gethash '(1 2 3 4 5 6 7 255) h :gone)
+        (gethash '(1 2 3 4 5 6 7 256) h)
+        (gethash '(1 2 3 4 5 6 7 254) h)))
+""")
+    assert output == ["(T :GONE 256 254)"], output
+    # Exercise hole reuse, growth and enumeration.
+    output = run("""(let ((h (make-hash-table :size 1024)) (total 0))
+  (dotimes (i 1024) (setf (gethash i h) i))
+  (dolist (i '(0 255 256 511 512 1023)) (assert (remhash i h)))
+  (dolist (i '(512 0 255 511 1023 256)) (setf (gethash i h) i))
+  (setf (gethash 1024 h) 1024)
+  (maphash (lambda (k v) (assert (= k v)) (incf total v)) h)
+  (list (hash-table-size h) total (hash-table-count (clrhash h))
+        (gethash 256 h :gone) (progn (setf (gethash nil h) 5) (gethash nil h))))
+""")
+    assert output == ["(2048 524800 0 :GONE 5)"], output
+    output = run("""(defgeneric demo (x))
+(list (type-of *) (eq * (fdefinition 'demo)) (typep * 'generic-function) (typep * 'standard-object))
+(defmethod demo :before ((x integer)) x)
+(list (type-of *) (typep * 'method) (method-qualifiers *) (eq * (find-method #'demo '(:before) (list (find-class 'integer)))))
+(defmethod demo ((x integer)) (+ x 1))
+(list (method-qualifiers *) (eq * (find-method #'demo nil (list (find-class 'integer)))) (demo 41))
+(find-method #'demo nil (list (find-class 'string)) nil)
+(defmethod classify ((m method)) :method)
+(defmethod classify ((m generic-function)) :generic)
+(list (classify *) (classify #'classify))
+(defun captured () 1)
+(defparameter *old* #'captured)
+(defun captured () 2)
+(list (funcall *old*) (captured))
+""")
+    assert output == [
+        "#<STANDARD-GENERIC-FUNCTION>", "(STANDARD-GENERIC-FUNCTION T T T)",
+        "#<STANDARD-METHOD>", "(STANDARD-METHOD T (:BEFORE) T)",
+        "#<STANDARD-METHOD>", "(NIL T 42)", "NIL",
+        "#<STANDARD-METHOD>", "#<STANDARD-METHOD>", "(:METHOD :GENERIC)",
+        "CAPTURED", "*OLD*", "CAPTURED", "(1 2)",
+    ], output
+    output = run("""(list array-dimension-limit array-total-size-limit)
+(list cl:char-code-limit (constantp 'char-code-limit) (char-code (code-char (1- char-code-limit))))
+(list (endp nil) (endp '(1 . 2))
+      (handler-case (endp 17) (type-error (c) (type-error-datum c))))
+""")
+    assert output == ["(4294967294 4294967294)", "(1114112 T 1114111)", "(T NIL 17)"], output
+
+    output = run("""(define-condition my-reader-error (simple-error reader-error) ())
+(handler-case (error 'my-reader-error :stream *standard-input* :format-control "bad")
+  (reader-error (c) (list (typep c 'parse-error) (typep c 'stream-error) (eq (stream-error-stream c) *standard-input*))))
+(handler-case (error 'program-error) (program-error () 42))
+""")
+    assert output[-2:] == ["(T T T)", "42"], output
+
+    # Read through the public reader, the REPL and a source-free FASL.
+    output = run("""(egcl-prim:single-bits (read-from-string "-0.0E0"))
+(egcl-prim:single-bits 1.000000059604644775390625s0)
+(egcl-prim:single-bits 1.000000059604644775390626f0)
+(egcl-prim:single-bits 1.000000178813934326171875f0)
+(egcl-prim:double-low 5d-324)
+(egcl-prim:double-high 1.7976931348623157L308)
+(let ((*read-default-float-format* 'double-float))
+  (egcl-prim:double-low (read-from-string "0.1")))
+""")
+    assert output == ["2147483648", "1065353216", "1065353217", "1065353218",
+                      "1", "2146435071", "2576980378"], output
+    output = run("""-0.0d0
+5d-324
+1.7976931348623157d308
+(format nil "~A ~S" 1.5s0 1.d0)
+(let ((*read-default-float-format* 'double-float))
+  (format nil "~S ~S" 0.1f0 0.1d0))
+(egcl-prim:single-bits (read-from-string (format nil "~S" -0.0f0)))
+(egcl-prim:double-low (read-from-string (format nil "~A" 0.1d0)))
+""")
+    assert output == ["-0.0d0", "5.0d-324", "1.7976931348623157d308",
+                      '"1.5 1.0d0"', '"0.1f0 0.1"', "2147483648", "2576980378"], output
+    output = run("""(defmacro splice-values (forms) ``(1 ,,@forms . 5))
+(splice-values ())
+(splice-values ((+ 1 1) 3 4))
+""")
+    assert output[-2:] == ["(1 . 5)", "(1 2 3 4 . 5)"], output
+    output = run("""(loop while t do (return 42))
+(+ 2 (loop while t do (return 40)))
+(multiple-value-list (loop while t do (return (values 1 2))))
+(block nil (loop while t do (return 1)) 42)
+(loop for i below 5 do (when (= i 2) (return i)) finally (return 8))
+(dotimes (i 5) (when (= i 2) (return i)))
+(loop while nil do (return 1))
+""")
+    assert output == ["42", "42", "(1 2)", "42", "2", "2", "NIL"], output
+    # A rank-one array's capacity can exceed its active sequence length.
+    output = run("""(let ((a (make-array 4 :fill-pointer 1 :initial-element 0)))
+  (list (array-dimensions a) (length a) (setf (row-major-aref a 3) 17)
+        (row-major-aref a 3) (length a)))
+(let ((a (make-array 2 :element-type '(unsigned-byte 8))) (i -1))
+  (setf (row-major-aref a (incf i)) (+ i 255))
+  (list (aref a 0) i))
+(let ((s (make-string 2 :initial-element #\\a)))
+  (setf (row-major-aref s 1) #\\λ)
+  (list s (funcall #'row-major-aref s 0)))
+""")
+    assert output == ["((4) 1 17 17 1)", "(255 0)", '("aλ" #\\a)'], output
+    output = run("""(let* ((a (make-array 3 :adjustable t :fill-pointer t :initial-element 1))
+       (v (make-array '(2) :displaced-to a :displaced-index-offset 1))
+       (w (make-array 1 :displaced-to v)))
+  (vector-push-extend 2 a)
+  (setf (aref w 0) 9)
+  (multiple-value-bind (base offset) (array-displacement v)
+    (list (eq a base) offset (aref a 1) (array-total-size v)
+          (eq v (array-displacement w)) (multiple-value-list (array-displacement a)))))
+(let* ((s (make-array 4 :element-type 'character :initial-element #\\a :fill-pointer 1))
+       (v (make-array 3 :element-type 'character :displaced-to s :displaced-index-offset 1
+                        :fill-pointer 2)))
+  (setf (char v 0) #\\λ)
+  (list v (char s 1) (length s) (array-total-size v)))
+""")
+    assert output == ["(T 1 9 2 T (NIL 0))", '("λa" #\\λ 1 3)'], output
+    output = run("""(let ((xs (list 1 2)) (i -1))
+  (list (setf (elt xs (incf i)) (+ 10 i)) i xs))
+(let ((a (vector 1 2)) (b (list 3 4)))
+  (rotatef (elt a 1) (elt b 0))
+  (list (elt a 1) b))
+(let ((a (make-array 4 :fill-pointer 1 :initial-element 0)))
+  (list (handler-case (setf (elt a 1) 7) (type-error () :bounds))
+        (aref a 1)))
+(handler-case (elt (list 1) 1) (type-error () :bounds))
+(defun sequence-kind (x)
+  (declare (sequence x))
+  (typep x 'sequence))
+(list (sequence-kind nil) (sequence-kind "x") (typep 3 'sequence))
+""")
+    assert output == ["(10 0 (10 2))", "(3 (2 4))", "(:BOUNDS 0)", ":BOUNDS",
+                      "SEQUENCE-KIND", "(T T NIL)"], output
+    output = run("""(deftype scalar-char () 'character)
+(deftype byte-alias () '(unsigned-byte 8))
+(let* ((n 0) (a (make-array 3 :element-type 'byte-alias))
+       (b (make-array 2 :element-type 'byte-alias :displaced-to a))
+       (c (make-array 3 :element-type 'byte-alias :fill-pointer 1))
+       (d (make-array 3 :element-type 'byte-alias :adjustable t)))
+  (list (typep (progn (incf n) a) '(simple-array byte-alias (3))) n
+        (typep b '(simple-array byte-alias (*))) (typep b '(array byte-alias 1))
+        (typep c '(vector byte-alias 3)) (typep c '(simple-array * (*)))
+        (typep d 'simple-array) (typep a '(simple-array t (*)))
+        (typep "abc" '(simple-array scalar-char (*))) (typep "abc" '(vector scalar-char 2))
+        (typep 3 '(simple-array * (*)))))
+""")
+    assert output == ["SCALAR-CHAR", "BYTE-ALIAS", "(T 1 NIL T T NIL NIL NIL T NIL NIL)"], output
+    output = run("""(defun code-in-range (x) (typep x '(mod 1114112)))
+(mapcar #'code-in-range '(-1 0 1114111 1114112 nil))
+(locally (let ((x 0)) (declare (type (mod 1) x)) (typep x '(mod 1))))
+""")
+    assert output == ["CODE-IN-RANGE", "(NIL T T NIL NIL)", "T"], output
+    derived = work / "derived.lisp"
+    derived.write_text("""(deftype axis-index (&optional (limit 8))
+  `(integer 0 (,limit)))
+(deftype small-index () '(axis-index 4))
+""")
+    assert run('(progn (compile-file "derived.lisp") :compiled)\n') == [":COMPILED"]
+    derived.unlink()
+    output = run("""(load "derived.fasl")
+(defun index-value (x y z)
+  (declare (type small-index x) (type (integer 1) y) (type (or fixnum null) z))
+  (list x y z))
+(index-value 3 1 nil)
+(list (typep 3 'small-index) (typep 4 'small-index)
+      (typep 7 'axis-index) (typep 8 '(or null axis-index)))
+""")
+    assert output == ["T", "INDEX-VALUE", "(3 1 NIL)", "(T NIL T NIL)"], output
+    output = run("""(defun byte-kinds (n)
+  (list (typep n 'unsigned-byte) (typep n '(unsigned-byte))
+        (typep n '(unsigned-byte *)) (typep n 'signed-byte)
+        (typep n '(signed-byte)) (typep n '(signed-byte *))
+        (typep n '(unsigned-byte 8)) (typep n '(signed-byte 8))))
+(defun byte-sum (a b)
+  (declare (type unsigned-byte a) (type signed-byte b))
+  (+ a b))
+(byte-sum 300 -1)
+(byte-kinds -1)
+(byte-kinds 0)
+(byte-kinds 256)
+(byte-kinds nil)
+(defun dynamic-kind (n kind) (typep n kind))
+(list (dynamic-kind 7 'unsigned-byte) (dynamic-kind -1 '(unsigned-byte *))
+      (dynamic-kind -1 '(signed-byte)) (dynamic-kind nil 'signed-byte))
+""")
+    assert output == ["BYTE-KINDS", "BYTE-SUM", "299", "(NIL NIL NIL T T T NIL T)",
+                      "(T T T T T T T T)", "(T T T T T T NIL NIL)",
+                      "(NIL NIL NIL NIL NIL NIL NIL NIL)", "DYNAMIC-KIND", "(T NIL T NIL)"], output
+    conditions = work / "conditions.lisp"
+    conditions.write_text("""(defun recover ()
+  (restart-case
+      (handler-bind ((error (lambda (c) (declare (ignore c)) (invoke-restart 'retry))))
+        (error "retry"))
+    (retry () :recovered)))
+(defun caught () (handler-case (error "bad") (error () :caught)))
+""")
+    assert run('(progn (compile-file "conditions.lisp") :compiled)') == [":COMPILED"]
+    conditions.unlink()
+    output = run('(load "conditions.fasl")\n(caught)\n(recover)\n')
+    assert output == ["T", ":CAUGHT", ":RECOVERED"], output
+    parent = work / "parent.lisp"
+    parent.write_text("""(define-condition parent-error (error)
+  ((reason :initarg :reason :reader error-reason :initform (+ 30 12)))
+  (:report (lambda (c s) (format s "Reason ~D" (error-reason c)))))
+""")
+    assert run('(progn (compile-file "parent.lisp") :compiled)') == [":COMPILED"]
+    parent.unlink()
+    child = work / "child.lisp"
+    child.write_text("(define-condition child-error (parent-error) ())\n")
+    output = run("""(load "parent.fasl")
+(handler-case (error 'parent-error) (parent-error (c) (error-reason c)))
+(progn (compile-file "child.lisp") :compiled)
+""")
+    assert output == ["T", "42", ":COMPILED"], output
+    child.unlink()
+    output = run("""(load "parent.fasl")
+(load "child.fasl")
+(handler-case (error 'child-error) (parent-error (c) (error-reason c)))
+(error-reason (make-condition 'child-error :reason 17))
+""")
+    assert output == ["T", "T", "42", "17"], output
+    methods = work / "methods.lisp"
+    methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
+(defgeneric inspect-panel (p))
+(defmethod inspect-panel ((p panel)) (panel-x p))
+(defmethod inspect-panel :around ((p panel)) (1+ (call-next-method)))
+(defparameter *panel* (make-instance 'panel :x 40))
+(defparameter *at-load* (inspect-panel *panel*))
+""")
+    assert run('(progn (compile-file "methods.lisp") :compiled)') == [":COMPILED"]
+    methods.unlink()
+    output = run("""(load "methods.fasl")
+*at-load*
+(setf (panel-x *panel*) 41)
+(inspect-panel *panel*)
+(defparameter *saved-inspect* #'inspect-panel)
+(progn (defmethod inspect-panel ((p panel)) 99) (funcall *saved-inspect* *panel*))
+""")
+    assert output == ["T", "41", "41", "42", "*SAVED-INSPECT*", "100"], output
+    init = work / "initialize.lisp"
+    shutil.copyfile(here.parent / "selfhost/initialize.lisp", init)
+    assert run('(progn (compile-file "initialize.lisp") :compiled)') == [":COMPILED"]
+    init.unlink()
+    output = run("""(defparameter *init* #'initialize-instance)
+(load "initialize.fasl")
+(main)
+(typep *init* 'generic-function)
+(let ((m (make-instance 'meter))) (funcall *init* m :delta 4) (reading m))
+""")
+    assert output == ["*INIT*", "T",
+                      "(:INVALID 13 22 (:AROUND NIL :DEFAULT :AFTER :DONE :AROUND NIL :AFTER :DONE))",
+                      "T", "14"], output
+    constants = work / "constants.lisp"
+    constants.write_text("""(defconstant +unit+ 7)
+(defconstant +answer+ (* 6 +unit+))
+(defconstant +empty+ nil)
+(defconstant +known+ (constantp '+unit+))
+(defun use-answer () (list +answer+ +empty+ +known+))
+""")
+    output = run("""(progn (compile-file "constants.lisp") :compiled)
+(list (constantp '+answer+) (boundp '+answer+))
+""")
+    assert output == [":COMPILED", "(NIL NIL)"], output
+    constants.unlink()
+    output = run("""(load "constants.fasl")
+(use-answer)
+(list (constantp '+answer+) (symbol-value '+answer+) +answer+
+      (boundp '+empty+) (constantp '+empty+))
+(load "constants.fasl")
+(defconstant +direct+ 23)
+(list (boundp '+direct+) (symbol-value '+direct+))
+""")
+    assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
+    output = run("""(let ((v (make-array 4 :element-type '(unsigned-byte 8)
+                            :initial-contents '(0 127 128 255))))
+  (with-open-file (s "packed" :direction :output :element-type '(unsigned-byte 8))
+    (eq v (write-sequence v s))))
+(with-open-file (s "packed" :element-type '(unsigned-byte 8))
+  (let ((v (make-array 6 :element-type '(unsigned-byte 8) :initial-element 9)))
+    (list (read-byte s) (read-sequence v s :start 1 :end 3)
+          (file-position s) (read-sequence v s :start 3)
+          (read-sequence v s :start 2) (coerce v 'list))))
+""")
+    assert output == ["T", "(0 3 3 4 2 (9 127 128 255 9 9))"], output
+    assert (work / "packed").read_bytes() == bytes([0, 127, 128, 255])
+    # Check both sides of the Adler reduction boundary, the largest
+    # byte sum, and carry across successive blocks with a partial tail.
+    block = 65536
+    payloads = [b"\xff" * n for n in (0, 1, block - 1, block, block + 1, 2 * block)]
+    payloads.append(bytes(range(256)) * 513 + b"tail")
+    forms = []
+    for i, data in enumerate(payloads):
+        (work / f"block-{i}").write_bytes(data)
+        forms.append(f"""(with-open-file (s "block-{i}" :element-type '(unsigned-byte 8))
+  (let ((v (make-array {len(data)} :element-type '(unsigned-byte 8))))
+    (assert (= (read-sequence v s) {len(data)}))
+    (egcl.xc::fasl-checksum v)))""")
+    # An adjustable input's fill pointer excludes unused capacity.
+    forms.append("""(egcl.xc::fasl-checksum
+  (make-array 70000 :adjustable t :fill-pointer 65537 :initial-element 255))""")
+    output = run("\n".join(forms) + "\n")
+    assert output == [str(zlib.adler32(data)) for data in [*payloads, b"\xff" * 65537]], output
+    # Section lengths, standalone counts and octets share one packed buffer.
+    # Exclude spare capacity from both the section table and its contents.
+    output = run("""(let ((parts (make-array 8 :adjustable t :fill-pointer 0)))
+  (assert (zerop (length (egcl.xc::pack-fasl-sections parts))))
+  (vector-push-extend (make-array 9 :adjustable t :fill-pointer 2 :initial-element 255) parts)
+  (vector-push-extend 16909060 parts)
+  (vector-push-extend #() parts)
+  (coerce (egcl.xc::pack-fasl-sections parts) 'list))
+""")
+    assert output == ["(2 0 0 0 255 255 4 3 2 1 0 0 0 0)"], output
+    # The T1 object path copies simple octets across bounded chunks.
+    output = run("""(let* ((v (make-array 8193 :element-type '(unsigned-byte 8)
+                                      :initial-element 17))
+       (parts (vector 1 v 2)))
+  (setf (aref v 4095) 128 (aref v 4096) 129 (aref v 8192) 255)
+  (let ((out (egcl.xc::pack-fasl-sections parts)))
+    (setf (aref v 0) 42)
+    (list (length out) (aref out 0) (aref out 4) (aref out 5)
+          (aref out 8) (aref out 4103) (aref out 4104)
+          (aref out 8200) (aref out 8201))))
+""")
+    assert output == ["(8205 1 1 32 17 128 129 255 2)"], output
+    # Exercise the wire codec independently of opcode arities. Check the
+    # immediate cutoff, shared private labels and dictionary overflow.
+    output = run("""(in-package :egcl.xc)
+(let* ((label (make-symbol "L")) (op (list 32767 :label label 32768 label -1))
+       (fields (fasl-core-fields (make-core-function :operations (list op))))
+       (words (aref fields 4)))
+  (list (length (cdr words))
+        (equal (coerce (fasl-core-words (car words) (cdr words)) 'list)
+               (cons (length op) op))))
+(let* ((op (loop for i from 32768 below 65537 collect i))
+       (fields (fasl-core-fields (make-core-function :operations (list op)))))
+  (list (simple-vector-p (aref fields 4)) (length (aref fields 4))))
+""")
+    assert output[-2:] == ["(4 T)", "(T 32770)"], output
+    # Bounded copies include overlap, exact ends and failure without mutation.
+    output = run("""(let ((v (make-array 4097 :element-type '(unsigned-byte 8) :initial-element 1)))
+  (setf (aref v 0) 42)
+  (list (eq v (egcl-prim:copy-octets v 1 v 0 4096))
+        (aref v 1) (aref v 2)
+        (eq v (egcl-prim:copy-octets v 4097 v 4097 0))
+        (egcl-prim:copy-octets v 0 v 0 4097)
+        (egcl-prim:copy-octets v 0 v 2 4096)
+        (egcl-prim:copy-octets v 2 v 0 4096)
+        (egcl-prim:copy-octets v -1 v 0 1)
+        (egcl-prim:copy-octets v 0 #(1) 0 1)
+        (aref v 0)))
+""")
+    assert output == ["(T 42 1 T NIL NIL NIL NIL NIL 42)"], output
+    # Check byte order, unaligned access across a block boundary, and
+    # that the logical end excludes the backing allocation's padding.
+    output = run("""(let ((v (make-array 17 :element-type '(unsigned-byte 8) :initial-element 0))
+      (a (make-array 2 :element-type '(unsigned-byte 8) :adjustable t)))
+  (setf (aref v 15) 52 (aref v 16) 18)
+  (list (egcl-prim:u16le v 0) (egcl-prim:u16le v 14) (egcl-prim:u16le v 15)
+        (egcl-prim:u16le v 16) (egcl-prim:u16le v -1) (egcl-prim:u16le v nil)
+        (egcl-prim:u16le a 0) (egcl-prim:u16le #(1 2) 0)))
+""")
+    assert output == ["(0 13312 4660 NIL NIL NIL NIL NIL)"], output
+    # Chaining a partial block must respect the exact range and seed.
+    output = run("""(let ((v (make-array 65537 :element-type '(unsigned-byte 8) :initial-element 255)))
+  (list (egcl-prim:adler32-block v 1 65537 305419896)
+        (egcl-prim:adler32-block v 65537 65537 4294967295)))
+""")
+    seed = 305419896
+    assert output == [f"({zlib.adler32(bytes([255]) * block, seed)} 4294967295)"], output
+    rejected = ["v -1 1 1", "v 8 7 1", "v 65537 65538 1", "v 0 65537 1",
+                "v 0 1 -1", "v 0 1 4294967296", "v nil 1 1", "#(0) 0 1 1"]
+    forms = [f"(egcl-prim:adler32-block {args})" for args in rejected]
+    output = run(f"""(let ((v (make-array 65537 :element-type '(unsigned-byte 8))))
+  (values {' '.join(forms)}))
+""")
+    assert output == ["NIL"] * len(rejected), output
+    octets = work / "octets.lisp"
+    octets.write_text("""(deftype octet-alias () '(unsigned-byte 8))
+(defconstant +bytes+ (make-array 4 :element-type 'octet-alias :initial-contents '(0 127 128 255)))
+(defun lookup-byte (i) (aref +bytes+ i))
+""")
+    assert run('(progn (compile-file "octets.lisp") :compiled)') == [":COMPILED"]
+    octets.unlink()
+    output = run("""(load "octets.fasl")
+(list (typep +bytes+ '(vector (unsigned-byte 8))) (coerce +bytes+ 'list) (lookup-byte 2))
+""")
+    assert output == ["T", "(T (0 127 128 255) 128)"], output
+    tables = work / "tables.lisp"
+    tables.write_text("""(defconstant +reverse-map+
+  (let ((table (make-hash-table :test 'equalp)))
+    (setf (gethash 955 table) 42 (gethash -1 table) table)
+    table))
+(defun lookup-code (i) (gethash i +reverse-map+))
+""")
+    assert run('(progn (compile-file "tables.lisp") :compiled)') == [":COMPILED"]
+    tables.unlink()
+    output = run("""(load "tables.fasl")
+(list (hash-table-test +reverse-map+) (eq +reverse-map+ (gethash -1 +reverse-map+)) (lookup-code 955))
+""")
+    assert output == ["T", "(EQUALP T 42)"], output
+    # Packed table entries include both u16 boundaries and share the
+    # table itself. One wider value requires the general graph encoding.
+    packed = work / "packed.lisp"
+    packed.write_text("""(defconstant +packed+
+  (let ((a (make-hash-table :test 'equalp)) (b (make-hash-table :test 'eql)))
+    (setf (gethash 65535 a) 0 (gethash 0 a) 65535 (gethash 1 b) 65536)
+    (vector a a b)))
+""")
+    assert run('(progn (compile-file "packed.lisp") :compiled)') == [":COMPILED"]
+    packed.unlink()
+    assert bytes.fromhex("14 03 04000000 0000 ffff ffff 0000") in (work / "packed.fasl").read_bytes()
+    output = run("""(load "packed.fasl")
+(let ((a (aref +packed+ 0)))
+  (list (eq a (aref +packed+ 1)) (hash-table-test a) (hash-table-count a)
+        (gethash 0 a) (gethash 65535 a) (gethash 1 (aref +packed+ 2))))
+""")
+    assert output == ["T", "(T EQUALP 2 65535 0 65536)"], output
+    codes = work / "codes.lisp"
+    codes.write_text("""(deftype unicode-char () 'character)
+(deftype unicode-string () '(vector unicode-char *))
+(defparameter *decoded* (map 'unicode-string #'code-char '(65 955)))
+(defun new-string (n) (make-string n :element-type 'unicode-char :initial-element #\\a))
+(defun encode-chars (xs) (mapcar #'char-code xs))
+(defun decode-chars (xs) (mapcar #'code-char xs))
+""")
+    assert run('(progn (compile-file "codes.lisp") :compiled)') == [":COMPILED"]
+    codes.unlink()
+    output = run("""(load "codes.fasl")
+*decoded*
+(new-string 3)
+(encode-chars (decode-chars '(65 955)))
+""")
+    assert output == ["T", '"Aλ"', '"aaa"', "(65 955)"], output
+    long_list = work / "long-list.lisp"
+    long_list.write_text("(defparameter *large-data* '(" + "7 " * 24000 + "))\n")
+    assert run('(progn (compile-file "long-list.lisp") :compiled)') == [":COMPILED"]
+    long_list.unlink()
+    assert run('(load "long-list.fasl")\n(length *large-data*)') == ["T", "24000"]
+    writer = work / "writer.lisp"
+    writer.write_text("""(defun item-head (xs) (car xs))
+(defun (setf item-head) (v xs) (setf (car xs) v))
+""")
+    assert run('(progn (compile-file "writer.lisp") :compiled)\n') == [":COMPILED"]
+    writer.unlink()
+    consumer = work / "use-writer.lisp"
+    consumer.write_text("""(defun write-head (xs v)
+  (setf (item-head xs) 0)
+  (setf (item-head xs) v))
+(defun sibling-links ()
+  (list (lambda (n) (abs (abs n)))
+        (lambda (n) (1+ (1+ n)))))
+""")
+    assert run("""(load "writer.fasl")
+(progn (compile-file "use-writer.lisp") :compiled)
+""") == ["T", ":COMPILED"]
+    consumer.unlink()
+    output = run("""(load "writer.fasl")
+(load "use-writer.fasl")
+(defun link-count (fn) (length (aref (nth-value 1 (egcl.xc::loaded-core fn)) 0)))
+(list (link-count #'write-head) (mapcar #'link-count (sibling-links)))
+(mapcar (lambda (fn) (funcall fn -4)) (sibling-links))
+(let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
+(defun (setf item-head) (v xs) (setf (car xs) (1+ v)))
+(let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
+""")
+    assert output[:6] == ["T", "T", "LINK-COUNT", "(1 (1 1))", "(4 -2)", "(7 7)"], output
+    assert output[-1] == "(8 8)", output
+    output = run("""(list -4/6 +8/2 0/7 #xA/B #2r-11/101)
+(let ((*read-base* 16)) (read-from-string "a/10"))
+(list (symbolp '|1/2|) (symbolp '1/FOO))
+""")
+    assert output == ["(-2/3 4 0 10/11 -3/5)", "5/8", "4", "(T T)"], output
+    literals = work / "literals.lisp"
+    literals.write_text("""(defun literal-words ()
+  (list most-negative-fixnum most-positive-fixnum 1/2 (car '(-4/6))
+        (egcl-prim:single-bits -0.0f0)
+        (egcl-prim:double-low 0.1d0)
+        (egcl-prim:single-bits (car '(1.5f0)))
+        (egcl-prim:double-high (aref #(-0.0d0) 0))))
+""")
+    assert run('(progn (compile-file "literals.lisp") :compiled)\n') == [":COMPILED"]
+    literals.unlink()
+    assert run('(load "literals.fasl") (literal-words)\n') == [
+        "T", "(-4611686018427387904 4611686018427387903 1/2 -2/3 2147483648 2576980378 1069547520 2147483648)"
+    ]
+
+    # Load native modifier binders without source or a live compiler session.
+    provider = work / "modifier.lisp"
+    provider.write_text("""(declaim (special *modifier-value*))
+(defun same-member (x xs) (member x xs :test #'eq))
+(define-setf-expander alias-place (place &environment env) (get-setf-expansion place env))
+(define-modify-macro adjust (&optional (amount 1 supplied) &rest more) +)
+""")
+    assert run('(progn (compile-file "modifier.lisp") :compiled)\n') == [":COMPILED"]
+    provider.unlink()
+    output = run("""(load "modifier.fasl")
+(same-member :yes (list :no :yes))
+(defun current-value () *modifier-value*)
+(let ((*modifier-value* 39))
+  (adjust *modifier-value*)
+  (adjust (alias-place *modifier-value*) 1 1)
+  (current-value))
+""")
+    assert output == ["T", "(:YES)", "CURRENT-VALUE", "42"], output
+
+    # A linked generic must retain callable identity, existing methods and
+    # its original next-method chain across resident specialization.
+    output = run("""(defparameter *saved* #'asdf:operation-done-p)
+(defparameter *op* (asdf:make-operation 'asdf:test-op))
+(defparameter *evaluations* 0)
+(defmethod asdf:operation-done-p ((op asdf:test-op) (sys (eql (progn (incf *evaluations*) (asdf:find-system :asdf)))))
+  (list :extended (call-next-method)))
+(list (eq *saved* #'asdf:operation-done-p)
+      (funcall *saved* *op* (asdf:find-system :asdf))
+      (asdf:operation-done-p *op* (asdf:find-system :uiop))
+      *evaluations*)
+(let ((types (list (find-class 'asdf:test-op) (find-class 'asdf:system))))
+  (let ((m (find-method *saved* nil types)))
+    (list (type-of m) (eq m (find-method *saved* nil types)))))
+""")
+    assert output == ["*SAVED*", "*OP*", "*EVALUATIONS*", "#<STANDARD-METHOD>",
+                      "(T (:EXTENDED NIL) NIL 1)", "(STANDARD-METHOD T)"], output
+
+    for phase in ["cold", "warm"]:
+        if phase == "warm":
+            env["CL_SOURCE_REGISTRY"] = "(:source-registry :ignore-inherited-configuration)"
+        output = run('''(asdf:load-asd (truename "egcl-asdf-probe.asd"))
+(asdf:load-system "egcl-asdf-probe")
+(asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
+(uiop:symbol-call :egcl-asdf-probe :answer)
+''')
+        assert output[-2:] == [":INLINE-TEST", "42"], output
+        assert (work / "compiled.log").read_text() == "package\nconsumer\n", phase
+
+    # Let ASDF traverse the default tree in a fresh image. Include a
+    # symlink cycle and a literal wildcard character in a directory name.
+    system = work / "common-lisp" / "probe[1]" / "src"
+    system.mkdir(parents=True)
+    for name in ["egcl-asdf-probe.asd", "package.lisp", "consumer.lisp"]:
+        (work / name).rename(system / name)
+    (system / "back").symlink_to(system.parent)
+    (work / "compiled.log").unlink()
+    del env["CL_SOURCE_REGISTRY"]
+    output = run("""(length (directory "common-lisp/**/*.asd"))
+(asdf:load-system "egcl-asdf-probe")
+(asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
+(uiop:symbol-call :egcl-asdf-probe :answer)
+""")
+    assert output[0] == "1" and output[-1] == "42", output
+    assert (work / "compiled.log").read_text() == "package\nconsumer\n"
+
+    # Move the same tree outside the default search path and redirect
+    # ASDF with a user configuration file in a fresh process.
+    (work / "common-lisp").rename(work / "custom")
+    config = work / ".config" / "common-lisp"
+    config.mkdir(parents=True)
+    (config / "source-registry.conf").write_text(
+        '(:source-registry (:tree (:home "custom/")) :ignore-inherited-configuration)\n')
+    output = run("""(with-input-from-string (s "42 x")
+  (list (read-preserving-whitespace s) (char-code (read-char s))))
+(asdf:load-system "egcl-asdf-probe")
+(asdf:perform (asdf:make-operation 'asdf:test-op) (asdf:find-system :egcl-asdf-probe))
+(uiop:symbol-call :egcl-asdf-probe :answer)
+""")
+    assert output[0] == "(42 32)" and output[-1] == "42", output
+
+    master, slave = pty.openpty()
+    try:
+        os.write(master, b"(in-package :cl)\n:quit\n")
+        p = subprocess.run([binary], cwd=work, env=env, stdin=slave, text=True,
+                           capture_output=True, timeout=30)
+        assert p.returncode == 0 and p.stderr == "CL-USER> CL> ", p
+    finally:
+        os.close(slave)
+        os.close(master)
+print("Saved ASDF REPL passed terminal, pipe, cold/warm loads and source discovery.")

@@ -1,0 +1,45 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.abi)
+
+(defun check-expansion (s compiler-p)
+  (let* ((args '(&whole form a &environment env &optional b))
+         (code (egcl.xc::expander-lambda s args '((list a b env form)) compiler-p))
+         (params (second code)) (whole (first params)) (env (second params))
+         (bindings (second (third code))) (bind (third (third code))))
+    (list (equal (list 'form whole) (assoc 'form bindings))
+          (equal (list 'env env) (assoc 'env bindings))
+          (second bind)
+          (equal (third bind)
+                 (if compiler-p
+                     `(if (eq (car ,whole) ',(egcl.xc::standard-name s "FUNCALL"))
+                          (cddr ,whole) (cdr ,whole))
+                     `(cdr ,whole)))
+          (fourth bind) args)))
+
+(defun via-apply (f)
+  (let ((tail (list 4 5 6)))
+    (list (multiple-value-list (funcall f #'values 1 2 3 tail))
+          tail
+          (multiple-value-list (funcall f #'values nil))
+          (funcall f #'+ '(8 9))
+          (funcall f (lambda (a b) (+ a b)) 6 '(7)))))
+
+(defun main ()
+  (let ((w (egcl.xc::%world)))
+    (setf (egcl.xc::world-cl-package w)
+          (egcl.xc:define-package w "CL" :exports '("FUNCALL")))
+    (let* ((s (egcl.xc::%session w)) (call (egcl.xc::standard-name s "FUNCALL"))
+           (xs (cons 1 (cons 2 3))))
+      (values (let ((tail (list 3 4)))
+                (list (eq (list* tail) tail) (eq (cddr (list* 1 2 tail)) tail)
+                      (list* 1 2 3)))
+              (via-apply #'apply) (via-apply 'apply)
+              (check-expansion s nil) (check-expansion s t)
+              (egcl.xc::call-name s '(foo 1))
+              (egcl.xc::call-name s (list call '(function (setf foo)) 42))
+              (egcl.xc::call-name s (list call '(function (lambda (x) x)) 42))
+              (list (ldiff xs (cdr xs)) (ldiff xs 3) (ldiff xs nil) (ldiff xs xs))
+              (handler-case (egcl.xc::expander-lambda s '(a &environment) nil nil)
+                (error () :malformed))))))

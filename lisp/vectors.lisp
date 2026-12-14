@@ -1,0 +1,160 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Layout 9. STORAGE is the immediate backing array. A NIL offset means
+;;; owned storage, while displaced arrays may start at offset zero.
+(defstruct (%vector (:constructor %make (storage fill adjustable capacity offset))
+                    (:copier nil))
+  storage fill adjustable capacity offset)
+
+(defun %array-displacement (v)
+  (if (and (%vector-p v) (%vector-offset v))
+      (values (%vector-storage v) (%vector-offset v))
+      (progn (array-total-size v) (values nil 0))))
+
+;; Rank-one dimensions include storage beyond an active fill pointer.
+(defun %array-dimensions (v)
+  (list (array-total-size v)))
+
+(defun %bit (v i)
+  (%require (bit-vector-p v))
+  (aref v i))
+
+(defun %sbit (v i)
+  (%require (simple-bit-vector-p v))
+  (aref v i))
+
+(defun %set-bit (v i value)
+  (%require (bit-vector-p v))
+  (setf (aref v i) value))
+
+(defun %set-sbit (v i value)
+  (%require (simple-bit-vector-p v))
+  (setf (aref v i) value))
+
+(defun %checked-fill (capacity fill)
+  (%require (typep fill '(integer 0 4294967293)))
+  (%require (typep (- capacity fill) '(integer 0 4294967293)))
+  fill)
+
+(defun %wrap (storage fill adjustable)
+  (if (or fill adjustable)
+      (let ((size (array-total-size storage)))
+        (%make storage (when fill (if (eq fill t) size (%checked-fill size fill)))
+               (if adjustable t nil) size nil))
+      storage))
+
+(defun %vectorp (v)
+  (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
+      (simple-bit-vector-p v) (typep v '(vector (unsigned-byte 8)))))
+
+(defun %array-element-type (array)
+  ;; Literal packing does not change the Lisp element type.
+  (let ((v array))
+    (loop while (%vector-p v) do (setf v (%vector-storage v)))
+    (cond ((simple-string-p v) 'character)
+          ((simple-bit-vector-p v) 'bit)
+          ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
+          (t (%require (simple-vector-p v)) t))))
+
+(defun %typed-storage (size type initial supplied)
+  ;; Select the same specialized backing stores and default fills as the
+  ;; constant-type lowering. Leave wrapping and contents to the caller.
+  (let ((width (and (consp type) (eq (car type) 'unsigned-byte)
+                    (consp (cdr type)) (null (cddr type)) (second type))))
+    (cond ((eq type t) (make-array size :initial-element initial))
+          ((or (eq type 'bit) (eq width 1))
+           (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
+          ((eq width 8)
+           (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
+          (t (%check-string-type type)
+             (make-string size :initial-element (if supplied initial (code-char 0)))))))
+
+(defun %check-string-type (type)
+  (%require (or (eq type 'character) (eq type 'base-char)
+                (eq type 'standard-char) (eq type 'extended-char))))
+
+(defun %adjustable-array-p (v)
+  (if (%vector-p v) (%vector-adjustable v) (progn (array-total-size v) nil)))
+
+(defun %array-has-fill-pointer-p (v)
+  (if (%vector-p v) (if (%vector-fill v) t nil) (progn (array-total-size v) nil)))
+
+(defun %fill-pointer (v)
+  (%require (%vector-fill v)))
+
+(defun %set-fill (v fill)
+  (%fill-pointer v)
+  (setf (%vector-fill v) (%checked-fill (%vector-capacity v) fill)))
+
+(defun %append-at (v index value)
+  (setf (aref v index) value)
+  (setf (%vector-fill v) (+ index 1))
+  index)
+
+(defun %vector-push (value v)
+  (let ((index (%fill-pointer v)))
+    (if (eq index (array-total-size v)) nil
+        (%append-at v index value))))
+
+(defun %vector-push-extend (value v &optional (extension 1 supplied))
+  (%require (typep extension '(integer 1 4294967293)))
+  (let* ((index (%fill-pointer v))
+         (storage (%vector-storage v)))
+    (if (eq index (array-total-size v))
+        (progn
+          (%require (%vector-adjustable v))
+          (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
+                 (size (+ index delta))
+                 (next (cond ((stringp storage) (make-string size))
+                             ((bit-vector-p storage) (make-array size :element-type 'bit))
+                             ((typep storage '(vector (unsigned-byte 8)))
+                              (make-array size :element-type '(unsigned-byte 8)))
+                             (t (make-array size)))))
+            (dotimes (i index) (setf (aref next i) (aref v i)))
+            ;; Check the element before publishing either change.
+            (setf (aref next index) value)
+            (setf (%vector-storage v) next (%vector-capacity v) size (%vector-offset v) nil)
+            (setf (%vector-fill v) (+ index 1))
+            index))
+        (%append-at v index value))))
+
+(defun %vector-pop (v)
+  (let* ((index (- (%fill-pointer v) 1))
+         (value (aref v index)))
+    (setf (%vector-fill v) index)
+    value))
+
+(defun %initialize (storage contents)
+  ;; Fill the entire capacity before exposing a shorter active length.
+  (let ((size (array-total-size storage)))
+    (%require (eq size (length contents)))
+    (if (listp contents)
+        (dotimes (i size)
+          (setf (aref storage i) (car contents) contents (cdr contents)))
+        (dotimes (i size)
+          (setf (aref storage i) (aref contents i))))
+    storage))
+
+(defun %displaced (size type base offset fill adjustable initial initial-p contents contents-p)
+  (%require (typep size '(integer 0 4294967293)))
+  (%require (typep offset '(integer 0 4294967293)))
+  (unless base
+    ;; The displacement target may be a runtime expression returning NIL.
+    (%require (eq offset 0))
+    (let ((storage (%typed-storage size type initial initial-p)))
+      (when contents-p (%initialize storage contents))
+      (return-from %displaced (%wrap storage fill adjustable))))
+  (%require (not (or initial-p contents-p)))
+  (%require (typep (- (- (array-total-size base) offset) size) '(integer 0 4294967293)))
+  (let ((actual (%array-element-type base))
+        (width (and (consp type) (eq (car type) 'unsigned-byte)
+                    (consp (cdr type)) (null (cddr type)) (second type))))
+    (%require (or (eq type actual)
+                  (and (consp actual) (eq width 8))
+                  (and (eq actual 'bit) (eq width 1))
+                  (and (eq actual 'character)
+                       (or (eq type 'base-char) (eq type 'standard-char)
+                           (eq type 'extended-char))))))
+  (%make base (when fill (if (eq fill t) size (%checked-fill size fill)))
+         (if adjustable t nil) size offset))

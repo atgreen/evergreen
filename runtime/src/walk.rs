@@ -1,0 +1,113 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Cooperative traversal for the fixed-home System V bootstrap adapter.
+use crate::object::Metadata;
+
+#[derive(Clone, Copy)]
+pub(crate) struct CodeRange<'a> {
+    pub start: usize,
+    pub metadata: &'a Metadata,
+}
+
+/// Walk from the polling body to the bottom adapter. Collect all locations
+/// before invoking the mutator so bad metadata cannot cause a partial update.
+/// Return the number of managed callers above the polling frame.
+///
+/// # Safety
+/// FP and host_fp must delimit a live, uncorrupted frame chain on the
+/// current thread. All PCs must belong to trusted fixed-home bodies.
+/// No managed code may run while the homes are being visited.
+pub(crate) unsafe fn visit<'a>(
+    mut fp: usize,
+    mut pc: usize,
+    host_fp: usize,
+    registry: impl Iterator<Item = CodeRange<'a>> + Clone,
+    visitor: &mut dyn FnMut(&mut [usize]),
+) -> Result<usize, ()> {
+    let mut callers = 0;
+    let mut locations = Vec::new();
+    let mut parent_size = None;
+    loop {
+        if !fp.is_multiple_of(16) || fp >= host_fp {
+            return Err(());
+        }
+        let (meta, mask) = registry
+            .clone()
+            .find_map(|range| {
+                let offset = u32::try_from(pc.checked_sub(range.start)?).ok()?;
+                let sites = if parent_size.is_none() {
+                    &range.metadata.polls
+                } else {
+                    &range.metadata.returns
+                };
+                let index = sites.binary_search(&offset).ok()?;
+                let mask = if parent_size.is_some() && !range.metadata.return_masks.is_empty() {
+                    Some(*range.metadata.return_masks.get(index)?)
+                } else {
+                    None
+                };
+                Some((range.metadata, mask))
+            })
+            .ok_or(())?;
+        if parent_size.is_some_and(|n| n != meta.frame.size as usize) {
+            return Err(());
+        }
+        // The installer verified tagged_end <= frame.size and the generated
+        // prologue reserves exactly that frame before reaching a mapped PC.
+        let base = std::ptr::with_exposed_provenance_mut::<usize>(fp);
+        for i in 1..=meta.frame.tagged_end / 8 {
+            if mask.is_none_or(|bits| bits & (1 << (i - 1)) != 0) {
+                locations.push(base.wrapping_sub(i as usize));
+            }
+        }
+        // FP+0 and FP+8 are the saved frame pointer and return address.
+        let next = unsafe { base.read() };
+        // Incoming operands have already been copied into tagged
+        // homes. Skip the untraced caller-owned words and padding.
+        let words = if meta.arity.start() == meta.arity.end() {
+            meta.frame.incoming_words
+        } else {
+            // The verified ranged entry saves the actual count outside
+            // the tagged homes before reaching any mapped continuation.
+            let raw = unsafe { base.sub(meta.frame.size as usize / 8).read() };
+            let count = u32::try_from(raw).map_err(|_| ())?;
+            if !meta.arity.contains(&count) {
+                return Err(());
+            }
+            if count > crate::abi::STACK_ARGUMENT_LIMIT {
+                1
+            } else {
+                count.saturating_sub(6)
+            }
+        };
+        let incoming = (words as usize * 8).next_multiple_of(16);
+        if next == host_fp {
+            // Arm and s390x save nonvolatiles above FP. x86 reserves six
+            // words and the 16-byte MXCSR save area below FP.
+            let below_fp = if cfg!(target_arch = "x86_64") { 64 } else { 0 };
+            if host_fp - fp != 16 + below_fp + incoming {
+                return Err(());
+            }
+            break;
+        }
+        callers += 1;
+        parent_size = Some(
+            next.checked_sub(fp)
+                .and_then(|n| n.checked_sub(16 + incoming))
+                .ok_or(())?,
+        );
+        pc = unsafe { base.add(1).read() };
+        fp = next;
+    }
+    // All slots are initialized and the native frames remain suspended.
+    let mut values: Vec<_> = locations.iter().map(|p| unsafe { p.read() }).collect();
+    visitor(&mut values);
+    for (p, v) in locations.into_iter().zip(values) {
+        // Only the current thread owns these stack slots.
+        unsafe {
+            p.write(v);
+        }
+    }
+    Ok(callers)
+}

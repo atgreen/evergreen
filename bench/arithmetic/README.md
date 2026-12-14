@@ -1,0 +1,711 @@
+# Arithmetic loop investigation
+
+This experiment uses the [same declared source](../declared.lisp) on
+EGCL and SBCL 2.6.10 with speed 3, safety 1 and debug 0. It follows the
+[paired protocol](../early.md#protocol) on the same Intel Core Ultra 7
+255H, CPU 0, Linux x86-64. Each study has 21 randomized complete blocks,
+one fresh process per variant per block. The input is an ordinary simple
+vector of 8,192 tagged fixnums. The kernels repeatedly read the mutable
+vector and check a changed result after mutation. Type errors, overflow
+and actual collection are outside the timed region.
+
+## Why instruction count misled us
+
+The [original loop](../flow-arithmetic.asm) took 16 instructions per
+element. Typed SBCL used ten. Two of the six extra instructions implement
+a poll and its conditional branch. We tested all combinations of three
+changes with a poll on every iteration. The ratios below divide candidate
+wall time by ORIGINAL within each block. Intervals are 95% paired bootstrap
+intervals. See the [189 raw samples](loop-study.csv).
+
+| Changes | Instructions | Median ns/element | Ratio to original |
+|---|---:|---:|---:|
+| Original | 16 | 0.3203 | 1.000 |
+| Remove unnecessary operand snapshots | 15 | 0.2867 | 0.893 [0.890, 0.899] |
+| Undo arithmetic only on overflow | 14 | 0.2840 | 0.884 [0.877, 0.889] |
+| Rotate the loop test to the bottom | 15 | 0.2879 | 0.899 [0.893, 0.904] |
+| Snapshots and overflow | 13 | 0.2820 | 0.880 [0.875, 0.883] |
+| Snapshots and rotation | 14 | 0.2804 | 0.878 [0.868, 0.880] |
+| Overflow and rotation | 13 | 0.2748 | 0.858 [0.854, 0.865] |
+| All three | 12 | 0.3658 | 1.144 [1.135, 1.148] |
+
+With all three changes, the overflow branch crossed a 64-byte boundary.
+The [placement experiment](align-study.csv) varied body alignment while
+keeping the loop instructions identical. The unaligned median was 0.3656
+ns. Four-byte alignment helped at 0.3255 ns. Aligning to 8, 16, 32 or 64
+bytes gave 0.3664–0.3690 ns. Placement alone does not explain the gap.
+The 32- and 64-byte requests produced identical placement in this body.
+
+## Poll frequency and exit tests
+
+The [unrolling experiment](unroll-study.csv) retained a trip test before
+every iteration. EACH polls before every copy. U polls on entry and on
+each native backedge, so the straight-line interval between polls grows
+with the number of copies. Each iteration still checks the loaded value
+and arithmetic overflow. Times are medians in ns per element.
+
+| Copies | EACH | U | U / SBCL, paired 95% interval |
+|---:|---:|---:|---:|
+| 1 | 0.3647 | 0.3647 | 1.739 [1.732, 1.752] |
+| 2 | 0.3650 | 0.2332 | 1.120 [1.114, 1.124] |
+| 4 | 0.3660 | 0.2166 | 1.040 [1.035, 1.043] |
+| 8 | 0.3653 | 0.2094 | 1.006 [0.997, 1.009] |
+
+U1 serves as the one-copy control for both columns. SBCL took 0.2083 ns.
+Unrolling with every poll retained barely moved throughput. Changing poll
+frequency also changes the instruction mix and layout. These measurements
+cannot assign a fixed cycle cost to one poll on other workloads or CPUs.
+
+## One exit test per group
+
+Only group loops with a single unit increment and an invariant limit.
+First test for exhaustion. The unsigned distance between the two tagged
+values then determines whether the full group fits. Run the last copy
+alone when fewer iterations remain. All paths back to the group test
+poll, and every element still has a tag and overflow check.
+
+| [Variant](group-study.csv) | Native bytes | ns/element | Time / SBCL, paired 95% interval |
+|---|---:|---:|---:|
+| Original | 448 | 0.3214 | 1.530 [1.517, 1.547] |
+| Eight copies with individual trip tests | 869 | 0.2106 | 1.004 [0.998, 1.014] |
+| Group of two | 500 | 0.2375 | 1.128 [1.118, 1.139] |
+| Group of four | 592 | 0.2008 | 0.956 [0.946, 0.960] |
+| Group of eight | 776 | 0.2000 | 0.948 [0.939, 0.952] |
+
+SBCL took 0.2106 ns. The paired ratio for eight copies versus four was
+0.995 [0.988, 1.0001]. Choose four for the shorter poll interval and 184
+fewer code bytes. This is a provisional x86-64 choice for short, call-free
+loops. The experiment does not measure pause latency under contention.
+
+## Fresh run after selecting four
+
+The [confirmation run](declared-final.csv) used the default compiler,
+without experiment overrides, for both shared declared functions. In 21
+new randomized blocks, the [four-copy body](group4.asm) took 0.2009 ns
+per element against SBCL's 0.2102 ns. The paired time ratio was 0.952
+[0.932, 0.964]. Counters showed 10 instructions on both sides, 2.75
+versus 3 branches, and 1.002 versus 1.052 cycles per element. The EGCL
+body matches the GROUP4 study disassembly.
+
+Named EGCL took 0.3703 ns versus 0.9334 ns for redefinable SBCL, ratio
+0.396 [0.392, 0.409]. Static SBCL inlining still won at 0.2096 ns, with
+a guarded EGCL / STATIC ratio of 1.768 [1.748, 1.790]. Named calls
+retain their binding guard and are excluded from grouping. The EGCL
+compiler still receives a supplied callee observation. These narrow
+results say little about whole applications or other processors.
+
+## SSA rotation
+
+[Raw samples](ssa-rotation-x64.csv) from Linux x86-64 on a Core Ultra 7
+255H, pinned to CPU 0. Each of 21 randomized blocks used 14 fresh
+processes and at least 200 ms per timing. Separate tests ran on CPU 6
+during part of the experiment. This diagnostic uses untyped
+[kernels](../kernels.lisp) and wall time without hardware counters.
+
+BASE is T1. REG is the preview with no supplied inline observations,
+including four-way grouping on ARITHMETIC. TOP and BOTTOM are general
+T2 with arithmetic guards, generic AREF and no profile training. BOTTOM
+rotates the loop. NAMED calls a T1 leaf unless marked T2, where the
+same callable is promoted before timing. SIDE exits before adding a
+sentinel. Timed data never hits it and a separate check forces the exit.
+
+| Kernel | BASE | REG | TOP | BOTTOM | Paired BOTTOM/TOP (95% bootstrap CI) |
+|---|---:|---:|---:|---:|---:|
+| ARITHMETIC | 1.3504 | 0.2027 | 1.1471 | 1.1519 | 1.0044 [0.9926, 1.0176] |
+| SIDE | 1.3899 | 0.3380 | 1.2397 | 1.2166 | 1.0043 [0.9814, 1.0205] |
+| NAMED | 2.1154 | 1.3417 | 1.9736 | 1.9598 | 0.9950 [0.9856, 1.0059] |
+| NAMED (T2 leaf) | — | — | 1.9951 | 2.3029 | 1.0198 [0.9955, 1.0242] |
+
+Times are median ns per element. The last column takes the median of
+within-block ratios, which can differ substantially from the ratio of
+medians. Every interval includes one. Leave rotation opt-in. General
+T2 still polls and checks the bound every iteration. Its arithmetic
+loop also stores constants already selected as immediate operands.
+This study does not isolate the cost of those stores or grouping.
+
+```sh
+python3 bench/pairs.py build/rotation.csv --rotation --blocks 21 --no-perf
+python3 bench/report.py --rotation build/rotation.csv
+```
+
+## SSA grouping
+
+[Raw samples](ssa-grouping-x64.csv) use the same untyped inputs, CPU,
+pinned randomized process design and wall-time clock as the rotation
+study. The 21 blocks each have eight samples. Other regression checks
+were running during part of the study. TOP retains the scalar loop.
+FOUR forces grouping with the same arithmetic guards and generic AREF.
+Both use the top test. No profile training or rotation is enabled.
+The table shows median ns per element and paired wall-time ratios.
+
+| Kernel | T1 | Preview | TOP | FOUR | FOUR/TOP (95% bootstrap CI) |
+|---|---:|---:|---:|---:|---:|
+| ARITHMETIC | 1.3504 | 0.2023 | 1.1551 | 1.0840 | 0.9510 [0.9349, 0.9611] |
+| SIDE | 1.3870 | 0.3377 | 1.1991 | 1.1248 | 0.9428 [0.9372, 0.9556] |
+
+Arithmetic text grew from 725 to 2,197 bytes and median compile plus
+install time rose from 459 to 715 microseconds. SIDE grew from 772 to
+2,313 bytes and from 496 to 851 microseconds. The lower poll frequency
+comes with replicated array dispatch and guard code. Grouping stays
+opt-in. The separate profile selection policy needs its own study.
+
+```sh
+python3 bench/pairs.py build/grouping.csv --grouping --blocks 21 --no-perf
+python3 bench/report.py --grouping build/grouping.csv
+```
+
+## Trained T2
+
+At commit `4a60d25`, a separate instrumented T1 process runs each kernel once on 8,388,608
+elements, checks its sum and drains the [profile batches](ssa-trained-x64.profiles).
+Each fresh T2 compile reads its kernel's frozen observations. The training
+process is outside the timing interval. The timed inputs have the same
+distribution and seed. This measures steady state on a familiar workload.
+Both profiled variants must select the expected number of AREF guards
+and must recover once after a ratio replaces a fixnum.
+
+[Raw counters and timings](ssa-trained-x64.csv) cover 21 randomized
+blocks on CPU 0 of the same Linux x86-64 Core Ultra 7 255H. Other
+validation ran on CPU 6 during part of the study. TOP and FOUR use forced
+arithmetic guards with generic array access. PGO and PGO4 use feedback
+for both arithmetic and array access. FOUR and PGO4 group four copies.
+REG is preview T2. SBCL 2.6.10 uses speed 3, safety 1 and debug 0 for
+both SPEED (same untyped source) and TYPED (declared input vector, loop
+bound, accumulator and element type). Both read the same mutable simple
+vector. SIDE has no matching SBCL source in this study.
+
+Medians per element from 252 samples follow. Each time ratio is
+the median of paired wall-time ratios with a 95% bootstrap interval.
+
+| Kernel | Variant | ns | Instructions | Cycles | Variant / PGO |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | TOP | 1.1496 | 52 | 5.567 | 0.9857 [0.9634, 0.9943] |
+| | FOUR | 1.0868 | 49.5 | 5.224 | 0.9193 [0.9092, 0.9350] |
+| | PGO | 1.1771 | 53 | 5.756 | 1 |
+| | PGO4 | 1.0939 | 50.5 | 5.251 | 0.9274 [0.9143, 1.0483] |
+| | REG | 0.2033 | 10 | 1.002 | 0.1718 [0.1708, 0.1729] |
+| | SPEED | 2.5093 | 71 | 12.06 | 2.1324 [2.1207, 2.1400] |
+| | TYPED | 0.2109 | 10 | 1.052 | 0.1789 [0.1783, 0.1806] |
+| Side exit | TOP | 1.1999 | 56 | 5.796 | 0.7899 [0.7679, 0.8473] |
+| | FOUR | 1.1235 | 53.5 | 5.413 | 0.7493 [0.7219, 0.7763] |
+| | PGO | 1.5147 | 58 | 7.381 | 1 |
+| | PGO4 | 1.3159 | 55.5 | 6.362 | 0.8875 [0.8196, 0.9333] |
+| | REG | 0.3408 | 15 | 1.677 | 0.2267 [0.2097, 0.2377] |
+
+The trained fast path still checks array tag, layout, index tag and
+length every iteration. Generic AREF already tries simple vectors first.
+The preview checks owner and minimum length at entry, keeps the running
+sum and counter in registers and takes the slow poll out of line. In
+PGO4 each copy materializes both folded constants, writes the unchanged
+counter back and copies the addition result through a stack temporary.
+Branch misses were below 0.00001 per element throughout (row medians).
+The measurements do not isolate the cost of each instruction sequence.
+
+```sh
+python3 bench/pairs.py build/trained.csv --trained
+python3 bench/report.py --trained build/trained.csv
+```
+
+## Assigned copies and constants
+
+The [paired measurements](ssa-moves-x64.csv) use the same CPU, training
+method and [profile data](ssa-moves-x64.profiles) as the trained study.
+HOMES disables selection of copies and constants. PGO4 selects them,
+allowing the allocator to keep values in registers and to reconstruct
+constants on recovery. Both group four iterations. The 21 randomized
+blocks ran from an isolated copy of the sources on CPU 0, with tests on
+CPU 6 during part of the run. The measured compiler and driver files
+were compared byte for byte with the working tree.
+
+| Kernel | Median ns/element before → after | Instructions | Cycles | Paired PGO4/HOMES (95% bootstrap CI) |
+|---|---:|---:|---:|---:|
+| Arithmetic | 1.0798 → 0.7846 | 50.5 → 40.5 | 5.255 → 3.844 | 0.7221 [0.6278, 0.7273] |
+| Side exit | 1.3055 → 0.9945 | 55.5 → 49.5 | 6.360 → 4.833 | 0.7612 [0.6779, 0.8068] |
+
+On the first grouped arithmetic iteration the mask and increment no
+longer have separate stack stores. The counter stays in a register
+across the array load. The sum moves between registers instead of
+passing through a stack temporary. Text shrank from 1,572 to 1,377
+bytes. Array checks and 11.5 branches per element remain. These
+measurements cover x86-64 only.
+
+```sh
+python3 bench/pairs.py build/moves.csv --moves
+python3 bench/report.py --moves build/moves.csv
+```
+
+## Entry guards
+
+[Observations](ssa-entry-x64.profiles) and [raw samples](ssa-entry-x64.csv)
+use the trained protocol on Linux x86-64, Core Ultra 7 255H, CPU 0.
+Other validation ran on CPU 6 during part of the study. Each of 21
+randomized blocks pairs PGO with ENTRY and PGO4 with ENTRY4. The latter
+pair groups four iterations. All four select copies and constants.
+
+The entry variants check the vector tag, layout, minimum length of
+8,192 and seed tag once. They propagate the accumulator tag around the
+loop and keep per-element tag and overflow checks. Both optimizations
+are switched together. This comparison measures their combined effect.
+The table gives medians per element with 95% bootstrap intervals for
+the paired time ratios.
+
+| Kernel | Comparison | ns before → after | Instructions | Cycles | Paired ratio |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | ENTRY/PGO | 0.9542 → 0.7363 | 46 → 33 | 4.603 → 3.583 | 0.7701 [0.7642, 0.7786] |
+| Arithmetic | ENTRY4/PGO4 | 0.7827 → 0.5131 | 40.5 → 24.5 | 3.829 → 2.515 | 0.6575 [0.6510, 0.6612] |
+| Side exit | ENTRY/PGO | 1.1247 → 0.9302 | 53 → 40 | 5.449 → 4.527 | 0.8234 [0.8145, 0.8297] |
+| Side exit | ENTRY4/PGO4 | 1.0018 → 0.7416 | 49.5 → 33.5 | 4.830 → 3.574 | 0.7370 [0.7343, 0.7427] |
+
+Grouped arithmetic falls from 11.5 to 4 branches per element.
+The disassembly shows repeated register transfers through RAX and R11
+and stack traffic around the header poll. Preview T2 retired 10
+instructions per element in the separate trained study above.
+
+```sh
+python3 bench/pairs.py build/entry.csv --entry
+python3 bench/report.py --entry build/entry.csv
+```
+
+## Assigned operands on x86-64
+
+[84 samples](ssa-direct-x64.csv) in 21 randomized blocks on Linux,
+Core Ultra 7 255H, CPU 0. Both variants replay the same [native T1
+profiles](ssa-direct-x64.profiles) from one 8,388,608-element training
+pass per kernel. Both group four iterations and hoist vector guards.
+ENTRY4 uses scratch registers. DIRECT4 uses the assigned operands.
+Each sample runs in a fresh process for at least 200 ms. Times are
+medians per element. Ratios use paired blocks with 95% bootstrap intervals.
+
+| Kernel | ns (ENTRY4 → DIRECT4) | Retired instructions | Cycles | DIRECT4 / ENTRY4 |
+|---|---:|---:|---:|---:|
+| Arithmetic | 0.5045 → 0.3843 | 24.5 → 17.25 | 2.516 → 1.900 | 0.7613 [0.7502, 0.7669] |
+| Side exit | 0.7307 → 0.6616 | 33.5 → 27.25 | 3.568 → 3.234 | 0.9051 [0.8966, 0.9146] |
+
+In the first arithmetic iteration, the vector load and guarded ADD
+lose six register copies on the success path. The load reads directly
+from `0x9(%rdi,%rdx,4)` into RDX. ADD consumes RSI and updates RDX.
+JNO skips a recovery SUB that restores the element for T1. The copy
+count comes from disassembly. Hardware counters measure total retired
+instructions. This experiment has no SBCL or native Arm timing rows.
+
+## Conditional poll saves on x86-64
+
+[126 samples](ssa-polls-x64.csv) in 21 randomized blocks on the same
+Linux x86-64 CPU 0, with fresh [T1 profiles](ssa-polls-x64.profiles).
+Other tests ran on CPUs 6–9 during part of the measurement. DIRECT4
+replays the previous implementation. TEST4 adds assigned operands for
+the loop bounds, short-group test and equality branches. POLL4 also
+keeps registers across disabled polls. All three run the same untyped
+four-way grouped loop. Compare within this experiment because clock
+speed and code placement can vary across runs.
+
+| Kernel | Variant | Median ns/element | Instructions | Cycles | Relative to DIRECT4 (paired 95% bootstrap interval) |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | DIRECT4 | 0.4016 | 17.25 | 1.897 | 1 |
+| | TEST4 | 0.4349 | 17.25 | 2.061 | 1.0807 [1.0659, 1.1041] |
+| | POLL4 | 0.3911 | 16.25 | 1.877 | 0.9736 [0.9620, 0.9796] |
+| Side exit | DIRECT4 | 0.6907 | 27.25 | 3.247 | 1 |
+| | TEST4 | 0.5036 | 19.75 | 2.413 | 0.7255 [0.7185, 0.7355] |
+| | POLL4 | 0.4699 | 18.25 | 2.279 | 0.6796 [0.6775, 0.6883] |
+
+Isolating the conditional saves gives POLL4/TEST4 ratios of 0.9053
+[0.8956, 0.9161] and 0.9404 [0.9250, 0.9425] respectively. Assigned
+tests alone slowed arithmetic by 8% with unchanged instruction count.
+The combined change increased arithmetic text from 952 to 1,056 bytes.
+The side-exit case benefits more because every copy tests equality.
+
+In the measured arithmetic body, JE at 0x107 skips four stores, the
+helper call and four reloads, landing at 0x15c. The header then uses
+RBX and RSI directly. The scalar join and latch still spill the index
+and accumulator. Three increments still materialize tagged one and
+check overflow. No native Arm or SBCL timings were taken in this run.
+
+## Group distance and counter overflow on x86-64
+
+[84 samples](ssa-ranges-x64.csv) in 21 randomized blocks on Linux,
+Core Ultra 7 255H, CPU 0. Both variants replay the same [native T1
+profiles](ssa-ranges-x64.profiles) on the untyped four-way loop.
+Validation ran on CPU 6 during part of the study. POLL4 uses signed
+comparison facts alone. RANGE4 also uses the full-group distance on
+the fallthrough edge. Reported times are medians per element, with
+paired bootstrap intervals for the ratios.
+
+| Kernel | ns (POLL4 → RANGE4) | Instructions | Cycles | RANGE4 / POLL4 (95%) |
+|---|---:|---:|---:|---:|
+| Arithmetic | 0.3805 → 0.2864 | 16.25 → 14.75 | 1.882 → 1.394 | 0.7480 [0.7443, 0.7578] |
+| Side exit | 0.4567 → 0.3192 | 18.25 → 16.75 | 2.282 → 1.547 | 0.6993 [0.6943, 0.7051] |
+
+Arithmetic text shrank from 1,056 to 882 bytes. All four increments
+use ADD with immediate 2, the tagged unit. Each accumulator addition
+still branches on overflow to preserve T1 recovery. The scalar join
+and latch still store and reload the accumulator and index. The study
+compares these T2 variants only. Arm validation ran under QEMU.
+
+## Register allocation across joins on x86-64
+
+[126 samples](ssa-phis-x64.csv) in 21 randomized blocks on Linux,
+Core Ultra 7 255H, CPU 0. Validation ran on CPUs 6–15 during part of
+the run. RANGE4 and PHI4 replay the same [native T1 profiles](ssa-phis-x64.profiles).
+PHI4 propagates register demand across phi inputs and prefers one
+register for their disjoint ranges. Times are medians per element.
+Ratios use paired wall times with 95% bootstrap intervals.
+
+| Kernel | Variant | ns | Instructions | Cycles | PHI4 / control |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | RANGE4 | 0.3077 | 14.75 | 1.395 | 0.7833 [0.7725, 0.7883] |
+| | PHI4 | 0.2368 | 12 | 1.103 | 1 |
+| | SBCL SPEED | 2.7063 | 71 | 12.06 | 0.0883 [0.0869, 0.0898] |
+| | SBCL TYPED | 0.2258 | 10 | 1.051 | 1.0592 [1.0425, 1.0653] |
+| Side exit | RANGE4 | 0.3395 | 16.75 | 1.546 | 0.9053 [0.9013, 0.9223] |
+| | PHI4 | 0.3072 | 14.5 | 1.425 | 1 |
+
+SBCL 2.6.10 uses speed 3, safety 1 and debug 0 in both controls.
+SPEED uses the same undeclared source as EGCL. TYPED declares the
+trip range, vector length, seed, accumulator and element types. All
+use mutable simple vectors. EGCL trains before timing and checks
+deoptimization on a ratio after timing. TYPED checks a fixnum mutation.
+The comparison measures steady-state execution of this specific loop.
+
+The arithmetic body shrank from 882 to 778 bytes. The scalar join
+at 0x265 and backedge at 0x2ca carry the index in RBX and sum in RDX.
+No stack access remains on the successful full-group path with polling
+disabled. Slow polls and overflow exits still publish roots. Two
+register copies between additions and two header tag tests remain.
+
+Median EGCL compile plus install time changed from 754.9 to 771.3 µs
+on arithmetic (paired ratio 1.0036 [0.9656, 1.0151]) and from 854.5
+to 847.7 µs on side exit (0.9855 [0.9709, 0.9990]). This includes
+the hosted front end, T1 and T2 emission and code installation. It
+excludes training and compiler startup.
+
+## Loop comparison proofs on x86-64
+
+BOUNDS4 changes PHI4 by applying fixnum proofs to hot signed loop
+exits. Check the limit at entry and prove the index through all its
+incoming values. The x86-64 header goes directly from the poll skip
+to CMP and JGE at 0x14e. Individual element tags, accumulation overflow,
+the remainder path and recovery remain checked. Arithmetic dropped from
+12 to 11 retired instructions and from 3.5 to 3 branches per element.
+Its text shrank from 778 to 760 bytes.
+
+Two studies on Linux, Core Ultra 7 255H, CPU 0 used 21 randomized
+blocks each. Each process executes a fresh variant. Both use SBCL
+2.6.10 at speed 3, safety 1 and debug 0 with the same SPEED and TYPED
+controls as the phi study. SPEED and EGCL use undeclared arithmetic.
+Only TYPED receives explicit type information. No SBCL comparison
+was made for the extra side exit. EGCL replays a separate T1 training
+pass. Each EGCL variant checks the result after a ratio mutation
+outside the timed region.
+
+[First run](ssa-bounds-x64.csv) with [profiles](ssa-bounds-x64.profiles)
+overlapped validation on CPUs 6–15. Paired wall ratios with 95%
+bootstrap intervals were 0.9236 [0.9099, 0.9362] for BOUNDS4/PHI4 on
+arithmetic and 0.8784 [0.8727, 0.8948] for the side exit. BOUNDS4/TYPED
+was 0.9577 [0.9504, 0.9855] by elapsed time and 0.9579 [0.9568, 0.9591]
+by cycles per element. The small margin prompted a repeat without
+concurrent validation.
+
+The [repeat](ssa-bounds-repeat-x64.csv) used the same randomization
+seed and [training profiles](ssa-bounds-repeat-x64.profiles) without
+concurrent validation. Medians per element were
+
+| Kernel | Variant | ns | Cycles | Instructions | Branches |
+|---|---|---:|---:|---:|---:|
+| Arithmetic | PHI4 | 0.2341 | 1.112 | 12 | 3.5 |
+| Arithmetic | BOUNDS4 | 0.2133 | 1.012 | 11 | 3 |
+| Arithmetic | SPEED | 2.5870 | 12.05 | 71 | 20 |
+| Arithmetic | TYPED | 0.2162 | 1.052 | 10 | 3 |
+| Side exit | PHI4 | 0.2997 | 1.433 | 14.5 | 4.5 |
+| Side exit | BOUNDS4 | 0.2610 | 1.263 | 13.5 | 4 |
+
+Paired BOUNDS4/PHI4 wall ratios were 0.9127 [0.8923, 0.9436] on
+arithmetic and 0.8707 [0.8465, 0.8946] on the side exit. Cycle ratios
+were 0.9096 [0.9074, 0.9106] and 0.8801 [0.8795, 0.8824].
+BOUNDS4/SPEED took 0.0822 [0.0807, 0.0833] of the time. Against
+TYPED, the wall ratio of 0.9749 [0.9489, 1.0037] includes parity
+even though cycles fell to 0.9628 [0.9603, 0.9640]. This comparison
+covers one trained kernel with narrower EGCL language support.
+
+Host compilation and installation medians rose from 668.8 to 684.8 µs
+on arithmetic and 754.5 to 767.9 µs on the side exit. Paired ratios
+were 1.0063 [0.9600, 1.0983] and 1.0151 [0.9737, 1.0423].
+Only BOUNDS4 timed an extra schedule assertion, so these measurements
+cannot isolate the cost of the pass.
+
+## Register preferences and loop placement on x86-64
+
+TIES4 enables copy and two-address preferences on top of BOUNDS4.
+The arithmetic loop now holds its sum in RDX through all four additions.
+Two copies to R8 at 0x1b4 and 0x208 disappeared, as did one preheader
+copy. This shifts the poll from 0xf2 to 0xef. On SIDE the header shifts
+from 0x106 to 0x100. Reassigning the trained graphs with each prefix of
+the ten-register bank produced the same spill slot counts under either
+policy. Arithmetic used five slots with zero registers and one fewer
+per added register down to zero. SIDE started at six slots.
+
+Both studies used the same Core Ultra 7 255H, Linux CPU 0, seed 771,
+21 randomized blocks and T1 training protocol as the bounds study.
+Each sample runs for at least 200 ms. Other verification ran on the
+same machine during portions of the studies. Ratios below use paired
+samples and 95% bootstrap intervals.
+
+[Unpadded results](ssa-ties-x64.csv) and [profiles](ssa-ties-x64.profiles)
+show a regression despite fewer instructions. Arithmetic shrank from
+760 to 751 bytes and from 11 to 10.5 instructions per element. Median
+time rose from 0.2311 to 0.2428 ns per element, paired ratio 1.0665
+[1.0306, 1.0793]. Cycles rose from 1.010 to 1.077, ratio 1.0667
+[1.0645, 1.0679]. SIDE shrank from 912 to 894 bytes and from 13.5 to
+12.5 instructions. Its wall ratio was 1.0057 [0.9532, 1.0177] and its
+cycle ratio was 1.0022 [1.0012, 1.0030]. Host compilation plus installation
+took 737.3 to 829.0 µs on arithmetic (1.0584 [0.9917, 1.0945]) and
+913.8 to 902.6 µs on SIDE (0.9994 [0.9776, 1.0464]).
+
+[Matched results](ssa-matched-x64.csv) and [profiles](ssa-matched-x64.profiles)
+use MATCH4, which requests padding before binding the header label.
+The experiment checks the installed backedge targets against BOUNDS4.
+The padding executes only on initial entry. These offsets are controls
+specific to the measured kernels and stay in the benchmark driver.
+
+Three bytes of padding on arithmetic and six on SIDE restore the
+original header offsets. Arithmetic took 0.2125 to 0.2135 ns per element
+(1.0013 [0.9528, 1.0383]) and 1.012 to 1.009 cycles (0.9970 [0.9943,
+0.9980]). SIDE took 0.2647 to 0.2563 ns (0.9736 [0.9489, 1.0044])
+and 1.263 to 1.262 cycles (0.9989 [0.9982, 0.9995]). Compile and
+install ratios were 1.0240 [0.9507, 1.0660] and 0.9857 [0.9000, 1.0165].
+The matched run emitted a host warning while loading an unrelated
+rotation variant before timing. After fixing that variant, replay
+checked all six installed disassemblies and both training profiles.
+
+Both matched wall intervals include parity. The results show placement
+sensitivity and leave the exact microarchitectural cause open. The
+two studies ran separately. Keep the preference experimental until a
+general placement policy works across kernels and caller layouts.
+
+## Reproduce
+
+From the repository root, choose unused output names. Each runner also
+writes its installed code disassembly to the build directory.
+
+```sh
+mkdir -p build
+for experiment in loops alignments unroll groups declared direct polls ranges phis bounds ties matched
+do
+  python3 bench/pairs.py --"$experiment" "build/$experiment.csv"
+  python3 bench/report.py --"$experiment" "build/$experiment.csv"
+done
+python3 bench/test_report.py
+cargo test --release --offline --test templates
+```
+
+Native tests cover all remainder positions, ratio and overflow misses in
+each copy, nested counted loops, aliasing, mutable operands, forced poll
+recovery and a two-register bank. The plan tests reject changing limits,
+nonunit steps and multiple writes to the counter.
+
+## Automatic entry pilot
+
+Run `python3 bench/adaptive.py build/auto.csv --blocks 1` on Linux
+x86-64. [Pilot CSV](adaptive-pilot-x64.csv) uses one randomized block
+on CPU 0, Intel Core Ultra 7 255H, SBCL 2.6.10 and a release build.
+Each offset pairs separate processes. One block has no useful confidence
+interval and cannot pass the [removal gate](../../docs/validation.md#preview-t2-retirement).
+
+| Kernel | Variant | Wall ns/element across offsets | Instructions/element |
+|---|---|---:|---:|
+| ARITHMETIC | SPEC | 0.199–0.203 | 10 |
+| ARITHMETIC | AUTO | 0.271–0.278 | 15 |
+| NAMED | SPEC | 0.364–0.367 | 15 |
+| NAMED | AUTO | 1.086–1.103 | 49 |
+
+AUTO starts with the original instrumented T1 bodies. The window owner
+checks heat between invocations, at 1,024 entries or 16,384 backedges
+per site. Both kernels triggered after two batches of 8,192 elements.
+The SBCL process retains the exact input Core and compiles only after
+receiving a frozen batch. The owner waits for the process, validates the
+ticket, installs the object at the requested offset and publishes it
+through the original callable. The benchmark fails on decline, stale
+publication, missing promotion or wrong results. Each process verifies
+ratio recovery after timing and NAMED also changes the callee.
+
+The CSV separates T1 compilation, initial installation, warmup and
+promotion from the first full invocation and the steady interval.
+Publication time includes IPC, T2 compilation, compiler shutdown and
+installation. T2 compile time is a subset. SPEC compiles both bodies
+up front. Host compiler startup is outside both measurements.
+
+ARITHMETIC selected ungrouped assigned code. The initial threshold
+does not guarantee the 1,024 branch samples needed for grouping.
+NAMED selected guarded inlining and still had a substantial instruction
+gap. Both regressions persist across this sweep. These results apply to
+an opt-in single-owner experiment. It lacks a background queue, concurrent
+mutation, automatic OSR, repeated recompilation and production backoff.
+
+## Promoted inline loops on x86-64
+
+The [entry-check run](inline-entry-x64.csv) and [rotated run](inline-rotated-x64.csv)
+each used two randomized blocks of `python3 bench/adaptive.py OUTPUT --blocks 2`
+on a Linux Intel Core Ultra 7 255H. Each block visits all four offsets.
+The first run used the compiler in d5f5de9. The second places identity
+misses out of line, compares the poll slot directly, coalesces copies
+and rotates counted inline loops. The accumulator stays in one register.
+Profile counts follow the original body edge when rotation reverses the
+branch. Every AUTO process checked ratio recovery and redefinition for
+NAMED. The second run also exercised a short vector on the entry exit.
+
+Across eight NAMED samples, AUTO went from 19 to 15 instructions per
+element and from 2.371 to 1.805 median cycles per element. The latter
+ranged from 1.781 to 1.912, with SPEC at 1.807 (1.801 to 1.900).
+Median wall time fell from 0.476 to 0.394 ns per element. SPEC took
+0.397 ns in the second run. The two runs used separate processes and
+system load varied. Two blocks per offset provide pilot evidence only.
+The full timing gate and SBCL comparisons remain open.
+
+## Branch evidence at the first promotion
+
+The [early branch pilot](early-branch-x64.csv) repeats the
+[rotated run](inline-rotated-x64.csv) with 8–15 visits between
+early branch samples and the usual 16–47 for other sites. Both
+used two randomized blocks at four offsets on Linux x86-64,
+Core Ultra 7 255H. All eight AUTO arithmetic processes selected
+grouping after two T1 calls and 16,384 backedges. The earlier run
+selected scalar code in all eight.
+
+ARITHMETIC fell from 14 to 11.75 instructions per element. Median
+cycles fell from 1.382 (1.371–1.386) to 1.184 (1.173–1.192) and
+median wall time from 0.293 to 0.237 ns. Preview SPEC still took
+10 instructions and 1.003 cycles in the second run. Median T1 warmup
+rose from 61 to 71 µs and T2 compilation from 251 to 436 µs. NAMED
+warmup rose from 87 to 94 µs and the inlined loop still retired 15
+instructions per element. These separate runs measure the full policy
+change, including the extra cost of compiling the grouped body.
+
+## Register allocation at the first promotion
+
+The [register preference pilot](early-ties-x64.csv) repeats the early
+branch experiment with the x86-64 inliner's register preferences also
+enabled for non-inlined AUTO bodies. Disassembly shows the grouped
+loop keeps the accumulator in RSI and the index in RDX. Six register
+moves disappear per four elements, taking ARITHMETIC from 11.75 to
+10.25 instructions per element. SPEC retired 10.
+
+Across two blocks, AUTO median cycles per element fell from 1.184
+to 1.008 (1.004–1.013), versus 1.003 (1.002–1.006) for SPEC. Both
+samples at each of the four offsets improved over the earlier run.
+Median wall time fell from 0.237 to 0.202 ns and median T2 compile
+time rose from 436 to 457 µs. NAMED still retired 15 instructions
+per element. The two runs were separate and the ranges are sample
+extrema. The 21-block paired gate with SBCL controls remains open.
+
+## Measuring preview retirement
+
+Run `python3 bench/adaptive.py build/parity.csv` on Linux x86-64 with
+access to the PMU. Choose a new output name for each run. The driver
+writes the installed bytes, disassembly and frozen AUTO batches under
+`build/parity.evidence/BLOCK-ORDER/`. It aborts on decline, failed
+publication or incorrect recovery. Each randomized block contains 16
+fresh EGCL processes and six SBCL processes. Each kernel shares the
+same three SBCL controls across its four placement comparisons within
+a block. SPEED uses speed 3 and safety 1. TYPED adds type declarations
+and NOTINLINE with the same mutable simple vector.
+
+Run `python3 bench/parity.py build/parity.csv --archive build/parity.txt`.
+The analyzer checks each recorded loop address against its disassembly
+and compares installed text hashes across blocks before saving the
+compact archive. It keeps one disassembly per kernel and tier at entry
+offset zero and one verified common profile per kernel. Keep the full
+artifacts if the profiles or code vary. Omit `--archive` to recompute
+the timing decision from a saved CSV alone.
+
+The timing check requires 21 complete blocks. It resamples paired
+per-element ratios within each placement using the early experiment's
+10,000-draw median bootstrap. An upper bound above 1 for AUTO/SPEC
+on either CPU or wall time keeps the preview. For AUTO versus default
+SBCL the upper wall bound must be strictly below 1. SPEED and TYPED
+provide context. A nonzero exit can indicate a valid run that missed
+the timing thresholds. The [other retirement checks](../../docs/validation.md#preview-t2-retirement)
+still apply.
+
+Startup includes compilation, installation, any T1 training and full
+promotion round trip, then the first batch of 8,388,608 elements.
+The crossover estimate divides any excess startup cost by the measured
+steady wall saving per element in that pair. It reports the median
+additional elements after the first batch. A slower steady rate has
+no sustained crossover. Timings exclude starting the host Lisp and
+loading the compiler. Each process makes one untimed full invocation
+before counting steady T2 calls. Recovery counts cover the separate
+ratio and, for NAMED, redefinition probes plus AUTO's short vector.
+
+## First complete automatic promotion comparison
+
+At `96cf06f`, 21 blocks on Linux x86-64
+(Core Ultra 7 255H, CPU 0, SBCL 2.6.10, Rust 1.94.1 release)
+produced [462 samples](parity-x64.csv) and a [code and profile
+archive](parity-x64.txt). The host was shared. All 168 AUTO processes
+promoted after two T1 calls. ARITHMETIC grouped four iterations and
+NAMED inlined the mutable global. No timed call deoptimized across
+9,367 AUTO calls for ARITHMETIC and 5,142 for NAMED. Every process
+passed its separate mutation and recovery probes.
+
+Median paired wall and CPU ratios with 95% intervals follow. The
+last three columns use wall time. Lower favors AUTO.
+
+| Kernel | Offset | AUTO/SPEC wall | AUTO/SPEC CPU | AUTO/SBCL | AUTO/SPEED | AUTO/TYPED |
+|---|---:|---:|---:|---:|---:|---:|
+| ARITHMETIC | 0 | 1.0109 [1.0066, 1.0216] | 1.0106 [1.0065, 1.0208] | 0.0810 [0.0807, 0.0815] | 0.0814 [0.0811, 0.0820] | 0.9699 [0.9633, 0.9723] |
+| ARITHMETIC | 16 | 1.0048 [0.9987, 1.0069] | 1.0048 [0.9996, 1.0060] | 0.0808 [0.0801, 0.0813] | 0.0812 [0.0807, 0.0816] | 0.9693 [0.9610, 0.9724] |
+| ARITHMETIC | 32 | 1.0071 [1.0018, 1.0121] | 1.0099 [1.0042, 1.0179] | 0.0811 [0.0806, 0.0817] | 0.0814 [0.0809, 0.0819] | 0.9709 [0.9649, 0.9728] |
+| ARITHMETIC | 48 | 1.0070 [0.9986, 1.0103] | 1.0064 [0.9997, 1.0104] | 0.0808 [0.0806, 0.0811] | 0.0812 [0.0807, 0.0814] | 0.9662 [0.9636, 0.9700] |
+| NAMED | 0 | 1.0122 [1.0064, 1.0428] | 1.0124 [1.0060, 1.0416] | 0.1243 [0.1239, 0.1257] | 0.1262 [0.1256, 0.1278] | 0.4278 [0.4255, 0.4357] |
+| NAMED | 16 | 0.9765 [0.9425, 0.9888] | 0.9857 [0.9747, 0.9890] | 0.1222 [0.1214, 0.1234] | 0.1238 [0.1232, 0.1248] | 0.4203 [0.4172, 0.4229] |
+| NAMED | 32 | 0.9954 [0.9809, 1.0063] | 0.9968 [0.9861, 1.0233] | 0.1226 [0.1222, 0.1242] | 0.1246 [0.1244, 0.1254] | 0.4228 [0.4216, 0.4257] |
+| NAMED | 48 | 1.0001 [0.9865, 1.0078] | 0.9911 [0.9832, 1.0022] | 0.1229 [0.1217, 0.1247] | 0.1245 [0.1230, 0.1254] | 0.4214 [0.4196, 0.4313] |
+
+Only NAMED at offset 16 satisfied both SPEC bounds. Keep preview T2.
+NAMED retired 15 instructions per element in both versions, with
+placement-dependent results. ARITHMETIC retired 10.25 versus 10.
+AUTO takes an unconditional jump to the poll after each four-element
+group. SPEC falls through to that poll and uses the distance test
+to branch back to the full body. AUTO also branches over recovery
+code after each successful checked addition.
+
+Across the 84 AUTO processes per kernel, median T1 training took 69 µs
+for ARITHMETIC and 98 µs for NAMED. Median promotion took 4.42 and
+4.39 ms, including 451 and 362 µs compiling T2. Median elapsed cost
+through the first full invocation was 6.55 and 8.00 ms versus 3.20
+and 8.47 ms for typed SBCL. Against default SBCL the median pair had
+already broken even by that first batch at every offset. The typed
+NAMED control explicitly forbids inlining. These restricted kernels
+do not establish general Lisp performance.
+
+## Rotating the grouped loop
+
+On the same host, the [two-block rotation pilot](rotated-auto-x64.csv)
+removed one unconditional jump per full group. Every ARITHMETIC AUTO
+sample retired 10 instructions per element, down from 10.25 in the
+complete comparison. At entry offset 48 both samples took over 1.07
+cycles per element. Moving cloned recovery code out of line in a
+separate experiment left that placement sensitivity. The compiler
+keeps the original recovery layout.
+
+The [alignment pilot](rotated-aligned-x64.csv) repeated two blocks
+with only ARITHMETIC and its controls. Aligning the full body to 16
+bytes added 12 bytes of skipped padding. At offset 48, AUTO fell to
+1.006 and 1.008 cycles per element. All eight samples were between
+1.004 and 1.012, with a median of 1.009, essentially unchanged from
+the original 21-block median. The machine was busy and wall times
+varied widely. Neither pilot establishes timing parity.
+
+To reproduce the aligned pilot from the repository root, run
+`PYTHONPATH=bench python3 -c 'import adaptive as a; a.KERNELS=("ARITHMETIC",); a.run(a.Path("build/aligned.csv"), 2, 0)'`.
+The complete gate still uses the default two kernels and 21 blocks.
+
+## Grouping after inlining
+
+The [NAMED pilot](inline-grouped-x64.csv) used the alignment pilot
+command with NAMED as the only kernel. Passing the caller's completed
+trip histogram to the flattened graph let the same grouping policy
+select four iterations while retaining a callable check in every copy.
+Across eight x86-64 AUTO processes the median fell to 13 instructions
+and 1.492 cycles per element. Preview SPEC took 15 and 1.807. Median
+wall times were 0.299 and 0.362 ns. Installed AUTO text grew from 821
+to 1,886 bytes. Two blocks cannot pass the timing gate.

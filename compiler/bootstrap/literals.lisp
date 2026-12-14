@@ -1,0 +1,197 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.xc)
+
+;;; Stage zero only. Keep raw bit conversion behind the same four
+;;; operations required from the target numeric runtime. In particular
+;;; no arithmetic conversion may quiet a NaN or discard a zero sign.
+#+sbcl
+(progn
+  (defun binary32-bits (number)
+    (ldb (byte 32 0) (sb-kernel:single-float-bits number)))
+
+  (defun binary64-bits (number)
+    ;; Transport low then high as two fixnums, including negative NaNs.
+    (let ((bits (sb-kernel:double-float-bits number)))
+      (values (ldb (byte 32 0) bits) (ldb (byte 32 32) bits))))
+
+  (defun signed-word (bits)
+    (if (logbitp 31 bits) (- bits (ash 1 32)) bits))
+
+  (defun binary32-value (bits)
+    (sb-kernel:make-single-float (signed-word bits)))
+
+  (defun binary64-value (low high)
+    (sb-kernel:make-double-float (signed-word high) low)))
+
+#+(or egcl egcl-host)
+(progn
+  (defun binary32-bits (number) (egcl-prim:single-bits number))
+  (defun binary32-value (bits) (egcl-prim:bits-single bits))
+  (defun binary64-bits (number)
+    (values (egcl-prim:double-low number) (egcl-prim:double-high number)))
+  (defun binary64-value (low high) (egcl-prim:words-double low high)))
+
+(defun symbol-home (w symbol)
+  (when (symbol-package symbol)
+    (or (gethash symbol (world-symbols w))
+        (gethash (symbol-package symbol) (world-names w))
+        (error "Symbol ~S is outside this bootstrap world" symbol))))
+
+(defun literal-graph (w object &optional metadata)
+  "Encode a target literal as a vector of nodes, rooted at index zero.
+Edges are indices. Assign an index before traversing any children."
+  (let ((ids (make-hash-table :test #'eq))
+        (nodes (make-array 16 :adjustable t :fill-pointer 0)))
+    (labels ((visit (x)
+               (or (gethash x ids)
+                   (let ((id (vector-push-extend nil nodes)))
+                     (setf (gethash x ids) id)
+                     (if (consp x)
+                         (spine x id)
+                         (setf (aref nodes id) (describe-node x)))
+                     id)))
+             (pair (head tail)
+               (if metadata (cons head tail) (list :cons head tail)))
+             (spine (cell index)
+               ;; Preserve depth-first IDs. A car can itself reach the
+               ;; tail, so check for an existing ID after visiting it.
+               (loop
+                 (let* ((head (visit (car cell))) (tail (cdr cell)))
+                   (when (or (not (consp tail)) (gethash tail ids))
+                     (setf (aref nodes index) (pair head (visit tail)))
+                     (return))
+                   (let ((next (vector-push-extend nil nodes)))
+                     (setf (gethash tail ids) next
+                           (aref nodes index) (pair head next)
+                           cell tail index next)))))
+             (describe-node (x)
+               (typecase x
+                 (symbol (list :symbol (symbol-home w x) (symbol-name x)))
+                 (integer (if metadata x (list :integer x)))
+                 (ratio (list :ratio (numerator x) (denominator x)))
+                 (character (list :character (char-code x)))
+                 (single-float (list :binary32 (binary32-bits x)))
+                 (double-float
+                  (multiple-value-bind (low high) (binary64-bits x)
+                    (list :binary64 low high)))
+                 (complex (list :complex (visit (realpart x)) (visit (imagpart x))))
+                 ;; Metadata encoding reads the string synchronously.
+                 ;; Detached literal graphs still snapshot character codes.
+                 (simple-string (if metadata (list :text x)
+                                    (list :string (map 'vector #'char-code x))))
+                 (simple-bit-vector (list :bits (copy-seq x)))
+                 ((vector (unsigned-byte 8))
+                  ;; Host upgrades can erase the requested element type.
+                  #+sbcl (unless metadata (error "Ambiguous host octet vector"))
+                  (when (or (adjustable-array-p x) (array-has-fill-pointer-p x)
+                            (array-displacement x))
+                    (error "Unsupported octet vector layout"))
+                  (list :octets (copy-seq x)))
+                 (hash-table
+                  #+sbcl (unless metadata (error "Host hash table in target source"))
+                  ;; Assign graph IDs only after sorting, including IDs of
+                  ;; values shared with the rest of the literal graph.
+                  (let* ((n (hash-table-count x)) (keys (make-array n))
+                         (edges (make-array (* 2 n))) (i 0)
+                         (test (position (hash-table-test x) '(eq eql equal equalp)))
+                         (packed (and (eq metadata :fasl) (plusp n))))
+                    (unless test (error "Unsupported literal hash test"))
+                    (maphash (lambda (key value)
+                               (unless (typep key '(signed-byte 63))
+                                 (error "Unsupported literal hash key"))
+                               (unless (and (typep key '(unsigned-byte 16))
+                                            (typep value '(unsigned-byte 16)))
+                                 (setf packed nil))
+                               (setf (aref keys i) key)
+                               (incf i)) x)
+                    (setf keys (sort keys #'<))
+                    (dotimes (j n)
+                      (let* ((key (aref keys j)) (value (gethash key x)))
+                        (setf (aref edges (* 2 j)) (if packed key (visit key))
+                              (aref edges (1+ (* 2 j))) (if packed value (visit value)))))
+                    (list (if packed :table16 :table) test edges)))
+                 (simple-vector (list :vector (map 'vector #'visit x)))
+                 (t (let ((cell (gethash x (world-pathname-literals w))))
+                      (unless cell (error "Unsupported bootstrap literal type ~S" (type-of x)))
+                      (list :pathname (map 'vector #'char-code (car cell))))))))
+      (visit object)
+      (coerce nodes 'simple-vector))))
+
+(defun materialize-keyword (w name)
+  ;; A previous action may have uninterned the registered symbol. A
+  ;; detached keyword or an imported symbol needs fresh resolution.
+  (let ((known (gethash name (world-keywords w))))
+    (if (and known (eq (symbol-package known) (world-keyword-package w)))
+        known
+        (target-symbol w "KEYWORD" name t))))
+
+(defun materialize-literal (w nodes &optional consume)
+  "Rebuild a trusted graph. CONSUME transfers ownership of the EMG1 node
+vector and its private pairs and edge vectors to this function."
+  (let ((objects (if consume nodes (copy-seq nodes))) (complexes nil) (tables nil))
+    ;; Decoded strings, bit vectors and simple vectors need no descriptor.
+    ;; Only the last kind carries unresolved edges. Octets keep their tag
+    ;; for packed Core validation. The encoder still uses tagged records.
+    ;; Integers are already final. Each pair or vector is its own shell
+    ;; with indices in its fields until the final pass. Never overwrite
+    ;; a symbol description shared with another action.
+    (dotimes (i (length objects))
+      (let ((node (aref objects i)))
+        (cond
+          ((integerp node))
+          ((not (consp node))
+           (unless consume (setf (aref objects i) (copy-seq node))))
+          ((integerp (car node))
+           (unless consume (setf (aref objects i) (cons (car node) (cdr node)))))
+          (t
+           (destructuring-bind (kind a &optional b) node
+             (setf (aref objects i)
+                   (ecase kind
+                     (:keyword (materialize-keyword w a))
+                     (:symbol (if a (target-symbol w a b t) (make-symbol b)))
+                     (:cons (cons a b))
+                     (:vector (if consume a (copy-seq a)))
+                     (:integer a)
+                     (:ratio (/ a b))
+                     (:character (code-char a))
+                     (:binary32 (binary32-value a))
+                     (:binary64 (binary64-value a b))
+                     (:pathname (read-physical-path w (map 'string #'code-char a)))
+                     (:string (map 'string #'code-char a))
+                     (:text (if consume a (copy-seq a)))
+                     (:bits (if consume a (copy-seq a)))
+                     (:octets (if consume a (copy-seq a)))
+                     (:table (push (cons i b) tables)
+                             (make-hash-table :test (nth a '(eq eql equal equalp))
+                                              :size (ash (length b) -1)))
+                     (:complex (push i complexes) node))))))))
+    ;; Resolve numeric components before filling any container.
+    (dolist (i complexes)
+      (let ((node (aref objects i)))
+        (setf (aref objects i) (complex (aref objects (second node))
+                                       (aref objects (third node))))))
+    (dolist (entry tables)
+      (let ((table (aref objects (car entry))) (edges (cdr entry)))
+        #+egcl
+        (funcall (egcl-prim::library-helper "%FILL-LITERAL-TABLE") table objects edges)
+        #-egcl
+        (let ((previous nil))
+          (loop for j from 0 below (length edges) by 2 do
+            (let ((key (aref objects (aref edges j))))
+              (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
+                (error "Invalid literal hash key order"))
+              (setf previous key (gethash key table) (aref objects (aref edges (1+ j)))))))))
+    ;; Only conses and simple general vectors contain unresolved indices.
+    ;; Visit each shell once by ID, even for cycles and shared tails.
+    (dotimes (i (length objects))
+      (let ((obj (aref objects i)))
+        (cond ((integerp obj))
+              ((consp obj)
+               (setf (car obj) (aref objects (car obj))
+                     (cdr obj) (aref objects (cdr obj))))
+              ((simple-vector-p obj)
+               (dotimes (j (length obj))
+                 (setf (aref obj j) (aref objects (aref obj j))))))))
+    (aref objects 0)))

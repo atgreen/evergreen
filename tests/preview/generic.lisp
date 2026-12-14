@@ -1,0 +1,80 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(define-condition base (error) ((number :initarg :n :reader number-of)))
+(define-condition left-side (base) ())
+(define-condition right-side (base) ())
+(define-condition both (left-side right-side) ())
+(define-condition other (right-side left-side) ())
+
+(defgeneric choose (a b) (:argument-precedence-order b a))
+(defmethod choose ((a left-side) b) 1)
+(defmethod choose (a (b right-side)) 2)
+(defmethod choose (a (b (eql :special))) 3)
+
+(defmethod describe-side ((c base)) 9)
+(defmethod describe-side ((c right-side)) 10)
+(defmethod describe-side ((c left-side)) 11)
+(defmethod describe-side ((c right-side)) 12)
+(defmethod describe-side (x) 0)
+(defmethod describe-side ((x symbol)) 4)
+(defmethod describe-side ((x (eql :special))) 5)
+
+(defun main ()
+  (let ((x (make-condition 'both)) (y (make-condition 'other)))
+    (values (describe-side x) (describe-side y) (describe-side 0)
+            (funcall #'describe-side :key) (apply 'describe-side '(:special))
+            (choose x y) (choose x :ordinary) (choose x :special))))
+
+(declaim (special *events*))
+(defun record-event (event)
+  (setf *events* (cons event *events*)))
+
+(defgeneric combine (c))
+(defmethod combine :before ((c base)) (record-event 1))
+(defmethod combine :before ((c left-side)) (record-event 2))
+(defmethod combine :after ((c base)) (record-event 3))
+(defmethod combine :after ((c left-side)) (record-event 4))
+(defmethod combine ((c base))
+  (record-event 5)
+  (values (number-of c) (next-method-p)))
+(defmethod combine ((c left-side))
+  (record-event 6)
+  (if (next-method-p) (call-next-method)))
+(defmethod combine :around ((c base))
+  (record-event 7)
+  (multiple-value-prog1 (call-next-method) (record-event 8)))
+
+(defun combination ()
+  (let ((*events* nil))
+    (values (multiple-value-list (combine (make-condition 'both :n 42))) *events*)))
+
+(defmethod deferred ((c base)) (values (number-of c) 99))
+(defmethod deferred ((c left-side))
+  (lambda () (call-next-method)))
+
+(defmethod redirect ((c base)) (number-of c))
+(defmethod redirect ((c left-side))
+  (call-next-method (make-condition 'left-side :n (+ 1 (number-of c)))))
+
+(defun continuations ()
+  (let ((saved (deferred (make-condition 'both :n 14))))
+    (dotimes (i 5) (make-array 8192))
+    (values (redirect (make-condition 'both :n 40))
+            (multiple-value-list (funcall saved))
+            (multiple-value-list (funcall saved)))))
+
+(defmethod change-set ((c base)) 1)
+(defmethod change-set ((c left-side)) (call-next-method (make-condition 'base)))
+(defun changed () (change-set (make-condition 'left-side)))
+(defun missing () (redirect :missing))
+
+(defgeneric single (x &key value))
+(defmethod single ((x (eql :yes)) &key value)
+  (values value (next-method-p) x))
+(defun one-primary () (single :yes :value 42))
+(defun wrong-key () (single :yes :unknown t))
+(defun wrong-specializer () (single :no))
+
+(defmethod no-successor (x) (call-next-method))
+(defun no-next () (no-successor 42))

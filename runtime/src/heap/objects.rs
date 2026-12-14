@@ -1,0 +1,1016 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Variable-sized objects share forwarding and promotion. A layout number
+//! describes physical storage only. Lisp owns slot names and inheritance.
+use crate::{
+    abi::{
+        ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT,
+        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT,
+        SYMBOL_LAYOUT, TAG_MASK,
+    },
+    data::PackedString,
+    verify::header,
+};
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+// Only runtime-owned tagged addresses are inserted into these maps.
+// Use the SplitMix64 finalizer to mix alignment and regular allocation
+// strides into both the bucket index and the high hash bits.
+#[derive(Default)]
+pub(super) struct AddressHasher(u64);
+
+impl Hasher for AddressHasher {
+    fn write_usize(&mut self, value: usize) {
+        let x = value as u64;
+        let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        self.0 = x ^ (x >> 31);
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.write_usize(usize::from_ne_bytes(
+            bytes.try_into().expect("address word"),
+        ));
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHasher>>;
+
+const BUDGET: usize = 64 * 1024;
+const COMPILER_NURSERY: usize = 8 << 20;
+const MIN_PROMOTION: usize = 32 << 20;
+const MAX_PROMOTION: usize = 128 << 20;
+const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
+
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(16))]
+pub(super) struct Block(pub(super) [usize; 2]);
+
+#[derive(Clone)]
+pub(super) enum Object {
+    Double(super::storage::Storage<Block>),
+    String(PackedString),
+    PackedVector(super::storage::Storage<Block>),
+    Slots(super::storage::Storage<Block>),
+}
+
+pub(super) enum Field {
+    Element(usize),
+    SymbolHome,
+    SymbolValue,
+    SymbolPlist,
+}
+
+impl Object {
+    // Every allocation has at least one aligned block, including a
+    // one-word instance. A zero header is impossible for a live object.
+    fn first_block(&mut self) -> &mut [usize; 2] {
+        match self {
+            Self::Double(words) | Self::Slots(words) | Self::PackedVector(words) => &mut words[0].0,
+            Self::String(text) => &mut text.0[0].0,
+        }
+    }
+
+    pub(super) fn tagged(&self) -> usize {
+        match self {
+            Self::Double(block) => block.as_ptr().expose_provenance() + HEAP_TAG as usize,
+            Self::String(s) => s.tagged(),
+            Self::PackedVector(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
+            Self::Slots(words) => {
+                words.as_ptr().expose_provenance()
+                    + match words[0].0[0] as u32 {
+                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT | COMPLEX_LAYOUT => HEAP_TAG,
+                        CALLABLE_LAYOUT => CALLABLE_TAG,
+                        _ => INSTANCE_TAG,
+                    } as usize
+            }
+        }
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        match self {
+            Self::Double(_) => size_of::<Block>(),
+            Self::String(s) => s.bytes(),
+            Self::Slots(words) | Self::PackedVector(words) => size_of_val(&**words),
+        }
+    }
+
+    pub(super) fn header(&self) -> Option<usize> {
+        match self {
+            Self::Slots(words) => Some(words[0].0[0]),
+            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => None,
+        }
+    }
+
+    // Only the environment is movable in a closure. Its dispatch stub,
+    // version and pinned body descriptor are outside the traced interval.
+    pub(super) fn bounds(&self) -> std::ops::Range<usize> {
+        let header = self.header().unwrap_or(0);
+        match header as u32 {
+            CALLABLE_LAYOUT => 2..3,
+            SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT => 2..header >> SIZE_SHIFT,
+            _ => 1..header >> SIZE_SHIFT,
+        }
+    }
+
+    // No header or alignment padding is ever part of the root set.
+    pub(super) fn fields(&self) -> impl Iterator<Item = usize> + '_ {
+        let words: &[Block] = match self {
+            Self::Slots(words) => words,
+            Self::Double(_) | Self::String(_) | Self::PackedVector(_) => &[],
+        };
+        words
+            .iter()
+            .flat_map(|block| block.0)
+            .take(self.bounds().end)
+            .skip(self.bounds().start)
+    }
+
+    fn field(&mut self, index: usize) -> Option<&mut usize> {
+        let word = index.checked_add(self.bounds().start)?;
+        if word >= self.bounds().end {
+            return None;
+        }
+        let Self::Slots(words) = self else {
+            return None;
+        };
+        Some(&mut words[word / 2].0[word % 2])
+    }
+}
+
+// Fresh objects die as a group. Keep their owners in allocation order
+// so collection releases adjacent allocations together. Only descriptors
+// move on Vec growth, never the tagged backing buffers. Forwarding still
+// uses the original address, even after overwriting the source header.
+#[derive(Default)]
+struct Fresh {
+    index: AddressMap<usize>,
+    owners: Vec<Object>,
+}
+
+impl Fresh {
+    fn reserve_one(&mut self) -> Option<()> {
+        self.index.try_reserve(1).ok()?;
+        self.owners.try_reserve(1).ok()
+    }
+
+    fn insert(&mut self, value: usize, object: Object) {
+        let previous = self.index.insert(value, self.owners.len());
+        debug_assert!(previous.is_none());
+        self.owners.push(object);
+    }
+
+    fn get(&self, value: &usize) -> Option<&Object> {
+        self.owners.get(*self.index.get(value)?)
+    }
+
+    fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
+        self.owners.get_mut(*self.index.get(value)?)
+    }
+
+    fn clear(&mut self) {
+        self.index.clear();
+        self.owners.clear();
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Objects {
+    fresh: Fresh,
+    survivors: AddressMap<Object>,
+    pub(super) old: AddressMap<Object>,
+    pub(super) sizes: HashMap<u32, u32>,
+    pub(super) dirty: HashSet<(usize, usize)>,
+    compiler_promotion_budget: Option<usize>,
+    allocated: usize,
+    promoted: usize,
+    pub string_moves: usize,
+}
+
+impl Objects {
+    fn insert(&mut self, object: Object) -> Option<usize> {
+        let value = object.tagged();
+        self.fresh.reserve_one()?;
+        self.allocated = self.allocated.checked_add(object.bytes())?;
+        self.fresh.insert(value, object);
+        Some(value)
+    }
+
+    pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
+        let header = header(crate::abi::DOUBLE_LAYOUT, 2).ok()?;
+        self.insert(Object::Double(
+            vec![Block([header as usize, bits as usize])]
+                .into_boxed_slice()
+                .into(),
+        ))
+    }
+
+    pub(crate) fn complex(&mut self, real: usize, imag: usize) -> Option<usize> {
+        let h = header(COMPLEX_LAYOUT, 3).ok()? as usize;
+        self.insert(Object::Slots(
+            vec![Block([h, real]), Block([imag, 0])]
+                .into_boxed_slice()
+                .into(),
+        ))
+    }
+
+    pub fn string(&mut self, text: &str) -> Option<usize> {
+        self.insert(Object::String(PackedString::new(text)?))
+    }
+
+    pub(crate) fn filled_string(&mut self, len: usize, ch: char) -> Option<usize> {
+        self.insert(Object::String(PackedString::filled(len, ch)?))
+    }
+
+    // A leaf has no tagged fields, even when its bytes look like pointers.
+    pub(crate) fn octets(&mut self, len: usize, initial: u8) -> Option<usize> {
+        self.packed_vector(
+            crate::abi::OCTET_VECTOR_LAYOUT,
+            len,
+            len.checked_mul(8)?,
+            initial,
+        )
+    }
+
+    fn octet_len(words: &[Block]) -> Option<usize> {
+        let (header, payload) = words.split_first()?;
+        let [layout, length] = header.0;
+        let len = length >> 1;
+        (layout as u32 == crate::abi::OCTET_VECTOR_LAYOUT
+            && length & 1 == 0
+            && len <= size_of_val(payload))
+        .then_some(len)
+    }
+
+    pub(crate) fn octet_slice(&self, value: usize) -> Option<&[u8]> {
+        let Object::PackedVector(words) = self.get(value)? else {
+            return None;
+        };
+        let len = Self::octet_len(words)?;
+        // Packed blocks are initialized, padding-free pairs of usize. Skip
+        // the header and borrow only logical bytes until the helper returns.
+        Some(unsafe { std::slice::from_raw_parts(words[1..].as_ptr().cast(), len) })
+    }
+
+    pub(crate) fn octet_slice_mut(&mut self, value: usize) -> Option<&mut [u8]> {
+        let Object::PackedVector(words) = self
+            .old
+            .get_mut(&value)
+            .or_else(|| self.fresh.get_mut(&value))
+            .or_else(|| self.survivors.get_mut(&value))?
+        else {
+            return None;
+        };
+        let len = Self::octet_len(words)?;
+        // Same bounds as octet_slice, with exclusive access to a leaf object.
+        Some(unsafe { std::slice::from_raw_parts_mut(words[1..].as_mut_ptr().cast(), len) })
+    }
+
+    pub(crate) fn bits(&mut self, len: usize, initial: bool) -> Option<usize> {
+        self.packed_vector(
+            crate::abi::BIT_VECTOR_LAYOUT,
+            len,
+            len,
+            if initial { 255 } else { 0 },
+        )
+    }
+
+    fn packed_vector(
+        &mut self,
+        layout: u32,
+        len: usize,
+        bits: usize,
+        initial: u8,
+    ) -> Option<usize> {
+        let count = u32::try_from(bits.div_ceil(64)).ok()?.checked_add(2)?;
+        let mut blocks = Vec::new();
+        let size = (count as usize).div_ceil(2);
+        blocks.try_reserve_exact(size).ok()?;
+        blocks.push(Block([header(layout, count).ok()? as usize, len << 1]));
+        blocks.resize(size, Block([usize::from_ne_bytes([initial; 8]); 2]));
+        if !count.is_multiple_of(2) {
+            blocks[size - 1].0[1] = 0;
+        }
+        if !bits.is_multiple_of(64) {
+            // Keep the first BITS % 64 bits in memory order: whole bytes,
+            // then the low bits of the next byte. On a little-endian host
+            // this is the low end of the word; on big-endian the high end.
+            let keep = bits % 64;
+            let mask = std::array::from_fn(|byte| match keep.saturating_sub(byte * 8) {
+                0 => 0,
+                n if n >= 8 => 0xff,
+                n => (1u8 << n) - 1,
+            });
+            let last = count as usize - 1;
+            blocks[last / 2].0[last % 2] &= usize::from_ne_bytes(mask);
+        }
+        self.insert(Object::PackedVector(blocks.into_boxed_slice().into()))
+    }
+
+    pub(crate) fn vector(&mut self, values: impl ExactSizeIterator<Item = usize>) -> Option<usize> {
+        let len = values.len();
+        let count = u32::try_from(len).ok()?.checked_add(2)?;
+        let mut words = Vec::new();
+        let blocks = (count as usize).div_ceil(2);
+        words.try_reserve_exact(blocks).ok()?;
+        words.push(Block([
+            header(SIMPLE_VECTOR_LAYOUT, count).ok()? as usize,
+            len << 1,
+        ]));
+        let mut values = values;
+        while let Some(first) = values.next() {
+            words.push(Block([first, values.next().unwrap_or(0)]));
+        }
+        self.insert(Object::Slots(words.into_boxed_slice().into()))
+    }
+
+    pub(crate) fn symbol(
+        &mut self,
+        linkage: usize,
+        name: usize,
+        home: usize,
+        nil: usize,
+    ) -> Option<usize> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(3).ok()?;
+        words.push(Block([header(SYMBOL_LAYOUT, 6).ok()? as usize, linkage]));
+        words.push(Block([name, home]));
+        words.push(Block([crate::abi::MARKER_TAG as usize, nil]));
+        self.insert(Object::Slots(words.into_boxed_slice().into()))
+    }
+
+    pub(crate) fn closure(
+        &mut self,
+        entry: usize,
+        env: usize,
+        version: usize,
+        body: usize,
+    ) -> Option<usize> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(3).ok()?;
+        words.push(Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]));
+        words.push(Block([env, version]));
+        words.push(Block([body, 0]));
+        self.insert(Object::Slots(words.into_boxed_slice().into()))
+    }
+
+    pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
+        let count = u32::try_from(slots.len()).ok()?.checked_add(1)?;
+        if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 6))
+            || self.sizes.get(&layout).is_some_and(|&n| n != count)
+        {
+            return None;
+        }
+        let len = (count as usize).div_ceil(2);
+        let mut words = Vec::new();
+        words.try_reserve_exact(len).ok()?;
+        words.resize(len, Block::default());
+        words[0].0[0] = header(layout, count).ok()? as usize;
+        for (i, &value) in (1..).zip(slots) {
+            words[i / 2].0[i % 2] = value;
+        }
+        self.sizes.try_reserve(1).ok()?;
+        let value = self.insert(Object::Slots(words.into_boxed_slice().into()))?;
+        self.sizes.insert(layout, count);
+        Some(value)
+    }
+
+    pub(super) fn configure_compiler(&mut self) {
+        self.compiler_promotion_budget = Some(MIN_PROMOTION);
+    }
+
+    pub(super) fn compiler_heap(&self) -> bool {
+        self.compiler_promotion_budget.is_some()
+    }
+
+    pub fn due(&self) -> bool {
+        let nursery = if self.compiler_heap() {
+            COMPILER_NURSERY
+        } else {
+            BUDGET
+        };
+        self.allocated >= nursery || self.major_due()
+    }
+
+    pub(super) fn major_due(&self) -> bool {
+        self.promoted >= self.compiler_promotion_budget.unwrap_or(BUDGET)
+    }
+
+    pub(super) fn account_promoted_conses(&mut self, count: usize) {
+        if self.compiler_heap() {
+            self.promoted += count * super::STRIDE;
+        }
+    }
+
+    pub(super) fn string_bytes(&self) -> usize {
+        self.fresh
+            .owners
+            .iter()
+            .chain(self.survivors.values())
+            .chain(self.old.values())
+            .filter_map(|obj| match obj {
+                Object::String(s) => Some(s.bytes()),
+                _ => None,
+            })
+            .sum()
+    }
+
+    fn object_tag(value: usize) -> bool {
+        matches!(
+            (value & TAG_MASK as usize) as u32,
+            HEAP_TAG | INSTANCE_TAG | CALLABLE_TAG
+        )
+    }
+
+    // Only the collector uses this lookup. From-space objects remain
+    // keyed by the original tagged address even after header replacement.
+    fn source(&mut self, value: usize) -> Option<(&mut Object, bool)> {
+        if !Self::object_tag(value) {
+            return None;
+        }
+        self.fresh
+            .get_mut(&value)
+            .map(|obj| (obj, true))
+            .or_else(|| self.survivors.get_mut(&value).map(|obj| (obj, false)))
+    }
+
+    pub(super) fn forwarded(&mut self, value: usize) -> Option<usize> {
+        let [header, target] = *self.source(value)?.0.first_block();
+        (header == 0).then_some(target)
+    }
+
+    fn young(&self, value: usize) -> Option<&Object> {
+        if !Self::object_tag(value) {
+            return None;
+        }
+        self.fresh
+            .get(&value)
+            .or_else(|| self.survivors.get(&value))
+    }
+
+    pub(super) fn is_young(&self, value: usize) -> bool {
+        self.young(value).is_some()
+    }
+
+    pub(super) fn get(&self, value: usize) -> Option<&Object> {
+        self.young(value).or_else(|| self.old.get(&value))
+    }
+
+    pub fn text(&self, mut value: usize) -> Option<String> {
+        let mut offset = 0usize;
+        let mut length = None;
+        loop {
+            match self.get(value)? {
+                Object::String(s) => {
+                    return match length {
+                        Some(n) => s.slice(offset, n),
+                        None => Some(s.text()),
+                    };
+                }
+                Object::Slots(words) if words[0].0[0] as u32 == ADJUSTABLE_VECTOR_LAYOUT => {
+                    // Parent fill pointers do not restrict storage shared by a view.
+                    let capacity = self.read(value, 3)? >> 1;
+                    let fill = self.read(value, 1)?;
+                    let n = *length.get_or_insert(if fill & 1 == 0 { fill >> 1 } else { capacity });
+                    if offset.checked_add(n)? > capacity {
+                        return None;
+                    }
+                    let displacement = self.read(value, 4)?;
+                    if displacement & 1 == 0 {
+                        offset = offset.checked_add(displacement >> 1)?;
+                    }
+                    value = self.read(value, 0)?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    pub(crate) fn layout(&self, value: usize) -> Option<u32> {
+        Some(self.get(value)?.header()? as u32)
+    }
+
+    pub(crate) fn symbol_fields(&self, value: usize) -> Option<[usize; 2]> {
+        let Object::Slots(words) = self.get(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[1].0)
+    }
+
+    // Raw window-owned linkage is copied intact by evacuation. It never
+    // points into the moving heap and does not participate in card marking.
+    pub(crate) fn symbol_link(&mut self, value: usize) -> Option<&mut usize> {
+        let Object::Slots(words) = self
+            .old
+            .get_mut(&value)
+            .or_else(|| self.fresh.get_mut(&value))
+            .or_else(|| self.survivors.get_mut(&value))?
+        else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| &mut words[0].0[1])
+    }
+
+    pub(crate) fn symbol_value(&self, value: usize) -> Option<usize> {
+        let Object::Slots(words) = self.get(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[0])
+    }
+
+    pub(crate) fn symbol_plist(&self, value: usize) -> Option<usize> {
+        let Object::Slots(words) = self.get(value)? else {
+            return None;
+        };
+        (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| words[2].0[1])
+    }
+
+    pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
+        let obj = self.get(value)?;
+        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT) {
+            return None;
+        }
+        let word = index.checked_add(obj.bounds().start)?;
+        if word >= obj.bounds().end {
+            return None;
+        }
+        let Object::Slots(words) = obj else {
+            return None;
+        };
+        Some(words[word / 2].0[word % 2])
+    }
+
+    pub(super) fn write(
+        &mut self,
+        value: usize,
+        field: Field,
+        new: usize,
+        nursery_cons: bool,
+    ) -> Option<()> {
+        // Only an old owner can need a remembered card. Reuse its lookup
+        // for the store and avoid probing the young maps for fresh writes.
+        let (obj, remember) = if let Some(obj) = self.old.get_mut(&value) {
+            let young = nursery_cons
+                || (Self::object_tag(new)
+                    && (self.fresh.index.contains_key(&new) || self.survivors.contains_key(&new)));
+            (obj, young)
+        } else {
+            (
+                self.fresh
+                    .get_mut(&value)
+                    .or_else(|| self.survivors.get_mut(&value))?,
+                false,
+            )
+        };
+        if let Object::String(text) = obj {
+            let Field::Element(index) = field else {
+                return None;
+            };
+            return text.set(index, crate::data::character(new)?);
+        }
+        let index = match (obj.header()? as u32, field) {
+            (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
+            (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
+            (SYMBOL_LAYOUT, Field::SymbolPlist) => 3,
+            (SYMBOL_LAYOUT | COMPLEX_LAYOUT, _) => return None,
+            (_, Field::Element(index)) => index,
+            _ => return None,
+        };
+        let first = obj.bounds().start;
+        let field = obj.field(index)?;
+        if remember {
+            self.dirty.try_reserve(1).ok()?;
+            self.dirty.insert((value, (index + first) / WORDS_PER_CARD));
+        }
+        *field = new;
+        Some(())
+    }
+
+    pub(super) fn sweep(
+        &mut self,
+        marked: &HashSet<usize>,
+        hashes: &mut HashMap<usize, u32>,
+        live_cons_bytes: usize,
+    ) {
+        let mut live = live_cons_bytes;
+        self.old.retain(|key, object| {
+            if marked.contains(key) {
+                live += object.bytes();
+                return true;
+            }
+            hashes.remove(key);
+            false
+        });
+        self.dirty.retain(|(word, _)| marked.contains(word));
+        // Amortize full scans over approximately one live old generation
+        // of new promotions. Cap growth even for large compiler sessions.
+        if self.compiler_heap() {
+            self.compiler_promotion_budget = Some(live.clamp(MIN_PROMOTION, MAX_PROMOTION));
+        }
+        self.promoted = 0;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Copies {
+    pub(super) packed_moves: usize,
+    survivors: AddressMap<Object>,
+}
+
+impl Copies {
+    pub fn forward_slot(
+        &mut self,
+        space: &mut Objects,
+        slot: &mut usize,
+        work: &mut Vec<super::Destination>,
+    ) -> bool {
+        let value = *slot;
+        let Some((source, fresh)) = space.source(value) else {
+            return false;
+        };
+        if let [0, target] = *source.first_block() {
+            *slot = target;
+            return fresh;
+        }
+        let copy = source.clone();
+        let target = copy.tagged();
+        // Publish before tracing children so aliases and cycles see the
+        // same destination. The copy has its original header and payload.
+        *source.first_block() = [0, target];
+        match copy {
+            Object::Double(_) | Object::Slots(_) => {}
+            Object::String(_) => space.string_moves += 1,
+            Object::PackedVector(_) => self.packed_moves += 1,
+        }
+        if !fresh {
+            space.promoted += copy.bytes();
+        }
+        // The worklist owns the buffer until its children are forwarded.
+        // Cycles find the forwarding address in the source block.
+        if matches!(copy, Object::Slots(_)) {
+            work.push(super::Destination::Slots {
+                obj: copy,
+                old: !fresh,
+            });
+        } else if fresh {
+            self.survivors.insert(target, copy);
+        } else {
+            space.old.insert(target, copy);
+        }
+        *slot = target;
+        fresh
+    }
+
+    pub fn contains(&self, word: usize) -> bool {
+        self.survivors.contains_key(&word)
+    }
+
+    pub fn finish(self, space: &mut Objects) {
+        space.fresh.clear();
+        space.allocated = 0;
+        space.survivors = self.survivors;
+    }
+}
+
+impl super::Evacuation {
+    pub(super) fn scan_slots(
+        &mut self,
+        heap: &mut super::ConsSpace,
+        mut obj: Object,
+        old: bool,
+        card: Option<usize>,
+    ) {
+        let value = obj.tagged();
+        if card.is_none() {
+            match obj.header().unwrap() as u32 {
+                SYMBOL_LAYOUT => self.stats.symbol_moves += 1,
+                SIMPLE_VECTOR_LAYOUT => self.stats.vector_moves += 1,
+                CALLABLE_LAYOUT => self.stats.closure_moves += 1,
+                _ => self.stats.instance_moves += 1,
+            }
+        }
+        let mut range = obj.bounds();
+        if let Some(c) = card {
+            range.start = range.start.max(c * WORDS_PER_CARD);
+            range.end = range.end.min((c + 1) * WORDS_PER_CARD);
+        }
+        let Object::Slots(storage) = &mut obj else {
+            unreachable!("only traced objects enter the slot worklist")
+        };
+        let words: &mut [Block] = storage;
+        // Cards start at the header, not at the first traced field.
+        // Scan every edge even after the first survivor on a card.
+        while range.start < range.end {
+            let c = range.start / WORDS_PER_CARD;
+            let end = range.end.min((c + 1) * WORDS_PER_CARD);
+            let mut remember = false;
+            for i in range.start..end {
+                let slot = &mut words[i / 2].0[i % 2];
+                if *slot & 1 != 0 {
+                    remember |= self.forward_slot(heap, slot);
+                }
+            }
+            if old && remember {
+                heap.objects.dirty.insert((value, c));
+            }
+            range.start = end;
+        }
+        if old {
+            heap.objects.old.insert(value, obj);
+        } else {
+            self.objects.survivors.insert(value, obj);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn only_old_destinations_remember_young_values_across_cards() {
+        let mut heap = ConsSpace::new(16);
+        let boundary = super::WORDS_PER_CARD - 2; // length and header
+        let mut roots = [heap.vector(boundary + 2, 0).unwrap(), 0];
+        for _ in 0..2 {
+            let fresh = heap.vector(1, 42).unwrap();
+            assert!(heap.store_element(roots[0], 0, fresh));
+            assert!(heap.objects.dirty.is_empty());
+            roots[1] = fresh;
+            assert!(heap.store_element(roots[0], 0, 0));
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let owner = roots[0];
+        let survivor = roots[1];
+        roots[1] = 0;
+        let fresh = heap.vector(1, 84).unwrap();
+        let pair = heap.cons(12, 14).unwrap();
+        assert!(heap.store_element(owner, 0, owner));
+        assert!(heap.store_element(owner, 1, 12));
+        assert!(!heap.store_element(owner, boundary + 2, fresh));
+        assert!(heap.objects.dirty.is_empty());
+        assert!(heap.store_element(owner, boundary - 1, survivor));
+        assert!(heap.objects.dirty.contains(&(owner, 0)));
+        assert!(heap.store_element(owner, boundary, fresh));
+        assert!(heap.objects.dirty.contains(&(owner, 1)));
+        assert!(heap.store_element(owner, boundary + 1, pair));
+        for scanned in [2, 1, 0] {
+            assert_eq!(
+                heap.collect(&mut roots, false).unwrap().scanned_cards,
+                scanned
+            );
+            assert_eq!(
+                heap.element(heap.element(owner, boundary - 1).unwrap(), 0),
+                Some(42)
+            );
+            assert_eq!(
+                heap.element(heap.element(owner, boundary).unwrap(), 0),
+                Some(84)
+            );
+            assert_eq!(
+                heap.fields(heap.element(owner, boundary + 1).unwrap()),
+                Some((12, 14))
+            );
+        }
+    }
+
+    #[test]
+    fn fresh_growth_and_reuse_preserve_tagged_addresses() {
+        let mut heap = ConsSpace::new(4);
+        for count in [4096, 17, 8192] {
+            let first = heap.vector(2, 0).unwrap();
+            let hash = heap.identity_hash(first).unwrap();
+            let mut last = 0;
+            for i in 1..=count {
+                last = heap.vector(1, i * 2).unwrap();
+            }
+            assert!(heap.store_element(first, 0, last));
+            assert!(heap.store_element(first, 1, first));
+            let mut roots = [first, first];
+            for major in [false, false, true] {
+                heap.collect(&mut roots, major).unwrap();
+                assert_eq!(roots[0], roots[1]);
+                assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+                assert_eq!(heap.element(roots[0], 1), Some(roots[0]));
+                let child = heap.element(roots[0], 0).unwrap();
+                assert_eq!(heap.element(child, 0), Some(count * 2));
+                assert!(heap.objects.fresh.owners.is_empty());
+                assert!(heap.objects.fresh.index.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn aligned_addresses_mix_bucket_and_control_bits() {
+        use std::hash::BuildHasher;
+
+        let mut map = super::AddressMap::default();
+        for stride in [16, 64, 4096] {
+            let mut buckets = [false; 256];
+            let mut controls = [false; 128];
+            for i in 0..4096 {
+                let address = 0x1000_0000 + i * stride + super::HEAP_TAG as usize;
+                let hash = map.hasher().hash_one(address);
+                buckets[hash as u8 as usize] = true;
+                controls[(hash >> 57) as usize] = true;
+                map.insert(address, i);
+            }
+            assert!(buckets.into_iter().all(|seen| seen));
+            assert!(controls.into_iter().all(|seen| seen));
+            for (address, &index) in &map {
+                assert_eq!(map.get(address), Some(&index));
+            }
+            map.clear();
+        }
+    }
+
+    #[test]
+    fn compiler_separates_allocation_from_promotion_pressure() {
+        let mut objects = super::Objects::default();
+        objects.configure_compiler();
+        objects.allocated = super::COMPILER_NURSERY;
+        assert!(objects.due());
+        assert!(!objects.major_due());
+        objects.allocated = 0;
+        for live in [0, 64 << 20, 256 << 20, 0] {
+            objects.sweep(&Default::default(), &mut Default::default(), live);
+            let limit = live.clamp(super::MIN_PROMOTION, super::MAX_PROMOTION);
+            objects.account_promoted_conses(limit / super::super::STRIDE - 1);
+            assert!(!objects.due());
+            objects.account_promoted_conses(1);
+            assert!(objects.major_due());
+        }
+    }
+
+    #[test]
+    fn symbol_traces_strings_and_preserves_raw_linkage() {
+        let mut heap = ConsSpace::new(4);
+        let raw = heap.cons(2, 4).unwrap();
+        let name = heap.string("name").unwrap();
+        let home = heap.string("home").unwrap();
+        let mut roots = [heap.objects.symbol(raw, name, home, heap.nil()).unwrap()];
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        for pass in 0..3 {
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.copied + report.promoted, 0);
+            assert_eq!(report.symbol_moves, usize::from(pass < 2));
+            let sym = roots[0];
+            assert_eq!(heap.identity_hash(sym), Some(hash));
+            assert_eq!(heap.element(sym, 0), None);
+            assert!(!heap.store_element(sym, 0, raw));
+            let Object::Slots(words) = heap.objects.get(sym).unwrap() else {
+                panic!()
+            };
+            assert_eq!(words[0].0[1], raw);
+            assert_eq!(heap.string_value(words[1].0[0]).as_deref(), Some("name"));
+            assert_eq!(heap.string_value(words[1].0[1]).as_deref(), Some("home"));
+        }
+        assert_eq!(heap.objects.symbol_plist(roots[0]), Some(heap.nil()));
+        // Test each barrier alone so a dirty value slot cannot mask
+        // a missing barrier on the adjacent property list.
+        let tail = heap.cons(8, heap.nil()).unwrap();
+        let plist = heap.cons(2, tail).unwrap();
+        assert!(heap.store_symbol_plist(roots[0], plist));
+        for cards in [1, 1, 0] {
+            let report = heap.collect(&mut roots, false).unwrap();
+            assert_eq!(report.scanned_cards, cards);
+            let moved = heap.objects.symbol_plist(roots[0]).unwrap();
+            assert_ne!(moved, plist);
+            let (key, rest) = heap.fields(moved).unwrap();
+            assert_eq!(key, 2);
+            assert_eq!(heap.fields(rest), Some((8, heap.nil())));
+        }
+        let young = heap.cons(6, 8).unwrap();
+        assert!(heap.store_symbol_value(roots[0], young));
+        assert!(!heap.store_element(roots[0], 2, raw));
+        for cards in [1, 1, 0] {
+            let report = heap.collect(&mut roots, false).unwrap();
+            assert_eq!(report.scanned_cards, cards);
+            let value = heap.objects.symbol_value(roots[0]).unwrap();
+            assert_ne!(value, young);
+            assert_eq!(heap.fields(value), Some((6, 8)));
+        }
+        let pair = heap.objects.symbol_value(roots[0]).unwrap();
+        heap.collect(&mut [], true).unwrap();
+        assert!(heap.objects.get(roots[0]).is_none());
+        assert!(heap.fields(pair).is_none());
+    }
+
+    #[test]
+    fn closure_traces_only_the_environment() {
+        let mut heap = ConsSpace::new(4);
+        let raw = heap.cons(2, 4).unwrap();
+        let env = heap.cons(6, 8).unwrap();
+        // Make every opaque field look exactly like a live nursery pointer.
+        let mut roots = [heap.objects.closure(raw, env, raw, raw).unwrap()];
+        for pass in 0..3 {
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.copied + report.promoted, usize::from(pass < 2));
+            let Object::Slots(words) = heap.objects.get(roots[0]).unwrap() else {
+                panic!()
+            };
+            assert_eq!([words[0].0[1], words[1].0[1], words[2].0[0]], [raw; 3]);
+            assert_eq!(heap.fields(words[1].0[0]), Some((6, 8)));
+        }
+    }
+
+    #[test]
+    fn complex_parts_move_with_an_immutable_box() {
+        let mut heap = ConsSpace::new(4);
+        let a = heap.objects.double(0x8000000000000000).unwrap();
+        let b = heap.objects.double(0x7ff0000000000011).unwrap();
+        let mut roots = [heap.objects.complex(a, b).unwrap()];
+        let mut previous = [a, b];
+        let expected = unsafe { crate::data::complex_key(roots[0]) }.unwrap();
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        for pass in 0..3 {
+            let prior = roots[0];
+            heap.collect(&mut roots, pass == 2).unwrap();
+            if pass < 2 {
+                assert_ne!(roots[0], prior);
+            }
+            assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+            let fields: Vec<_> = heap.objects.get(roots[0]).unwrap().fields().collect();
+            assert_eq!(fields.len(), 2);
+            // Older allocations can be reused after a collection. Compare
+            // only against the source of this particular evacuation.
+            if pass < 2 {
+                assert_ne!(fields[0], previous[0]);
+                assert_ne!(fields[1], previous[1]);
+            } else {
+                assert_eq!(fields, previous);
+            }
+            previous.copy_from_slice(&fields);
+            assert!(fields.iter().all(|&v| heap.objects.get(v).is_some()));
+            assert!(unsafe { crate::data::complex_key(roots[0]) } == Some(expected));
+            assert_eq!(heap.element(roots[0], 0), None);
+            assert!(!heap.store_element(roots[0], 1, 0));
+        }
+    }
+
+    #[test]
+    fn double_payload_is_not_a_root() {
+        let mut heap = ConsSpace::new(4);
+        let dead = heap.cons(10, 12).unwrap();
+        let mut roots = [heap.objects.double(dead as u64).unwrap()];
+        let hash = heap.identity_hash(roots[0]).unwrap();
+        for pass in 0..3 {
+            let prior = roots[0];
+            let report = heap.collect(&mut roots, pass == 2).unwrap();
+            assert_eq!(report.copied + report.promoted, 0);
+            if pass < 2 {
+                assert_ne!(prior, roots[0]);
+            }
+            assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+            assert_eq!(
+                unsafe { crate::data::double_bits(roots[0]) },
+                Some(dead as u64)
+            );
+            assert!(!heap.store_element(roots[0], 0, 2));
+        }
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.identity_hash(roots[0]), None);
+    }
+
+    #[test]
+    fn packed_payloads_are_never_traced_or_rewritten() {
+        for bits in [false, true] {
+            let mut heap = ConsSpace::new(4);
+            let mut roots = [if bits {
+                heap.objects.bits(129, true)
+            } else {
+                heap.objects.octets(17, 0xff)
+            }
+            .unwrap()];
+            let hash = heap.identity_hash(roots[0]).unwrap();
+            let dead = heap.cons(10, 12).unwrap();
+            let Object::PackedVector(words) = heap.objects.fresh.get_mut(&roots[0]).unwrap() else {
+                panic!()
+            };
+            assert_eq!(words.len(), 3);
+            words[1].0[0] = dead;
+            for pass in 0..3 {
+                let report = heap.collect(&mut roots, pass == 2).unwrap();
+                assert_eq!(report.vector_moves, usize::from(pass != 2));
+                assert_eq!(report.copied + report.promoted, 0);
+                assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+                let Object::PackedVector(data) = heap.objects.get(roots[0]).unwrap() else {
+                    panic!()
+                };
+                assert_eq!(data[1].0, [dead, usize::MAX]);
+                // Only the first payload byte of the final word survives.
+                let first = usize::from_ne_bytes([if bits { 1 } else { 255 }, 0, 0, 0, 0, 0, 0, 0]);
+                assert_eq!(data[2].0, [first, 0]);
+                assert!(!heap.store_element(roots[0], 0, 2));
+            }
+            heap.collect(&mut [], true).unwrap();
+            assert_eq!(heap.identity_hash(roots[0]), None);
+        }
+    }
+}

@@ -1,0 +1,446 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.xc)
+
+(defun condition-symbol (s name)
+  (intern name (world-condition-package (session-world s))))
+
+(defun expand-handler-case (s form)
+  ;; The selected clause runs outside the handlers, after all cleanups.
+  (let* ((done (gensym)) (escape (gensym)) (object (gensym)) (choice (gensym))
+         (clauses (remove :no-error (cddr form) :key #'car))
+         (success (assoc :no-error (cddr form)))
+         (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
+         (set (standard-name s "SETF"))
+         (protected
+           (list (standard-name s "HANDLER-BIND")
+                 (loop for (type) in clauses for i from 0 for arg = (gensym)
+                       collect `(,type (lambda (,arg)
+                                         (,set ,object ,arg) (,set ,choice ,i)
+                                         (,exit ,escape nil))))
+                 (second form))))
+    `(let ((,object nil) (,choice nil))
+       (,block ,done
+         (,block ,escape
+           (,exit ,done
+             ,(if success
+                  (list (standard-name s "MULTIPLE-VALUE-CALL")
+                        `(function (lambda ,@(cdr success))) protected)
+                  protected)))
+         ,@(loop for (nil vars . body) in clauses for i from 0
+                 do (unless (member (length vars) '(0 1)) (error "Invalid handler variables"))
+                 collect `(if (eq ,choice ,i)
+                              (,exit ,done (let ,(when vars `((,(car vars) ,object)))
+                                             ,@body))))))))
+
+(defun restart-scope (s variable accessor frame body)
+  (let ((stack (condition-symbol s variable)))
+    `(let ((,stack (cons ,frame (,(condition-symbol s accessor)))))
+       (declare (special ,stack))
+       ,@body)))
+
+(defun expand-associations (s form)
+  (destructuring-bind (op condition items &rest body) form
+    (declare (ignore op))
+    (restart-scope s "*ASSOCIATIONS*" "%ASSOCIATIONS" `(cons ,condition ,items) body)))
+
+(defun restart-object (s name action options casep)
+  (unless (symbolp name) (error "Invalid restart name ~S" name))
+  ;; RESTART-BIND supplies forms. Preserve evaluation order even when
+  ;; the options occur in a different order from the structure slots.
+  (let* ((fn (gensym "ACTION")) (bindings (list (list fn action)))
+         (test nil) (report nil) (interactive nil))
+    (loop while options for key = (pop options) do
+      (unless options (error "Missing value for ~S" key))
+      (let* ((value (pop options)) (temp (gensym "OPTION"))
+             (form (if (and casep (not (and (eq key :report) (stringp value))))
+                       `(function ,value) value)))
+        (push (list temp form) bindings)
+        (cond ((eq key (if casep :test :test-function)) (setf test temp))
+              ((eq key (if casep :report :report-function)) (setf report temp))
+              ((eq key (if casep :interactive :interactive-function)) (setf interactive temp))
+              (t (error "Invalid restart option ~S" key)))))
+    `(let ,(nreverse bindings)
+       (,(condition-symbol s "%NEW-RESTART") ',name ,fn ,test ,report ,interactive))))
+
+(defun expand-restart-bind (s form)
+  (destructuring-bind (op bindings &rest body) form
+    (declare (ignore op))
+    (restart-scope s "*RESTARTS*" "%RESTARTS"
+                   `(list ,@(loop for (name fn . options) in bindings
+                                 collect (restart-object s name fn options nil))) body)))
+
+(defun expand-restart-case (s form env)
+  ;; Capture the argument list, exit the protected scope, then bind
+  ;; clause parameters. Cleanups and special restoration run first.
+  (let* ((group (gensym "CLUSTER")) (done (gensym)) (escape (gensym))
+         (choice (gensym)) (args (gensym)) (items nil) (cases nil)
+         (block (standard-name s "BLOCK")) (exit (standard-name s "RETURN-FROM"))
+         (set (standard-name s "SETF"))
+         (expression (expand-for-core (second form) env :compiler-macros nil))
+         (op (and (consp expression) (car expression))))
+    (loop for (name parameters . body) in (cddr form) for i from 0
+          for actuals = (gensym)
+          for options = (loop while (member (car body) '(:report :test :interactive))
+                              collect (pop body) collect (pop body))
+          do (push (restart-object s name
+                     `(lambda (&rest ,actuals)
+                        (,set ,args ,actuals) (,set ,choice ,i) (,exit ,escape nil))
+                     options t) items)
+             (push `(if (eq ,choice ,i)
+                        (,exit ,done
+                          (,(standard-name s "APPLY") (lambda ,parameters ,@body) ,args)))
+                   cases))
+    (when (member op (list (standard-name s "ERROR") (standard-name s "SIGNAL")))
+      (let ((c (gensym)) (default (if (eq op (standard-name s "ERROR"))
+                                     "SIMPLE-ERROR" "SIMPLE-CONDITION")))
+        (setf expression
+              `(let ((,c (,(condition-symbol s "%COERCE-CONDITION")
+                           ,(second expression) (list ,@(cddr expression)) ',(standard-name s default))))
+                 (,(standard-name s "WITH-CONDITION-RESTARTS") ,c ,group (,op ,c))))))
+    `(let ((,choice nil) (,args nil))
+       (,block ,done
+         (,block ,escape
+           (let ((,group (list ,@(nreverse items))))
+             ,(restart-scope s "*RESTARTS*" "%RESTARTS" group
+                             `((,exit ,done ,expression)))))
+         ,@(nreverse cases)))))
+
+(defun expand-check-type (s form &key host)
+  (destructuring-bind (op place type &optional description) form
+    (declare (ignore op))
+    (let* ((temps (when (consp place) (loop for x in (cdr place) collect (gensym "ARG"))))
+           (saved (if (consp place) (cons (car place) temps) place))
+           (datum (gensym "VALUE")) (retry (gensym "RETRY"))
+           (test (if host (or (type-test-form s type datum :host t)
+                              (error "Unsupported bootstrap CHECK-TYPE ~S" type))
+                     `(,(standard-name s "TYPEP") ,datum ',type)))
+           (correction
+             (if host
+                 `(restart-case (error 'type-error :datum ,datum :expected-type ',type)
+                    (store-value (new) new))
+                 `(,(condition-symbol s "%CHECK-TYPE-ERROR") ,datum ',type ,description))))
+      ;; Allocate no restart on the passing path. Re-read after the
+      ;; setter runs because it can normalize the supplied value.
+      (flet ((name (x) (if host x (standard-name s (symbol-name x)))))
+        `(let* (,@(when temps (mapcar #'list temps (cdr place))) (,datum ,saved))
+           (if ,test nil
+               (,(name 'tagbody)
+                  ,retry
+                  (,(name 'setf) ,saved ,correction)
+                  (,(name 'setf) ,datum ,saved)
+                  (if ,test nil (,(name 'go) ,retry)))))))))
+
+(defun expand-assert (s form)
+  ;; Evergreen lib/boot.lisp retry protocol. Keep the successful path
+  ;; free of restart allocation and argument evaluation.
+  (destructuring-bind (op test &optional places &rest arguments) form
+    (declare (ignore op))
+    (when places (error "Interactive ASSERT places require the debugger"))
+    (let ((retry (gensym "RETRY")))
+      `(,(standard-name s "TAGBODY") ,retry
+        (if ,test nil
+            (progn
+              (,(standard-name s "RESTART-CASE")
+               (,(standard-name s "ERROR")
+                ,@(or arguments `("Assertion failed: ~S" ',test)))
+               (,(standard-name s "CONTINUE") () :report "Retry assertion." nil))
+              (,(standard-name s "GO") ,retry)))))))
+
+(defun handler-test (s type)
+  ;; A named condition already has a compact ancestry test. Let the
+  ;; ordinary TYPEP transform compile other types in the binding's scope.
+  (if (or (eq type t)
+          (assoc type (session-compile-conditions s))
+          (assoc type (world-condition-plans (session-world s))))
+      `',type
+      (let ((object (gensym)))
+        `(lambda (,object) (,(standard-name s "TYPEP") ,object ',type)))))
+
+(defun install-condition-macros (s)
+  (flet ((install (name fn)
+           (setf (gethash (standard-name s name) (session-macros s))
+                 (lambda (form env) (declare (ignore env)) (funcall fn s form)))))
+    (install "ASSERT" #'expand-assert)
+    (install "CHECK-TYPE" #'expand-check-type)
+    (install "WITH-CONDITION-RESTARTS" #'expand-associations)
+    (install "RESTART-BIND" #'expand-restart-bind))
+  (setf (gethash (standard-name s "RESTART-CASE") (session-macros s))
+        (lambda (form env) (expand-restart-case s form env))
+        (gethash (standard-name s "WITH-SIMPLE-RESTART") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op (name control &rest args) &rest body) form
+            (declare (ignore op))
+            (let ((stream (gensym)))
+              `(,(standard-name s "RESTART-CASE") (progn ,@body)
+                (,name () :report (lambda (,stream)
+                                   (,(standard-name s "FORMAT") ,stream ,control ,@args))
+                  (,(standard-name s "VALUES") nil t)))))))
+  (let ((stack (condition-symbol s "*HANDLERS*")))
+    (setf (gethash (standard-name s "HANDLER-BIND") (session-macros s))
+          (lambda (form env)
+            (declare (ignore env))
+            ;; Feature conditionals can remove all handlers around definitions.
+            (if (and (cdr form) (null (second form)))
+                `(progn ,@(cddr form))
+                `(let ((,stack
+                         (cons (list ,@(loop for (type fn) in (second form)
+                                             collect `(cons ,(handler-test s type) ,fn)))
+                               (,(condition-symbol s "%HANDLERS")))))
+                   (declare (special ,stack))
+                   ,@(cddr form))))
+          (gethash (standard-name s "HANDLER-CASE") (session-macros s))
+          (lambda (form env) (declare (ignore env)) (expand-handler-case s form))
+          (gethash (standard-name s "IGNORE-ERRORS") (session-macros s))
+          (lambda (form env)
+            (declare (ignore env))
+            (let ((c (gensym)))
+              `(,(standard-name s "HANDLER-CASE") (progn ,@(cdr form))
+                 (,(standard-name s "ERROR") (,c) (,(standard-name s "VALUES") nil ,c))))))))
+
+;; Keep direct definitions. Flattening parent defaults before computing
+;; precedence lets a shared ancestor outrank a more specific sibling.
+(defstruct condition-plan parents precedence slots defaults report)
+
+(defun class-precedence (name parents direct-parents)
+  ;; Topologically order local precedence constraints. Break ties by
+  ;; walking the already emitted subclasses right to left (CLHS 4.3.5).
+  (let ((remaining nil) (result nil))
+    (labels ((bases (class) (if (eq class name) parents (funcall direct-parents class)))
+             (visit (class)
+               (unless (member class remaining)
+                 (push class remaining)
+                 (mapc #'visit (bases class)))))
+      (visit name)
+      (loop while remaining do
+        (let ((ready remaining))
+          (dolist (class remaining)
+            (setf ready (set-difference ready (bases class))))
+          ;; A parent's local ordering still constrains its children
+          ;; in the sort after the parent itself has been emitted.
+          (dolist (class result)
+            (let ((pending (remove-if-not (lambda (x) (member x remaining)) (bases class))))
+              (setf ready (set-difference ready (cdr pending)))))
+          (let ((next (if (null (cdr ready)) (car ready)
+                          (loop for class in result
+                                thereis (find-if (lambda (x) (member x ready)) (bases class))))))
+            (unless next (error "Inconsistent class precedence for ~S" name))
+            (push next result)
+            (setf remaining (remove next remaining)))))
+      (nreverse result))))
+
+(defun condition-accessor (s class field name writer now loadp)
+  ;; Readers and writers can share a generic with ordinary classes.
+  (let* ((object (gensym)) (value (gensym))
+         (specialized (list object class))
+         (method (list (if writer (list value specialized) (list specialized))
+                       (if writer
+                           `(,(condition-symbol s "%SET-SLOT") ,object ',field ,value)
+                           `(,(condition-symbol s "%SLOT-VALUE") ,object ',field)))))
+    (when now (register-method s name method t))
+    (when loadp (register-method s name method nil))))
+
+(defun condition-slot (s class slot now loadp)
+  (destructuring-bind (field &rest attrs) (if (symbolp slot) (list slot) slot)
+    (unless (and (symbolp field) (evenp (length attrs)))
+      (error "Malformed condition slot ~S" slot))
+    (loop for (key value) on attrs by #'cddr do
+      (case key
+        ((:reader :writer :accessor)
+         (when (or now loadp)
+           (condition-accessor s class field value (eq key :writer) now loadp)
+           (when (eq key :accessor)
+             (condition-accessor s class field (list (standard-name s "SETF") value) t now loadp))))
+        (:allocation
+         (unless (eq value :instance) (error "Unsupported condition slot allocation ~S" value)))
+        ((:initarg :initform :documentation :type))
+        (otherwise (error "Unsupported condition slot option ~S" key))))
+    (cons field (copy-list attrs))))
+
+(defun compile-condition-forms (s plan ordinal now loadp &optional owner)
+  ;; Compile nonliteral defaults and report bodies while the declaring
+  ;; file's macros, specials and constants are still in scope. A subclass
+  ;; in another file inherits the call, never the source expression.
+  (let ((index 0))
+    (labels ((helper (args body)
+               (let ((name (condition-symbol
+                            s (if owner
+                                  ;; Independent files can have the same ordinal.
+                                  (let ((home (package-name (symbol-package owner))))
+                                    (format nil "%FORM-~D-~A-~A-~D" (length home) home
+                                            (symbol-name owner) (incf index)))
+                                  (format nil "%FORM-~D-~D" ordinal (incf index))))))
+                 (install-definition s
+                   (list* (standard-name s "DEFUN") name args body) now loadp)
+                 name))
+             (initial (form)
+               (if (or (keywordp form) (eq form t) (null form)
+                       (and (atom form) (not (symbolp form)))
+                       (and (consp form) (eq (car form) 'quote)))
+                   form
+                   (list (helper nil (list form))))))
+      (loop for pair on (condition-plan-defaults plan) by #'cddr
+            do (setf (second pair) (initial (second pair))))
+      (loop for (nil . attrs) in (condition-plan-slots plan) do
+        (loop for pair on attrs by #'cddr when (eq (first pair) :initform)
+              do (setf (second pair) (initial (second pair)))))
+      (let ((report (condition-plan-report plan)))
+        (when (consp report)
+          (unless (eq (first report) 'lambda) (error "Invalid condition report ~S" report))
+          (setf (condition-plan-report plan) (helper (second report) (cddr report))))))))
+
+(defun publish-condition-class (s name parents order)
+  ;; The saved compiler shares its live class table with loaded code.
+  ;; Repeated loads of the same definition must retain class identity.
+  (when (world-resident (session-world s))
+    (let ((helpers (session-helpers s)))
+      (unless (funcall (gethash (standard-name s "FIND-CLASS") helpers) name nil)
+        (funcall (gethash (mop-symbol s "%DEFINE-CLASS") helpers)
+                 name parents order nil)))))
+
+(defun register-condition (s form loadp &optional now)
+  (destructuring-bind (op name parents slots &rest options) form
+    (declare (ignore op))
+    (let* ((w (session-world s))
+           (root (standard-name s "CONDITION"))
+           (bases (or parents (unless (eq name root) (list root))))
+           (publish (and loadp (not (session-native-file-p s))))
+           (plans (if publish (world-condition-plans w)
+                      (append (session-compile-conditions s) (world-condition-plans w))))
+           (defaults (cdr (assoc :default-initargs options))))
+      (when (assoc name plans) (error "Duplicate condition ~S" name))
+      (unless (and (symbolp name) (evenp (length defaults))
+                   (= (length slots) (length (remove-duplicates slots :key
+                                             (lambda (x) (if (consp x) (car x) x)))))
+                   (= (length bases) (length (remove-duplicates bases))))
+        (error "Invalid condition definition ~S" name))
+      (dolist (option options)
+        (unless (member (car option) '(:default-initargs :report :documentation))
+          (error "Unsupported condition option ~S" option)))
+      (let* ((order (class-precedence
+                     name bases
+                     (lambda (base)
+                       (condition-plan-parents
+                        (or (cdr (assoc base plans))
+                            (error "Unknown condition parent ~S" base))))))
+             (plan (make-condition-plan
+                    :parents bases :precedence order :defaults (copy-list defaults)
+                    :report (second (assoc :report options)))))
+        ;; Native compilation needs this plan in the current file. Only
+        ;; its ordered LOAD action may publish it to other files.
+        (if publish
+            (push (cons name plan) (world-condition-plans w))
+            (push (cons name plan) (session-compile-conditions s)))
+        (when (or loadp now)
+          ;; Resolve accessor specializers after publishing the class.
+          (setf (condition-plan-slots plan)
+                (loop for slot in slots collect (condition-slot s name slot now loadp)))
+          ;; Keep compile-only default/report names disjoint from file ordinals.
+          (compile-condition-forms s plan (if loadp (length plans) (- -1 (length plans)))
+                                   now loadp (and loadp (session-native-file-p s) name)))
+        (when (and loadp (session-native-file-p s))
+          (let ((ctor (condition-constructor s (acons name plan plans) name (gensym))))
+            (record-action s
+              (list :condition
+                    (list name bases order (condition-plan-slots plan)
+                          (condition-plan-defaults plan) (condition-plan-report plan))
+                    (cons 'lambda (cddr ctor))))))
+        (when now
+          (unless (session-native-file-p s)
+            (publish-condition-class s name bases order))
+          (let ((ctor (condition-constructor s (cons (cons name plan) plans)
+                                             name (gensym "CONDITION"))))
+            (setf (gethash name (session-condition-constructors s))
+                  (compile-helper s (third ctor) (cdddr ctor)))))))))
+
+(defun seed-conditions (s)
+  (dolist (spec '(("CONDITION") ("SERIOUS-CONDITION" "CONDITION")
+                  ("ERROR" "SERIOUS-CONDITION") ("CONTROL-ERROR" "ERROR") ("WARNING") ("STYLE-WARNING" "WARNING")
+                  ("ARITHMETIC-ERROR" "ERROR") ("DIVISION-BY-ZERO" "ARITHMETIC-ERROR")
+                  ("FLOATING-POINT-OVERFLOW" "ARITHMETIC-ERROR")
+                  ("FLOATING-POINT-UNDERFLOW" "ARITHMETIC-ERROR")
+                  ("FLOATING-POINT-INEXACT" "ARITHMETIC-ERROR")
+                  ("FLOATING-POINT-INVALID-OPERATION" "ARITHMETIC-ERROR")
+                  ("SIMPLE-CONDITION") ("TYPE-ERROR" "ERROR") ("PACKAGE-ERROR" "ERROR") ("FILE-ERROR" "ERROR")
+                  ("PARSE-ERROR" "ERROR") ("STREAM-ERROR" "ERROR") ("END-OF-FILE" "STREAM-ERROR")
+                  ("READER-ERROR" "PARSE-ERROR" "STREAM-ERROR") ("PROGRAM-ERROR" "ERROR")
+                  ("CELL-ERROR" "ERROR") ("UNBOUND-VARIABLE" "CELL-ERROR")
+                  ("UNBOUND-SLOT" "CELL-ERROR")
+                  ("UNDEFINED-FUNCTION" "CELL-ERROR") ("PRINT-NOT-READABLE" "ERROR")
+                  ("SIMPLE-ERROR" "SIMPLE-CONDITION" "ERROR")
+                  ("SIMPLE-WARNING" "SIMPLE-CONDITION" "WARNING")
+                  ("SIMPLE-TYPE-ERROR" "SIMPLE-CONDITION" "TYPE-ERROR")))
+    (let ((keys (cond ((equal (car spec) "TYPE-ERROR") '(:datum :expected-type))
+                      ((equal (car spec) "ARITHMETIC-ERROR") '(:operation :operands))
+                      ((equal (car spec) "PRINT-NOT-READABLE") '(:object))
+                      ((equal (car spec) "STREAM-ERROR") '(:stream))
+                      ((equal (car spec) "CELL-ERROR") '(:name))
+                      ((equal (car spec) "UNBOUND-SLOT") '(:instance))
+                      ((equal (car spec) "FILE-ERROR") '(:pathname))
+                      ((equal (car spec) "PACKAGE-ERROR") '(:package))
+                      ((equal (car spec) "SIMPLE-CONDITION") '(:format-control :format-arguments)))))
+      (register-condition s (list nil (standard-name s (car spec))
+                                  (mapcar (lambda (name) (standard-name s name)) (cdr spec))
+                                  (loop for key in keys collect (list key :initarg key :initform nil))) t))))
+
+(defun condition-constructor (s plans name ctor)
+  (let* ((classes (condition-plan-precedence (cdr (assoc name plans))))
+         (order (loop for class in classes collect (cdr (assoc class plans))))
+         (slots (loop for plan in order append (condition-plan-slots plan)))
+         (fields (remove-duplicates (mapcar #'car slots) :from-end t))
+         (defaults (loop for plan in order append (condition-plan-defaults plan)))
+         (report (some #'condition-plan-report order))
+         (args (gensym)) (aliases nil)
+         (absent (list 'quote (condition-symbol s "%UNBOUND")))
+         (keys (remove-duplicates
+                (append (loop for (key) on defaults by #'cddr collect key)
+                        (loop for (nil . attrs) in slots append
+                          (loop for (option key) on attrs by #'cddr
+                                when (eq option :initarg) collect key))) :from-end t))
+         ;; Bind each initarg once even if it initializes several slots.
+         (params (loop for key in keys collect
+                   (list (list key (gensym)) (getf defaults key absent)))))
+    (labels ((param (key) (second (car (assoc key params :key #'car))))
+             (value (field)
+               (let* ((attrs (loop for (slot . attributes) in slots
+                                   when (eq slot field) append attributes))
+                      (init (getf attrs :initform absent))
+                      (names (remove-duplicates
+                              (loop for (option key) on attrs by #'cddr
+                                    when (eq option :initarg) collect key))))
+                 (cond ((null names) init)
+                       ((null (cdr names))
+                        (let ((var (param (car names))))
+                          `(if (eq ,var ,absent) ,init ,var)))
+                       (t
+                        ;; Explicit aliases compete in caller order. Only
+                        ;; when none occur can the first default win.
+                        (setf aliases t)
+                        (let ((cell (gensym))
+                              (default (loop for (key) on defaults by #'cddr
+                                             when (member key names) return (param key))))
+                          `(let ((,cell (,(condition-symbol s "%ARGUMENT") ,args ',names)))
+                             (if ,cell (car ,cell) ,(or default init)))))))))
+      (let ((values (loop for field in fields append (list (list 'quote field) (value field)))))
+        `(,(standard-name s "DEFUN") ,ctor (,@(when aliases `(&rest ,args)) &key ,@params)
+           (,(condition-symbol s "%NEW") ',classes (,(standard-name s "VECTOR") ,@values)
+            ,(if (and report (symbolp report)) (list 'function report) report)))))))
+
+(defun emit-condition-constructors (s)
+  (let ((type (gensym)) (args (gensym)) (def (standard-name s "DEFUN"))
+        (plans (world-condition-plans (session-world s)))
+        (dispatch (list (condition-symbol s "%REQUIRE") nil)))
+    (loop for (name) in (reverse plans)
+          for index from 0
+          for ctor = (condition-symbol s (format nil "%CONDITION-~D" index))
+          do (install-definition s (condition-constructor s plans name ctor) nil t)
+             (setf dispatch `(if (eq ,type ',name)
+                                 (,(standard-name s "APPLY") (function ,ctor) ,args)
+                                 ,dispatch)))
+    (install-definition s `(,def ,(condition-symbol s "%MAKE-CONDITION") (,type &rest ,args)
+                             ,dispatch) nil t)
+    (install-definition s
+      `(,def ,(condition-symbol s "%CONDITION-NAMES") () ',(mapcar #'car plans))
+      nil t)))

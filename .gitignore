@@ -1,64 +1,3 @@
-# Rust
-target/
-**/*.rs.bk
-
-# C/C++
-*.o
-*.obj
-*.so
-*.dylib
-*.dll
-*.a
-*.lib
-*.exe
-*.out
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-dist/
-build/
-.eggs/
-*.whl
-.venv/
-venv/
-
-# Node / JS / TS
-node_modules/
-npm-debug.log*
-yarn-error.log*
-.next/
-dist/
-
-# Java / JVM
-*.class
-*.jar
-*.war
-*.ear
-hs_err_pid*
-
-# Go
-*.test
-
-# General build dirs
-build/
-out/
-cmake-build-*/
-
-# IDE / editor
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-.DS_Store
-Thumbs.db
-
-# Claude / Bureau internals
-.claude/
-_bureau_*
-
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
@@ -66,36 +5,11 @@ _bureau_*
 .beads/proxieddb/
 *.gate.lock*
 
-# gstack skill scratch output
-.gstack/
-ocicl.csv
-!lib/egcl-apk/ocicl.csv
-!tests/library-forks/ocicl.csv
-!tests/usocket-fork/ocicl.csv
-!tests/completions/ocicl.csv
-ocicl/
-
-# compiled EGCL FASL artifacts
-*.bfasl
-
-# Local-only standing goal prompt (kept out of the repo per owner)
-GOAL.md
-
-# one-off gate probes and scratch: five of these were committed by accident
-.tmp-*
-
-# stray build artifact (static egcl copy)
-hellos
-target-android/
-target-cross/
-target-android16k/
-
-# Documentation toolchain and generated site
-.venv-docs/
-/site/
-docs/__pycache__/
-
-# qemu writes core dumps beside the test binary when emitted code faults
-qemu_*.core
-
-!tests/audited-forks/ocicl.csv
+# Local build products and host compiler caches
+/target/
+/build/
+*.fasl
+*.tape
+*.mir
+__pycache__/
+*.pyc

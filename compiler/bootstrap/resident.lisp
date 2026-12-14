@@ -1,0 +1,225 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.xc)
+
+(defvar *resident-session* nil)
+(defvar *pending-macros* nil)
+(defvar *linked-core* nil)
+(defvar *linked-specials* nil)
+
+(defun unpack-core-fields (name fields)
+  (let ((words (aref fields 4)) (at 0) (ops nil))
+    (loop while (< at (length words)) do
+      (let ((n (aref words at)) (op nil))
+        (incf at)
+        (dotimes (i n) (push (aref words at) op) (incf at))
+        (setf op (nreverse op))
+        (egcl.abi::decode-operands (egcl.abi::core-contract (second op))
+                                   (cddr op) (aref fields 3) nil)
+        (push op ops)))
+    (make-core-function
+     :name name :arity (aref fields 0) :minimum (aref fields 1)
+     :rest-p (aref fields 2) :homes (aref fields 3) :operations (nreverse ops)
+     :types (copy-tree (aref fields 5)) :notinline (copy-list (aref fields 6))
+     :trip-tests (copy-list (aref fields 7)) :recovery (copy-tree (aref fields 8)))))
+
+(defun linked-core (definition revision)
+  ;; Definition numbers are one-based and local to the original unit.
+  ;; A replacement must supply its own Core even if the name is unchanged.
+  (when (and *linked-core* (= revision 1) (= (aref *linked-core* 0) 1)
+             (<= 1 definition (length (aref *linked-core* 1))))
+    (let ((record (aref (aref *linked-core* 1) (1- definition))))
+      (unpack-core-fields (car record) (cdr record)))))
+
+(defun publish-loaded-function (s name body)
+  ;; Keep calls through previously installed helpers late-bound too.
+  ;; Their fallback is FDEFINITION in the running image.
+  (let ((publish (private-helper-symbol (session-world s) "%PUBLISH-FUNCTION"))
+        (link (gethash name (session-helper-links s))))
+    (funcall (gethash publish (session-helpers s)) name body)
+    (setf (gethash name (session-functions s)) :loaded)
+    (remhash name (session-helpers s))
+    (when link (setf (car link) nil)))
+  name)
+
+(defun resident-session ()
+  (or *resident-session*
+      (let* ((s (cold-session)) (w (session-world s)))
+        (setup-cold-world s)
+        (let ((name (standard-name s "COMPILE-FILE")))
+          (setf (gethash name (session-helpers s)) #'compile-source
+                (gethash (library-binding s name) (session-helpers s)) #'compile-source))
+        (dolist (pkg (list-all-packages))
+          (setf (gethash pkg (world-names w)) (package-name pkg))
+          (dolist (name (cons (package-name pkg) (package-nicknames pkg)))
+            (setf (gethash name (world-packages w)) pkg)))
+        (dolist (name *linked-specials*) (declare-target-special s name))
+        (setf (session-function-publisher s) #'publish-loaded-function
+              (world-resident w) t
+              (world-feature-reader w) (lambda () *features*)
+              *resident-session* s))))
+
+(defun prepare-resident-input (s)
+  (dolist (definition (reverse *pending-macros*))
+    (install-resident-macro s definition))
+  (setf *pending-macros* nil (world-current (session-world s)) *package*))
+
+(defun call-with-source-reader (s fn)
+  ;; LOAD and COMPILE-FILE share a world, but a nested file can have
+  ;; different compile-time helpers. Restore the enclosing reader on exit.
+  (let* ((w (session-world s)) (*active-compile-session* s)
+         (previous (world-current w)) (evaluator (world-evaluator w))
+         (validator (world-literal-validator w)))
+    (unwind-protect
+         (progn
+           (setf (world-current w) *package*
+                 (world-evaluator w) (lambda (form) (funcall (compile-helper s nil (list form))))
+                 (world-literal-validator w) #'literal-graph)
+           (funcall fn))
+      (setf (world-current w) previous (world-evaluator w) evaluator
+            (world-literal-validator w) validator))))
+
+(defun evaluate-source (form)
+  ;; EVAL can be called inside an ASD load. Use the global lexical
+  ;; environment and restore the outer source reader on return.
+  (let ((s (resident-session)))
+    (call-with-source-reader s (lambda () (process-top-level s form t nil)))))
+
+(defun load-forms (s input)
+  (call-with-source-reader
+   s (lambda ()
+       (let ((w (session-world s)) (end (gensym)))
+         (when (world-resident w) (prepare-resident-input s))
+         (loop for form = (read-target w input nil end)
+               until (eq form end) do
+                 (process-top-level s form t nil)
+                 (setf *package* (world-current w))))))
+  t)
+
+(defun load-source (source &rest keys)
+  (apply #'load-in-session (resident-session) source keys))
+
+(defun load-in-session (s source &key (verbose *load-verbose*) (print *load-print*)
+                                (if-does-not-exist t) (external-format :default))
+  (let ((*package* *package*) (*readtable* *readtable*)
+        (*load-print* print) (*load-verbose* verbose)
+        (*load-pathname* nil) (*load-truename* nil))
+    (when (streamp source) (return-from load-in-session (load-forms s source)))
+    (unless (member external-format '(:default :utf-8))
+      (error "Unsupported source encoding ~S" external-format))
+    (setf *load-pathname* (pathname source))
+    (with-open-file (file *load-pathname* :element-type '(unsigned-byte 8)
+                          :if-does-not-exist (and if-does-not-exist :error))
+      (unless file (return-from load-in-session nil))
+      (setf *load-truename* (truename *load-pathname*))
+      (when verbose (format t "~&Loading ~A~%" *load-truename*))
+      (when (eql (read-byte file nil) 0)
+        (return-from load-in-session (load-native-file s file)))
+      (file-position file :start)
+      (with-input-from-string (input (source-text file))
+        (load-forms s input)))))
+
+(defun source-text (file)
+  (with-output-to-string (out)
+    (flet ((continuation (prefix)
+             (let ((b (read-byte file nil)))
+               (unless (and b (<= 128 b 191)) (error "Invalid UTF-8 continuation"))
+               (+ (* prefix 64) (- b 128)))))
+      (loop for b = (read-byte file nil) while b do
+        (let ((n (cond ((< b 128) b)
+                       ((<= 194 b 223) (continuation (- b 192)))
+                       ((<= 224 b 239) (continuation (continuation (- b 224))))
+                       ((<= 240 b 244) (continuation (continuation (continuation (- b 240)))))
+                       (t (error "Invalid UTF-8 leading byte")))))
+          (when (or (and (>= b 224) (< n 2048))
+                    (and (>= b 240) (< n 65536))
+                    (<= 55296 n 57343) (> n 1114111))
+            (error "Invalid UTF-8 scalar"))
+          (write-char (code-char n) out))))))
+
+(defun register-source-macro (definition)
+  (push definition *pending-macros*))
+
+(defun install-resident-macro (s definition)
+  ;; Compile an expander only on its first use by loaded source. Replace
+  ;; the thunk in the session so subsequent uses call the native body.
+  (let* ((name (second definition))
+         (macros (session-macros s)))
+    (setf (gethash name macros)
+          (lambda (form env)
+            (install-definition s definition t nil)
+            (funcall (gethash name macros) form env)))))
+
+(defun write-resident-value (v depth)
+  ;; The bootstrap printer only knows simple atoms and lists of them.
+  (cond ((packagep v) (format t "~S" (package-name v)))
+        ((pathnamep v) (format t "#P~S" (namestring v)))
+        ((or (symbolp v) (characterp v) (stringp v) (integerp v) (typep v 'ratio)
+             (typep v 'single-float) (typep v 'double-float))
+         (format t "~S" v))
+        ((consp v)
+         (if (zerop depth) (write-string "#")
+             (progn
+               (write-char #\()
+               (loop for i from 0 while (consp v) do
+                 (when (plusp i) (write-char #\Space))
+                 (when (= i 100) (write-string "...") (setf v nil) (return))
+                 (write-resident-value (car v) (1- depth))
+                 (setf v (cdr v)))
+               (when v (write-string " . ") (write-resident-value v (1- depth)))
+               (write-char #\)))))
+        (t (format t "#<~A>" (handler-case (class-name (class-of v)) (error () 'object))))))
+
+(declaim (special * ** ***))
+(defun resident-eval (s form)
+  (let ((results (multiple-value-list (process-top-level s form t nil))))
+    (when (consp form)
+      (case (car form)
+        ((defun defmacro deftype defparameter defvar defconstant) (setf results (list (second form))))
+        (in-package (setf *package* (world-current (session-world s))
+                          results (list *package*)))))
+    (setf *** ** ** * * (first results))
+    (dolist (v results) (write-resident-value v 8) (terpri))))
+
+(defun resident-repl (interactive reporter step)
+  (let* ((s (resident-session)) (w (session-world s))
+         (*active-compile-session* s) (end (gensym)) (pending nil))
+    (unless (eql step 2)
+      (setf * nil ** nil *** nil
+            (session-root s) (apply-declarations (session-root s) '((special * ** ***)))))
+    (loop
+      (when interactive
+        (write-string (if pending "... "
+                          (concatenate 'string
+                            (reduce (lambda (a b) (if (< (length b) (length a)) b a))
+                                    (package-nicknames *package*) :initial-value (package-name *package*))
+                            "> ")) *error-output*)
+        (finish-output *error-output*))
+      (let ((line (read-line *standard-input* nil)))
+        (unless line
+          (when pending (write-line "Incomplete input" *error-output*))
+          (return))
+        (setf pending (concatenate 'string (or pending "") line (string #\Newline)))
+        (handler-case
+            (with-input-from-string (in pending)
+              (loop
+                (prepare-resident-input s)
+                (let* ((start (file-position in))
+                       (item (catch 'need-line
+                               (let ((*reading-line* t))
+                                 (handler-case (list (read-target w in nil end))
+                                   (end-of-file () nil))))))
+                  (unless item (setf pending (subseq pending start)) (return))
+                  (when (eq (car item) end) (setf pending nil) (return))
+                  (when (eq (car item) :quit) (return-from resident-repl nil))
+                  (resident-eval s (car item)))))
+          (error (c)
+            (setf pending nil)
+            (write-line (or (handler-case (funcall (egcl-prim::library-helper "%REPORT") c)
+                              (error () nil))
+                            (and reporter (ignore-errors (funcall reporter c)))
+                            (ignore-errors (symbol-name (class-name (class-of c))))
+                            "Evaluation failed") *error-output*)))
+        ;; Never split a reader operation or discard a partially read form.
+        (when (and step (not pending)) (return 1))))))

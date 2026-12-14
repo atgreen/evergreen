@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Build and save a linked pair, then execute after deleting the inputs."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[2]
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+
+    def shared(name, code, *deps):
+        subprocess.run(["cc", "-shared", "-fPIC", "-Werror", "-x", "c", "-",
+                        "-o", name, "-Wl,-soname," + name + ".1", *deps],
+                       cwd=work, text=True, input=code, check=True)
+
+    shared("libegcldep.so", "int dep(void) { return 40; }")
+    shared("libegclmain.so", """
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdio.h>
+extern int dep(void);
+int answer(void) {
+    Dl_info info;
+    int fd;
+    if (!dladdr(answer, &info) || sscanf(info.dli_fname, "/proc/self/fd/%d", &fd) != 1)
+        return -1;
+    if (fcntl(fd, F_GET_SEALS) != (F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL))
+        return -2;
+    return dep() + 2;
+}
+""", "-L.", "-legcldep", "-ldl")
+    (work / "fixture.lisp").write_text("""
+(defun answer (name)
+  (egcl-ffi:foreign-call
+    (egcl-ffi:foreign-symbol-pointer "answer" (egcl-ffi:load-foreign-library name))
+    :int nil nil))
+(defun start ()
+  (assert (= 2 (length (egcl-ffi:embedded-foreign-libraries))))
+  (assert (= 42 (answer "demo")))
+  (assert (= 42 (answer "libegclmain.so.1")))
+  (assert (= 42 (answer "libegclmain.so")))
+  (write-line "42")
+  (egcl::%exit 0))
+(defun main ()
+  (assert (handler-case (progn (egcl-ffi:embed-foreign-library "fixture.lisp") nil)
+            (error () t)))
+  (egcl-ffi:embed-foreign-library "libegclmain.so" :names '("demo"))
+  (egcl-ffi:embed-foreign-library "libegcldep.so")
+  (egcl-ext:save-lisp-and-die "app" :executable t :application t :toplevel #'start))
+""")
+
+    def run(*args):
+        result = subprocess.run(args, cwd=work, env={"PATH": "/nonexistent"},
+                                text=True, capture_output=True, timeout=90)
+        assert result.returncode == 0 and not result.stderr, result
+        return result.stdout
+
+    run(root / "target/release/egcl", "--cold-file", root / "build/compiler.cold", "fixture.lisp")
+    for name in ["fixture.lisp", "libegclmain.so", "libegcldep.so"]:
+        (work / name).unlink()
+    for _ in range(2):
+        assert run(work / "app") == "42\n"
+    print("Saved ELF pair returned 42 through sealed memfd, SONAME, filename and alias")

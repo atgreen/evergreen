@@ -1,0 +1,36 @@
+1000000 calls, checksum 1000017, 970 ticks at 1000000 Hz, 0.970 CPU ns/iteration
+50000000 calls, checksum 16445585, 47175 ticks at 1000000 Hz, 0.944 CPU ns/iteration
+; disassembly for EG2-CHAIN
+; Size: 80 bytes. Origin: #xB800BE8DB2                        ; EG2-CHAIN
+; DB2:       31F6             XOR ESI, ESI
+; DB4:       EB3F             JMP L1
+; DB6:       0F1F440000       NOP
+; DBB:       0F1F440000       NOP
+; DC0: L0:   488975F8         MOV [RBP-8], RSI
+; DC4:       4C8945F0         MOV [RBP-16], R8
+; DC8:       488BF8           MOV RDI, RAX
+; DCB:       4883EC10         SUB RSP, 16
+; DCF:       B902000000       MOV ECX, 2
+; DD4:       48892C24         MOV [RSP], RBP
+; DD8:       488BEC           MOV RBP, RSP
+; DDB:       498B442429       MOV RAX, [R12+41]               ; LISP-LINKAGE-TABLE
+; DE0:       FF90C0DD0000     CALL [RAX+56768]                ; EG2-STEP
+; DE6:       4C8B45F0         MOV R8, [RBP-16]
+; DEA:       488B75F8         MOV RSI, [RBP-8]
+; DEE:       488BC7           MOV RAX, RDI
+; DF1:       4883C602         ADD RSI, 2
+; DF5: L1:   4C39C6           CMP RSI, R8
+; DF8:       7CC6             JL L0
+; DFA:       488BF8           MOV RDI, RAX
+; DFD:       C9               LEAVE
+; DFE:       F8               CLC
+; DFF:       C3               RET
+; E00:       CC0F             INT3 15                         ; Invalid argument count trap
+; disassembly for EG2-STEP
+; Size: 15 bytes. Origin: #xB800BE8CC4                        ; EG2-STEP
+; C4:       4883C702         ADD RDI, 2
+; C8:       81E7FEFFFF01     AND EDI, 33554430
+; CE:       C9               LEAVE
+; CF:       F8               CLC
+; D0:       C3               RET
+; D1:       CC0F             INT3 15                          ; Invalid argument count trap

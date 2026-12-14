@@ -1,0 +1,274 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.abi)
+(defun save-test (file definition revision arity homes operations &optional minimum rest-p)
+  (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output
+                       :if-exists :supersede)
+    (write-sequence (emit-baseline definition revision arity homes operations minimum rest-p) out)))
+
+;; The first binding is at byte zero. A second mark must still fail,
+;; and a distinct uninterned symbol must remain unresolved.
+(let ((code (make-body-code)) (label (make-symbol "L")))
+  (mark-label code label)
+  (octets code 0)
+  (assert (handler-case (progn (mark-label code label) nil) (error () t)))
+  (assert (eql 0 (gethash label (body-code-labels code))))
+  (reference code 0 (make-symbol "L"))
+  (assert (handler-case (progn (finish-object code 1 1 0 0 0) nil)
+            (error (e) (search "Undefined label" (princ-to-string e))))))
+
+;; Include both endpoint parities and both transitions in the entry
+;; clear. An optional argument and its tagged count precede the locals.
+(loop for n in '(7 8 9 382 383 384 385 1021) do
+  (save-test (format nil "CLEAR-~D" n) 600 1 3 (+ 3 n)
+             `((1 :poll) (2 :return 0 1 2 3 ,(+ 2 n))) 1))
+(save-test "CLEAR-REST" 601 1 1 391
+           '((1 :environment 1) (2 :bind-values 2)
+             (3 :poll) (4 :return 1 2 0 390)) 0 t)
+
+(loop for n in '(1 2) do
+  (save-test (format nil "add~D" n) 1 n 1 2
+             `((1 :constant 1 ,n)
+               (2 :fixnum-add 1 0 1 slow)
+               (3 :return 1)
+               (4 :label slow)
+               (5 :constant 1 -1)
+               (6 :return 1))))
+(save-test "caller" 2 1 1 3
+           '((10 :call 1 0 0)
+             (11 :call 2 0 1)
+             (12 :return 2 1 0)))
+(let ((*compact-object-records* t))
+  (save-test "compact-caller" 2 1 1 3
+             '((10 :call 1 0 0) (11 :call 2 0 1) (12 :return 2 1 0)))
+  (dolist (id '(65535 65536))
+    (save-test (format nil "record~D" id) 2 1 1 2
+               `((,id :call 1 ,id 0) (1 :return 1)))))
+(save-test "wrong" 3 1 0 1
+           '((20 :call 0 0)
+             (21 :return 0)))
+(dolist (ops '(((1 :jump missing) (2 :return 0))
+               ((1 :constant 0 1) (1 :return 0))
+               ((1 :return 1))
+               ((1 :constant 0 4611686018427387904) (2 :return 0))))
+  (assert (handler-case (progn (emit-baseline 1 1 1 1 ops) nil)
+            (error () t))))
+
+(load "../compiler/bootstrap/world.lisp")
+(load "../compiler/bootstrap/literals.lisp")
+(load "../compiler/bootstrap/reader.lisp")
+(load "../compiler/bootstrap/expand.lisp")
+(load "../compiler/bootstrap/environment.lisp")
+(load "../compiler/bootstrap/places.lisp")
+(load "../compiler/bootstrap/cltl2.lisp")
+(load "../compiler/bootstrap/structures.lisp")
+(load "../compiler/front.lisp")
+(load "../compiler/interface.lisp")
+(load "../tests/bootstrap/interface.lisp")
+(in-package #:egcl.xc)
+(let* ((s (new-session)) (w (session-world s))
+       (helper (target-symbol w nil "BIAS-FORM"))
+       (add (target-symbol w nil "ADD"))
+       (slots (list (cons helper 0) (cons add 1))))
+  (let ((objects (with-open-file (input "../tests/bootstrap/seed.lisp")
+                   (compile-seed-file s input slots))))
+    (assert (equal (expand-for-core (list (target-symbol w nil "WITH-BIAS") '+ 7)
+                                    (environment s))
+                   '(+ 7 3)))
+    (loop for (name . object) in objects
+          for file = (merge-pathnames (symbol-name name)
+                                      (pathname (second sb-ext:*posix-argv*)))
+          do (with-open-file (out file :element-type '(unsigned-byte 8)
+                                       :direction :output :if-exists :error)
+               (write-sequence object out)))))
+
+(let* ((s (new-session)) (w (session-world s))
+       (objects (with-open-file (in "../lisp/seed.lisp")
+                  (compile-seed-library s in)))
+       (env (environment s)))
+  (with-input-from-string (in "(when 1 2 3) (unless 1 2 3)")
+    (assert (equal (expand-for-core (read-target w in) env)
+                   '(if 1 (progn 2 3) nil)))
+    (assert (equal (expand-for-core (read-target w in) env)
+                   '(if 1 nil (progn 2 3)))))
+  (assert (equalp (session-symbol-pool s) #(if progn)))
+  (assert (handler-case
+              (with-input-from-string (in "(defmacro when () 1)")
+                (process-source s in) nil)
+            (error () t)))
+  (loop for (name . bytes) in objects
+        do (with-open-file (f (merge-pathnames (symbol-name name)
+                                              (pathname (second sb-ext:*posix-argv*)))
+                           :element-type '(unsigned-byte 8)
+                           :direction :output :if-exists :error)
+             (write-sequence bytes f))))
+
+(load "../compiler/optimize.lisp")
+(load "../compiler/cfg.lisp")
+(load "../compiler/pruned.lisp")
+(load "../compiler/regalloc.lisp")
+(load "../compiler/facts.lisp")
+(load "../compiler/loops.lisp")
+(load "../compiler/ranges.lisp")
+(load "../compiler/select.lisp")
+(load "../compiler/live.lisp")
+(load "../compiler/assign.lisp")
+(load "../compiler/assigned-x64.lisp")
+(load "../compiler/osr.lisp")
+(load "../compiler/inline.lisp")
+(load "../compiler/profiles.lisp")
+(load "../compiler/x64.lisp")
+(load "../tests/bootstrap/transforms.lisp")
+(load "../tests/core.lisp")
+(load "../tests/ssa.lisp")
+(load "../tests/cfg.lisp")
+(load "../tests/ranges.lisp")
+(load "../tests/select.lisp")
+(load "../tests/profiles.lisp")
+(load "../bench/compile.lisp")
+(load "../tests/live.lisp")
+(load "../tests/assign.lisp")
+(compile-kernels (pathname (second sb-ext:*posix-argv*)))
+(load "../tests/regalloc.lisp")
+
+(in-package #:egcl.abi)
+(save-test "GC-CLEANUP" 201 1 0 1
+           '((1 :poll) (2 :constant 0 99) (3 :return 0 0 0 0 0 0)))
+(save-test "DISCARD" 202 1 0 1
+           '((1 :call 0 0) (2 :poll) (3 :return 0)))
+(save-test "LONG" 204 1 1 1 `((1 :return ,@(make-list 130 :initial-element 0))))
+(save-test "FAIL-AFTER-SAVE" 205 1 0 1
+           '((1 :save-call nil 0) (2 :call 0 1 0) (3 :return-saved)))
+
+(in-package #:egcl.xc)
+(let* ((s (new-session)) (w (session-world s))
+       (slots (loop for name in '("PRODUCE" "CLEAN" "INNER") for i from 0
+                    collect (cons (target-symbol w nil name) i))))
+  (with-input-from-string (in "
+      (defun produce () (values 1 (cons 2 nil) 3 (cons 4 nil) 5))
+      (defun inner () (multiple-value-prog1 (produce) (clean)))
+      (defun outer () (multiple-value-prog1 (produce) (inner) (clean)))
+      (defun mutate (x) (values x (setf x 9) x))
+      (defun pass (x) (let ((y x)) (if y (progn (produce)) (dotimes (i 7 (values i 8))))))
+      (defun order-list (x) (list x (setf x 9)))
+      (defun order-cons (x) (cons x (setf x nil)))
+      (defun none () (values))")
+    (loop for (name . bytes) in (compile-seed-file s in slots)
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes))))
+
+(let* ((s (new-session)) (w (session-world s))
+       (slots (loop for name in '("CLEAN" "ESCAPE" "PROTECT" "REPLACE-EXIT") for i from 0
+                    collect (cons (target-symbol w nil name) i))))
+  (with-open-file (in "../tests/bootstrap/control.lisp")
+    (loop for (name . bytes) in (compile-seed-file s in slots)
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes))))
+
+(in-package #:egcl.abi)
+;; Explicit hidden token arguments model a closed-over lexical target.
+(save-test "LEAVE-BLOCK" 220 1 1 2
+           '((1 :constant 1 7) (2 :save-values 1 1 1 1)
+             (3 :return-from 0) (4 :return 1)))
+(save-test "LEAVE-TAGS" 221 1 1 1 '((1 :go 0 1) (2 :return 0)))
+(save-test "REMOTE-BLOCK" 222 1 0 2
+           '((1 :push-block 0 done) (2 :save-call nil 4 0)
+             (3 :pop-target) (4 :label done) (5 :return-saved)))
+(save-test "REMOTE-GO" 223 1 0 2
+           '((1 :push-tags 0 first done) (2 :label first)
+             (3 :call 1 5 0) (4 :constant 1 -10) (5 :jump exit)
+             (6 :label done) (7 :constant 1 18) (8 :label exit)
+             (9 :pop-target) (10 :return 1)))
+(save-test "TOKEN" 224 1 0 1 '((1 :push-block 0 done) (2 :pop-target)
+                                (3 :label done) (4 :return 0)))
+
+(in-package #:egcl.xc)
+(let* ((s (new-session)) (w (session-world s))
+       (slots (loop for name in '("CLEAN" "READ-CURRENT" "SET-CURRENT" "INSTALL-PAIR"
+                                  "NOTE-CURRENT" "LEAVE-BOUND") for i from 0
+                    collect (cons (target-symbol w nil name) i))))
+  (with-open-file (in "../tests/bootstrap/bindings.lisp")
+    (loop for (name . bytes) in (compile-seed-file s in slots)
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (symbol-name name) bytes)))
+  (assert (equal (map 'list #'symbol-name (session-symbol-pool s)) '("CURRENT" "TRAIL"))))
+
+(in-package #:egcl.abi)
+;; The fifth value is a fresh object reachable only through the packet.
+(save-test "step" 300 1 3 8
+           '((1 :read-special 3 0) (2 :cons 3 0 3) (3 :write-special 3 0)
+             (4 :constant 4 1) (5 :exit-ge 0 1 check) (6 :jump ready)
+             (7 :label check) (8 :exit-ge 1 0 half) (9 :jump ready)
+             (10 :label half) (11 :copy 4 2) (12 :label ready)
+             (13 :constant 5 11) (14 :constant 6 12) (15 :cons 7 0 6)
+             (16 :return 4 0 5 6 7)))
+
+;; Different instruction offsets, identical continuation keys and homes.
+(loop for (name revision alternate) in '(("loop" 1 nil) ("alternate" 1 t) ("stale" 2 t))
+      do (save-test name 301 revision 3 16
+           `((1 :nil 3) (2 :bind-special 3 0) (3 :constant 4 0)
+             (4 :constant 5 0) (5 :constant 6 1)
+             ,(if alternate '(6 :copy 15 4) '(6 :constant 15 0))
+             (9 :label head) (10 :checkpoint :before) (11 :exit-ge 4 0 done)
+             (12 :cons 7 5 3) (13 :nil 5)
+             ,@(when alternate '((14 :add 15 15 6)))
+             (20 :save-call nil 0 4 1 2) (21 :checkpoint :after-call)
+             (22 :bind-values 8 9 10 11 12 13)
+             (23 :car 14 7) (24 :add 5 14 8)
+             (25 :car 14 12) (26 :add 4 14 6)
+             (27 :jump head) (28 :label done) (29 :read-special 3 0)
+             (30 :unbind-special) (31 :return 5 3 9 10 11 13 15))))
+
+(save-test "char-layout" 302 1 1 3
+           '((1 :constant 1 0) (2 :char 2 0 1) (3 :return 2)))
+
+(in-package #:egcl.xc)
+(let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ (0 5)))) 0 1) (2 :return 2)))
+       (core (test-core 2 3 ops)))
+  (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-SLOT-T2"
+             (specialize core 303 1 nil)))
+
+;; A parent emitted while reading its definition would miss the child.
+(let ((s (new-session)))
+  (with-input-from-string (in "(defstruct parent x) (defstruct (child (:include parent) (:constructor make-child (x y))) y)")
+    (let ((bodies (compile-seed-file s in nil)))
+      (dolist (key '("PARENT-X" "MAKE-CHILD"))
+        (save-body (pathname (second sb-ext:*posix-argv*)) key
+                   (cdr (assoc (target-symbol (session-world s) nil key) bodies)))))))
+
+(let* ((ops '((1 :literal 0 0) (2 :poll) (3 :literal 1 0) (4 :return 0 1)))
+       (core (test-core 0 2 ops)))
+  (egcl.abi::save-test "LITERAL" 1 1 0 2 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "LITERAL-T2"
+             (specialize core 1 1 nil)))
+
+(egcl.abi::save-test "OCTET-BUFFER" 304 1 2 3
+                     '((1 :vector-call 2 :octets 0 1) (2 :return 2)))
+(let* ((leaf (test-core 2 3 '((1 :aref 2 0 1) (2 :return 2))))
+       (caller (test-core 2 3 '((1 :poll) (2 :call 2 0 0 1) (3 :return 2 0))))
+       (batch `(:egcl-profile 1
+                 (307 1 2 ,egcl.abi::+profile-call+ 9000 0 (,(1+ (ash 305 32)) 300))
+                 (305 1 1 ,egcl.abi::+profile-layout+ 9000 0 (,(1+ egcl.abi::+octet-vector-layout+) 300))))
+       (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t)))
+       (job (profiled-inline-job (build-pruned-ssa caller 307 1) snapshot
+                                 (lambda (def rev) (and (= def 305) (= rev 1) leaf)))))
+  (assert (eq :guard-aref (second (first (selected-guards (inline-job-machine job))))))
+  (egcl.abi::save-test "OCTET-READ" 305 1 2 3 (core-function-operations leaf))
+  (egcl.abi::save-test "ARRAY-CALLER" 307 1 2 3 (core-function-operations caller))
+  (egcl.abi::save-test "ARRAY-WORDS" 308 1 2 3 '((1 :vector-call 2 :fill 0 1) (2 :return 2)))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "ARRAY-INLINE" (emit-inline-job job)))
+(let* ((ops '((1 :vector-call 3 :store 0 1 2) (2 :return 3)))
+       (core (test-core 3 4 ops)))
+  (egcl.abi::save-test "OCTET-STORE" 306 1 3 4 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OCTET-STORE-T2"
+             (specialize core 306 1 nil)))
+
+(in-package #:egcl.abi)
+(loop for revision from 1 to 6 do
+  (save-test (format nil "PROFILE-LEAF-~D" revision) 902 revision 1 2
+             `((1 :constant 1 ,revision) (2 :add 0 0 1) (3 :return 0))))
+(let ((*profile-t1* t))
+  (save-test "PROFILE" 901 7 2 4
+             '((1 :constant 2 1) (2 :label head) (3 :exit-ge 0 1 done)
+               (4 :call 0 0 0) (5 :add 3 3 2) (6 :jump head)
+               (7 :label done) (8 :return 0 3))))

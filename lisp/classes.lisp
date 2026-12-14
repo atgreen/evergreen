@@ -1,0 +1,216 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Bootstrap class identities. The host supplies the translation from
+;;; syntax names to target symbols. Native calls use identity translation.
+(defstruct (%meta (:constructor %new-meta (name)) (:copier nil))
+  name metaclass parents precedence direct-slots slots shared (field-count 0))
+
+(defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
+  class fields)
+
+(defun %make-class-table (translate)
+  (let ((table (make-hash-table :test 'eq))
+        (specs '((standard-class standard-class class)
+                 (built-in-class standard-class class)
+                 (class standard-class standard-object)
+                 (standard-object standard-class t)
+                 (method standard-class standard-object)
+                 (standard-method standard-class method)
+                 (generic-function standard-class function standard-object)
+                 (standard-generic-function standard-class generic-function)
+                 (t built-in-class)
+                 (symbol built-in-class t)
+                 (sequence built-in-class t)
+                 (list built-in-class sequence)
+                 (null built-in-class symbol list)
+                 (cons built-in-class list)
+                 (array built-in-class t)
+                 (vector built-in-class array sequence)
+                 (string built-in-class vector)
+                 (bit-vector built-in-class vector)
+                 (character built-in-class t)
+                 (number built-in-class t)
+                 (real built-in-class number)
+                 (complex built-in-class number)
+                 (rational built-in-class real)
+                 (ratio built-in-class rational)
+                 (integer built-in-class rational)
+                 (float built-in-class real)
+                 (single-float built-in-class float)
+                 (double-float built-in-class float)
+                 (package built-in-class t)
+                 (hash-table built-in-class t)
+                 (pathname built-in-class t)
+                 (stream built-in-class t)
+                 (function built-in-class t))))
+    ;; STANDARD-CLASS is its own metaclass. Allocate every identity
+    ;; before resolving that cycle or any forward superclass reference.
+    (dolist (spec specs)
+      (let ((name (funcall translate (car spec))))
+        (setf (gethash name table) (%new-meta name))))
+    (flet ((resolve (name)
+             (or (gethash (funcall translate name) table)
+                 (error "Missing bootstrap class ~S" name))))
+      (dolist (spec specs)
+        (let ((meta (resolve (car spec))))
+          (setf (%meta-metaclass meta) (resolve (second spec))
+                (%meta-parents meta) (mapcar #'resolve (cddr spec))))))
+    table))
+
+(defun %inherits-name (meta name)
+  (or (eq (%meta-name meta) name)
+      (dolist (parent (%meta-parents meta))
+        (when (%inherits-name parent name) (return t)))))
+
+(defun %subclass-p (child parent)
+  (or (eq child parent)
+      (dolist (direct (%meta-parents child))
+        (when (%subclass-p direct parent) (return t)))))
+
+(defun %class-instance-p (object name)
+  (cond ((%instance-p object) (%inherits-name (%instance-class object) name))
+        #+egcl
+        ((%condition-p object) (not (null (member name (%condition-classes object)))))
+        ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
+        #+egcl
+        ((and (functionp object) (%generic-state object))
+         (%inherits-name (find-class 'standard-generic-function) name))))
+
+(defun %class-name (class) (%meta-name class))
+
+(defun %lookup-class (table name errorp)
+  (or (gethash name table) (when errorp (error "No class named ~S" name))))
+
+;;; Direct slot rows contain the name, initarg aliases and an optional
+;;; zero-argument initializer and a shared flag. The most specific
+;;; direct slot selects storage. Only its defining class owns the cell.
+(defun %install-class (table metaclass name bases order slots)
+  (when (gethash name table) (error "Class already defined: ~S" name))
+  (let ((class (%new-meta name)) (effective nil))
+    (setf (%meta-metaclass class) (%lookup-class table metaclass t)
+          (%meta-parents class) (mapcar (lambda (base) (%lookup-class table base t)) bases)
+          (%meta-precedence class) order
+          (%meta-direct-slots class) slots)
+    (dolist (base order)
+      (dolist (slot (if (eq base name) slots
+                        (%meta-direct-slots (%lookup-class table base t))))
+        (let ((row (assoc (car slot) effective)))
+          (unless row
+            (let ((cell (when (fourth slot)
+                          (if (eq base name)
+                              (vector (car slot) '%unbound)
+                              (fourth (assoc (car slot) (%meta-slots (%lookup-class table base t))))))))
+              (setf row (list (car slot) nil nil cell))
+              (if cell
+                  (setf (%meta-shared class) (cons row (%meta-shared class)))
+                  (setf (%meta-field-count class) (+ 2 (%meta-field-count class))))
+              (push row effective)))
+          (setf (car (cdr row)) (append (second row) (second slot)))
+          (unless (third row) (setf (car (cddr row)) (third slot))))))
+    ;; Merge inherited initforms before evaluating each new shared
+    ;; slot once. An inherited cell can already be explicitly unbound.
+    (dolist (slot slots)
+      (when (fourth slot)
+        (let ((row (assoc (car slot) effective)))
+          (when (third row)
+            (setf (svref (fourth row) 1) (funcall (third row)))))))
+    (setf (%meta-slots class) (nreverse effective)
+          (gethash name table) class)))
+
+(defun %slot-fields (object name)
+  (if (%instance-p object)
+      (let ((shared (%meta-shared (%instance-class object))))
+        (or (and shared (fourth (assoc name shared))) (%instance-fields object)))
+      #+egcl (%condition-fields object)
+      #-egcl (error "Expected a target instance")))
+
+(defun %slot-offset (fields name)
+  (loop for i from 0 below (length fields) by 2
+        when (eq (svref fields i) name) return (1+ i)))
+
+(defun %slot-exists-p (object name)
+  (not (null (%slot-offset (%slot-fields object name) name))))
+
+(defun %required-offset (fields name)
+  (or (%slot-offset fields name) (error "Missing slot ~S" name)))
+
+(defun %slot-boundp (object name)
+  (let ((fields (%slot-fields object name)))
+    (not (eq (svref fields (%required-offset fields name)) '%unbound))))
+
+(defun %slot-value (object name)
+  (let* ((fields (%slot-fields object name))
+         (value (svref fields (%required-offset fields name))))
+    (if (eq value '%unbound)
+        (values (slot-unbound (class-of object) object name))
+        value)))
+
+(defun %write-slot (object name value)
+  (let ((fields (%slot-fields object name)))
+    (setf (svref fields (%required-offset fields name)) value)))
+
+(defun %slot-makunbound (object name)
+  (%write-slot object name '%unbound)
+  object)
+
+(defun %check-initargs (slots args &optional methods)
+  (let ((unknown nil) (allow nil))
+    (loop for tail on args by #'cddr do
+      (unless (cdr tail) (error "Missing initarg value"))
+      (when (and (eq (car tail) :allow-other-keys) (not allow)) (setf allow (cdr tail)))
+      (unless (or (eq (car tail) :allow-other-keys)
+                  (some (lambda (slot) (member (car tail) (second slot))) slots)
+                  (some (lambda (method) (member (car tail) (third (fourth method)))) methods))
+        (setf unknown tail)))
+    (when (and unknown (not (car allow)))
+      (dolist (method methods)
+        (when (eq (second (fourth method)) :allow)
+          (return-from %check-initargs nil)))
+      (error "Unknown initarg ~S" (car unknown)))))
+
+(defun %initialize-fields (class args previous &optional allocate-only)
+  (unless (%meta-precedence class) (error "Not a user class"))
+  (let ((slots (%meta-slots class))
+        (fields (make-array (%meta-field-count class)))
+        (i 0))
+    (%check-initargs slots args)
+    (dolist (slot slots)
+      (let* ((name (car slot))
+             (shared (fourth slot))
+             (init (third slot))
+             (supplied (loop for tail on args by #'cddr
+                             when (member (car tail) (second slot)) return (cdr tail))))
+        (if shared
+            (when supplied (setf (svref shared 1) (car supplied)))
+            (let* ((old (and previous (%slot-fields previous name)))
+                   (offset (and old (%slot-offset old name))))
+              ;; An existing slot can be explicitly unbound. Only new
+              ;; local slots evaluate an initform during class change.
+              (setf (svref fields i) name
+                    (svref fields (1+ i)) (cond (supplied (car supplied))
+                                               (offset (svref old offset))
+                                               ((and init (not allocate-only)) (funcall init))
+                                               (t '%unbound)))
+              (incf i 2)))))
+    fields))
+
+(defun %instantiate (class args)
+  (%new-instance class (%initialize-fields class args nil)))
+
+(defun %change-instance-class (object class args)
+  (unless (%instance-p object) (error "Expected a standard instance"))
+  (let ((fields (%initialize-fields class args object)))
+    (setf (%instance-class object) class
+          (%instance-fields object) fields))
+  object)
+
+(defun %reinitialize-instance (object &rest args)
+  (unless (%instance-p object) (error "Expected a standard instance"))
+  (let ((slots (%meta-slots (%instance-class object))))
+    (%check-initargs slots args)
+    (dolist (slot slots)
+      (loop for tail on args by #'cddr
+            when (member (car tail) (second slot))
+            do (%write-slot object (car slot) (second tail)) (return))))
+  object)

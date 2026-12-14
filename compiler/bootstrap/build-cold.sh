@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+# Assemble the standalone lambda compiler from complete top-level forms.
+# Stage zero uses SBCL. No source or host Lisp is needed to run the image.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+heat=0
+bundle=0
+if [[ ${1:-} == --bundle ]]; then bundle=1; shift; fi
+if [[ ${1:-} == --profile ]]; then
+    heat=1
+    shift
+fi
+preload=()
+if [[ ${1:-} == --preload ]]; then
+    if [[ $bundle != 1 || $# != 2 || ! -f $2 || ! -r $2 ]]; then
+        echo "usage: $0 --bundle [--profile] --preload FILE" >&2
+        exit 2
+    fi
+    preload=("$2")
+    shift 2
+elif [[ $heat == 1 && $# != 0 ]]; then
+    echo "usage: $0 [--bundle] --profile [--preload FILE]" >&2
+    exit 2
+fi
+image=${1:-build/compiler.cold}
+mkdir -p "$(dirname "$image")"
+# Same filesystem for atomic replacement of live private mappings.
+out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
+trap 'rm -rf -- "$out"' EXIT
+cargo build --release --locked --offline --bin egcl-bootstrap
+sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
+cat "$out/abi.lisp" compiler/{core,template}.lisp \
+    compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
+    compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
+    compiler/front.lisp >"$out/base.lisp"
+cat "$out/base.lisp" compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr}.lisp \
+    compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
+sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \
+    "$out/resident.lisp" >"$out/libraries.lisp"
+cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
+    compiler/bootstrap/{helpers,cold,resident,fasl}.lisp >"$out/unit.lisp"
+# Preserve the exact expanded input for host-free rebuilds on request.
+if [[ -n ${2:-} ]]; then
+    (set -C; cat "$out/unit.lisp" >"$2")
+fi
+target/release/egcl-bootstrap --build-cold "$out/unit.lisp" "$out/image"
+env -i PATH=/nonexistent target/release/egcl-bootstrap --dump-core "$out/image" "$out/core"
+mv -f -- "$out/image" "$image"
+mv -f -- "$out/core" "$image.core"
+
+# Explicit image builds are intermediate stages for bootstrap tests.
+if [[ $# == 0 || $bundle == 1 ]]; then
+    root=$PWD
+    image=$(realpath "$image")
+    work=$(mktemp -d "$root/target/release/.asdf-repl.XXXXXXXX")
+    trap 'rm -rf -- "$out" "$work"' EXIT
+    {
+        cat lisp/asdf.lisp
+        if (( ${#preload[@]} )); then
+            printf '\n(in-package :cl-user)\n'
+            cat -- "${preload[0]}"
+            printf '\n'
+        fi
+        cat compiler/bootstrap/asdf-repl.lisp
+    } >"$work/repl.lisp"
+    (
+        cd "$work"
+        env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" \
+            "$root/target/release/egcl-bootstrap" --cold-file "$image" repl.lisp
+        # Mark only this private output as CLI-capable. Saved applications
+        # still get every argument. Never patch Cargo's hard-linked binary.
+        [[ $(tail -c 8 egcl-asdf) == EGCLAPP1 ]]
+        printf EGCLREP1 | dd of=egcl-asdf bs=1 seek="$(($(stat -c %s egcl-asdf) - 8))" \
+            conv=notrunc,fsync status=none
+        mv -f egcl-asdf "$root/target/release/egcl"
+    )
+fi

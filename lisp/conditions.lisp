@@ -1,0 +1,403 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; All handler state belongs to the current dynamic environment.
+(declaim (special *handlers* *restarts* *associations*))
+
+(defstruct (%condition (:constructor %new (classes fields report)) (:copier nil))
+  classes fields report)
+
+(defun %match (object type)
+  (if (eq type t) t
+      (if (%condition-p object)
+          (let ((classes (%condition-classes object)))
+            (loop while classes do
+              (if (eq (car classes) type) (return-from %match t)
+                  (setf classes (cdr classes))))
+            nil)
+          nil)))
+
+(defun %condition-name-p (type)
+  (dolist (name (%condition-names))
+    (when (eq name type) (return t))))
+
+;;; A computed type is resolved at the point of the call. Unknown
+;;; type specifiers must not silently fail a handler's match.
+(defun %basic-typep (object type &optional environment)
+  (%require (null environment))
+  (cond ((eq type t) t)
+        ((null type) nil)
+        ((%condition-name-p type) (%match object type))
+        ((eq type 'symbol) (symbolp object))
+        ((eq type 'character) (characterp object))
+        ((eq type 'string) (stringp object))
+        ((eq type 'list) (listp object))
+        ((eq type 'cons) (consp object))
+        ((eq type 'function) (functionp object))
+        ((or (eq type 'unsigned-byte) (equal type '(unsigned-byte))
+             (equal type '(unsigned-byte *)))
+         (typep object '(integer 0)))
+        ((or (eq type 'signed-byte) (equal type '(signed-byte))
+             (equal type '(signed-byte *)))
+         (typep object 'integer))
+        (t (error "Unsupported runtime type specifier ~S" type))))
+
+(defun %argument (args keys)
+  (loop while args do
+    (let ((names keys))
+      (loop while names do
+        (if (eq (car args) (car names)) (return-from %argument (cdr args))
+            (setf names (cdr names))))
+      (setf args (cdr (cdr args)))))
+  nil)
+
+(defun %index (fields name)
+  (let ((i 0))
+    (loop while (not (eq i (length fields))) do
+      (if (eq name (svref fields i)) (return-from %index (+ i 1))
+          (setf i (+ i 2))))
+    (%require nil)))
+
+(defun %raw-slot (object name)
+  (let ((fields (%condition-fields object)))
+    (svref fields (%index fields name))))
+
+(defun %slot-boundp (object name)
+  (not (eq (%raw-slot object name) '%unbound)))
+
+(defun %standard-slot-unbound (next class object name)
+  (declare (ignore next class))
+  (error 'unbound-slot :instance object :name name))
+
+(defun %slot-value (object name)
+  (let ((value (%raw-slot object name)))
+    (if (eq value '%unbound)
+        (values (slot-unbound (class-of object) object name))
+        value)))
+
+(defun %set-slot (object name value)
+  (let ((fields (%condition-fields object)))
+    (setf (svref fields (%index fields name)) value)))
+
+(defun %slot-makunbound (object name)
+  (%set-slot object name '%unbound)
+  object)
+
+(defun %stream-error-stream (c) (%slot-value c :stream))
+(defun %print-not-readable-object (c) (%slot-value c :object))
+(defun %cell-error-name (c) (%slot-value c :name))
+(defun %unbound-slot-instance (c) (%slot-value c :instance))
+(defun %file-error-pathname (c) (%slot-value c :pathname))
+(defun %package-error-package (c) (%slot-value c :package))
+(defun %arithmetic-error-operation (c) (%slot-value c :operation))
+(defun %arithmetic-error-operands (c) (%slot-value c :operands))
+(defun %type-error-datum (c) (%slot-value c :datum))
+(defun %type-error-expected-type (c) (%slot-value c :expected-type))
+(defun %simple-condition-format-control (c) (%slot-value c :format-control))
+(defun %simple-condition-format-arguments (c) (%slot-value c :format-arguments))
+
+;;; The reader signals one condition that is both a READER-ERROR and a
+;;; PACKAGE-ERROR when a package or external symbol is missing, as SBCL
+;;; does. Merge the two standard instances' classes and fields.
+(defun %reader-package-error (package name)
+  (let* ((reader (make-condition 'reader-error :stream nil))
+         (owner (make-condition 'package-error :package package))
+         (classes (%condition-classes reader))
+         (left (%condition-fields reader)) (right (%condition-fields owner))
+         (fields (make-array (+ (length left) (length right)))))
+    (dolist (class (%condition-classes owner))
+      (unless (loop for c in classes thereis (eq c class))
+        (setf classes (append classes (list class)))))
+    (dotimes (i (length left)) (setf (svref fields i) (svref left i)))
+    (dotimes (i (length right)) (setf (svref fields (+ i (length left))) (svref right i)))
+    (%new classes fields
+          (if name
+              (format nil "Symbol ~S is not external in package ~A" name
+                      (if (packagep package) (package-name package) package))
+              (format nil "Package ~A does not exist" package)))))
+
+(defun %handlers () *handlers*)
+
+(defun %dispatch (condition)
+  (let ((clusters *handlers*))
+    (loop while clusters do
+      (let ((handlers (car clusters)) (*handlers* (cdr clusters)))
+        (loop while handlers do
+          ;; A SATISFIES predicate can itself signal. Keep the whole
+          ;; cluster hidden during both matching and handler invocation.
+          (let* ((pair (car handlers)) (test (car pair)))
+            (when (if (functionp test) (funcall test condition) (%match condition test))
+              (funcall (cdr pair) condition))
+            (setf handlers (cdr handlers))))
+        (setf clusters (cdr clusters))))
+    nil))
+
+(defun %coerce-condition (datum args default)
+  (if (%condition-p datum)
+      (progn (%require (not args)) datum)
+      (if (symbolp datum)
+          (apply #'%make-condition datum args)
+          (%make-condition default :format-control datum :format-arguments args))))
+
+(defun %signal (datum &rest args)
+  (%dispatch (%coerce-condition datum args 'simple-condition)))
+
+(defun %list-type-error (datum)
+  (error 'type-error :datum datum :expected-type 'list))
+
+;;; Check the exponent bits without repeating the failing operation.
+;;; An infinity or NaN supplied by the caller is not evidence of overflow.
+(defun %finite-real-p (x)
+  (cond ((typep x 'single-float)
+         (not (eq (logand (egcl-prim:single-bits x) #x7f800000) #x7f800000)))
+        ((typep x 'double-float)
+         (not (eq (logand (egcl-prim:double-high x) #x7ff00000) #x7ff00000)))
+        (t (rationalp x))))
+
+;;; Only called on the cold edge of a binary arithmetic operation.
+(defun %numeric-error (op x y)
+  (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
+  (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
+  ;; The public division entry has already rejected both signs of zero.
+  (when (and (or (floatp x) (floatp y)) (%finite-real-p x) (%finite-real-p y))
+    (error 'floating-point-overflow :operation op :operands (list x y)))
+  (error 'arithmetic-error :operation op :operands (list x y)))
+
+(defun %real-error (x y)
+  (error 'type-error :datum (if (realp x) y x) :expected-type 'real))
+
+(defun %add-error (x y) (%numeric-error '+ x y))
+(defun %sub-error (x y) (%numeric-error '- x y))
+(defun %product-error (x y) (%numeric-error '* x y))
+(defun %divide-error (x y)
+  (when (eq y 0)
+    (error 'division-by-zero :operation '/ :operands (list x y)))
+  (%numeric-error '/ x y))
+(defun %rational-error (operation x)
+  ;; A valid ratio may store an i64 component wider than a fixnum.
+  (when (rationalp x)
+    (error 'arithmetic-error :operation operation :operands (list x)))
+  (error 'type-error :datum x :expected-type 'rational))
+
+(defun %numerator-error (x) (%rational-error 'numerator x))
+(defun %denominator-error (x) (%rational-error 'denominator x))
+
+(defun %index-error (owner index storep value)
+  (when (and storep (array-in-bounds-p owner index))
+    (error 'type-error :datum value :expected-type (array-element-type owner)))
+  ;; Displacement and fill pointers do not change the array dimension.
+  (error 'type-error :datum index :expected-type (list 'integer 0 (list (array-total-size owner)))))
+
+(defun %aref-error (owner index &optional (value nil storep))
+  (unless (arrayp owner)
+    (error 'type-error :datum owner :expected-type 'array))
+  (%index-error owner index storep value))
+
+(defun %char-error (owner index &optional (value nil storep))
+  (unless (stringp owner)
+    (error 'type-error :datum owner :expected-type 'string))
+  (%index-error owner index storep value))
+
+(defun %schar-error (owner index &optional (value nil storep))
+  (unless (simple-string-p owner)
+    (error 'type-error :datum owner :expected-type 'simple-string))
+  (%index-error owner index storep value))
+
+(defun %svref-error (owner index &optional (value nil storep))
+  (unless (simple-vector-p owner)
+    (error 'type-error :datum owner :expected-type 'simple-vector))
+  (%index-error owner index storep value))
+
+(defun %character-type-error (datum)
+  (error 'type-error :datum datum :expected-type 'character))
+
+(defun %code-type-error (datum)
+  (error 'type-error :datum datum :expected-type '(integer 0 #x10ffff)))
+
+(defun %report (condition)
+  (when (and (%match condition 'floating-point-overflow) (not (%condition-report condition)))
+    (return-from %report (format nil "Floating-point overflow in ~S"
+                                 (cons (%arithmetic-error-operation condition)
+                                       (%arithmetic-error-operands condition)))))
+  (when (and (%match condition 'division-by-zero) (not (%condition-report condition)))
+    (return-from %report (format nil "Division by zero in ~S"
+                                 (cons (%arithmetic-error-operation condition)
+                                       (%arithmetic-error-operands condition)))))
+  (when (%match condition 'unbound-slot)
+    (return-from %report (format nil "Unbound slot ~S" (%cell-error-name condition))))
+  (when (%match condition 'unbound-variable)
+    (return-from %report (format nil "Unbound variable ~S" (%cell-error-name condition))))
+  (when (%match condition 'undefined-function)
+    (return-from %report (format nil "Undefined function ~S" (%cell-error-name condition))))
+  (when (and (not (%condition-report condition)) (%match condition 'type-error)
+             (not (%match condition 'simple-condition)))
+    (return-from %report (format nil "The value ~S is not of type ~S"
+                                 (%type-error-datum condition)
+                                 (%type-error-expected-type condition))))
+  (let ((report (%condition-report condition)))
+    (if report
+        (if (stringp report) report
+            (let ((stream (make-string-output-stream)))
+              (funcall report condition stream)
+              (get-output-stream-string stream)))
+        (if (%match condition 'simple-condition)
+            (let ((control (%simple-condition-format-control condition)))
+              (if control
+                  (apply #'format nil control (%simple-condition-format-arguments condition))))))))
+
+(defun %warn (datum &rest args)
+  (let ((c (%coerce-condition datum args 'simple-warning)))
+    (unless (%match c 'warning)
+      (error 'type-error :datum c :expected-type 'warning))
+    (restart-case (signal c)
+      (muffle-warning () :report "Skip this warning." (return-from %warn nil)))
+    (%write-diagnostic (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
+    nil))
+
+;; Unwind before snapshotting. Keep the closure in a traced global and
+;; use a fixed native entry to reestablish dynamic handler state.
+(declaim (special *saved-toplevel*))
+
+(defun %resume-image (&optional step)
+  (let ((*handlers* nil) (*restarts* nil) (*associations* nil))
+    (catch '%unhandled
+      (unless (eql step 2)
+        (dolist (hook egcl-ext:*init-hooks*) (funcall hook)))
+      ;; Only the bundled REPL receives a step argument. Ordinary saved
+      ;; applications retain their zero-argument toplevel and discard results.
+      (if step
+          (if (eql 1 (funcall *saved-toplevel* step)) 1 (values))
+          (progn
+            (when *saved-toplevel* (funcall *saved-toplevel*))
+            (values))))))
+
+(defun %save-image (filename executable toplevel)
+  (setf *saved-toplevel* toplevel)
+  (throw '%unhandled (values '%unhandled filename executable #'%resume-image)))
+
+;; Two values distinguish exit from a condition (three) or save (four).
+(defun %exit (&optional (code 0))
+  (throw '%unhandled (values '%unhandled (if (typep code 'fixnum) code 0))))
+
+;;; The hook may transfer to a restart while the signaling context is
+;;; still active. A normal return continues to the batch debugger.
+(defun %invoke-debugger (condition)
+  (let ((hook *debugger-hook*))
+    (when hook
+      (let ((*debugger-hook* nil))
+        (funcall hook condition hook))))
+  (throw '%unhandled
+    (values '%unhandled (car (%condition-classes condition)) (%report condition))))
+
+(defun %error (datum &rest args)
+  (let ((condition (%coerce-condition datum args 'simple-error)))
+    (%dispatch condition)
+    (%invoke-debugger condition)))
+
+;;; Restart objects have identity independent of the names that shadow
+;;; one another. Association scopes never mutate these shared objects.
+(defstruct (%restart (:constructor %new-restart (name action test report interactive))
+                     (:copier nil))
+  name action test report interactive)
+
+(defun %restarts () *restarts*)
+(defun %associations () *associations*)
+
+(defun %associated (restart condition)
+  (let ((unrestricted t))
+    (loop for link in *associations* do
+      (loop for item in (cdr link) do
+        (when (eq item restart)
+          (when (eq condition (car link)) (return-from %associated t))
+          (setf unrestricted nil))))
+    unrestricted))
+
+(defun %search-restarts (name condition all)
+  (let ((matches nil))
+    (loop for cluster in *restarts* do
+      (loop for item in cluster do
+        (when (and (or all (eq item name) (and name (eq name (%restart-name item))))
+                   (or (not condition) (%associated item condition))
+                   (or (not (%restart-test item)) (funcall (%restart-test item) condition)))
+          (unless all (return-from %search-restarts item))
+          (push item matches))))
+    (let ((result nil))
+      (loop for item in matches do (push item result))
+      result)))
+
+(defun %compute-restarts (&optional condition)
+  (%search-restarts nil condition t))
+
+(defun %find-restart (name &optional condition)
+  (%search-restarts name condition nil))
+
+(defun %active (designator)
+  ;; A handler can select an object using a condition-specific test.
+  ;; Do not repeat that test with NIL when invoking the selected object.
+  (if (%restart-p designator)
+      (loop for cluster in *restarts* do
+        (loop for item in cluster do
+          (when (eq item designator) (return-from %active item))))
+      (let ((item (%find-restart designator)))
+        (when item (return-from %active item))))
+  (error 'control-error))
+
+(defun %invoke-restart (designator &rest args)
+  (apply (%restart-action (%active designator)) args))
+
+(defun %invoke-restart-interactively (designator)
+  (let* ((item (%active designator)) (input (%restart-interactive item)))
+    (apply (%restart-action item) (if input (funcall input)))))
+
+(defun %store-value (value &optional condition)
+  (let ((item (%find-restart 'store-value condition)))
+    (when item (%invoke-restart item value))))
+
+(defun %use-value (value &optional condition)
+  (let ((item (%find-restart 'use-value condition)))
+    (when item (%invoke-restart item value))))
+
+(defun %continue (&optional condition)
+  (let ((item (%find-restart 'continue condition)))
+    (when item (%invoke-restart item))))
+
+(defun %muffle-warning (&optional condition)
+  (let ((item (%find-restart 'muffle-warning condition)))
+    (unless item (error 'control-error))
+    (%invoke-restart item)))
+
+(defun %abort (&optional condition)
+  (let ((item (%find-restart 'abort condition)))
+    (when item (%invoke-restart item))
+    (error 'control-error)))
+
+(defun %check-type-error (datum type description)
+  (let ((condition
+          (if description
+              (make-condition 'simple-type-error :datum datum :expected-type type
+                              :format-control "Expected ~A" :format-arguments (list description))
+              (make-condition 'type-error :datum datum :expected-type type))))
+    (restart-case (error condition)
+      (store-value (value) :report "Supply a replacement value." value))))
+
+(defun %cerror (continue-control datum &rest args)
+  (let ((condition (%coerce-condition datum args 'simple-error))
+        (text (apply #'format nil continue-control args)))
+    (restart-case (error condition)
+      (continue () :report (lambda (stream) (write-string text stream)) nil))))
+
+;;; Method combinations report bad methods and qualifiers as simple errors.
+(defun %invalid-method-error (method control &rest args)
+  (error 'simple-error :format-control "Invalid method ~S: ~A"
+                       :format-arguments (list method (apply #'format nil control args))))
+
+(defun %method-combination-error (control &rest args)
+  (error 'simple-error :format-control "Method combination error: ~A"
+                       :format-arguments (list (apply #'format nil control args))))
+
+(defun %break (&optional (control "Break") &rest args)
+  (let ((*debugger-hook* nil)
+        (condition (make-condition 'simple-condition :format-control control
+                                                     :format-arguments args)))
+    (restart-case (%invoke-debugger condition)
+      (continue () :report "Return from BREAK." nil))))

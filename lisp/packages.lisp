@@ -1,0 +1,1014 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; One object per canonical name. All aliases share the same identity.
+(declaim (special *registry*))
+
+;;; EGCL-EXT environment entry points share the package library's links.
+(defun %%build-fingerprint () (%build-id))
+(defun %lisp-implementation-version () (%runtime-version))
+
+(defun %provide (module)
+  (let ((name (string module)))
+    (unless (member name *modules* :test #'string=)
+      (push name *modules*)))
+  t)
+
+(defun %events-start () (%event-control "start") t)
+(defun %events-stop () (%event-control "stop") nil)
+(defun %events-reset () (%event-control "reset") nil)
+(defun %events-count () (values (parse-integer (%event-control "count"))))
+(defun %events-report () (write-string (%event-control "report") *trace-output*) nil)
+(defun %events-summary () (write-string (%event-control "summary") *trace-output*) nil)
+(defun %events-json (&optional (stream *trace-output*))
+  (let ((text (%event-control "json")))
+    (if stream (progn (write-line text stream) nil) text)))
+
+(defun %bridge-request (backend request) (%native-request backend request))
+(defun %getenv (name) (%env-read name))
+
+(defun %setenv (name value &optional (overwrite t))
+  (if (and (not overwrite) (%getenv name)) value (%env-write name value)))
+
+(defun %unsetenv (name) (%env-remove name))
+
+(defun %raw-command-line-arguments ()
+  ;; Scan backwards so PUSH builds the list in process order.
+  (let* ((text (%process-argv)) (end (1- (length text))) (args nil))
+    (loop for i downfrom (1- end) to -1 do
+      (when (or (= i -1) (= (char-code (char text i)) 0))
+        (push (subseq text (1+ i) end) args)
+        (setf end i)))
+    args))
+
+(defun %run-program (command)
+  ;; Only string commands request shell parsing. Preserve empty argv entries.
+  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command)))
+    (unless (and (consp args) (list-length args))
+      (error "Expected a command string or nonempty list of strings"))
+    (let ((argv (make-array (length args))) (i 0))
+      (dolist (arg args)
+        (unless (stringp arg) (error 'type-error :datum arg :expected-type 'string))
+        (setf (svref argv i) arg)
+        (incf i))
+      (let ((result (%capture-process argv)))
+        (unless result (error 'file-error :pathname (pathname (car args))))
+        (values (svref result 0) (svref result 1) (svref result 2))))))
+
+(defun %save-lisp-and-die (filename &key executable application toplevel)
+  (when (and application (not toplevel))
+    (error "An application needs a toplevel"))
+  (egcl::%save-image (if (stringp filename) filename (namestring filename))
+                     executable toplevel))
+
+(defun %getcwd () (%current-directory))
+
+(defun %chdir (namestring)
+  (unless (stringp namestring)
+    (error 'type-error :datum namestring :expected-type 'string))
+  (if (%change-directory namestring)
+      t
+      (error 'file-error :pathname (pathname namestring))))
+
+(defun %delete-directory (namestring)
+  (unless (stringp namestring)
+    (error 'type-error :datum namestring :expected-type 'string))
+  (if (%remove-directory namestring)
+      t
+      (error 'file-error :pathname (pathname namestring))))
+
+(defstruct (%package (:constructor %new (canonical aliases uses index shadows)) (:copier nil))
+  canonical aliases uses index shadows users)
+
+(defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
+  names home-index packages docs pending)
+
+;; A fresh script needs package identities immediately. Retain the immutable
+;; descriptor lists until a lookup or mutation needs the corresponding index.
+(defun %descriptor-package (row)
+  (%new (first row) (second row) nil (fourth row) (fifth row)))
+
+(defun %package-entries (pkg)
+  (let ((entries (%package-index pkg)))
+    (if (hash-table-p entries) entries
+        (let ((symbols (make-hash-table :test 'equal :size (length entries))))
+          (dolist (entry entries)
+            (setf (gethash (first entry) symbols) (cddr entry)))
+          (setf (%package-index pkg) symbols)))))
+
+(defun %install-homes (entries pkg homes)
+  (dolist (entry entries)
+    (when (second entry)
+      (setf (gethash (cdddr entry) homes) pkg))))
+
+(defun %registry-homes (registry)
+  ;; Keep the original entries independently of name-index materialization.
+  ;; Imported symbols have only one home, even if several packages list them.
+  (let ((rows (%registry-home-index registry)))
+    (if (hash-table-p rows) rows
+        (let ((homes (make-hash-table :test 'eq)))
+          (dolist (row rows)
+            (%install-homes (cdr row) (car row) homes))
+          (setf (%registry-home-index registry) homes)))))
+
+(defun %load (descriptors &optional startup)
+  (let ((table (make-hash-table :test 'equal)) (homes nil)
+        (pending (make-hash-table :test 'equal)))
+    (let ((packages nil) (docs (make-hash-table :test 'equal)))
+      (dolist (row descriptors)
+        (let ((name (first row)))
+          (if (and startup (not (member name startup :test #'equal)))
+              (setf (gethash name pending) row)
+              (let ((pkg (%descriptor-package row)))
+                (when (fourth row) (push (cons pkg (fourth row)) homes))
+                (when (sixth row) (setf (gethash (cons pkg t) docs) (sixth row)))
+                (setf (%package-uses pkg) (third row))
+                (push pkg packages)
+                (setf (gethash name table) pkg)
+                (dolist (alias (second row)) (setf (gethash alias table) pkg))))))
+      ;; Resolve both directions only after all aliases are registered.
+      (loop for pkg in packages do
+        (let ((parents nil))
+          (loop for name in (%package-uses pkg) do
+            (let ((parent (gethash name table)))
+              (push parent parents)
+              (push pkg (%package-users parent))))
+          (setf (%package-uses pkg) parents)))
+      (%new-registry table homes packages docs pending))))
+
+;;; Evergreen lib/boot.lisp uses one EQUAL table for all documentation
+;;; kinds. Scope it to this registry and release keys on removal.
+(defun %documentation-key (object kind)
+  (cons object (if (and (eq kind t) (functionp object)) 'function kind)))
+
+(defun %documentation (object kind)
+  (values (gethash (%documentation-key object kind) (%registry-docs *registry*))))
+
+(defun %store-documentation (object kind value)
+  (unless (or (null value) (stringp value))
+    (error 'type-error :datum value :expected-type '(or string null)))
+  (let ((key (%documentation-key object kind)) (docs (%registry-docs *registry*)))
+    (if value (setf (gethash key docs) value) (remhash key docs)))
+  value)
+
+(defun %list-all-packages ()
+  ;; Descriptors arrive in canonical name order. Copy the reverse list
+  ;; so callers can mutate the returned spine without changing the registry.
+  (let ((result nil))
+    (loop for pkg in (%registry-packages *registry*) do (push pkg result))
+    result))
+
+(defun %symbol-package (symbol)
+  (%require (symbolp symbol))
+  (let ((pkg (gethash symbol (%registry-homes *registry*)))) pkg))
+
+(defun %packagep (x) (%package-p x))
+
+(defun %find-package (designator)
+  (if (%package-p designator) designator
+      (let ((pkg (gethash (string designator) (%registry-names *registry*)))) pkg)))
+
+(defun %resolve (designator)
+  (let ((pkg (find-package designator)))
+    (if (and pkg (%package-canonical pkg)) pkg (error 'package-error :package designator))))
+
+(defun %package-name (designator)
+  (%package-canonical (if (packagep designator) designator (%resolve designator))))
+(defun %package-nicknames (designator) (%package-aliases (%resolve designator)))
+
+(defun %find-symbol (name &optional (designator *package*))
+  (%require (stringp name))
+  (let* ((pkg (%resolve designator)) (entry (gethash name (%package-entries pkg)))
+         (uses (%package-uses pkg)))
+    (when entry (return-from %find-symbol (values (cdr entry) (car entry))))
+    (loop while uses do
+      (let ((item (gethash name (%package-entries (car uses)))))
+        (when (eq (car item) :external)
+          (return-from %find-symbol (values (cdr item) :inherited)))
+        (setf uses (cdr uses))))
+    (values nil nil)))
+
+(defun %symbol-name (symbol)
+  (%require (symbolp symbol))
+  (string symbol))
+
+(defun %keywordp (object)
+  (and (symbolp object) (eq (symbol-package object) (find-package "KEYWORD"))))
+
+(defun %copy-name (name)
+  (%require (stringp name))
+  (let* ((n (length name)) (result (make-string n)))
+    (dotimes (i n) (setf (char result i) (char name i)))
+    result))
+
+(defun %make-symbol (name)
+  (%new-symbol (%copy-name name) nil))
+
+(defun %intern (name &optional (designator *package*))
+  (let ((pkg (%resolve designator)))
+    (multiple-value-bind (symbol status) (find-symbol name pkg)
+      (when status (return-from %intern (values symbol status))))
+    (let* ((key (%copy-name name))
+           (symbol (%new-symbol key (%package-canonical pkg)))
+           (status (if (eq pkg (find-package "KEYWORD")) :external :internal)))
+      (setf (gethash symbol (%registry-homes *registry*)) pkg)
+      (setf (gethash key (%package-entries pkg)) (cons status symbol))
+      (values symbol nil))))
+
+(defun %self-valued-p (symbol)
+  (or (eq symbol nil) (eq symbol t) (keywordp symbol)))
+
+;;; Validate before installing any bindings. The leading count of supplied
+;;; values distinguishes missing entries from an explicit NIL.
+(defun %progv-bindings (symbols values)
+  (%require (and (listp symbols) (listp values)))
+  (let* ((n (length symbols))
+         (packet (make-array (+ 1 (+ n n))))
+         (i 1) (supplied 0))
+    (dolist (symbol symbols)
+      (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+      (setf (aref packet i) symbol)
+      (when values
+        (setf (aref packet (+ 1 i)) (car values)
+              supplied (+ supplied 1)
+              values (cdr values)))
+      (setf i (+ 2 i)))
+    (setf (aref packet 0) supplied)
+    packet))
+
+(defun %current-value (symbol)
+  (%require (symbolp symbol))
+  (if (%self-valued-p symbol) symbol (%read-cell symbol '%unbound)))
+
+(defun %boundp (symbol)
+  (if (eq (%current-value symbol) '%unbound) nil t))
+
+(defun %function-base (name)
+  (let ((writer (consp name)))
+    (unless (or (symbolp name)
+                (and writer (eq (car name) 'setf) (consp (cdr name))
+                     (symbolp (second name)) (null (cddr name))))
+      (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
+    (if writer (second name) name)))
+
+(defun %diagnostic-body (name)
+  (if (functionp name) name
+      (%read-function (%function-base name) (consp name))))
+
+(defun %function-tier (name)
+  (%native-body (%diagnostic-body name) 0))
+
+(defun %function-invoke-count (name)
+  (%native-body (%diagnostic-body name) 1))
+
+(defun %explain-optimization (name)
+  (let* ((body (%diagnostic-body name))
+         (tier (%native-body body 0))
+         (calls (%native-body body 1)))
+    (list :tier tier :invocations calls :code-bytes (%native-body body 2)
+          :reason (cond ((not body) :undefined)
+                        ((not tier) :untracked-callable)
+                        ((eq tier 2) :optimized)
+                        ((eq (%native-body body 3) 1) :resident-baseline)
+                        ((not calls) :entry-counter-disabled)
+                        (t :baseline-installed)))))
+
+(defun %publish-function (name body)
+  (let ((symbol (%function-base name)) (writer (consp name)))
+    (%native-body body (concatenate 'string (if writer "SETF-" "")
+                                   (if (symbol-package symbol) (package-name (symbol-package symbol)) "#")
+                                   "::" (symbol-name symbol)))
+    (%restore-function symbol writer body)
+    (unless (eq body (%read-function symbol writer))
+      (error "Cannot publish function ~S" name)))
+  name)
+
+(defun %fdefinition (name)
+  (or (%read-function (%function-base name) (consp name))
+      (error 'undefined-function :name name)))
+
+(defun %fmakunbound (name)
+  (let ((base (%function-base name)) (writer (consp name)))
+    (when (%read-function base writer)
+      (%clear-function base writer
+                       (lambda (&rest args)
+                         (declare (ignore args))
+                         (error 'undefined-function :name name))))
+    name))
+
+(defun %symbol-function (name)
+  (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
+  (%fdefinition name))
+
+(defun %symbol-value (symbol)
+  (let ((value (%current-value symbol)))
+    (if (eq value '%unbound)
+        (error 'unbound-variable :name symbol)
+        value)))
+
+(defun %set (symbol value)
+  (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%write-cell symbol value))
+
+(defun %makunbound (symbol)
+  (%require (and (symbolp symbol) (not (%self-valued-p symbol))))
+  (%clear-cell symbol))
+
+(defun %symbol-plist (symbol)
+  (%require (symbolp symbol))
+  (%read-plist symbol))
+
+(defun %set-plist (symbol plist)
+  (%require (and (symbolp symbol) (listp plist)))
+  (%write-plist symbol plist))
+
+(defun %property-cell (plist key)
+  (loop while plist do
+    (progn
+      (when (eq (car plist) key) (return-from %property-cell (cdr plist)))
+      (setf plist (cdr (cdr plist)))))
+  nil)
+
+(defun %getf (plist key &optional default)
+  (let ((cell (%property-cell plist key)))
+    (if cell (car cell) default)))
+
+(defun %putf (plist key value)
+  (let ((cell (%property-cell plist key)))
+    (if cell
+        (progn (%write-car cell value) plist)
+        (cons key (cons value plist)))))
+
+(defun %get (symbol key &optional default)
+  (%getf (symbol-plist symbol) key default))
+
+(defun %putprop (symbol key default value)
+  (declare (ignore default))
+  (let* ((plist (symbol-plist symbol)) (cell (%property-cell plist key)))
+    (if cell (%write-car cell value)
+        (%write-plist symbol (cons key (cons value plist))))
+    value))
+
+(defun %remprop (symbol key)
+  (let ((tail (symbol-plist symbol)) (previous nil))
+    (loop while tail do
+      (let ((next (cdr (cdr tail))))
+        (when (eq (car tail) key)
+          (if previous (%write-cdr previous next) (%write-plist symbol next))
+          (return-from %remprop t))
+        (setf previous (cdr tail))
+        (setf tail next)))
+    nil))
+
+(defun %copy-symbol (symbol &optional copy-properties)
+  (%require (not copy-properties))
+  (make-symbol (symbol-name symbol)))
+
+(defun %package-shadowing-symbols (designator)
+  (%package-shadows (%resolve designator)))
+
+(defun %conflict (pkg) (error 'package-error :package pkg))
+
+;; The registry is in reverse canonical order. Match the host even after
+;; edges have been removed and re-added in a different order.
+(defun %ordered-packages (items)
+  (if (cdr items)
+      (let ((result nil))
+        (loop for pkg in (%registry-packages *registry*) do
+          (when (member pkg items) (push pkg result)))
+        result)
+      (if items (list (car items)) nil)))
+
+(defun %package-use-list (pkg) (%ordered-packages (%package-uses (%resolve pkg))))
+(defun %package-used-by-list (pkg) (%ordered-packages (%package-users (%resolve pkg))))
+
+(defun %parents (names)
+  (let ((parents nil))
+    (loop for name in (if (listp names) names (list names)) do
+      (let ((parent (%resolve name)))
+        (unless (member parent parents) (push parent parents))))
+    parents))
+
+(defun %without (item items)
+  ;; Keep canonical registry order without mutating a published spine.
+  (let* ((head (cons nil nil)) (tail head))
+    (loop for x in items do
+      (unless (eq item x)
+        (%write-cdr tail (list x))
+        (setf tail (cdr tail))))
+    (cdr head)))
+
+(defun %unuse-package (names &optional (designator *package*))
+  (let ((pkg (%resolve designator)))
+    (loop for parent in (%parents names) do
+      (when (member parent (%package-uses pkg))
+        (let ((uses (%without parent (%package-uses pkg)))
+              (users (%without pkg (%package-users parent))))
+          (setf (%package-uses pkg) uses)
+          (setf (%package-users parent) users)))))
+  t)
+
+(defun %check-use (pkg parent proposed)
+  (let ((entries (%table-values (%package-entries parent))))
+    (dotimes (i (length entries))
+      (let ((entry (svref entries i)))
+        (when (eq (car entry) :external)
+          (let* ((symbol (cdr entry)) (name (symbol-name symbol)))
+            (multiple-value-bind (visible status) (find-symbol name pkg)
+              (cond
+                (status
+                 (unless (or (eq symbol visible) (member visible (%package-shadows pkg)))
+                   (%conflict pkg)))
+                (t
+                 ;; Store the pair so exported NIL is distinct from absence.
+                 (let ((prior (gethash name proposed)))
+                   (when (and prior (not (eq symbol (cdr prior)))) (%conflict pkg))
+                   (setf (gethash name proposed) entry)))))))))))
+
+(defun %use-package (names &optional (designator *package*))
+  (let ((pkg (%resolve designator)) (proposed (make-hash-table :test 'equal))
+        (additions nil))
+    (loop for parent in (%parents names) do
+      (unless (member parent (%package-uses pkg))
+        (%check-use pkg parent proposed)
+        (push parent additions)))
+    (loop for parent in additions do
+      (push parent (%package-uses pkg))
+      (push pkg (%package-users parent))))
+  t)
+
+(defun %adopt (pkg symbol)
+  (unless (symbol-package symbol)
+    (%change-home symbol (%package-canonical pkg))
+    (setf (gethash symbol (%registry-homes *registry*)) pkg)))
+
+(defun %detach (pkg symbol)
+  (when (eq pkg (symbol-package symbol))
+    (%change-home symbol nil)
+    (remhash symbol (%registry-homes *registry*)))
+  (let ((items (%package-shadows pkg)) (keep nil))
+    (loop while items do
+      (progn
+        (unless (eq symbol (car items)) (setf keep (cons (car items) keep)))
+        (setf items (cdr items))))
+    (setf (%package-shadows pkg) keep)))
+
+(defun %unintern (symbol &optional (designator *package*))
+  (let* ((pkg (%resolve designator)) (name (symbol-name symbol))
+         (entry (gethash name (%package-entries pkg)))
+         (uses (%package-uses pkg)) (prior nil))
+    (unless (and entry (eq symbol (cdr entry))) (return-from %unintern nil))
+    ;; Removing a shadow can expose two distinct inherited symbols.
+    (loop while uses do
+      (let ((other (gethash name (%package-entries (car uses)))))
+        (when (eq (car other) :external)
+          (when (and prior (not (eq (cdr prior) (cdr other)))) (%conflict pkg))
+          (setf prior other))
+        (setf uses (cdr uses))))
+    (%detach pkg symbol)
+    (remhash name (%package-entries pkg))))
+
+(defun %check-users (pkg name symbol)
+  (let ((users (%package-users pkg)))
+    (loop while users do
+      (let ((user (car users)))
+        (multiple-value-bind (visible status) (find-symbol name user)
+          (when (and status (not (eq visible symbol))
+                     (not (member visible (%package-shadows user))))
+            (%conflict user)))
+        (setf users (cdr users))))))
+
+(defun %install (pkg mode item)
+  (let* ((name (if (eq mode :shadow) (string item) (symbol-name item)))
+         (entries (%package-entries pkg)) (local (gethash name entries))
+         (symbol item) (status :internal))
+    (cond
+      ((eq mode :shadow)
+       (if local (setf symbol (cdr local))
+           (setf symbol (make-symbol name))))
+      ((eq mode :shadowing-import)
+       (when (and local (not (eq (cdr local) symbol))) (%detach pkg (cdr local))))
+      ((eq mode :import)
+       (multiple-value-bind (visible found) (find-symbol name pkg)
+         (when (and found (not (eq visible symbol))) (%conflict pkg))))
+      (t
+       (multiple-value-bind (visible found) (find-symbol name pkg)
+         (unless (and found (eq visible symbol)) (%conflict pkg)))
+       (%check-users pkg name symbol)
+       (setf status :external)))
+    (when (and local (eq (cdr local) symbol) (eq (car local) :external))
+      (setf status :external))
+    (%adopt pkg symbol)
+    (setf (gethash (symbol-name symbol) entries) (cons status symbol))
+    (when (or (eq mode :shadow) (eq mode :shadowing-import))
+      (unless (member symbol (%package-shadows pkg))
+        (setf (%package-shadows pkg) (cons symbol (%package-shadows pkg)))))))
+
+(defun %mutate (mode items designator)
+  (let ((pkg (%resolve designator)))
+    (unless (listp items) (setf items (list items)))
+    (loop while items do
+      (progn (%install pkg mode (car items)) (setf items (cdr items)))))
+  t)
+
+(defun %import (symbols &optional (pkg *package*)) (%mutate :import symbols pkg))
+(defun %export (symbols &optional (pkg *package*)) (%mutate :export symbols pkg))
+(defun %unexport (symbols &optional (designator *package*))
+  (let ((pkg (%resolve designator)) (pending nil))
+    (dolist (symbol (if (listp symbols) symbols (list symbols)))
+      (let ((name (symbol-name symbol)))
+        (multiple-value-bind (visible status) (find-symbol name pkg)
+          (unless (and status (eq visible symbol)) (%conflict pkg))
+          (when (eq status :external) (push (gethash name (%package-entries pkg)) pending)))))
+    ;; A local entry stays present. Users consult its status on every lookup.
+    (dolist (entry pending) (%write-car entry :internal)))
+  t)
+
+(defun %shadow (names &optional (pkg *package*)) (%mutate :shadow names pkg))
+(defun %shadowing-import (symbols &optional (pkg *package*))
+  (%mutate :shadowing-import symbols pkg))
+
+(defun %delete-package (designator)
+  (when (and (packagep designator) (not (%package-canonical designator)))
+    (return-from %delete-package nil))
+  (let* ((pkg (%resolve designator)) (names (%registry-names *registry*))
+         (entries (%package-entries pkg)))
+    (when (or (%package-users pkg) (eq pkg (find-package "COMMON-LISP"))
+              (eq pkg (find-package "KEYWORD")))
+      (%conflict pkg))
+    (let ((items (%table-values entries)))
+      (unuse-package (%package-uses pkg) pkg)
+      ;; Removing an import never detaches the symbol from its actual home.
+      (dotimes (i (length items))
+        (let ((symbol (cdr (svref items i))))
+          (when (eq pkg (symbol-package symbol))
+            (%change-home symbol nil)
+            (remhash symbol (%registry-homes *registry*))))))
+    (clrhash entries)
+    (loop for alias in (%package-aliases pkg) do (remhash alias names))
+    (remhash (%package-canonical pkg) names)
+    (setf (%registry-packages *registry*) (%without pkg (%registry-packages *registry*)))
+    (setf (%package-shadows pkg) nil)
+    (setf (%package-aliases pkg) nil)
+    (setf (%package-canonical pkg) nil)
+    t))
+
+(defun %name-before (a b)
+  (let ((i 0))
+    (loop while (not (eq i (length a))) do
+      (progn
+        (when (eq i (length b)) (return-from %name-before nil))
+        (let ((x (char-code (char a i))) (y (char-code (char b i))))
+          (unless (eq x y)
+            (return-from %name-before (typep (- y x) '(integer 1 1114111)))))
+        (setf i (+ i 1))))
+    (not (eq i (length b)))))
+
+(defun %make-package (name &key nicknames use)
+  (let* ((canonical (string name))
+         (pending (%registry-pending *registry*))
+         (row (gethash canonical pending))
+         (pkg (if row (%descriptor-package row)
+                  (%new canonical nil nil (make-hash-table :test 'equal) nil))))
+    (%register pkg name nicknames use t)
+    (when row
+      (when (sixth row) (setf (gethash (cons pkg t) (%registry-docs *registry*)) (sixth row)))
+      (%install-homes (fourth row) pkg (%registry-homes *registry*))
+      (remhash canonical pending))
+    pkg))
+
+(defun %publish-package (name)
+  (let ((row (gethash name (%registry-pending *registry*))))
+    (if row
+        (%make-package name :nicknames (second row) :use (third row))
+        (%resolve name))))
+
+(defun %rename-package (designator new-name &optional nicknames)
+  (%register (%resolve designator) new-name nicknames nil nil))
+
+(defun %register (pkg new-name nicknames use creating)
+  (let* ((names (%registry-names *registry*))
+         (canonical (concatenate 'string (string new-name)))
+         (aliases nil))
+    (when (or (eq pkg (find-package "COMMON-LISP")) (eq pkg (find-package "KEYWORD")))
+      (%conflict pkg))
+    ;; Copy mutable designators and check all names before dropping any
+    ;; registration. A package may reuse its own name as a nickname.
+    (loop for x in (cons canonical nicknames) do
+      (let* ((key (concatenate 'string (string x))) (owner (gethash key names)))
+        (when (and owner (not (eq owner pkg))) (%conflict pkg))
+        (unless (or (equal key canonical) (member key aliases :test #'equal))
+          (push key aliases))))
+    ;; USE-PACKAGE validates all inherited names before installing any
+    ;; user edges. At this point every requested registry key is free.
+    (when creating (%use-package use pkg))
+    (let* ((tail (%without pkg (%registry-packages *registry*))) (prefix nil))
+      (loop while (and tail (%name-before canonical (%package-canonical (car tail)))) do
+        (progn (push (car tail) prefix) (setf tail (cdr tail))))
+      (push pkg tail)
+      (loop for item in prefix do (push item tail))
+      (setf (%registry-packages *registry*) tail))
+    (unless creating
+      (loop for alias in (%package-aliases pkg) do (remhash alias names))
+      (remhash (%package-canonical pkg) names))
+    (setf (%package-canonical pkg) canonical)
+    (setf (%package-aliases pkg) aliases)
+    (setf (gethash canonical names) pkg)
+    (loop for alias in aliases do (setf (gethash alias names) pkg))
+    pkg))
+
+(defun %merge-symbols (a b)
+  ;; Only the temporary list cells are rewired. The package entries and
+  ;; the hash chains remain intact, even if the body later uninterns a name.
+  (let* ((head (cons nil nil)) (tail head))
+    (loop while (and a b) do
+      (progn
+        (if (%name-before (car (car a)) (car (car b)))
+            (progn (%write-cdr tail a) (setf a (cdr a)))
+            (progn (%write-cdr tail b) (setf b (cdr b))))
+        (setf tail (cdr tail))))
+    (%write-cdr tail (or a b))
+    (cdr head)))
+
+(defun %package-symbols (designator external &optional present)
+  (let* ((pkg (%resolve designator)) (seen (make-hash-table :test 'eq))
+         (runs nil))
+    ;; Record local names first. A local binding masks every inherited
+    ;; symbol of that name, including a distinct symbol with the same name.
+    (loop for source in (cons pkg (unless (or external present) (%package-uses pkg))) do
+      (let ((items (%table-values (%package-entries source))))
+        (dotimes (i (length items))
+          (let* ((entry (svref items i)) (symbol (cdr entry)))
+            (when (and (or (and (eq source pkg) (not external)) (eq (car entry) :external))
+                       (not (gethash symbol seen)))
+              (let ((name (symbol-name symbol)))
+                (when (or (eq source pkg) (eq symbol (find-symbol name pkg)))
+                  (setf (gethash symbol seen) t)
+                  (push (list (cons name symbol)) runs))))))))
+    ;; Merge pairs of sorted runs until one remains. Cache the names above
+    ;; so the sort never needs to format a symbol twice.
+    (loop while (cdr runs) do
+      (let ((next nil))
+        (loop while runs do
+          (progn
+            (push (%merge-symbols (car runs) (car (cdr runs))) next)
+            (setf runs (cdr (cdr runs)))))
+        (setf runs next)))
+    (let ((result (car runs)))
+      (loop for tail on result do (%write-car tail (cdr (car tail))))
+      result)))
+
+(defun %gensym (&optional (prefix "G"))
+  (let* ((explicit (typep prefix '(integer 0 4611686018427387903)))
+         (number (if explicit prefix *gensym-counter*)))
+    (%require (or explicit (stringp prefix)))
+    (unless explicit (incf *gensym-counter*))
+    (make-symbol (format nil "~A~D" (if explicit "G" prefix) number))))
+
+;;; Classify the representations available to the cold literal reader.
+#+egcl
+(defun %type-of (x)
+  (cond ((null x) 'null)
+        ((%path-p x) (if (%path-host x) 'logical-pathname 'pathname))
+        ((%concatenated-stream-p x) 'concatenated-stream)
+        ((%broadcast-stream-p x) 'broadcast-stream)
+        ((%two-way-stream-p x) 'two-way-stream)
+        ((%echo-stream-p x) 'echo-stream)
+        ((%synonym-stream-p x) 'synonym-stream)
+        ((%readtable-p x) 'readtable)
+        ((symbolp x) (if (keywordp x) 'keyword 'symbol))
+        ((consp x) 'cons)
+        ((typep x 'fixnum) 'fixnum)
+        ((typep x 'ratio) 'ratio)
+        ((typep x 'single-float) 'single-float)
+        ((typep x 'double-float) 'double-float)
+        ((complexp x) 'complex)
+        ((characterp x) 'character)
+        ((functionp x) (class-name (class-of x)))
+        ((typep x 'method) (class-name (class-of x)))
+        ((simple-string-p x) 'simple-string)
+        ((stringp x) 'string)
+        ((simple-bit-vector-p x) (list 'simple-bit-vector (length x)))
+        ((bit-vector-p x) (list 'bit-vector (array-total-size x)))
+        ((simple-vector-p x) (list 'simple-vector (length x)))
+        ((typep x '(vector (unsigned-byte 8))) '(vector (unsigned-byte 8)))
+        ((vectorp x) 'vector)
+        ((hash-table-p x) 'hash-table)
+        ((packagep x) 'package)
+        (t t)))
+
+(defun %user-homedir-pathname (&optional host)
+  (%home-path (%getenv "HOME") host))
+
+(defun %streamp (x)
+  (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x) (%echo-stream-p x)
+      (%concatenated-stream-p x) (%broadcast-stream-p x)))
+
+(defstruct (%concatenated-stream (:constructor %join-inputs (streams)) (:copier nil))
+  streams closed)
+
+(defstruct (%broadcast-stream (:constructor %join-outputs (streams)) (:copier nil))
+  streams closed)
+
+(defun %make-concatenated-stream (&rest streams)
+  (dolist (input streams)
+    (unless (input-stream-p input) (error 'stream-error :stream input)))
+  (%join-inputs (copy-list streams)))
+
+(defun %make-broadcast-stream (&rest streams)
+  (dolist (output streams)
+    (unless (output-stream-p output) (error 'stream-error :stream output)))
+  (%join-outputs (copy-list streams)))
+
+(defun %advance-input (stream)
+  (setf (%concatenated-stream-streams stream) (cdr (%concatenated-stream-streams stream))))
+
+
+(defstruct (%two-way-stream (:constructor %pair-streams (input-stream output-stream)) (:copier nil))
+  input-stream output-stream closed)
+
+;;; Input operations on an echo stream copy what they read to its output.
+(defstruct (%echo-stream (:constructor %pair-echo (input-stream output-stream)) (:copier nil))
+  input-stream output-stream closed)
+
+(defstruct (%synonym-stream (:constructor %alias-stream (symbol)) (:copier nil))
+  symbol closed)
+
+(defun %make-synonym-stream (symbol)
+  (unless (symbolp symbol) (error 'type-error :datum symbol :expected-type 'symbol))
+  (%alias-stream symbol))
+
+(defun %open-stream-p (stream)
+  (not (cond ((%input-p stream) (%input-closed stream))
+             ((%output-p stream) (%output-closed stream))
+             ((%synonym-stream-p stream) (%synonym-stream-closed stream))
+             ((%two-way-stream-p stream) (%two-way-stream-closed stream))
+             ((%echo-stream-p stream) (%echo-stream-closed stream))
+             ((%concatenated-stream-p stream) (%concatenated-stream-closed stream))
+             ((%broadcast-stream-p stream) (%broadcast-stream-closed stream))
+             (t (error 'type-error :datum stream :expected-type 'stream)))))
+
+(defun %stream-endpoint (stream input &optional probe)
+  ;; Resolve synonyms on each operation, including dynamic rebinding.
+  (let ((seen nil))
+    (loop
+      (when (member stream seen) (error 'stream-error :stream stream))
+      (cond ((%synonym-stream-p stream)
+             (when (%synonym-stream-closed stream) (error 'stream-error :stream stream))
+             (push stream seen)
+             (setf stream (symbol-value (%synonym-stream-symbol stream))))
+            ((%two-way-stream-p stream)
+             (when (%two-way-stream-closed stream) (error 'stream-error :stream stream))
+             (push stream seen)
+             (setf stream (if input (%two-way-stream-input-stream stream)
+                              (%two-way-stream-output-stream stream))))
+            ((and (%echo-stream-p stream) (not input))
+             (when (%echo-stream-closed stream) (error 'stream-error :stream stream))
+             (push stream seen)
+             (setf stream (%echo-stream-output-stream stream)))
+            ((if (%input-p stream)
+                 (not (eq (%input-direction stream) (if input :output :input)))
+                 (if input (or (%concatenated-stream-p stream) (%echo-stream-p stream))
+                     (or (%output-p stream) (%broadcast-stream-p stream))))
+             (unless (or probe (%open-stream-p stream)) (error 'stream-error :stream stream))
+             (return stream))
+            ((not (%streamp stream)) (error 'type-error :datum stream :expected-type 'stream))
+            (probe (return nil))
+            (t (error 'stream-error :stream stream))))))
+
+(defun %input-stream-p (stream) (not (null (%stream-endpoint stream t t))))
+(defun %output-stream-p (stream) (not (null (%stream-endpoint stream nil t))))
+
+(defun %make-two-way-stream (input output)
+  (unless (%input-stream-p input) (error 'stream-error :stream input))
+  (unless (%output-stream-p output) (error 'stream-error :stream output))
+  (%pair-streams input output))
+
+(defun %make-echo-stream (input output)
+  (unless (%input-stream-p input) (error 'stream-error :stream input))
+  (unless (%output-stream-p output) (error 'stream-error :stream output))
+  (%pair-echo input output))
+
+(defun %close-wrapper (stream)
+  ;; Composite streams do not own their constituents.
+  (cond ((%two-way-stream-p stream) (setf (%two-way-stream-closed stream) t))
+        ((%echo-stream-p stream) (setf (%echo-stream-closed stream) t))
+        ((%synonym-stream-p stream) (setf (%synonym-stream-closed stream) t))
+        ((%broadcast-stream-p stream) (setf (%broadcast-stream-closed stream) t))
+        ((%concatenated-stream-p stream) (setf (%concatenated-stream-closed stream) t))
+        ((%output-p stream) (%close-output stream))
+        (t (error 'type-error :datum stream :expected-type 'stream)))
+  t)
+
+;; Native output transfers are synchronous and flush before returning.
+;; Resolve each destination so closed and rebound streams still signal.
+(defun %finish-output (&optional stream)
+  (let ((out (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-output*)) nil)))
+    (when (%broadcast-stream-p out)
+      (dolist (child (%broadcast-stream-streams out)) (%finish-output child))))
+  nil)
+
+(defun %force-output (&optional stream) (%finish-output stream))
+
+(defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
+  (mode :upcase)
+  ;; User macro characters as (CHAR . %MACRO-ENTRY). The shared reader
+  ;; handles standard syntax itself and asks for these first.
+  (macros nil)
+  ;; User sub-characters of the standard # dispatch, as (SUB . FUNCTION).
+  (sharp nil)
+  ;; The (CHAR . SUB) syntax a standard macro function is rereading.
+  ;; Its next lookup answers standard syntax, then the bypass clears.
+  (bypass nil))
+
+;;; A dispatching entry keeps its sub-characters, upcased, in TABLE.
+(defstruct (%macro-entry (:constructor %macro-entry (function non-terminating dispatching table))
+                         (:copier nil))
+  function non-terminating dispatching table)
+
+(defun %readtablep (x) (%readtable-p x))
+
+(defun %readtable-case (table)
+  (unless (%readtable-p table)
+    (error 'type-error :datum table :expected-type 'readtable))
+  (%readtable-mode table))
+
+(defun %set-readtable-case (table mode)
+  (%readtable-case table)
+  (unless (member mode '(:upcase :downcase :preserve :invert))
+    (error 'type-error :datum mode :expected-type '(member :upcase :downcase :preserve :invert)))
+  (setf (%readtable-mode table) mode))
+
+(defun %copy-alist-cells (alist)
+  (loop for (key . value) in alist collect (cons key value)))
+
+(defun %copy-macro-entry (entry)
+  (%macro-entry (%macro-entry-function entry) (%macro-entry-non-terminating entry)
+                (%macro-entry-dispatching entry) (%copy-alist-cells (%macro-entry-table entry))))
+
+(defun %copy-readtable (&optional (source *readtable*) destination)
+  (let ((result (or destination (%new-readtable))))
+    (%set-readtable-case result (if source (%readtable-case source) :upcase))
+    (setf (%readtable-macros result)
+          (and source (loop for (char . entry) in (%readtable-macros source)
+                            collect (cons char (%copy-macro-entry entry))))
+          (%readtable-sharp result)
+          (and source (%copy-alist-cells (%readtable-sharp source))))
+    result))
+
+;;; A NIL readtable designator names the standard syntax.
+(defun %designated-readtable (table)
+  (cond ((null table) (%new-readtable))
+        ((%readtable-p table) table)
+        (t (error 'type-error :datum table :expected-type 'readtable))))
+
+(defun %check-character (char)
+  (unless (characterp char)
+    (error 'type-error :datum char :expected-type 'character)))
+
+(defun %alist-cell (key alist)
+  (loop for cell in alist when (eq (car cell) key) return cell))
+
+(defun %macro-entry-of (char table)
+  (cdr (%alist-cell char (%readtable-macros table))))
+
+(defun %set-macro-entry (char entry table)
+  (setf (%readtable-macros table)
+        (loop for cell in (%readtable-macros table)
+              unless (eq (car cell) char) collect cell))
+  (when entry (push (cons char entry) (%readtable-macros table))))
+
+(defun %standard-macro-character-p (char)
+  (loop for c across "()'\";`,#" thereis (eq c char)))
+
+;;; Standard macro functions reread their own syntax through the shared
+;;; reader. Only the first lookup of that syntax skips the user entry, so
+;;; a wrapper can call the standard function it shadows and still see
+;;; its own definition in nested forms.
+(defun %read-standard-syntax (prefix stream &optional char sub)
+  (let* ((table *readtable*)
+         (saved (and (%readtable-p table) (%readtable-bypass table))))
+    (when (%readtable-p table) (setf (%readtable-bypass table) (cons char sub)))
+    (unwind-protect
+         ;; Preview links the reader library only into programs that read.
+         (funcall (fdefinition 'read)
+                  (make-concatenated-stream (make-string-input-stream prefix) stream) t nil t)
+      (when (%readtable-p table) (setf (%readtable-bypass table) saved)))))
+
+(defun %bypassed-p (table char sub)
+  (let ((bypass (%readtable-bypass table)))
+    (when (and bypass (if sub (and (eq char #\#) (eq (cdr bypass) (char-upcase sub)))
+                          (eq (car bypass) char)))
+      (setf (%readtable-bypass table) nil)
+      t)))
+
+(defun %standard-macro-function (char)
+  (if (eq char #\;)
+      (lambda (stream c) (declare (ignore c)) (read-line stream nil nil) (values))
+      ;; CHAR, not C, names the syntax when another character copies it.
+      (lambda (stream c) (declare (ignore c)) (%read-standard-syntax (string char) stream char))))
+
+(defun %standard-dispatch-function ()
+  (lambda (stream sub arg)
+    (%read-standard-syntax (with-output-to-string (out)
+                             (write-char #\# out)
+                             (when arg (princ arg out))
+                             (write-char sub out))
+                           stream nil (char-upcase sub))))
+
+(defun %set-macro-character (char function &optional non-terminating (table *readtable*))
+  (%check-character char)
+  ;; A NIL function leaves CHAR a constituent.
+  (%set-macro-entry char (and function (%macro-entry function non-terminating nil nil))
+                    (%designated-readtable table))
+  t)
+
+(defun %get-macro-character (char &optional (table *readtable*))
+  (%check-character char)
+  (let ((entry (%macro-entry-of char (%designated-readtable table))))
+    (cond (entry (values (%macro-entry-function entry) (%macro-entry-non-terminating entry)))
+          ((%standard-macro-character-p char)
+           (values (%standard-macro-function char) (eq char #\#)))
+          (t (values nil nil)))))
+
+(defun %make-dispatch-macro-character (char &optional non-terminating (table *readtable*))
+  (%check-character char)
+  (%set-macro-entry char (%macro-entry (lambda (stream c) (%read-dispatch stream c))
+                                       non-terminating t nil)
+                    (%designated-readtable table))
+  t)
+
+;;; Return the cell holding CHAR's sub-character alist, or signal.
+(defun %dispatch-owner (char table)
+  (let ((entry (%macro-entry-of char table)))
+    (cond ((and entry (%macro-entry-dispatching entry)) entry)
+          ((and (null entry) (eq char #\#)) nil)
+          (t (error "~S is not a dispatching macro character" char)))))
+
+(defun %dispatch-function (char sub table)
+  (let ((owner (%dispatch-owner char table)) (key (char-upcase sub)))
+    (cdr (%alist-cell key (if owner (%macro-entry-table owner) (%readtable-sharp table))))))
+
+(defun %set-dispatch-macro-character (char sub function &optional (table *readtable*))
+  (%check-character char)
+  (%check-character sub)
+  (when (digit-char-p sub) (error "Digit ~S cannot be a dispatch sub-character" sub))
+  (let* ((table (%designated-readtable table))
+         (owner (%dispatch-owner char table))
+         (key (char-upcase sub))
+         (alist (loop for cell in (if owner (%macro-entry-table owner) (%readtable-sharp table))
+                      unless (eq (car cell) key) collect cell)))
+    (push (cons key function) alist)
+    (if owner (setf (%macro-entry-table owner) alist) (setf (%readtable-sharp table) alist)))
+  t)
+
+(defun %get-dispatch-macro-character (char sub &optional (table *readtable*))
+  (%check-character char)
+  (%check-character sub)
+  (let ((table (%designated-readtable table)))
+    (or (%dispatch-function char sub table)
+        (and (eq char #\#) (not (digit-char-p sub))
+             (loop for c across "\\'(:|+-.BOXRP" thereis (eq c (char-upcase sub)))
+             (%standard-dispatch-function)))))
+
+(defun %read-dispatch (stream char)
+  (let ((arg nil) (sub nil))
+    (loop (setf sub (read-char stream t nil t))
+          (let ((digit (digit-char-p sub)))
+            (unless digit (return))
+            (setf arg (+ (* 10 (or arg 0)) digit))))
+    (let ((function (%dispatch-function char sub *readtable*)))
+      (cond (function (funcall function stream sub arg))
+            ((eq char #\#) (funcall (%standard-dispatch-function) stream sub arg))
+            (t (error 'reader-error :stream stream))))))
+
+(defun %set-syntax-from-char (to from &optional (to-table *readtable*) from-table)
+  (%check-character to)
+  (%check-character from)
+  (let ((entry (%macro-entry-of from (%designated-readtable from-table)))
+        (to-table (%designated-readtable to-table)))
+    (%set-macro-entry
+     to
+     (cond (entry (%copy-macro-entry entry))
+           ((%standard-macro-character-p from)
+            (%macro-entry (%standard-macro-function from) (eq from #\#) nil nil)))
+     to-table))
+  t)
+
+;;; Adapters for the shared reader. The empty case stays cheap because
+;;; tokens ask about every constituent character.
+(defun %user-reader-macro (char &optional sub)
+  (let ((table *readtable*))
+    (when (and (%readtable-p table) (not (%bypassed-p table char sub)))
+      (if sub
+          (and (or (%readtable-sharp table) (%readtable-macros table))
+               (%dispatch-function char sub table))
+          (and (%readtable-macros table)
+               (let ((entry (%macro-entry-of char table)))
+                 (and entry (%macro-entry-function entry))))))))
+
+(defun %user-terminator-p (char)
+  (let ((table *readtable*))
+    (and (%readtable-p table) (%readtable-macros table)
+         (let ((entry (%macro-entry-of char table)))
+           (and entry (not (%macro-entry-non-terminating entry)))))))

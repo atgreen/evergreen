@@ -1,0 +1,60 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.abi)
+
+(defun as-simple (s type)
+  (declare (notinline coerce))
+  (coerce s type))
+
+(defun grow ()
+  (let* ((s (make-array 2 :element-type 'character :fill-pointer 0 :adjustable t))
+         (a (make-array 2 :element-type 'character :adjustable t :initial-element #\λ))
+         (fixed (make-array 3 :element-type 'character :fill-pointer 1 :initial-element #\x)))
+    (vector-push-extend #\a s)
+    (vector-push-extend #\λ s)
+    (make-array 8192)
+    (make-array 8192)
+    (vector-push-extend #\😀 s 4)
+    (setf (char s 1) #\β (aref s 0) #\z (char s 4) #\Ω)
+    (make-array 8192)
+    (make-array 8192)
+    (let ((copy (coerce s 'simple-string)) (other (as-simple s 'simple-string)))
+      (setf (fill-pointer s) 2)
+      (values (stringp s) (simple-string-p s) (length s) s (char-code (char s 4))
+              (simple-string-p copy) copy (simple-string-p other) other
+              (eq s (coerce s 'string)) (format nil "[~A]" s)
+              (stringp a) (simple-string-p a) a fixed (char fixed 2)))))
+
+(defun append-output ()
+  (let ((s (make-array 1 :element-type 'character :fill-pointer 0 :adjustable t))
+        (hits 0))
+    (values (multiple-value-list
+             (with-output-to-string (out (progn (incf hits) s))
+               (write-char #\A out)
+               (format out "~A" "β")
+               (values (length s) :ok)))
+            (catch 'exit
+              (with-output-to-string (out s)
+                (write-string "XYZ" out)
+                (throw 'exit (length s))))
+            s hits)))
+
+(defun initialized ()
+  (let* ((events nil) (source (list 10 20 30))
+         (copy (make-array (progn (push :size events) 3)
+                           :fill-pointer (progn (push :fill events) 1)
+                           :initial-contents (progn (push :contents events) source)
+                           :adjustable (progn (push :adjust events) t)))
+         (bytes (make-array 3 :element-type '(unsigned-byte 8)
+                              :initial-contents #(0 127 255)))
+         (text (make-array 2 :element-type 'character :initial-contents "λ😀")))
+    (setf (car source) 99)
+    (make-array 8192)
+    (values events (length copy) (aref copy 0) (aref copy 2)
+            (vector-push-extend 42 copy) (aref copy 1)
+            (aref bytes 2) text (length (make-array 0 :initial-contents nil)))))
+
+(defun main ()
+  (values (multiple-value-list (grow)) (multiple-value-list (append-output))
+          (multiple-value-list (initialized))))

@@ -1,0 +1,22 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defparameter *runs* 0)
+(defclass base ()
+  ((state :allocation :class :initform (incf *runs*) :initarg :state :accessor state-of)
+   (pending :allocation :class)))
+(defclass child (base) ())
+(defclass own (base) ((state :allocation :class :initform 10)))
+(defclass local (base) ((state :allocation :instance :initform 20)))
+(defun main ()
+  (let* ((x (make-instance 'base)) (y (make-instance 'child))
+         (z (make-instance 'own)) (w (make-instance 'local)))
+    (values *runs* (state-of y)
+            (progn (setf (state-of y) 4) (state-of x))
+            (state-of z) (state-of w)
+            (progn (make-instance 'child :state 5) (state-of x))
+            (slot-boundp x 'pending)
+            (progn (setf (slot-value y 'pending) 7) (slot-value z 'pending))
+            (progn (slot-makunbound x 'state) (slot-boundp y 'state))
+            (slot-boundp (make-instance 'child) 'state)
+            *runs* (state-of z))))

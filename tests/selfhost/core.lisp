@@ -1,0 +1,51 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.abi)
+
+(defun round-trip (name args)
+  (let ((contract (core-contract name)))
+    (assert (null (decode-operands contract args 12 nil)))
+    (multiple-value-bind (reads dst outputs imm) (decode-operands contract args 12)
+      (list name reads dst outputs imm
+            (encode-operands contract reads dst outputs imm)
+            (core-contract-effect contract)
+            (core-contract-result contract)
+            (core-contract-support contract)
+            (core-safepoint contract args)
+            (after-call-p contract (core-safepoint contract args))))))
+
+(defun rejected (name args)
+  (dolist (collect '(nil t) t)
+    (assert (handler-case
+                (progn (decode-operands (core-contract name) args 12 collect) nil)
+              (error () t)))))
+
+(defun main ()
+  (let* ((v (vector 1 2 3 4))
+         (result (nreverse v)))
+    (values
+     (hash-table-count *core-contracts*)
+     (mapcar (lambda (row) (round-trip (first row) (second row))) (contract-inputs))
+     (round-trip :call '(2 42 1 3 4))
+     (round-trip :car '(2 1))
+     (round-trip :cdr '(3 2 0))
+     (round-trip :save-call '(nil 2 8 1))
+     (round-trip :bind-values '(3 8 2))
+     (round-trip :fixnum-test '(3 5 4 -20 10))
+     (round-trip :combine-values '(3 9))
+     (round-trip :combine-values '(1 nil))
+     (round-trip :osr-header '(3 5 7))
+     (list (packet-depth-after (core-contract :save-values) nil 1)
+           (packet-depth-after (core-contract :bind-values) nil 2)
+           (packet-depth-after (core-contract :combine-values) '(3 nil) 5))
+     (list (rejected :add '(0 1)) (rejected :add '(0 1 2 3 4))
+           (rejected :add '(0 1 2 4294967296))
+           (rejected :car '(0 1 -1)) (rejected :cdr '(0 1 3 4))
+           (rejected :return '(12)) (rejected :bind-values '(1 2 1))
+           (rejected :add '(0 1 12)) (rejected :copy '(-1 2))
+           (rejected :call '(0 4294967296)) (rejected :save-call '(0 1))
+           (rejected :pop-value '(2 2)) (rejected :combine-values '(1 -1))
+           (rejected :bogus nil))
+     (list (/= 1) (/= 1 2 3) (/= 1 2 1) (eq result v)
+           (aref v 0) (aref v 1) (aref v 2) (aref v 3)))))

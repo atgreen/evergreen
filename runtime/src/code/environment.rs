@@ -1,0 +1,562 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Linux process environment for the single-threaded bootstrap CLI.
+use super::{ConsSpace, Execution, PackedString, Window, allocation_result};
+use std::ffi::{CString, c_char};
+
+#[test]
+fn mapped_runtime_preserves_the_bytewise_cache_key() {
+    use std::hash::{DefaultHasher, Hasher};
+    let bytes = std::fs::read("/proc/self/exe").unwrap();
+    let mapped = Window::executable_bytes().unwrap();
+    assert!(bytes == mapped.as_ref());
+    let mut hash = DefaultHasher::new();
+    hash.write(&bytes);
+    assert_eq!(
+        Window::build_fingerprint(42),
+        Some(format!("{:016x}{:016x}", hash.finish(), 42))
+    );
+}
+
+unsafe extern "C" {
+    fn setenv(name: *const c_char, value: *const c_char, overwrite: i32) -> i32;
+    fn unsetenv(name: *const c_char) -> i32;
+}
+
+impl Window {
+    /// Keep compiler identity per window so an embedder may run different images.
+    pub fn set_compiler_id(&mut self, id: u64) {
+        self.compiler_id = id;
+    }
+
+    /// An application appends its image to the unmodified Linux runtime.
+    pub fn application_offset(file: &mut std::fs::File) -> std::io::Result<Option<u64>> {
+        Ok(Self::application_footer(file)?.map(|(offset, _)| offset))
+    }
+
+    /// The bundled REPL accepts runtime flags. Saved user applications
+    /// always own argv, even when renamed or invoked with --help.
+    pub fn application_footer(file: &mut std::fs::File) -> std::io::Result<Option<(u64, bool)>> {
+        use std::io::{Read, Seek, SeekFrom};
+        if file.metadata()?.len() < 16 {
+            return Ok(None);
+        }
+        file.seek(SeekFrom::End(-16))?;
+        let mut footer = [0; 16];
+        file.read_exact(&mut footer)?;
+        let repl = match &footer[8..] {
+            b"EGCLAPP1" => false,
+            b"EGCLREP1" => true,
+            _ => return Ok(None),
+        };
+        Ok(Some((
+            u64::from_le_bytes(footer[..8].try_into().unwrap()),
+            repl,
+        )))
+    }
+
+    /// Read-only view of the running executable, including any saved image.
+    pub fn executable_bytes() -> Option<impl AsRef<[u8]>> {
+        crate::heap::storage::Executable::open()
+    }
+
+    /// Cache partition only. FASL readers must still validate the ABI.
+    pub fn build_fingerprint(compiler_id: u64) -> Option<String> {
+        use std::{
+            hash::{DefaultHasher, Hasher},
+            sync::OnceLock,
+        };
+        static BINARY: OnceLock<u64> = OnceLock::new();
+        if BINARY.get().is_none() {
+            let mut hash = DefaultHasher::new();
+            use std::io::{Read, Seek};
+            let mut file = std::fs::File::open("/proc/self/exe").ok()?;
+            let len = Self::application_offset(&mut file)
+                .ok()?
+                .unwrap_or(file.metadata().ok()?.len());
+            if let Some(binary) = Self::executable_bytes() {
+                hash.write(binary.as_ref().get(..usize::try_from(len).ok()?)?);
+            } else {
+                file.rewind().ok()?;
+                let mut binary = Vec::new();
+                file.take(len).read_to_end(&mut binary).ok()?;
+                hash.write(&binary);
+            }
+            let _ = BINARY.set(hash.finish());
+        }
+        Some(format!("{:016x}{compiler_id:016x}", BINARY.get()?))
+    }
+
+    /// Opt in to changing the process-wide working directory. Separate
+    /// from environment writes so existing embedders retain their policy.
+    pub fn enable_directory_changes(&mut self) {
+        self.directory_writable = true;
+    }
+
+    /// Allow trusted code to create and write files in this window.
+    pub fn enable_file_output(&mut self) {
+        self.file_output = true;
+    }
+
+    /// Permit file deletion and rename independently of opening files.
+    pub fn enable_file_management(&mut self) {
+        self.file_management = true;
+    }
+
+    /// Permit creation of directories independently of removal.
+    pub fn enable_directory_creation(&mut self) {
+        self.directory_creation = true;
+    }
+
+    /// Permit removal of empty directories independently of CHDIR.
+    pub fn enable_directory_removal(&mut self) {
+        self.directory_removal = true;
+    }
+
+    /// Permit synchronous process creation in this window.
+    pub fn enable_subprocesses(&mut self) {
+        self.subprocesses = true;
+    }
+
+    /// Allow Lisp code to mutate the process environment.
+    ///
+    /// # Safety
+    /// No other thread or signal handler may access the environment,
+    /// including through libc, during any invocation of this window.
+    pub unsafe fn enable_environment_writes(&mut self) {
+        self.environment_writable = true;
+    }
+}
+
+// As with FORMAT, the caller spills live words and passes a borrowed
+// argument slice. No Lisp call or collection can occur inside the helper.
+pub(super) unsafe extern "C" fn access(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
+    if args.is_empty() {
+        let value = match mode {
+            3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
+            4 => heap.string(env!("CARGO_PKG_VERSION")),
+            15 => {
+                let mut raw = String::new();
+                for arg in std::env::args_os() {
+                    raw.push_str(&arg.to_string_lossy());
+                    raw.push('\0');
+                }
+                heap.string(&raw)
+            }
+            25 => {
+                use std::io::IsTerminal;
+                return if std::io::stdin().is_terminal() {
+                    2
+                } else {
+                    exec.nil
+                };
+            }
+            12 => {
+                // Share Rust's buffered stdin with the interactive reader.
+                let mut line = String::new();
+                match std::io::stdin().read_line(&mut line) {
+                    Ok(0) => return (-1isize as usize) << 1,
+                    Ok(_) => heap.string(&line),
+                    Err(_) => return exec.nil,
+                }
+            }
+            5 => {
+                let Some(mut path) = std::env::current_dir()
+                    .ok()
+                    .and_then(|p| p.into_os_string().into_string().ok())
+                else {
+                    return exec.nil;
+                };
+                if !path.ends_with('/') {
+                    path.push('/');
+                }
+                heap.string(&path)
+            }
+            _ => {
+                exec.pending = exec.type_error;
+                return 0;
+            }
+        };
+        return allocation_result(exec, value, heap.objects.due());
+    }
+    let text = |v| {
+        heap.string_value(v).or_else(|| {
+            literals
+                .iter()
+                .find(|s| s.tagged() == v)
+                .map(PackedString::text)
+        })
+    };
+    if mode == 30 && exec.native_libraries {
+        let result = match args {
+            [data] => heap
+                .objects
+                .octet_slice(*data)
+                .map(super::embedded::describe),
+            [data, key] => heap
+                .objects
+                .octet_slice(*data)
+                .zip(text(*key))
+                .map(|(bytes, name)| super::embedded::load(&name, bytes).map(|_| String::new())),
+            [key, symbol, invoke] => text(*key).zip(text(*symbol)).map(|(name, symbol)| {
+                super::embedded::symbol(&name, &symbol, *invoke != exec.nil).map(|n| n.to_string())
+            }),
+            _ => None,
+        };
+        let reply = match result {
+            Some(Ok(data)) => format!("+{data}"),
+            Some(Err(message)) => format!("-{message}"),
+            None => "-Invalid embedded library request".to_owned(),
+        };
+        return allocation_result(exec, heap.string(&reply), heap.objects.due());
+    }
+    if let (29, &[function, query]) = (mode, args) {
+        let Some(ctx) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
+            return exec.nil;
+        };
+        let matches = |body: &super::Body| {
+            std::ptr::from_ref(&*body.callable).addr() | crate::abi::CALLABLE_TAG as usize
+                == function
+        };
+        let bodies = if let Some(arena) = ctx.helpers.as_deref_mut()
+            && let Some(id) = arena.code.bodies.iter().rposition(matches)
+        {
+            if let Some(name) = text(query) {
+                arena.code.name_body(id, &name);
+                return function;
+            }
+            &arena.code.bodies[..]
+        } else {
+            ctx.bodies
+        };
+        let Some(owner) = bodies.iter().rev().find(|b| matches(b)) else {
+            return exec.nil;
+        };
+        let active = owner
+            .callable
+            .entry
+            .load(std::sync::atomic::Ordering::Acquire);
+        let current = bodies
+            .iter()
+            .chain(
+                ctx.live
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|live| live.installed.iter().map(|(body, _)| body)),
+            )
+            .rev()
+            .find(|b| {
+                b.specialized
+                    && b.callable.entry.load(std::sync::atomic::Ordering::Acquire) == active
+            })
+            .unwrap_or(owner);
+        return match query {
+            0 => {
+                if current.specialized {
+                    4
+                } else {
+                    2
+                }
+            }
+            // Single mutator. The aligned counter is pinned outside GC space.
+            2 => owner
+                .counter
+                .map_or(exec.nil, |p| unsafe { ((*p.as_ptr()).heat as usize) << 1 }),
+            4 => current.len << 1,
+            6 => {
+                if owner.version.baseline.is_none()
+                    && std::ptr::eq(bodies.as_ptr(), ctx.bodies.as_ptr())
+                {
+                    0
+                } else {
+                    2
+                }
+            }
+            _ => exec.nil,
+        };
+    }
+    if let (28, &[command]) = (mode, args) {
+        let Some(command) = text(command) else {
+            return exec.nil;
+        };
+        let result = super::events::control(&command);
+        return allocation_result(exec, heap.string(&result), heap.objects.due());
+    }
+    if let (27, &[backend, request]) = (mode, args) {
+        let result = text(backend)
+            .filter(|_| exec.bridges)
+            .zip(text(request))
+            .and_then(|(name, request)| super::bridge::call(&name, &request));
+        return allocation_result(
+            exec,
+            heap.string(
+                result
+                    .as_deref()
+                    .unwrap_or("EBridge disabled or unavailable"),
+            ),
+            heap.objects.due(),
+        );
+    }
+    if let (26, &[path]) = (mode, args) {
+        let Some(name) = text(path) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let entries = match std::fs::read_dir(name) {
+            Ok(entries) => entries,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return (-1isize as usize) << 1;
+            }
+            Err(_) => return exec.nil,
+        };
+        let mut names = String::new();
+        for entry in entries {
+            let Ok(entry) = entry else { return exec.nil };
+            let Ok(name) = entry.file_name().into_string() else {
+                return exec.nil;
+            };
+            names.push_str(&name);
+            if entry.path().is_dir() {
+                names.push('/');
+            }
+            names.push('\0');
+        }
+        return allocation_result(exec, heap.string(&names), heap.objects.due());
+    }
+    if matches!(mode, 23 | 24) {
+        if !exec.file_management {
+            return exec.nil;
+        }
+        let result = match (mode, args) {
+            (23, &[path]) => text(path).and_then(|p| std::fs::remove_file(p).ok()),
+            (24, &[from, to]) => text(from).zip(text(to)).and_then(|(old, new)| {
+                if std::fs::symlink_metadata(&old).ok()?.is_dir() {
+                    return None;
+                }
+                std::fs::rename(old, new).ok()
+            }),
+            _ => None,
+        };
+        return result.map_or(exec.nil, |_| args[0]);
+    }
+    if let (19, &[path]) = (mode, args) {
+        let Some(name) = text(path).filter(|_| exec.directory_creation) else {
+            return exec.nil;
+        };
+        // A racing creator may win. An existing non-directory is an error.
+        return match std::fs::create_dir(&name) {
+            Ok(()) => 1 << 1,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::path::Path::new(&name).is_dir() =>
+            {
+                0
+            }
+            Err(_) => exec.nil,
+        };
+    }
+    if let (18, &[path]) = (mode, args) {
+        use std::os::unix::fs::MetadataExt;
+        let Some(metadata) = text(path).and_then(|name| std::fs::metadata(name).ok()) else {
+            return exec.nil;
+        };
+        // Signed seconds preserve pre-1970 timestamps.
+        return (metadata.mtime() as usize) << 1;
+    }
+    if let (17, &[path]) = (mode, args) {
+        let Some(name) = text(path) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let path = std::path::Path::new(&name);
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(path) => path,
+            // Like SBCL, recognize a dangling final symlink as a file
+            // in its own right. Resolve the containing directory only.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !path.is_symlink() {
+                    return (-1isize as usize) << 1;
+                }
+                let (Some(parent), Some(file)) = (path.parent(), path.file_name()) else {
+                    return exec.nil;
+                };
+                let Ok(base) = std::fs::canonicalize(parent.join(".")) else {
+                    return exec.nil;
+                };
+                base.join(file)
+            }
+            Err(_) => return exec.nil,
+        };
+        let Ok(metadata) = resolved.symlink_metadata() else {
+            return exec.nil;
+        };
+        let Ok(mut name) = resolved.into_os_string().into_string() else {
+            return exec.nil;
+        };
+        if metadata.is_dir() && !name.ends_with('/') {
+            name.push('/');
+        }
+        return allocation_result(exec, heap.string(&name), heap.objects.due());
+    }
+    if let (16, &[argv]) = (mode, args) {
+        if !exec.subprocesses {
+            return exec.nil;
+        }
+        let Some(program) = heap.element(argv, 0).and_then(text) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let mut command = std::process::Command::new(program);
+        let mut index = 1;
+        while let Some(word) = heap.element(argv, index) {
+            let Some(arg) = text(word) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            command.arg(arg);
+            index += 1;
+        }
+        // As in Evergreen's process library, drain stdout and stderr
+        // concurrently. No Lisp allocation or callback while waiting.
+        let Ok(output) = command.output() else {
+            return exec.nil;
+        };
+        let result = (|| {
+            let status = (output.status.code().unwrap_or(-1) as usize) << 1;
+            let stdout = heap.string(&String::from_utf8_lossy(&output.stdout))?;
+            let stderr = heap.string(&String::from_utf8_lossy(&output.stderr))?;
+            heap.objects.vector([status, stdout, stderr].into_iter())
+        })();
+        return allocation_result(exec, result, heap.objects.due());
+    }
+    if let (13 | 14, &[value]) = (mode, args) {
+        fn send(mut stream: impl std::io::Write, text: String) -> std::io::Result<()> {
+            stream.write_all(text.as_bytes())?;
+            stream.flush()
+        }
+        let Some(string) = text(value) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let result = if mode == 13 {
+            send(std::io::stdout().lock(), string)
+        } else {
+            send(std::io::stderr().lock(), string)
+        };
+        return if result.is_ok() { value } else { exec.nil };
+    }
+    if matches!(mode, 7..=10 | 20..=22) {
+        // The adapter lends the window's file table to this call.
+        let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };
+        let result = match (mode, args) {
+            (8, &[id, vector, start, end]) if (start | end) & 1 == 0 => heap
+                .objects
+                .octet_slice_mut(vector)
+                .and_then(|v| v.get_mut(start >> 1..end >> 1))
+                .and_then(|bytes| inputs.read_into(id, bytes))
+                .map(|n| start + (n << 1)),
+            (7, &[path]) => match heap.objects.octet_slice(path) {
+                Some(bytes) => inputs.embedded(bytes),
+                None => text(path).and_then(|s| inputs.open(s)),
+            },
+            (20, &[path, policy, direction]) if exec.file_output => {
+                text(path).and_then(|s| inputs.output(s, policy, direction))
+            }
+            (21, &[id, data]) if exec.file_output => {
+                if data & 1 == 0 {
+                    u8::try_from(data >> 1)
+                        .ok()
+                        .and_then(|byte| inputs.write(id, &[byte]))
+                } else if let Some(bytes) = heap.objects.octet_slice(data) {
+                    inputs.write(id, bytes)
+                } else {
+                    text(data).and_then(|s| inputs.write(id, s.as_bytes()))
+                }
+            }
+            (22, &[id, peek @ (0 | 2)]) => inputs.character(id, peek != 0),
+            _ => inputs.access(mode, args),
+        };
+        return result.unwrap_or(exec.nil);
+    }
+    if let (6 | 11, &[path]) = (mode, args) {
+        let allowed = if mode == 6 {
+            exec.directory_writable
+        } else {
+            exec.directory_removal
+        };
+        let Some(directory) = text(path).filter(|_| allowed) else {
+            exec.pending = exec.type_error;
+            return 0;
+        };
+        let result = if mode == 6 {
+            std::env::set_current_dir(directory)
+        } else {
+            std::fs::remove_dir(directory)
+        };
+        return if result.is_ok() { path } else { exec.nil };
+    }
+    let Some(name) = args
+        .first()
+        .copied()
+        .and_then(text)
+        .filter(|s| !s.is_empty() && !s.contains(['\0', '=']))
+    else {
+        exec.pending = exec.type_error;
+        return 0;
+    };
+    if mode == 0 && len == 1 {
+        let Ok(value) = std::env::var(name) else {
+            return exec.nil;
+        };
+        return allocation_result(exec, heap.string(&value), heap.objects.due());
+    }
+    if !exec.environment_writable
+        || super::embedded::STARTED.load(std::sync::atomic::Ordering::Acquire)
+    {
+        exec.pending = exec.type_error;
+        return 0;
+    }
+    let Ok(name) = CString::new(name) else {
+        exec.pending = exec.type_error;
+        return 0;
+    };
+    // SAFETY: The window owner guarantees exclusive environment access.
+    // libc copies the strings and retains no pointers into Lisp storage.
+    match (mode, args) {
+        (1, &[_, value]) => {
+            let Some(bytes) = text(value).and_then(|s| CString::new(s).ok()) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            if unsafe { setenv(name.as_ptr(), bytes.as_ptr(), 1) } == 0 {
+                return value;
+            }
+        }
+        (2, &[_]) => {
+            if unsafe { unsetenv(name.as_ptr()) } == 0 {
+                return exec.nil;
+            }
+        }
+        _ => {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+    }
+    exec.pending = exec.storage_error;
+    0
+}

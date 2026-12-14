@@ -1,0 +1,3 @@
+alexandria, git+https://github.com/atgreen/alexandria@ec09d2346f2314fe799cd76002e465b88623417d#ref=ec09d2346f2314fe799cd76002e465b88623417d, alexandria-ec09d23/alexandria.asd
+babel, git+https://github.com/atgreen/babel@75fc2911f83711278d1717e5786bbc7cc4a5da7c#ref=75fc2911f83711278d1717e5786bbc7cc4a5da7c, babel-75fc291/babel.asd
+trivial-features, git+https://github.com/atgreen/trivial-features@651e8ea90db0b143d39b9a414ee382ec62efad2f, trivial-features-651e8ea/trivial-features.asd

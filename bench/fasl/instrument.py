@@ -1,0 +1,423 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Insert exclusive FASL timers only in a disposable build tree."""
+import sys
+from pathlib import Path
+
+lab = Path(sys.argv[1]).resolve()
+assert lab != Path(__file__).resolve().parents[2]
+src = lab / "runtime/src"
+timer = Path(__file__).resolve().parents[1] / "startup/timer.rs"
+phases = ["end"]
+request = "--request" in sys.argv[2:]
+load_only = "--load-only" in sys.argv[2:]
+
+
+def change(path, old, new):
+    text = path.read_text()
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, new))
+
+
+def measure(name, form, path="fasl", *, multiple=False):
+    if load_only and name != "load":
+        return
+    # The noncollecting adapter never accepts a fixnum for a code vector.
+    # Probe-only positive operation indices push timers, zero pops one.
+    phases.append(name)
+    keep = "multiple-value-prog1" if multiple else "prog1"
+    # SBCL also loads the template source and has no EGCL-PRIM package.
+    guard = "#+egcl " if path in ("../template", "literals") else ""
+    change(lab / f"compiler/bootstrap/{path}.lisp", form,
+           f"(progn {guard}(egcl-prim:install-code 0 {len(phases)-1}) "
+           f"({keep} {form} {guard}(egcl-prim:install-code 0 0)))")
+
+
+measure("read", "(read-sequence data file)")
+measure("checksum", "(= digest (fasl-checksum data))")
+measure("write_checksum", "(fasl-word header (fasl-checksum data))")
+measure("section", "(cons at end)")
+measure("decode", "(decode-metadata nil data (car metadata) (cdr metadata) high symbols)")
+measure("actions", "(apply-fasl-action s (materialize-literal w (car action) t) (cdr action) data)")
+measure("materialize", "(materialize-literal w (car action) t)")
+if "--literals" in sys.argv:
+    # One timer per graph for the final pass. Only interned symbols
+    # get individual timers during the initial construction pass.
+    literals = lab / "compiler/bootstrap/literals.lisp"
+    text = literals.read_text()
+    begin = text.index("(dotimes (i (length objects))", text.index(";; Visit each shell"))
+    end = text.index("\n    (aref objects 0)", begin)
+    measure("edges", text[begin:end], "literals")
+    # Time one complete fill per table, excluding shell allocation.
+    begin = text.index("(dolist (entry tables)") + len("(dolist (entry tables)")
+    end = text.index("\n    ;; Only conses", begin)
+    measure("table_fill", text[begin:end].strip()[:-1], "literals")
+    measure("lookup", "(target-symbol w a b t)", "literals")
+    measure("keyword", "(materialize-keyword w a)", "literals")
+measure("core", "(check-fasl-core nodes count high)")
+measure("resolve", """(dotimes (j (length links))
+      (setf (aref links j) (fasl-link s (aref links j) installed)))""")
+measure("retain", "(setf (gethash fn *loaded-core*) (cons name body))")
+measure("load", "(load-native-file s file)", "resident")
+measure("source", "(source-text file)")
+measure("process", "(process-source s in)")
+measure("action_build", "(fasl-action s form data symbols)")
+measure("encode", "(encode-metadata (session-world s) program symbols)")
+measure("emit", "(emit-seed core 1 1)", "helpers")
+measure("write", "(write-native-file path data)")
+
+if request:
+    # Only wrap primary-value or discarded results in ASDF. These are
+    # disposable copies of the library and resident compiler.
+    for name, form in (
+        ("operate", "(apply 'operate 'load-op system keys)"),
+        ("plan", "(apply 'make-plan plan-class operation component\n"
+                 "                       :forcing (forcing *asdf-session*) plan-options)"),
+        ("execute", "(perform-plan plan)"),
+        ("perform", "(perform-with-restarts o c)"),
+        ("asd", "(load* pathname :external-format (encoding-external-format (detect-encoding pathname)))"),
+        ("registry", "(compute-source-registry parameter)"),
+        ("translations", "(initialize-output-translations)"),
+        ("needed", "(needed-in-image-p operation component)"),
+        ("status", "(compute-action-status plan operation component t)"),
+        ("dependencies", "(component-depends-on operation component)"),
+        ("dependency_spec", "(resolve-dependency-spec component dep-c-spec)"),
+        ("input_stamps", "(mapcar #'get-file-stamp in-files)"),
+        ("output_stamps", "(mapcar (if just-done 'register-file-stamp 'get-file-stamp) out-files)"),
+        ("fasl_dispatch", "(load* fasl)"),
+    ):
+        measure(name, form, "../../lisp/asdf")
+    if "--planning" in sys.argv:
+        asdf = "../../lisp/asdf"
+        measure("outputs", "(not (output-files o c))", asdf)
+        measure("cache_read", "(gethash key (session-cache *asdf-session*))", asdf,
+                multiple=True)
+        measure("cache_write", "(setf (gethash key (asdf-cache)) value-list)", asdf)
+        measure("stamp_date", "(safe-file-write-date normalized-namestring)", asdf)
+        measure("stamp_namestring", "(with-pathname-defaults () (namestring resolved))", asdf)
+        absolute = ("(ensure-absolute-pathname\n"
+                    "                      (physicalize-pathname pathname)\n"
+                    "                      'get-pathname-defaults)")
+        measure("stamp_resolve", "(resolve-symlinks*\n                     " + absolute + ")", asdf)
+        measure("stamp_absolute", absolute, asdf)
+        measure("applicable", "(%applicable-methods methods args descriptor)", "../../lisp/mop")
+    phases.extend(["begin_form", "finish_repl"])
+    resident = lab / "compiler/bootstrap/resident.lisp"
+    # The driver supplies six one-line forms, with no intervening comments.
+    # Switch before reading each form from its line, then at EOF.
+    change(resident, "(unless line\n          (when pending",
+           f"(if line (egcl-prim:install-code 0 {len(phases)-2}) "
+           f"(egcl-prim:install-code 0 {len(phases)-1}))\n"
+           "        (unless line\n          (when pending")
+
+if "--emitter" in sys.argv[2:]:
+    # Mark the whole finalization pass and its inner byte loop separately.
+    # OCTETS has already bound its &rest list on entry to the marker.
+    measure("finish", "(finish-object c definition revision frame homes arity minimum rest-p)",
+            "../template")
+    # Use the same boundaries for both revisions of these two loops.
+    template = (lab / "compiler/template.lisp").read_text()
+    for name, start, stop in (("word32", "(labels ((word32 (x)", "             (triple (a kind b)"),
+                              ("little", "(defun little (code value width)", "    (setf (body-code-cursor")):
+        begin = template.index("(dotimes", template.index(start))
+        body = template[begin:template.index(stop, begin)].rstrip()
+        if name == "word32":
+            body = body[:-1]  # Drop the local function's closing parenthesis.
+        assert body.count("(") == body.count(")")
+        measure(name, body, "../template")
+    if "--widths" in sys.argv[2:]:
+        # Separate the local EMIT in EMIT-BASELINE from the global OCTETS.
+        # Use the counters only. Walking BYTES perturbs the timings.
+        for name, dest in (("local", "c"), ("octets", "code")):
+            base = len(phases)
+            phases.extend(f"{name}_{i}" for i in range(32))
+            phases.append(f"{name}_32plus")
+            loop = f"(append-octets {dest} bytes)"
+            change(lab / "compiler/template.lisp", loop,
+                   f"(progn #+egcl (egcl-prim:install-code 0 (+ {base} (let ((n (length bytes))) (if (< n 32) n 32)))) "
+                   f"(prog1 {loop} #+egcl (egcl-prim:install-code 0 0)))")
+    else:
+        measure("octets", "(append-octets code bytes)", "../template")
+
+if "--actions" in sys.argv[2:]:
+    # Only time the final dispatch, after all native bodies are installed.
+    # APPLY-FASL-ACTION's caller discards the result.
+    kinds = ("package declaim select execute condition generic method constant "
+             "special function modify place macro compiler-macro type").split()
+    cases = []
+    for kind in kinds:
+        cases.append(f"(:{kind} {len(phases)})")
+        phases.append("action_" + kind.replace("-", "_"))
+    if "--initializers" in sys.argv[2:]:
+        # Group by file stem, so e.g. STRINGS includes both libraries.
+        choices = []
+        for stem in ("enc-jpn", "jpn-table", "gbk-map", "enc-ksc-5601",
+                     "iso-2022-jp-constants", "enc-iso-8859", "enc-gbk", "strings"):
+            choices.append(f'((equal stem "{stem}") {len(phases)})')
+            phases.append("init_" + stem)
+        default = phases.index("action_execute")
+        cases[kinds.index("execute")] = (
+            f"(:execute (let ((stem (pathname-name *load-truename*))) "
+            f"(cond {' '.join(choices)} (t {default}))))")
+    src_text = (lab / "compiler/bootstrap/fasl.lisp").read_text()
+    start = src_text.index("(ecase kind", src_text.index("(defun apply-fasl-effect"))
+    dispatch = src_text[start:src_text.index("(defun load-native-file", start)].rstrip()[:-2]
+    assert dispatch.count("(") == dispatch.count(")")
+    change(lab / "compiler/bootstrap/fasl.lisp", dispatch,
+           f"(progn (egcl-prim:install-code 0 (ecase kind {' '.join(cases)})) "
+           f"(prog1 {dispatch} (egcl-prim:install-code 0 0)))")
+
+if "--imports" in sys.argv[2:]:
+    # Observe the named path separately from local and special imports.
+    measure("named", "(helper-callable s (second link))")
+    measure("helper", "(gethash name (session-helpers s))", "helpers")
+    measure("classify", "(source-function-name-p s name)", "helpers")
+    measure("existing", "(or (gethash name links)\n                         (setf (gethash name links) (cons fn nil)))", "helpers")
+    measure("new_cell", "(setf (gethash name links) (cons fn nil))", "helpers")
+
+(src / "timing.rs").write_text(timer.read_text() + """
+thread_local! {
+    static STACK: RefCell<Vec<(&'static str, Scope)>> = const { RefCell::new(Vec::new()) };
+}
+pub fn gc() -> Scope {
+    STACK.with_borrow(|stack| {
+        enter(if stack.iter().any(|(name, _)| *name == "load") { "gc_load" } else { "gc_other" })
+    })
+}
+pub fn mark(index: usize) {
+    let labels = """ + str(phases).replace("'", '"') + """;
+    STACK.with_borrow_mut(|stack| {
+        if index == 0 { stack.pop().unwrap(); }
+        else { stack.push((labels[index], enter(labels[index]))); }
+    });
+}
+""")
+with (src / "lib.rs").open("a") as f:
+    f.write("\npub mod timing;\n")
+# A Lisp error can bypass a pop marker. When thread exit drops the
+# remaining scopes, CLOCK may already have been destroyed.
+change(src / "timing.rs", "switch(self.0);",
+       "let _ = CLOCK.try_with(|_| switch(self.0));")
+if "--actions" in sys.argv and "--initializers" in sys.argv:
+    # Distinguish the first 15 calls from this file in a fresh process.
+    # Keep the same label in the timer stack for allocation attribution.
+    change(src / "timing.rs", "else { stack.push((labels[index], enter(labels[index]))); }",
+           """else {
+            let mut name = labels[index];
+            if name == "init_enc-jpn" {
+                thread_local! { static N: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+                let names = """ + str([f"jpn_{n:02}" for n in range(1, 16)]).replace("'", '"') + """;
+                name = names.get(N.get()).copied().unwrap_or("jpn_extra");
+                N.set(N.get() + 1);
+            }
+            stack.push((name, enter(name)));
+        }""")
+change(src / "bin/egcl/main.rs", "let result = native::run();",
+       "let result = native::run(); egcl_runtime::timing::report();")
+# In load-only mode keep installation and slow polls in their enclosing
+# scope. Only collector time has a separate timer.
+install_timer = '' if load_only else (
+    'let _timer = crate::timing::enter(if pools == heap.nil() {"preflight"} else {"install"});')
+change(src / "code/helpers.rs", "arena.install(heap, code, pools, bounds)", """
+        if code == 0 {
+            crate::timing::mark(pools >> 1);
+            return Ok(heap.nil());
+        }
+        """ + install_timer + """
+        arena.install(heap, code, pools, bounds)""")
+if not load_only:
+    if "--reuse" in sys.argv[2:]:
+        change(src / "code/helpers.rs", "self.link_verified(obj, Some((heap, pools)))?",
+               'let _reuse = crate::timing::enter("reuse"); self.link_verified(obj, Some((heap, pools)))?')
+    change(src / "code.rs", "let helpers = context.helpers.as_deref();",
+           'let _timer = crate::timing::enter("slow_poll"); let helpers = context.helpers.as_deref();')
+change(src / "heap.rs", "// No forwarding or root mutation until every possible promotion fits.",
+       'let _timer = crate::timing::gc();')
+
+if request:
+    change(src / "bin/egcl/main.rs", "let result = native::run();",
+           "let result = { egcl_runtime::timing::start(); native::run() };")
+    change(src / "timing.rs", "if index == 0 { stack.pop().unwrap(); }", """
+        if labels[index] == "begin_form" || labels[index] == "finish_repl" {
+            assert!(stack.is_empty());
+            thread_local! { static FORMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+            if labels[index] == "begin_form" {
+                FORMS.set(FORMS.get() + 1);
+                stage(match FORMS.get() { 1 => "ready", 2 => "request", _ => "check" });
+            } else {
+                assert_eq!(FORMS.get(), 6);
+                stage("shutdown");
+            }
+        } else if index == 0 { stack.pop().unwrap(); }""")
+
+if "--collections" in sys.argv[2:]:
+    heap = src / "heap.rs"
+    for field in ("allocated", "promoted"):
+        change(src / "heap/objects.rs", f"    {field}: usize,", f"    pub(super) {field}: usize,")
+    change(heap, "let _timer = crate::timing::gc();", """let _timer = crate::timing::gc();
+        let start = std::time::Instant::now();
+        let cons_bytes = (self.next - self.survivors) * STRIDE;
+        let object_bytes = self.objects.allocated;
+        let promoted = self.objects.promoted;
+        let hash_count = self.hashes.len();
+        let root_count = roots.len();
+        let mut swept = false;""")
+    change(heap, "let needed = self.sweep(roots);", "swept = true; let needed = self.sweep(roots);")
+    change(heap, "let previous_moves = self.objects.string_moves;",
+           "let sweep_end = start.elapsed(); let previous_moves = self.objects.string_moves;")
+    change(heap, "for slot in roots {", "let setup_end = start.elapsed(); for slot in roots {")
+    change(heap, "for i in 0..self.cards.len() {",
+           "let roots_end = start.elapsed(); for i in 0..self.cards.len() {")
+    change(heap, "while let Some(dest) = evacuation.work.pop() {",
+           "let cards_end = start.elapsed(); while let Some(dest) = evacuation.work.pop() {")
+    change(heap, "// Drop dead hash entries before any address can be reused.",
+           "let trace_end = start.elapsed();")
+    change(heap, "evacuation.stats.vector_moves += evacuation.objects.packed_moves;",
+           "let hash_end = start.elapsed(); evacuation.stats.vector_moves += evacuation.objects.packed_moves;")
+    objects = src / "heap/objects.rs"
+    change(objects, "fn finish(self, space: &mut Objects) {",
+           "fn finish(self, space: &mut Objects) -> (usize, usize, u128, u128) {")
+    fresh = "space.fresh.owners" if "struct Fresh {" in objects.read_text() else "space.fresh"
+    change(objects, "space.fresh.clear();", f"""let counts = ({fresh}.len(), space.survivors.len());
+        let start = std::time::Instant::now();
+        space.fresh.clear();
+        let cleared = start.elapsed();""")
+    change(objects, "space.survivors = self.survivors;", """space.survivors = self.survivors;
+        (counts.0, counts.1, cleared.as_nanos(), (start.elapsed()-cleared).as_nanos())""")
+    change(heap, "evacuation.objects.finish(&mut self.objects);",
+           "let cleanup = evacuation.objects.finish(&mut self.objects);")
+    change(heap, "Ok(evacuation.stats)", """let finish = start.elapsed();
+        eprintln!("gc {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+            swept as u8, cons_bytes, object_bytes, promoted, hash_count, root_count,
+            evacuation.stats.copied, evacuation.stats.promoted, evacuation.stats.scanned_cards,
+            sweep_end.as_nanos(), (setup_end-sweep_end).as_nanos(), (roots_end-setup_end).as_nanos(),
+            (cards_end-roots_end).as_nanos(), (trace_end-cards_end).as_nanos(),
+            (hash_end-trace_end).as_nanos(), (finish-hash_end).as_nanos(), finish.as_nanos(),
+            cleanup.0, cleanup.1, cleanup.2, cleanup.3);
+        Ok(evacuation.stats)""")
+
+if "--allocations" in sys.argv[2:]:
+    # Managed consing is published in batches. Charge each batch to the
+    # innermost marker, including when it was flushed by a poll.
+    change(src / "heap.rs", "self.next += (next - start) / STRIDE;",
+           "crate::timing::allocate(next - start); self.next += (next - start) / STRIDE;")
+    change(src / "heap.rs", "self.next += 1;",
+           "crate::timing::allocate(STRIDE); self.next += 1;")
+    change(src / "timing.rs", "pub fn report() {", """thread_local! {
+    static ALLOCATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CONS: RefCell<BTreeMap<&'static str, usize>> = RefCell::new(BTreeMap::new());
+}
+pub fn allocate(bytes: usize) {
+    ALLOCATED.set(ALLOCATED.get() + bytes);
+}
+fn charge() {
+    let phase = STACK.with_borrow(|stack| stack.last().map_or("other", |(name, _)| *name));
+    CONS.with_borrow_mut(|map| *map.entry(phase).or_default() += ALLOCATED.replace(0));
+}
+pub fn report() {
+    charge();
+    CONS.with_borrow(|map| {
+        for (phase, bytes) in map { eprintln!("cons {phase} {bytes}"); }
+    });""")
+    change(src / "timing.rs", "pub fn mark(index: usize) {",
+           "pub fn mark(index: usize) { charge();")
+    if request:
+        change(src / "timing.rs", "CONS: RefCell<BTreeMap<&'static str, usize>>",
+               "CONS: RefCell<BTreeMap<(&'static str, &'static str), usize>>")
+        change(src / "timing.rs", "map.entry(phase)", "map.entry((CLOCK.with_borrow(|t| t.stage), phase))")
+        change(src / "timing.rs", 'for (phase, bytes) in map { eprintln!("cons {phase}',
+               'for ((stage, phase), bytes) in map { eprintln!("cons {stage}.{phase}')
+
+if "--census" in sys.argv[2:]:
+    # Disposable single-mutator probe. Record cumulative object allocation
+    # at file and collection boundaries. Count each forwarded buffer once.
+    if "--collections" not in sys.argv:
+        raise ValueError("--census requires --collections")
+    objects = src / "heap/objects.rs"
+    change(objects, "self.fresh.insert(value, object);", """
+        crate::timing::object_bytes(object.bytes());
+        self.fresh.insert(value, object);""")
+    change(objects, "pub(super) packed_moves: usize,", """pub(super) packed_moves: usize,
+    pub(super) moved: [usize; 8],""")
+    change(objects, "let copy = source.clone();", """let copy = source.clone();
+        let kind = match &copy {
+            Object::PackedVector(_) => 0,
+            Object::String(_) => 1,
+            Object::Slots(_) if copy.header().unwrap() as u32 == SIMPLE_VECTOR_LAYOUT => 2,
+            _ => 3,
+        };
+        self.moved[kind + if fresh { 0 } else { 4 }] += copy.bytes();""")
+    change(objects, "    pub fn contains(&self, word: usize)", """
+    pub(super) fn occupancy(&self) -> (usize, usize) {
+        (self.survivors.len(), self.survivors.capacity())
+    }
+    pub fn contains(&self, word: usize)""")
+    change(heap, "let cleanup = evacuation.objects.finish(&mut self.objects);",
+           """crate::timing::census("gc", evacuation.objects.moved, evacuation.objects.occupancy());
+        let cleanup = evacuation.objects.finish(&mut self.objects);""")
+    change(src / "code/files.rs", "let file = match File::open(path) {",
+           """let file = match File::open(&path) {""")
+    change(src / "code/files.rs", "self.register(file)\n    }", """if path.ends_with(".fasl") {
+            crate::timing::opened(&path);
+        }
+        self.register(file)
+    }""")
+    with (src / "timing.rs").open("a") as f:
+        f.write("""
+thread_local! {
+    static TOTAL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LAST: RefCell<String> = RefCell::new("-".into());
+}
+pub fn object_bytes(n: usize) { TOTAL.set(TOTAL.get() + n); }
+pub fn opened(path: &str) {
+    LAST.replace(path.rsplit('/').next().unwrap().to_owned());
+    census("open", [0; 8], (0,0));
+}
+pub fn census(event: &str, moved: [usize; 8], (live, capacity): (usize, usize)) {
+    let stage = CLOCK.with_borrow(|t| t.stage);
+    let phase = STACK.with_borrow(|s| s.last().map_or("other", |(name, _)| *name));
+    let [a,b,c,d,e,f,g,h] = moved;
+    LAST.with_borrow(|file| eprintln!("census {stage} {event} {phase} {} {a} {b} {c} {d} {e} {f} {g} {h} {live} {capacity} {file}", TOTAL.get()));
+}
+""")
+
+if "--cpu" in sys.argv:
+    # Disposable Linux x86-64 builds. CLOCK_THREAD_CPUTIME_ID excludes
+    # descheduling. Prefix nested phases to reconstruct inclusive LOAD.
+    timing = src / "timing.rs"
+    change(timing, "time::{Duration, Instant}", "time::Duration")
+    change(timing, "since: Instant,", "since: Duration,")
+    change(timing, "since: Instant::now()", "since: cpu_now()")
+    change(timing, "let now = Instant::now();", "let now = cpu_now();")
+    change(timing, "pub fn enter(name: &'static str) -> Scope {", """
+fn cpu_now() -> Duration {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, ts: *mut i64) -> i32;
+    }
+    let mut ts = [0i64; 2];
+    // Linux x86-64 timespec contains two signed 64-bit words.
+    assert_eq!(unsafe { clock_gettime(3, ts.as_mut_ptr()) }, 0);
+    Duration::new(ts[0] as u64, ts[1] as u32)
+}
+
+thread_local! {
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn enter(name: &'static str) -> Scope {
+    let name = if DEPTH.get() == 0 { name } else {
+        match name {
+""" + "".join(f'            "{n}" => "inside_{n}",\n' for n in
+              phases + ["preflight", "install", "slow_poll", "gc_load", "gc_other", "reuse"]) + """
+            _ => panic!("unexpected timer {name}"),
+        }
+    };""")
+    change(timing, "if index == 0 { stack.pop().unwrap(); }",
+           """if index == 0 {
+            let (name, scope) = stack.pop().unwrap();
+            if name == "load" { DEPTH.set(DEPTH.get() - 1); }
+            drop(scope);
+        }""")
+    change(timing, "stack.push((labels[index], enter(labels[index])));",
+           """stack.push((labels[index], enter(labels[index])));
+            if labels[index] == "load" { DEPTH.set(DEPTH.get() + 1); }""")

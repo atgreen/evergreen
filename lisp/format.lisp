@@ -1,0 +1,383 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Bootstrap FORMAT. Literal controls use the same operation list, supplied
+;;; by the front end. No stream writes occur until the whole control succeeds.
+
+(defun %invalid-format (control)
+  (%text-op 3 control))
+
+(defun %parse-control (control)
+  (%text-op 2 control)
+  (unless (stringp control) (%invalid-format control))
+  (let ((ops nil) (stack nil) (i 0) (n (length control)))
+    (labels ((bad () (%invalid-format control))
+             (take ()
+               (when (= i n) (bad))
+               (prog1 (char control i) (incf i)))
+             (begin (kind)
+               (let ((op (list kind))) (push op stack) op))
+             (end (kind alternate result)
+               (let ((op (pop stack)))
+                 (unless (and op (or (eq (car op) kind) (eq (car op) alternate))) (bad))
+                 (setf (cdr op) (position op ops))
+                 result))
+             (block-end (ch)
+               (unless (eql ch #\>) (bad))
+               (end :block nil :end-block)))
+      (loop while (< i n) do
+        (let ((start i))
+          (loop while (and (< i n) (not (eql (char control i) #\~))) do (incf i))
+          (when (> i start) (push (subseq control start i) ops)))
+        (when (< i n)
+          (incf i)
+          (let ((ch (take)))
+            (push
+             (case ch
+               (#\~ "~") (#\% (string #\Newline)) (#\& :fresh)
+               ((#\A #\a) :a) ((#\S #\s) :s) ((#\D #\d) :d)
+               ((#\X #\x) 16)
+               (#\@ (case (take)
+                      (#\[ (begin :optional))
+                      (#\{ (begin :remaining))
+                      (#\< (begin :block))
+                      (#\: (block-end (take)))
+                      (otherwise (bad))))
+               (#\: (let ((c (take))) (block-end (if (eql c #\@) (take) c))))
+               (#\] (end :optional nil :end))
+               (#\{ (begin :iterate))
+               (#\} (end :iterate :remaining :repeat))
+               (#\( (begin :lower))
+               (#\) (end :lower nil :upper-end))
+               (#\^ :escape)
+               (otherwise
+                (let ((base 0))
+                  (loop while (digit-char-p ch) do
+                    (setf base (+ (* base 10) (digit-char-p ch)))
+                    (when (> base 36) (bad))
+                    (setf ch (take)))
+                  (unless (and (>= base 2) (or (eql ch #\R) (eql ch #\r))) (bad))
+                  base)))
+             ops))))
+      (when stack (bad))
+      (nreverse ops))))
+
+(defun %integer-text (value base)
+  ;; CEILING of a nonpositive numerator never needs the positive magnitude
+  ;; of MOST-NEGATIVE-FIXNUM. Its remainder supplies the next digit.
+  (let* ((negative (minusp value)) (x (if negative value (- 0 value)))
+         (digits "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+         (buffer (make-string 64)) (pos 64))
+    (loop while x do
+      (multiple-value-bind (q r) (ceiling x base)
+        (decf pos)
+        (setf (char buffer pos) (char digits (- 0 r)))
+        (setf x (unless (zerop q) q))))
+    (when negative (decf pos) (setf (char buffer pos) #\-))
+    (subseq buffer pos)))
+
+(defun %quoted-text (text)
+  (let ((out (%open)))
+    (%write-char #\" out)
+    (dotimes (i (length text))
+      (let ((c (char text i)))
+        (when (or (eql c #\") (eql c #\\)) (%write-char #\\ out))
+        (%write-char c out)))
+    (%write-char #\" out)
+    (%get-output-stream-string out)))
+
+;;; Convert M*2^E to decimal integer digits with an implicit scale of
+;;; min(E,0). Binary64 needs at most 770 digits including midpoint bits.
+(defun %scaled-digits (m e)
+  (let ((words (make-array 100 :initial-element 0)) (used 0)
+        (power (abs e)) (base (if (minusp e) 5 2)))
+    (loop while (plusp m) do
+      (multiple-value-bind (q r) (ceiling (- m) 100000000)
+        (setf (aref words used) (- r) m (- q))
+        (incf used)))
+    (loop while (plusp power) do
+      ;; Multiply at most eight decimal digits by another eight.
+      (let* ((step (min power (if (minusp e) 11 26)))
+             (factor (expt base step)) (carry 0))
+        (decf power step)
+        (dotimes (i used)
+          (let ((x (+ carry (* factor (aref words i)))))
+            (multiple-value-bind (q r) (ceiling (- x) 100000000)
+              (setf (aref words i) (- r) carry (- q)))))
+        (when (plusp carry)
+          (setf (aref words used) carry)
+          (incf used))))
+    (let ((out (%open)))
+      (loop for i downfrom (1- used) to 0 do
+        (let ((text (%integer-text (aref words i) 10)))
+          (when (< i (1- used))
+            (dotimes (j (- 8 (length text))) (%write-char #\0 out)))
+          (%send out text)))
+      (%get-output-stream-string out))))
+
+(defun %float-prefix (text drop)
+  ;; Return the integer part, residual sign and comparison with half.
+  (let ((end (- (length text) drop)) (q 0) (tail nil))
+    (dotimes (i end) (setf q (+ (* q 10) (digit-char-p (char text i)))))
+    (if (zerop drop)
+        (values q nil -1)
+        (let ((first (digit-char-p (char text end))))
+          (loop for i from (1+ end) below (length text) do
+            (unless (eql #\0 (char text i)) (setf tail t) (return)))
+          (values q (or (plusp first) tail)
+                  (cond ((< first 5) -1) ((or (> first 5) tail) 1) (t 0)))))))
+
+(defun %float-significand (m e narrower)
+  ;; Search from one digit up for a decimal in the rounding interval.
+  ;; At a normal power of two the predecessor can be half as far away.
+  (let* ((center (* 4 m)) (power (- e 2)) (even (evenp m))
+         (digits (%scaled-digits center power))
+         (low (%scaled-digits (- center (if narrower 1 2)) power))
+         (high (%scaled-digits (+ center 2) power)))
+    (loop for drop downfrom (1- (length digits)) to 0 do
+      (multiple-value-bind (a rem) (%float-prefix low drop)
+        (multiple-value-bind (b more) (%float-prefix high drop)
+          (let ((lo (if (or rem (not even)) (1+ a) a))
+                (hi (if (or more even) b (1- b))))
+            (when (<= lo hi)
+              (multiple-value-bind (q rest half) (%float-prefix digits drop)
+                (declare (ignore rest))
+                (when (or (plusp half) (and (zerop half) (oddp q))) (incf q))
+                (let ((n (min hi (max lo q))) (scale (+ drop (min 0 power))))
+                  (when (and (= n 10) (= drop (1- (length digits))))
+                    (setf n 1) (incf scale))
+                  (return-from %float-significand (values (%integer-text n 10) scale)))))))))))
+
+(defun %float-text (x wide control)
+  (let* ((hi (if wide (egcl-prim:double-high x) (egcl-prim:single-bits x)))
+         (width (if wide 20 23)) (bias (if wide 1023 127))
+         (field (ldb (byte (if wide 11 8) width) hi))
+         (top (ldb (byte width 0) hi))
+         (fraction (if wide (+ (ash top 32) (egcl-prim:double-low x)) top))
+         (hidden (if wide 4503599627370496 8388608))
+         (m (if (zerop field) fraction (+ hidden fraction)))
+         (e (- (max field 1) bias (if wide 52 23)))
+         (default-wide (member *read-default-float-format* '(double-float long-float)))
+         (marker (if wide (unless default-wide "d") (when default-wide "f")))
+         (out (%open)))
+    (when (= field (1+ (* bias 2))) (%invalid-format control))
+    (when (logbitp 31 hi) (%write-char #\- out))
+    (multiple-value-bind (digits scale)
+        (if (zerop m) (values "0" 0)
+            (%float-significand m e (and (> field 1) (zerop fraction))))
+      (let* ((n (length digits)) (point (+ n scale))
+             (scientific (or (< point -2) (> point 7)))
+             (pos (if scientific 1 point)))
+        (if (plusp pos)
+            (dotimes (i pos) (%write-char (if (< i n) (char digits i) #\0) out))
+            (%write-char #\0 out))
+        (%write-char #\. out)
+        (loop for i from pos below (max n (1+ pos)) do
+          (%write-char (if (and (>= i 0) (< i n)) (char digits i) #\0) out))
+        (when (or marker scientific)
+          (%send out (or marker "e"))
+          (%send out (%integer-text (if scientific (1- point) 0) 10)))))
+    (%get-output-stream-string out)))
+
+;;; A namestring prints readably only when it parses back to the same
+;;; components. A pathname with only a type, for example, rereads as a
+;;; name that starts with a dot.
+(declaim (special *print-readably*))
+(defun %reparses-p (text path)
+  (let ((back (pathname text)))
+    (and (equal (pathname-directory back) (pathname-directory path))
+         (equal (pathname-name back) (pathname-name path))
+         (equal (pathname-type back) (pathname-type path))
+         ;; A namestring without a version parses as :NEWEST.
+         (let ((a (pathname-version back)) (b (pathname-version path)))
+           (or (equal a b) (and (member a '(nil :newest)) (member b '(nil :newest))))))))
+
+(defun %atom-text (value escape base control)
+  (cond ((symbolp value) (%text-op 1 value escape))
+        ((stringp value) (if escape (%quoted-text value) value))
+        ((typep value 'fixnum) (%integer-text value base))
+        ((pathnamep value)
+         (let ((text (namestring value)))
+           (when (and escape *print-readably* (not (%reparses-p text value)))
+             (error 'print-not-readable :object value))
+           (if escape (concatenate 'string "#P" (%quoted-text text)) text)))
+        ((characterp value)
+         (if escape
+             (concatenate 'string "#\\"
+               (case (char-code value)
+                 (32 "Space") (10 "Newline") (9 "Tab") (13 "Return")
+                 (12 "Page") (8 "Backspace") (127 "Rubout")
+                 (otherwise (string value))))
+             (string value)))
+        ((typep value 'single-float) (%float-text value nil control))
+        ((typep value 'double-float) (%float-text value t control))
+        ((typep value 'ratio)
+         (concatenate 'string (%integer-text (numerator value) 10) "/"
+                      (%integer-text (denominator value) 10)))
+        ((complexp value)
+         (concatenate 'string "#C(" (%atom-text (realpart value) escape base control) " "
+                      (%atom-text (imagpart value) escape base control) ")"))
+        ((bit-vector-p value)
+         (let ((out (%open)))
+           (%send out "#*")
+           (dotimes (i (length value)) (%send out (if (eql (aref value i) 1) "1" "0")))
+           (%get-output-stream-string out)))
+        ((vectorp value) (%object-text value escape base control))
+        ((hash-table-p value)
+         (concatenate 'string "#<HASH-TABLE :TEST " (%text-op 1 (hash-table-test value) nil)
+                      " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
+        ((packagep value)
+         (concatenate 'string "#<PACKAGE " (%quoted-text (package-name value)) ">"))
+        ((%condition-p value)
+         (let ((name (%text-op 1 (car (%condition-classes value)) nil)))
+           (if escape (concatenate 'string "#<" name ">") (or (%report value) name))))
+        ((functionp value) "#<FUNCTION>")
+        ((streamp value) "#<STREAM>")
+        (t (%invalid-format control))))
+
+(declaim (special *print-circle*))
+
+;;; Objects that *PRINT-CIRCLE* can label when they are reached twice.
+(defun %labellable-p (v)
+  (or (consp v) (vectorp v) (and (symbolp v) (null (symbol-package v)))))
+
+(defun %container-vector-p (v)
+  (and (vectorp v) (not (stringp v)) (not (bit-vector-p v))))
+
+;;; Count the references to every labellable object. Children are walked
+;;; only on the first visit, so cycles terminate.
+(defun %reference-counts (value)
+  (let ((counts (make-hash-table :test 'eq)) (stack (list value)))
+    (loop while stack do
+      (let ((v (pop stack)))
+        (when (%labellable-p v)
+          (let ((n (gethash v counts 0)))
+            (setf (gethash v counts) (1+ n))
+            (when (eq n 0)
+              (cond ((consp v) (push (cdr v) stack) (push (car v) stack))
+                    ((%container-vector-p v)
+                     (dotimes (i (length v)) (push (aref v i) stack)))))))))
+    counts))
+
+;;; Print conses and vectors with an explicit stack, so deep nesting
+;;; cannot exhaust the native stack. Under *PRINT-CIRCLE* an object
+;;; reached twice prints as #n= the first time and #n# afterwards.
+;;; Otherwise ancestors stay active until both edges are visited:
+;;; shared structure is legal, but a back edge is an unprintable cycle.
+(defun %object-text (value escape base control)
+  (let* ((counts (and *print-circle* (%reference-counts value)))
+         (assigned (make-hash-table :test 'eq)) (next 0)
+         (active (make-hash-table :test 'eq))
+         (out (%open)) (stack (list (cons :value value))))
+    (flet ((shared-p (v) (and counts (> (gethash v counts 0) 1)))
+           (enter (v)
+             (unless counts
+               (when (gethash v active)
+                 (error "Circular structure cannot print without *PRINT-CIRCLE*"))
+               (setf (gethash v active) t)
+               (push (cons :leave v) stack))))
+      (loop while stack do
+        (let* ((step (pop stack)) (kind (car step)) (v (cdr step)))
+          (case kind
+            (:leave (remhash v active))
+            (:text (%send out v))
+            (:tail
+             (cond ((null v) (%send out ")"))
+                   ((and (consp v) (not (shared-p v)))
+                    (enter v)
+                    (%send out " ")
+                    (push (cons :tail (cdr v)) stack)
+                    (push (cons :value (car v)) stack))
+                   (t (%send out " . ")
+                      (push (cons :text ")") stack)
+                      (push (cons :value v) stack))))
+            (:element
+             (let ((vector (car v)) (i (cdr v)))
+               (if (eq i (length vector))
+                   (%send out ")")
+                   (progn
+                     (unless (eq i 0) (%send out " "))
+                     (push (cons :element (cons vector (1+ i))) stack)
+                     (push (cons :value (aref vector i)) stack)))))
+            (otherwise
+             (let ((label (gethash v assigned)))
+               (cond
+                 (label (%send out "#") (%send out (%integer-text label 10)) (%send out "#"))
+                 (t
+                  (when (shared-p v)
+                    (incf next)
+                    (setf (gethash v assigned) next)
+                    (%send out "#") (%send out (%integer-text next 10)) (%send out "="))
+                  (cond ((consp v)
+                         (enter v)
+                         (%send out "(")
+                         (push (cons :tail (cdr v)) stack)
+                         (push (cons :value (car v)) stack))
+                        ((%container-vector-p v)
+                         (enter v)
+                         (%send out "#(")
+                         (push (cons :element (cons v 0)) stack))
+                        (t (%send out (%atom-text v escape base control))))))))))))
+    (%get-output-stream-string out)))
+
+(defun %render-plan (dest plan args control)
+  (let ((out (%open)) (frames nil) (lower 0) (mid (%mid-line dest)))
+    (labels ((bad () (%invalid-format control))
+             (take () (unless (consp args) (bad)) (pop args))
+             (emit (text)
+               (when (plusp (length text))
+                 (%send out (if (plusp lower) (string-downcase text) text))
+                 (setf mid (not (eql (char text (1- (length text))) #\Newline))))))
+      (loop while plan do
+        (let* ((op (pop plan)) (kind (if (consp op) (car op) op)))
+          (case kind
+            (:fresh (when mid (emit (string #\Newline))))
+            (:lower (incf lower))
+            (:upper-end (decf lower))
+            (:optional
+             (unless (consp args) (bad))
+             (unless (car args)
+               (pop args)
+               (setf plan (nthcdr (1+ (cdr op)) plan))))
+            (:end nil)
+            ((:iterate :remaining :block)
+             (let ((inner (if (eq kind :iterate) (take) args))
+                   (after (nthcdr (1+ (cdr op)) plan)))
+               (if (and (null inner) (not (eq kind :block)))
+                   (setf plan after)
+                   (progn
+                     (push (vector plan after (when (eq kind :iterate) args)
+                                   lower inner 1 1) frames)
+                     (setf args inner)))))
+            ((:escape :repeat :end-block)
+             (unless (and (eq kind :escape) args)
+               (unless frames (return-from %render-plan (%send dest (%get-output-stream-string out))))
+               (let ((frame (car frames)))
+                 (setf lower (aref frame 3))
+                 (if (and (eq kind :repeat) args)
+                     (progn
+                       ;; Brent's checkpoint also catches zero consumption.
+                       (when (eq args (aref frame 4)) (bad))
+                       (decf (aref frame 6))
+                       (when (zerop (aref frame 6))
+                         (setf (aref frame 4) args
+                               (aref frame 5) (* 2 (aref frame 5))
+                               (aref frame 6) (aref frame 5)))
+                       (setf plan (aref frame 0)))
+                     (progn (pop frames)
+                            (setf plan (aref frame 1) args (aref frame 2)))))))
+            (otherwise
+             (if (stringp op) (emit op)
+                 (let ((v (take)))
+                   (emit (%object-text v (eq op :s) (if (typep op 'fixnum) op 10) control))))))))
+      (%send dest (%get-output-stream-string out)))))
+
+(defun %run-plan (destination plan &rest args)
+  (%render-plan destination plan args nil))
+
+(defun %format (destination control &rest args)
+  (if (functionp control)
+      (let ((stream (if destination destination (make-string-output-stream))))
+        (apply control stream args)
+        (if destination nil (get-output-stream-string stream)))
+      (%render-plan destination (%parse-control control) args control)))

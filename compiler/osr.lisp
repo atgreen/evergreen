@@ -1,0 +1,107 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; OSR supplies the header's SSA parameters from the current T1 frame.
+(in-package #:egcl.xc)
+
+(defstruct osr-edge site label depth imports)
+
+(defun osr-entry-edge (machine region)
+  (assert (member (natural-loop-header region) (machine-function-osr-headers machine)))
+  (let* ((header (natural-loop-header region))
+         (inst (first (bb-instructions header)))
+         (snapshot (instruction-before inst))
+         (params (tagged-operands (bb-parameters header)))
+         (plan (machine-function-assignment machine))
+         (recipe (gethash (resume-state-key snapshot) (assignment-recipes plan))))
+    (assert (and (eq :label (instruction-op inst))
+                 (equal params (recovery-names snapshot))
+                 (= (bb-depth header) (frame-recipe-depth recipe))))
+    ;; Backedges supply different names for phis. A T1 edge reads the
+    ;; value already committed under the destination variable's home.
+    (dolist (edge (natural-loop-backedges region))
+      (assert (equal (mapcar #'ssa-name-variable params)
+                     (mapcar #'ssa-name-variable (tagged-operands (arc-arguments edge))))))
+    (make-osr-edge
+     :site (instruction-id inst) :label (first (instruction-args inst))
+     :depth (bb-depth header)
+     :imports
+     (loop for name in params
+           for home = (ssa-name-variable name)
+           for loc = (assigned-location plan name (frame-recipe-point recipe))
+           do (assert (equal loc (second (assoc home (frame-recipe-sources recipe)))))
+              (when (eq (first loc) :slot) (assert (= home (second loc))))
+           unless (eq (first loc) :slot) collect (list loc home)))))
+
+(defun emit-osr-entry (c load store edge homes spills minimum)
+  ;; All copies read canonical homes and write disjoint registers or
+  ;; fresh spills. Initialize even dead spill slots for the next poll.
+  (push (list (osr-edge-site edge) 4 (egcl.abi::pc c)) (egcl.abi::body-code-resumes c))
+  (egcl.abi::octets c #xb8)
+  (egcl.abi::little c homes 4)
+  (egcl.abi::octets c #x41 #xbb)
+  (egcl.abi::little c (osr-edge-depth edge) 4)
+  (resize-assigned-frame c (+ homes spills) minimum)
+  (egcl.abi::octets c #x31 #xc0)
+  (dotimes (i spills) (funcall store (+ homes i) 0))
+  (loop for ((kind dest) home) in (osr-edge-imports edge) do
+    (ecase kind
+      (:reg (funcall load dest home))
+      (:spill (funcall load 0 home) (funcall store (+ homes dest) 0))))
+  (egcl.abi::octets c #xe9)
+  (egcl.abi::reference c 0 (osr-edge-label edge)))
+
+(defun build-osr-machine (core definition revision target bank)
+  (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
+    (unless regions (error "OSR requires a natural loop in the selected entry"))
+    (let* ((headers (mapcar #'natural-loop-header regions))
+           (analysis (analyze-ranges cfg :unknown-entries headers))
+           (machine (select-machine-function cfg regions analysis target t)))
+      ;; T1 may enter at any of these headers without executing a single
+      ;; dominating guard in this body.
+      (setf (machine-function-osr-headers machine) headers)
+      (attach-assignment (attach-liveness machine) bank))))
+
+(defun emit-osr-target (machine edges)
+  ;; The caller can compile this entry after T1 has started. Use the
+  ;; original Core home count even when the target needs extra spills.
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
+         (spills (assignment-spill-count (machine-function-assignment machine))))
+    (emit-assigned-x64 machine :osr-entries
+                       (lambda (c load store)
+                         (dolist (edge edges)
+                           (emit-osr-entry c load store edge homes spills minimum))))))
+
+(defun osr-edges (machine)
+  (loop for region in (machine-function-regions machine)
+        collect (osr-entry-edge machine region)))
+
+#+egcl
+(defun compile-linked-osr (definition revision)
+  (let ((core (linked-core definition revision)))
+    (when core
+      (let ((machine (build-osr-machine core definition revision :x64 (register-bank :x64))))
+        (coerce (emit-osr-target machine (osr-edges machine)) 'simple-vector)))))
+
+(defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
+  (let* ((machine (build-osr-machine core definition revision :x64 bank))
+         (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
+         (edges (osr-edges machine)))
+    (values
+     (egcl.abi::emit-baseline
+      definition revision (core-function-arity core) homes
+      ;; Observe caller-owned packets before any local effect. Operation
+      ;; zero is the synthetic entry site, as in T1 profiling.
+      (cons '(0 :checkpoint :before)
+            (loop for op in (core-function-operations core)
+                  for edge = (find (first op) edges :key #'osr-edge-site)
+                  collect (if edge
+                              (list (first op) :osr-header (osr-edge-label edge)
+                                    (osr-edge-depth edge))
+                              op)))
+      minimum (core-function-rest-p core))
+     (emit-osr-target machine edges)
+     edges)))

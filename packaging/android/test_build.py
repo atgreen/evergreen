@@ -18,7 +18,6 @@ def module(name, filename):
     return loaded
 
 apk = module('apk', 'build-apk.py')
-runtime = module('runtime', 'build-runtime.py')
 
 class BuildTests(unittest.TestCase):
     def setUp(self):
@@ -54,14 +53,14 @@ class BuildTests(unittest.TestCase):
         struct.pack_into('<IIQQQQQQ', data, 120, 0x6474e552, 4, 0, 0x4000, 0, 0x4000, 0x4000, 1)
         path = self.root / 'lib.so'
         path.write_bytes(data)
-        runtime.check_elf(path, 62)
-        with self.assertRaisesRegex(ValueError, 'architecture'): runtime.check_elf(path, 183)
+        apk.check_elf(path, 62)
+        with self.assertRaisesRegex(ValueError, 'architecture'): apk.check_elf(path, 183)
         struct.pack_into('<Q', data, 64 + 48, 4096)
         path.write_bytes(data)
-        with self.assertRaisesRegex(ValueError, 'LOAD'): runtime.check_elf(path, 62)
+        with self.assertRaisesRegex(ValueError, 'LOAD'): apk.check_elf(path, 62)
         struct.pack_into('<Q', data, 64 + 48, 16384)
         struct.pack_into('<Q', data, 120 + 40, 0x1000)
         path.write_bytes(data)
-        with self.assertRaisesRegex(ValueError, 'RELRO'): runtime.check_elf(path, 62)
+        with self.assertRaisesRegex(ValueError, 'RELRO'): apk.check_elf(path, 62)
 
 if __name__ == '__main__': unittest.main()

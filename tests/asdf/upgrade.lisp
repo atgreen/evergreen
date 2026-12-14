@@ -1,0 +1,22 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :cl-user)
+(uiop/utility:with-upgradability ()
+  (defparameter *marker* :ready)
+  (defun classify (x)
+    (let ((hits 0))
+      (list (case (progn (setf hits (+ hits 1)) x)
+              (nil :wrong)
+              ((nil) :empty)
+              ((defun defgeneric) :definition)
+              ((otherwise) :key)
+              (:blank)
+              (otherwise *marker*))
+            hits))))
+(defmacro host-classify () (list 'quote (classify 'defgeneric)))
+(defun main ()
+  (values (host-classify) (classify 'defun) (classify nil)
+          (classify 'otherwise) (classify :blank) (classify :other)
+          (case 5 (4 :miss))
+          (case 5 (5 (values 1 2)) (t :miss))))

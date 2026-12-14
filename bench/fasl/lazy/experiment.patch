@@ -1,0 +1,162 @@
+--- a/compiler/bootstrap/helpers.lisp
++++ b/compiler/bootstrap/helpers.lisp
+@@ -39,4 +39,6 @@
+                         (apply callee args)))))))))
+
++(defvar *defer-top* nil)
++
+ #+egcl
+ (defun install-cold-helper (s form env &optional collect-body)
+@@ -73,7 +75,8 @@
+                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
+                    pool))
+-               (install (core)
++               (install (core &optional defer)
+                  (let* ((egcl.abi::*compact-object-records* collect-body)
+-                        (bytes (emit-seed core 1 1))
++                        (bytes (if (and defer (> (length (core-function-operations core)) 512))
++                                   #() (emit-seed core 1 1)))
+                        (pools (vector (coerce links 'simple-vector)
+                                       (symbols)
+@@ -91,5 +94,5 @@
+                                (setf links (make-array 4 :adjustable t :fill-pointer 0)
+                                      imports (when collect-body (make-hash-table :test #'equal)))
+-                               (install (funcall compile-body (gensym "LOCAL"))))
++                               (install (funcall compile-body (gensym "LOCAL")) collect-body))
+                            (setf links outer-links imports outer-imports)))))
+                (slot (name)
+@@ -110,5 +113,6 @@
+                          (:bind #'helper-binding))))))
+         (install (lower-seed unit definition #'slot :lift #'lift
+-                             :helper-slot #'special-slot))))))
++                             :helper-slot #'special-slot)
++                 (and collect-body *defer-top*))))))
+
+ #+egcl
+--- a/compiler/bootstrap/fasl.lisp
++++ b/compiler/bootstrap/fasl.lisp
+@@ -53,5 +53,5 @@
+
+ (defun fasl-header ()
+-  (list 0 69 71 70 4 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
++  (list 0 69 71 70 99 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
+         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
+         egcl.abi::+primitive-version+ 3)) ; Core schema
+@@ -166,5 +166,6 @@
+                (prog1 (list :local next) (incf next)))
+              (emit-body (kind key lambda-form)
+-               (install-cold-helper s lambda-form *source-environment* #'collect-body)
++               (let ((*defer-top* (not (member kind '(:execute :special)))))
++                 (install-cold-helper s lambda-form *source-environment* #'collect-body))
+                (list kind key (coerce (nreverse bodies) 'simple-vector))))
+       (let ((action
+@@ -200,5 +201,7 @@
+                                             `(unless (boundp ',name) ,store) store))))))
+                     (t (error "Unsupported native file action ~S" op)))))
+-        (let ((program (fasl-program action)))
++        (let* ((program (fasl-program action)) (code (aref program 1)))
++          (loop for obj in objects for j downfrom (- (length code) 2) do
++            (when (zerop (length obj)) (setf (aref code j) 33)))
+           (vector-push-extend (encode-metadata (session-world s) program symbols) out))
+         (vector-push-extend next out)
+@@ -264,5 +267,5 @@
+          (:local (or (aref installed (second link)) (error "Invalid local reference")))))))
+
+-(defun check-fasl-program (nodes count)
++(defun check-fasl-program (nodes count &optional objects)
+   ;; Validate the complete, straight-line program before any package
+   ;; effects. REF operands are relative to the start of the literal pool.
+@@ -287,9 +290,13 @@
+           (unless (< (aref code i) fields) (error "Invalid FASL literal reference")))
+         (dotimes (i count)
+-          (unless (= (aref code (+ start i)) 32) (error "Invalid FASL body operation")))
++          (let* ((span (and objects (aref objects i)))
++                 (lazy (and span (= (car span) (cdr span)))))
++            (unless (and (= (aref code (+ start i)) (if lazy 33 32))
++                         (not (and lazy (= i (1- count)) (member kind '(:execute :special)))))
++              (error "Invalid FASL body operation"))))
+         kind))))
+
+-(defun check-fasl-core (nodes count high)
+-  (check-fasl-program nodes count)
++(defun check-fasl-core (nodes count high &optional objects)
++  (check-fasl-program nodes count objects)
+   (let* ((root (aref nodes 0))
+          (null-node (aref nodes (aref root 0)))
+@@ -408,4 +415,48 @@
+                               (egcl.abi::decode-operands schema args homes nil)))))))))))))))
+
++(defvar *forced-count* 0)
++(defun force-top (name body)
++  (let* ((fields (copy-seq (aref body 1))) (words (aref fields 4)))
++    (when (consp words) (setf (aref fields 4) (fasl-core-words (car words) (cdr words))))
++    (let* ((core (unpack-core-fields name fields))
++           (bytes (emit-seed core 1 1)))
++      (incf *forced-count*)
++      (egcl-prim:install-code bytes (aref body 0) 0 (length bytes)))))
++
++(defvar *deferred-entries* (vector nil nil))
++(defvar *deferred-count* 0)
++
++(defun deferred-top (name body)
++  (let* ((words (aref (aref body 1) 4))
++         (opcode (if (consp words)
++                     (aref (cdr words) (- (egcl-prim:u16le (car words) 4) 32768))
++                     (aref words 2)))
++         (env (eq opcode :environment))
++         (index (if env 1 0))
++         (entry nil)
++         (force (lambda () (or entry (setf entry (force-top name body))))))
++    (unless (aref *deferred-entries* index)
++      (setf (aref *deferred-entries* index)
++            (emit-core-t1
++             (make-core-function
++              :name 'deferred-entry :arity 1 :minimum 0 :rest-p t :homes 5
++              :operations
++              (append (if env
++                          '((1 :environment 1) (2 :call 2 0) (3 :poll) (4 :closure 3 2 1))
++                          '((1 :call 3 0)))
++                      '((5 :label 0)
++                        (6 :pack-arguments 4 1)
++                        (7 :branch-nil 4 1)
++                        (8 :poll)
++                        (9 :jump 0)
++                        (10 :label 1)
++                        (11 :invoke-packet 1 3)
++                        (12 :return-saved))))
++             1 1)))
++    (incf *deferred-count*)
++    (let ((bytes (aref *deferred-entries* index)))
++      (egcl-prim:install-code bytes (vector (vector force) #() #() #())
++                              0 (length bytes)))))
++
+ (defun fop-load-code (s name body span data installed i)
+   (let* ((pools (aref body 0)) (links (aref pools 0)))
+@@ -422,5 +473,7 @@
+     (dotimes (j (length links))
+       (setf (aref links j) (fasl-link s (aref links j) installed)))
+-    (let ((fn (egcl-prim:install-code data pools (car span) (cdr span))))
++    (let ((fn (if (= (car span) (cdr span))
++                  (deferred-top name body)
++                  (egcl-prim:install-code data pools (car span) (cdr span)))))
+       (setf (aref installed i) fn)
+       (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
+@@ -437,5 +490,5 @@
+         (cond ((< op 16) (push (aref root (+ 3 op)) stack))
+               ((< op 32) (setf stack (list (nreverse stack))))
+-              ((= op 32)
++              ((or (= op 32) (= op 33))
+                (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i)
+                (incf i))
+@@ -507,9 +560,9 @@
+                 (dotimes (i count)
+                   (let ((span (section)))
+-                    (unless (egcl-prim:install-code data nil (car span) (cdr span))
++                    (unless (or (= (car span) (cdr span)) (egcl-prim:install-code data nil (car span) (cdr span)))
+                       (error "Invalid FASL object"))
+                     (setf (aref objects i) span)))
+                 (let ((nodes (decode-metadata nil data (car metadata) (cdr metadata) high symbols)))
+-                  (check-fasl-core nodes count high)
++                  (check-fasl-core nodes count high objects)
+                   (push (cons nodes objects) actions))))))
+         (let ((previous (world-current w)))

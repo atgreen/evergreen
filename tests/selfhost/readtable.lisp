@@ -1,0 +1,36 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun probe ()
+    (let* ((*readtable* (copy-readtable))
+           (*read-base* 16) (*print-base* 2)
+           (other (copy-readtable nil)))
+      (setf (readtable-case *readtable*) :invert)
+      (list (with-standard-io-syntax
+              (list (readtablep *readtable*) (readtable-case *readtable*)
+                    *read-base* *print-base* *read-default-float-format*
+                    *print-readably* (package-name *package*)
+                    (multiple-value-list (read-from-string "xx :aBc   " t nil :start 2))))
+            (readtable-case *readtable*) *read-base* *print-base*
+            (eq other (copy-readtable *readtable* other))
+            (readtable-case other)
+            (symbol-name (read-from-string ":aBc"))
+            (symbol-name (read-from-string ":AB|x|C"))
+            (symbol-name (read-from-string ":ab|X|c"))
+            (read-from-string "ff")
+            (let ((*package* (find-package "KEYWORD")))
+              (keywordp (read-from-string "hello")))
+            (let ((*read-eval* nil))
+              (handler-case (read-from-string "#.(+ 2 3)") (error () :disabled)))))))
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun output-probe ()
+    (let ((s (make-array 1 :element-type 'character :adjustable t :fill-pointer 0)))
+      (with-output-to-string (stream s)
+        (write-string "λabc" stream))
+      (list (fill-pointer s) (copy-seq s) (streamp *standard-input*)
+            (typep *standard-output* 'stream) (streamp s)))))
+(locally (declare)
+  (handler-bind ()
+    (defmacro compile-probe () (list 'quote (list (probe) (output-probe))))))
+(defun main () (values (compile-probe) (list (probe) (output-probe))))

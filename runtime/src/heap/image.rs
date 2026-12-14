@@ -1,0 +1,448 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Trusted, build-local heap snapshot. Pointer words carry a tagged ordinal
+//! on disk. The pinned prefix is supplied by the newly linked code window.
+//! No forwarding headers or address-dependent keys survive a dump.
+use super::{
+    objects::{Block, Object},
+    storage::Mapping,
+    *,
+};
+use crate::{abi::*, data::PackedString};
+use std::{
+    fs::File,
+    hash::{DefaultHasher, Hasher},
+    io::{Seek, SeekFrom, Write},
+};
+
+fn pointer(v: usize) -> bool {
+    matches!(
+        (v & 15) as u32,
+        LIST_TAG | CALLABLE_TAG | INSTANCE_TAG | HEAP_TAG
+    )
+}
+fn checksum(bytes: &[u8]) -> usize {
+    let mut h = DefaultHasher::new();
+    h.write(bytes);
+    h.finish() as usize
+}
+const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP02");
+const HEADER: usize = 12;
+
+// A decoded image has its own NIL, mapped objects and collector metadata.
+// It needs no allocation space until the window accepts the saved roots.
+pub(crate) struct Restored(ConsSpace);
+
+impl Restored {
+    pub(crate) fn heap(&self) -> &ConsSpace {
+        &self.0
+    }
+
+    pub(crate) fn install(self, current: &mut ConsSpace) {
+        let mut heap = self.0;
+        // Both semispaces start empty. Allocation and copying overwrite each
+        // pair before it enters the live prefix. No old card indices survive.
+        heap.young = std::mem::take(&mut current.young);
+        heap.spare = std::mem::take(&mut current.spare);
+        heap.old = std::mem::take(&mut current.old);
+        heap.old.clear();
+        *current = heap;
+    }
+}
+
+impl ConsSpace {
+    pub(crate) fn dump(
+        &self,
+        file: &mut File,
+        build: &str,
+        unit: &[u8],
+        pins: &[usize],
+        roots: &[usize],
+    ) -> Result<(), String> {
+        let mut seen: HashSet<_> = pins.iter().copied().collect();
+        let mut work = roots.to_vec();
+        let mut pairs = Vec::new();
+        let mut other = Vec::new();
+        while let Some(v) = work.pop() {
+            if !pointer(v) || !seen.insert(v) {
+                continue;
+            }
+            if let Some((car, cdr)) = self.fields(v) {
+                pairs.push(v);
+                work.extend([car, cdr]); // Pack each CDR spine first.
+            } else if let Some(obj) = self.objects.get(v) {
+                other.push(v);
+                work.extend(obj.fields());
+            } else {
+                return Err(format!(
+                    "unsupported external core reference (tag {})",
+                    v & 15
+                ));
+            }
+        }
+        // Put pointer-bearing objects before packed leaves, grouped by layout.
+        other.sort_by_key(|&v| match self.objects.get(v).unwrap() {
+            Object::Slots(b) => (0, b[0].0[0] as u32),
+            Object::PackedVector(b) => (1, b[0].0[0] as u32),
+            Object::String(_) => (1, STRING_LAYOUT),
+            Object::Double(_) => (1, DOUBLE_LAYOUT),
+        });
+        let ids: HashMap<_, _> = pins
+            .iter()
+            .chain(&pairs)
+            .chain(&other)
+            .enumerate()
+            .map(|(i, &v)| (v, i << 4 | v & 15))
+            .collect();
+        let encode = |v: usize| {
+            if pointer(v) {
+                ids.get(&v).copied().ok_or("unsupported core pointer")
+            } else {
+                Ok(v)
+            }
+        };
+        let mut out = vec![
+            MAGIC,
+            0,
+            checksum(build.as_bytes()),
+            unit.len(),
+            pins.len(),
+            roots.len(),
+            pairs.len(),
+            other.len(),
+            self.serial as usize,
+            0,
+            0,
+            0,
+        ];
+        out.resize(HEADER + unit.len().div_ceil(8), 0);
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                unit.as_ptr(),
+                out.as_mut_ptr().add(HEADER).cast(),
+                unit.len(),
+            )
+        };
+        for &root in roots {
+            out.push(encode(root)?)
+        }
+        for &v in pins.iter().chain(&pairs).chain(&other) {
+            if let Some(&hash) = self.hashes.get(&v) {
+                out.extend([encode(v)?, hash as usize]);
+                out[9] += 1
+            }
+        }
+        if !out.len().is_multiple_of(2) {
+            out.push(0)
+        }
+        for v in pairs {
+            let (a, d) = self.fields(v).unwrap();
+            out.extend([encode(a)?, encode(d)?])
+        }
+        for v in other {
+            let object = self.objects.get(v).unwrap();
+            let start = out.len();
+            match object {
+                Object::String(s) => out.extend(s.0.iter().flat_map(|w| w.0)),
+                Object::Double(b) => out.extend(b[0].0),
+                Object::PackedVector(b) => out.extend(b.iter().flat_map(|w| w.0)),
+                Object::Slots(b) => {
+                    out.extend(b.iter().flat_map(|w| w.0));
+                    for i in object.bounds() {
+                        out[start + i] = encode(out[start + i])?
+                    }
+                    match out[start] as u32 {
+                        CALLABLE_LAYOUT => {
+                            out[start + 1] = 0;
+                            out[start + 3] = 0;
+                            out[start + 4] = encode(out[start + 4])?
+                        }
+                        SYMBOL_LAYOUT if out[start + 1] != 0 => {
+                            return Err("dynamic symbol with foreign linkage".into());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        out[10] = out.len() * 8;
+        fn bytes(words: &[usize]) -> &[u8] {
+            // Every word, including alignment padding, has been initialized.
+            unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), size_of_val(words)) }
+        }
+        out[1] = checksum(&bytes(&out)[16..]);
+        file.write_all(bytes(&out)).map_err(|e| e.to_string())
+    }
+
+    // The caller supplies the matching code and guarantees a trusted,
+    // immutable backing file. Construct privately before publishing any root.
+    pub(crate) unsafe fn restore(
+        &self,
+        file: &mut File,
+        build: &str,
+        mut pins: Vec<usize>,
+        stub: usize,
+        mut versions: HashMap<usize, usize>,
+        link: impl FnOnce(&mut &[u8], &mut Vec<usize>, &mut HashMap<usize, usize>) -> Result<(), String>,
+    ) -> Result<(Restored, Vec<usize>, Vec<u8>), String> {
+        let mapping = unsafe { Mapping::open(file)? };
+        let base = file.stream_position().map_err(|e| e.to_string())? as usize;
+        if !base.is_multiple_of(16) {
+            return Err("unaligned core".into());
+        }
+        let len = unsafe { mapping.range::<usize>(base, HEADER)? }[10];
+        if len < HEADER * 8 || !len.is_multiple_of(8) {
+            return Err("truncated core".into());
+        }
+        let words = unsafe { mapping.range::<usize>(base, len / 8)? };
+        let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), len) };
+        if words[0] != MAGIC || words[2] != checksum(build.as_bytes()) {
+            return Err("incompatible core".into());
+        }
+        if words[1] != checksum(&bytes[16..]) {
+            return Err("damaged core".into());
+        }
+        let mut unit = bytes[HEADER * 8..]
+            .get(..words[3])
+            .ok_or("invalid core unit")?;
+        let (nr, np, no, nh) = (words[5], words[6], words[7], words[9]);
+        if [nr, np, no, nh].iter().any(|&n| n > words.len()) {
+            return Err("invalid core counts".into());
+        }
+        let start = HEADER + unit.len().div_ceil(8);
+        link(&mut unit, &mut pins, &mut versions)?;
+        if words[4] != pins.len() {
+            return Err("core pinned count mismatch".into());
+        }
+        let unit = unit.to_vec();
+        let table = words
+            .get(start..start + nr + 2 * nh)
+            .ok_or("invalid core table")?
+            .to_vec();
+        let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
+        let mut heap = Self::new(0);
+        if self.objects.compiler_heap() {
+            heap.objects.configure_compiler();
+        }
+        heap.serial = words[8] as u32;
+        drop(words);
+        // The first external is NIL, which belongs to the replacement heap.
+        let mut ids = pins;
+        ids[0] = heap.nil();
+        heap.mapped = unsafe { mapping.range(offset, np)? };
+        offset += np * STRIDE;
+        ids.extend(heap.mapped.iter().map(word));
+        heap.occupied.resize(np, true);
+        heap.cards
+            .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
+        let mut objects = Vec::new();
+        for _ in 0..no {
+            let header = unsafe { mapping.range::<usize>(offset, 1)? }[0];
+            let layout = header as u32;
+            let count = header >> SIZE_SHIFT;
+            let n = count.div_ceil(2);
+            if n == 0 {
+                return Err("empty core object".into());
+            }
+            // Each object gets exactly one exclusive range, consumed in file order.
+            let object = unsafe {
+                match layout {
+                    STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
+                        Object::String(PackedString(mapping.range(offset, n)?))
+                    }
+                    OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT => {
+                        Object::PackedVector(mapping.range(offset, n)?)
+                    }
+                    DOUBLE_LAYOUT if count == 2 => {
+                        Object::Double(mapping.range::<Block>(offset, 1)?)
+                    }
+                    CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
+                    SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
+                    ADJUSTABLE_VECTOR_LAYOUT if count != 6 => {
+                        return Err("bad vector descriptor".into());
+                    }
+                    _ => {
+                        if layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT {
+                            heap.objects.sizes.insert(layout, count as u32);
+                        }
+                        Object::Slots(mapping.range(offset, n)?)
+                    }
+                }
+            };
+            ids.push(object.tagged());
+            objects.push(object);
+            offset += n * STRIDE;
+        }
+        if offset != base + len {
+            return Err("trailing core data".into());
+        }
+        let decode = |v: usize| {
+            if pointer(v) {
+                ids.get(v >> 4)
+                    .copied()
+                    .filter(|id| id & 15 == v & 15)
+                    .ok_or("bad core reference")
+            } else {
+                Ok(v)
+            }
+        };
+        // Avoid copy-on-write faults for runs of immediate values.
+        let relocate = |word: &mut usize| -> Result<(), String> {
+            if pointer(*word) {
+                *word = decode(*word)?
+            }
+            Ok(())
+        };
+        for p in heap.mapped.iter_mut() {
+            relocate(&mut p.0)?;
+            relocate(&mut p.1)?;
+        }
+        heap.objects.old.reserve(no);
+        for mut object in objects {
+            let bounds = object.bounds();
+            if let Object::Slots(b) = &mut object {
+                for i in bounds {
+                    let x = &mut b[i / 2].0[i % 2];
+                    relocate(x)?;
+                }
+                if b[0].0[0] as u32 == CALLABLE_LAYOUT {
+                    let body = decode(b[2].0[0])?;
+                    b[0].0[1] = stub;
+                    b[1].0[1] = *versions.get(&body).ok_or("unknown closure body")?;
+                    b[2].0[0] = body;
+                }
+            }
+            heap.objects.old.insert(object.tagged(), object);
+        }
+        for h in table[nr..].chunks_exact(2) {
+            heap.hashes.insert(decode(h[0])?, h[1] as u32);
+        }
+        let roots = table[..nr]
+            .iter()
+            .copied()
+            .map(decode)
+            .collect::<Result<_, _>>()?;
+        file.seek(SeekFrom::Start(offset as u64))
+            .map_err(|e| e.to_string())?;
+        Ok((Restored(heap), roots, unit))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_mappings_preserve_cycles_hashes_and_remember_young_edges() {
+        let path = std::env::temp_dir().join(format!("egcl-image-{}", std::process::id()));
+        let mut file = File::options()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut h = ConsSpace::new(16);
+        h.objects.configure_compiler();
+        let text = h.string("Evergreen").unwrap();
+        let cell = h.cons(text, h.nil()).unwrap();
+        let vector = h.vector(2, cell).unwrap();
+        let object = h.instance(FIRST_INSTANCE_LAYOUT, &[vector]).unwrap();
+        assert!(h.store(cell, true, object));
+        let id = h.identity_hash(cell).unwrap();
+        let pinned = 0x1007;
+        let pin_hash = h.ensure_hash(pinned);
+        let nil_hash = h.identity_hash(h.nil()).unwrap();
+        let closure = h.objects.closure(1234, cell, 42, 0x2003).unwrap();
+        let octets = h.objects.octets(16, 0x17).unwrap();
+        let roots = [cell, vector, object, closure, octets, pinned, h.nil()];
+        h.dump(
+            &mut file,
+            "same",
+            b"code",
+            &[h.nil(), pinned, 0x2003],
+            &roots,
+        )
+        .unwrap();
+        let mut load = |pin, build| {
+            file.rewind().unwrap();
+            unsafe {
+                h.restore(
+                    &mut file,
+                    build,
+                    vec![h.nil(), pin, 0x3003],
+                    9876,
+                    HashMap::from([(0x3003, 55)]),
+                    |_, _, _| Ok(()),
+                )
+            }
+        };
+        assert!(load(0x4007, "different").is_err());
+        let (image, mut a, code) = load(0x4007, "same").unwrap();
+        let (second, b, _) = load(0x5007, "same").unwrap();
+        let other = second.heap();
+        assert_eq!(h.fields(cell), Some((text, object)));
+        assert_eq!(image.heap().old_capacity_bytes(), 0);
+        let mut first = h;
+        let old = first.promote(Pair(0, 0));
+        assert!(first.store(word(first.old_pair(old)), false, cell));
+        assert_eq!(first.cards[0].load(Ordering::Relaxed), 1);
+        let buffers = |h: &ConsSpace| {
+            (
+                h.young.as_ptr(),
+                h.spare.as_ptr(),
+                h.old.as_ptr(),
+                h.old.capacity(),
+            )
+        };
+        let reserved = buffers(&first);
+        image.install(&mut first);
+        assert_eq!(buffers(&first), reserved);
+        assert!(first.old.is_empty());
+        assert_eq!(first.nursery_bytes(), 0);
+        assert_eq!(first.occupied.len(), first.mapped.len());
+        assert_eq!(first.cards[0].load(Ordering::Relaxed), 0);
+        assert!(first.objects.compiler_heap());
+        assert!(first.young_hashes.is_empty());
+        assert_eq!(code, b"code");
+        assert_ne!(a[0], b[0]);
+        assert_ne!(a[1], b[1]);
+        assert_eq!(first.identity_hash(a[0]), Some(id));
+        assert_eq!(first.identity_hash(first.nil()), Some(nil_hash));
+        assert_eq!(first.ensure_hash(a[5]), pin_hash);
+        assert_eq!((a[5], b[5]), (0x4007, 0x5007));
+        assert_eq!(first.fields(a[0]).unwrap().1, a[2]);
+        assert_eq!(first.slot(a[2], 0), Some(a[1]));
+        assert_eq!(first.element(a[1], 1), Some(a[0]));
+        let Object::Slots(c) = first.objects.get(a[3]).unwrap() else {
+            panic!()
+        };
+        assert_eq!((c[0].0[1], c[1].0, c[2].0[0]), (9876, [a[0], 55], 0x3003));
+        let Object::PackedVector(v) = first.objects.get(a[4]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(v[1].0, [usize::from_ne_bytes([0x17; 8]); 2]);
+        let young = first.cons(84, first.nil()).unwrap();
+        assert!(first.store(a[0], false, young));
+        assert!(first.store_element(a[1], 0, young));
+        assert_eq!(first.collect(&mut a, false).unwrap().scanned_cards, 2);
+        let moved = first.fields(a[0]).unwrap().0;
+        assert_ne!(moved, young);
+        assert_eq!(first.element(a[1], 0), Some(moved));
+        first.collect(&mut a, true).unwrap();
+        let promoted = first.fields(a[0]).unwrap().0;
+        assert_eq!(first.tenured(promoted), Some(first.mapped.len()));
+        assert_eq!(first.element(a[1], 0), Some(promoted));
+        assert_eq!(first.fields(promoted), Some((84, first.nil())));
+        first.collect(&mut [], true).unwrap();
+        assert_eq!(first.fields(a[0]), None);
+        assert_eq!(first.identity_hash(a[1]), None);
+        drop(first);
+        assert_eq!(other.element(b[1], 0), Some(b[0]));
+        assert_eq!(
+            other.string_value(other.fields(b[0]).unwrap().0).as_deref(),
+            Some("Evergreen")
+        );
+    }
+}

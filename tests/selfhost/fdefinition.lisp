@@ -1,0 +1,21 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun probe (x) (+ x 2))
+  (defun (setf probe) (value x) (+ value x))
+  (defun lookup-probe (name)
+    (list (funcall (fdefinition name) (funcall (fdefinition 'car) '(40)))
+          (funcall (symbol-function name) 41)
+          (funcall (fdefinition (list 'setf name)) 35 9)
+          (eq (fdefinition name) (symbol-function name)))))
+(defmacro captured () (list 'quote (lookup-probe 'probe)))
+(defun main ()
+  (values (captured) (lookup-probe 'probe)
+          (funcall (fdefinition 'car) '(45))
+          (handler-case (fdefinition 'missing)
+            (undefined-function (c) (eq (cell-error-name c) 'missing)))
+          (handler-case (fdefinition '(setf probe extra))
+            (type-error () :invalid))
+          (handler-case (symbol-function (make-symbol "PROBE"))
+            (undefined-function () :fresh))))

@@ -1,0 +1,255 @@
+# Mapped REPL startup on Linux x86-64
+
+## Read the saved executable through private mappings
+
+Run `python3 bench/startup/saved.py 6 BEFORE AFTER` with 8efcb84
+and the mapped build of `target/release/egcl-asdf`. For the original
+Evergreen comparison use `/usr/local/bin/egcl` as BEFORE and append
+`--evergreen`. Each binary reports ASDF 3.3.7 on its warmup run.
+The measurement starts a fresh process with warm filesystem cache,
+pipes in `(+ 3 4)` and waits through exit. Both experiments alternate
+launch order, check every answer and include all 16 pairs.
+
+| Before | Before ms | Mapped ms | Median paired ratio | Mapped wins |
+|---|---:|---:|---:|---:|
+| [8efcb84](saved-map-total-x64.csv) | 99.06 | 76.01 | 0.770 | 15/16 |
+| [Evergreen 0.0.11](saved-map-evergreen-x64.csv) | 85.10 | 75.72 | 0.890 | 16/16 |
+
+The mapped build reduced median minor faults from 17,996 to 10,700
+against 8efcb84. It hashes the runtime prefix and checks the embedded
+unit without copying either into a temporary vector. The code still
+gets relocated and copied into the execution window. The installed
+musl Evergreen binary has different build settings and prints a banner
+and prompts. This comparison measures the actual CLI configurations.
+
+## Reuse heap storage on restore
+
+Run `python3 bench/startup/saved.py 6 BEFORE AFTER` with fresh ASDF
+executables built by `compiler/bootstrap/build-asdf-repl.sh`. The base
+is 3269c41. The reuse-only build changes runtime/src/heap/image.rs
+and runtime/src/code/image.rs. The final build also requests zeroed
+semispaces from the allocator in runtime/src/heap.rs. This lets Linux
+defer backing untouched pages. Both retain the 1 GiB minimum reservation.
+
+Each row is a separate 16-pair experiment with alternating launch order.
+Times and minor page faults are medians per process. Fault counts come
+from the change in child resource usage around one invocation. Ratios
+are medians of the within-pair elapsed time ratios.
+
+| Comparison | Before ms | After ms | Ratio | Minor faults before / after |
+|---|---:|---:|---:|---:|
+| [Base to reuse](saved-heap-reuse-x64.csv) | 105.73 | 102.69 | 0.963 | 21,828 / 19,850 |
+| [Reuse to final](saved-heap-zero-x64.csv) | 104.16 | 95.18 | 0.917 | 19,850 / 17,978 |
+| [Base to final](saved-heap-total-x64.csv) | 106.83 | 96.09 | 0.907 | 21,828 / 17,977 |
+| [Evergreen to final](saved-heap-evergreen-x64.csv) | 85.45 | 96.14 | 1.120 | 13,627 / 17,977 |
+
+The final build won 13 of 16 pairs against the base and one against
+the installed Evergreen CLI. The last row uses `--evergreen` with
+the same installed musl executable as the ordered-map comparison.
+
+## Checking saved code with ordered stack maps
+
+The [saved launch comparison](saved-verify-x64.csv) uses the driver
+below with a clean 0f76a15 build and the ordered-map verifier. The
+median fell from 123.81 to 102.85 ms through exit. The median paired
+ratio was 0.822 and the new build was faster in all 16 pairs.
+
+For context, [another 16 pairs](saved-evergreen-x64.csv) used
+`python3 bench/startup/saved.py 6 /usr/local/bin/egcl AFTER --evergreen`.
+Both reported ASDF 3.3.7. Installed Evergreen 0.0.11 (musl, --no-init,
+banner and prompts) took 87.35 ms against 104.78 ms for EGCL. EGCL
+won three pairs. This is a comparison of two existing CLI configurations,
+with different runtimes and build options.
+
+An isolated probe repeatedly passed all 5,992 function blobs from the
+same packed ASDF image through object::verify on CPU 6. After one warmup
+the median of eleven passes, retaining results until the end of each
+pass, was 25.56 ms. Checking tagged stack slots in strictly descending
+offset order took that to 14.76 ms. The maps phase alone fell from
+11.55 to 0.44 ms. Reserving space from validated record counts, capped
+at 4,096 elements per vector, brought the full pass to 11.98 ms.
+These measurements exclude decoding the container, cold allocation
+effects and freeing the returned objects. They are separate from the
+single-launch phase measurements below.
+
+## Saved ASDF executable with packed compiler code
+
+Build `compiler/bootstrap/build-asdf-repl.sh` in clean trees at b828243
+and with the packed linker. Pass the two resulting
+`target/release/egcl-asdf` paths to `python3 bench/startup/saved.py 6 BEFORE AFTER`.
+Choose an available CPU. The driver checks ASDF 3.3.7 once per binary
+then alternates order over 16 pairs. Each process reads `(+ 3 4)` from
+a pipe in an empty directory with no host Lisp on PATH. Time includes
+process creation, reading the answer and shutdown. [Raw samples](saved-packed-x64.csv)
+give 144.43 ms versus 120.22 ms median wall time, with a median paired
+ratio of 0.830 and a decrease in every pair. This measures warm file cache
+startup on one machine.
+
+Separate instrumented builds timed five launches each. Median elapsed
+milliseconds inside the saved unit loader were as follows.
+
+| Phase | Separate pages | Packed |
+|---|---:|---:|
+| Decode names, strings and literal graph | 2.55 | 2.31 |
+| Read and verify function records | 45.63 | 44.26 |
+| Link including window allocation | 35.33 | 23.87 |
+| Of which installation and binding | 26.43 | 13.34 |
+| Set up symbols and helpers | 0.73 | 0.73 |
+| Restore application window | 20.01 | 20.74 |
+
+The probe excludes reading the outer container, input and shutdown.
+The two experiments used separate builds. The phase medians cannot
+account for all of the wall time difference.
+
+The 5,992 bodies contain 8,162,302 instruction bytes. Linking the
+unpublished compiler unit at 16-byte boundaries reduces the window
+prefix through the last code page from 28,700,672 to 8,388,608 bytes.
+The linker patches relative references with the new offsets and seals
+the complete span RX before returning the window. The next independent
+install starts on a fresh page. Units with profiling data retain separate
+writable counter pages. The saved file format is unchanged. Startup
+still verifies and relocates code in memory on every launch.
+
+Run from the repository root after `compiler/bootstrap/build-cold.sh`.
+Select an available logical CPU or omit the affinity setting.
+
+```sh
+EGCL_BENCH_CPU=4 bench/startup/run.sh 20 >build/startup.csv
+```
+
+The driver builds four release binaries in disposable copies of HEAD,
+substituting the verifier from 4103cf8 or the working tree. Each has
+an ordinary build and a build with exclusive wall timers. The probes
+use checked source anchors and never enter the shipping runtime.
+Each binary dumps its own matching core from the same cold image.
+Build and dump time are excluded.
+
+One warm-up per binary primes the file cache. Each subsequent block
+runs each variant once, rotating the order. Every observation launches
+a fresh process with PATH set to /nonexistent and an explicit core,
+pipes in `(+ 2 3)` followed by EOF, and requires exactly `5` and a
+successful exit. The parent measures from immediately before Popen
+through receipt of the result line and through wait. The difference
+includes pipe scheduling and OS teardown. These are warm-file startup
+results, with no inference about disk-cold launches.
+
+The CSV contains nanoseconds. In probe builds, `startup` runs from
+entry into the CLI to the REPL input loop, `input` through reading EOF
+after the first result, and `shutdown` through dropping both windows
+and returning from the CLI. The timers pause the enclosing phase on
+entry to a nested phase. `outside` is parent wall time less the three
+internal intervals, including process creation, printing the timing
+report and final process teardown. Use ordinary builds for latency.
+Probe output goes to stderr only after teardown.
+
+Allocation covers explicit window and heap construction, including
+the W^X window reservations, helper arena, initial pools and old-space
+capacity. Allocations internal to other operations, such as a verifier
+hash set, stay charged to that operation. Relocation includes rebuilding
+object indexes and updating pointers. Publication includes copying text,
+initializing profile storage and changing page protections.
+
+## Results for 4103cf8 and shared stack-map validation
+
+Intel Core Ultra 7 255H, Linux x86-64, logical CPU 4, rustc 1.94.1,
+20 blocks. The cold image SHA-256 was
+`782dba6e45e57be5e93aa572f864f89df668224643e2d0ab5fb3c27d650e34c6`.
+See [raw samples](linux-x64.csv). The earlier 235 ms observation came
+from a separate series. The matched baseline here is 208.87 ms.
+
+| Parent timing in ms, ordinary builds | Before | After |
+|---|---:|---:|
+| Median through first result | 205.81 | 79.45 |
+| Median from result to exit | 3.08 | 3.00 |
+| Median through exit | 208.87 | 82.52 |
+| p95 through exit, nearest rank | 216.74 | 86.02 |
+
+Median paired speedup was 2.52×. All 20 blocks improved. The
+instrumented builds took 206.72 and 84.15 ms through exit, respectively.
+Timer costs and between-run variation matter for small differences.
+
+| Exclusive phase in ms, probe medians | Before | After |
+|---|---:|---:|
+| Read and decode cold image and library batch | 5.03 | 4.96 |
+| Executable fingerprint | 6.58 | 6.65 |
+| Verify stack maps | 124.91 | 4.11 |
+| Other verification including checkpoints | 11.86 | 11.29 |
+| Allocate windows, pools, helper arena and replacement heaps | 21.14 | 21.07 |
+| Link, patch and install literal graph | 2.56 | 2.44 |
+| Publish native code | 5.77 | 5.71 |
+| Map core and check integrity | 0.52 | 0.52 |
+| Relocate heap objects and rebuild indexes | 3.14 | 3.19 |
+| Other restore and startup work | 1.79 | 1.78 |
+| **Total to input loop** | **183.77** | **61.77** |
+| First input including compilation, execution and output | 18.86 | 18.79 |
+| Shutdown in runtime | 1.82 | 1.76 |
+| Outside CLI timer | 1.83 | 1.81 |
+
+Grouped rows sum the relevant counters per sample before taking the
+median. Medians need not add up. The first expression spent 17.58 ms
+in the compiler and 0.99 ms copying its unit after the change.
+
+T1 supplies the same immutable live-location slice at every safepoint
+in a body. The old verifier allocated a hash set and inserted every
+location again at each PC. The verifier now remembers the last validated
+slice separately for polls and returns within a single frame check.
+Pointer and length must both match. PC order, bounds and site agreement
+are still checked at every entry. This preserves the stricter register
+rules at return sites.
+
+The helper arena setup and replacement heap construction each cost
+about 9.5 ms. Both reserve old space for the compiler. Reusing that
+storage requires preserving the original heap until restore succeeds
+(eg2-xa3i). The measured linking and publication times give little
+reason to change executable storage for this workload.
+
+## Current compiler image at a771928
+
+The original 235 ms run had no phase timers. To isolate verification,
+we reran the same four variants on CPU 4 of the same host and toolchain,
+with 20 blocks and cold image SHA-256
+`776c995d0e4c0f068467cd8930a0831d0a95e9f4fc3160f22fb78c247784e3e8`.
+The runtime sources are identical at 286b91f and a771928. Both columns
+use the new compiler image. Before substitutes the 4103cf8 verifier.
+
+[Raw samples](linux-x64-a771928.csv) include all 80 timed launches.
+Reproduce the table with
+`python3 bench/startup/report.py <bench/startup/linux-x64-a771928.csv`.
+The report checks that exclusive startup counters sum to startup and
+that all stages plus the parent residual sum to elapsed time for every
+probe. Times are medians except for nearest-rank p95. Result runs
+through receipt of 5, tail from there through exit, and wall covers both.
+
+| Time in ms | Before | After |
+|---|---:|---:|
+| result | 205.16 | 82.72 |
+| tail | 3.22 | 3.05 |
+| wall | 208.40 | 85.81 |
+| p95 wall | 230.02 | 91.38 |
+| Read and decode (probe) | 5.08 | 5.06 |
+| Executable fingerprint (probe) | 6.60 | 6.63 |
+| Stack-map verification (probe) | 127.96 | 4.16 |
+| Other verification (probe) | 12.06 | 11.52 |
+| Allocation (probe) | 20.90 | 20.90 |
+| Link and install (probe) | 2.64 | 2.52 |
+| Publish native code (probe) | 5.73 | 5.72 |
+| Map and check core (probe) | 0.55 | 0.55 |
+| Relocate and index (probe) | 3.36 | 3.35 |
+| Other startup (probe) | 1.86 | 1.85 |
+| startup (probe) | 187.20 | 62.28 |
+| input (probe) | 20.34 | 20.28 |
+| shutdown (probe) | 1.82 | 1.80 |
+| outside (probe) | 1.84 | 1.81 |
+| wall (probe) | 210.89 | 86.38 |
+
+The 123.80 ms reduction in stack-map verification explains the
+122.59 ms improvement in ordinary median process time within the
+variation between builds. Of the 20.28 ms for the first input,
+18.94 ms went to compilation and 1.10 ms to copying the generated unit.
+Shutdown is the in-process part of the tail.
+
+The largest remaining startup category is allocation. Helper setup
+took 9.45 ms and replacement heaps took 9.32 ms. Deferring the first
+old-space reservation would require checking fallback on incompatible
+cores and preserving card indexes (eg2-xa3i). Leave that separate from
+this measurement. No further loader changes were made in this run.

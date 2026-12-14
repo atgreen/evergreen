@@ -16,7 +16,7 @@
   (:export :start-jvm :stop-jvm :jvm-running-p :jvm-error :java-error :error-message
     :+null+ :java-object-p :release :retain :same-object-p :ambiguous-call
     :with-scope :as :define-class :new :call :static :define-call
-    :lambda :implement :to-list :find-class :new-array :array-ref :array-length
+    :to-list :find-class :new-array :array-ref :array-length
     :field :static-field :with-resource :verify :describe-class :flush :draining))
 (in-package :egcl-java)
 (defvar *classes* (make-hash-table :test 'eq))
@@ -152,57 +152,3 @@ RETAIN returns an independent reference that escapes this scope."
              (multiple-value-prog1 (progn ,@body) (setf ,completed t))
            (if ,completed (cleanup)
                (handler-case (cleanup) (error () nil))))))))
-(defun %method-keys (interface)
-  (let ((array (egcl-jvm::%invoke 18 (%class interface) nil nil nil)))
-    (unwind-protect
-        (loop for i below (array-length array) collect (egcl-jvm:array-ref array i))
-      (release array))))
-(defun %callback-context (thunk)
-  ;; Low-level dispatch copies the callback result before this scope releases it.
-  (with-scope () (funcall thunk)))
-(defun %implement (interface clauses)
-  (let ((keys (%method-keys interface)) (handlers nil))
-    (dolist (clause clauses)
-      (destructuring-bind (selector arity function) clause
-        (multiple-value-bind (name signature) (%selector selector)
-          (let ((matches (remove-if-not
-                          (cl:lambda (key)
-                            (let ((split (position #\Newline key)))
-                              (and (string= name (subseq key 0 split))
-                                   (or (null signature)
-                                       (string= signature (subseq key (1+ split) (1+ (position #\) key)))))))) keys)))
-            (unless (= 1 (length matches)) (egcl-jvm::%fail "Callback selector ~S is missing or ambiguous" selector))
-            (let* ((key (car matches)) (start (+ 2 (position #\Newline key)))
-                   (end (position #\) key)) (count 0) (i start))
-              ;; Count descriptor parameters, treating arrays/references as one.
-              (loop while (< i end) do
-                (loop while (char= (char key i) #\[) do (incf i))
-                (if (char= (char key i) #\L) (setf i (1+ (position #\; key :start i))) (incf i))
-                (incf count))
-              (unless (= arity count) (egcl-jvm::%fail "Callback ~A expects ~D arguments" name count))
-              (when (assoc key handlers :test #'equal) (egcl-jvm::%fail "Duplicate callback ~A" name))
-              (push (cons key function) handlers))))))
-    (unless (= (length handlers) (length keys)) (egcl-jvm::%fail "Implement every abstract method of ~A" interface))
-    (%track (egcl-jvm::%implement (%class interface)
-              (cl:lambda (key &rest args)
-                (let ((function (cdr (assoc key handlers :test #'equal))))
-                  (unless function (egcl-jvm::%fail "Unbound callback ~A" key))
-                  (let ((result (apply function args)))
-                    (if (java-object-p result) result
-                        (%invoke 23 +null+ nil nil (list result))))))
-              :signed t :context #'%callback-context))))
-(defmacro implement (interface &body methods)
-  "Implement all abstract methods with (selector (arguments) body...) clauses."
-  `( %implement ,interface
-     (list ,@(mapcar (cl:lambda (method)
-                       (destructuring-bind (selector args &body body) method
-                         (unless (every (cl:lambda (x) (and (symbolp x) (not (member x lambda-list-keywords)))) args)
-                           (error "Java callbacks require fixed argument lists"))
-                         `(list ',selector ,(length args) (cl:lambda ,args ,@body)))) methods))))
-(defmacro lambda (interface args &body body)
-  "Implement a functional interface with a Lisp closure."
-  (let ((type (gensym "INTERFACE")) (keys (gensym "METHODS")))
-    `(let* ((,type ,interface) (,keys (%method-keys ,type)))
-       (unless (= 1 (length ,keys)) (egcl-jvm::%fail "Expected a single-abstract-method interface"))
-       (%implement ,type (list (list (subseq (car ,keys) 0 (position #\Newline (car ,keys)))
-                                    ,(length args) (cl:lambda ,args ,@body)))))))

@@ -1,0 +1,703 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Cold-path dispatch for cooperative transfers. A landing is local to
+//! the owning frame. No instruction address or Rust stack is unwound here.
+use super::{
+    Execution, Packets,
+    specials::{Table, Undo},
+};
+use crate::{abi::*, data::rational_parts};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const CONTROL_ERROR: usize = 5;
+const DELIVER: usize = 6;
+const UNBOUND_VARIABLE: usize = 7;
+const GO_BASE: usize = 1 << 31;
+
+// Opaque even immediates fit a tagged home. Never recycle a token, even
+// across independent executions that reuse the same native frame address.
+static NEXT_TOKEN: AtomicUsize = AtomicUsize::new(2);
+
+#[derive(Default)]
+struct Tokens {
+    next: usize,
+    end: usize,
+}
+
+impl Tokens {
+    // A chain belongs to one execution. Reserve a disjoint range on the
+    // first lexical target and discard any unused suffix on return.
+    fn issue(&mut self, global: &AtomicUsize) -> Option<usize> {
+        if self.next == self.end {
+            self.refill(global)?;
+        }
+        let token = self.next;
+        self.next += 2;
+        Some(token)
+    }
+
+    #[cold]
+    fn refill(&mut self, global: &AtomicUsize) -> Option<()> {
+        const LIMIT: usize = usize::MAX - 1;
+        let end = |n: usize| n.saturating_add(2 * 1024).min(LIMIT);
+        self.next = global
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < LIMIT).then(|| end(n))
+            })
+            .ok()?;
+        self.end = end(self.next);
+        Some(())
+    }
+}
+
+#[test]
+fn lexical_tokens_are_disjoint_even_at_exhaustion() {
+    let global = AtomicUsize::new(2);
+    let mut first = Tokens::default();
+    let mut second = Tokens::default();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..2050 {
+        for range in [&mut first, &mut second] {
+            let token = range.issue(&global).unwrap();
+            assert!(token > 0 && token.is_multiple_of(2) && seen.insert(token));
+        }
+    }
+    let limit = AtomicUsize::new(usize::MAX - 5);
+    let mut last = Tokens::default();
+    assert_eq!(last.issue(&limit), Some(usize::MAX - 5));
+    assert_eq!(Tokens::default().issue(&limit), None);
+    assert_eq!(last.issue(&limit), Some(usize::MAX - 3));
+    assert_eq!(last.issue(&limit), None);
+}
+
+enum Kind {
+    Catch(usize),
+    Binding(Undo),
+    Progv,
+    Fresh([usize; 2]),
+    Lexical { token: usize, tags: usize },
+    Protect,
+    Running { token: usize, target: usize },
+}
+
+struct Record {
+    owner: usize,
+    depth: usize,
+    landing: usize,
+    kind: Kind,
+}
+
+#[derive(Default)]
+pub(super) struct Chain<'a> {
+    tokens: Tokens,
+    bindings: Table,
+    globals: &'a mut [AtomicUsize],
+    plists: &'a mut [usize],
+    symbols: &'a [super::Symbol],
+    writers: &'a [usize],
+    records: Vec<Record>,
+    target: usize,
+}
+
+impl<'a> Chain<'a> {
+    pub fn new(
+        globals: &'a mut [AtomicUsize],
+        symbols: &'a [super::Symbol],
+        plists: &'a mut [usize],
+        writers: &'a [usize],
+    ) -> Self {
+        Self {
+            globals,
+            plists,
+            writers,
+            symbols,
+            ..Self::default()
+        }
+    }
+
+    fn index(&self, symbol: usize) -> Option<usize> {
+        let base = self.symbols.as_ptr().addr() + HEAP_TAG as usize;
+        let offset = symbol.checked_sub(base)?;
+        let stride = size_of::<super::Symbol>();
+        let index = offset / stride;
+        (offset.is_multiple_of(stride) && index < self.symbols.len()).then_some(index)
+    }
+
+    fn special(&mut self, index: usize, store: Option<usize>) -> Option<usize> {
+        let global = self.globals.get(index)?;
+        Some(match (self.bindings.lookup(index as u32), store) {
+            (Some(cell), Some(value)) => {
+                *cell = value;
+                value
+            }
+            (None, Some(value)) => {
+                global.store(value, Ordering::Release);
+                value
+            }
+            (Some(cell), None) => *cell,
+            (None, None) => global.load(Ordering::Acquire),
+        })
+    }
+
+    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.records
+            .iter_mut()
+            .flat_map(|record| match &mut record.kind {
+                Kind::Catch(tag) => std::slice::from_mut(tag),
+                Kind::Binding(undo) => undo.previous.as_mut_slice(),
+                Kind::Fresh(pair) => pair.as_mut_slice(),
+                _ => &mut [],
+            })
+            .chain(self.bindings.roots())
+            .chain(self.plists.iter_mut())
+            .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
+    }
+
+    pub(super) fn suspended_transfer(&self) -> bool {
+        self.records
+            .iter()
+            .any(|r| matches!(r.kind,Kind::Running{ token, .. } if token != 0))
+    }
+
+    pub fn empty(&self) -> bool {
+        self.records.is_empty() && self.bindings.empty()
+    }
+
+    fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
+        while self.records.last().is_some_and(|r| r.owner == owner) {
+            let mut r = self.records.pop().unwrap();
+            packets.unwind_to(r.depth, *pending == DELIVER);
+            match r.kind {
+                Kind::Binding(undo) => self.bindings.restore(undo),
+                Kind::Progv | Kind::Fresh(_) => {}
+                Kind::Lexical { tags, .. }
+                    if *pending >= GO_BASE && self.target == self.records.len() =>
+                {
+                    let index = *pending - GO_BASE;
+                    assert!(index < tags);
+                    let landing = r.landing + index;
+                    *pending = 0;
+                    // GO re-enters the same dynamic extent.
+                    self.records.push(r);
+                    return landing;
+                }
+                Kind::Catch(_) | Kind::Lexical { tags: 0, .. }
+                    if *pending == DELIVER && self.target == self.records.len() =>
+                {
+                    *pending = 0;
+                    return r.landing;
+                }
+                Kind::Protect => {
+                    // All cleanup paths have one packet above the saved
+                    // prefix, even an error or GO that delivers no values.
+                    if *pending != DELIVER {
+                        packets.push_empty();
+                    }
+                    // Reuse the disarmed record for the suspended transfer.
+                    // A throw escaping the cleanup discards it on the next pass.
+                    r.kind = Kind::Running {
+                        token: *pending,
+                        target: self.target,
+                    };
+                    *pending = 0;
+                    let landing = r.landing;
+                    self.records.push(r);
+                    return landing;
+                }
+                Kind::Catch(_) | Kind::Lexical { .. } | Kind::Running { .. } => {}
+            }
+        }
+        0
+    }
+}
+
+// Called only with valid tagged values owned by the active execution.
+// Bootstrap ratios are immutable and reduced to canonical numerator pairs.
+pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    if a & TAG_MASK as usize != HEAP_TAG as usize || b & TAG_MASK as usize != HEAP_TAG as usize {
+        return false;
+    }
+    // Match immediate singles: keep signed zeros and NaN payloads distinct.
+    if let Some(bits) = unsafe { crate::data::double_bits(a) } {
+        return unsafe { crate::data::double_bits(b) } == Some(bits);
+    }
+    if let Some(parts) = unsafe { crate::data::complex_key(a) } {
+        return unsafe { crate::data::complex_key(b) } == Some(parts);
+    }
+    unsafe { rational_parts(a).is_some_and(|x| Some(x) == rational_parts(b)) }
+}
+
+// No poll or Lisp call. A read substitutes the caller's private sentinel
+// for the runtime marker so Lisp can signal UNBOUND-VARIABLE after return.
+pub(super) unsafe extern "C" fn symbol_cell(
+    exec: *mut Execution,
+    mode: u32,
+    ptr: *const usize,
+    len: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (8, &[symbol]) = (mode, args) {
+        return chain.index(symbol).map_or(exec.nil, |i| i << 1);
+    }
+    if let (9 | 11, &[symbol, writer]) | (10 | 11, &[symbol, writer, _]) = (mode, args) {
+        let pinned = chain.index(symbol);
+        let setter = writer != exec.nil;
+        let address = pinned.map_or(0, |index| {
+            if setter {
+                chain.writers.get(index).copied().unwrap_or(0)
+            } else {
+                chain.symbols[index].linkage.load(Ordering::Acquire)
+            }
+        });
+        // A prelinked slot always belongs to the primary window. Names
+        // introduced by LOAD instead get stable storage in its helper arena.
+        let context = unsafe { exec.context.cast::<super::PollContext>().as_mut() };
+        let static_slot = address != 0
+            && context.as_ref().is_none_or(|ctx| {
+                ctx.bindings
+                    .as_ptr_range()
+                    .contains(&std::ptr::with_exposed_provenance(address))
+            });
+        let helper_body = mode == 11
+            && args.len() == 3
+            && context
+                .as_ref()
+                .and_then(|ctx| ctx.helpers.as_ref())
+                .is_some_and(|arena| {
+                    arena.code.bodies.iter().any(|b| {
+                        std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == args[2]
+                    })
+                });
+        if !static_slot {
+            let Some(arena) = context.and_then(|ctx| ctx.helpers.as_deref_mut()) else {
+                return exec.nil;
+            };
+            let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+            let mut link = if pinned.is_none() {
+                let Some(link) = heap.objects.symbol_link(symbol) else {
+                    return exec.nil;
+                };
+                Some(link)
+            } else {
+                None
+            };
+            let mut key = link.as_deref().copied().unwrap_or(symbol);
+            if helper_body && !arena.functions.contains_key(&key) {
+                let pair = Box::<[AtomicUsize; 2]>::default();
+                let first = pair.as_ptr().expose_provenance();
+                if let Some(raw) = link.take() {
+                    *raw = first;
+                    key = first;
+                } else if let Some(index) = pinned {
+                    let _ = chain.symbols[index].linkage.compare_exchange(
+                        0,
+                        first,
+                        Ordering::Release,
+                        Ordering::Relaxed,
+                    );
+                }
+                arena.functions.insert(key, pair);
+            }
+            let Some(pair) = arena.functions.get(&key) else {
+                return exec.nil;
+            };
+            let cell = &pair[usize::from(setter)];
+            if helper_body {
+                cell.store(args[2], Ordering::Release);
+            } else if mode == 10 {
+                cell.store(0, Ordering::Release);
+            } else if mode == 9 {
+                let value = cell.load(Ordering::Acquire);
+                if value != 0 {
+                    return value;
+                }
+            }
+            return exec.nil;
+        }
+        // SAFETY: link_function exposes only checked, aligned slots
+        // owned by the invoking window. They outlive this chain.
+        let slot = unsafe { &*std::ptr::with_exposed_provenance::<AtomicUsize>(address) };
+        let callable = slot.load(Ordering::Acquire);
+        if callable == 0 {
+            return exec.nil;
+        }
+        // The context and linkage slice belong to this synchronous entry.
+        let Some(context) = context else {
+            if mode != 9 {
+                exec.pending = exec.storage_error;
+            }
+            return callable;
+        };
+        let index = (address - context.bindings.as_ptr().addr()) / size_of::<AtomicUsize>();
+        let key = index as u32;
+        let epoch = &context.epochs[index];
+        let removed = context.removed.get(&key).filter(|r| r.epoch == epoch.get());
+        if mode == 9 {
+            return if removed.is_some() {
+                exec.nil
+            } else {
+                callable
+            };
+        }
+        let replacement = if mode == 10 {
+            if removed.is_some() {
+                return exec.nil;
+            }
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            if heap.objects.layout(args[2]) != Some(CALLABLE_LAYOUT) {
+                exec.pending = exec.type_error;
+                return exec.nil;
+            }
+            args[2]
+        } else if let Some(&body) = args.get(2) {
+            // Replacement DEFUNs are immutable compiled bodies, never
+            // movable closures or values supplied by Lisp programs.
+            if !helper_body
+                && !context.bodies.iter().any(|b| {
+                    std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == body
+                })
+            {
+                exec.pending = exec.type_error;
+                return exec.nil;
+            }
+            body
+        } else {
+            let Some(record) = removed else {
+                return exec.nil;
+            };
+            record.original
+        };
+        super::publish(
+            slot,
+            epoch,
+            replacement,
+            context.bodies,
+            context.dependents.get(&key),
+        );
+        if mode == 10 {
+            context.removed.insert(
+                key,
+                super::RemovedFunction {
+                    original: callable,
+                    epoch: epoch.get(),
+                },
+            );
+        } else {
+            context.removed.remove(&key);
+        }
+        return exec.nil;
+    }
+    if mode >= 4 {
+        let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+        heap.advance(exec.cons_next);
+        let result = match (mode, args) {
+            (4, &[symbol]) | (5, &[symbol, _]) => {
+                // NIL has a list tag and occupies the final pinned root.
+                let index = if symbol == exec.nil {
+                    Some(chain.symbols.len())
+                } else {
+                    chain.index(symbol)
+                };
+                if let Some(i) = index {
+                    if mode == 5 {
+                        chain.plists[i] = args[1];
+                    }
+                    Some(chain.plists[i])
+                } else if mode == 5 {
+                    heap.store_symbol_plist(symbol, args[1]).then_some(args[1])
+                } else {
+                    heap.objects.symbol_plist(symbol)
+                }
+            }
+            (6 | 7, &[pair, value]) => heap.store(pair, mode == 7, value).then_some(value),
+            _ => None,
+        };
+        return result.unwrap_or_else(|| {
+            exec.pending = exec.type_error;
+            0
+        });
+    }
+    if let (3, &[symbol, home]) = (mode, args) {
+        let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+        let changed = if chain.index(symbol).is_some() {
+            let text_state = unsafe { &mut *exec.text_state.cast::<super::text::TextState>() };
+            let literals = unsafe { &*exec.literals.cast::<Vec<super::PackedString>>() };
+            if home == exec.nil {
+                text_state.change_home(symbol, None)
+            } else {
+                heap.string_value(home)
+                    .or_else(|| {
+                        literals
+                            .iter()
+                            .find(|s| s.tagged() == home)
+                            .map(super::PackedString::text)
+                    })
+                    .and_then(|pkg| text_state.change_home(symbol, Some(&pkg)))
+            }
+            .is_some()
+        } else {
+            heap.store_symbol_home(symbol, home)
+        };
+        if !changed {
+            exec.pending = exec.storage_error;
+        }
+        return symbol;
+    }
+    let marker = MARKER_TAG as usize;
+    let (symbol, store) = match (mode, args) {
+        (0, &[symbol, _]) => (symbol, None),
+        (1, &[symbol, value]) => (symbol, Some(value)),
+        (2, &[symbol]) => (symbol, Some(marker)),
+        _ => {
+            exec.pending = exec.type_error;
+            return 0;
+        }
+    };
+    let result = if let Some(index) = chain.index(symbol) {
+        chain.special(index, store)
+    } else if let Some(cell) = chain
+        .records
+        .iter_mut()
+        .rev()
+        .find_map(|r| match &mut r.kind {
+            Kind::Fresh([name, cell]) if *name == symbol => Some(cell),
+            _ => None,
+        })
+    {
+        if let Some(value) = store {
+            *cell = value;
+        }
+        Some(*cell)
+    } else {
+        let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
+        if let Some(value) = store {
+            heap.advance(exec.cons_next);
+            heap.store_symbol_value(symbol, value).then_some(value)
+        } else {
+            heap.objects.symbol_value(symbol)
+        }
+    };
+    match result {
+        None => {
+            exec.pending = exec.storage_error;
+            0
+        }
+        Some(_) if mode == 2 => symbol,
+        Some(value) if value == marker => args[1],
+        Some(value) => value,
+    }
+}
+
+pub(super) unsafe extern "C" fn control(
+    exec: *mut Execution,
+    owner: usize,
+    op: u32,
+    landing: usize,
+    key: usize,
+) -> usize {
+    let exec = unsafe { &mut *exec };
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+    match op {
+        CTRL_PROGV => {
+            // Lisp validated the names and constructed a private packet.
+            // On failure the normal transfer dispatcher unwinds any prefix.
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            let Some(supplied) = heap.element(key, 0) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let mut i = 0;
+            loop {
+                if chain.records.try_reserve(1).is_err() {
+                    exec.pending = exec.storage_error;
+                    return 0;
+                }
+                let kind = if i == 0 {
+                    Kind::Progv
+                } else {
+                    let Some(symbol) = heap.element(key, i) else {
+                        break;
+                    };
+                    let Some(value) = heap.element(key, i + 1) else {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    };
+                    // I is the odd slot number, SUPPLIED is already tagged.
+                    let value = if i < supplied {
+                        value
+                    } else {
+                        MARKER_TAG as usize
+                    };
+                    if let Some(index) = chain.index(symbol) {
+                        let Ok(undo) = chain.bindings.bind(index as u32, value) else {
+                            exec.pending = exec.storage_error;
+                            return 0;
+                        };
+                        Kind::Binding(undo)
+                    } else if heap.objects.symbol_value(symbol).is_some() {
+                        Kind::Fresh([symbol, value])
+                    } else {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    }
+                };
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing: 0,
+                    kind,
+                });
+                i = if i == 0 { 1 } else { i + 2 };
+            }
+        }
+        CTRL_END_PROGV => loop {
+            let record = chain.records.pop().unwrap();
+            assert_eq!(record.owner, owner);
+            match record.kind {
+                Kind::Progv => break,
+                Kind::Fresh(_) => {}
+                Kind::Binding(undo) => chain.bindings.restore(undo),
+                _ => unreachable!(),
+            }
+        },
+        CTRL_BIND | CTRL_WRITE | CTRL_READ => {
+            // LANDING carries the session's stable symbol index here.
+            if landing >= chain.globals.len() {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let index = landing as u32;
+            if op == CTRL_BIND {
+                let Ok(undo) = chain
+                    .records
+                    .try_reserve(1)
+                    .and_then(|_| chain.bindings.bind(index, key))
+                else {
+                    exec.pending = exec.storage_error;
+                    return 0;
+                };
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing: 0,
+                    kind: Kind::Binding(undo),
+                });
+            } else {
+                let value = chain
+                    .special(landing, (op == CTRL_WRITE).then_some(key))
+                    .unwrap();
+                if value == MARKER_TAG as usize {
+                    exec.pending = UNBOUND_VARIABLE;
+                }
+                return value;
+            }
+        }
+        CTRL_UNBIND => {
+            let r = chain.records.pop().unwrap();
+            assert_eq!(r.owner, owner);
+            let Kind::Binding(undo) = r.kind else {
+                unreachable!()
+            };
+            chain.bindings.restore(undo);
+        }
+        CTRL_CATCH | CTRL_PROTECT => {
+            if chain.records.try_reserve(1).is_err()
+                || (op == CTRL_PROTECT && packets.reserve_packet().is_err())
+            {
+                exec.pending = exec.storage_error;
+                return 1;
+            }
+            let kind = if op == CTRL_CATCH {
+                Kind::Catch(key)
+            } else {
+                Kind::Protect
+            };
+            chain.records.push(Record {
+                owner,
+                depth: packets.depth(),
+                landing,
+                kind,
+            });
+        }
+        CTRL_TARGET => {
+            if let Some(token) = chain
+                .tokens
+                .issue(&NEXT_TOKEN)
+                .filter(|_| chain.records.try_reserve(1).is_ok())
+            {
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing,
+                    kind: Kind::Lexical { token, tags: key },
+                });
+                return token;
+            }
+            exec.pending = exec.storage_error;
+        }
+        CTRL_RETURN | CTRL_GO => {
+            if let Some(target) = chain.records.iter().rposition(|r| {
+                matches!(r.kind,Kind::Lexical{token,tags} if token == key &&
+                    (if op == CTRL_GO {landing < tags} else {tags == 0}))
+            }) {
+                chain.target = target;
+                exec.pending = if op == CTRL_GO {
+                    GO_BASE + landing
+                } else {
+                    DELIVER
+                };
+            } else {
+                exec.pending = CONTROL_ERROR;
+            }
+        }
+        CTRL_THROW => {
+            // Selection must precede cleanup. Indexes below the top remain
+            // stable through nested calls and vector reallocations.
+            if let Some(target) = chain
+                .records
+                .iter()
+                .rposition(|r| matches!(r.kind,Kind::Catch(tag) if unsafe { eql(tag,key) }))
+            {
+                chain.target = target;
+                exec.pending = DELIVER;
+            } else {
+                exec.pending = CONTROL_ERROR;
+            }
+        }
+        CTRL_POP => {
+            let r = chain.records.pop().unwrap();
+            assert!(r.owner == owner && matches!(r.kind, Kind::Catch(_) | Kind::Lexical { .. }));
+        }
+        CTRL_BEGIN => {
+            let r = chain.records.last_mut().unwrap();
+            assert!(r.owner == owner && matches!(r.kind, Kind::Protect));
+            r.kind = Kind::Running {
+                token: 0,
+                target: 0,
+            };
+        }
+        CTRL_END => {
+            let r = chain.records.pop().unwrap();
+            assert_eq!(r.owner, owner);
+            let Kind::Running { token, target } = r.kind else {
+                unreachable!()
+            };
+            if token != 0 && token != DELIVER {
+                packets.unwind_to(r.depth, false);
+            }
+            chain.target = target;
+            exec.pending = token;
+            return token;
+        }
+        CTRL_UNWIND => return chain.unwind(owner, &mut exec.pending, packets),
+        _ => unreachable!(),
+    }
+    0
+}

@@ -1,0 +1,487 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; SBCL-hosted bootstrap world. No host package is searched for user names.
+(defpackage #:egcl.xc
+  (:use #:cl)
+  (:export #:make-world #:read-target #:select-package #:define-package
+           #:target-symbol #:world-features #:world-evaluator))
+(in-package #:egcl.xc)
+
+(defstruct (world (:constructor %world))
+  resident (private-package-index 0)
+  ;; These package identities are fixed for the life of the world.
+  ;; The host world has a private CL package, unlike the resident world.
+  cl-package keyword-package
+  (packages (make-hash-table :test #'equal))
+  (names (make-hash-table))
+  (symbols (make-hash-table))
+  (plists (make-hash-table :test #'eq))
+  (documentation (make-hash-table :test #'equal))
+  (features '(:egcl :common-lisp :ansi-cl))
+  evaluator literal-validator feature-reader current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
+  pathname-reader
+  (pathname-literals (make-hash-table :test #'eq))
+  reader-package package-library (keywords (make-hash-table :test #'equal))
+  mop-package class-plans generics (method-count 0) (replacement-count 0)
+  macro-lookup terminator-lookup symbol-error)
+
+(defun read-physical-path (world text)
+  (let* ((reader (world-pathname-reader world))
+         (path (if reader (funcall reader text) (pathname text))))
+    (setf (gethash path (world-pathname-literals world)) (list text))
+    path))
+
+;;; The host reads with standard syntax only. A resident world installs
+;;; the library's readtable lookups, which answer user macro characters.
+(defun reader-macro (world char &optional sub)
+  (let ((lookup (world-macro-lookup world)))
+    (and lookup (funcall lookup char sub))))
+
+(defun reader-terminator-p (world char)
+  (let ((lookup (world-terminator-lookup world)))
+    (and lookup (funcall lookup char))))
+
+(defun lookup-package (world name)
+  (or (gethash name (world-packages world))
+      (error "No target package ~S" name)))
+
+(defun select-package (world name)
+  (setf (world-current world) (lookup-package world name)))
+
+(defun make-private-package (world)
+  ;; A session may rebind *GENSYM-COUNTER*. Other worlds can still
+  ;; own physical packages in the same host registry.
+  (loop for name = (format nil "EGCL.XC.~D" (incf (world-private-package-index world)))
+        unless (find-package name) return (make-package name :use nil)))
+
+(defun define-package (world name &key nicknames use exports shadows shadowing-imports imports interns)
+  (dolist (alias (cons name nicknames))
+    (when (gethash alias (world-packages world))
+      (error "Duplicate target package name ~A" alias)))
+  (let ((packages (mapcar (lambda (n) (lookup-package world n)) use))
+        (pkg (if (world-resident world) (make-package name :nicknames nicknames :use nil)
+                 (make-private-package world))))
+    ;; Resolve conflicts before importing any inherited names. SHADOW
+    ;; must create local symbols even for the names T and NIL.
+    ;; Legacy EGCL hosts reject an empty designator list.
+    (when shadows (shadow shadows pkg))
+    (when shadowing-imports (shadowing-import shadowing-imports pkg))
+    (when packages (use-package packages pkg))
+    (when imports (import imports pkg))
+    (dolist (s interns) (intern s pkg))
+    (dolist (s exports) (export (intern s pkg) pkg))
+    (setf (gethash pkg (world-names world)) name)
+    (dolist (alias (cons name nicknames))
+      (setf (gethash alias (world-packages world)) pkg))
+    pkg))
+
+;;; A resident world signals the library's READER-ERROR, which is also a
+;;; PACKAGE-ERROR. NAME is NIL when the package itself is missing.
+(defun symbol-error (world package name)
+  (let ((make (world-symbol-error world)))
+    (cond (make (error (funcall make package name)))
+          (name (error "Unavailable target symbol ~A:~A" package name))
+          (t (error "No target package ~S" package)))))
+
+(defun target-symbol (world package name &optional internal)
+  (let ((pkg (if package
+                 (or (gethash package (world-packages world)) (symbol-error world package nil))
+                 (world-current world))))
+    (multiple-value-bind (symbol status) (find-symbol name pkg)
+      ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a
+      ;; hit, register keywords in this world and enforce package access.
+      (cond ((eq pkg (world-keyword-package world))
+             (setf (gethash name (world-keywords world))
+                   (if status symbol (intern name pkg))))
+            ((eq status :external) symbol)
+            ((and (or internal (null package))
+                  (not (eq pkg (world-cl-package world))))
+             (if status (values symbol status) (intern name pkg)))
+            (t (symbol-error world (if (world-symbol-error world) pkg (gethash pkg (world-names world)))
+                             name))))))
+
+(defparameter *composed-accessors*
+  '(caar cadr cdar cddr
+    caaar caadr cadar caddr cdaar cdadr cddar cdddr
+    caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr
+    cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
+
+(defparameter *file-defaults*
+  '(("*COMPILE-FILE-PATHNAME*" nil) ("*COMPILE-FILE-TRUENAME*" nil)
+    ("*LOAD-PATHNAME*" nil) ("*LOAD-TRUENAME*" nil)
+    ("*COMPILE-PRINT*" nil) ("*COMPILE-VERBOSE*" nil)
+    ("*LOAD-PRINT*" nil) ("*LOAD-VERBOSE*" nil) ("*MODULES*" nil)))
+
+;; Defaults from Evergreen lib/boot.lisp WITH-STANDARD-IO-SYNTAX.
+;; READTABLE, PACKAGE and dispatch tables need per-image objects.
+(defparameter *io-defaults*
+  '(("*PRINT-ARRAY*" t) ("*PRINT-BASE*" 10) ("*PRINT-CASE*" :upcase)
+    ("*PRINT-CIRCLE*" nil) ("*PRINT-ESCAPE*" t) ("*PRINT-GENSYM*" t)
+    ("*PRINT-LENGTH*" nil) ("*PRINT-LEVEL*" nil) ("*PRINT-LINES*" nil)
+    ("*PRINT-MISER-WIDTH*" nil) ("*PRINT-PRETTY*" nil) ("*PRINT-RADIX*" nil)
+    ("*PRINT-READABLY*" t) ("*PRINT-RIGHT-MARGIN*" nil)
+    ("*READ-BASE*" 10) ("*READ-EVAL*" t) ("*READ-SUPPRESS*" nil)))
+
+;; WITH-STANDARD-IO-SYNTAX binds only the I/O subset.
+(defparameter *initial-special-defaults*
+  (append *io-defaults* *file-defaults* '(("*DEBUGGER-HOOK*" nil))))
+
+;;; Standard functions implemented as %NAME in a private library unit.
+;;; One row per library: (KEY [MARKER] ENTRY ...). The table drives the
+;;; CL export, LIBRARY-BINDING routing and the host's compile-time
+;;; helper for each name. Rows marked :DESIGNATORS take function
+;;; designators, which their helpers translate like MEMBER-IF's.
+(defparameter *library-functions*
+  '((:sequence "RPLACA" "RPLACD" "REVAPPEND" "TAILP" "NBUTLAST" "COPY-ALIST"
+     "GET-PROPERTIES" "FILL"
+     "CHAR-INT" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P" "ALPHA-CHAR-P" "ALPHANUMERICP"
+     "GRAPHIC-CHAR-P" "STANDARD-CHAR-P" "DIGIT-CHAR" "CHAR-NAME" "NAME-CHAR"
+     "CHAR/=" "CHAR<" "CHAR>" "CHAR<=" "CHAR>=" "CHAR-EQUAL" "CHAR-NOT-EQUAL"
+     "CHAR-LESSP" "CHAR-GREATERP" "CHAR-NOT-GREATERP" "CHAR-NOT-LESSP"
+     "STRING/=" "STRING<=" "STRING>" "STRING>=" "STRING-NOT-EQUAL" "STRING-LESSP"
+     "STRING-GREATERP" "STRING-NOT-GREATERP" "STRING-NOT-LESSP"
+     "STRING-CAPITALIZE" "NSTRING-UPCASE" "NSTRING-DOWNCASE" "NSTRING-CAPITALIZE")
+    (:sequence :designators "MAPCAN" "MAPCON" "MAPL" "MAPLIST"
+     "ASSOC-IF" "ASSOC-IF-NOT" "RASSOC" "RASSOC-IF" "RASSOC-IF-NOT" "MEMBER-IF-NOT"
+     "SUBST" "SUBST-IF" "SUBST-IF-NOT" "NSUBST" "NSUBST-IF" "NSUBST-IF-NOT"
+     "SUBLIS" "NSUBLIS" "TREE-EQUAL" "UNION" "NUNION" "SUBSETP"
+     "NINTERSECTION" "NSET-DIFFERENCE" "NSET-EXCLUSIVE-OR"
+     "FIND-IF-NOT" "POSITION-IF-NOT" "COUNT-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT"
+     "COMPLEMENT" "NOTANY" "NOTEVERY" "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT"
+     "MISMATCH" "MERGE")
+    (:number "NUMBERP" "REALP" "RATIONALP" "FLOATP" "TRUNCATE" "REM" "FLOOR" "ROUND"
+     "SIGNUM" "CONJUGATE" "RATIONALIZE" "ISQRT" "LCM" "LOGCOUNT" "LOGEQV" "LOGNAND" "LOGNOR"
+     "LOGANDC1" "LOGORC1" "LOGORC2" "LOGTEST" "BYTE-SIZE" "BYTE-POSITION" "MASK-FIELD"
+     "LDB-TEST" "DEPOSIT-FIELD" "DPB" "BOOLE" "FLOAT-RADIX"
+     "ENCODE-UNIVERSAL-TIME" "DECODE-UNIVERSAL-TIME" "RANDOM-STATE-P" "MAKE-RANDOM-STATE"
+     "FLOAT" "RATIONAL" "INTEGER-DECODE-FLOAT" "DECODE-FLOAT" "SCALE-FLOAT" "FLOAT-SIGN"
+     "FLOAT-DIGITS" "FLOAT-PRECISION" "FFLOOR" "FCEILING" "FTRUNCATE" "FROUND"
+     "SQRT" "EXP" "LOG" "SIN" "COS" "TAN" "ASIN" "ACOS" "ATAN" "SINH" "COSH" "TANH"
+     "ASINH" "ACOSH" "ATANH" "CIS" "PHASE")
+    (:vector "ARRAYP" "ARRAY-RANK" "ARRAY-DIMENSION" "ARRAY-IN-BOUNDS-P" "ARRAY-ROW-MAJOR-INDEX"
+     "BIT-AND" "BIT-IOR" "BIT-XOR" "BIT-EQV" "BIT-NAND" "BIT-NOR" "BIT-ANDC1" "BIT-ANDC2"
+     "BIT-ORC1" "BIT-ORC2" "BIT-NOT" "ADJUST-ARRAY")
+    (:package "SET-MACRO-CHARACTER" "GET-MACRO-CHARACTER" "MAKE-DISPATCH-MACRO-CHARACTER"
+              "SET-DISPATCH-MACRO-CHARACTER" "GET-DISPATCH-MACRO-CHARACTER" "SET-SYNTAX-FROM-CHAR"
+              "LOGICAL-PATHNAME" "LOGICAL-PATHNAME-TRANSLATIONS" "LOAD-LOGICAL-PATHNAME-TRANSLATIONS")
+    (:package "MERGE-PATHNAMES" "ENOUGH-NAMESTRING" "HOST-NAMESTRING"
+     "SPECIAL-OPERATOR-P" "COMPILED-FUNCTION-P" "GENTEMP" "FIND-ALL-SYMBOLS" "APROPOS-LIST"
+     "APROPOS" "SOFTWARE-TYPE" "SOFTWARE-VERSION" "MACHINE-INSTANCE" "MACHINE-VERSION"
+     "MACHINE-TYPE" "LONG-SITE-NAME" "SHORT-SITE-NAME" "FUNCTION-LAMBDA-EXPRESSION"
+     "FILE-AUTHOR" "UPGRADED-COMPLEX-PART-TYPE" ("REQUIRE" "%REQUIRE-MODULE")
+     "MAKE-ECHO-STREAM" "ECHO-STREAM-INPUT-STREAM" "ECHO-STREAM-OUTPUT-STREAM")
+    (:hash "SXHASH" "HASH-TABLE-REHASH-SIZE" "HASH-TABLE-REHASH-THRESHOLD")
+    (:input "UNREAD-CHAR" "LISTEN" "READ-CHAR-NO-HANG" "CLEAR-INPUT" "FILE-LENGTH"
+     "STREAM-ELEMENT-TYPE" "INTERACTIVE-STREAM-P" "Y-OR-N-P" "YES-OR-NO-P"
+     "FILE-STRING-LENGTH" "STREAM-EXTERNAL-FORMAT")
+    (:condition "INVOKE-DEBUGGER" "CERROR" "BREAK" "UNBOUND-SLOT-INSTANCE"
+     "INVALID-METHOD-ERROR" "METHOD-COMBINATION-ERROR")
+    (:stream "PRIN1" "PRINT" "PPRINT" "PRIN1-TO-STRING" "PRINC-TO-STRING" "WRITE"
+     "WRITE-TO-STRING" "CLEAR-OUTPUT" "DESCRIBE" "INSPECT" "ROOM" "DRIBBLE" "ED"
+     "PPRINT-FILL" "PPRINT-LINEAR" "PPRINT-TABULAR" "PPRINT-NEWLINE" "PPRINT-INDENT"
+     "PPRINT-TAB" "COPY-PPRINT-DISPATCH" "SET-PPRINT-DISPATCH" "PPRINT-DISPATCH")
+    (:reader "READ" "READ-DELIMITED-LIST")))
+
+;;; Standard integer constants, with SBCL's values so host helpers agree.
+(defparameter *library-constants*
+  '(("BOOLE-CLR" 0) ("BOOLE-SET" 1) ("BOOLE-1" 2) ("BOOLE-2" 3) ("BOOLE-C1" 4)
+    ("BOOLE-C2" 5) ("BOOLE-AND" 6) ("BOOLE-IOR" 7) ("BOOLE-XOR" 8) ("BOOLE-EQV" 9)
+    ("BOOLE-NAND" 10) ("BOOLE-NOR" 11) ("BOOLE-ANDC1" 12) ("BOOLE-ANDC2" 13)
+    ("BOOLE-ORC1" 14) ("BOOLE-ORC2" 15)))
+
+;;; An entry is a name, or (NAME PRIVATE-NAME) when %NAME is taken.
+(defun library-entry-name (entry)
+  (if (consp entry) (car entry) entry))
+
+(defvar *library-function-index* nil)
+
+(defun library-function-entry (op)
+  ;; Index the immutable rows on first use. The host can reload the
+  ;; table, and a fresh resident compiler owns a different copy.
+  (unless (and *library-function-index*
+               (eq (car *library-function-index*) *library-functions*))
+    (let ((table (make-hash-table :test #'equal)))
+      (dolist (row *library-functions*)
+        (dolist (entry (cdr row))
+          (unless (symbolp entry)
+            (let ((name (library-entry-name entry)))
+              ;; Preserve the first matching row in source order.
+              (unless (gethash name table)
+                (setf (gethash name table) (cons entry (car row))))))))
+      (setf *library-function-index* (cons *library-functions* table))))
+  (let ((hit (gethash op (cdr *library-function-index*))))
+    (when hit (values (car hit) (cdr hit)))))
+
+(defun library-private-name (op entry)
+  (if (consp entry) (second entry) (concatenate 'string "%" op)))
+
+(defun library-function-package (w key)
+  (case key
+    (:sequence (world-sequence-package w))
+    (:number (world-number-package w))
+    (:mop (world-mop-package w))
+    (:stream (world-stream-package w))
+    (:vector (world-vector-package w))
+    (:hash (world-hash-package w))
+    (:package (world-package-library w))
+    (:condition (world-condition-package w))
+    (:input (world-input-package w))
+    (:reader (world-reader-package w))))
+
+(defun library-row-entries (row)
+  ;; Entries are strings or lists. Markers are the only symbols.
+  (loop for entry in (cdr row) unless (symbolp entry) collect entry))
+
+(defun library-helper-names (&optional designators)
+  (loop for row in *library-functions*
+        when (eq designators (eq (cadr row) :designators))
+          append (loop for entry in (library-row-entries row)
+                       collect (library-entry-name entry))))
+
+(defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
+  (let* ((w (%world :features (copy-list features) :evaluator evaluator
+                    :literal-validator (lambda (world value) (literal-graph world value))))
+         (cl (define-package w "COMMON-LISP" :nicknames '("CL"))))
+    (setf (world-cl-package w) cl
+          (world-keyword-package w) (find-package :keyword)
+          (gethash "KEYWORD" (world-packages w)) (world-keyword-package w)
+          (gethash (world-keyword-package w) (world-names w)) "KEYWORD")
+    (dolist (key (append '(:internal :external :inherited) features))
+      (when (keywordp key) (setf (gethash (symbol-name key) (world-keywords w)) key)))
+    ;; Only syntax and operations with compatible expansion-time semantics.
+    (dolist (s (append *composed-accessors* '(nil t quote function lambda let let* setq if progn prog1 declare ignore special type the simple-vector
+                 &optional &rest &body &key &whole &environment &aux &allow-other-keys
+                 list list* append nconc cons car cdr atom eq eql equal
+                 + - * / = < > <= >= integer fixnum unsigned-byte signed-byte
+                 notinline inline locally ftype optimize declaration
+                 speed safety debug space compilation-speed ignorable dynamic-extent
+                 assoc nth-value first second third fourth fifth sixth seventh eighth ninth tenth
+                 rest nth nthcdr or and not cond case otherwise)))
+      (import (list s) cl)
+      (export (list s) cl)
+      (setf (gethash s (world-symbols w)) "COMMON-LISP"))
+    (dolist (setting *initial-special-defaults*) (export (intern (car setting) cl) cl))
+    (dolist (row *library-constants*) (export (intern (car row) cl) cl))
+    (dolist (row *library-functions*)
+      (dolist (entry (library-row-entries row))
+        (export (intern (library-entry-name entry) cl) cl)))
+    (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
+                    "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING" "READ-PRESERVING-WHITESPACE"
+                    "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"
+                    "WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
+                    "EVAL" "EVAL-WHEN" "DEFVAR" "DEFPARAMETER" "PUSH" "PUSHNEW" "ADJOIN" "POP" "DECF" "GENSYM" "*GENSYM-COUNTER*" "DEFCONSTANT" "DEFSTRUCT" "DEFCLASS" "DEFSETF"
+                    "ROTATEF" "DEFINE-MODIFY-MACRO" "DEFINE-SETF-EXPANDER" "SETF"
+                    "DECLAIM" "DEFINE-COMPILER-MACRO" "GET-SETF-EXPANSION" "CONSTANTP"
+                    "LISTP" "ENDP" "CONSP" "NULL" "SYMBOL" "SYMBOLP" "CHARACTER" "CHARACTERP"
+                    "BASE-CHAR" "STANDARD-CHAR" "EXTENDED-CHAR" "1+" "1-"
+                    "FUNCTIONP" "STRING" "STRINGP" "SIMPLE-STRING" "SIMPLE-STRING-P" "SIMPLE-VECTOR-P"
+                    "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
+                    "SET-DIFFERENCE" "INTERSECTION" "SET-EXCLUSIVE-OR" "MAKE-SEQUENCE"
+                    "LIST-LENGTH" "DELETE-DUPLICATES" "REMOVE-DUPLICATES"
+                    "NREVERSE" "/=" "MAP" "CONCATENATE" "COERCE" "IDENTITY"
+                    "COUNT" "COUNT-IF" "FIND" "FIND-IF" "POSITION" "POSITION-IF"
+                    "WITH-INPUT-FROM-STRING" "MAKE-STRING-INPUT-STREAM" "FILE-POSITION"
+                    "OPEN" "CLOSE" "WITH-OPEN-FILE" "WITH-OPEN-STREAM" "CONCATENATED-STREAM" "BROADCAST-STREAM" "READ-SEQUENCE" "EQUALP" "WRITE-BYTE" "READ-BYTE" "READ-CHAR" "PEEK-CHAR" "READ-LINE" "*READ-EVAL*"
+                    "MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
+                    "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
+                    "OPEN-STREAM-P" "FINISH-OUTPUT"
+                    "FORCE-OUTPUT"
+                    "MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
+                    "TWO-WAY-STREAM-OUTPUT-STREAM" "MAKE-SYNONYM-STREAM" "SYNONYM-STREAM-SYMBOL"
+                    "INPUT-STREAM-P" "OUTPUT-STREAM-P"
+                    "TWO-WAY-STREAM" "ECHO-STREAM" "SYNONYM-STREAM" "STREAM" "STREAMP" "STREAM-ERROR" "STREAM-ERROR-STREAM" "END-OF-FILE"
+                    "PRINT-NOT-READABLE" "PRINT-NOT-READABLE-OBJECT"
+                    "PRINT-OBJECT" "PRINT-UNREADABLE-OBJECT" "*PRINT-READABLY*" "*PRINT-ESCAPE*"
+                    "WITH-OUTPUT-TO-STRING" "MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING" "PRINC" "WRITE-CHAR" "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "FRESH-LINE" "TERPRI"
+                    "FORMAT" "TYPE-OF" "PATHNAMEP" "PATHNAME"
+                    "*DEFAULT-PATHNAME-DEFAULTS*" "LOGICAL-PATHNAME" "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "TRUENAME" "PROBE-FILE" "DIRECTORY" "FILE-WRITE-DATE"
+                    "DELETE-FILE" "RENAME-FILE" "COMPILE-FILE" "COMPILE-FILE-PATHNAME" "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P" "PATHNAME-MATCH-P" "TRANSLATE-PATHNAME"
+                    "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING" "MAP-INTO" "TYPEP" "SUBTYPEP" "UPGRADED-ARRAY-ELEMENT-TYPE"
+                    "MAKE-LOAD-FORM" "MACROEXPAND" "MACROEXPAND-1" "MACROLET" "SYMBOL-MACROLET"
+                    "COMPILER-MACRO-FUNCTION" "CALL-ARGUMENTS-LIMIT" "ARRAY-DIMENSION-LIMIT" "ARRAY-TOTAL-SIZE-LIMIT" "CHAR-CODE-LIMIT" "LAMBDA-LIST-KEYWORDS"
+                    "MOST-POSITIVE-FIXNUM" "MOST-NEGATIVE-FIXNUM" "*FEATURES*" "*STANDARD-INPUT*" "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*" "*TERMINAL-IO*"
+                    "*DEBUG-IO*" "*QUERY-IO*" "*TRACE-OUTPUT*" "**" "***"
+                    "LISP-IMPLEMENTATION-TYPE" "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "LOAD"
+                    "CLASS" "CLASS-NAME" "FIND-CLASS" "CLASS-OF" "STANDARD-CLASS" "BUILT-IN-CLASS"
+                    "STANDARD-OBJECT" "SEQUENCE" "ARRAY" "SIMPLE-ARRAY" "FLOAT" "RATIONAL"
+                    "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION" "METHOD" "STANDARD-METHOD"
+                    "FIND-METHOD" "METHOD-QUALIFIERS" "DEFGENERIC" "DEFMETHOD" "CALL-NEXT-METHOD" "NEXT-METHOD-P"
+                    "WITH-ACCESSORS" "WITH-SLOTS" "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND"
+                    "CHECK-TYPE" "HASH-TABLE" "CONTROL-ERROR" "RESTART" "RESTART-NAME"
+                    "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART" "INVOKE-RESTART-INTERACTIVELY"
+                    "RESTART-CASE" "RESTART-BIND" "WITH-CONDITION-RESTARTS" "WITH-SIMPLE-RESTART"
+                    "STORE-VALUE" "USE-VALUE" "CONTINUE" "ABORT" "MUFFLE-WARNING"
+                    "DEFINE-CONDITION" "MAKE-CONDITION" "SIGNAL" "HANDLER-BIND" "IGNORE-ERRORS"
+                    "CONDITION" "SERIOUS-CONDITION" "SIMPLE-CONDITION" "SIMPLE-ERROR" "PARSE-ERROR" "READER-ERROR" "PROGRAM-ERROR" "PARSE-INTEGER" "DIGIT-CHAR-P" "EVERY" "SUBSEQ" "SOME" "NRECONC"
+                    "SIMPLE-CONDITION-FORMAT-CONTROL" "SIMPLE-CONDITION-FORMAT-ARGUMENTS"
+                    "WARN" "WARNING" "SIMPLE-WARNING" "STYLE-WARNING" "TYPE-ERROR" "SIMPLE-TYPE-ERROR"
+                    "FLOATING-POINT-OVERFLOW" "FLOATING-POINT-UNDERFLOW"
+                    "FLOATING-POINT-INEXACT" "FLOATING-POINT-INVALID-OPERATION"
+                    "ARITHMETIC-ERROR" "DIVISION-BY-ZERO" "ARITHMETIC-ERROR-OPERATION" "ARITHMETIC-ERROR-OPERANDS"
+                    "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE"
+                    "ERROR" "ECASE" "FLET" "LABELS" "COPY-LIST" "LDIFF" "LAST" "SORT" "STABLE-SORT" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"
+                                        "STRING-DOWNCASE" "CHAR-DOWNCASE" "STRING<" "HANDLER-CASE" "LOOP" "LOOP-FINISH" "DESTRUCTURING-BIND" "INCF"
+                    "ASSERT" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "ODDP" "EVENP" "PLUSP" "ZEROP" "SEARCH" "CONSTANTLY" "RANDOM" "DOCUMENTATION" "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "FUNCALL" "VECTOR"
+                    "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P" "FILL-POINTER"
+                    "MAKE-HASH-TABLE" "GETHASH" "MAPHASH" "REMHASH" "CLRHASH" "HASH-TABLE-P"
+                    "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
+                    "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP"
+                    "VECTORP" "BIT" "SBIT" "BIT-VECTOR" "SIMPLE-BIT-VECTOR" "BIT-VECTOR-P" "SIMPLE-BIT-VECTOR-P" "COPY-SEQ"
+                    "ACONS" "COPY-TREE" "MAKE-LIST" "PAIRLIS" "BUTLAST" "MEMBER-IF" "REDUCE" "SUBSTITUTE" "SUBSTITUTE-IF" "SUBSTITUTE-IF-NOT"
+                    "INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "CHAR=" "STRING="
+                    "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "SVREF" "ARRAY-TOTAL-SIZE" "ARRAY-ELEMENT-TYPE"
+                    "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "ROW-MAJOR-AREF"
+                    "BLOCK" "RETURN-FROM" "TAGBODY" "GO" "CATCH" "THROW" "UNWIND-PROTECT"
+                    "VALUES" "VALUES-LIST" "MULTIPLE-VALUE-LIST" "MULTIPLE-VALUE-CALL" "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-PROG1" "DOTIMES" "DOLIST" "DO" "DO*" "CHAR" "SCHAR" "CHAR-CODE" "CODE-CHAR" "AREF" "LOGAND" "BYTE" "LDB" "RETURN"
+                    "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "ELT" "REVERSE" "MAPC" "REPLACE"
+                    "NUMERATOR" "DENOMINATOR" "REAL" "NUMBER" "BOOLEAN" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART"
+                    "RATIO" "SHORT-FLOAT" "SINGLE-FLOAT" "DOUBLE-FLOAT" "LONG-FLOAT" "TYPECASE" "ETYPECASE" "KEYWORD" "SATISFIES" "MEMBER" "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
+                    "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
+                    "GET" "GETF" "REMPROP" "SYMBOL-PLIST" "PROGV" "SET" "SYMBOL-VALUE" "FDEFINITION" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND"
+                    "CELL-ERROR" "CELL-ERROR-NAME" "UNBOUND-VARIABLE" "UNDEFINED-FUNCTION"
+                    "UNBOUND-SLOT" "SLOT-UNBOUND"
+                    "PACKAGE-ERROR" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR" "FILE-ERROR-PATHNAME"
+                    "DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS" "DELETE-PACKAGE"
+                    "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
+                    "LIST-ALL-PACKAGES" "PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES" "*PACKAGE*"
+                    "APPLY" "FIND-PACKAGE" "FIND-SYMBOL" "INTERN" "MAKE-SYMBOL" "SYMBOL-NAME" "KEYWORDP" "SYMBOL-PACKAGE"))
+      (export (intern name cl) cl))
+    (define-package w "EGCL-PRIM"
+                    :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "ADLER32-BLOCK" "COPY-OCTETS" "U16LE" "PINNED-SYMBOL-INDEX"))
+    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"))
+    (define-package w "EGCL-FFI" :exports '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "LOAD-FOREIGN-LIBRARY" "FOREIGN-SYMBOL-POINTER" "FOREIGN-CALL"))
+    (define-package w "EGCL-EXT" :exports '("SAVE-LISP-AND-DIE" "*INIT-HOOKS*" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "BRIDGE-REQUEST" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
+    (define-package w "EGCL-CLTL2"
+                    :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"
+                               "DECLARATION-INFORMATION" "AUGMENT-ENVIRONMENT"
+                               "DEFINE-DECLARATION" "PARSE-MACRO" "ENCLOSE"))
+    (define-package w "COMMON-LISP-USER" :nicknames '("CL-USER") :use '("CL"))
+    (select-package w "CL-USER")
+    w))
+
+;;; Bootstrap host boundary. SBCL is the primary host. Any other ANSI
+;;; host, such as an older EGCL on a target without an SBCL port, must
+;;; produce the same artifacts, so these definitions use only portable
+;;; arithmetic outside the SBCL branches.
+
+(defun ieee-bits (x precision exponent-bits)
+  "Encode a finite float as an IEEE 754 interchange bit pattern."
+  (let* ((bias (1- (ash 1 (1- exponent-bits))))
+         (sign (if (minusp (float-sign x)) (ash 1 (+ precision exponent-bits -1)) 0)))
+    (if (zerop x)
+        sign
+        (multiple-value-bind (m e) (integer-decode-float x)
+          ;; Subnormal inputs may decode with fewer significant digits.
+          (loop while (< m (ash 1 (1- precision))) do (setf m (ash m 1) e (1- e)))
+          (let ((biased (+ e (1- precision) bias)))
+            (when (>= biased (1- (ash 1 exponent-bits)))
+              (error "Non-finite float ~S" x))
+            (logior sign
+                    (if (plusp biased)
+                        (logior (ash biased (1- precision)) (- m (ash 1 (1- precision))))
+                        (ash m (1- biased)))))))))
+
+(defun ieee-float (bits precision exponent-bits type)
+  "Decode a finite IEEE 754 interchange bit pattern as a float of TYPE."
+  (let* ((bias (1- (ash 1 (1- exponent-bits))))
+         (fraction (ldb (byte (1- precision) 0) bits))
+         (biased (ldb (byte exponent-bits (1- precision)) bits))
+         (magnitude
+           (cond ((= biased (1- (ash 1 exponent-bits)))
+                  (error "Non-finite float bits #x~X" bits))
+                 ((zerop biased)
+                  (scale-float (coerce fraction type) (- 1 bias (1- precision))))
+                 (t (scale-float (coerce (+ fraction (ash 1 (1- precision))) type)
+                                 (- biased bias (1- precision)))))))
+    (if (logbitp (+ precision exponent-bits -1) bits) (- magnitude) magnitude)))
+
+(defun host-single-float-bits (x)
+  #+sbcl (ldb (byte 32 0) (sb-kernel:single-float-bits x))
+  #-sbcl (ieee-bits x 24 8))
+
+(defun host-double-float-bits (x)
+  #+sbcl (ldb (byte 64 0) (sb-kernel:double-float-bits x))
+  #-sbcl (ieee-bits x 53 11))
+
+(defun host-make-single-float (bits)
+  #+sbcl (sb-kernel:make-single-float (if (logbitp 31 bits) (- bits (ash 1 32)) bits))
+  #-sbcl (ieee-float (ldb (byte 32 0) bits) 24 8 'single-float))
+
+(defun host-make-double-float (bits)
+  #+sbcl (sb-kernel:make-double-float (let ((hi (ldb (byte 32 32) bits)))
+                                        (if (logbitp 31 hi) (- hi (ash 1 32)) hi))
+                                      (ldb (byte 32 0) bits))
+  #-sbcl (ieee-float (ldb (byte 64 0) bits) 53 11 'double-float))
+
+;;; EGCL binds its script arguments in the top-level environment only,
+;;; so capture them while loading.
+#+egcl-host
+(defvar *host-arguments* cl-user::*command-line-args*)
+
+(defun host-argv ()
+  "The host program name followed by the user arguments."
+  #+sbcl sb-ext:*posix-argv*
+  #+egcl-host (cons "egcl" *host-arguments*)
+  #-(or sbcl egcl egcl-host) (error "Unsupported bootstrap host"))
+
+(defun host-utf-8-octets (string)
+  (let ((out (make-array (length string) :element-type '(unsigned-byte 8)
+                                         :adjustable t :fill-pointer 0)))
+    (loop for ch across string
+          for c = (char-code ch)
+          do (flet ((put (n) (vector-push-extend n out)))
+               (cond ((< c #x80) (put c))
+                     ((< c #x800) (put (logior #xc0 (ash c -6)))
+                      (put (logior #x80 (ldb (byte 6 0) c))))
+                     ((< c #x10000) (put (logior #xe0 (ash c -12)))
+                      (put (logior #x80 (ldb (byte 6 6) c)))
+                      (put (logior #x80 (ldb (byte 6 0) c))))
+                     (t (put (logior #xf0 (ash c -18)))
+                        (put (logior #x80 (ldb (byte 6 12) c)))
+                        (put (logior #x80 (ldb (byte 6 6) c)))
+                        (put (logior #x80 (ldb (byte 6 0) c)))))))
+    (coerce out '(simple-array (unsigned-byte 8) (*)))))
+
+(defun host-home-directory ()
+  "The user's home directory as a namestring without a trailing slash."
+  #+sbcl (sb-ext:posix-getenv "HOME")
+  #-sbcl (string-right-trim "/" (namestring (user-homedir-pathname))))
+
+(defun host-run-program (program args out err)
+  "Run PROGRAM, searching PATH, and return its exit code or -1."
+  #+sbcl (let ((process (sb-ext:run-program program args :search t
+                                            :input nil :output out :error err)))
+           (if (eq (sb-ext:process-status process) :exited)
+               (sb-ext:process-exit-code process)
+               -1))
+  #-sbcl (progn out err (error "Cannot run ~A on this bootstrap host" program)))
+
+(defun host-binary-output ()
+  "An octet stream on file descriptor 1."
+  #+sbcl (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))
+  #-sbcl (open "/dev/stdout" :direction :output :element-type '(unsigned-byte 8)
+                             :if-exists :append))
+
+(defun host-close-binary-output (stream)
+  "Close STREAM so the reader of file descriptor 1 sees end of file."
+  (close stream)
+  ;; EGCL opened a second descriptor by name, so close the original too.
+  #+egcl-host
+  (egcl-ffi:foreign-call (egcl-ffi:foreign-symbol-pointer "close" nil) :int '(:int) '(1)))
+
+(defun host-toplevel (function)
+  "Run FUNCTION as the program. HOST-EXIT with code 0 unwinds to here."
+  (catch 'host-exit (funcall function)))
+
+(defun host-exit (code)
+  #+sbcl (sb-ext:exit :code code)
+  ;; EGCL has no exit primitive, but its FFI reaches the C library.
+  #+egcl-host
+  (progn (finish-output *standard-output*)
+         (finish-output *error-output*)
+         (egcl-ffi:foreign-call (egcl-ffi:foreign-symbol-pointer "exit" nil)
+                                :void '(:int) (list code)))
+  ;; Other hosts report failure through an unhandled error, which they
+  ;; turn into a nonzero process status.
+  #-(or sbcl egcl egcl-host) (if (zerop code) (throw 'host-exit nil) (error "egcl: exit ~D" code)))

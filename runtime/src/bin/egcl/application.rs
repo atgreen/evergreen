@@ -1,0 +1,815 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! A trusted native file unit followed by its relocatable heap.
+use super::*;
+use std::{
+    fs::{self, File, OpenOptions},
+    hash::{DefaultHasher, Hasher},
+    io::{self, Seek, SeekFrom},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[path = "policy.rs"]
+mod policy;
+use policy::{Origin, Policy};
+
+const MAGIC: &[u8; 8] = b"EGUNIT02";
+
+// Diagnostic only. Compile from the restored unit while the window owner
+// is outside application code. Names select slots, never dependencies.
+pub(super) fn force_t2(w: &mut Window, names: &[String], request: &str) -> Result<(), String> {
+    let resolve = |name: &str| {
+        let mut matches = names.iter().enumerate().filter(|(_, n)| *n == name);
+        let (id, _) = matches
+            .next()
+            .ok_or_else(|| format!("unknown linked definition {name:?}"))?;
+        if matches.next().is_some() {
+            return Err(format!("ambiguous linked definition {name:?}"));
+        }
+        Ok(id)
+    };
+    let compiler = resolve("EGCL.XC::COMPILE-LINKED-T2")?;
+    for name in request.split(',') {
+        let slot = resolve(name)?;
+        let (definition, revision) = compile_linked(w, compiler, slot, name)?;
+        eprintln!("T2\t{definition}\t{revision}\tforced-assigned\t{name:?}");
+    }
+    // Compiler activity belongs to a separate epoch from the application.
+    w.drain_profiles();
+    Ok(())
+}
+
+fn compile_linked(
+    w: &mut Window,
+    compiler: usize,
+    slot: usize,
+    name: &str,
+) -> Result<(u32, u32), String> {
+    let job = w
+        .begin_compilation(slot as u32, slot, &[])
+        .map_err(load_error)?;
+    let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
+    let (definition, revision) = (meta.definition, meta.revision);
+    let bytes = emit_linked(w, compiler, definition, revision, name, &[])?;
+    publish(w, job, &bytes)?;
+    Ok((definition, revision))
+}
+
+fn emit_linked(
+    w: &mut Window,
+    compiler: usize,
+    definition: u32,
+    revision: u32,
+    name: &str,
+    samples: &[usize],
+) -> Response {
+    let mut data = w.conses.nil();
+    if !samples.is_empty() {
+        data = w
+            .conses
+            .vector(samples.len(), 0)
+            .ok_or("profile allocation failed")?;
+        for (i, &word) in samples.iter().enumerate() {
+            if !w.conses.store_element(data, i, word << 1) {
+                return Err("profile write failed".into());
+            }
+        }
+    }
+    let args = [(definition as usize) << 1, (revision as usize) << 1, data];
+    // SAFETY: trusted image. The two fixnums and optional local vector
+    // become managed arguments before any collecting code runs.
+    // Copy the returned object before entering managed code again.
+    let result = unsafe { w.invoke_allocating(compiler, &args) }
+        .map_err(|code| format!("T2 compilation failed for {name:?} (transfer {code})"))?;
+    copy_object(w, &result, name)
+}
+
+fn copy_object(w: &Window, result: &[usize], name: &str) -> Response {
+    let [object] = result else {
+        return Err("invalid T2 compiler result".into());
+    };
+    if *object == w.conses.nil() {
+        return Err(format!("no retained Core for {name:?}"));
+    }
+    let bytes = (0..)
+        .map_while(|i| w.conses.element(*object, i))
+        .map(|v| {
+            if v & 1 == 0 && v <= 510 {
+                Ok((v >> 1) as u8)
+            } else {
+                Err("invalid T2 octet")
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(bytes)
+}
+
+fn publish(
+    w: &mut Window,
+    job: egcl_runtime::code::Compilation,
+    bytes: &[u8],
+) -> Result<(usize, usize), String> {
+    let body = verify(bytes).map_err(load_error)?;
+    let exits = body.frame_exits();
+    let id = w.install_compilation(&job, body).map_err(load_error)?;
+    w.promote(job, id).map_err(load_error)?;
+    Ok((id, exits))
+}
+
+use egcl_runtime::code::{LiveRequest, LiveWorker};
+
+enum Request {
+    Osr(LiveRequest),
+    Linked(u32, u32, Vec<usize>),
+    Helper(Vec<u8>),
+}
+
+fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
+    let data = w
+        .conses
+        .vector(bytes.len(), 0)
+        .ok_or("Core allocation failed")?;
+    for (i, b) in bytes.into_iter().enumerate() {
+        if !w.conses.store_element(data, i, usize::from(b) << 1) {
+            return Err("Core write failed".into());
+        }
+    }
+    // SAFETY: the worker owns this new vector. The compiler roots it
+    // on entry and we copy the result before the next managed call.
+    let result = unsafe { w.invoke_allocating(compiler, &[data]) }
+        .map_err(|code| format!("helper compilation failed (transfer {code})"))?;
+    copy_object(w, &result, "helper")
+}
+type Response = Result<Vec<u8>, String>;
+
+pub(super) struct Worker {
+    restored: Arc<AtomicBool>,
+    requests: std::sync::mpsc::Receiver<Request>,
+    results: std::sync::mpsc::Sender<Response>,
+}
+
+impl Worker {
+    pub(super) fn run(self, w: &mut Window, names: &[String]) -> Completion {
+        let compiler = compiler_slot(names)?;
+        let osr = names
+            .iter()
+            .position(|n| n == "EGCL.XC::COMPILE-LINKED-OSR");
+        let helper = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-T2");
+        self.restored.store(true, Ordering::Release);
+        while let Ok(request) = self.requests.recv() {
+            let result = match request {
+                Request::Osr(site) => osr
+                    .ok_or_else(|| "missing OSR compiler".to_owned())
+                    .and_then(|slot| {
+                        let args = [
+                            (site.definition as usize) << 1,
+                            (site.revision as usize) << 1,
+                        ];
+                        // SAFETY: the trusted resident compiler receives two fixnums.
+                        let result = unsafe { w.invoke_allocating(slot, &args) }
+                            .map_err(|code| format!("OSR compilation failed (transfer {code})"))?;
+                        copy_object(w, &result, "OSR")
+                    }),
+                Request::Linked(definition, revision, samples) => emit_linked(
+                    w,
+                    compiler,
+                    definition,
+                    revision,
+                    &names[definition as usize - 1],
+                    &samples,
+                ),
+                Request::Helper(bytes) => helper
+                    .ok_or_else(|| "missing helper compiler".to_owned())
+                    .and_then(|slot| emit_helper(w, slot, bytes)),
+            };
+            if self.results.send(result).is_err() {
+                break;
+            }
+        }
+        Ok(None)
+    }
+}
+
+struct Pending {
+    helper: Option<(usize, String)>,
+    ticket: egcl_runtime::code::Compilation,
+    definition: u32,
+    revision: u32,
+    heat: u32,
+    trigger: &'static str,
+}
+
+// Keep the ticket and all managed pointers on the application thread.
+// A single outstanding request bounds both queues, including on shutdown.
+struct Background {
+    restored: Arc<AtomicBool>,
+    sender: Option<std::sync::mpsc::Sender<Request>>,
+    results: std::sync::mpsc::Receiver<Response>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    pending: Option<Pending>,
+    live: Option<LiveRequest>,
+    guarded: Vec<(usize, u32, u32, u64)>,
+}
+
+impl Background {
+    fn start() -> Result<Self, String> {
+        let mut file = File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+        let (offset, true) = Window::application_footer(&mut file)
+            .map_err(|e| e.to_string())?
+            .ok_or("background T2 requires an embedded REPL")?
+        else {
+            return Err("background T2 requires an embedded REPL".into());
+        };
+        let (sender, requests) = std::sync::mpsc::channel();
+        let (results, receiver) = std::sync::mpsc::channel();
+        let restored = Arc::new(AtomicBool::new(false));
+        let worker = Worker {
+            restored: restored.clone(),
+            requests,
+            results,
+        };
+        let thread = std::thread::Builder::new()
+            .name("egcl-t2".into())
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || {
+                if let Err(e) = load(file, offset, false, Some(worker)) {
+                    eprintln!("T2 worker failed: {e}");
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            restored,
+            sender: Some(sender),
+            results: receiver,
+            thread: Some(thread),
+            pending: None,
+            live: None,
+            guarded: Vec::new(),
+        })
+    }
+
+    fn submit(
+        &mut self,
+        w: &Window,
+        slot: usize,
+        trigger: &'static str,
+        heat: u32,
+    ) -> Result<(), String> {
+        let ticket = w
+            .begin_compilation(slot as u32, slot, &[])
+            .map_err(load_error)?;
+        let meta = w.metadata(slot).ok_or("missing T1 metadata")?;
+        let (definition, revision) = (meta.definition, meta.revision);
+        self.sender
+            .as_ref()
+            .unwrap()
+            .send(Request::Linked(
+                definition,
+                revision,
+                w.arithmetic_samples(definition, revision),
+            ))
+            .map_err(|_| "compiler stopped")?;
+        self.pending = Some(Pending {
+            helper: None,
+            ticket,
+            definition,
+            revision,
+            trigger,
+            heat,
+        });
+        Ok(())
+    }
+
+    fn submit_helper(
+        &mut self,
+        w: &mut Window,
+        input: usize,
+        site: egcl_runtime::code::profile::Site,
+        heat: u32,
+        trigger: &'static str,
+        name: String,
+    ) -> Result<(), String> {
+        let ticket = w.begin_helper(site.definition).map_err(load_error)?;
+        // SAFETY: input is the resident exporter. Only copied bytes
+        // cross to the worker, never tagged words or addresses.
+        let data = unsafe { w.helper_input(input, &ticket, true) }.map_err(load_error)?;
+        let bytes = copy_object(w, &[data], &name)?;
+        self.sender
+            .as_ref()
+            .unwrap()
+            .send(Request::Helper(bytes))
+            .map_err(|_| "compiler stopped")?;
+        self.pending = Some(Pending {
+            helper: Some((input, name)),
+            ticket,
+            definition: site.definition,
+            revision: site.revision,
+            heat,
+            trigger,
+        });
+        Ok(())
+    }
+
+    fn busy(&mut self, w: &mut Window, names: &[String]) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        // Arithmetic exits resume before the sampled T1 operation.
+        // Check which baseline counters advanced so a miss in one body
+        // leaves independent guarded bodies active. Snapshot at publication,
+        // since the application kept running while the worker compiled.
+        if w.last_deopts > 0 {
+            self.guarded
+                .retain(|&(candidate, definition, revision, heat)| {
+                    if w.arithmetic_heat(definition, revision) == heat {
+                        return true;
+                    }
+                    if w.demote(candidate).is_ok() {
+                        let name = &names[definition as usize - 1];
+                        eprintln!("T2-backoff\t{definition}\t{revision}\t{name:?}");
+                    }
+                    false
+                });
+        }
+        if self.live.is_some() {
+            // The invocation ended before a later visit could take the
+            // result. Drain it before sending an ordinary promotion.
+            if matches!(self.results.try_recv(), Err(TryRecvError::Empty)) {
+                return true;
+            }
+            self.live = None;
+        }
+        if self.pending.is_none() {
+            return false;
+        }
+        let result = match self.results.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return true,
+            Err(TryRecvError::Disconnected) => Err("compiler stopped".into()),
+        };
+        let Pending {
+            helper,
+            ticket,
+            definition,
+            revision,
+            heat,
+            trigger,
+        } = self.pending.take().unwrap();
+        if let Some((input, name)) = helper {
+            match result.and_then(|bytes| {
+                let body = verify(&bytes).map_err(load_error)?;
+                // SAFETY: one outstanding request ties the verified bytes to
+                // the owner ticket and the original trusted exporter.
+                unsafe { w.publish_helper(input, ticket, body) }.map_err(load_error)
+            }) {
+                Ok(()) => {
+                    eprintln!("T2\t{definition}\t{revision}\thelper-{trigger}\t{heat}\t{name:?}")
+                }
+                Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            }
+            return false;
+        }
+        let name = &names[definition as usize - 1];
+        match result.and_then(|bytes| publish(w, ticket, &bytes)) {
+            Ok((candidate, exits)) => {
+                if exits > 0 {
+                    self.guarded.push((
+                        candidate,
+                        definition,
+                        revision,
+                        w.arithmetic_heat(definition, revision),
+                    ));
+                    eprintln!("T2-guards\t{definition}\t{revision}\t{exits}\t{name:?}");
+                }
+                eprintln!("T2\t{definition}\t{revision}\tbackground-{trigger}\t{heat}\t{name:?}")
+            }
+            Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+        }
+        false
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        drop(self.sender.take());
+        if self.thread.take().unwrap().join().is_err() {
+            eprintln!("T2 worker panicked");
+        }
+    }
+}
+
+fn compiler_slot(names: &[String]) -> Result<usize, String> {
+    names
+        .iter()
+        .position(|n| n == "EGCL.XC::COMPILE-LINKED-T2")
+        .ok_or_else(|| "missing resident T2 compiler".into())
+}
+
+/// Only one owner invokes managed code. Publish at most one new body
+/// per input boundary, after the REPL has released all stack roots.
+pub(super) struct ResidentTiering {
+    compiler: usize,
+    adaptive: Option<Policy>,
+    background: Option<Background>,
+    attempted: std::collections::BTreeSet<u32>,
+    helper_input: Option<usize>,
+    attempted_helpers: std::collections::BTreeSet<u32>,
+}
+
+fn eligible(name: &str) -> bool {
+    name.contains("::") && !name.starts_with("EGCL-") && !name.starts_with("EGCL.")
+}
+
+#[test]
+fn live_entry_leaves_the_queue_free_until_worker_restore() {
+    let (sender, requests) = std::sync::mpsc::channel();
+    let restored = Arc::new(AtomicBool::new(false));
+    let mut owner = ResidentTiering {
+        compiler: 0,
+        adaptive: Some(Policy::new(std::time::Instant::now())),
+        background: Some(Background {
+            restored: restored.clone(),
+            sender: Some(sender),
+            results: std::sync::mpsc::channel().1,
+            thread: Some(std::thread::spawn(|| {})),
+            pending: None,
+            live: None,
+            guarded: Vec::new(),
+        }),
+        attempted: Default::default(),
+        helper_input: None,
+        attempted_helpers: Default::default(),
+    };
+    let request = LiveRequest {
+        definition: 40,
+        revision: 1,
+        operation: None,
+        epoch: 1,
+    };
+    let name = "EGCL-HASH::%EQL";
+    assert!(owner.check(request, name).is_none());
+    assert!(matches!(
+        requests.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    restored.store(true, Ordering::Release);
+    assert!(owner.check(request, name).is_none());
+    assert!(matches!(requests.try_recv(), Ok(Request::Linked(40, 1, _))));
+}
+
+impl LiveWorker for ResidentTiering {
+    fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
+        let bg = self.background.as_mut()?;
+        // Startup lookups can outlive the first input's entire heat
+        // window. Keep the single queue slot free for a boundary job
+        // while the worker is restoring its image.
+        if (request.operation.is_none() && !bg.restored.load(Ordering::Acquire))
+            || bg.pending.is_some()
+            || !(eligible(name) || (request.operation.is_none() && name.starts_with("EGCL-")))
+            || self.attempted.contains(&request.definition)
+        {
+            return None;
+        }
+        if let Some(old) = bg.live {
+            if old != request {
+                return None;
+            }
+            match bg.results.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                result => {
+                    bg.live = None;
+                    self.attempted.insert(request.definition);
+                    match result.ok()? {
+                        Ok(bytes) => return Some(bytes),
+                        Err(reason) => {
+                            let kind = if request.operation.is_some() {
+                                "OSR"
+                            } else {
+                                "T2"
+                            };
+                            eprintln!("{kind}-declined\t{name:?}\t{reason}");
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        let job = if request.operation.is_some() {
+            Request::Osr(request)
+        } else {
+            Request::Linked(request.definition, request.revision, Vec::new())
+        };
+        bg.sender.as_ref()?.send(job).ok()?;
+        bg.live = Some(request);
+        None
+    }
+
+    fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64) {
+        if let Some(bg) = self.background.as_mut() {
+            bg.guarded.push((candidate, definition, revision, heat));
+        }
+    }
+
+    fn admitted(&mut self, request: LiveRequest, name: &str) {
+        if let Some(op) = request.operation {
+            eprintln!(
+                "OSR\t{}\t{}\t{op}\t{name:?}",
+                request.definition, request.revision
+            );
+        } else {
+            eprintln!(
+                "T2\t{}\t{}\tlive-entry\t{name:?}",
+                request.definition, request.revision
+            );
+        }
+    }
+}
+
+impl ResidentTiering {
+    pub(super) fn live(&self) -> bool {
+        self.adaptive.is_some()
+    }
+
+    pub(super) fn new(
+        w: &Window,
+        names: &[String],
+        background: bool,
+        adaptive: bool,
+    ) -> Result<Self, String> {
+        if !w.has_profiles() {
+            return Err("EGCL_AUTO_T2 requires a --profile bundle".into());
+        }
+        Ok(Self {
+            compiler: compiler_slot(names)?,
+            adaptive: adaptive.then(|| Policy::new(std::time::Instant::now())),
+            background: background.then(Background::start).transpose()?,
+            attempted: Default::default(),
+            helper_input: names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT"),
+            attempted_helpers: Default::default(),
+        })
+    }
+
+    pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        let busy = self.background.as_mut().is_some_and(|bg| bg.busy(w, names));
+        if let (Some(policy), Some(bg)) = (&mut self.adaptive, &mut self.background) {
+            let saved = w.tiering_counts().filter_map(|(site, heat)| {
+                let slot = (site.definition as usize).checked_sub(1)?;
+                let name = names.get(slot)?.as_str();
+                (!self.attempted.contains(&site.definition) && eligible(name)).then_some((
+                    Origin::Saved,
+                    site,
+                    heat,
+                    name,
+                ))
+            });
+            let helpers = w.named_helper_counts().filter_map(|(site, heat, name)| {
+                (self.helper_input.is_some() && !self.attempted_helpers.contains(&site.definition))
+                    .then_some((Origin::Helper, site, heat, name))
+            });
+            if let Some(choice) =
+                policy.choose(std::time::Instant::now(), busy, saved.chain(helpers), |c| {
+                    c.origin == Origin::Helper
+                        || !w.awaiting_arithmetic_samples(c.site, c.heat, 256)
+                })
+            {
+                let site = choice.site;
+                let name = choice.name.to_owned();
+                let result = match choice.origin {
+                    Origin::Helper => {
+                        self.attempted_helpers.insert(site.definition);
+                        bg.submit_helper(
+                            w,
+                            self.helper_input.unwrap(),
+                            site,
+                            choice.heat,
+                            choice.trigger,
+                            name.clone(),
+                        )
+                    }
+                    Origin::Saved => {
+                        self.attempted.insert(site.definition);
+                        bg.submit(w, site.definition as usize - 1, choice.trigger, choice.heat)
+                    }
+                };
+                if let Err(reason) = result {
+                    eprintln!("T2-declined\t{name:?}\t{reason}");
+                }
+            }
+            return;
+        }
+        if busy {
+            return;
+        }
+        if let (Some(bg), Some(input)) = (&mut self.background, self.helper_input)
+            && let Some((site, heat, name)) = w
+                .hot_helpers()
+                .into_iter()
+                .filter(|(s, _, _)| !self.attempted_helpers.contains(&s.definition))
+                .max_by_key(|(_, heat, _)| *heat)
+        {
+            self.attempted_helpers.insert(site.definition);
+            let trigger = if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
+                "entry"
+            } else {
+                "backedge"
+            };
+            if let Err(reason) = bg.submit_helper(w, input, site, heat, trigger, name.clone()) {
+                eprintln!("T2-declined\t{name:?}\t{reason}");
+            }
+            return;
+        }
+        let mut sites = w.hot_sites();
+        sites.sort_by_key(|(_, heat)| std::cmp::Reverse(*heat));
+        for (site, heat) in sites {
+            let Some(slot) = (site.definition as usize).checked_sub(1) else {
+                continue;
+            };
+            let Some(name) = names.get(slot) else {
+                continue;
+            };
+            // Restrict this pilot to package-qualified application code.
+            // The resident compiler and runtime also run during compilation.
+            if !eligible(name)
+                || self.attempted.contains(&site.definition)
+                || (self.background.is_some() && w.awaiting_arithmetic_samples(site, heat, 256))
+            {
+                continue;
+            }
+            self.attempted.insert(site.definition);
+            let trigger = if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
+                "entry"
+            } else {
+                "backedge"
+            };
+            if let Some(bg) = &mut self.background {
+                if let Err(reason) = bg.submit(w, slot, trigger, heat) {
+                    eprintln!("T2-declined\t{name:?}\t{reason}");
+                }
+                break;
+            }
+            match compile_linked(w, self.compiler, slot, name) {
+                Ok((definition, revision)) => {
+                    eprintln!("T2\t{definition}\t{revision}\tauto-{trigger}\t{heat}\t{name:?}")
+                }
+                Err(reason) => eprintln!("T2-declined\t{name:?}\t{reason}"),
+            }
+            break;
+        }
+    }
+}
+
+fn checksum(compiler: u64, entry: u64, code: &[u8]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    hash.write_u64(compiler);
+    hash.write_u64(entry);
+    hash.write(code);
+    hash.finish()
+}
+
+pub(super) fn save(
+    w: &Window,
+    name: &str,
+    executable: bool,
+    code: &[u8],
+    compiler: u64,
+    entry: usize,
+) -> Result<(), String> {
+    let destination = Path::new(name);
+    let temp = destination.with_file_name(format!(".egcl-{}.tmp", std::process::id()));
+    if destination.file_name().is_none() || destination == temp {
+        return Err("invalid destination".into());
+    }
+    let mut out = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(if executable { 0o700 } else { 0o600 })
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    let result = (|| -> io::Result<()> {
+        let offset = if executable {
+            let mut runtime = File::open("/proc/self/exe")?;
+            let len =
+                Window::application_offset(&mut runtime)?.unwrap_or(runtime.metadata()?.len());
+            runtime.rewind()?;
+            io::copy(&mut runtime.take(len), &mut out)?
+        } else {
+            0
+        };
+        out.write_all(MAGIC)?;
+        for word in [
+            compiler,
+            entry as u64,
+            code.len() as u64,
+            checksum(compiler, entry as u64, code),
+        ] {
+            out.write_all(&word.to_le_bytes())?;
+        }
+        out.write_all(code)?;
+        let aligned = out.stream_position()?.next_multiple_of(16);
+        out.seek(SeekFrom::Start(aligned))?;
+        w.dump_window(&mut out, &[]).map_err(io::Error::other)?;
+        if executable {
+            out.write_all(&offset.to_le_bytes())?;
+            out.write_all(b"EGCLAPP1")?;
+        }
+        out.sync_all()?;
+        drop(out);
+        // Never truncate a mapped image, even on a failed save.
+        fs::hard_link(&temp, destination)
+    })();
+    let _ = fs::remove_file(temp);
+    result.map_err(|e| format!("{name}: {e}"))
+}
+
+pub(super) struct Restore {
+    pub(super) repl: bool,
+    pub(super) worker: Option<Worker>,
+    file: File,
+    pub(super) compiler: u64,
+    entry: usize,
+    end: u64,
+}
+
+impl Restore {
+    pub(super) fn restore(&mut self, w: &mut Window, count: usize) -> Result<usize, String> {
+        if self.entry >= count {
+            return Err("invalid saved entry".into());
+        }
+        // SAFETY: The CLI accepts trusted build-local images only. The
+        // original unit has just been linked in a fresh window.
+        let extra = unsafe { w.restore_window(&mut self.file) }?;
+        if !extra.is_empty() || self.file.stream_position().map_err(|e| e.to_string())? != self.end
+        {
+            return Err("trailing application data".into());
+        }
+        Ok(self.entry)
+    }
+}
+
+pub(super) fn start(file: File, offset: u64, repl: bool) -> Completion {
+    load(file, offset, repl, None)
+}
+
+fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Completion {
+    // Only the embedded unit belongs to the running ELF. External --image
+    // files still use a private copy for verification and linking.
+    let executable = (offset != 0).then(Window::executable_bytes).flatten();
+    let read = (|| -> io::Result<_> {
+        let end = file
+            .metadata()?
+            .len()
+            .saturating_sub(if offset == 0 { 0 } else { 16 });
+        file.seek(SeekFrom::Start(offset))?;
+        let mut header = [0; 40];
+        file.read_exact(&mut header)?;
+        let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
+        let (compiler, entry, len) = (word(8), word(16), word(24));
+        let start = file.stream_position()?;
+        let limit = start
+            .checked_add(len)
+            .filter(|&limit| &header[..8] == MAGIC && limit <= end)
+            .ok_or_else(|| io::Error::other("invalid application header"))?;
+        let code = if let Some(bytes) = &executable {
+            std::borrow::Cow::Borrowed(
+                bytes
+                    .as_ref()
+                    .get(start as usize..limit as usize)
+                    .ok_or_else(|| io::Error::other("invalid application range"))?,
+            )
+        } else {
+            let mut code = vec![0; len as usize];
+            file.read_exact(&mut code)?;
+            std::borrow::Cow::Owned(code)
+        };
+        if checksum(compiler, entry, &code) != word(32) {
+            return Err(io::Error::other("damaged application code"));
+        }
+        let aligned = limit.next_multiple_of(16);
+        file.seek(SeekFrom::Start(aligned))?;
+        Ok((
+            code,
+            Restore {
+                worker,
+                repl,
+                file,
+                compiler,
+                entry: entry as usize,
+                end,
+            },
+        ))
+    })();
+    let (code, app) = read.map_err(|e| e.to_string())?;
+    execute(
+        &code,
+        "T1",
+        &[],
+        false,
+        None,
+        false,
+        Some(Image::Application(app)),
+    )
+}

@@ -1,0 +1,947 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package #:egcl.xc)
+(load "../tests/pressure.lisp")
+
+;; Check every cursor position against the original half-open list
+;; search, including backward jumps, holes and both outer boundaries.
+(dolist (n '(8 9 31))
+  (let* ((name (ssa-name 0 :test nil nil))
+         (plan (make-assignment :fragments (make-hash-table)))
+         (parts (loop for i below n for start = (* 3 i)
+                      collect (make-fragment :name name :start start :end (+ start 2)))))
+    (setf (gethash name (assignment-fragments plan)) parts)
+    (index-fragments plan name parts)
+    (assert (eq (not (assignment-indexes plan)) (= n 8)))
+    (loop for f in parts do
+      (loop for p from -1 to (* 3 n) do
+        (assert (eq f (fragment-at plan name (fragment-start f))))
+        (let ((expected (loop for part in parts
+                              when (<= (fragment-start part) p (1- (fragment-end part)))
+                                return part)))
+          (if expected (assert (eq expected (fragment-at plan name p)))
+              (assert (handler-case (progn (fragment-at plan name p) nil)
+                        (error () t)))))))))
+
+;; A value crossing every call has a long, repeatedly split lifetime.
+;; Allocate the very same SSA names twice, disabling index construction
+;; only on the reference pass. Compare the complete plans (including
+;; recovery recipes), move schedules, and x64 object with all its maps.
+(let* ((core (make-core-function
+              :arity 2 :homes 2
+              :operations (append (loop for i from 1 to 32 collect (list i :call 0 0 0))
+                                  '((33 :return 0 1)))))
+       (machine (build-assigned-machine core 937 1 :target :x64))
+       (plan (machine-function-assignment machine))
+       (moves (schedule-assignment machine))
+       (bytes (emit-assigned-x64 machine)))
+  (assert (plusp (hash-table-count (assignment-indexes plan))))
+  (sb-int:encapsulate 'index-fragments 'linear-control
+                      (lambda (&rest args) (declare (ignore args)) nil))
+  (unwind-protect
+       (let ((linear (assign-machine machine)))
+         (assert (null (assignment-indexes linear)))
+         (setf (assignment-indexes plan) nil
+               (machine-function-assignment machine) linear)
+         (assert (equalp plan linear))
+         (assert (equalp moves (schedule-assignment machine)))
+         (assert (equalp bytes (emit-assigned-x64 machine))))
+    (sb-int:unencapsulate 'index-fragments 'linear-control)))
+
+(defun allocation-must-fail (machine plan)
+  (assert (handler-case (progn (verify-assignment machine plan) nil) (error () t))))
+
+(defun allocated-inputs (machine plan site)
+  (let* ((op (live-site machine site))
+         (point (gethash op (live-plan-positions (machine-function-liveness machine)))))
+    (loop for name in (machine-op-inputs op) collect (assigned-location plan name point))))
+
+;; A guard authorizes the successful continuation, never a bypass or
+;; an independent OSR import. Both additions can still overflow.
+(flet ((compile-guards (ops)
+         (build-assigned-machine (test-core 3 4 ops) 925 1 :guard-fixnums t)))
+  (let* ((m (compile-guards '((1 :add 3 0 1) (2 :sub 3 3 1) (3 :return 3))))
+         (first (live-site m 1)))
+    (assert (zerop (machine-op-fixnum-mask first)))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 2))))
+    (setf (machine-op-fixnum-mask first) 1)
+    (allocation-must-fail m (machine-function-assignment m)))
+  (dolist (both '(nil t))
+    (let* ((m (compile-guards
+               `((1 :branch-nil 2 other) (2 :add 3 0 1) (3 :jump join)
+                 (4 :label other) ,(if both '(5 :sub 3 0 1) '(5 :copy 3 0))
+                 (6 :label join) (7 :sub 3 3 1) (8 :return 3))))
+           (use (live-site m 7)))
+      (assert (= (if both 3 0) (machine-op-fixnum-mask use)))
+      (unless both
+        (setf (machine-op-fixnum-mask use) 3)
+        ;; Forge the join facts too. The verifier must check the edge
+        ;; from the unchecked arm rather than trusting the annotation.
+        (setf (aref (machine-function-fixnum-entries m)
+                    (bb-index (at-site (machine-function-cfg m) 7)))
+              (machine-op-inputs use))
+        (allocation-must-fail m (machine-function-assignment m)))))
+  ;; An unchecked assignment replaces Y. Only the earlier result is
+  ;; still known to be a fixnum, even though Y has the same home.
+  (let ((m (compile-guards '((1 :add 3 0 1) (2 :copy 1 2)
+                             (3 :sub 3 3 1) (4 :return 3)))))
+    (assert (= 1 (machine-op-fixnum-mask (live-site m 3)))))
+  (let* ((core (test-core 3 4 '((1 :add 3 0 1) (2 :label head)
+                                (3 :sub 3 3 1) (4 :branch-nil 2 head) (5 :return 3))))
+         (normal (build-assigned-machine core 925 1 :guard-fixnums t))
+         (osr (build-osr-machine core 925 1 :x64 (register-bank :x64))))
+    (assert (= 3 (machine-op-fixnum-mask (live-site normal 3))))
+    (assert (zerop (machine-op-fixnum-mask (live-site osr 3))))
+    (setf (machine-op-fixnum-mask (live-site osr 3)) 3)
+    (allocation-must-fail osr (machine-function-assignment osr))))
+
+;; N >= 2 constrains a fixnum N. Floats can still reach the first SUB.
+(flet ((checked (ops)
+         (build-assigned-machine (test-core 2 5 ops) 925 1 :target :x64 :guard-fixnums t)))
+  (let* ((m (checked '((1 :constant 2 2) (2 :branch-real-ge 0 2 large)
+                       (3 :constant 3 1) (4 :add 4 0 3) (5 :return 4)
+                       (6 :label large) (7 :constant 2 2) (8 :sub 4 0 2)
+                       (9 :constant 2 1) (10 :sub 4 0 2) (11 :return 4))))
+         (first (live-site m 8)))
+    (assert (machine-op-no-overflow (live-site m 4)))
+    (assert (machine-op-no-overflow first))
+    (assert (= 2 (machine-op-fixnum-mask first)))
+    (assert (machine-op-no-overflow (live-site m 10)))
+    (assert (= 3 (machine-op-fixnum-mask (live-site m 10))))
+    ;; An alternate entry can bypass the comparison, even when the
+    ;; underlying SSA name is unchanged.
+    (setf (machine-function-osr-headers m) (list (at-site (machine-function-cfg m) 8)))
+    (assert (not (guarded-range-safe-p m first (at-site (machine-function-cfg m) 8))))
+    (allocation-must-fail m (machine-function-assignment m)))
+  (dolist (ops '(((1 :branch-nil 1 join) (2 :constant 2 2) (3 :branch-real-ge 0 2 join)
+                  (4 :return 0) (5 :label join) (6 :constant 2 2) (7 :sub 4 0 2) (8 :return 4))
+                 ((1 :constant 2 2) (2 :branch-real-ge 0 2 join) (3 :return 0)
+                  (4 :label join) (5 :copy 0 1) (6 :constant 2 2) (7 :sub 4 0 2) (8 :return 4))
+                 ((1 :constant 2 2) (2 :branch-real-ge 0 2 join) (3 :return 0)
+                  (4 :label join) (5 :constant 2 -3) (6 :add 4 0 2) (7 :sub 4 2 0) (8 :return 4))))
+    (let* ((m (checked ops)) (op (live-site m 7)))
+      (assert (not (machine-op-no-overflow op)))
+      (setf (machine-op-no-overflow op) t)
+      (allocation-must-fail m (machine-function-assignment m)))))
+
+;; Copying each sum into the next accumulator must cost no moves.
+;; If the old accumulator is also returned, its interval interferes.
+(dolist (keep '(nil t))
+  (let* ((*prefer-ties* t)
+         (core (test-core 3 6 `((1 :add 3 1 0) (2 :copy 4 3)
+                                (3 :sub 5 4 2) (4 :copy 4 5) (5 :return 4 ,@(when keep '(1))))))
+         (machine (build-assigned-machine core 95 1 :guard-fixnums t))
+         (plan (machine-function-assignment machine))
+         (lhs (first (allocated-inputs machine plan 1)))
+         (sum (first (allocated-inputs machine plan 2)))
+         (copy (first (allocated-inputs machine plan 3)))
+         (sub (live-site machine 3))
+         (point (gethash sub (live-plan-positions (machine-function-liveness machine))))
+         (result (assigned-location plan (first (machine-op-outputs sub)) (+ point 2))))
+    (assert (and (eq :reg (first sum)) (equal sum copy) (equal copy result)))
+    (assert (eq keep (not (equal lhs sum))))
+    ;; Verify recovery recipes and all shuffles under register pressure.
+    (loop for n from 0 to 3 do
+      (let* ((bank (subseq (register-bank :x64) 0 n))
+             (before (let ((*prefer-ties* nil)) (assign-machine machine :bank bank)))
+             (after (assign-machine machine :bank bank)))
+        (assert (<= (assignment-spill-count after) (assignment-spill-count before)))))))
+
+(dolist (target '(:x64 :arm64))
+  ;; Two computed results and a repeated primary fit the ABI prefix.
+  (let* ((regs (result-registers target))
+         (m (prefix-machine target))
+         (plan (machine-function-assignment m))
+         (fixed (gethash 3 (assignment-fixed plan))))
+    (assert (equal (allocated-inputs m plan 3)
+                   (loop for r in (list (third regs) (second regs) (third regs))
+                         collect (list :reg r))))
+    (assert (equal (fixed-transfer-prefix fixed)
+                   (list (list (list :reg (first regs)) (list :reg (third regs))))))
+    (setf (fixed-transfer-prefix fixed) nil)
+    (allocation-must-fail m plan))
+
+  ;; Reconstruct the old operands before committing into home zero.
+  ;; Poison cached copies so that a stale stack read cannot pass.
+  (let* ((core (test-core 2 3 '((1 :constant 2 63) (2 :logand 0 0 2)
+                                (3 :logand 1 1 2) (4 :add 0 0 1) (5 :return 0))))
+         (m (build-live-machine core 8 3 :target target))
+         (plan (assign-machine m :bank (subseq (register-bank target) 0 1)))
+         (recipes (assignment-recipes plan))
+         (recipe (gethash '(8 3 4 :before) recipes))
+         (inputs (allocated-inputs m plan 4))
+         (state (make-hash-table :test #'equal)))
+    (assert (and (assoc :reg inputs) (assoc :spill inputs)))
+    (setf (gethash '(:slot 0) state) 999
+          (gethash (first inputs) state) 14
+          (gethash (second inputs) state) 22)
+    (assert (equal (stage-tagged-frame recipe state) '((0 14) (1 22))))
+    (setf (second (first (frame-recipe-sources recipe))) '(:slot 0))
+    (allocation-must-fail m plan))
+
+  ;; Two arms define a new version of home 2. The earlier definition
+  ;; reaches neither input and must remain outside the phi component.
+  ;; A return can read existing homes directly, so a phi alone creates no demand.
+  (dolist (use '(nil t))
+    (let* ((core (test-core 3 3 `((1 :branch-eq 0 2 right)
+                                  (2 :copy 2 0) (3 :jump join)
+                                  (4 :label right) (5 :copy 2 1)
+                                  (6 :label join)
+                                  ,@(when use '((7 :add 2 2 2)))
+                                  (8 :return 2))))
+           (m (build-live-machine core 1 1 :target target :guard-fixnums t))
+           (plan (assign-machine m))
+           (families (allocation-families m))
+           (left (first (machine-op-outputs (live-site m 2))))
+           (right (first (machine-op-outputs (live-site m 5))))
+           (family (find-if (lambda (ranges) (find left ranges :key #'live-interval-name))
+                            families)))
+      (assert (= 3 (length family)))
+      (assert (find right family :key #'live-interval-name))
+      (assert (find :phi family :key (lambda (r) (ssa-name-origin (live-interval-name r)))))
+      (dolist (arg (list left right))
+        (let ((loc (fragment-location (first (gethash arg (assignment-fragments plan))))))
+          (if use
+              (assert (and (eq :reg (first loc))
+                           (equal loc (first (allocated-inputs m plan 7)))))
+              (assert (equal loc '(:slot 2))))))))
+
+  ;; Before and after a call share a site but differ in packet depth.
+  (let* ((core (test-core 1 2 '((1 :save-call nil 0) (2 :nth-value 1 0) (3 :return 1))))
+         (m (build-live-machine core 9 2 :target target)))
+    (dolist (fault '(:depth :phase :missing :extra))
+      (let* ((plan (assign-machine m))
+             (recipes (assignment-recipes plan))
+             (before (gethash '(9 2 1 :before) recipes))
+             (after (gethash '(9 2 1 :after-call) recipes)))
+        (assert (zerop (frame-recipe-depth before)))
+        (assert (= 1 (frame-recipe-depth after)))
+        (ecase fault
+          (:depth (decf (frame-recipe-depth after)))
+          (:phase (setf (gethash '(9 2 1 :after-call) recipes) before))
+          (:missing (remhash '(9 2 1 :before) recipes))
+          (:extra (setf (gethash '(9 3 1 :before) recipes) before)))
+        (allocation-must-fail m plan))))
+
+  ;; Six register arguments, a stack word and a fourth return value.
+  (let* ((core (test-core 7 8 '((1 :call 7 0 1 0 0 1 1 1 6) (2 :return 7 2 1 6))))
+         (m (build-assigned-machine core 1 1 :target target)))
+    (dolist (fault '(:prefix :stack :scratch :count :register :result))
+      (let* ((plan (assign-machine m))
+             (call (gethash 1 (assignment-fixed plan)))
+             (ret (gethash 2 (assignment-fixed plan))))
+        (ecase fault
+          (:prefix (pop (fixed-transfer-prefix call)))
+          (:stack (setf (fixed-transfer-tail call) nil))
+          (:scratch (setf (fixed-transfer-tail ret) nil))
+          (:count (decf (fixed-transfer-count ret)))
+          (:register (incf (fixed-transfer-count-register call)))
+          (:result (setf (fixed-transfer-result call) nil)))
+        (allocation-must-fail m plan))))
+  ;; Two bounded inputs, both needed twice, separated by a moving poll.
+  ;; A one-register bank must spill. Both sides can use the same slot.
+  (let* ((core (test-core 2 5 '((1 :constant 2 63) (2 :logand 0 0 2)
+                                (3 :logand 1 1 2) (8 :nil 2) (4 :add 3 0 1)
+                                (5 :poll) (6 :sub 4 0 1) (7 :return 3 4))))
+         (m (let ((*split-polls* nil) (*select-leaves* nil)) ; force a home barrier at site 8
+              (build-live-machine core 1 1 :target target)))
+         (bank (register-bank target))
+         (one (assign-machine m :bank (subseq bank 0 1)))
+         (full (assign-machine m))
+         (empty (assign-machine m :bank nil)))
+    (let* ((hot (build-assigned-machine core 1 1 :target target))
+           (schedule (schedule-assignment hot))
+           (saves (gethash 5 (move-schedule-poll-saves schedule)))
+           (plan (machine-function-assignment hot))
+           (recipe (gethash '(1 1 5 :before) (assignment-recipes plan))))
+      (assert (= 3 (length saves)))
+      (assert (member (list (list :slot 3) (first (allocated-inputs hot plan 7))) saves :test #'equal))
+      (loop for src in (allocated-inputs hot plan 6) for home from 0
+            do (assert (member (list (list :slot home) src) saves :test #'equal)))
+      (pop (frame-recipe-sources recipe))
+      (allocation-must-fail hot plan))
+    (let* ((bad (assign-machine m))
+           (point (gethash (live-site m 5) (live-plan-positions (machine-function-liveness m))))
+           (name (first (machine-op-inputs (live-site m 6)))))
+      ;; The unsplit control has no slow-edge register saves.
+      (setf (fragment-location (fragment-at bad name point)) (list :reg (first bank)))
+      (allocation-must-fail m bad))
+    (assert (= 1 (assignment-spill-count one)))
+    (assert (= 2 (assignment-spill-count empty)))
+    (assert (zerop (assignment-spill-count full)))
+    (dolist (id '(4 6))
+      (let ((inputs (allocated-inputs m one id)))
+        (assert (member '(:spill 0) inputs :test #'equal))
+        (assert (member (list :reg (first bank)) inputs :test #'equal)))
+      (assert (every (lambda (loc) (eq :reg (first loc))) (allocated-inputs m full id))))
+    ;; The incoming edge has to reload both values. Unchanged symbolic
+    ;; names alone cannot make either value available in the register.
+    (let ((edge (first (bb-incoming (at-site (machine-function-cfg m) 6)))))
+      (assert (gethash edge (assignment-edges full)))
+      (setf (gethash edge (assignment-edges full)) nil)
+      (allocation-must-fail m full))
+    (let* ((add (live-site m 4))
+           (point (gethash add (live-plan-positions (machine-function-liveness m)))))
+      (assert (gethash point (assignment-splits one)))
+      (setf (gethash point (assignment-splits one)) nil)
+      (allocation-must-fail m one))
+    (let* ((op (live-site m 4))
+           (point (gethash op (live-plan-positions (machine-function-liveness m))))
+           (args (machine-op-inputs op)))
+      (setf (fragment-location (fragment-at empty (second args) point))
+            (assigned-location empty (first args) point))
+      (allocation-must-fail m empty)))
+
+  ;; Successive bounded adds with every value spilled. The second
+  ;; sum can reuse a dying operand without shifting the first sum.
+  (let* ((core (test-core 3 5 '((1 :constant 3 63) (2 :logand 0 0 3) (3 :logand 1 1 3)
+                                (4 :logand 2 2 3) (5 :add 4 0 1) (6 :add 2 1 2)
+                                (7 :add 4 4 2) (8 :return 4))))
+         (m (build-live-machine core 1 1 :target target))
+         (plan (assign-machine m :bank nil)))
+    (assert (= 3 (assignment-spill-count plan)))
+    (dolist (id '(6 7))
+      (let ((edge (first (bb-incoming (at-site (machine-function-cfg m) id)))))
+        (assert edge)
+        (assert (null (gethash edge (assignment-edges plan)))))))
+
+  ;; Coalesce through a block boundary, reusing the dying operand's
+  ;; register for the next arithmetic result.
+  (let* ((core (test-core 1 2 '((1 :constant 1 63) (2 :logand 0 0 1)
+                                (3 :add 0 0 0) (4 :add 0 0 0) (5 :return 0))))
+         (m (build-live-machine core 1 1 :target target))
+         (plan (assign-machine m :bank (list (first (register-bank target)))))
+         (edge (first (bb-incoming (at-site (machine-function-cfg m) 4)))))
+    (assert (null (gethash edge (assignment-edges plan))))
+    (assert (equal (allocated-inputs m plan 3) (allocated-inputs m plan 4)))
+    (assert (zerop (assignment-spill-count plan)))))
+(format t "Global register assignments, split moves and spill reuse passed.~%")
+
+(defun save-assigned (file machine &optional force-exit return-barriers)
+  (with-open-file (out (merge-pathnames file (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (emit-assigned-x64 machine :force-exit force-exit :return-barriers return-barriers) out)))
+
+(let ((ops '((1 :constant 1 2) (2 :branch-real-ge 0 1 large)
+             (3 :constant 1 1) (4 :add 2 0 1) (5 :return 2)
+             (6 :label large) (7 :constant 1 2) (8 :sub 2 0 1) (9 :return 2))))
+  (egcl.abi::save-test "REAL-BOUND-T1" 926 1 1 3 ops)
+  (save-assigned "REAL-BOUND-T2" (build-assigned-machine (test-core 1 3 ops) 926 1 :guard-fixnums t)))
+
+;; Check R9 and return R10 through a one-value, six-argument prefix.
+(save-assigned "EARLY-SIX"
+               (build-assigned-machine
+                (test-core 6 7 '((1 :constant 6 -2) (2 :branch-real-ge 4 6 slow)
+                                 (3 :return 5) (4 :label slow) (5 :return 1)))
+                927 1))
+
+;; The linked branch must retain both its control target and slot 0.
+(let* ((form '(2 :branch-real-ge 4 6 slow 0))
+       (contract (egcl.abi::core-contract :branch-real-ge)))
+  (assert (equal (retarget-branch form 'stub) '(2 :branch-real-ge 4 6 stub 0)))
+  (multiple-value-bind (reads dst outputs target failure)
+      (egcl.abi::decode-operands contract (cddr form) 7)
+    (assert (equal (cddr form)
+                   (egcl.abi::encode-operands contract reads dst outputs target failure))))
+  (save-assigned "EARLY-LINKED"
+                 (build-assigned-machine
+                  (test-core 6 7 `((1 :constant 6 -2) ,form
+                                   (3 :return 5) (4 :label slow) (5 :return 1)))
+                  955 1)))
+
+;; The taken edge still needs its literal after a safepoint.
+(save-assigned "EARLY-LIVE"
+               (build-assigned-machine
+                (test-core 1 2 '((10 :constant 1 -2) (20 :branch-real-ge 0 1 slow)
+                                 (30 :return 0) (40 :label slow) (50 :poll) (60 :return 1)))
+                928 1))
+
+;; The first call must preserve Y, the second must preserve the first
+;; result. The callee evacuates the nursery at each poll in this test.
+(egcl.abi::save-test "ROOT-POLL" 929 1 1 1 '((1 :poll) (2 :return 0)))
+(save-assigned "ROOT-CALLER"
+               (build-assigned-machine
+                (test-core 2 4 '((1 :call 2 0 0) (2 :call 3 0 1) (3 :return 2 3)))
+                930 1))
+
+;; A single-value consumer must ignore the second result, including
+;; when its following arithmetic guard resumes in T1.
+(egcl.abi::save-test "RESULT-PAIR" 934 1 1 2
+                     '((1 :poll) (2 :constant 1 99) (3 :return 0 1)))
+(let ((ops '((1 :call 2 0 0) (2 :add 3 1 2) (3 :return 3))))
+  (egcl.abi::save-test "RESULT-T1" 935 1 2 4 ops)
+  (save-assigned "RESULT-GENERIC" (build-assigned-machine (test-core 2 4 ops) 935 1))
+  (save-assigned "RESULT-EXIT" (build-assigned-machine (test-core 2 4 ops) 935 1)
+                 '(935 1 1 :after-call))
+  (save-assigned "RESULT-T2"
+                 (build-assigned-machine (test-core 2 4 ops) 935 1 :guard-fixnums t)))
+
+;; The second call is emitted but has no reachable SSA interval.
+(save-assigned "ROOT-DENSE"
+               (build-assigned-machine
+                (test-core 1 2 '((1 :call 1 0 0) (2 :return 1)
+                                 (3 :call 1 0 0) (4 :return 1)))
+                932 1))
+
+;; A failed arithmetic guard resumes in a dense frame before the poll.
+(let ((ops '((1 :add 3 0 0) (2 :call 4 0 3) (3 :return 1 4))))
+  (egcl.abi::save-test "ROOT-EXIT-T1" 931 1 2 7 ops)
+  (save-assigned "ROOT-EXIT-T2"
+                 (build-assigned-machine (test-core 2 7 ops) 931 1 :guard-fixnums t)))
+
+;; Keep live values just beyond disp8 reach and at the top of the mask.
+;; The holes [1,16) and [17,30) both require a trailing single store.
+(let ((ops '((1 :copy 16 1) (2 :copy 30 1) (3 :copy 31 1)
+             (4 :add 3 0 0) (5 :call 4 0 3) (6 :return 16 30 31 4))))
+  (egcl.abi::save-test "ROOT-WIDE-T1" 933 1 2 32 ops)
+  (save-assigned "ROOT-WIDE-T2"
+                 (build-assigned-machine (test-core 2 32 ops) 933 1 :guard-fixnums t)))
+
+;; A poll can change the named binding between entry and recursion.
+(let* ((ops '((1 :constant 1 1) (2 :branch-real-ge 0 1 again) (3 :return 0)
+              (4 :label again) (5 :poll) (6 :constant 1 1) (7 :sub 2 0 1)
+              (8 :call 3 0 2) (9 :return 3)))
+       (m (build-assigned-machine (test-core 1 4 ops) 1 1 :guard-fixnums t)))
+  (egcl.abi::save-test "SELF-T1" 1 1 1 4 ops)
+  (egcl.abi::save-test "SELF-OTHER" 2 1 1 3 '((1 :constant 1 2) (2 :add 2 0 1) (3 :return 2)))
+  (with-open-file (out (merge-pathnames "SELF-T2" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (emit-assigned-x64 m :self-sites '(8)) out)))
+
+;; The fallthrough proves N < 0, so N + 100 fits. Exercise disp32 and
+;; reject the same shortcut if the constant is live or overflow possible.
+(flet ((offset-machine (amount live)
+         (let* ((ops `((1 :constant 1 0) (2 :branch-real-ge 0 1 done)
+                       (3 :constant 1 ,amount) (4 :add 2 0 1) (5 :call 3 0 2)
+                       (6 :return 3 ,@(when live '(1))) (7 :label done) (8 :return 0)))
+                (m (build-assigned-machine (test-core 1 4 ops) 1 1 :guard-fixnums t))
+                (schedule (schedule-assignment m))
+                (forwards (x64-call-forwards m schedule ops '(5)))
+                (offsets (x64-argument-offsets m schedule ops forwards)))
+           (assert (gethash 5 forwards))
+           (if (and (= amount 100) (not live))
+               (progn
+                 (assert (= 200 (second (gethash 5 offsets))))
+                 (egcl.abi::save-test "OFFSET-T1" 1 1 1 4 ops)
+                 (with-open-file (out (merge-pathnames "OFFSET-T2" (pathname (second sb-ext:*posix-argv*)))
+                                      :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+                   (write-sequence (emit-assigned-x64 m :self-sites '(5)) out)))
+               (assert (zerop (hash-table-count offsets)))))))
+  (offset-machine 100 nil)
+  (offset-machine 100 t)
+  (offset-machine -1 nil)
+  (offset-machine (ash 1 30) nil))
+
+;; Use two additions so only the second operation can overflow for
+;; MAX-1 and 1. Both operands still have to be recoverable at that PC.
+(let* ((ops '((1 :add 2 0 1) (2 :add 2 2 1) (3 :return 2 1)))
+       (kind egcl.abi::+profile-tags+)
+       (batch `(:egcl-profile 1 (925 1 1 ,kind 10000 0 (1 400))
+                                (925 1 2 ,kind 10000 0 (1 400))))
+       (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t)))
+       (machine (build-profiled-machine (test-core 2 3 ops) 925 1 snapshot)))
+  (assert (equal '((1 :guard-add) (2 :guard-add)) (selected-guards machine)))
+  (assert (= 3 (machine-op-fixnum-mask (live-site machine 2))))
+  (egcl.abi::save-test "CHAIN-T1" 925 1 2 3 ops)
+  (save-assigned "CHAIN-PROVED" machine)
+  (setf (machine-op-fixnum-mask (live-site machine 2)) 0)
+  (save-assigned "CHAIN-CHECKED" machine))
+
+(loop for bank in '((2 3 6 7 8) nil (2) (12 13 14 2 8) (2 3 6 7 8)) for i from 0
+      for *select-leaves* = (plusp i)
+      for machine = (build-assigned-machine (test-core 2 5 (list-leaf-ops)) 920 1 :bank bank)
+      for schedule = (schedule-assignment machine) do
+        (assert (= (if *select-leaves* 6 0) (hash-table-count (move-schedule-leaves schedule))))
+        (loop for id from 1 to 6
+              do (assert (eq (not *select-leaves*)
+                             (not (null (member :all (machine-op-clobbers (live-site machine id))))))))
+        (save-assigned (format nil "LEAF-~D" i) machine))
+
+(load "../tests/closures.lisp")
+(closure-probes
+ (lambda (id arity homes ops t1 &optional rest-p)
+   (let ((name (format nil "CLOSURE-~D" id)) (minimum (and rest-p 0)))
+     (if t1 (egcl.abi::save-test name id 1 arity homes ops minimum rest-p)
+         (let ((core (make-core-function :arity arity :homes homes :operations ops
+                                         :minimum minimum :rest-p rest-p)))
+           (save-assigned name (build-assigned-machine core id 1)))))))
+
+;; Swap the results to make the promotion observable on a saved closure.
+(save-assigned "CLOSURE-HOT"
+               (build-assigned-machine
+                (test-core 1 2 '((1 :environment 1) (2 :poll) (3 :return 0 1))) 541 1))
+
+;; A critical edge into the arithmetic block must run its own reloads.
+;; The third argument survives collection only through the native frame.
+(let* ((ops '((1 :constant 3 127) (2 :logand 0 0 3) (3 :logand 1 1 3)
+              (4 :branch-eq 0 1 join) (5 :copy 3 1)
+              (6 :label join) (7 :add 3 0 1) (8 :poll)
+              (9 :sub 4 0 1) (10 :return 3 4 2)))
+       (core (test-core 3 5 ops)))
+  (egcl.abi::save-test "ASSIGN-T1" 11 1 3 5 ops)
+  (loop for bank in '(nil (14) (12 14) (2 3)) for i from 0
+        for machine = (let ((*allocated-tests* nil)) (build-assigned-machine core 11 1 :bank bank))
+        for plan = (machine-function-assignment machine) do
+          (assert (= (max 0 (- 2 (length bank))) (assignment-spill-count plan)))
+          (assert (move-schedule-stubs (schedule-assignment machine)))
+          (save-assigned (format nil "ASSIGN-~D" i) machine)
+          (save-assigned (format nil "EXIT-~D" i) machine '(11 1 7 :before))))
+
+;; Replaying the call would increment the already committed primary again.
+(loop for name in '("PRIMARY" "PACKET")
+      for ops in '(((1 :call 0 0 0) (2 :poll) (3 :return 0))
+                   ((1 :save-call nil 0 0) (2 :poll) (3 :return-saved)))
+      for core = (test-core 1 1 ops)
+      do (egcl.abi::save-test (format nil "~A-T1" name) 12 1 1 1 ops)
+         (save-assigned (format nil "~A-EXIT" name)
+                        (build-assigned-machine core 12 1) '(12 1 1 :after-call)))
+
+;; Select a chain through the same definition and use a high register.
+;; The second subtraction needs the old right operand until it commits.
+(let* ((ops '((1 :constant 2 127) (2 :logand 0 0 2) (3 :logand 1 1 2)
+              (4 :add 0 0 0) (5 :sub 1 1 0) (6 :add 1 1 1)
+              (7 :return 1)))
+       (core (test-core 2 3 ops)))
+  (egcl.abi::save-test "TIED-T1" 11 1 2 3 ops)
+  (loop for bank in '((14) (12 14) nil) for i from 0
+        do (save-assigned (format nil "TIED-~D" i) (build-assigned-machine core 11 1 :bank bank))))
+
+;; Keep the four unused arguments in mapped homes through a polling leaf.
+(let ((caller (test-core 6 6 '((1 :label head) (2 :exit-ge 0 1 done)
+                               (3 :call 0 0 0) (4 :jump head)
+                               (5 :label done) (6 :return 0 2 3 4 5))))
+      (leaf (test-core 1 2 '((1 :poll) (2 :constant 1 1) (3 :add 0 0 1) (4 :return 0)))))
+  (save-assigned "ASSIGN-PRESSURE" (build-assigned-machine caller 1 1 :bank '(12 14)))
+  (save-assigned "ASSIGN-POLL" (build-assigned-machine leaf 2 1)))
+
+;; The new sum lives only in a register or spill when the second add
+;; exits. T1 reloads it from home four. Keep the optional count across
+;; the frame shrink for both the walker and the final return.
+(let* ((ops '((1 :constant 4 63) (2 :logand 0 0 4) (3 :logand 1 1 4)
+              (4 :add 4 0 1) (5 :add 0 4 1) (6 :poll) (7 :return 0 3 2)))
+       (core (make-core-function :arity 4 :minimum 2 :homes 5 :operations ops)))
+  (with-open-file (out (merge-pathnames "RANGE-T1" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (egcl.abi::emit-baseline 13 1 4 5 ops 2) out))
+  (loop for bank in '(nil (12 14)) for i from 0 do
+    (save-assigned (format nil "RANGE-EXIT-~D" i)
+                   (build-assigned-machine core 13 1 :bank bank) '(13 1 5 :before))))
+
+;; Both operations overwrite their left operand. The second guard must
+;; restore the committed sum and the original third operand on a miss.
+(let* ((ops '((1 :add 0 0 1) (2 :sub 0 0 2) (3 :poll) (4 :return 0 3)))
+       (core (test-core 4 4 ops)))
+  (egcl.abi::save-test "GUARD-T1" 14 1 4 4 ops)
+  ;; Exactly 95% fixnum at the first site. The second site is bimorphic.
+  (let* ((kind egcl.abi::+profile-tags+)
+         (batch `(:egcl-profile 1 (14 1 1 ,kind 10000 20 (1 380))
+                                  (14 1 2 ,kind 10000 0 (1 379) (8 21))))
+         (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) (constantly t))))
+    (dolist (target '(:x64 :arm64))
+      (let ((machine (build-profiled-machine core 14 1 snapshot :target target)))
+        (assert (equal '((1 :guard-add)) (selected-guards machine)))
+        (when (eq target :x64) (save-assigned "GUARD-PROFILE" machine)))
+      (assert (null (selected-guards (build-profiled-machine core 14 2 snapshot :target target))))
+      (assert (null (selected-guards
+                     (build-profiled-machine core 14 1
+                       (merge-profile-epoch snapshot nil (constantly t)) :target target))))))
+  (loop for bank in '(nil (12) (12 13 14)) for i from 0
+        do (save-assigned (format nil "GUARD-~D" i)
+                          (build-assigned-machine core 14 1 :bank bank :guard-fixnums t))))
+
+;; Redefine slot zero in the first leaf poll. Both suspended callers
+;; use that binding and must enter T1 after the original call commits.
+(egcl.abi::save-test "CAPTURE" 501 1 0 1 '((1 :function 0 1) (2 :return 0)))
+(egcl.abi::save-test "INVOKE" 502 1 2 3 '((1 :invoke 2 0 1) (2 :return 2)))
+(let ((ops '((1 :function 5 0) (2 :invoke 2 5 0 1)
+             (3 :cons-ref 3 0 1) (4 :cons 4 2 0) (5 :return 2 3 4))))
+  (egcl.abi::save-test "POLL-INVOKE" 503 1 2 6 ops)
+  (save-assigned "POLL-INVOKE-T2" (build-assigned-machine (test-core 2 6 ops) 503 1)))
+
+(egcl.abi::save-test "REBIND-LEAF" 1 1 1 2
+                     '((1 :poll) (2 :constant 1 1) (3 :add 0 0 1) (4 :return 0)))
+(egcl.abi::save-test "REBIND-PRODUCER" 1 1 1 1
+                     `((1 :poll) (2 :return ,@(make-list 130 :initial-element 0))))
+(egcl.abi::save-test "REBIND-FAIL" 1 1 1 1 '((1 :poll) (2 :numeric-failure)))
+(loop for name in '("INNER" "OUTER" "VALUES")
+      for id from 15
+      for ops in '(((1 :call 0 0 0) (2 :call 0 0 0) (3 :return 0))
+                   ((1 :call 0 1 0) (2 :call 0 0 0) (3 :return 0))
+                   ((1 :save-call nil 0 0) (2 :poll) (3 :return-saved)))
+      do (egcl.abi::save-test (format nil "REBIND-~A-T1" name) id 1 1 1 ops)
+         (save-assigned (format nil "REBIND-~A" name)
+                        (build-assigned-machine (test-core 1 1 ops) id 1) nil t))
+
+;; Equal arguments bypass the only named call. Redefinition must be
+;; noticed at the poll itself, even with no subsequent return barrier.
+(loop for name in '("POLL" "CONS")
+      for id from 18
+      for head in '((1 :poll) (1 :cons 2 0 1))
+      for ops = (cons head '((2 :branch-eq 0 1 done) (3 :call 0 0 0)
+                             (4 :label done) (5 :return 0 2)))
+      do (egcl.abi::save-test (format nil "ACTIVE-~A-T1" name) id 1 3 3 ops)
+         (save-assigned (format nil "ACTIVE-~A" name)
+                        (build-assigned-machine (test-core 3 3 ops) id 1) nil t))
+
+;; T1 owns the lexical target and the cleanup. The assigned middle
+;; frame shadows the outer binding and saves the target in a packet.
+(egcl.abi::save-test "EXIT-OWNER" 20 1 0 5
+  '((1 :constant 1 9) (2 :bind-special 1 0)
+    (3 :push-block 0 done) (4 :push-cleanup cleanup)
+    (5 :save-call nil 2 0) (6 :begin-cleanup)
+    (7 :label cleanup) (8 :poll) (9 :read-special 1 0)
+    (10 :constant 2 1) (11 :add 1 1 2) (12 :write-special 1 0)
+    (13 :end-cleanup) (14 :pop-target)
+    (15 :label done) (16 :bind-values 3 4)
+    (17 :read-special 1 0) (18 :unbind-special) (19 :return 3 4 1)))
+(egcl.abi::save-test "EXIT-ESCAPE" 21 1 2 3
+  '((1 :read-special 2 0) (2 :save-values 2 1) (3 :return-from 0) (4 :return)))
+(let ((ops '((1 :constant 1 5) (2 :cons 2 1 1) (3 :bind-special 2 0)
+             (4 :save-values 0) (5 :constant 0 0) (6 :constant 2 0)
+             (7 :call 1 0 1) (8 :poll) (9 :bind-values 0)
+             (10 :call 2 1 0 1) (11 :unbind-special) (12 :return 2))))
+  (egcl.abi::save-test "EXIT-SHADOW-T1" 22 1 1 3 ops)
+  (save-assigned "EXIT-SHADOW" (build-assigned-machine (test-core 1 3 ops) 22 1) nil t))
+
+(egcl.abi::save-test "REBIND-THROW" 401 1 1 1
+  '((1 :poll) (2 :save-values 0 0) (3 :throw 0) (4 :return)))
+(let ((ops '((1 :push-catch 0 done) (2 :save-call nil 1 0) (3 :pop-catch)
+             (4 :label done) (5 :bind-values 1 2) (6 :return 1 2))))
+  (egcl.abi::save-test "REBIND-CATCH-T1" 402 1 1 3 ops)
+  (save-assigned "REBIND-CATCH-T2" (build-assigned-machine (test-core 1 3 ops) 402 1) nil t))
+
+(let ((ops '((1 :push-catch 0 done) (2 :push-cleanup cleanup) (3 :save-call nil 1 0)
+             (4 :begin-cleanup) (5 :label cleanup) (6 :end-cleanup) (7 :pop-catch)
+             (8 :label done) (9 :bind-values 1 2) (10 :return 1 2))))
+  (egcl.abi::save-test "REBIND-CLEANUP-T1" 403 1 1 3 ops)
+  (save-assigned "REBIND-CLEANUP-T2" (build-assigned-machine (test-core 1 3 ops) 403 1) nil t))
+
+(load "../tests/profile-path.lisp")
+
+;; The leaf's second addition may miss after an observable increment.
+;; T1 must continue in the original leaf, unwind through a primary
+;; consumer and deliver a packet to the outermost consumer.
+(let* ((root (test-core 2 5 '((1 :constant 2 0) (2 :write-special 2 0)
+                              (3 :save-call nil 0 0 1) (4 :poll)
+                              (5 :bind-values 2 3) (6 :read-special 4 0)
+                              (7 :return 2 3 4 1))))
+       (middle (test-core 2 3 '((1 :call 2 1 0) (2 :poll) (3 :return 2 1))))
+       (leaf (profile-leaf))
+       (path (list (list 31 root 3) (list 32 middle 1) (list 33 leaf nil))))
+  (multiple-value-bind (caller job) (test-profiled-path leaf :x64)
+    (egcl.abi::save-test "PROFILE-CALLER" 131 1 1 3 (core-function-operations caller))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "PROFILE-INLINE" (emit-inline-job job)))
+  (multiple-value-bind (flat sites) (flatten-inline-path path)
+    (let* ((machine (build-assigned-machine flat 31 1 :guard-fixnums t))
+           (recipes (assignment-recipes (machine-function-assignment machine)))
+           (id (loop for id being the hash-keys of sites using (hash-value frames)
+                     when (and (= (length frames) 3)
+                               (= (inline-frame-site (third frames)) 5)) return id))
+           (frames (gethash id sites))
+           (recipe (copy-frame-recipe (gethash (list 31 1 id :before) recipes))))
+      (check-inline-recipe frames recipe)
+      (incf (frame-recipe-depth recipe))
+      (assert (handler-case (progn (check-inline-recipe frames recipe) nil) (error () t)))
+      (decf (frame-recipe-depth recipe))
+      ;; Drop the outer alias while retaining the leaf's arithmetic inputs.
+      (setf (frame-recipe-sources recipe) (remove 1 (frame-recipe-sources recipe) :key #'first))
+      (assert (handler-case (progn (check-inline-recipe frames recipe) nil) (error () t)))))
+  (flet ((rejected (parent child)
+           (assert (handler-case
+                       (progn (flatten-inline-path (list (list 31 parent 3)
+                                                         (list 32 child nil))) nil)
+                     (error () t)))))
+    (let ((opaque (copy-core-function root)))
+      (setf (core-function-notinline opaque) '(3))
+      (rejected opaque middle))
+    (rejected root leaf)
+    (rejected root (test-core 2 2 '((1 :bind-values 0) (2 :return 0)))))
+  (let ((egcl.abi::*profile-t1* t))
+    (loop for (id core) in path
+          do (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "SAMPLED-~D" id)
+                        (emit-core-t1 core id 1))))
+  (loop for (id core) in path
+        do (egcl.abi::save-test (format nil "PATH-~D" id) id 1
+                                (core-function-arity core) (core-function-homes core)
+                                (core-function-operations core)))
+  (loop for bank in '(nil (12) (12 13 14)) for i from 0
+        do (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "PATH-HOT-~D" i)
+                      (compile-inline-path path :bank bank))))
+(egcl.abi::save-test "PATH-NEW-MIDDLE" 32 2 2 2 '((1 :return 1 0)))
+(egcl.abi::save-test "PATH-NEW-LEAF" 33 2 1 1 '((1 :constant 0 42) (2 :return 0)))
+
+(load "../tests/osr.lisp")
+(let ((core (packet-loop-core)))
+  (loop for bank in '(nil (12) (12 13 14)) for i from 0 do
+    (multiple-value-bind (base hot edges) (compile-osr-pair core 41 1 :bank bank)
+      (assert (and (= 1 (length edges)) (= 7 (osr-edge-site (first edges)))
+                   (= 1 (osr-edge-depth (first edges)))
+                   (osr-edge-imports (first edges))))
+      (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "OSR-BASE-~D" i) base)
+      (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "OSR-HOT-~D" i) hot))))
+
+(egcl.abi::save-test "OSR-REST-CALLER" 52 1 2 6
+  (rest-caller-operations))
+
+;; Import both the implicit rest-list builder and the user loop. Exhaust
+;; the register bank to move the raw count past a fresh spill suffix.
+(multiple-value-bind (base hot edges)
+    (compile-osr-pair (local-loop-core "preview/osr-ranged.lisp" 1) 51 1 :bank nil)
+  (assert (equal '(0 1) (sort (mapcar #'osr-edge-depth edges) #'<)))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REST-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REST-HOT" hot))
+
+(let ((core (nested-loop-core)))
+  (multiple-value-bind (base hot edges) (compile-osr-pair core 42 1)
+    (assert (= 2 (length edges)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-COUNTED-BASE" base)
+    (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-COUNTED-HOT" hot)))
+
+(loop for suspended in '(nil t :retry) for id in '(45 46 48)
+      for core = (protected-loop-caller suspended)
+      do (egcl.abi::save-test (format nil "OSR-CALLER-~D" id) id 1 3 10
+                              (core-function-operations core)))
+(multiple-value-bind (base hot) (compile-osr-pair (recursive-loop-core) 47 1)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REC-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-REC-HOT" hot))
+
+(multiple-value-bind (base hot) (compile-osr-pair (local-loop-core) 49 1)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LOCAL-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LOCAL-HOT" hot))
+
+(multiple-value-bind (base hot) (compile-osr-pair (local-loop-core "preview/lexical.lisp") 50 1)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LEXICAL-BASE" base)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "OSR-LEXICAL-HOT" hot))
+
+(load "../tests/profile-array.lisp")
+(test-array-jobs
+ :x64 (lambda (id core machine)
+        (egcl.abi::save-test (format nil "ARRAY-BASE-~D" id) id 1 2 2
+                             (core-function-operations core))
+        (save-assigned (format nil "ARRAY-HOT-~D" id) machine)))
+
+(load "../tests/rotation.lisp")
+(egcl.abi::save-test "ROTATE-T1" 220 1 5 7 (core-function-operations (rotation-core)))
+(save-assigned "ROTATE-OFF" (rotation-machine :x64 nil))
+(save-assigned "ROTATE-ON" (rotation-machine :x64 t))
+(egcl.abi::save-test "GROUP-T1" 223 1 5 7 (core-function-operations (group-core)))
+(save-assigned "GROUP-T2" (group-machine :x64))
+(save-assigned "GROUP-PROFILE" (profiled-group :x64))
+
+;; Both operands disappear from the folded addition. The pre-commit
+;; exit still needs both tagged values, including a negative literal.
+(let* ((ops '((1 :constant 0 17) (2 :constant 1 -18) (3 :add 0 0 1) (4 :return 0)))
+       (core (test-core 0 2 ops)))
+  (egcl.abi::save-test "REMAT-T1" 226 1 0 2 ops)
+  (dolist (target '(:x64 :arm64))
+    (let* ((machine (build-assigned-machine core 226 1 :target target))
+           (plan (machine-function-assignment machine))
+           (key '(226 1 3 :before))
+           (recipe (gethash key (assignment-recipes plan))))
+      (assert (equal (frame-recipe-sources recipe)
+                     '((0 (:immediate 17 1)) (1 (:immediate -18 2)))))
+      (when (eq target :x64) (save-assigned "REMAT-EXIT" machine key))
+      (incf (second (second (first (frame-recipe-sources recipe)))))
+      (allocation-must-fail machine plan))))
+
+(egcl.abi::save-test "ENTRY-BASE" 227 1 4 10 (core-function-operations (entry-core)))
+(save-assigned "ENTRY-SCALAR" (entry-machine :x64 nil))
+(let ((*prefer-ties* t))
+  (save-assigned "ENTRY-GROUP" (entry-machine :x64 t)))
+(save-assigned "ENTRY-HIGH" (attach-assignment (entry-machine :x64 t) '(13 14 12 10)))
+(save-assigned "ENTRY-SPILL" (attach-assignment (entry-machine :x64 t) nil))
+
+(let* ((a '(:reg 2)) (b '(:reg 3)) (c '(:reg 6))
+       (recipe (make-frame-recipe :sources (list (list 0 a) (list 1 b) (list 2 c)))))
+  (flet ((result (target op dst lhs rhs)
+           (multiple-value-list (guard-result-register target op dst lhs rhs recipe))))
+    (dolist (target '(:x64 :arm64))
+      (assert (equal '(2 :left) (result target :guard-sub a a b)))
+      (assert (equal '(3 :right) (result target :guard-add b a b)))
+      (assert (equal '(0) (result target :guard-add a a a)))
+      (assert (equal '(0) (result target :guard-add c a b))))
+    (assert (equal '(0) (result :x64 :guard-sub b a b)))
+    (assert (equal '(3 :right) (result :arm64 :guard-sub b a b)))))
+
+(egcl.abi::save-test "EXTREME-T1" 232 1 3 4 (core-function-operations (extreme-core)))
+(save-assigned "EXTREME-T2" (extreme-machine :x64))
+
+(egcl.abi::save-test "BOUND-T1" 234 1 3 4 (core-function-operations (changing-bound-core)))
+(save-assigned "BOUND-T2" (changing-bound-machine :x64))
+
+(dolist (packet '(nil t))
+  (let ((path (branching-path packet)))
+    (loop for (id core) in path unless (and packet (= id 340))
+          do (egcl.abi::save-test (format nil "BRANCH-~D" id) id 1
+                                  (core-function-arity core) (core-function-homes core)
+                                  (core-function-operations core)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) (format nil "BRANCH-HOT-~D" (caar path))
+               (compile-inline-path path))))
+(egcl.abi::save-test "BRANCH-NEW" 340 2 3 3 '((1 :return 2 1)))
+
+;; The two operands compete before the branch. Swapping the hot arm
+;; must swap the spill even with identical static use counts.
+(egcl.abi::save-test "WEIGHT-T1" 360 1 2 4 (core-function-operations (pressure-core)))
+(dolist (target '(:x64 :arm64))
+  (dolist (hot '(1 0))
+    (let* ((m (pressure-machine target hot))
+           (inputs (allocated-inputs m (machine-function-assignment m) 1)))
+      (flet ((weight (site)
+               (let ((b (at-site (machine-function-cfg m) site)))
+                 (live-block-weight (aref (live-plan-blocks (machine-function-liveness m))
+                                          (bb-index b))))))
+        (assert (eq :reg (first (nth hot inputs))))
+        (assert (eq :spill (first (nth (- 1 hot) inputs))))
+        (assert (= 1001 (weight 1) (weight 9)))
+        (assert (= (weight 3) (if (zerop hot) 1001 1)))
+        (assert (= (weight 7) (if (zerop hot) 1 1001))))
+      (when (eq target :x64) (save-assigned (format nil "WEIGHT-~D" hot) m)))))
+
+(let ((core (product-core)))
+  (egcl.abi::save-test "PRODUCT-T1" 397 1 2 3 (core-function-operations core))
+  (save-assigned "PRODUCT-T2" (build-assigned-machine core 397 1)))
+
+(let ((core (u16le-core)))
+  (egcl.abi::save-test "U16LE-T1" 399 1 2 3 (core-function-operations core))
+  (save-assigned "U16LE-T2" (build-assigned-machine core 399 1)))
+
+(let ((core (right-shift-core)))
+  (egcl.abi::save-test "SHIFT-T1" 395 1 2 3 (core-function-operations core))
+  (save-assigned "SHIFT-T2" (build-assigned-machine core 395 1)))
+
+(let ((core (progv-core)))
+  (egcl.abi::save-test "PROGV-T1" 393 1 2 4 (core-function-operations core))
+  (save-assigned "PROGV-T2" (build-assigned-machine core 393 1)))
+
+(let ((core (character-core)))
+  (egcl.abi::save-test "CHARACTER-T1" 391 1 2 4 (core-function-operations core))
+  (save-assigned "CHARACTER-T2" (build-assigned-machine core 391 1)))
+
+(let ((*split-arithmetic* nil))
+  (save-assigned "GENERIC-HOMES" (build-assigned-machine (generic-sum-core) 923 1 :bank '(2 3 6 7 8))))
+
+(loop for bank in '(nil (2) (2 3 6 7 8)) for i from 0
+      for machine = (build-assigned-machine (generic-sum-core) 923 1 :bank bank)
+      for schedule = (schedule-assignment machine) do
+        (dolist (site '(1 2))
+          (assert (eq :generic-arithmetic (machine-op-opcode (live-site machine site))))
+          (when (= i 2)
+            (assert (gethash site (move-schedule-numeric-saves schedule)))))
+        (save-assigned (format nil "GENERIC-~D" i) machine))
+
+;; Return one cold argument at a time to inspect the register shuffle.
+(egcl.abi::save-test "NUMERIC-LEFT" 952 1 2 2 '((1 :return 0)))
+(egcl.abi::save-test "NUMERIC-RIGHT" 953 1 2 2 '((1 :return 1)))
+(let ((core (test-core 3 4 '((1 :add 3 0 1 0) (2 :sub 3 3 2 0) (3 :return 3 0 1)))))
+  (save-assigned "GENERIC-LINKED" (build-assigned-machine core 954 1 :bank '(2 3 6 7 8))))
+
+(let ((core (rational-core)))
+  (egcl.abi::save-test "RATIONAL-T1" 389 1 2 5 (core-function-operations core))
+  (save-assigned "RATIONAL-T2" (build-assigned-machine core 389 1)))
+
+(let ((core (complex-core)))
+  (egcl.abi::save-test "COMPLEX-T1" 387 1 2 6 (core-function-operations core))
+  (save-assigned "COMPLEX-T2" (build-assigned-machine core 387 1)))
+(let ((core (double-cast-core)))
+  (egcl.abi::save-test "F64-CAST-T1" 385 1 2 6 (core-function-operations core))
+  (save-assigned "F64-CAST-T2" (build-assigned-machine core 385 1)))
+(let ((core (single-cast-core)))
+  (egcl.abi::save-test "F32-CAST-T1" 383 1 2 5 (core-function-operations core))
+  (save-assigned "F32-CAST-T2" (build-assigned-machine core 383 1)))
+(save-assigned "F32-ASSIGNED" (build-assigned-machine (single-core) 43 1))
+(let ((core (single-exit-core)))
+  (egcl.abi::save-test "F32-EXIT-T1" 365 1 4 6 (core-function-operations core))
+  (save-assigned "F32-EXIT-T2" (build-assigned-machine core 365 1 :guard-fixnums t)))
+
+(egcl.abi::save-test "F32-PRESSURE-T1" 366 1 4 8 (core-function-operations (single-pressure-core)))
+(dolist (target '(:x64 :arm64))
+  (dotimes (n 3)
+    (let* ((m (single-pressure-machine target n))
+           (plan (machine-function-assignment m))
+           (bank (assignment-single-bank plan))
+           (hi (first bank)))
+      (flet ((choice (id) (gethash id (assignment-singles plan))))
+        (assert (equal (single-placement-inputs (choice 3))
+                       (make-list 2 :initial-element (or (car (last bank)) 0))))
+        ;; With one register the nearer second result evicts the first.
+        (assert (equal (single-placement-inputs (choice 4))
+                       (list (if (= n 2) hi 0) (or (car (last bank)) 1))))
+        (assert (= 3 (single-placement-loads (choice 7))))
+        (when (eq target :x64) (save-assigned (format nil "F32-PRESSURE-~D" n) m))
+        ;; An old physical copy is invalid after a poll or eviction.
+        (when hi
+          (let ((bad (choice (if (= n 1) 4 7))))
+            (setf (first (single-placement-inputs bad)) hi
+                  (single-placement-loads bad) (logand 2 (single-placement-loads bad))))
+          (allocation-must-fail m plan)))))
+  (let ((m (single-pressure-machine target 1)))
+    (dolist (bad (list '(1) '(3 3) (list (single-register-count target))))
+      (assert (handler-case (progn (assign-machine m :single-bank bad) nil)
+                (error () t))))))
+
+;; Even if the same SSA name reaches both uses, a call can destroy its
+;; raw copy and a join can have multiple incoming register states.
+(dolist (middle '(((2 :call 3 0 0))
+                  ((2 :branch-nil 1 join) (3 :copy 3 1) (4 :label join))))
+  (let* ((core (test-core 2 4 `((1 :single-add 2 0 1) ,@middle
+                                (5 :single-mul 3 2 2) (6 :return 3))))
+         (m (build-assigned-machine core 367 1))
+         (table (assignment-singles (machine-function-assignment m))))
+    (assert (null (single-placement-result (gethash 1 table))))
+    (assert (= 1 (single-placement-loads (gethash 5 table))))))
+
+(egcl.abi::save-test "SPILL-CHAIN-T1" 370 1 10 11 (core-function-operations (spill-chain-core)))
+(save-assigned "SPILL-CHAIN-T2" (spill-chain-machine :x64))
+(egcl.abi::save-test "PREFIX-T1" 372 1 3 5 (core-function-operations (prefix-core)))
+(save-assigned "PREFIX-T2" (prefix-machine :x64))
+
+(dolist (target '(:x64 :arm64))
+  (let* ((m (single-reuse-machine target 4))
+         (plan (machine-function-assignment m))
+         (table (assignment-singles plan))
+         (first (gethash 1 table))
+         (second (gethash 2 table)))
+    (assert (equal (single-placement-inputs second) (reverse (single-placement-inputs first))))
+    (assert (every (lambda (r) (member r (assignment-single-bank plan)))
+                   (single-placement-inputs first)))
+    (assert (equal '(3 0 0 0 3)
+                   (loop for id in '(1 2 3 4 6) collect (single-placement-loads (gethash id table)))))
+    (setf (single-placement-loads first) 1)
+    (allocation-must-fail m plan)
+    (setf (single-placement-loads first) 3
+          (second (single-placement-inputs first)) (first (single-placement-inputs first)))
+    (allocation-must-fail m plan)))
+
+(egcl.abi::save-test "F32-REUSE-T1" 374 1 2 6 (core-function-operations (single-reuse-core)))
+(dotimes (n 5)
+  (save-assigned (format nil "F32-REUSE-~D" n) (single-reuse-machine :x64 n)))
+
+;; Trip counts belong to the original caller. Every cloned guard must
+;; recover its own operands, even for a miss in the inlined child.
+(let* ((root (test-core 3 6 '((1 :constant 3 0) (2 :constant 4 1)
+                              (3 :label head) (4 :poll) (5 :exit-ge 3 0 done)
+                              (6 :aref 5 1 3) (7 :call 2 0 2 5) (8 :add 3 3 4)
+                              (9 :jump head) (10 :label done) (11 :return 2 3 1))))
+       (leaf (test-core 2 2 '((1 :add 0 0 1) (2 :return 0))))
+       (cfg (build-pruned-ssa root 471 1)))
+  (labels ((resolve (def rev)
+             (when (= rev 1) (case def (471 root) (472 leaf))))
+           (job (bin)
+             (let* ((batch `(:egcl-profile 1
+                             (471 1 5 ,egcl.abi::+profile-branch+ 4096 0 (1 4090) (2 6))
+                             (471 1 5 ,egcl.abi::+profile-trips+ 6 0 (,bin 6))
+                             (471 1 7 ,egcl.abi::+profile-call+ 4090 0 (,(1+ (ash 472 32)) 500))
+                             (472 1 1 ,egcl.abi::+profile-tags+ 4090 0 (1 500))))
+                    (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve)))
+               (profiled-inline-job cfg snapshot #'resolve))))
+    (let* ((short (job 1)) (long (job 4)) (machine (inline-job-machine long))
+           (ops (core-function-operations (cfg-core (machine-function-cfg machine)))))
+      (assert (null (cfg-origins (machine-function-cfg (inline-job-machine short)))))
+      (assert (= 4 (count :inline-guard ops :key #'second)))
+      (assert (= 4 (count :guard-add (selected-guards machine) :key #'second)))
+      (assert (= 1 (count :poll ops :key #'second)))
+      (egcl.abi::save-test "GROUP-CALLER" 471 1 3 6 (core-function-operations root))
+      (egcl.abi::save-test "GROUP-LEAF" 472 1 2 2 (core-function-operations leaf))
+      (egcl.abi::save-test "GROUP-NEW" 473 1 2 2 '((1 :sub 0 0 1) (2 :return 0)))
+      (save-body (pathname (second sb-ext:*posix-argv*)) "GROUP-INLINE" (emit-inline-job long)))))

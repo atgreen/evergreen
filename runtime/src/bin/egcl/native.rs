@@ -1,0 +1,1566 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+use egcl_runtime::{
+    abi::SINGLE_TAG,
+    code::Window,
+    data::{character_text, rational_parts},
+    object::{LoadError, verify},
+};
+use std::{
+    env, fs,
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::PathBuf,
+    process::{self, Child, ChildStdin, Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+macro_rules! compiler {
+    ($($path:literal),+) => {
+        concat!(include_str!(concat!(env!("OUT_DIR"), "/abi.lisp")), "\n",
+            $(include_str!(concat!("../../../../compiler/", $path,".lisp")), "\n",)+)
+    }
+}
+
+const COMPILER: &str = compiler!(
+    "core",
+    "template",
+    "bootstrap/world",
+    "bootstrap/literals",
+    "bootstrap/reader",
+    "bootstrap/expand",
+    "bootstrap/environment",
+    "bootstrap/places",
+    "bootstrap/cltl2",
+    "bootstrap/structures",
+    "bootstrap/conditions",
+    "bootstrap/generics",
+    "bootstrap/loop",
+    "bootstrap/control",
+    "bootstrap/packages",
+    "front",
+    "interface",
+    "optimize",
+    "regalloc",
+    "facts",
+    "x64"
+);
+const GRAPH_CHECK: &str = concat!(
+    include_str!("../../../../compiler/cfg.lisp"),
+    "\n",
+    include_str!("../../../../compiler/pruned.lisp"),
+    "\n",
+    include_str!("../../../../compiler/loops.lisp"),
+    "\n",
+    include_str!("../../../../compiler/ranges.lisp"),
+    "\n",
+    include_str!("../../../../compiler/select.lisp"),
+    "\n",
+    include_str!("../../../../compiler/live.lisp"),
+    "\n",
+    include_str!("../../../../compiler/assign.lisp"),
+    "\n(setf *graph-check* #'build-assigned-machine *graph-emitter* #'emit-selected-stack)\n"
+);
+const PREVIEW: &str = concat!(
+    "(in-package #:egcl.xc)\n(defun %require (ok) (assert ok))\n",
+    include_str!("../../../../lisp/numbers.lisp"),
+    include_str!("../../../../lisp/classes.lisp"),
+    include_str!("../../../../lisp/characters.lisp"),
+    include_str!("../../../../lisp/pathnames.lisp"),
+    include_str!("../../../../lisp/case-table.lisp"),
+    include_str!("../../../../lisp/case.lisp"),
+    include_str!("../../../../compiler/preview.lisp")
+);
+const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
+Usage: egcl [--repl [IMAGE [CORE]]]
+       egcl --dump-core IMAGE CORE
+       egcl --image APPLICATION [-- ARG ...]
+       egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
+       egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] --eval FORM
+       egcl --build-cold SOURCE IMAGE
+       egcl [--trace] --rebuild-cold IMAGE SOURCE NEW-IMAGE
+       egcl [--trace] --cold IMAGE LAMBDA [NUMBER ...]
+       egcl [--trace] --cold-file IMAGE SOURCE [NUMBER ...]
+       egcl --version
+Use -- after script or cold-file operands to supply application arguments.
+--profile collects a T1 sample batch on stderr.
+--tier auto starts scripts in T1. Separate calls with --next to promote
+hot definitions between calls. auto-generic disables arithmetic and self-call speculation.
+EGCL_DISABLE_DIRECT_SELF_CALLS=1 retains arithmetic speculation alone in auto.
+EGCL_DISABLE_FRAMELESS_RETURNS=1 keeps the framed early return in auto.
+EGCL_DISABLE_ENTRY_REUSE=1 repeats the full comparison after frame setup in auto.
+EGCL_KEEP_ENTRY_LITERAL=1 stores the entry literal before the tag check in auto.
+EGCL_DENSE_RETURNS=1 initializes and scans the full T2 frame in auto.
+EGCL_DISABLE_ARGUMENT_OFFSETS=1 keeps arithmetic and argument moves separate in auto.
+EGCL_STORE_CALL_RESULTS=1 publishes all primary results to stack homes in auto.
+EGCL_T2_OFFSET selects a byte offset within the page for promotion experiments.
+EGCL_T2_PAIR=ABBA selects configured (A) or default (B) T2 for each --next.
+--disassemble prints installed code for the requested entry without invoking it.
+EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
+Use --tier ssa for fixed homes or --tier allocated for global register assignment.
+Use --tier osr to enter assigned T2 on the third visit to a loop header.
+Default entry MAIN, default tier T1. Both cold modes run Lisp without SBCL.
+The cross-compiler needs SBCL, or the bootstrap Lisp named by EGCL_HOST_LISP.
+Use trusted sources and images only.";
+
+// None means normal completion. An explicit zero must also stop a REPL.
+type Completion = Result<Option<u8>, String>;
+
+fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Option<u8> {
+    if let [tag, code] = values
+        && window.symbol(boundary?) == Some(*tag)
+        && code & 1 == 0
+    {
+        return Some((code >> 1) as u8);
+    }
+    None
+}
+
+fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
+    let mut program = Vec::new();
+    program.extend_from_slice(COMPILER.as_bytes());
+    if cfg!(target_arch = "s390x") {
+        // Replaces the x86-64 T1 templates, object target and specializer.
+        program.extend_from_slice(include_bytes!("../../../../compiler/template-s390x.lisp"));
+        program.push(b'\n');
+        program.extend_from_slice(include_bytes!("../../../../compiler/s390x.lisp"));
+        program.push(b'\n');
+    }
+    if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
+        program.extend_from_slice(GRAPH_CHECK.as_bytes());
+        if cfg!(target_arch = "s390x") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/select-s390x.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-s390x)\n");
+        }
+    }
+    if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
+        if cfg!(target_arch = "s390x") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-s390x)\n");
+        } else {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
+        }
+    }
+    if tier == "T2-osr" {
+        program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
+        if cfg!(target_arch = "s390x") {
+            program.push(b'\n');
+            program.extend_from_slice(include_bytes!("../../../../compiler/osr-s390x.lisp"));
+        }
+    }
+    if profile || adaptive(tier) {
+        program.extend_from_slice(GRAPH_CHECK.as_bytes());
+        if cfg!(target_arch = "s390x") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
+        } else {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
+        }
+        program.extend_from_slice(include_bytes!("../../../../compiler/inline.lisp"));
+        if cfg!(target_arch = "s390x") {
+            program.push(b'\n');
+            program.extend_from_slice(include_bytes!("../../../../compiler/inline-s390x.lisp"));
+        }
+        program.extend_from_slice(include_bytes!("../../../../compiler/profiles.lisp"));
+        program.extend_from_slice(
+            b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
+        );
+        if adaptive(tier) {
+            program.extend_from_slice(b"(setf *profile-receiver* #'serve-hot-entries)\n");
+            for (flag, symbol) in [
+                (
+                    "EGCL_DISABLE_FRAMELESS_RETURNS",
+                    "egcl.abi::*frameless-returns*",
+                ),
+                ("EGCL_DISABLE_ENTRY_REUSE", "egcl.abi::*reuse-entry-test*"),
+                ("EGCL_KEEP_ENTRY_LITERAL", "egcl.abi::*defer-entry-literal*"),
+                ("EGCL_DENSE_RETURNS", "*sparse-return-roots*"),
+                ("EGCL_STORE_CALL_RESULTS", "*register-call-results*"),
+                ("EGCL_DISABLE_ARGUMENT_OFFSETS", "*argument-offsets*"),
+                ("EGCL_DISABLE_DIRECT_SELF_CALLS", "*direct-self-calls*"),
+            ] {
+                if env::var(flag).as_deref() == Ok("1") {
+                    program.extend_from_slice(
+                        format!("(push '{symbol} *profile-controls*)\n").as_bytes(),
+                    );
+                }
+            }
+        }
+    }
+    for (name, source) in [
+        (
+            "condition",
+            include_str!("../../../../lisp/conditions.lisp"),
+        ),
+        (
+            "number",
+            concat!(
+                include_str!("../../../../lisp/numbers.lisp"),
+                "\n",
+                include_str!("../../../../lisp/integers.lisp"),
+                "\n",
+                include_str!("../../../../lisp/floats.lisp")
+            ),
+        ),
+        (
+            "package",
+            concat!(
+                include_str!("../../../../lisp/packages.lisp"),
+                "\n",
+                include_str!("../../../../lisp/pathnames.lisp"),
+                "\n",
+                include_str!("../../../../lisp/system.lisp")
+            ),
+        ),
+        (
+            "mop",
+            concat!(
+                include_str!("../../../../lisp/classes.lisp"),
+                "\n",
+                include_str!("../../../../lisp/characters.lisp"),
+                "\n",
+                include_str!("../../../../lisp/mop.lisp")
+            ),
+        ),
+        ("reader", include_str!("../../../../lisp/reader.lisp")),
+        (
+            "syntax",
+            include_str!("../../../../compiler/bootstrap/reader.lisp"),
+        ),
+        ("input", include_str!("../../../../lisp/input.lisp")),
+        (
+            "stream",
+            concat!(
+                include_str!("../../../../lisp/streams.lisp"),
+                include_str!("../../../../lisp/format.lisp")
+            ),
+        ),
+        (
+            "sequence",
+            concat!(
+                include_str!("../../../../lisp/case-table.lisp"),
+                include_str!("../../../../lisp/case.lisp"),
+                include_str!("../../../../lisp/sequences.lisp"),
+                "\n",
+                include_str!("../../../../lisp/lists.lisp"),
+                "\n",
+                include_str!("../../../../lisp/strings.lisp")
+            ),
+        ),
+        (
+            "vector",
+            concat!(
+                include_str!("../../../../lisp/vectors.lisp"),
+                "\n",
+                include_str!("../../../../lisp/arrays.lisp")
+            ),
+        ),
+        ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
+    ] {
+        let source = source.replace('\\', "\\\\").replace('"', "\\\"");
+        if save {
+            writeln!(
+                program,
+                "(defun egcl.xc::cold-{name}-source () \"{source}\")"
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                program,
+                "(defparameter egcl.xc::*{name}-source* \"{source}\")"
+            )
+            .unwrap();
+        }
+    }
+    if save {
+        program.extend_from_slice(include_bytes!(
+            "../../../../compiler/bootstrap/helpers.lisp"
+        ));
+        program.extend_from_slice(include_bytes!("../../../../compiler/bootstrap/cold.lisp"));
+        program.extend_from_slice(include_bytes!("../../../../compiler/bootstrap/cross.lisp"));
+    } else {
+        // The preview has no separate image. Never bake SBCL's
+        // own version into target macro expansions.
+        if let Some(key) = Window::build_fingerprint(0) {
+            writeln!(
+                program,
+                r#"(setf egcl.xc::*target-runtime* '("{}" "{key}"))"#,
+                env!("CARGO_PKG_VERSION")
+            )
+            .unwrap();
+        }
+        // Preserve the invoking CLI's argv during host macro expansion.
+        program.extend_from_slice(b"(defparameter egcl.xc::*target-argv* '(");
+        for arg in env::args() {
+            let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(program, "\"{escaped}\"").unwrap();
+        }
+        program.extend_from_slice(b"))\n");
+        program.extend_from_slice(PREVIEW.as_bytes());
+    }
+    program
+}
+
+/// A program file removed once the cross-compiler has finished.
+struct TempProgram(PathBuf);
+
+impl Drop for TempProgram {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+type Spawned = (Child, ChildStdin, Option<TempProgram>, std::io::Result<()>);
+
+/// SBCL reads its program from stdin one form at a time. Another host
+/// named by EGCL_HOST_LISP, such as an older EGCL where SBCL has no
+/// port, may buffer its script. It receives the program as a private
+/// file and keeps stdin for the profile batch. Both see the same
+/// program and arguments.
+fn spawn_compiler(
+    args: [&str; 4],
+    providers: &[String],
+    program: &[u8],
+) -> Result<Spawned, String> {
+    let Some(host) = env::var_os("EGCL_HOST_LISP") else {
+        let mut child = Command::new("sbcl")
+            .args(["--script", "/dev/stdin"])
+            .args(args)
+            .args(providers)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot launch SBCL cross-compiler: {e}"))?;
+        let mut input = child.stdin.take().unwrap();
+        let written = input.write_all(program);
+        return Ok((child, input, None, written));
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = env::temp_dir().join(format!("egcl-xc-{}-{nanos}.lisp", process::id()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("cannot create cross-compiler program: {e}"))?;
+    let file = TempProgram(path);
+    // Mark a non-target EGCL as :EGCL-HOST before any compiler source.
+    let prelude = include_bytes!("../../../../compiler/bootstrap/legacy-host.lisp");
+    fs::write(&file.0, [prelude.as_slice(), b"\n", program].concat())
+        .map_err(|e| format!("cannot write cross-compiler program: {e}"))?;
+    let mut child = Command::new(&host)
+        .arg(&file.0)
+        .arg("--")
+        .args(args)
+        .args(providers)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot launch cross-compiler host {}: {e}", host.display()))?;
+    let input = child.stdin.take().unwrap();
+    Ok((child, input, Some(file), Ok(())))
+}
+
+fn compile_and_run(
+    args: [&str; 4],
+    providers: &[String],
+    argv: &[String],
+    trace: bool,
+    profile: bool,
+) -> Completion {
+    cross_compile(args, providers, argv, trace, profile, None)
+}
+
+const COLD_MAGIC: &[u8] = b"EGCL-COLD\x04";
+
+fn cross_compile(
+    args: [&str; 4],
+    providers: &[String],
+    argv: &[String],
+    trace: bool,
+    profile: bool,
+    save: Option<&str>,
+) -> Completion {
+    let program = compiler_program(args[3], profile, save.is_some());
+    let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
+    // In profile mode the compiler closes its output after the unit and
+    // waits for a single batch on stdin. Closing input on every error path
+    // also releases the child when verification or entry fails.
+    let compile_exit = |bytes: &[u8]| match bytes {
+        [b'E', b'X', b'I', b'T', status] => Some(*status),
+        _ => None,
+    };
+    let run = if adaptive(args[3]) && written.is_ok() {
+        let mut pipe = std::io::BufReader::new(child.stdout.take().unwrap());
+        Some(auto::start(&mut input, &mut pipe, argv, trace))
+    } else if profile && written.is_ok() {
+        let mut bytes = Vec::new();
+        Some(
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|_| match compile_exit(&bytes) {
+                    Some(status) => Ok(Some(status)),
+                    None => execute(
+                        &bytes,
+                        args[3],
+                        argv,
+                        trace,
+                        Some(Profile::Report(&mut input)),
+                        false,
+                        None,
+                    ),
+                }),
+        )
+    } else {
+        None
+    };
+    drop(input);
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(if output.status.code() == Some(1) {
+            String::new()
+        } else {
+            format!("compiler exited with {}", output.status)
+        });
+    }
+    written.map_err(|e| e.to_string())?;
+    if let Some(status) = compile_exit(&output.stdout) {
+        return Ok(Some(status));
+    }
+    if let Some(path) = save {
+        return save_cold(path, &output.stdout).map(|_| None);
+    }
+    run.unwrap_or_else(|| {
+        execute(
+            &output.stdout,
+            args[3],
+            argv,
+            trace,
+            None,
+            args[0].starts_with("--list-"),
+            None,
+        )
+    })
+}
+
+struct Reader<'a>(&'a [u8]);
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        self.0
+            .split_off(..n)
+            .ok_or_else(|| "truncated compiler output".into())
+    }
+    fn word(&mut self) -> Result<usize, String> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()) as usize)
+    }
+    fn blob(&mut self) -> Result<&'a [u8], String> {
+        let n = self.word()?;
+        self.take(n)
+    }
+    fn string(&mut self) -> Result<&'a str, String> {
+        std::str::from_utf8(self.blob()?).map_err(|e| e.to_string())
+    }
+    fn name(&mut self) -> Result<(String, &'a str), String> {
+        let size = self.word()?;
+        if size == u32::MAX as usize {
+            let name = self.string()?;
+            return Ok((format!("#:{name}"), name));
+        }
+        let package = std::str::from_utf8(self.take(size)?).map_err(|e| e.to_string())?;
+        let name = self.string()?;
+        Ok((
+            match package {
+                "KEYWORD" => format!(":{name}"),
+                "COMMON-LISP" | "COMMON-LISP-USER" => name.to_string(),
+                _ => format!("{package}::{name}"),
+            },
+            name,
+        ))
+    }
+}
+
+fn number(w: &mut Window, s: &str) -> Result<usize, String> {
+    let invalid = || format!("invalid or out-of-range numeric argument {s}");
+    if s.contains(['d', 'D']) {
+        let value = s
+            .replace(['d', 'D'], "e")
+            .parse::<f64>()
+            .map_err(|_| invalid())?;
+        if !value.is_finite() {
+            return Err(invalid());
+        }
+        return w
+            .conses
+            .double(value)
+            .ok_or_else(|| "double allocation failed".into());
+    }
+    if s.contains(['.', 'e', 'E', 'f', 'F']) {
+        let value = s
+            .replace(['f', 'F'], "e")
+            .parse::<f32>()
+            .map_err(|_| invalid())?;
+        if !value.is_finite() {
+            return Err(invalid());
+        }
+        return Ok(((value.to_bits() as usize) << 32) | SINGLE_TAG as usize);
+    }
+    let (a, b) = s.split_once('/').unwrap_or((s, "1"));
+    a.parse()
+        .ok()
+        .zip(b.parse().ok())
+        .and_then(|(n, d)| w.numbers.rational(n, d))
+        .ok_or_else(invalid)
+}
+
+fn display(w: &Window, v: usize, depth: usize) -> Result<String, String> {
+    if depth > 128 {
+        return Err("result nesting exceeds preview printer limit".into());
+    }
+    if let Some(ch) = character_text(v, true) {
+        return Ok(ch);
+    }
+    if v == w.conses.nil() {
+        return Ok("NIL".into());
+    }
+    if let Some((a, mut d)) = w.conses.fields(v) {
+        let mut out = format!("({}", display(w, a, depth + 1)?);
+        let mut seen = std::collections::HashSet::from([v]);
+        while d != w.conses.nil() {
+            if !seen.insert(d) {
+                return Err("circular list exceeds preview printer support".into());
+            }
+            if let Some((head, tail)) = w.conses.fields(d) {
+                out.push(' ');
+                out.push_str(&display(w, head, depth + 1)?);
+                d = tail;
+            } else {
+                out.push_str(" . ");
+                out.push_str(&display(w, d, depth + 1)?);
+                break;
+            }
+        }
+        out.push(')');
+        return Ok(out);
+    }
+    if let Some(name) = w.pinned_symbol_text(v) {
+        return Ok(name.to_owned());
+    }
+    if let Some(name) = w.dynamic_symbol_text(v) {
+        return Ok(name);
+    }
+    if let Some(text) = w.string_value(v) {
+        return Ok(format!(
+            "\"{}\"",
+            text.replace('\\', "\\\\").replace('"', "\\\"")
+        ));
+    }
+    // Only trusted native results are passed here. The owning window
+    // keeps the tagged numeric arena live until printing completes.
+    if v as u32 == SINGLE_TAG {
+        return Ok(format!("{:?}", f32::from_bits((v >> 32) as u32)));
+    }
+    if let Some(bits) = unsafe { egcl_runtime::data::double_bits(v) } {
+        let value = format!("{:?}", f64::from_bits(bits));
+        return Ok(if value.contains('e') {
+            value.replace('e', "d")
+        } else {
+            format!("{value}d0")
+        });
+    }
+    match unsafe { rational_parts(v) } {
+        Some((n, 1)) => Ok(n.to_string()),
+        Some((n, d)) => Ok(format!("{n}/{d}")),
+        None => Err("unsupported result type".into()),
+    }
+}
+
+fn load_error(e: LoadError) -> String {
+    format!("invalid native unit: {e:?}")
+}
+
+// The z/Architecture decoder is plain Rust, so its tests run anywhere.
+#[path = "listing_s390x.rs"]
+#[cfg_attr(not(target_arch = "s390x"), allow(dead_code))]
+mod listing_s390x;
+
+// The same listing as on x86-64, from the s390x decoder.
+#[cfg(target_arch = "s390x")]
+fn disassemble(
+    w: &Window,
+    id: usize,
+    name: &str,
+    tier: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let bytes = w.text(id).ok_or("missing installed text")?;
+    let meta = w.metadata(id).ok_or("missing installed metadata")?;
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for &pc in &meta.polls {
+        notes.entry(pc).or_default().push("poll".into());
+    }
+    for &pc in &meta.returns {
+        notes.entry(pc).or_default().push("return".into());
+    }
+    for point in &meta.resumes {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("resume {:?} {}", point.phase, point.operation));
+    }
+    for point in &meta.osr_entries {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("OSR {}", point.operation));
+    }
+    let mut write = || -> std::io::Result<()> {
+        writeln!(output, "; {name} {tier} s390x ({} bytes)", bytes.len())?;
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let mut tags = notes.remove(&(offset as u32)).unwrap_or_default();
+            let Some(insn) = listing_s390x::decode(bytes, offset) else {
+                for byte in &bytes[offset..] {
+                    writeln!(output, "  .byte 0x{byte:02x}")?;
+                }
+                break;
+            };
+            if let Some(target) = insn.target
+                && (0..bytes.len() as i64).contains(&target)
+            {
+                tags.push(format!("-> +{target:04x}"));
+            }
+            write!(output, "  +{offset:04x}:  {}", insn.text)?;
+            if !tags.is_empty() {
+                write!(output, "    ; {}", tags.join(", "))?;
+            }
+            writeln!(output)?;
+            offset += insn.len;
+        }
+        Ok(())
+    };
+    write().map_err(|e| e.to_string())
+}
+
+// Adapted from Evergreen c0926876 format_native_listing. Use verified
+// maps instead of recognizing deoptimization stubs from opcode patterns.
+#[cfg(target_arch = "x86_64")]
+fn disassemble(
+    w: &Window,
+    id: usize,
+    name: &str,
+    tier: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
+    use iced_x86::{Decoder, DecoderOptions, Formatter, NasmFormatter, OpKind};
+    use std::collections::BTreeMap;
+    let bytes = w.text(id).ok_or("missing installed text")?;
+    let meta = w.metadata(id).ok_or("missing installed metadata")?;
+    let base = bytes.as_ptr() as u64;
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for &pc in &meta.polls {
+        notes.entry(pc).or_default().push("poll".into());
+    }
+    for (index, &pc) in meta.returns.iter().enumerate() {
+        let note = match meta.return_masks.get(index) {
+            Some(mask) => format!("return roots={mask:#x}"),
+            None => "return".into(),
+        };
+        notes.entry(pc).or_default().push(note);
+    }
+    for point in &meta.resumes {
+        let row = notes.entry(point.pc).or_default();
+        row.push(format!("resume {:?} {}", point.phase, point.operation));
+        if let Some(reg) = point.primary_register {
+            row.push(format!(
+                "primary={:?}",
+                iced_x86::Register::RAX + u32::from(reg)
+            ));
+        }
+    }
+    for point in &meta.osr_entries {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("OSR {}", point.operation));
+    }
+    let mut decoder = Decoder::with_ip(64, bytes, base, DecoderOptions::NONE);
+    let mut formatter = NasmFormatter::new();
+    let mut line = String::new();
+    let mut write = || -> std::io::Result<()> {
+        writeln!(output, "; {name} {tier} x86-64 ({} bytes)", bytes.len())?;
+        while decoder.can_decode() {
+            let insn = decoder.decode();
+            let offset = (insn.ip() - base) as u32;
+            let mut tags = notes.remove(&offset).unwrap_or_default();
+            line.clear();
+            if insn.is_invalid() {
+                for byte in &bytes[offset as usize..decoder.position()] {
+                    writeln!(output, "  db 0x{byte:02x}")?;
+                }
+                continue;
+            }
+            formatter.format(&insn, &mut line);
+            if insn.op0_kind() == OpKind::NearBranch64
+                && let Some(target) = insn.near_branch_target().checked_sub(base)
+                && target < bytes.len() as u64
+            {
+                tags.push(format!("-> +{target:04x}"));
+            }
+            write!(output, "  +{offset:04x}:  {line}")?;
+            if !tags.is_empty() {
+                write!(output, "    ; {}", tags.join(", "))?;
+            }
+            writeln!(output)?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| e.to_string())
+}
+
+#[path = "application.rs"]
+mod application;
+
+enum Image<'a> {
+    Interactive(Interactive<'a>),
+    File,
+    Application(application::Restore),
+}
+
+struct Interactive<'a> {
+    window: &'a mut Window,
+    initialized: bool,
+    installed: &'a mut bool,
+    transcript: Option<usize>,
+    restore: Option<&'a mut std::fs::File>,
+}
+
+#[path = "auto.rs"]
+mod auto;
+
+fn adaptive(tier: &str) -> bool {
+    matches!(tier, "auto" | "auto-generic")
+}
+
+enum Profile<'a> {
+    Report(&'a mut dyn Write),
+    Auto(auto::Owner<'a>),
+}
+
+fn execute(
+    bytes: &[u8],
+    tier: &str,
+    args: &[String],
+    trace: bool,
+    mut profile: Option<Profile<'_>>,
+    listing: bool,
+    image: Option<Image<'_>>,
+) -> Completion {
+    // One compiler per CLI process. The nested file execution and REPL
+    // windows inherit the image identity, never a hash of the user's file.
+    static COMPILER_ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let (image, mut application, can_save) = match image {
+        Some(Image::Application(app)) => (None, Some(app), true),
+        Some(Image::File) => (None, None, true),
+        Some(Image::Interactive(i)) => (Some(i), None, false),
+        None => (None, None, false),
+    };
+    if let Some(app) = &application {
+        let _ = COMPILER_ID.set(app.compiler);
+    }
+    let implicit = tier == "auto-core";
+    let repl = implicit || matches!(tier, "repl" | "dump-core");
+    let dump = tier == "dump-core";
+    let rebuild = tier == "rebuild-cold";
+    let file = rebuild || tier == "cold-file";
+    let cold = repl || file || tier == "cold";
+    if cold {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut hash = DefaultHasher::new();
+        hash.write(bytes);
+        let _ = COMPILER_ID.set(hash.finish());
+    }
+    let tier = if cold { "T1" } else { tier };
+    let automatic = matches!(profile, Some(Profile::Auto(_)));
+    let mut calls = args.split(|arg| automatic && arg == "--next");
+    let args = calls.next().unwrap();
+    let mut input = Reader(bytes);
+    let count = input.word()?;
+    let entry = input.word()?;
+    if entry >= count {
+        return Err("invalid entry index".into());
+    }
+    let mut symbols = Vec::new();
+    let mut bare_names = Vec::new();
+    let mut links = Vec::new();
+    for index in 0..input.word()? {
+        let (printed, bare) = input.name()?;
+        symbols.push(printed);
+        bare_names.push(bare);
+        for writer in [false, true] {
+            if let Some(slot) = input.word()?.checked_sub(1) {
+                links.push((index, slot as u32, writer));
+            }
+        }
+    }
+    let features = input.word()?;
+    let handlers = input.word()?.checked_sub(1);
+    let unhandled = input.word()?.checked_sub(1);
+    let keywords = (0..input.word()?)
+        .map(|_| input.word())
+        .collect::<Result<Vec<_>, _>>()?;
+    let strings = (0..input.word()?)
+        .map(|_| input.string())
+        .collect::<Result<Vec<_>, _>>()?;
+    let root_count = input.word()?;
+    let graph_words = input.word()?;
+    let graph = input
+        .take(graph_words * 8)?
+        .chunks_exact(8)
+        .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+        .collect::<Vec<_>>();
+    if input.word()? != 0 {
+        return Err("obsolete native unit with external FORMAT plans".into());
+    }
+    let mut baseline = Vec::new();
+    let mut variants = Vec::new();
+    let mut names = Vec::new();
+    let mut allocation = 0;
+    for slot in 0..count {
+        let (name, _) = input.name()?;
+        allocation |= input.word()?;
+        let body = verify(input.blob()?).map_err(load_error)?;
+        let counts = body.argument_counts();
+        let argc = if cold {
+            if repl || (file && !rebuild) {
+                3
+            } else {
+                1 + usize::from(file)
+            }
+        } else {
+            args.len()
+        };
+        if application.is_none() && !listing && slot == entry && !counts.contains(&(argc as u32)) {
+            let expected = if counts.start() == counts.end() {
+                counts.start().to_string()
+            } else {
+                format!("{} to {}", counts.start(), counts.end())
+            };
+            return Err(format!("{name} expects {expected} arguments, got {}", argc));
+        }
+        names.push(name);
+        baseline.push(body);
+        if tier != "T1" && (tier != "T2-osr" || slot == entry) {
+            variants.push((slot, verify(input.blob()?).map_err(load_error)?));
+        }
+    }
+    if !input.0.is_empty() {
+        return Err("trailing compiler output".into());
+    }
+    let mut local;
+    let interactive = image.is_some();
+    let first = image.as_ref().is_none_or(|current| !current.initialized);
+    let mut restore = None;
+    let mut feedback = None;
+    // A saved application can host the same compiler as a cold window.
+    // Select the nursery before linking, since restore inherits its budgets.
+    let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
+    let (w, mut bodies) = if let Some(current) = image {
+        let w = current.window;
+        restore = current.restore;
+        feedback = Some((current.installed, current.transcript));
+        if w.symbol(symbols.len().saturating_sub(1)).is_none() {
+            return Err("interactive symbol limit reached".into());
+        }
+        let ids = w
+            .extend_interactive(baseline, &strings, root_count, &graph)
+            .map_err(load_error)?;
+        (w, ids)
+    } else {
+        let link = if cold || resident {
+            Window::link_compiler
+        } else {
+            Window::link_with_graph
+        };
+        local = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
+        (&mut local, (0..count).collect())
+    };
+    for (&id, name) in bodies.iter().zip(&names) {
+        w.name_body(id, name);
+    }
+    for (symbol, slot, writer) in links {
+        w.link_function(symbol, slot, writer).map_err(load_error)?;
+    }
+    let worker = application.as_ref().is_some_and(|app| app.worker.is_some());
+    let mode = env::var("EGCL_AUTO_T2").ok();
+    let background = application.as_ref().is_some_and(|app| app.repl)
+        && matches!(mode.as_deref(), Some("background" | "adaptive"));
+    // SAFETY: only the application invokes bridges. Process environment
+    // mutation is restricted to single-threaded CLI configurations.
+    if !worker {
+        if !unsafe { w.configure_bridges() } && !background {
+            unsafe { w.enable_environment_writes() };
+        }
+        w.enable_directory_changes();
+        w.enable_directory_removal();
+        w.enable_directory_creation();
+        w.enable_file_output();
+        w.enable_file_management();
+        w.enable_subprocesses();
+    }
+    w.set_compiler_id(COMPILER_ID.get().copied().unwrap_or_default());
+    w.install_symbol_names(&symbols, &bare_names);
+    if first {
+        if let Some(index) = handlers {
+            w.initialize_symbol_list(index, &[]).map_err(load_error)?;
+        }
+        w.initialize_symbol_list(features, &keywords)
+            .map_err(load_error)?;
+    }
+    let mut guarded = 0;
+    // Guards refer to the original callable even when its entry changes.
+    // Forward references therefore need no installation order.
+    for (slot, obj) in variants {
+        let mut dependencies = Vec::new();
+        for def in obj.guard_definitions() {
+            let dep = def.checked_sub(1).ok_or("invalid guard")?;
+            if dep as usize >= count {
+                return Err("unknown guard dependency".into());
+            }
+            dependencies.push((dep, dep as usize));
+            guarded += 1;
+        }
+        guarded += obj.frame_exits();
+        let job = w
+            .begin_compilation(slot as u32, slot, &dependencies)
+            .map_err(load_error)?;
+        let id = w.install_compilation(&job, obj).map_err(load_error)?;
+        if tier != "T2-osr" {
+            w.promote(job, id).map_err(load_error)?;
+        }
+        bodies[slot] = id;
+    }
+    if resident {
+        w.enable_compiler().map_err(load_error)?;
+    }
+    let mut resident_tiering = None;
+    let entry = if let Some(app) = &mut application {
+        let start = app.restore(w, count)?;
+        if let Some(worker) = app.worker.take() {
+            return worker.run(w, &names);
+        }
+        if app.repl && (background || mode.as_deref() == Some("1")) {
+            if env::var_os("EGCL_FORCE_T2").is_some() {
+                return Err("choose either EGCL_AUTO_T2 or EGCL_FORCE_T2".into());
+            }
+            resident_tiering = Some(application::ResidentTiering::new(
+                w,
+                &names,
+                background,
+                mode.as_deref() == Some("adaptive"),
+            )?);
+        }
+        if let Ok(request) = env::var("EGCL_FORCE_T2") {
+            application::force_t2(w, &names, &request)?;
+        }
+        start
+    } else {
+        entry
+    };
+    let selected = bodies[entry];
+    if listing {
+        return disassemble(w, selected, &names[entry], tier, std::io::stdout().lock())
+            .map(|_| None);
+    }
+    if trace {
+        eprintln!("old-cons-capacity={}", w.conses.old_capacity_bytes());
+        let tier = if tier == "T2-stack" {
+            "T2 mode=stack"
+        } else if tier == "T2-assigned" {
+            "T2 mode=assigned"
+        } else if tier == "T2-osr" {
+            "T1 mode=osr"
+        } else {
+            tier
+        };
+        eprintln!(
+            "tier={tier} entry={} definitions={count} guards={guarded} entry-bytes={}",
+            names[entry],
+            w.text(selected).unwrap().len()
+        );
+    }
+    if repl {
+        w.enable_compiler().map_err(load_error)?;
+        if dump {
+            return repl::dump(w, entry, &args[0]).map(|_| None);
+        }
+        return repl::run(w, entry, unhandled, &args[0], implicit);
+    }
+    if let Some(file) = restore {
+        use std::io::Seek;
+        let extra = unsafe { w.restore_window(file) }?;
+        if !extra.is_empty()
+            || file.stream_position().map_err(|e| e.to_string())?
+                != file.metadata().map_err(|e| e.to_string())?.len()
+        {
+            return Err("trailing core contents".into());
+        }
+        return Ok(None);
+    }
+    let mut current = args;
+    let mut repl_step = 1;
+    let values = loop {
+        let args = current;
+        let argv = if cold {
+            w.enable_compiler().map_err(load_error)?;
+            let source = args.first().ok_or("missing lambda expression")?;
+            let mut input = vec![w.conses.string(source).ok_or("source allocation failed")?];
+            if rebuild {
+                input.push(1 << 1);
+            } else if file {
+                for name in &args[1..3] {
+                    input.push(
+                        w.conses
+                            .string(name)
+                            .ok_or("source pathname allocation failed")?,
+                    );
+                }
+            }
+            input
+        } else if resident_tiering.is_some() {
+            vec![repl_step << 1]
+        } else {
+            args.iter()
+                .map(|s| number(w, s))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let started = trace.then(|| (std::time::Instant::now(), process_cpu_ns()));
+        // The trusted entry owns all live argument roots during invocation.
+        let result = unsafe {
+            if let Some(owner) = resident_tiering.as_mut().filter(|owner| owner.live()) {
+                w.invoke_live(
+                    entry,
+                    &argv,
+                    owner,
+                    env::var("EGCL_GC_STRESS").as_deref() == Ok("1"),
+                )
+            } else if cold {
+                w.invoke_compiler(entry, &argv)
+            } else if interactive {
+                w.invoke_with_strings(selected, &argv, &mut [])
+            } else if tier == "T2-osr" {
+                let site = w
+                    .metadata(entry)
+                    .unwrap()
+                    .osr_sources
+                    .first()
+                    .ok_or("missing OSR header")?
+                    .operation;
+                let (out, stats) = w
+                    .invoke_osr(entry, &argv, selected, site, 3)
+                    .map_err(load_error)?;
+                if trace {
+                    eprintln!(
+                        "osr-site={site} osr-visits={} osr-entries={} osr-refusal={:?}",
+                        stats.visits, stats.entries, stats.refused
+                    );
+                }
+                out
+            } else {
+                match allocation {
+                    _ if env::var("EGCL_GC_STRESS").as_deref() == Ok("1") => {
+                        w.invoke_values(entry, &argv, Some(&mut []))
+                    }
+                    0 => w.invoke_values(entry, &argv, None),
+                    2 => w.invoke_with_strings(entry, &argv, &mut []),
+                    _ => w.invoke_allocating(entry, &argv),
+                }
+            }
+        };
+        if let Some((started, cpu)) = started {
+            let elapsed = started.elapsed().as_nanos();
+            let used = process_cpu_ns() - cpu;
+            eprintln!("invoke-ns={elapsed} invoke-cpu-ns={used}");
+            if let Some((count, collections, moves)) = w.helper_stats() {
+                eprintln!(
+                    "helpers={count} helper-collections={collections} helper-root-moves={moves}"
+                );
+            }
+            eprintln!(
+                "deoptimizations={} format-parses={}",
+                w.last_deopts,
+                w.format_parses()
+            );
+            eprintln!(
+                "string-moves={} string-bytes={}",
+                w.conses.string_moves(),
+                w.conses.string_bytes()
+            );
+        }
+        if let Some(owner) = &mut resident_tiering
+            && matches!(&result, Ok(v) if v.as_slice() == [1 << 1])
+        {
+            owner.promote(w, &names);
+            repl_step = 2;
+            continue;
+        }
+        if application.is_some() {
+            use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
+            if let Ok(target) = env::var("EGCL_PROFILE_TAGS") {
+                for (slot, name) in names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, name)| **name == target)
+                {
+                    let meta = w.metadata(slot).ok_or("missing profile metadata")?;
+                    let rows = w.arithmetic_profile_batch(meta.definition, meta.revision);
+                    eprintln!("T1-tags\t{name:?}\t{rows}");
+                }
+            }
+            for (site, counts) in w.drain_profiles() {
+                let kind = match site.kind {
+                    PROFILE_ENTRY => "entry",
+                    PROFILE_BACKEDGE => "backedge",
+                    _ => continue,
+                };
+                if counts.heat != 0 {
+                    let name = &names[site.definition as usize - 1];
+                    eprintln!(
+                        "T1\t{}\t{}\t{}\t{kind}\t{}\t{name:?}",
+                        site.definition, site.revision, site.operation, counts.heat
+                    );
+                }
+            }
+        }
+        if let Some(Profile::Report(sink)) = &mut profile {
+            let batch = w.drain_profile_batch();
+            eprintln!("{batch}");
+            writeln!(sink, "{batch}").map_err(|e| e.to_string())?;
+        }
+        let feedback_silent = matches!(feedback, Some((_, None)));
+        if let Some((installed, transcript)) = feedback.take() {
+            *installed = true;
+            if let Some(transcript) = transcript
+                && result.is_ok()
+                && let Some(text) = w.global_string(transcript)
+            {
+                print!("{text}");
+            }
+        }
+        let values = result.map_err(|code| {
+            if code == 8
+                && trace
+                && let Some(control) = w.failed_format_control()
+            {
+                eprintln!("failed-format-control={control:?}");
+            }
+            match code {
+                1 => "wrong argument count",
+                2 => "type error",
+                3 => "storage exhausted",
+                4 => "numeric error",
+                5 => "invalid control transfer",
+                7 => "unbound special variable",
+                8 => "unsupported FORMAT destination, directive or argument",
+                9 => "undefined function",
+                _ => "unhandled transfer",
+            }
+            .to_string()
+        })?;
+        if let Some(status) = exit_status(w, unhandled, &values) {
+            return Ok(Some(status));
+        }
+        if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
+            && w.symbol(index) == Some(*tag)
+        {
+            if !can_save {
+                return Err("save-lisp-and-die requires a native --cold-file unit".into());
+            }
+            let name = w.string_value(*path).ok_or("invalid image path")?;
+            let start = w.image_entry(*resume).ok_or("invalid image entry")?;
+            application::save(
+                w,
+                &name,
+                *executable != w.conses.nil(),
+                bytes,
+                *COMPILER_ID.get().unwrap(),
+                start,
+            )?;
+            return Ok(Some(0));
+        }
+        if let (Some(index), [tag, class, detail]) = (unhandled, values.as_slice())
+            && w.symbol(index) == Some(*tag)
+        {
+            let class = display(w, *class, 0)?;
+            let message = w
+                .string_value(*detail)
+                .map_or(String::new(), |s| format!(": {s}"));
+            return Err(format!("unhandled {class}{message}"));
+        }
+        if let Some(next) = calls.next() {
+            for v in values {
+                println!("{}", display(w, v, 0)?);
+            }
+            let Some(Profile::Auto(owner)) = &mut profile else {
+                unreachable!()
+            };
+            if !w
+                .metadata(entry)
+                .unwrap()
+                .arity
+                .contains(&(next.len() as u32))
+            {
+                return Err("wrong argument count".into());
+            }
+            owner.promote(w, &names, trace)?;
+            current = next;
+        } else {
+            break (values, feedback_silent);
+        }
+    };
+    let (values, feedback_silent) = values;
+    // Linked lambdas need the same package and symbol bindings as files.
+    // Standalone bodies and the bootstrap probes use the six-value ABI.
+    if file || (cold && values.len() == 1) {
+        let [fields] = values.as_slice() else {
+            return Err("invalid cold unit".into());
+        };
+        let unit = cold_unit(w, *fields)?;
+        if rebuild {
+            return save_cold(&args[1], &unit).map(|_| None);
+        }
+        return execute(
+            &unit,
+            "T1",
+            if file { &args[3..] } else { &args[1..] },
+            trace,
+            None,
+            false,
+            Some(Image::File),
+        );
+    }
+    if cold {
+        return run_cold(w, &values, &args[1..], trace).map(|_| None);
+    }
+    if interactive && feedback_silent {
+        return Ok(None);
+    }
+    for v in values {
+        println!("{}", display(w, v, 0)?);
+    }
+    Ok(None)
+}
+
+fn save_cold(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let mut file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+    file.write_all(COLD_MAGIC)
+        .and_then(|_| file.write_all(bytes))
+        .map_err(|e| e.to_string())
+}
+
+// The compiler owns the unit schema. Keep strings and code in their
+// original pools until the final transfer to the byte stream.
+fn cold_unit(w: &Window, fields: usize) -> Result<Vec<u8>, String> {
+    let elements = |v| (0..).map_while(move |i| w.conses.element(v, i));
+    let mut out = Vec::new();
+    let mut bodies = 0;
+    for field in elements(fields) {
+        if field & 1 == 0 {
+            let word = u32::try_from(field >> 1).map_err(|_| "invalid cold word")?;
+            out.extend(word.to_le_bytes());
+        } else if let Some(text) = w.string_value(field) {
+            let len = u32::try_from(text.len()).map_err(|_| "cold string too long")?;
+            out.extend(len.to_le_bytes());
+            out.extend(text.as_bytes());
+        } else {
+            let start = out.len();
+            out.extend([0; 4]);
+            for byte in elements(field) {
+                if byte & 1 != 0 || byte > 510 {
+                    return Err("invalid emitted octet".into());
+                }
+                out.push((byte >> 1) as u8);
+            }
+            let bytes = &out[start + 4..];
+            let len = u32::try_from(bytes.len()).map_err(|_| "cold object too long")?;
+            bodies += 1;
+            verify(bytes).map_err(load_error)?;
+            out[start..start + 4].copy_from_slice(&len.to_le_bytes());
+        }
+    }
+    if bodies == 0 {
+        return Err("empty cold unit".into());
+    }
+    Ok(out)
+}
+
+// Both stages execute trusted native code. The verifier checks the object
+// contract, not the safety of arbitrary instructions supplied by a file.
+fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> Result<(), String> {
+    let &[code, symbols, strings, roots, edges, entry] = result else {
+        return Err("invalid cold compiler result".into());
+    };
+    // No further managed calls in the compiler window. Copy its returned
+    // vectors into the same linker input used by the cross-compiler.
+    let elements = |v| (0..).map_while(move |i| w.conses.element(v, i));
+    let word = |v: usize| {
+        if v & 1 != 0 || v >> 1 > u32::MAX as usize {
+            return Err("invalid cold compiler word");
+        }
+        Ok((v >> 1) as u32)
+    };
+    let entry = word(entry)? as usize;
+    let bytes = elements(code)
+        .map(|body| {
+            elements(body)
+                .map(|v| u8::try_from(word(v)?).map_err(|_| "invalid emitted octet"))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let names = elements(symbols)
+        .map(|v| display(w, v, 0))
+        .collect::<Result<Vec<_>, _>>()?;
+    let strings = elements(strings)
+        .map(|v| w.string_value(v).ok_or("invalid cold string"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut graph = Vec::new();
+    let mut halves = elements(edges);
+    while let Some(low) = halves.next() {
+        let high = halves.next().ok_or("truncated literal edge")?;
+        graph.push(u64::from(word(low)?) | u64::from(word(high)?) << 32);
+    }
+    let objects = bytes
+        .iter()
+        .map(|body| verify(body).map_err(load_error))
+        .collect::<Result<Vec<_>, _>>()?;
+    let main = objects.get(entry).ok_or("invalid cold entry")?;
+    if !main.argument_counts().contains(&(operands.len() as u32)) {
+        return Err("wrong entry argument count".into());
+    }
+    let strings = strings.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut target = Window::link_with_graph(
+        objects,
+        names.len(),
+        &strings,
+        word(roots)? as usize,
+        &graph,
+    )
+    .map_err(load_error)?;
+    let bare = names
+        .iter()
+        .map(|s| s.rsplit(':').next().unwrap())
+        .collect::<Vec<_>>();
+    target.install_symbol_names(&names, &bare);
+    let arguments = operands
+        .iter()
+        .map(|s| number(&mut target, s))
+        .collect::<Result<Vec<_>, _>>()?;
+    if trace {
+        eprintln!(
+            "cold T1 installed {} bytes in {} bodies",
+            bytes.iter().map(Vec::len).sum::<usize>(),
+            bytes.len()
+        );
+    }
+    // SAFETY: The trusted T1 output uses the same verified ABI. The input
+    // values are immediate integers or pinned ratios in this window.
+    let values = unsafe { target.invoke_allocating(entry, &arguments) }
+        .map_err(|code| format!("entry invocation failed ({code})"))?;
+    for value in values {
+        println!("{}", display(&target, value, 0)?);
+    }
+    Ok(())
+}
+
+#[path = "repl.rs"]
+mod repl;
+
+fn process_cpu_ns() -> u64 {
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, out: *mut [i64; 2]) -> i32;
+    }
+    let mut ts = [0; 2];
+    // Linux 64-bit timespec is two signed 64-bit fields.
+    assert_eq!(unsafe { clock_gettime(2, &mut ts) }, 0);
+    (ts[0] * 1_000_000_000 + ts[1]) as u64
+}
+
+pub(super) fn run() -> Completion {
+    let mut runtime = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+    if let Some((offset, repl)) =
+        Window::application_footer(&mut runtime).map_err(|e| e.to_string())?
+        && (!repl || env::args_os().len() == 1 || env::args_os().skip(1).eq(["--repl"]))
+    {
+        return application::start(runtime, offset, repl);
+    }
+    let mut args = env::args().skip(1);
+    if env::args().nth(1).as_deref() == Some("--image") {
+        let path = args.nth(1).ok_or("missing application image")?;
+        return application::start(
+            std::fs::File::open(path).map_err(|e| e.to_string())?,
+            0,
+            false,
+        );
+    }
+    if args.len() == 0
+        || matches!(
+            env::args().nth(1).as_deref(),
+            Some("--repl" | "--dump-core")
+        )
+    {
+        let dump = args.next().as_deref() == Some("--dump-core");
+        if dump && args.len() != 2 {
+            return Err("usage: egcl --dump-core IMAGE CORE".into());
+        }
+        let image = args.next().unwrap_or_else(|| "build/compiler.cold".into());
+        let mut cores: Vec<_> = args.collect();
+        if cores.len() > 1 {
+            return Err("usage: egcl --repl [IMAGE [CORE]]".into());
+        }
+        let bytes = std::fs::read(&image).map_err(|e| format!("{image}: {e}"))?;
+        let unit = bytes.strip_prefix(COLD_MAGIC).ok_or("invalid cold image")?;
+        let implicit = cores.is_empty();
+        if implicit {
+            cores.push(format!("{image}.core"));
+        }
+        return execute(
+            unit,
+            if dump {
+                "dump-core"
+            } else if implicit {
+                "auto-core"
+            } else {
+                "repl"
+            },
+            &cores,
+            false,
+            None,
+            false,
+            None,
+        );
+    }
+    let mut tier = "T1";
+    let mut providers = Vec::new();
+    let mut entry = None;
+    let mut trace = false;
+    let mut profile = false;
+    let mut listing = false;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--help" | "-h" => {
+                println!("{HELP}");
+                return Ok(None);
+            }
+            "--version" => {
+                println!(
+                    "Evergreen Common Lisp {} (R1 preview)",
+                    env!("CARGO_PKG_VERSION")
+                );
+                return Ok(None);
+            }
+            "--build-cold" | "--cold" | "--cold-file" | "--rebuild-cold" => {
+                if profile || listing || tier != "T1" || entry.is_some() || !providers.is_empty() {
+                    return Err("cold mode supports only --trace".into());
+                }
+                let file = args.next().ok_or("missing cold source or image")?;
+                if flag == "--build-cold" {
+                    let path = args.next().ok_or("missing output image")?;
+                    if args.next().is_some() {
+                        return Err("unexpected build argument".into());
+                    }
+                    return cross_compile(
+                        ["--script", &file, "MAIN", "T1"],
+                        &[],
+                        &[],
+                        trace,
+                        false,
+                        Some(&path),
+                    );
+                }
+                let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+                let unit = bytes.strip_prefix(COLD_MAGIC).ok_or("invalid cold image")?;
+                let mut inputs = args.collect::<Vec<_>>();
+                let mode = if flag == "--cold-file" || flag == "--rebuild-cold" {
+                    let source = inputs.first_mut().ok_or("missing input file")?;
+                    let filename = std::mem::take(source);
+                    *source = std::fs::read_to_string(&filename).map_err(|e| e.to_string())?;
+                    if flag == "--rebuild-cold" {
+                        if inputs.len() != 2 {
+                            return Err("expected source and output image".into());
+                        }
+                        "rebuild-cold"
+                    } else {
+                        if let Some(index) = inputs.iter().skip(1).position(|arg| arg == "--") {
+                            inputs.truncate(index + 1);
+                        }
+                        let path = std::path::absolute(&filename).map_err(|e| e.to_string())?;
+                        let resolved = path.canonicalize().map_err(|e| e.to_string())?;
+                        inputs.insert(1, path.to_str().ok_or("non-UTF-8 pathname")?.to_owned());
+                        inputs.insert(2, resolved.to_str().ok_or("non-UTF-8 truename")?.to_owned());
+                        "cold-file"
+                    }
+                } else {
+                    "cold"
+                };
+                return execute(unit, mode, &inputs, trace, None, false, None);
+            }
+            "--trace" => trace = true,
+            "--disassemble" => listing = true,
+            "--profile" => profile = true,
+            "--tier" => {
+                let name = args.next().ok_or("missing tier")?;
+                tier = match name.to_ascii_lowercase().as_str() {
+                    "t1" | "template" => "T1",
+                    "t2" | "optimized" => "T2",
+                    "ssa" => "T2-stack",
+                    "allocated" => "T2-assigned",
+                    "auto" => "auto",
+                    "auto-generic" => "auto-generic",
+                    "osr" => "T2-osr",
+                    _ => return Err(format!("unknown tier {name}")),
+                };
+            }
+            "--provider" => providers.push(args.next().ok_or("missing provider path")?),
+            "--entry" => entry = Some(args.next().ok_or("missing entry name")?),
+            "--eval" | "--script" => {
+                let source = args.next().ok_or("missing source")?;
+                if adaptive(tier) && (listing || flag != "--script") {
+                    return Err("automatic tiering requires --script".into());
+                }
+                let argv = args
+                    .take_while(|arg| flag != "--script" || arg != "--")
+                    .collect::<Vec<_>>();
+                if flag == "--eval" && (!argv.is_empty() || entry.is_some()) {
+                    return Err("--eval takes one form and no entry name".into());
+                }
+                if profile && tier != "T1" {
+                    return Err("--profile requires T1".into());
+                }
+                if listing && (profile || !argv.is_empty()) {
+                    return Err("--disassemble takes no runtime arguments or profile".into());
+                }
+                let mode = match (listing, flag.as_str()) {
+                    (true, "--script") => "--list-script",
+                    (true, "--eval") => "--list-eval",
+                    _ => &flag,
+                };
+                return compile_and_run(
+                    [mode, &source, entry.as_deref().unwrap_or("MAIN"), tier],
+                    &providers,
+                    &argv,
+                    trace,
+                    profile,
+                );
+            }
+            _ => return Err(format!("unknown option {flag}\n{HELP}")),
+        }
+    }
+    Err(HELP.into())
+}
