@@ -42,6 +42,32 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Query the global environment even from code installed before a
+    # definition. A writer has its own cell and local functions do not count.
+    assert run("""
+(defun fb-check (name) (fboundp name))
+(mapcar #'fboundp '(car if defun when compile-file-pathname fb-test))
+(defun fb-test () 1)
+(defun (setf fb-test) (value) value)
+(list (fb-check 'fb-test) (fb-check '(setf fb-test)))
+(fmakunbound 'fb-test)
+(list (fb-check 'fb-test) (fb-check '(setf fb-test)))
+(fmakunbound '(setf fb-test))
+(fb-check '(setf fb-test))
+(defun fb-test () 2)
+(fb-check 'fb-test)
+(defmacro fb-m () 3)
+(list (fb-check 'fb-m) (fb-check '(setf fb-m)))
+(fmakunbound 'fb-m)
+(fb-check 'fb-m)
+(flet ((local-only () 4)) (fboundp 'local-only))
+(handler-case (fboundp '(setf fb-test nil)) (type-error () :malformed))
+""") == [
+        "FB-CHECK", "(T T T T T NIL)", "FB-TEST", "(SETF FB-TEST)", "(T T)",
+        "FB-TEST", "(NIL T)", "(SETF FB-TEST)", "NIL", "FB-TEST", "T",
+        "FB-M", "(T NIL)", "FB-M", "NIL", "NIL", ":MALFORMED",
+    ]
+
     # Installed callers must follow replacement and removal, including
     # setter names, missing optional arguments, NIL values and rest tails.
     assert run("""
