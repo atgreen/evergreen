@@ -42,6 +42,29 @@
     (assert (handler-case (progn (apply #'decode-metadata w data bounds) nil)
               (error () t)))))
 
+;; A compact pair may resolve to a keyword-headed cycle. It must never
+;; be mistaken for a table record during a later pass. Non-consuming
+;; materialization must leave the same graph available for reuse.
+(let* ((w (make-world))
+       (pair (cons (target-symbol w "KEYWORD" "TABLE" t) nil))
+       (root (vector pair pair -42)))
+  (setf (cdr pair) pair)
+  (let* ((bytes (encode-metadata w root))
+         (nodes (decode-metadata nil bytes))
+         (first (materialize-literal w nodes))
+         (second (materialize-literal w nodes t)))
+    (assert (not (eq (aref first 0) (aref second 0))))
+    (dolist (copy (list first second))
+      (assert (eq (aref copy 0) (aref copy 1)))
+      (assert (eq (car pair) (car (aref copy 0))))
+      (assert (eq (aref copy 0) (cdr (aref copy 0))))
+      (assert (equalp bytes (encode-metadata w copy))))))
+
+;; Reject a dangling cons edge and a complex number that refers to itself.
+(dolist (bytes '(#(69 77 71 49 2 0 0 0 2 2 0 0 0 1 0 0 0 3 0 0 0 0 0)
+                 #(69 77 71 49 2 0 0 0 10 0 0 0 0 1 0 0 0 3 0 0 0 0 0)))
+  (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t))))
+
 ;; EMG1 double records still contain eight little-endian payload bytes.
 (let* ((world (make-world))
        (value (binary64-value #xdeadbeef #xfff80123))

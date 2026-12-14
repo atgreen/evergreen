@@ -1,4 +1,5 @@
 """Compare fresh-process EGCL loads, randomizing paired builds on one CPU."""
+import argparse
 import csv
 import random
 from pathlib import Path
@@ -6,10 +7,13 @@ import sys
 import tempfile
 
 from alexandria import trial
+from babel import trial as babel_trial
 
-binaries = [Path(p).resolve() for p in sys.argv[1:]]
-if len(binaries) != 2:
-    sys.exit("usage: loader_pair.py BEFORE AFTER")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--babel", action="store_true", help="measure ASDF LOAD-SYSTEM and UTF-8 checks")
+parser.add_argument("binary", nargs=2, type=Path)
+args = parser.parse_args()
+binaries = [p.resolve() for p in args.binary]
 writer = csv.writer(sys.stdout, lineterminator="\n")
 writer.writerow("sample build phase ready_ms total_ms compile_ms load_ms check_ms bytes".split())
 with tempfile.TemporaryDirectory() as directory:
@@ -20,8 +24,18 @@ with tempfile.TemporaryDirectory() as directory:
         for i in rng.sample([0, 1], k=2):
             home = Path(directory) / str(i)
             phase = "compile" if sample == 0 else "load"
-            before = {f: f.stat().st_mtime_ns for f in home.glob("*.fasl")}
-            result = trial("egcl", home, phase, binaries[i])
-            assert all(f.stat().st_mtime_ns == m for f, m in before.items())
+            before = {f: f.stat().st_mtime_ns for f in home.rglob("*.fasl")}
+            if args.babel:
+                ready, elapsed, check = babel_trial(binaries[i], home)
+                files = list(home.rglob("*.fasl"))
+                if len(files) != 51:
+                    raise RuntimeError("Unexpected Babel FASL count", files)
+                # ASDF's cold request combines compilation and dependency loads.
+                result = [ready, elapsed, "", elapsed if sample else "", check,
+                          sum(f.stat().st_size for f in files)]
+            else:
+                result = trial("egcl", home, phase, binaries[i])
+            if sample and before != {f: f.stat().st_mtime_ns for f in home.rglob("*.fasl")}:
+                raise RuntimeError("Changed FASL cache")
             writer.writerow([sample, ("before", "after")[i], phase, *result])
             sys.stdout.flush()

@@ -119,3 +119,53 @@ taskset -c 4 python3 bench/fasl/alexandria.py --mode direct --impl sbcl --sample
 The [direct Alexandria control](alexandria-direct-sbcl.csv) timed
 COMPILE-FILE including writes separately from loading dependencies.
 Median compilation across the 22 files was 264 ms.
+
+## Compact metadata
+
+The EMG1 wire format is unchanged. Within the private graph, integers
+are immediate and each pair of indices occupies the cons that will
+link the decoded objects. Resolve complex components and populate
+tables before replacing indices so a keyword at the head of a list
+can never be mistaken for a record tag. Ordinary literal graphs can
+still be materialized repeatedly. The encoder reserves nine bytes per
+node as a starting estimate, grows for larger records, and handles
+small integer widths without general INTEGER-LENGTH or division.
+
+[Paired release runs](babel-compact-pairs.csv) used the previous
+binary from the packed I/O measurement and a build from 8491d03 with
+the compact codec. SHA-256 in that order follows.
+
+```
+7b0bd53884e3c3b62393fda485e32b2bdcbcd7c25a0f6af8c9b825e00296ca32
+0da84dd940002288a2d26358a7b05807059c5f8a2915e541c218ae294d23701c
+```
+
+Each binary built a separate cache. Each of 21 pairs randomized the
+order of two fresh processes using seed 2026. Each process checked
+the decoded string and encoded bytes. The driver checked all 51 file
+timestamps and names. Times use Python perf_counter_ns on CPU 3,
+performance governor, Linux 7.3.4-200.fc44.x86_64. Other tests ran
+on separate CPUs during setup and early samples. These development
+measurements lack hardware counters and allocation totals. They do
+not establish release parity. The interval uses 10,000 bootstrap
+resamples of paired ratios.
+
+```sh
+taskset -c 3 python3 bench/fasl/loader_pair.py --babel build/before build/after >build/pairs.csv
+python3 bench/fasl/loader_report.py build/pairs.csv
+```
+
+The [updated probe](babel-compact-profile.csv) ran on CPU 5.
+Median decode took 710 ms across three loads compared with 1719 ms
+in the earlier probe on CPU 3. GC during loading remained near 751 ms.
+Encoding took 2.83 s in one build compared with 14.56 s previously.
+Use these profiles for attribution and the paired runs for timing.
+
+| Median wall time | Before | After | Median paired ratio and 95% interval |
+|---|---:|---:|---:|
+| Cached ASDF load | 3600.895 ms | 2376.705 ms | 0.6574 [0.6515, 0.6657] |
+| Load and UTF-8 check | 3606.644 ms | 2382.243 ms | 0.6579 [0.6522, 0.6660] |
+
+The single setup builds took 55.77 and 36.62 seconds respectively.
+These combine compilation and loading. The earlier build overlapped
+other test activity so the cold comparison is provisional.

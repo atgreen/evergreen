@@ -39,7 +39,6 @@
 (defun literal-graph (w object &optional metadata)
   "Encode a target literal as a vector of nodes, rooted at index zero.
 Edges are indices. Assign an index before traversing any children."
-  #+egcl (declare (ignore metadata))
   (let ((ids (make-hash-table :test #'eq))
         (nodes (make-array 16 :adjustable t :fill-pointer 0)))
     (labels ((visit (x)
@@ -50,22 +49,24 @@ Edges are indices. Assign an index before traversing any children."
                          (spine x id)
                          (setf (aref nodes id) (describe-node x)))
                      id)))
+             (pair (head tail)
+               (if metadata (cons head tail) (list :cons head tail)))
              (spine (cell index)
                ;; Preserve depth-first IDs. A car can itself reach the
                ;; tail, so check for an existing ID after visiting it.
                (loop
                  (let* ((head (visit (car cell))) (tail (cdr cell)))
                    (when (or (not (consp tail)) (gethash tail ids))
-                     (setf (aref nodes index) (list :cons head (visit tail)))
+                     (setf (aref nodes index) (pair head (visit tail)))
                      (return))
                    (let ((next (vector-push-extend nil nodes)))
                      (setf (gethash tail ids) next
-                           (aref nodes index) (list :cons head next)
+                           (aref nodes index) (pair head next)
                            cell tail index next)))))
              (describe-node (x)
                (typecase x
                  (symbol (list :symbol (symbol-home w x) (symbol-name x)))
-                 (integer (list :integer x))
+                 (integer (if metadata x (list :integer x)))
                  (ratio (list :ratio (numerator x) (denominator x)))
                  (character (list :character (char-code x)))
                  (single-float (list :binary32 (binary32-bits x)))
@@ -109,41 +110,54 @@ Edges are indices. Assign an index before traversing any children."
       (visit object)
       (coerce nodes 'simple-vector))))
 
-(defun materialize-literal (w nodes)
-  "Rebuild a trusted literal graph in another world with matching packages."
+(defun materialize-literal (w nodes &optional consume)
+  "Rebuild a trusted graph. CONSUME permits reusing private EMG1 pairs
+whose CAR and CDR are edge indices. Other records have keyword tags."
   (let ((objects (make-array (length nodes))))
-    (loop for node across nodes for i from 0 do
-      (destructuring-bind (kind a &optional b) node
+    (dotimes (i (length nodes))
+      (let ((node (aref nodes i)))
         (setf (aref objects i)
-              (ecase kind
-                (:symbol (if a (target-symbol w a b t) (make-symbol b)))
-                (:cons (cons nil nil))
-                (:vector (make-array (length a)))
-                (:integer a)
-                (:ratio (/ a b))
-                (:character (code-char a))
-                (:binary32 (binary32-value a))
-                (:binary64 (binary64-value a b))
-                (:pathname (read-physical-path w (map 'string #'code-char a)))
-                (:string (map 'string #'code-char a))
-                (:bits (copy-seq a))
-                (:octets (copy-seq a))
-                (:table (make-hash-table :test (nth a '(eq eql equal equalp))
-                                         :size (ash (length b) -1)))
-                (:complex nil)))))
+              (cond ((integerp node) node)
+                    ((integerp (car node)) (if consume node (cons nil nil)))
+                    (t
+                     (destructuring-bind (kind a &optional b) node
+                       (ecase kind
+                         (:symbol (if a (target-symbol w a b t) (make-symbol b)))
+                         (:cons (cons nil nil))
+                         (:vector (make-array (length a)))
+                         (:integer a)
+                         (:ratio (/ a b))
+                         (:character (code-char a))
+                         (:binary32 (binary32-value a))
+                         (:binary64 (binary64-value a b))
+                         (:pathname (read-physical-path w (map 'string #'code-char a)))
+                         (:string (map 'string #'code-char a))
+                         (:bits (copy-seq a))
+                         (:octets (copy-seq a))
+                         (:table (make-hash-table :test (nth a '(eq eql equal equalp))
+                                                  :size (ash (length b) -1)))
+                         (:complex nil))))))))
     (flet ((obj (i) (aref objects i)))
-      ;; Components of a complex number are real scalars, already available.
-      (loop for (kind a b) across nodes for i from 0 when (eq kind :complex)
-            do (setf (aref objects i) (complex (obj a) (obj b))))
-      (loop for (kind a b) across nodes for i from 0 do
-        (case kind
-          (:cons (setf (car (obj i)) (obj a) (cdr (obj i)) (obj b)))
-          (:vector (map-into (obj i) #'obj a))))
-      (loop for (kind nil edges) across nodes for i from 0 when (eq kind :table) do
-        (let ((table (obj i)) (previous nil))
+      ;; Resolve scalar components before linking any cycles.
+      (loop for node across nodes for i from 0
+            when (and (consp node) (eq (car node) :complex)) do
+              (setf (aref objects i) (complex (obj (second node)) (obj (third node)))))
+      ;; Fill tables before a compact pair can acquire a keyword CAR.
+      (loop for node across nodes for i from 0
+            when (and (consp node) (eq (car node) :table)) do
+        (let ((table (obj i)) (edges (third node)) (previous nil))
           (loop for j from 0 below (length edges) by 2 do
             (let ((key (obj (aref edges j))))
               (unless (and (typep key '(signed-byte 63)) (or (not previous) (< previous key)))
                 (error "Invalid literal hash key order"))
               (setf previous key (gethash key table) (obj (aref edges (1+ j))))))))
+      (dotimes (i (length nodes))
+        (let ((node (aref nodes i)))
+          (when (consp node)
+            (cond ((integerp (car node))
+                   (let ((head (car node)) (tail (cdr node)))
+                     (setf (car (obj i)) (obj head) (cdr (obj i)) (obj tail))))
+                  ((eq (car node) :cons)
+                   (setf (car (obj i)) (obj (second node)) (cdr (obj i)) (obj (third node))))
+                  ((eq (car node) :vector) (map-into (obj i) #'obj (second node)))))))
       (obj 0))))

@@ -244,6 +244,6 @@
                (progn
                  (setf (world-current w) *package*)
                  (dolist (action (nreverse actions))
-                   (apply-fasl-action s (materialize-literal w (car action)) (cdr action) data)))
+                   (apply-fasl-action s (materialize-literal w (car action) t) (cdr action) data)))
             (setf (world-current w) previous))))))
   t)
