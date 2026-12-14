@@ -172,6 +172,9 @@
              (let* ((sym (standard-name s name)) (binding (library-binding s sym)))
                (setf (gethash sym (session-helpers s)) fn)
                (when binding (setf (gethash binding (session-helpers s)) fn)))))
+      ;; Bind target library functions before installing the adapters that
+      ;; know about this expansion session's packages and environments.
+      (egcl-prim::library-helper helper :standard)
       (install-registry-helpers w #'helper)
       (flet ((extension (sym fn)
                (setf (gethash sym (session-helpers s)) fn
@@ -467,6 +470,15 @@
               (declare (ignore env))
               (let ((arg (second form)))
                 (cond
+                  ((eq (third form) :standard)
+                   ;; The host's :HELPERS subset excludes functions with
+                   ;; target-specific semantics. Native code can name their
+                   ;; target implementations directly.
+                   (cons (standard-name s "PROGN")
+                         (loop for row in *library-functions* append
+                           (loop for name in (cdr row) when (stringp name) collect
+                             (list arg name (list (standard-name s "FUNCTION")
+                                                  (standard-name s name)))))))
                   ((equal arg "%FILL-LITERAL-TABLE")
                    (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                   ((equal arg "%REPORT")

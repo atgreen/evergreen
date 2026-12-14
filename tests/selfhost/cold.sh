@@ -12,6 +12,9 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
 tests/selfhost/readtable.sh "$out/image"
+printf '%s\n' 42 T >"$out/condition-helpers.expected"
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/condition-helpers.lisp |
+    diff -u "$out/condition-helpers.expected" -
 python3 tests/selfhost/exit.py "$out/image"
 python3 tests/selfhost/argv.py "$out/image"
 python3 tests/selfhost/source-paths.py "$out/image"
