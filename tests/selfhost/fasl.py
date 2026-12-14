@@ -59,9 +59,10 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     # The expander comes after DEFPACKAGE. A valid keyword with the
     # wrong operand count must fail even when no T2 code is requested.
     damaged = bytearray(original)
-    at = damaged.index("COPY".encode("utf-32-le"))
+    opcode = b"\x11\x07\0\0\0KEYWORD\x04\0\0\0COPY"
+    at = damaged.index(opcode) + len(opcode) - 4
     assert original[56:at].count(b"EMG1") > 1
-    damaged[at:at + 16] = "POLL".encode("utf-32-le")
+    damaged[at:at + 4] = b"POLL"
     damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
     (consumer / "operand").write_bytes(damaged)
     (consumer / "truncated").write_bytes(original[:-1])
@@ -88,6 +89,13 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     for tag in (bytes([6]), bytes([13, 0])):
         invalid.extend(tag + word(2) + word(0) + last
                        for last in (word(0)[:3], word(1 << 24), word(0xffffffff)))
+    invalid += [bytes([14, 255]), bytes([16, 0]) + word(1) + bytes(2)]
+    invalid += [bytes([17]) + word(0xffffffff) + word(2) + b"A",
+                bytes([17]) + word(0xfffffffe)]
+    for tag in (bytes([15]), bytes([16, 0])):
+        invalid.extend(tag + word(2) + bytes(2) + last
+                       for last in (bytes(1), bytes([255, 255])))
+        invalid.append(tag + word(0xfffffffe))
     invalid += [integer(1, 0, 0), integer(2, 1, 1), integer(0, 2, 1),
                 integer(0, 8, 1 << 62), integer(1, 8, (1 << 62) + 1),
                 integer(0, 9, 1 << 64)]

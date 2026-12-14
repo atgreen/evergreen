@@ -464,3 +464,50 @@ T1 code, 3.01 s collecting garbage, 1.32 s encoding metadata and
 0.14 s checksumming and writing output. The cached processes spent
 roughly 190 ms decoding metadata and 97 ms materializing it. These
 probes include startup and first use in process wall time.
+
+## Narrow metadata fields
+
+On the pinned Linux x86-64 workload, 272,705 integer records fit in
+16 unsigned bits. Of the 921,631 references in vectors and tables,
+921,561 belonged to graphs with at most 65,536 nodes. All 28,644
+symbol records could use Latin-1 for both names. See the [record
+definitions](../../docs/fasl.md) for the wide alternatives.
+
+Compared with b01d4db, the cache shrank from 19,349,047 to 15,033,219
+bytes. Core-only records fell from 4,539,626 to 2,113,550 bytes.
+Other graph records fell from 4,183,037 to 2,293,285 bytes. Native
+text, fixups and state records occupied the same number of bytes.
+
+The [CPU 4 comparison](babel-narrow-pairs.csv) used 21 randomized
+pairs and a separate cache per binary. The median cached load fell
+from 913.792 to 821.501 ms. The paired median ratio was 0.9086 with
+95% bootstrap interval [0.9050, 0.9123]. Through the first checked
+UTF-8 conversion the ratio was 0.9089 [0.9054, 0.9126].
+An [intermediate build](babel-narrow-words.csv) with compact integers
+and references alone gave 0.9493 [0.9423, 0.9583] on CPU 3. The
+different CPU and code placement preclude attributing the difference
+between trials solely to symbol encoding.
+
+The [CPU 5 phase probe](babel-narrow-phases.csv) measured 132 ms
+median cached decode time, compared with 190 ms in the earlier
+[CPU 4 probe](babel-writer-phases.csv). The cached process still
+collected 13 times. The clean process collected 168 times, down from
+174. The [CPU 3 comparison](babel-narrow-cpu3.csv) with SBCL gave
+five-load medians of 805 and 151 ms respectively. The single clean
+builds took 17.07 and 1.52 seconds. Other work ran on separate CPUs.
+
+### Comparing native code across encodings
+
+Run `python3 bench/fasl/compare_metadata.py OLD_HOME NEW_HOME`
+on the two cache trees to expand the compact records independently.
+The check compares graph and native bytes for each action. On the
+unmodified ports 778 of 779 actions matched. The exception was
+zero-based action 10 of Babel's src/strings.fasl, the definition of
+`*string-vector-mappings*`. Its macro iterates HASH-TABLE-KEYS of
+`*abstract-mappings*`, changing the order of generated functions.
+
+In a disposable copy, change only the default encodings expression
+in INSTANTIATE-CONCRETE-MAPPINGS in src/encodings.lisp to
+`(sort (hash-table-keys *abstract-mappings*) #'string< :key #'symbol-name)`.
+Building both caches again with this controlled order gave 779 of 779
+matches. All published timings above use the original port sources.

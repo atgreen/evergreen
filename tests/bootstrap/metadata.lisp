@@ -7,6 +7,41 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
+;; The package and name use the same encoding. Do not intern a private
+;; symbol or conflate two private names with the same spelling.
+(let ((w (make-world)))
+  (dolist (name '("" "aÿ" "λ" "X🌲"))
+    (let* ((sym (make-symbol name))
+           (bytes (encode-metadata w sym))
+           (copy (decode-metadata w (encode-metadata w (vector sym sym (make-symbol name))))))
+      (assert (= (if (member name '("" "aÿ") :test #'equal) 17 1) (aref bytes 8)))
+      (assert (null (symbol-package (aref copy 0))))
+      (assert (equal name (symbol-name (aref copy 0))))
+      (assert (eq (aref copy 0) (aref copy 1)))
+      (assert (not (eq (aref copy 0) (aref copy 2))))))
+  (define-package w "Δ" :use '("CL"))
+  (let* ((sym (target-symbol w "Δ" "ASCII" t)) (bytes (encode-metadata w sym)))
+    (assert (= 1 (aref bytes 8)))
+    (assert (eq sym (decode-metadata w bytes)))))
+
+;; Small unsigned words coexist with the original sign/magnitude tag.
+(let ((w (make-world)))
+  (assert (equalp (encode-metadata w 65535) #(69 77 71 49 1 0 0 0 14 255 255)))
+  (assert (= 65535 (decode-metadata w #(69 77 71 49 1 0 0 0 3 0 2 0 0 0 255 255))))
+  (dolist (n '(-1 65536))
+    (let ((bytes (encode-metadata w n)))
+      (assert (= 3 (aref bytes 8)))
+      (assert (= n (decode-metadata w bytes))))))
+
+;; The root counts too. Its last forward reference must cross from
+;; #xffff to #x10000 without truncation. Lengths always occupy four bytes.
+(dolist (n '(65535 65536))
+  (let* ((w (make-world)) (v (make-array n)))
+    (dotimes (i n) (setf (aref v i) i))
+    (let ((bytes (encode-metadata w v)))
+      (assert (= (if (= n 65535) 15 6) (aref bytes 8)))
+      (assert (equalp v (decode-metadata w bytes))))))
+
 (dolist (test '(eq eql equal equalp))
   (let ((w (make-world)))
     (flet ((encode (keys)

@@ -73,6 +73,25 @@ before numbering children. Allocate all table shells before restoring
 entries so values can refer back to their table. Require increasing
 keys and rebuild hashes using the target table operations.
 
+The following compact EMG1 tags preserve the same node numbering.
+The reader also accepts the original tags. The FASL build fingerprint
+still has to match the running compiler.
+
+| Tag | Payload |
+|---|---|
+| 14 | One little-endian unsigned 16-bit integer |
+| 15 | Vector with a u32 length and that many u16 node indices |
+| 16 | Table as in tag 13 with a u32 edge count and u16 node indices |
+| 17 | Symbol as in tag 1 with one Latin-1 octet per character |
+
+The writer selects 15 and 16 for graphs of at most 65,536 nodes,
+including the root. Larger graphs use 6 and 13. Vector lengths and
+edge counts can exceed 65,535 in either case. Check the entire span
+before allocating and each index against the node count. Tag 17
+requires both package and symbol names to fit Latin-1. Otherwise
+write both with u32 scalars. Retain the absent-package marker and
+the exact spelling, including embedded zero characters.
+
 LOAD checks the envelope, checksum, graph edges, packed instruction
 boundaries, operand contracts and native objects before running the
 first action. It resolves symbols in action order and installs code
@@ -128,10 +147,11 @@ test uses trusted sections in a fresh target world. The preview CLI
 still accepts source providers only.
 
 The section starts with ASCII `EMG1`, then a little-endian u32 node
-count and that many records. The root is node zero. Edges are u32
-indices, including forward edges. Record tags occupy one byte. Strings
-are counted Unicode scalar arrays. Counts and scalars are u32. Integers
-carry a sign byte, byte count and minimal little-endian magnitude.
+count and that many records. The root is node zero. Edges are indices
+and may refer forward. Record tags occupy one byte. Except for the
+compact tags above, edges and Unicode scalars occupy u32 words and
+integers carry a sign byte, u32 byte count and minimal little-endian
+magnitude. Strings are counted Unicode scalar arrays.
 Floats retain their IEEE bits. Symbols carry their target package and
 exact name, with package length 0xffffffff for uninterned symbols.
 Repeated references to a private constructor variable use one index.

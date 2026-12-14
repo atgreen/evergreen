@@ -3,8 +3,8 @@ from collections import Counter
 from struct import unpack_from
 
 
-def graph_sizes(data, bodies):
-    """Count records reachable only through the Core field of a body."""
+def records(data):
+    """Yield the raw EMG1 records and their outgoing node indices."""
     assert data[:4] == b"EMG1"
     pos = 4
 
@@ -14,18 +14,18 @@ def graph_sizes(data, bodies):
         pos += 4
         return value
 
-    edges, sizes = [], []
     for _ in range(word()):
         start = pos
         kind = data[pos]
         pos += 1
         refs = ()
-        if kind == 1:
+        if kind in (1, 17):
+            width = 1 if kind == 17 else 4
             home = word()
             if home != 0xffffffff:
-                pos += 4 * home
+                pos += width * home
             length = word()
-            pos += 4 * length
+            pos += width * length
         elif kind in (2, 10):
             refs = word(), word()
         elif kind in (3, 7):
@@ -38,15 +38,27 @@ def graph_sizes(data, bodies):
         elif kind in (5, 11, 12):
             length = word()
             pos += length * (4 if kind == 5 else 1)
-        elif kind in (6, 13):
-            if kind == 13:
+        elif kind == 14:
+            pos += 2
+        elif kind in (6, 13, 15, 16):
+            if kind in (13, 16):
                 pos += 1
-            refs = tuple(word() for _ in range(word()))
+            n = word()
+            width, code = (2, "H") if kind in (15, 16) else (4, "I")
+            refs = unpack_from(f"<{n}{code}", data, pos)
+            pos += width * n
         else:
             raise ValueError(kind)
-        edges.append(refs)
-        sizes.append(pos - start)
+        yield data[start:pos], refs
     assert pos == len(data)
+
+
+def graph_sizes(data, bodies):
+    """Count records reachable only through the Core field of a body."""
+    edges, sizes = [], []
+    for record, refs in records(data):
+        edges.append(refs)
+        sizes.append(len(record))
 
     # The action is (kind name bodies). Each body is #(pools core).
     _, tail = edges[0]

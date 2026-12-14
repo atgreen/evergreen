@@ -23,6 +23,18 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Compact and full-width names must retain exact spelling in a
+    # fresh process, including two distinct private symbols.
+    names = work / "names.lisp"
+    names.write_text("(defun private-names () '(#:|aÿ| #:|aÿ| #:|λ🌲|))")
+    run('(compile-file "names.lisp")')
+    names.unlink()
+    assert run("""(load "names.fasl")
+(let ((v (private-names)))
+  (list (mapcar #'symbol-name v) (eq (first v) (second v))
+        (eq (third v) (third (private-names)))))
+""") == ["T", '(("aÿ" "aÿ" "λ🌲") NIL T)']
+
     # Start a fresh process without source. Keep two generations alive
     # across nursery collections and optimize the original by identity.
     source = work / "retained.lisp"
