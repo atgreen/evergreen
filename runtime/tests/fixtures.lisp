@@ -17,6 +17,12 @@
            '((10 :call 1 0 0)
              (11 :call 2 0 1)
              (12 :return 2 1 0)))
+(let ((*compact-object-records* t))
+  (save-test "compact-caller" 2 1 1 3
+             '((10 :call 1 0 0) (11 :call 2 0 1) (12 :return 2 1 0)))
+  (dolist (id '(65535 65536))
+    (save-test (format nil "record~D" id) 2 1 1 2
+               `((,id :call 1 ,id 0) (1 :return 1)))))
 (save-test "wrong" 3 1 0 1
            '((20 :call 0 0)
              (21 :return 0)))

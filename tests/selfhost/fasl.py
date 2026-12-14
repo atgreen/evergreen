@@ -56,6 +56,18 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     damaged[damaged.index(b"EGC1")] ^= 1
     damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
     (consumer / "object").write_bytes(damaged)
+    # Reject malformed compact records before DEFPACKAGE can take effect.
+    base = original.index(b"EGC1")
+    fixes = int.from_bytes(original[base + 48:base + 52], "little")
+    assert fixes & 0x80000000 and fixes & 0x7fffffff
+    calls = int.from_bytes(original[base + 52:base + 56], "little")
+    state = base + 60 + 5 * (fixes & 0x7fffffff) + 4 * calls
+    for name, offset, mask in (("width", base + 51, 128), ("fix-kind", base + 62, 255),
+                               ("state-kind", state + 2, 255)):
+        damaged = bytearray(original)
+        damaged[offset] ^= mask
+        damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
+        (consumer / name).write_bytes(damaged)
     # The expander comes after DEFPACKAGE. A valid keyword with the
     # wrong operand count must fail even when no T2 code is requested.
     opcode = b"\x11\x07\0\0\0KEYWORD\x04\0\0\0COPY"
@@ -148,6 +160,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     trace = run(consumer, """
 (defun main ()
   (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object"
+                  "width" "fix-kind" "state-kind"
                   "surplus" "missing" "home" "unsigned" "dictionary" "odd" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))

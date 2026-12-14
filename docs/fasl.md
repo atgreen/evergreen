@@ -37,6 +37,25 @@ previous local body. Native bytes contain relocation indices.
 The last object implements the action. Package and package-selection
 actions have no bodies.
 
+### Linux x86-64 EGC1 records
+
+The final four u32 fields of the 60-byte header are text size, flagged
+fixup count, call count and state count. Bit 31 of the fixup count
+selects compact records for the whole body. The remaining 31 bits
+give the count. Sections follow in order as fixups, call words, states
+and text. A fixup stores offset, kind and value. A state stores operation
+ID, phase and PC. Each triple uses three u32 fields when the flag is
+clear and a little-endian u16, u8, u16 without padding when set. Calls
+remain u32 in both cases.
+
+The resident FASL writer selects compact records only for text up to
+65,535 bytes with representable IDs, kinds and targets. Wider bodies
+use the original representation throughout. Both readers check the
+exact aggregate length in 64-bit arithmetic before reading the first
+record. Preflight and installation decode into the same verifier,
+including ordering, return maps and resume checks. The enclosing
+file still requires the exact build fingerprint.
+
 Number links separately for each native body. Repeated calls to an
 EQUAL function name, including (SETF name), share one import index
 within that body. Resolve the name through its mutable cell at load

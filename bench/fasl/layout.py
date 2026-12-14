@@ -154,12 +154,14 @@ def layout(files, ir=None):
                 pos += 4
                 assert data[pos:pos + 4] == b"EGC1"
                 text, fixes, calls, states = unpack_from("<4I", data, pos + 44)
-                assert length == 60 + text + 12 * fixes + 4 * calls + 12 * states
+                stride = 5 if fixes & 0x80000000 else 12
+                fixes &= 0x7fffffff
+                assert length == 60 + text + stride * (fixes + states) + 4 * calls
                 totals["text"] += text
                 totals["object_headers"] += 60
-                totals["fixups"] += 12 * fixes
+                totals["fixups"] += stride * fixes
                 totals["calls"] += 4 * calls
-                totals["states"] += 12 * states
+                totals["states"] += stride * states
                 pos += length
         assert pos == len(data)
     assert sum(totals.values()) == sum(f.stat().st_size for f in files)

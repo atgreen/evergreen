@@ -845,21 +845,45 @@
           (octets c #x49 #x8b #x47 +exec-nil+))
         (mark-label c done)))))
 
+(defvar *compact-object-records* nil)
+
 (defun finish-object (c definition revision frame homes arity &optional minimum rest-p)
-  ;; The fixed header has 15 words. Fixups and resumes each use three,
-  ;; call sites one. Reserve the final object once and bulk-copy text.
+  ;; Compact fixups and resumes together. Branch labels resolve to PCs
+  ;; within the text, but IDs and pool indices can independently be wide.
   (let* ((fixups (length (body-code-fixups c)))
          (calls (length (body-code-calls c)))
          (resumes (length (body-code-resumes c)))
-         (start (* 4 (+ 15 (* 3 fixups) calls (* 3 resumes))))
+         (small (and *compact-object-records*
+                     (typep (pc c) '(unsigned-byte 16))
+                     (loop for row in (body-code-fixups c)
+                           always (and (typep (second row) '(unsigned-byte 8))
+                                       (or (symbolp (third row))
+                                           (typep (third row) '(unsigned-byte 16)))))
+                     (loop for row in (body-code-resumes c)
+                           always (and (typep (first row) '(unsigned-byte 16))
+                                       (typep (second row) '(unsigned-byte 8))))))
+         (start (+ 60 (* 4 calls) (* (if small 5 12) (+ fixups resumes))))
          (obj (make-array (+ start (pc c)) :element-type '(unsigned-byte 8)))
-         (pos 0))
-    (flet ((word32 (x)
+         (pos 0) (high (byte 8 8)))
+    (labels ((word32 (x)
              (check-type x (unsigned-byte 32))
              (dotimes (i 4)
                (setf (aref obj pos) (logand x 255))
                (incf pos)
-               (unless (eql x 0) (setf x (ash x -8))))))
+               (unless (eql x 0) (setf x (ash x -8)))))
+             (triple (a kind b)
+               (if small
+                   (progn
+                     (check-type a (unsigned-byte 16))
+                     (check-type b (unsigned-byte 16))
+                     (setf (aref obj pos) (logand a 255)
+                           (aref obj (+ pos 1)) (ldb high a)
+                           (aref obj (+ pos 2)) kind
+                           (aref obj (+ pos 3)) (logand b 255)
+                           (aref obj (+ pos 4)) (ldb high b))
+                     (incf pos 5))
+                   (progn (word32 a) (word32 kind) (word32 b)))))
+      (check-type fixups (unsigned-byte 31))
       (mapc #'word32
             (list +object-magic+ +linux-x64+ +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
@@ -868,15 +892,16 @@
                                     (ash (if (> arity +stack-argument-limit+)
                                              1 (max 0 (- arity 6))) 16)))
                   (pc c)
-                  fixups calls resumes))
+                  (if small (logior #x80000000 fixups) fixups) calls resumes))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
-            do (word32 offset) (word32 kind)
-               (word32 (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
+            do (triple offset kind
+                       (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
                            (or (cdr (assoc value (body-code-labels c)))
                                (error "Undefined label ~S" value))
                            value)))
       (mapc #'word32 (reverse (body-code-calls c)))
-      (dolist (row (reverse (body-code-resumes c))) (mapc #'word32 row))
+      (loop for (id kind offset) in (reverse (body-code-resumes c))
+            do (triple id kind offset))
       (assert (= pos start))
       (replace obj (body-code-bytes c) :start1 start))))
 

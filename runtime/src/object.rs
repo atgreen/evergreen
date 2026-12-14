@@ -78,6 +78,21 @@ pub struct Verified<'a> {
 
 struct Reader<'a>(&'a [u8]);
 impl Reader<'_> {
+    // Fixups and states have the same field widths. Decode both forms
+    // before the common relocation and continuation checks.
+    fn record(&mut self, compact: bool) -> Result<(u32, u32, u32), LoadError> {
+        if !compact {
+            return Ok((self.word()?, self.word()?, self.word()?));
+        }
+        let (&[a, b, kind, c, d], rest) = self.0.split_first_chunk().ok_or(LoadError::Bounds)?;
+        self.0 = rest;
+        Ok((
+            u16::from_le_bytes([a, b]).into(),
+            kind.into(),
+            u16::from_le_bytes([c, d]).into(),
+        ))
+    }
+
     fn word(&mut self) -> Result<u32, LoadError> {
         let (word, rest) = self.0.split_first_chunk().ok_or(LoadError::Bounds)?;
         self.0 = rest;
@@ -348,7 +363,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let rest_start = if ranged { width.checked_sub(1) } else { None };
     let storage = (homes + u32::from(ranged)) * WORD;
     let len = r.word()?;
-    let fixes = r.word()?;
+    let encoded = r.word()?;
+    let compact = encoded & 0x8000_0000 != 0;
+    let fixes = encoded & 0x7fff_ffff;
     let calls = r.word()?;
     let states = r.word()?;
     if definition == 0
@@ -361,8 +378,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     {
         return Err(LoadError::Format);
     }
+    let stride = if compact { 5 } else { 12 };
     let required =
-        12 * u64::from(fixes) + 4 * u64::from(calls) + 12 * u64::from(states) + u64::from(len);
+        stride * (u64::from(fixes) + u64::from(states)) + 4 * u64::from(calls) + u64::from(len);
     if required != r.0.len() as u64 {
         return Err(LoadError::Bounds);
     }
@@ -449,9 +467,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut next_inline = None;
     let mut end = 0;
     for _ in 0..fixes {
-        let pos = r.word()?;
-        let kind = r.word()?;
-        let value = r.word()?;
+        let (pos, kind, value) = r.record(compact)?;
         if pos < end || pos.checked_add(4).is_none_or(|p| p > len) {
             return Err(LoadError::Fixup);
         }
@@ -715,9 +731,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();
     let mut prev = None;
     for _ in 0..states {
-        let operation = r.word()?;
-        let kind = r.word()?;
-        let pc = r.word()?;
+        let (operation, kind, pc) = r.record(compact)?;
         if matches!(kind, 3 | 4) {
             if kind == 3 {
                 if prev != Some((operation, pc))

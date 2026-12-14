@@ -240,12 +240,20 @@ fn native_pipeline() {
         &files["EXAMPLE"],
         &files["ENDPOINTS"],
     );
-    check_linkage(
-        &files["add1"],
-        &files["add2"],
-        files["caller"].clone(),
-        &files["wrong"],
-    );
+    for (key, compact) in [("caller", false), ("compact-caller", true)] {
+        check_linkage(
+            &files["add1"],
+            &files["add2"],
+            files[key].clone(),
+            &files["wrong"],
+            compact,
+        );
+    }
+    for (key, compact) in [("record65535", true), ("record65536", false)] {
+        let object = &files[key];
+        assert_eq!(object[51] & 128 != 0, compact);
+        verify(object).unwrap();
+    }
     let mut changes = Window::reserve(1).unwrap();
     for (body, expected) in [(&files["BEFORE-CHANGE"], 6), (&files["AFTER-CHANGE"], 18)] {
         let f = changes.install(verify(body).unwrap()).unwrap();
@@ -256,28 +264,42 @@ fn native_pipeline() {
     }
 }
 
-fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8]) {
+fn check_linkage(one: &[u8], two: &[u8], caller: Vec<u8>, wrong: &[u8], compact: bool) {
     for end in 0..caller.len() {
         assert!(verify(&caller[..end]).is_err());
     }
-    for index in [0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
+    assert_eq!(caller[51] & 128 != 0, compact);
+    for index in [0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14] {
         let mut bad = caller.clone();
         bad[index * 4..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(verify(&bad).is_err(), "word {index}");
     }
     let word = |i: usize| u32::from_le_bytes(caller[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
-    let first_return = 15 + 3 * word(12);
-    let first_resume = first_return + word(13);
-    for (index, value) in [
-        (18, word(15)), // overlapping patch fields
-        (first_return, word(first_return) + 1),
-        (first_resume + 1, 3),                          // unsupported phase
-        (first_resume + 5, word(first_resume + 5) - 1), // before the store completes
-        (first_resume + 6, word(first_resume)),         // duplicate resume key
-    ] {
-        let mut bad = caller.clone();
-        bad[index * 4..][..4].copy_from_slice(&(value as u32).to_le_bytes());
-        assert!(verify(&bad).is_err(), "word {index}");
+    if compact {
+        let first_return = 60 + 5 * (word(12) & 0x7fff_ffff);
+        let first_resume = first_return + 4 * word(13);
+        for at in [51, 60, 62, first_return, first_resume + 2, first_resume + 8] {
+            let mut bad = caller.clone();
+            bad[at] ^= if at == 51 { 128 } else { 255 };
+            assert!(verify(&bad).is_err(), "byte {at}");
+        }
+    } else {
+        let first_return = 15 + 3 * word(12);
+        let first_resume = first_return + word(13);
+        for (index, value) in [
+            (15, u32::MAX as usize),
+            (16, u32::MAX as usize),
+            (17, u32::MAX as usize),
+            (18, word(15)), // overlapping patch fields
+            (first_return, word(first_return) + 1),
+            (first_resume + 1, 3),                          // unsupported phase
+            (first_resume + 5, word(first_resume + 5) - 1), // before the store completes
+            (first_resume + 6, word(first_resume)),         // duplicate resume key
+        ] {
+            let mut bad = caller.clone();
+            bad[index * 4..][..4].copy_from_slice(&(value as u32).to_le_bytes());
+            assert!(verify(&bad).is_err(), "word {index}");
+        }
     }
     let mut window = Window::reserve(1).unwrap();
     assert_eq!(

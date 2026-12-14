@@ -1477,3 +1477,38 @@ Use only the memory column in those samples.
 --babel gave 404.59 and 407.02 ms, paired ratio 1.0023 (bootstrap 95%
 interval 0.9930–1.0144). Including the UTF-8 checks gave 407.81 and
 410.04 ms, ratio 1.0028 (0.9928–1.0142). Cached time is inconclusive.
+
+## Compact native fixups and continuation records
+
+Compare Linux x86-64 release ASDF images from fa5c474 and the
+five-byte record writer. The original Babel ports produced 51
+files totaling 14,129,401 and 11,873,840 bytes respectively. The
+layout probe found 1,339,873 bytes of fixups and 1,081,399 bytes
+of states, down from 2,561,520 and 2,115,600. Text remained
+5,750,242 bytes and call words remained 133,204 bytes. The macro
+mapping order can change graph size independently of native code.
+
+Use loader_pair.py --babel on CPU 3 and loader_report.py on each
+CSV. Each comparison uses 21 randomized pairs, checks all cache
+timestamps and verifies both UTF-8 conversions. Intervals are
+bootstrap 95% intervals for the paired median after/before ratio.
+
+| Cached Babel | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-records-pairs.csv) | 388.86 | 358.93 | 0.9212 (0.9163–0.9315) |
+| Including first use | 391.81 | 361.74 | 0.9215 (0.9164–0.9320) |
+| [Repeat](babel-records-repeat.csv) | 405.16 | 376.20 | 0.9285 (0.9185–0.9410) |
+| Including first use | 408.28 | 379.33 | 0.9291 (0.9183–0.9411) |
+
+[Five clean pairs](babel-records-control.csv) with fixed mapping
+order on CPU 4 used build_pair.py --expand-records. The script
+validates each length and checksum, expands the compact triples,
+rebuilds section lengths and compares all 51 payloads including
+text and metadata. Every pair matched. Clean medians were 9.28
+and 9.08 s, paired ratio 0.983 (range 0.972–0.997). Other builds
+and tests ran concurrently on separate CPUs.
+
+A [separate CPU 3 comparison](babel-records-cpu3.csv) using babel.py
+on the original ports gave five-process cached medians of 381.23 ms
+for EGCL and 156.33 ms for SBCL. Single clean requests took 9.09 and
+1.56 s. All timings exclude executable startup.
