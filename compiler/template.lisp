@@ -5,7 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
-  unary-failures svref-failures read-failures
+  unary-failures svref-failures indexed-failures
   labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -783,9 +783,13 @@
              (index () (check-array-index c (lambda ()) index-failure)))
       (case op
         (:array-size (unwrap-vector c done logical) (check-rax-tag c +heap-tag+ failure))
-        ((:svref :svstore) (check-rax-tag c +heap-tag+ failure) (funcall load-index))
+        ((:svref :svstore :schar-store) (check-rax-tag c +heap-tag+ failure) (funcall load-index))
         (otherwise (resolve-array-index c load-index failure)))
-      (when (eq op :char-store) (check-string-layout c failure))
+      (when (member op '(:char-store :schar-store))
+        (check-string-layout c failure)
+        (index)
+        (funcall store-character)
+        (return-from emit-vector-access nil))
       (if-layout +simple-vector-layout+ words)
       (case op
         (:array-size
@@ -847,38 +851,50 @@
                 (emit-array-payload c +simple-vector-layout+))))
       (mark-label c done))))
 
+(defun indexed-miss (c fallback slot owner index &optional value)
+  (if slot
+      (let ((miss (gensym)))
+        (push (list miss slot owner index value) (body-code-indexed-failures c))
+        miss)
+      fallback))
+
 (defun emit-indexed-read (c op id operands load-home store-home fallback)
   (destructuring-bind (dst owner &optional index slot) operands
     (funcall load-home 0 owner)
     (when (and (eq op :aref) (eq t *profile-t1*))
       (emit-profile c +profile-layout+ id))
-    (let ((miss fallback))
-      (when (and slot (not (eq op :svref)))
-        (setf miss (gensym))
-        (push (list miss slot owner index) (body-code-read-failures c)))
+    (let ((miss (indexed-miss c fallback (unless (eq op :svref) slot) owner index)))
       (flet ((subscript () (funcall load-home 11 index)))
-        (if (eq op :char)
-            (emit-string-ref c #'subscript miss)
-            (emit-vector-access c op #'subscript miss :strings (eq op :aref)
-                                :svref-slot (and (eq op :svref) slot)))))
+        (case op
+          (:schar
+           (check-rax-tag c +heap-tag+ miss)
+           (subscript)
+           (emit-string-ref c #'subscript miss t))
+          (:char (emit-string-ref c #'subscript miss))
+          (otherwise
+           (emit-vector-access c op #'subscript miss :strings (eq op :aref)
+                               :svref-slot (and (eq op :svref) slot))))))
     (funcall store-home dst 0)))
 
-(defun emit-read-failures (c transfer return-roots load-home)
+(defun emit-indexed-failures (c transfer return-roots load-home)
   ;; Displacement can overwrite both RAX and R11. Recover the original
   ;; tagged operands only on failure and share dispatch for each link.
   (let ((targets nil))
-    (loop for (label slot owner index) in (body-code-read-failures c) do
+    (loop for (label slot owner index value) in (body-code-indexed-failures c) do
       (assert (null return-roots))
       (mark-label c label)
       (funcall load-home +x64-args-0+ owner)
       (funcall load-home +x64-args-1+ index)
-      (let ((target (assoc slot targets)))
+      (when value (funcall load-home +x64-args-2+ value))
+      (let* ((count (if value 3 2))
+             (key (cons slot count))
+             (target (assoc key targets :test #'equal)))
         (if target
             (progn (octets c #xe9) (reference c 0 (cdr target)))
             (let ((call (gensym)))
-              (push (cons slot call) targets)
+              (push (cons key call) targets)
               (mark-label c call)
-              (octets-5 c #xb9 2 0 0 0)
+              (octets-5 c #xb9 count 0 0 0)
               (emit-named-dispatch c slot transfer)
               (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))))))
 
@@ -908,7 +924,7 @@
          (check-rax-tag c +character-tag+ failure))
        (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
                          inputs homes transfer))
-      ((:store :svstore :char-store)
+      ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
          (load-input 0 owner)
          (emit-vector-access c mode (lambda () (load-input 11 index)) failure
@@ -1520,7 +1536,7 @@
                (let ((miss (unary-failure-label c 0 failure bad-list)))
                  (if (eq op :char-code) (emit-char-code c miss) (emit-code-char c miss)))
                (store-home dst 0)))
-            ((:char :aref :svref :array-size)
+            ((:char :schar :aref :svref :array-size)
              (emit-indexed-read c op id operands #'load-home #'store-home bad-list))
             (:u16le
              (destructuring-bind (dst array index) operands
@@ -1579,6 +1595,11 @@
                (branch #x85 slow)
                (emit #x48 #x01 #xd0)
                (branch #x80 slow)
+               (store-home dst 0)))
+            ((:store :svstore :char-store :schar-store)
+             (destructuring-bind (dst owner index value &optional slot) operands
+               (emit-vector-call c op (list owner index value) homes
+                                 (indexed-miss c bad-list slot owner index value) transfer)
                (store-home dst 0)))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
@@ -1724,7 +1745,7 @@
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (emit-unary-failures c transfer return-roots)
       (emit-svref-failures c transfer return-roots)
-      (emit-read-failures c transfer return-roots #'load-home)
+      (emit-indexed-failures c transfer return-roots #'load-home)
       ;; Resolve symbols only after argument evaluation and packing.
       ;; Preserve RCX and the six argument registers until CALL.
       (loop for (miss . entry) in symbol-calls do

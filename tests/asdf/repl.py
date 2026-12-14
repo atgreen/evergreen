@@ -76,7 +76,9 @@ with tempfile.TemporaryDirectory() as directory:
 (defun code-list (x) (list (char-code x)))
 (defun read-vector (v i) (svref v i))
 (defun read-array (v i) (aref v i))
-(defun read-character (v i) (char v i))""")
+(defun read-character (v i) (char v i))
+(defun set-letter (v i x) (setf (schar v i) x))
+(defun set-byte (v i x) (setf (aref v i) x))""")
     run('(compile-file "reads.lisp")')
     reads.unlink()
     assert run("""(load "reads.fasl")
@@ -88,7 +90,11 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (read-vector (vector 1 2) 2) (type-error (c) (type-error-expected-type c)))
 (handler-case (read-array :bad 0) (type-error (c) (type-error-expected-type c)))
 (handler-case (read-character "λ" :bad) (type-error (c) (type-error-datum c)))
-""") == ["T", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD"]
+(handler-case (set-letter "abc" 0 0) (type-error (c) (type-error-expected-type c)))
+(let ((v (make-array 2 :element-type '(unsigned-byte 8) :initial-element 7)))
+  (handler-case (set-byte v 0 256) (type-error (c) (list (type-error-datum c) (aref v 0)))))
+""") == ["T", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
+         "CHARACTER", "(256 7)"]
 
     fixed = work / "fixed.lisp"
     fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))

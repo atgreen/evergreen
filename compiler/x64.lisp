@@ -351,8 +351,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (into 0 a)
              (egcl.abi::emit-code-char c (guard-target p))
              (move-one dst '(:reg 0)))
-            (:char
+            ((:char :schar)
              (into 0 a)
+             (when (eq op :schar) (egcl.abi::check-simple-string c (guard-target p)))
              (egcl.abi::emit-string-ref c (lambda () (into 11 b)) (guard-target p))
              (move-one dst '(:reg 0)))
             (:aref (read-vector dst a b p))
@@ -392,9 +393,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (into 0 a)
              (egcl.abi::emit-vector-access c op (lambda () (into 11 b)) (guard-target p))
              (move-one dst '(:reg 0)))
-            (:vector-call
+            ((:vector-call :store :svstore :char-store :schar-store)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::emit-vector-call c imm (mapcar #'second args) homes (guard-target p) transfer)
+             (egcl.abi::emit-vector-call c (if (eq op :vector-call) imm op) (mapcar #'second args) homes (guard-target p) transfer)
              (move-one dst '(:reg 0)))
             (:structure
              (assert (every (lambda (loc) (eq :slot (car loc))) args))

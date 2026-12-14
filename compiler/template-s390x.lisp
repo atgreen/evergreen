@@ -582,9 +582,12 @@
          (s390-check-tag c +character-tag+ failure))
        (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
                          inputs homes transfer))
-      ((:store :svstore :char-store)
+      ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
          (load-input 2 owner)
+         (when (eq mode :schar-store)
+           (s390-check-simple-string c failure)
+           (setf mode :char-store))
          (s390-vector-access
           c mode (lambda () (load-input 8 index)) failure
           :store-character
@@ -1574,10 +1577,11 @@
              (when (eq t *profile-t1*) (s390-profile c +profile-layout+ id))
              (s390-vector-access c :aref (lambda () (load-home 8 index)) bad-list :strings t)
              (store-home dst 2)))
-          (:char
+          ((:char :schar)
            (destructuring-bind (dst owner index &optional failure) operands
              (declare (ignore failure))
              (load-home 2 owner)
+             (when (eq op :schar) (s390-check-simple-string c bad-list))
              (s390-string-ref c (lambda () (load-home 8 index)) bad-list)
              (store-home dst 2)))
           ((:array-size :svref)
@@ -1585,6 +1589,11 @@
              (declare (ignore failure))
              (load-home 2 owner)
              (s390-vector-access c op (lambda () (load-home 8 index)) bad-list)
+             (store-home dst 2)))
+          ((:store :svstore :char-store :schar-store)
+           (destructuring-bind (dst owner index value &optional failure) operands
+             (declare (ignore failure))
+             (s390-vector-call c op (list owner index value) homes bad-list transfer)
              (store-home dst 2)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands

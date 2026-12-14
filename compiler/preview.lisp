@@ -519,7 +519,8 @@
                  (error "~A needs ~D arguments and ~D homes (limits 1024 and 1024)"
                         (core-function-name core) arity homes))
                (word (cond ((find :cons ops :key #'second) 1)
-                           ((some (lambda (op) (member (second op) '(:format :structure :key-call :process-env :install-code :symbol-cell :vector-call))) ops) 2) (t 0)))
+                           ((some (lambda (op) (member (second op) '(:format :structure :key-call :process-env :install-code :symbol-cell :vector-call
+                                                               :store :svstore :char-store :schar-store))) ops) 2) (t 0)))
                (if (and osr (= entry (1- id)))
                    (multiple-value-bind (base hot)
                        (funcall (or egcl.abi::*osr-compiler* (symbol-function 'compile-osr-pair))

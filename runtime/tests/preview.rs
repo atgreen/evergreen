@@ -2231,6 +2231,33 @@ fn symbol_designators() {
 }
 
 #[test]
+fn indexed_store_conditions() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    let expected = concat!(
+        "(T SIMPLE-STRING)\nSIMPLE-STRING\n(T CHARACTER)\n(-1 (INTEGER 0 (1)))\n",
+        "(256 (UNSIGNED-BYTE 8) 3)\nBIT\nSIMPLE-VECTOR\n(:BAD ARRAY)\n",
+        "(#\\a 42 1 #\\b #\\b)\n",
+    );
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "store-failures",
+                "--script",
+                script,
+            ],
+            Ok(expected),
+            true,
+        );
+    }
+}
+
+#[test]
 fn array_read_conditions() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

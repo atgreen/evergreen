@@ -218,9 +218,10 @@ slots. Assign each ID before following any edge, including backedges."
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
                         (:code-char "%CODE-TYPE-ERROR")
-                        (:svref "%SVREF-ERROR")
-                        (:aref "%AREF-ERROR")
-                        (:char "%CHAR-ERROR"))))
+                        ((:svref :svstore) "%SVREF-ERROR")
+                        ((:aref :store) "%AREF-ERROR")
+                        ((:char :char-store) "%CHAR-ERROR")
+                        ((:schar :schar-store) "%SCHAR-ERROR"))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
@@ -416,13 +417,12 @@ slots. Assign each ID before following any edge, including backedges."
                result))
            (vector-call (mode forms vars)
              (let ((homes (inputs forms vars)))
-               (unless (member mode '(:store :svstore :char-store)) (emit :poll))
-               (apply #'new :vector-call mode homes)))
-           (checked-read (op value &optional index)
+               (if (eq mode :elements)
+                   (progn (emit :poll) (apply #'new :vector-call mode homes))
+                   (apply #'checked-access mode homes))))
+           (checked-access (op &rest homes)
              (let ((failure (and helper-slot diagnostic (slot-for (list (guard-error-name s op))))))
-               (if index
-                   (if failure (new op value index (cdr failure)) (new op value index))
-                   (if failure (new op value (cdr failure)) (new op value)))))
+               (apply #'new op (if failure (append homes (list (cdr failure))) homes))))
            (library-call (name homes)
              (let ((slot (and library (slot-for (list (intern name library))))))
                (unless slot (error "Missing vector library for ~A" name))
@@ -945,11 +945,11 @@ slots. Assign each ID before following any edge, including backedges."
                         ((eq op (standard-name s "ROW-MAJOR-AREF"))
                          (destructuring-bind (array index) args
                            (destructuring-bind (owner subscript) (inputs (list array index) vars)
-                             (checked-read :aref owner subscript))))
+                             (checked-access :aref owner subscript))))
                         ((eq op (standard-name s "SVREF"))
                          (destructuring-bind (vector index) args
                            (destructuring-bind (owner subscript) (inputs (list vector index) vars)
-                             (checked-read :svref owner subscript))))
+                             (checked-access :svref owner subscript))))
                         (t (destructuring-bind (sequence) args
                              (let ((src (expr sequence vars)))
                                (if (eq op (standard-name s "LENGTH"))
@@ -1023,10 +1023,9 @@ slots. Assign each ID before following any edge, including backedges."
                              (member (car place) (list (standard-name s "CHAR")
                                                        (standard-name s "SCHAR"))))
                     (destructuring-bind (array index) (cdr place)
-                      (let ((args (inputs (list array index rhs) vars)))
-                        (when (eq (car place) (standard-name s "SCHAR"))
-                          (new :vector-call :require (new :tag-test (first args) (constant t) :simple-string)))
-                        (return-from expanded-expr (apply #'new :vector-call :char-store args)))))
+                      (return-from expanded-expr
+                        (vector-call (if (eq (car place) (standard-name s "SCHAR")) :schar-store :char-store)
+                                     (list array index rhs) vars))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "AREF")
                                                        (standard-name s "ROW-MAJOR-AREF")
@@ -1073,10 +1072,10 @@ slots. Assign each ID before following any edge, including backedges."
                       (destructuring-bind (arg) (cdr x) (new op (expr arg vars))))))
                ((eq (car x) (standard-name s "CODE-CHAR"))
                 (destructuring-bind (arg) (cdr x)
-                  (checked-read :code-char (expr arg vars))))
+                  (checked-access :code-char (expr arg vars))))
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
-                  (checked-read :char-code (expr arg vars))))
+                  (checked-access :char-code (expr arg vars))))
                ((and (member (car x) '(+ -)) (/= (length x) 3))
                 ;; Evaluate every argument before arithmetic, preserving
                 ;; earlier reads when a later argument writes their homes.
@@ -1104,17 +1103,16 @@ slots. Assign each ID before following any edge, including backedges."
                                                   (eql (operand lhs) (third (car tail))))))
                       (let ((later (ldiff ops prior)))
                         (setf ops prior save (new :copy lhs) ops (nconc later ops))))
-                    (when (eq (car x) (standard-name s "SCHAR"))
-                      (new :vector-call :require (new :tag-test (or save lhs) (constant t) :simple-string)))
                     (let ((left (or save lhs)))
                       (cond ((eq (car x) '+) (new :add left rhs))
                             ((eq (car x) '-) (new :sub left rhs))
                             ((eq (car x) (standard-name s "LOGAND")) (new :logand left rhs))
-                            ((eq (car x) (standard-name s "AREF")) (checked-read :aref left rhs))
-                            (t (checked-read :char left rhs)))))))
+                            ((eq (car x) (standard-name s "AREF")) (checked-access :aref left rhs))
+                            ((eq (car x) (standard-name s "SCHAR")) (checked-access :schar left rhs))
+                            (t (checked-access :char left rhs)))))))
                ((member (car x) '(car cdr))
                 (destructuring-bind (src) (cdr x)
-                  (checked-read (if (eq (car x) 'car) :car :cdr) (expr src vars))))
+                  (checked-access (if (eq (car x) 'car) :car :cdr) (expr src vars))))
                ((eq (car x) 'cons)
                 (destructuring-bind (a d) (cdr x)
                   (apply #'new :cons (inputs (list a d) vars))))
@@ -1609,7 +1607,7 @@ slots. Assign each ID before following any edge, including backedges."
 (defun link-structures (session cores &optional lookup)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :svref :aref :char)
+                     (loop for op in '(:car :cdr :char-code :code-char :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (layouts (session-layouts session))
@@ -1671,11 +1669,12 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :svref :aref :char)
+            ((:car :cdr :char-code :code-char :svref :aref :char :schar :store :svstore :char-store :schar-store)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
-                 (setf (cdr (if (member (second op) '(:svref :aref :char)) (cddddr op) (cdddr op)))
-                       (list slot)))))))))))
+                 (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))
+                   ;; Skip the site and opcode plus all roles before the optional link.
+                   (setf (cdr (nthcdr (length roles) op)) (list slot))))))))))))
 
 (defun trip-profile-sites (core)
   (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))

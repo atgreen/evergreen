@@ -75,6 +75,14 @@ backing vector and an adjusted index. On failure the compiler reloads
 the original arguments from their frame homes. The index bound is the
 original array's total size, independent of its fill pointer.
 
+SCHAR requires a SIMPLE-STRING and bypasses displacement resolution.
+Indexed SETF validates the owner, index and element before mutating
+storage. A failed store passes all three original arguments to Lisp.
+For a valid owner and in-range index the condition reports the rejected
+value and the array element type. Read and write failures can call the
+same helper with different argument counts, so their dispatch stubs are
+keyed by both the link and the count.
+
 ## Restart support in the compiler preview
 
 The [restart regression](../tests/preview/restarts.lisp) runs in T1 and

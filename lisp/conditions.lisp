@@ -120,24 +120,31 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
-(defun %index-error (owner index)
+(defun %index-error (owner index storep value)
+  (when (and storep (array-in-bounds-p owner index))
+    (error 'type-error :datum value :expected-type (array-element-type owner)))
   ;; Displacement and fill pointers do not change the array dimension.
   (error 'type-error :datum index :expected-type (list 'integer 0 (list (array-total-size owner)))))
 
-(defun %aref-error (owner index)
+(defun %aref-error (owner index &optional (value nil storep))
   (unless (arrayp owner)
     (error 'type-error :datum owner :expected-type 'array))
-  (%index-error owner index))
+  (%index-error owner index storep value))
 
-(defun %char-error (owner index)
+(defun %char-error (owner index &optional (value nil storep))
   (unless (stringp owner)
     (error 'type-error :datum owner :expected-type 'string))
-  (%index-error owner index))
+  (%index-error owner index storep value))
 
-(defun %svref-error (owner index)
+(defun %schar-error (owner index &optional (value nil storep))
+  (unless (simple-string-p owner)
+    (error 'type-error :datum owner :expected-type 'simple-string))
+  (%index-error owner index storep value))
+
+(defun %svref-error (owner index &optional (value nil storep))
   (unless (simple-vector-p owner)
     (error 'type-error :datum owner :expected-type 'simple-vector))
-  (%index-error owner index))
+  (%index-error owner index storep value))
 
 (defun %character-type-error (datum)
   (error 'type-error :datum datum :expected-type 'character))
