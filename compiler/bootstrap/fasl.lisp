@@ -43,16 +43,18 @@
       (incf p 2))
     words))
 
+(defun unpack-fasl-body (name body)
+  (let* ((fields (copy-seq (aref body 1))) (words (aref fields 4)))
+    (when (consp words)
+      (setf (aref fields 4) (fasl-core-words (car words) (cdr words))))
+    (unpack-core-fields name fields)))
+
 (defun loaded-core (fn)
   ;; A redefinition can leave older callers holding the previous function.
   ;; Each optimizer gets private operation lists for that exact callable.
   (let ((record (and *loaded-core* (gethash fn *loaded-core*))))
     (when record
-      (let* ((body (cdr record)) (fields (copy-seq (aref body 1))) (words (aref fields 4)))
-        (when (consp words)
-          (setf (aref fields 4)
-                (fasl-core-words (car words) (cdr words))))
-        (values (unpack-core-fields (car record) fields) (aref body 0))))))
+      (values (unpack-fasl-body (car record) (cdr record)) (aref (cdr record) 0)))))
 
 (defun fasl-header ()
   (list 0 69 71 70 4 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
@@ -123,9 +125,9 @@
       (write-sequence data out))))
 
 (defun fasl-effects ()
-  ;; Order is part of EGF4. The first five effects take no callable.
+  ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
   #(:package :declaim :select :generic :constant :execute :condition
-    :method :special :function :modify :place :macro :compiler-macro :type))
+    :method :special :function :modify :place :macro :compiler-macro :type :layout))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
@@ -163,9 +165,11 @@
 
 (defun fasl-action (s form out symbols)
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
-    (labels ((collect-body (bytes pools core)
+    (labels ((collect-body (bytes pools core descriptors)
                (push bytes objects)
-               (push (vector pools (fasl-core-fields core)) bodies)
+               (let ((fields (fasl-core-fields core)))
+                 (push (if descriptors (vector pools fields descriptors)
+                           (vector pools fields)) bodies))
                (prog1 (list :local next) (incf next)))
              (emit-body (kind key lambda-form)
                (install-cold-helper s lambda-form *source-environment* #'collect-body)
@@ -187,6 +191,7 @@
                                                       (eq op 'define-compiler-macro))))
                     ((eq op :method) (emit-body :method name (third form)))
                     ((eq op :condition) (emit-body :condition name (third form)))
+                    ((eq op :layout) (list :layout name nil))
                     ((eq op :generic) (list :generic name nil))
                     ((eq op :initialize) (emit-body :execute nil (list 'lambda nil name)))
                     ((eq op 'defconstant)
@@ -230,6 +235,9 @@
     (setf (session-root s) root (environment-session root) s
           (session-function-publisher s) nil
           (session-native-file-p s) t
+          (session-layouts s) (fasl-table (session-layouts parent))
+          (session-layout-order s) (make-array (length (session-layout-order parent)) :adjustable t
+                                              :fill-pointer t :initial-contents (session-layout-order parent))
           (session-functions s) (make-hash-table :test #'equal)
           (session-constants s) (fasl-table (session-constants parent))
           (session-helper-links s) (make-hash-table :test #'equal)
@@ -278,7 +286,8 @@
            (index (and (plusp end) (- (aref code end) 64)))
            (effects (fasl-effects)))
       (unless (and index (<= 0 index) (< index (length effects))
-                   (eq (< index 5) (zerop count)))
+                   (eq (or (< index 5) (eq (aref effects index) :layout))
+                       (zerop count)))
         (error "Invalid FASL effect or body count"))
       (let* ((kind (aref effects index)) (fields (fop-fields kind))
              (start (if (= fields 1) 1 (1+ fields))))
@@ -336,8 +345,10 @@
                                          (t (cons :direct roles)))
                                    schema)))))))
         (dotimes (i count)
-          (let* ((body (fields (aref bodies i) 2))
-                 (core (fields (aref body 1) 9))
+          (let* ((body (fields (aref bodies i) nil))
+                 (core (progn
+                         (unless (member (length body) '(2 3)) (error "Invalid FASL body"))
+                         (fields (aref body 1) 9)))
                  (homes (aref nodes (aref core 3)))
                  (record (aref nodes (aref core 4))) (at 0))
             (let* ((packed (and (consp record) (integerp (car record))))
@@ -410,6 +421,25 @@
                                 (incf at))
                               (egcl.abi::decode-operands schema args homes nil)))))))))))))))
 
+(defun relocate-fasl-structures (s name body)
+  ;; Reuse native text unless the loading image assigned different
+  ;; layout numbers. Update retained Core for subsequent tiering too.
+  (let* ((core (unpack-fasl-body name body))
+         (ops (loop for op in (core-function-operations core)
+                    when (eq (second op) :structure) collect op))
+         (old (mapcar #'fourth ops))
+         (descriptors (aref body 2)))
+    (unless (= (length ops) (length descriptors))
+      (error "Invalid structure relocation count"))
+    (loop for op in ops for descriptor in descriptors
+          do (setf (fourth op) descriptor))
+    (link-resident-structures s core)
+    (unless (equal old (mapcar #'fourth ops))
+      (let ((egcl.abi::*compact-object-records* t)
+            (egcl.abi::*profile-t1* :heat))
+        (setf (aref body 1) (fasl-core-fields core))
+        (emit-core-t1 core 1 1)))))
+
 (defun fop-load-code (s name body span data installed i)
   (let* ((pools (aref body 0)) (links (aref pools 0)))
     (let ((symbols (aref pools 1)))
@@ -424,7 +454,9 @@
                         (t (error "Invalid FASL symbol import ~S" sym))))))))
     (dotimes (j (length links))
       (setf (aref links j) (fasl-link s (aref links j) installed)))
-    (let ((fn (egcl-prim:install-code data pools (car span) (cdr span))))
+    (let* ((bytes (when (= (length body) 3) (relocate-fasl-structures s name body)))
+           (fn (if bytes (egcl-prim:install-code bytes pools 0 (length bytes))
+                   (egcl-prim:install-code data pools (car span) (cdr span)))))
       (setf (aref installed i) fn)
       (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
       (setf (gethash fn *loaded-core*) (cons name body)))))
@@ -472,6 +504,7 @@
            (install-method-row s plan qualifier fn specs signature t))))
       (:constant (install-target-constant s (first name) (second name)))
       (:special (declare-target-special s name) (funcall fn))
+      (:layout (register-structure-plan s name t))
       (:function (publish-loaded-function s name fn))
       (:modify (setf (gethash (first name) (session-macros s))
                      (wrap-modify-expander s (second name) fn)))

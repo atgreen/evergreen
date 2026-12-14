@@ -42,6 +42,12 @@
                         (apply callee args)))))))))
 
 #+egcl
+(defun link-resident-structures (s core)
+  ;; Reserve the upper range for dynamic layouts, disjoint from the
+  ;; dense image layouts. FASLs also retain the symbolic descriptors.
+  (link-structures s (vector core) nil #x40000000))
+
+#+egcl
 (defun install-cold-helper (s form env &optional collect-body)
   ;; Expansion may recursively compile another helper. Each emitted body
   ;; owns its relocation indices, while syntax and declarations stay shared.
@@ -76,14 +82,19 @@
                        (redirect (egcl-prim::library-helper "*ASSOCIATIONS*"))))
                    pool))
                (install (core)
-                 (let* ((egcl.abi::*compact-object-records* collect-body)
+                 (let* ((descriptors (loop for op in (core-function-operations core)
+                                           when (eq (second op) :structure)
+                                             collect (fourth op)))
+                        (egcl.abi::*compact-object-records* collect-body)
                         (egcl.abi::*profile-t1* :heat)
-                        (bytes (emit-seed core 1 1))
+                        (bytes (progn
+                                 (when descriptors (link-resident-structures unit core))
+                                 (emit-seed core 1 1)))
                        (pools (vector (coerce links 'simple-vector)
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)
                                       (coerce (session-literal-roots unit) 'simple-vector))))
-                   (if collect-body (funcall collect-body bytes pools core)
+                   (if collect-body (funcall collect-body bytes pools core descriptors)
                        (egcl-prim:install-code bytes pools 0 (length bytes)))))
                (lift (compile-body)
                  ;; A child numbers its own calls from zero. Only the

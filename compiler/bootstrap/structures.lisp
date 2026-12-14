@@ -139,6 +139,28 @@ target names to preceding plans. No defaults run at definition time."
                                                (getf entry :accessor) accessor)
                                          entry)))))))))
 
+(defun register-structure-plan (s plan resident)
+  ;; Layout positions are permanent for the life of the image. Reloading
+  ;; may replace defaults, but existing instances retain their slot order.
+  (let* ((name (getf plan :name)) (layouts (session-layouts s))
+         (old (gethash name layouts)))
+    ;; Published native accessors have a fixed set of accepted layouts.
+    ;; A child added later would silently fail its parent's predicate.
+    (when (and resident (getf plan :parent))
+      (error "Resident structure inclusion is unavailable for ~S" name))
+    (if old
+        (progn
+          (unless resident (error "Duplicate structure ~S" name))
+          (flet ((signature (p)
+                   (cons (getf p :parent)
+                         (loop for slot in (getf p :slots)
+                               collect (list (getf slot :name) (getf slot :type)
+                                             (getf slot :read-only))))))
+            (unless (equal (signature old) (signature plan))
+              (error "Incompatible structure layout ~S" name))))
+        (vector-push-extend name (session-layout-order s)))
+    (setf (gethash name layouts) plan)))
+
 (defun structure-definitions (world plan)
   "Expand a plan into target DEFUNs. Internal operators carry symbolic
 layout names until the unit is linked. Only constructor operands are

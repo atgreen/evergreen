@@ -1632,7 +1632,7 @@ slots. Assign each ID before following any edge, including backedges."
           do (setf (second call) :forward-call (cdr tail) (cddr tail)))
   core)
 
-(defun link-structures (session cores &optional lookup)
+(defun link-structures (session cores &optional lookup (first-id egcl.abi::+first-instance-layout+))
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
                      (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
@@ -1672,10 +1672,12 @@ slots. Assign each ID before following any edge, including backedges."
                    (list kind (gethash name ids) (map 'list #'cdr (gethash name fields)))
                    (list kind index (loop for child in (gethash name descendants)
                                           collect (variant kind child index))))))
-      (loop for name in order for id from egcl.abi::+first-instance-layout+
+      (loop for name in order for id from first-id
             for plan = (gethash name layouts)
             for inherited = (gethash (getf plan :parent) fields)
             do (check-type id (unsigned-byte 32))
+               (when (and (< first-id #x40000000) (>= id #x40000000))
+                 (error "Image layout range exhausted"))
                (setf (gethash name ids)
                      (let ((pkg (world-vector-package (session-world session))))
                        (if (and pkg (eq name (find-symbol "%VECTOR" pkg)))
