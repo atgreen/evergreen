@@ -237,6 +237,20 @@
      (reference c 0 failure)
      (octets c #x48 #xc1 #xe8 31))))
 
+;; RAX holds a tagged fixnum. Leave its character, or NIL for a
+;; surrogate, in RAX. R11 is scratch.
+(defun emit-code-char (c failure)
+  (let ((scalar (gensym)) (done (gensym)))
+    (emit-fixnum-guard c 0 #x10ffff failure)
+    ;; All surrogate code points share the same high bits.
+    (octets c #x41 #x89 #xc3 #x41 #xc1 #xeb 12 #x41 #x83 #xfb 27 #x0f #x85)
+    (reference c 0 scalar)
+    (octets c #x49 #x8b #x47 +exec-nil+ #xe9)
+    (reference c 0 done)
+    (mark-label c scalar)
+    (octets c #xc1 #xe0 3 #x0c +character-tag+)
+    (mark-label c done)))
+
 (defun check-simple-string (c failure)
   (check-rax-tag c +heap-tag+ failure)
   (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
@@ -1344,18 +1358,9 @@
                (store-home dst 0)))
             (:code-char
              (destructuring-bind (dst value) operands
-               (let ((scalar (gensym)) (done (gensym)))
-                 (load-home 0 value)
-                 (emit-fixnum-guard c 0 #x10ffff bad-list)
-                 ;; All surrogate code points share the same high bits.
-                 (emit #x41 #x89 #xc3 #x41 #xc1 #xeb 12 #x41 #x83 #xfb 27)
-                 (branch #x85 scalar)
-                 (octets-4 c #x49 #x8b #x47 +exec-nil+)
-                 (branch nil done)
-                 (mark-label c scalar)
-                 (emit #xc1 #xe0 3 #x0c +character-tag+)
-                 (mark-label c done)
-                 (store-home dst 0))))
+               (load-home 0 value)
+               (emit-code-char c bad-list)
+               (store-home dst 0)))
             (:char-code
              (destructuring-bind (dst value) operands
                (load-home 0 value)

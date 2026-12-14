@@ -288,6 +288,10 @@
              (into 2 a)
              (egcl.abi::s390-char-code c (guard-target p))
              (move-one dst '(:reg 2)))
+            (:code-char
+             (into 2 a)
+             (egcl.abi::s390-code-char c (guard-target p))
+             (move-one dst '(:reg 2)))
             (:char
              (into 2 a)
              (egcl.abi::s390-string-ref c (lambda () (into 8 b)) (guard-target p))

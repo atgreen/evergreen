@@ -696,6 +696,22 @@
     (s390-lg c 2 +exec-nil+ 13)
     (mark-label c done)))
 
+(defun s390-code-char (c failure)
+  ;; R2 holds a tagged fixnum. Leave its character, or NIL for a
+  ;; surrogate, in R2. R8 is scratch.
+  (let ((scalar (gensym)) (done (gensym)))
+    (s390-fixnum-guard c 0 #x10ffff failure)
+    ;; All surrogate code points share the same high bits.
+    (octets c #xeb #x82 0 12 0 #x0c)                     ; SRLG R8,R2,12
+    (s390-ri c #xa7f 8 27)                               ; CGHI R8,27
+    (s390-branch c 7 scalar)
+    (s390-lg c 2 +exec-nil+ 13)
+    (s390-branch c 15 done)
+    (mark-label c scalar)
+    (octets c #xeb #x22 0 3 0 #x0d)                      ; SLLG R2,R2,3
+    (s390-ri c #xa5b 2 +character-tag+)                  ; OILL
+    (mark-label c done)))
+
 (defun s390-char-code (c failure)
   (s390-check-tag c +character-tag+ failure)
   ;; Remove the low tag and leave the scalar shifted once.
@@ -1498,20 +1514,9 @@
              (store-home dst 2)))
           (:code-char
            (destructuring-bind (dst value) operands
-             (let ((scalar (gensym)) (done (gensym)))
-               (load-home 2 value)
-               (s390-fixnum-guard c 0 #x10ffff bad-list)
-               ;; All surrogate code points share the same high bits.
-               (octets c #xeb #x82 0 12 0 #x0c)             ; SRLG R8,R2,12
-               (s390-ri c #xa7f 8 27)                       ; CGHI R8,27
-               (s390-branch c 7 scalar)
-               (s390-lg c 2 +exec-nil+ 13)
-               (s390-branch c 15 done)
-               (mark-label c scalar)
-               (octets c #xeb #x22 0 3 0 #x0d)              ; SLLG R2,R2,3
-               (s390-ri c #xa5b 2 +character-tag+)          ; OILL
-               (mark-label c done)
-               (store-home dst 2))))
+             (load-home 2 value)
+             (s390-code-char c bad-list)
+             (store-home dst 2)))
           (:cell-store (s390-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
            (destructuring-bind (dst body env) operands

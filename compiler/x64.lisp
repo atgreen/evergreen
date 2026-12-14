@@ -347,6 +347,10 @@ at the bottom. The existing backedge and exit shuffles still apply."
              (into 0 a)
              (egcl.abi::emit-char-code c (guard-target p))
              (move-one dst '(:reg 0)))
+            (:code-char
+             (into 0 a)
+             (egcl.abi::emit-code-char c (guard-target p))
+             (move-one dst '(:reg 0)))
             (:char
              (into 0 a)
              (egcl.abi::emit-string-ref c (lambda () (into 11 b)) (guard-target p))
