@@ -49,6 +49,17 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output[-1] == "(42 41)", output
 
+    join = work / "join.lisp"
+    join.write_text("""(defun splice (a b) (nconc nil a nil b))
+""")
+    assert run('(progn (compile-file "join.lisp") :compiled)') == [":COMPILED"]
+    join.unlink()
+    output = run("""(load "join.fasl")
+(let* ((a (list 1)) (b (list 2)) (v (splice a b)))
+  (list (eq v a) (eq (cdr v) b) v (nconc) (nconc :only)))
+""")
+    assert output == ["T", "(T T (1 2) NIL :ONLY)"], output
+
     # Compact and full-width names must retain exact spelling in a
     # fresh process, including two distinct private symbols.
     names = work / "names.lisp"

@@ -963,3 +963,8 @@ gave 484.1 and 472.4 ms, ratio 0.9855 (0.9693–1.0040). Neither
 interval excludes 1.0. [Five clean pairs](babel-direct-builds.csv)
 on CPU 4 with the fixed macro input order above matched all 51
 payloads and gave a ratio of 0.999 (range 0.955–1.033).
+
+A [separate CPU 3 comparison](babel-direct-cpu3.csv) includes both
+direct links and the resident NCONC registration. On the original
+ports EGCL and SBCL had five-run median cached times of 462.7 and
+149.1 ms. One clean request each took 12.12 and 1.51 s respectively.

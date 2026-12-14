@@ -290,6 +290,7 @@
       (helper "REMPROP" #'remprop)
       (helper "GETF" #'getf)
       (helper "LIST*" #'list*)
+      (helper "NCONC" #'nconc)
       (helper "STRING=" #'string=)
       (helper "STRING<" #'string<)
       (helper "MAKE-HASH-TABLE" #'make-hash-table)
