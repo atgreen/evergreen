@@ -13,7 +13,8 @@ static BACKENDS: OnceLock<[Option<Bridge>; 2]> = OnceLock::new();
 
 impl Window {
     /// # Safety
-    /// The CLI must trust the configured absolute paths, invoke on one
+    /// The CLI must trust the application, embedded libraries and their
+    /// declared native signatures, trust configured absolute paths, invoke on one
     /// thread, and prevent environment writes once guest threads can run.
     pub unsafe fn configure_bridges(&mut self) -> bool {
         let backends = BACKENDS.get_or_init(|| {
@@ -25,6 +26,7 @@ impl Window {
                 })
             })
         });
+        self.native_libraries = true;
         self.bridges = backends.iter().any(Option::is_some);
         self.bridges
     }

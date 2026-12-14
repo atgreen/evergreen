@@ -391,6 +391,68 @@
                        (cons (cons (copy-seq name) data) (%embedded-entries))))))
   t)
 
+;; Saved records contain only ordinary Lisp values. Native handles stay
+;; inside the loading process, including when a later image is saved.
+(defun %library-reply (text)
+  (unless (char= (char text 0) #\+) (error "~A" (subseq text 1)))
+  (subseq text 1))
+
+(defun %library-fields (text)
+  (let ((start 0) (fields nil))
+    (dotimes (i (length text))
+      (when (zerop (char-code (char text i)))
+        (push (subseq text start i) fields)
+        (setf start (1+ i))))
+    (nreverse (cons (subseq text start) fields))))
+
+(defun %embedded-libraries () (%read-cell '%foreign-libraries nil))
+
+(defun %embedded-foreign-libraries ()
+  (mapcar (lambda (row) (copy-seq (first row))) (%embedded-libraries)))
+
+(defun %find-library (name)
+  (dolist (row (%embedded-libraries))
+    (when (member name (second row) :test #'string=)
+      (return-from %find-library row))))
+
+(defun %embed-foreign-library (path &key names)
+  (let* ((bytes (%read-embedded-file path))
+         (fields (%library-fields (%library-reply (%embedded-library bytes))))
+         (base (file-namestring path))
+         (key (if (zerop (length (car fields))) base (car fields)))
+         (aliases (list* key base (mapcar #'copy-seq names))))
+    (dolist (alias aliases)
+      (unless (and (stringp alias) (plusp (length alias)))
+        (error "Invalid library alias ~S" alias))
+      (when (%find-library alias)
+        (error "Embedded library name already in use: ~A" alias)))
+    (%write-cell '%foreign-libraries
+                 (cons (list key aliases (cdr fields) bytes) (%embedded-libraries)))
+    (copy-seq key)))
+
+(defun %load-library-row (row chain)
+  (let ((name (first row)))
+    (when (member row chain) (error "Circular embedded dependency at ~A" name))
+    (dolist (needed (third row))
+      (let ((dependency (%find-library needed)))
+        (when dependency (%load-library-row dependency (cons row chain)))))
+    (%library-reply (%embedded-library (fourth row) name))
+    (copy-seq name)))
+
+(defun %load-foreign-library (name)
+  (let ((row (%find-library name)))
+    (unless row (error "No embedded library named ~A" name))
+    (%load-library-row row nil)))
+
+(defun %foreign-symbol-pointer (name library)
+  (%library-reply (%embedded-library library name nil))
+  (cons library name))
+
+(defun %foreign-call (pointer result types arguments)
+  (unless (and (consp pointer) (eq result :int) (null types) (null arguments))
+    (error "Embedded call requires an int(void) function"))
+  (values (parse-integer (%library-reply (%embedded-library (car pointer) (cdr pointer) t)))))
+
 #+egcl
 (defun %delete-file (designator)
   (let ((path (%pathname designator)))

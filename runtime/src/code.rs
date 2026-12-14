@@ -1,6 +1,7 @@
 //! Single-mutator Linux bootstrap code window.
 mod bridge;
 mod control;
+mod embedded;
 mod environment;
 mod events;
 mod files;
@@ -157,6 +158,7 @@ struct Execution {
     compiler_id: u64,
     inputs: *mut std::ffi::c_void,
     bridges: bool,
+    native_libraries: bool,
 }
 
 const _: () = {
@@ -763,6 +765,7 @@ pub struct Window {
     file_management: bool,
     subprocesses: bool,
     bridges: bool,
+    native_libraries: bool,
     compiler_id: u64,
     inputs: files::Inputs,
 }
@@ -898,6 +901,7 @@ impl Window {
             file_management: false,
             subprocesses: false,
             bridges: false,
+            native_libraries: false,
             compiler_id: 0,
             inputs: Default::default(),
         };
@@ -1815,6 +1819,7 @@ impl Window {
             file_management: self.file_management,
             subprocesses: self.subprocesses,
             bridges: self.bridges,
+            native_libraries: self.native_libraries,
             compiler_id: self.compiler_id,
             inputs: (&mut self.inputs as *mut files::Inputs).cast(),
             inline_entry: 0,

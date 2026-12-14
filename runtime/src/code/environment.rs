@@ -194,6 +194,29 @@ pub(super) unsafe extern "C" fn access(
                 .map(PackedString::text)
         })
     };
+    if mode == 30 && exec.native_libraries {
+        let result = match args {
+            [data] => heap
+                .objects
+                .octet_slice(*data)
+                .map(super::embedded::describe),
+            [data, key] => heap
+                .objects
+                .octet_slice(*data)
+                .zip(text(*key))
+                .map(|(bytes, name)| super::embedded::load(&name, bytes).map(|_| String::new())),
+            [key, symbol, invoke] => text(*key).zip(text(*symbol)).map(|(name, symbol)| {
+                super::embedded::symbol(&name, &symbol, *invoke != exec.nil).map(|n| n.to_string())
+            }),
+            _ => None,
+        };
+        let reply = match result {
+            Some(Ok(data)) => format!("+{data}"),
+            Some(Err(message)) => format!("-{message}"),
+            None => "-Invalid embedded library request".to_owned(),
+        };
+        return allocation_result(exec, heap.string(&reply), heap.objects.due());
+    }
     if let (29, &[function, query]) = (mode, args) {
         let Some(ctx) = (unsafe { exec.context.cast::<super::PollContext>().as_mut() }) else {
             return exec.nil;
@@ -493,7 +516,9 @@ pub(super) unsafe extern "C" fn access(
         };
         return allocation_result(exec, heap.string(&value), heap.objects.due());
     }
-    if !exec.environment_writable {
+    if !exec.environment_writable
+        || super::embedded::STARTED.load(std::sync::atomic::Ordering::Acquire)
+    {
         exec.pending = exec.type_error;
         return 0;
     }

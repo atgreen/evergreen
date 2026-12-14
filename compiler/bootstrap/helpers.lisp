@@ -132,6 +132,8 @@
           (gethash cl (world-names world)) "COMMON-LISP"
           (gethash "EGCL" (world-packages world)) (find-package "EGCL")
           (gethash (find-package "EGCL") (world-names world)) "EGCL"
+          (gethash "EGCL-FFI" (world-packages world)) (find-package "EGCL-FFI")
+          (gethash (find-package "EGCL-FFI") (world-names world)) "EGCL-FFI"
           (gethash "EGCL-EXT" (world-packages world)) (find-package "EGCL-EXT")
           (gethash (find-package "EGCL-EXT") (world-names world)) "EGCL-EXT"
           (gethash "EGCL-CLTL2" (world-packages world)) cltl2
@@ -392,6 +394,11 @@
         (extension 'egcl-ext:generic-receiver-profile #'egcl-ext:generic-receiver-profile)
         (extension 'egcl-ext:generic-receiver-profile-count #'egcl-ext:generic-receiver-profile-count)
         (extension 'egcl-ext:generic-receiver-profile-distinct-count #'egcl-ext:generic-receiver-profile-distinct-count)
+        (extension 'egcl-ffi:embed-foreign-library #'egcl-ffi:embed-foreign-library)
+        (extension 'egcl-ffi:embedded-foreign-libraries #'egcl-ffi:embedded-foreign-libraries)
+        (extension 'egcl-ffi:load-foreign-library #'egcl-ffi:load-foreign-library)
+        (extension 'egcl-ffi:foreign-symbol-pointer #'egcl-ffi:foreign-symbol-pointer)
+        (extension 'egcl-ffi:foreign-call #'egcl-ffi:foreign-call)
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))

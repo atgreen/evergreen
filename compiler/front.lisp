@@ -144,6 +144,11 @@ slots. Assign each ID before following any edge, including backedges."
                (member (symbol-name name) '("%EXIT" "%SAVE-IMAGE") :test #'equal))
       (return-from library-binding (condition-symbol s (symbol-name name))))
     (when (and (symbolp name) (world-package-library w)
+               (eq (symbol-package name) (gethash "EGCL-FFI" (world-packages w)))
+               (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "LOAD-FOREIGN-LIBRARY" "FOREIGN-SYMBOL-POINTER" "FOREIGN-CALL") :test #'equal))
+      (return-from library-binding
+        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
+    (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "BRIDGE-REQUEST" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
       (return-from library-binding
@@ -313,7 +318,8 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%DIRECTORY-ENTRIES" packages)
                                                 (intern "%NATIVE-REQUEST" packages)
                                                 (intern "%EVENT-CONTROL" packages)
-                                                (intern "%NATIVE-BODY" packages))))))))
+                                                (intern "%NATIVE-BODY" packages)
+                                                (intern "%EMBEDDED-LIBRARY" packages))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")

@@ -198,3 +198,40 @@ perf report --stdio -i annotated.data
 Labels include the tier and Lisp name. A new definition gets a new
 address range. Anonymous helpers without a published name are omitted.
 Run `python3 tests/asdf/diagnostics.py` to compare all emitted records.
+
+## Bundle ELF shared libraries
+
+On x86-64 glibc Linux, embed trusted shared objects before saving an
+application. The compiler reads the files into the image. The running
+application loads them by SONAME, filename or explicit alias.
+
+```lisp
+(egcl-ffi:embed-foreign-library "libanswer.so" :names '("answer"))
+(egcl-ffi:embed-foreign-library "libdependency.so")
+(egcl-ffi:embedded-foreign-libraries)
+
+;; In the saved application's entry function
+(let* ((lib (egcl-ffi:load-foreign-library "answer"))
+       (fn (egcl-ffi:foreign-symbol-pointer "answer" lib)))
+  (egcl-ffi:foreign-call fn :int nil nil))
+```
+
+When building the libraries, assign each dependency a SONAME matching
+its consumer's DT_NEEDED record. The loader resolves embedded dependencies
+first. System dependencies like libc still come from the platform. Cycles
+and collisions with an already loaded SONAME produce an error.
+
+The native loader copies bytes into a sealed Linux memfd and uses
+`dlopen` on its /proc/self/fd path. It retains descriptors for the
+process lifetime. A fresh process must load the libraries again. No
+extracted file, C compiler or original build directory is required.
+
+Only load trusted code. Library constructors execute with process
+permissions. Environment writes are disabled after native loading begins.
+The current call interface accepts only an exported C function with
+signature `int answer(void)`. The caller must supply the correct ABI.
+The symbol designator is opaque and cannot be used for pointer arithmetic.
+General CFFI calls and unloading are outside this first implementation.
+
+Run `python3 tests/ffi/embedded.py` for a two-library build, image save,
+input removal and two independent launches.
