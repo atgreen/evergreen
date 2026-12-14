@@ -669,7 +669,7 @@
 #+egcl
 (defun %type-of (x)
   (cond ((null x) 'null)
-        ((%path-p x) 'pathname)
+        ((%path-p x) (if (%path-host x) 'logical-pathname 'pathname))
         ((%concatenated-stream-p x) 'concatenated-stream)
         ((%broadcast-stream-p x) 'broadcast-stream)
         ((%two-way-stream-p x) 'two-way-stream)
