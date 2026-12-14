@@ -1038,6 +1038,19 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
 
 fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
     use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    // Recovery lives after the final return. Neither the other ADD
+    // nor the physically nearest resume point owns the first exit.
+    let chain = &files["CHAIN-PROVED"];
+    let word = |i: usize| u32::from_le_bytes(chain[i..i + 4].try_into().unwrap());
+    let record = (60..60 + 12 * word(48) as usize)
+        .step_by(12)
+        .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE && word(i + 8) == 1)
+        .unwrap();
+    for wrong in [2u32, 3] {
+        let mut bad = chain.clone();
+        bad[record + 8..record + 12].copy_from_slice(&wrong.to_le_bytes());
+        assert!(matches!(verify(&bad), Err(LoadError::Resume)));
+    }
     let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["CHAIN-T1"]).unwrap()).unwrap();
     let half = w.numbers.rational(1, 2).unwrap();
@@ -1063,7 +1076,9 @@ fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
             ops.iter().filter(|&&m| m == Mnemonic::Test).count(),
             expected_tests
         );
-        assert!(ops.contains(&Mnemonic::Jo) || ops.contains(&Mnemonic::Jno));
+        assert!(ops.contains(&Mnemonic::Jo));
+        assert!(!ops.contains(&Mnemonic::Jno));
+        assert!(!ops.contains(&Mnemonic::Jmp));
         eprintln!(
             "{name} second add has {} instructions, {expected_tests} tag tests",
             ops.len()

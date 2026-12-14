@@ -1068,6 +1068,16 @@ No safepoint, allocation or user call occurs in this interval. FP and
 the caller's return address remain unchanged.
 
 EGC1 relocation 18 selects the before key and 19 the after-call key.
+For assigned x86-64 arithmetic, the normal path falls through after
+`JO`. The overflow target lies beyond the last resume point. It undoes
+any destructive update, then joins tag failures at the home restores.
+Neither repair nor restoration contains a relocation. For a standalone
+exit the first relocation from that target must therefore identify the
+before state of the operation containing the entire overflow branch.
+Reject a different site, phase or a second overflow owner. Cloned
+operations can instead jump to the original exit after their own
+restores. Inlined operations use their logical frame descriptors.
+
 The verifier checks the source PC against the operation and phase,
 the adjustment sequence and its aligned displacement. The installer
 checks the exact tagged extent against the T1 body, even when padding

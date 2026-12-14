@@ -159,14 +159,14 @@
   (restore-tagged-homes c core recipe load store)
   (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
 
-(defun encode-guarded-operation (machine op c load store inline-encoder exits)
+(defun encode-guarded-operation (machine op c load store)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
          (recipe (gethash key (assignment-recipes plan)))
          (at (frame-recipe-point recipe))
          (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))
-         (result '(:reg 0)) (fail (gensym)) (commit (gensym)))
+         (result '(:reg 0)) (fail (gensym)) repair)
     (flet ((move (dst src)
              (encode-assigned-move c (core-function-homes core) load store dst src))
            (branch (cc target)
@@ -183,9 +183,7 @@
                 (branch #x85 fail)
                 (egcl.abi::check-array-index c (lambda () (move '(:reg 11) rhs)) fail)
                 (egcl.abi::emit-array-payload c layout)
-                (egcl.abi::emit-array-tag c layout)
-                (egcl.abi::octets c #xe9)
-                (egcl.abi::reference c 0 commit))
+                (egcl.abi::emit-array-tag c layout))
               (multiple-value-bind (out undo) (guard-result-register :x64 kind dst lhs rhs recipe)
                 (let ((a (or (and *direct-operands* (x64-assigned-register lhs)) 0))
                       (b (or (and *direct-operands* (x64-assigned-register rhs)) 11)))
@@ -202,24 +200,33 @@
                   (when (eq undo :right) (rotatef a b))
                   (move result (list :reg a))
                   (x64-rr c (ecase kind (:guard-add #x01) (:guard-sub #x29)) out b)
-                  (branch #x81 commit)
-                  (when undo (x64-rr c (if (eq kind :guard-add) #x29 #x01) out b)))))))
-      (egcl.abi::mark-label c fail)
-      (let* ((origins (cfg-origins (machine-function-cfg machine)))
-             (id (third key)) (source (and origins (gethash id origins))))
-        (cond (inline-encoder (funcall inline-encoder :exit id c load store))
-              (source
-               ;; Restore this copy's locations before entering the
-               ;; original operation's single verified frame exit.
-               (restore-tagged-homes c core recipe load store)
-               (egcl.abi::octets c #xe9)
-               (egcl.abi::reference c 0 (gethash source exits)))
-              (t
-               (restore-tagged-homes c core recipe load store)
-               (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
-               (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))
-      (egcl.abi::mark-label c commit)
-      (move dst result))))
+                  (when undo
+                    (setf repair (list (gensym) (if (eq kind :guard-add) #x29 #x01) out b)))
+                  (branch #x80 (if repair (first repair) fail)))))))
+      (move dst result)
+      (list fail repair (third key) recipe))))
+
+(defun emit-guard-exit (stub cfg c load store inline-encoder exits)
+  (destructuring-bind (fail repair id recipe) stub
+    ;; Only overflow can have destroyed a live input. Tag misses
+    ;; arrive with both originals intact and must skip this repair.
+    (when repair
+      (destructuring-bind (label opcode out other) repair
+        (egcl.abi::mark-label c label)
+        (x64-rr c opcode out other)))
+    (egcl.abi::mark-label c fail)
+    (let* ((core (cfg-core cfg)) (origins (cfg-origins cfg))
+           (source (and origins (gethash id origins))))
+      (cond (inline-encoder (funcall inline-encoder :exit id c load store))
+            (source
+             ;; Clones share the original exit after restoring their homes.
+             (restore-tagged-homes c core recipe load store)
+             (egcl.abi::octets c #xe9)
+             (egcl.abi::reference c 0 (gethash source exits)))
+            (t
+             (restore-tagged-homes c core recipe load store)
+             (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
+             (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))))
 
 (defun emit-return-barrier (c core recipe id phase load store)
   ;; A successful poll or managed call may have invalidated this body.
@@ -370,7 +377,7 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine)) (numeric-stubs nil)
+         (schedule (schedule-assignment machine)) (numeric-stubs nil) (guard-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -393,7 +400,14 @@
       (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
-                 (encode-guarded-operation machine op c load store inline-encoder exits)
+                 (let ((stub (encode-guarded-operation machine op c load store)))
+                   (if (eq (machine-op-opcode op) :guard-aref)
+                       (let ((done (gensym)))
+                         (egcl.abi::octets c #xe9)
+                         (egcl.abi::reference c 0 done)
+                         (emit-guard-exit stub cfg c load store inline-encoder exits)
+                         (egcl.abi::mark-label c done))
+                       (push stub guard-stubs)))
                  (encode-assigned-operation machine op c load store)))
            (shuffle (phase id c load store &optional bad-number)
              (flet ((moves (pairs)
@@ -509,6 +523,8 @@
                       (when after (emit-return-barrier c core after id :after-call load store))))
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
+                  (dolist (stub (nreverse guard-stubs))
+                    (emit-guard-exit stub cfg c load store inline-encoder exits))
                   (loop for (miss done site kind transfer b) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     (egcl.abi::mark-label c miss)

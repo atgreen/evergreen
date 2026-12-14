@@ -43,6 +43,14 @@ comparison helper. Avoiding a variadic call on every recursive entry
 benefits both modes. These samples show no clear advantage from
 speculation and EGCL still takes about 44% longer than SBCL.
 
+With [out-of-line overflow recovery](auto-cold-exits-x64.csv), the
+medians were 5.831 ms speculative, 5.741 ms generic and 3.955 ms
+for SBCL. The change puts recovery instructions outside the hot
+path and keeps the speculative body at 548 bytes. SBCL also slowed
+by a factor of 2.4 between runs. These timings cannot establish a
+speedup from code placement. EGCL took 1.47 times SBCL's CPU time
+with speculation in this run.
+
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the
 separate T1 profile go to `build/fib/`. Both compilers read the same
 [source](fib.lisp). Only the argument has a fixnum declaration. SBCL
