@@ -301,3 +301,45 @@ concurrent work on other CPUs.
 A [second series on CPU 3](babel-packed-cpu3.csv) gave a cached ratio
 of 0.8588 [0.8531, 0.8639]. Disregard that series' two setup times
 because another experiment shared CPU 3 during those builds.
+
+## Body-local imports
+
+A lifted function inherited the growing link vector from its parent
+and earlier siblings. Each named call also allocated a fresh list that
+POSITION could never match by EQL. Each body now numbers its own links
+and interns function names by EQUAL during emission. The loader still
+looks up the current binding when it installs the body.
+
+With the pinned ports on Linux x86-64, the 51 files shrank from
+20,829,427 to 19,352,243 bytes. The [21 pairs on CPU 4](babel-import-pairs.csv)
+compare fd29bc2 with this change using fresh caches built by each
+binary. Median cached ASDF time fell from 1337.206 to 994.995 ms.
+The median paired ratio was 0.7441 with 95% bootstrap interval
+[0.7412, 0.7453]. Including the UTF-8 test gave 0.7450
+[0.7421, 0.7474]. Existing files remain readable. Recompile to get
+the smaller tables.
+
+The [CPU 5 counts](babel-import-counts.csv) come from adding
+`--imports` to instrument.py in separate builds of both revisions.
+Use this probe only for counts because each marker adds overhead.
+Across 1,056 bodies the loader resolved 331,320 named links before
+and 2,391 after. Helper counters also cover calls outside resolution.
+Both runs created 248 new helper cells.
+
+Without the extra markers, [phase measurements](babel-import-phases.csv)
+show median exclusive resolution time falling from 268.3 to 3.5 ms.
+[Cons allocation](babel-import-allocation.csv) in resolution fell
+from 21,617,008 to 179,296 bytes. The cached process including startup
+and first use went from 18 collections to 13, six inside FASL load.
+The clean build still collected 206 times.
+
+The [CPU 3 comparison](babel-import-three.csv) repeats the earlier
+three-way protocol with other work on separate CPUs. Each build time
+is a single observation. Cached medians use five fresh processes
+per implementation. All passed the UTF-8 check.
+
+| Implementation | Build and load | Cached median | Cached range |
+|---|---:|---:|---:|
+| EGCL T1 | 20.18 s | 1008 ms | 1004–1014 ms |
+| Evergreen bytecode | 1.89 s | 988 ms | 982–1000 ms |
+| SBCL | 1.58 s | 153 ms | 151–154 ms |

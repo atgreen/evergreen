@@ -36,6 +36,7 @@
           (session-literal-roots unit) (make-array 8 :adjustable t :fill-pointer 0)
           (session-literal-indices unit) (make-hash-table :test #'eq))
     (let* ((definition (list* 'defun (gensym "HELPER") (cdr form)))
+           (imports (when collect-body (make-hash-table :test #'equal)))
            (links (make-array 4 :adjustable t :fill-pointer 0)))
       (labels ((link (fn)
                  (or (position fn links) (vector-push-extend fn links)))
@@ -65,12 +66,27 @@
                    (if collect-body (funcall collect-body bytes pools core)
                        (egcl-prim:install-code bytes pools))))
                (lift (compile-body)
-                 ;; Inner bodies refer only to earlier links. Install each
-                 ;; before its enclosing body takes the callable's address.
-                 (link (install (funcall compile-body (gensym "LOCAL")))))
+                 ;; A child numbers its own calls from zero. Only the
+                 ;; resulting callable goes into the parent's link table.
+                 ;; Lexical bindings can still refer to the unit's symbols.
+                 (let ((outer-links links) (outer-imports imports))
+                   (link (unwind-protect
+                             (progn
+                               (setf links (make-array 4 :adjustable t :fill-pointer 0)
+                                     imports (when collect-body (make-hash-table :test #'equal)))
+                               (install (funcall compile-body (gensym "LOCAL"))))
+                           (setf links outer-links imports outer-imports)))))
                (slot (name)
-                 (let ((fn (helper-callable s name)))
-                   (when fn (cons name (link (if collect-body (list :name name) fn))))))
+                 ;; A fresh (:NAME name) list never matches POSITION's EQL
+                 ;; test. Share its index within this body, including
+                 ;; separately read (SETF name) forms.
+                 (or (and imports (gethash name imports))
+                     (let ((fn (helper-callable s name)))
+                       (when fn
+                         (if imports
+                             (setf (gethash name imports)
+                                   (cons name (vector-push-extend (list :name name) links)))
+                             (cons name (link fn)))))))
                (special-slot (kind)
                  (link (if collect-body kind (ecase kind
                          (:resolve (lambda (fn) (helper-designator s fn)))

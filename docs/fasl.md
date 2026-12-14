@@ -31,6 +31,13 @@ previous local body. Native bytes contain relocation indices.
 The last object implements the action. Package and package-selection
 actions have no bodies.
 
+Number links separately for each native body. Repeated calls to an
+EQUAL function name, including (SETF name), share one import index
+within that body. Resolve the name through its mutable cell at load
+time so later redefinitions remain visible. Emit a nested body before
+its parent and add only the local callable to the parent's links.
+Symbols and literals retain their identity across the action.
+
 Core schema 2 uses the same flat instruction vector as the saved
 compiler image. Schema 1 files must be rebuilt. The nine fields in
 order are arity, minimum, rest flag, home count, instructions, types,

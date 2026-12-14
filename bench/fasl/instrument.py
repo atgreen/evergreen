@@ -43,6 +43,14 @@ measure("encode", "(encode-metadata (session-world s) action)")
 measure("emit", "(emit-seed core 1 1)", "helpers")
 measure("write", "(write-native-file path data)")
 
+if "--imports" in sys.argv[2:]:
+    # Observe the named path separately from local and special imports.
+    measure("named", "(helper-callable s (second link))")
+    measure("helper", "(gethash name (session-helpers s))", "helpers")
+    measure("classify", "(source-function-name-p s name)", "helpers")
+    measure("existing", "(or (gethash name links)\n                         (setf (gethash name links) (cons fn nil)))", "helpers")
+    measure("new_cell", "(setf (gethash name links) (cons fn nil))", "helpers")
+
 (src / "timing.rs").write_text(timer.read_text() + """
 thread_local! {
     static STACK: RefCell<Vec<(&'static str, Scope)>> = const { RefCell::new(Vec::new()) };

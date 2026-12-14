@@ -388,7 +388,12 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('(progn (compile-file "writer.lisp") :compiled)\n') == [":COMPILED"]
     writer.unlink()
     consumer = work / "use-writer.lisp"
-    consumer.write_text("""(defun write-head (xs v) (setf (item-head xs) v))
+    consumer.write_text("""(defun write-head (xs v)
+  (setf (item-head xs) 0)
+  (setf (item-head xs) v))
+(defun sibling-links ()
+  (list (lambda (n) (abs (abs n)))
+        (lambda (n) (1+ (1+ n)))))
 """)
     assert run("""(load "writer.fasl")
 (progn (compile-file "use-writer.lisp") :compiled)
@@ -396,11 +401,15 @@ with tempfile.TemporaryDirectory() as directory:
     consumer.unlink()
     output = run("""(load "writer.fasl")
 (load "use-writer.fasl")
+(defun link-count (fn) (length (aref (nth-value 1 (egcl.xc::loaded-core fn)) 0)))
+(list (link-count #'write-head) (mapcar #'link-count (sibling-links)))
+(mapcar (lambda (fn) (funcall fn -4)) (sibling-links))
 (let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
 (defun (setf item-head) (v xs) (setf (car xs) (1+ v)))
 (let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
 """)
-    assert output[:3] == ["T", "T", "(7 7)"] and output[-1] == "(8 8)", output
+    assert output[:6] == ["T", "T", "LINK-COUNT", "(1 (1 1))", "(4 -2)", "(7 7)"], output
+    assert output[-1] == "(8 8)", output
     output = run("""(list -4/6 +8/2 0/7 #xA/B #2r-11/101)
 (let ((*read-base* 16)) (read-from-string "a/10"))
 (list (symbolp '|1/2|) (symbolp '1/FOO))
