@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as directory:
     # Rebuild from an existing cold image with no host compiler on PATH.
     assert run("--dump-core", cold, saved, text="") == ""
     before = saved.read_bytes()
+    assert run("--repl", cold, saved, text="""*debugger-hook*
+(let ((*debugger-hook* (lambda (c h) (continue c)))) (cerror "Resume" "Try again") 42)
+*debugger-hook*
+""") == "NIL\n42\nNIL\n"
     assert run("--repl", cold, saved, text="""(list * ** ***)
 (defparameter *cache* (make-hash-table :test 'eq))
 (setf (gethash 'quote *cache*) 42)

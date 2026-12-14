@@ -2344,12 +2344,35 @@ fn symbol_properties() {
 }
 
 #[test]
+fn debugger_hook_batch_fallback() {
+    for tier in ["T1", "allocated"] {
+        for (form, report) in [
+            (
+                r#"(let ((*debugger-hook* (lambda (c hook) 42))) (error "original"))"#,
+                "unhandled SIMPLE-ERROR: original",
+            ),
+            (
+                r#"(let ((*debugger-hook* (lambda (c hook) (error "inner")))) (error "outer"))"#,
+                "unhandled SIMPLE-ERROR: inner",
+            ),
+            (
+                r#"(let ((*debugger-hook* (lambda (c hook) (error "intercepted")))) (break "stop"))"#,
+                "unhandled SIMPLE-CONDITION: stop",
+            ),
+        ] {
+            run(&["--tier", tier, "--eval", form], Err(report));
+        }
+    }
+}
+
+#[test]
 fn restart_transfer_and_correctable_places() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/preview/restarts.lisp"
     );
     let expected = concat!(
+        "(42 T 42 ((T T NIL) (T T NIL)))\n",
         "(NIL T NIL 17)\n\"kept42\"\n(NIL 3 2)\n((1 42) 1 (:AGAIN :BAD))\n(8 T 10)\n(FIX NIL T)\n",
         "(NIL T)\n42\n:EXPIRED\n(11 12 (13 NIL) NIL NIL)\n-1\n",
     );

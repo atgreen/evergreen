@@ -23,6 +23,19 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # The resident REPL catches ERROR. Explicit debugger entry bypasses
+    # handlers and lets the hook select a restart before unwinding.
+    session = subprocess.run([binary], cwd=work, env=env, text=True, input="""
+(let ((*debugger-hook* (lambda (c h) (error "unexpected hook")))) (error "caught"))
+(restart-case
+    (let ((*debugger-hook* (lambda (c h) (invoke-restart 'resume))))
+      (invoke-debugger (make-condition 'simple-error :format-control "stop")))
+  (resume () 42))
+*debugger-hook*
+""", capture_output=True, timeout=90)
+    assert session.returncode == 0 and session.stderr.splitlines() == ["caught"], session
+    assert session.stdout.splitlines() == ["42", "NIL"], session
+
     output = run("""(list (*) (* -3) (* 4 -3 2 -1) (* -2 2305843009213693952)
       (* 3/5 -2/7) (apply #'* '(2 3/2 4))
       (let ((i 1)) (* (incf i) (incf i) i)))

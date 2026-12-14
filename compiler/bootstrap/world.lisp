@@ -99,6 +99,10 @@
     ("*PRINT-READABLY*" t) ("*PRINT-RIGHT-MARGIN*" nil)
     ("*READ-BASE*" 10) ("*READ-EVAL*" t) ("*READ-SUPPRESS*" nil)))
 
+;; WITH-STANDARD-IO-SYNTAX binds only the I/O subset.
+(defparameter *initial-special-defaults*
+  (append *io-defaults* *file-defaults* '(("*DEBUGGER-HOOK*" nil))))
+
 ;;; Standard functions implemented as %NAME in a private library unit.
 ;;; One row per library: (KEY [:helpers] NAME ...). The table drives the
 ;;; CL export, LIBRARY-BINDING routing and, for rows marked :HELPERS,
@@ -193,7 +197,7 @@
       (import (list s) cl)
       (export (list s) cl)
       (setf (gethash s (world-symbols w)) "COMMON-LISP"))
-    (dolist (setting (append *io-defaults* *file-defaults*)) (export (intern (car setting) cl) cl))
+    (dolist (setting *initial-special-defaults*) (export (intern (car setting) cl) cl))
     (dolist (row *library-constants*) (export (intern (car row) cl) cl))
     (dolist (row *library-functions*)
       (dolist (name (cdr row))

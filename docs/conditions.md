@@ -48,6 +48,15 @@ Direct ERROR and SIGNAL expressions associate the condition with that
 cluster. The test re-signals from a nested handler and allocates five
 large vectors while holding the selected restart.
 
+Unhandled ERROR and explicit INVOKE-DEBUGGER call the dynamically bound
+`*DEBUGGER-HOOK*` with the condition and the hook itself. Its binding is
+NIL during the call so an error in the hook reaches the batch debugger
+without recursively invoking the same hook. Active restarts remain
+available until the hook transfers control or returns. On return the
+batch debugger reports the original condition. BREAK suppresses the
+hook. The [core test](../tests/selfhost/core.py) resumes CERROR through
+CONTINUE in a fresh process and checks that the hook binding unwinds.
+
 CHECK-TYPE binds the arguments of a simple accessor place once. On
 failure STORE-VALUE supplies a replacement, the setter stores it and
 the getter reads back the value for a fresh check. The test corrects a

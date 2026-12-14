@@ -295,7 +295,7 @@
            (list (cl-name "*READ-DEFAULT-FLOAT-FORMAT*")
                  (list 'quote (cl-name "SINGLE-FLOAT")))
            (list (cl-name "*PRINT-PPRINT-DISPATCH*") (list (cl-name "MAKE-HASH-TABLE"))))
-     (loop for (name value) in (if standard *io-defaults* (append *io-defaults* *file-defaults*))
+     (loop for (name value) in (if standard *io-defaults* *initial-special-defaults*)
            collect (list (cl-name name)
                          (if (and (not standard) (equal name "*PRINT-READABLY*")) nil value))))))
 
