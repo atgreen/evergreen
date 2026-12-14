@@ -127,6 +127,22 @@ pub(super) fn run(
         Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => missing = true,
         Err(e) => return Err(e.to_string()),
     }
+    // The same banner as the bundled REPL, for terminals only.
+    if tty && !std::env::args().any(|a| a == "--noinform") {
+        let os = std::env::consts::OS;
+        println!(
+            "Evergreen Common Lisp {} ({}, {}{})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::ARCH.replace('_', "-"),
+            os[..1].to_uppercase(),
+            &os[1..]
+        );
+        println!("Copyright (C) 2026 Anthony Green.");
+        println!("Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.");
+        println!();
+        println!("Type :quit or press Ctrl-D to exit.");
+        println!();
+    }
     let mut source = String::new();
     let mut package = String::new();
     let mut prompt = "CL-USER".to_string();

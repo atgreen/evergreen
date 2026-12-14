@@ -65,9 +65,15 @@ CL-USER> (egcl-ext:function-tier 'bump)
 1
 ```
 
-The prompt shows the current package or its shortest nickname. Piped input
-has no prompts. Exit with EOF or `:quit` on its own line. To start without
+The prompt shows the current package or its shortest nickname. A terminal
+session starts with a banner; `--noinform` suppresses it. Piped input has no
+banner or prompts. Exit with EOF or `:quit` on its own line. To start without
 ASDF, run `target/release/egcl --repl build/compiler.cold`.
+
+Like SBCL with `~/.sbclrc`, the REPL loads `/etc/egclrc` and then
+`~/.egclrc` before reading input. Use `--no-sysinit`, `--no-userinit`,
+`--sysinit FILE` or `--userinit FILE` to change that. The ASDF-free
+`--repl` session has no `LOAD` yet, so it does not read init files.
 
 ### Load a library with ASDF
 

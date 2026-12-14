@@ -73,7 +73,8 @@ const PREVIEW: &str = concat!(
     include_str!("../../../../compiler/preview.lisp")
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
-Usage: egcl [--repl [IMAGE [CORE]]]
+Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-sysinit] [--no-userinit]
+            [--sysinit FILE] [--userinit FILE]
        egcl --dump-core IMAGE CORE
        egcl --image APPLICATION [-- ARG ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
@@ -84,6 +85,8 @@ Usage: egcl [--repl [IMAGE [CORE]]]
        egcl [--trace] --cold-file IMAGE SOURCE [NUMBER ...]
        egcl --version
 Use -- after script or cold-file operands to supply application arguments.
+The REPL loads /etc/egclrc and then ~/.egclrc unless told otherwise, as SBCL
+loads its sysinit and userinit files. --noinform suppresses the banner.
 --profile collects a T1 sample batch on stderr.
 --tier auto starts scripts in T1. Separate calls with --next to promote
 hot definitions between calls. auto-generic disables arithmetic and self-call speculation.
@@ -1394,11 +1397,35 @@ fn process_cpu_ns() -> u64 {
     (ts[0] * 1_000_000_000 + ts[1]) as u64
 }
 
+/// Arguments without the REPL's startup options, which Lisp reads from the
+/// raw command line: --noinform, --no-sysinit, --no-userinit, --sysinit FILE
+/// and --userinit FILE, as in SBCL.
+fn without_startup_options() -> Result<Vec<String>, String> {
+    let mut rest = Vec::new();
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            // Application arguments follow -- unchanged.
+            "--" => {
+                rest.push(arg);
+                rest.extend(args.by_ref());
+            }
+            "--noinform" | "--no-sysinit" | "--no-userinit" => {}
+            "--sysinit" | "--userinit" => {
+                args.next().ok_or(format!("missing file after {arg}"))?;
+            }
+            _ => rest.push(arg),
+        }
+    }
+    Ok(rest)
+}
+
 pub(super) fn run() -> Completion {
     let mut runtime = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+    let repl_args = without_startup_options()?;
     if let Some((offset, repl)) =
         Window::application_footer(&mut runtime).map_err(|e| e.to_string())?
-        && (!repl || env::args_os().len() == 1 || env::args_os().skip(1).eq(["--repl"]))
+        && (!repl || repl_args.is_empty() || repl_args == ["--repl"])
     {
         return application::start(runtime, offset, repl);
     }
@@ -1411,12 +1438,13 @@ pub(super) fn run() -> Completion {
             false,
         );
     }
-    if args.len() == 0
+    if repl_args.is_empty()
         || matches!(
-            env::args().nth(1).as_deref(),
+            repl_args.first().map(String::as_str),
             Some("--repl" | "--dump-core")
         )
     {
+        let mut args = repl_args.into_iter();
         let dump = args.next().as_deref() == Some("--dump-core");
         if dump && args.len() != 2 {
             return Err("usage: egcl --dump-core IMAGE CORE".into());
