@@ -55,6 +55,9 @@
           (dolist (name (cons (package-name pkg) (package-nicknames pkg)))
             (setf (gethash name (world-packages w)) pkg)))
         (dolist (name *linked-specials*) (declare-target-special s name))
+        (let ((macros (session-macros s)) (cl (world-cl-package w)))
+          (egcl-prim::library-helper "%INSTALL-MACRO-QUERY"
+            (lambda (name) (or (gethash name macros) (intrinsic-macro-p name cl)))))
         (setf (session-function-publisher s) #'publish-loaded-function
               (world-resident w) t
               (world-feature-reader w) (lambda () *features*)

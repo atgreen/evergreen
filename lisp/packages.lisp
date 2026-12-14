@@ -81,7 +81,7 @@
   canonical aliases uses index shadows users)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
-  names home-index packages docs pending)
+  names home-index packages docs pending macro-query)
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -286,6 +286,18 @@
 (defun %fdefinition (name)
   (or (%read-function (%function-base name) (consp name))
       (error 'undefined-function :name name)))
+
+(defun %install-macro-query (query)
+  (setf (%registry-macro-query *registry*) query))
+
+(defun %fboundp (name)
+  (let ((base (%function-base name)) (writer (consp name)))
+    (if (or (%read-function base writer)
+            (and (not writer)
+                 (or (special-operator-p base)
+                     (and (%registry-macro-query *registry*)
+                          (funcall (%registry-macro-query *registry*) base)))))
+        t nil)))
 
 (defun %fmakunbound (name)
   (let ((base (%function-base name)) (writer (consp name)))

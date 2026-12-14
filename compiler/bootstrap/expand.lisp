@@ -62,6 +62,33 @@
     (error 'type-error :datum name :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
   name)
 
+;; The front end recognizes these CL macros directly, without installing
+;; individual expander functions in SESSION-MACROS.
+(defun intrinsic-macro-p (name cl)
+  (and (symbolp name) (eq name (find-symbol (symbol-name name) cl))
+       (member (symbol-name name)
+               '("DEFUN" "DEFMACRO" "DEFTYPE" "DEFCONSTANT" "DEFINE-COMPILER-MACRO"
+                 "DEFINE-MODIFY-MACRO" "DEFCLASS" "DEFGENERIC" "DEFMETHOD"
+                 "DEFINE-CONDITION" "DEFSTRUCT" "DEFSETF" "DEFINE-SETF-EXPANDER"
+                 "DEFVAR" "DEFPARAMETER" "DECLAIM" "DEFPACKAGE" "IN-PACKAGE"
+                 "LAMBDA" "SETF" "DOLIST" "DOTIMES" "MULTIPLE-VALUE-BIND"
+                 "MULTIPLE-VALUE-LIST")
+               :test #'equal)))
+
+(defun target-fboundp (s name)
+  (check-target-function-name s name)
+  ;; Query this target world, never a same-named function in the host.
+  (or (and (or (gethash name (session-macros s))
+               (intrinsic-macro-p name (world-cl-package (session-world s)))
+               (gethash name (session-helpers s))
+               (member name '(car cdr cons list eq not + -)))
+           t)
+      #+egcl (and (world-resident (session-world s)) (fboundp name))
+      ;; Some operators are imported syntax and others are shadowed.
+      (and (symbolp name)
+           (eq name (find-symbol (symbol-name name) (world-cl-package (session-world s))))
+           (special-operator-p (find-symbol (symbol-name name) "COMMON-LISP")))))
+
 (defun target-fmakunbound (s name)
   (check-target-function-name s name)
   ;; Keep forwarding cells alive for callers compiled before a later
@@ -119,6 +146,8 @@
     ;; target macros and specials, without inheriting the caller's lexicals.
     (setf (gethash (standard-name s "FDEFINITION") (session-helpers s))
           (lambda (name) (target-fdefinition s name))
+          (gethash (standard-name s "FBOUNDP") (session-helpers s))
+          (lambda (name) (target-fboundp s name))
           (gethash (standard-name s "FMAKUNBOUND") (session-helpers s))
           (lambda (name) (target-fmakunbound s name))
           (gethash (standard-name s "SYMBOL-FUNCTION") (session-helpers s))
