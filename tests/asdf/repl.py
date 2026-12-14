@@ -68,10 +68,11 @@ with tempfile.TemporaryDirectory() as directory:
         "CAPTURED", "*OLD*", "CAPTURED", "(1 2)",
     ], output
     output = run("""(list array-dimension-limit array-total-size-limit)
+(list cl:char-code-limit (constantp 'char-code-limit) (char-code (code-char (1- char-code-limit))))
 (list (endp nil) (endp '(1 . 2))
       (handler-case (endp 17) (type-error (c) (type-error-datum c))))
 """)
-    assert output == ["(4294967294 4294967294)", "(T NIL 17)"], output
+    assert output == ["(4294967294 4294967294)", "(1114112 T 1114111)", "(T NIL 17)"], output
 
     output = run("""(define-condition my-reader-error (simple-error reader-error) ())
 (handler-case (error 'my-reader-error :stream *standard-input* :format-control "bad")
