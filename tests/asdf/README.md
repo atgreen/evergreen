@@ -215,3 +215,9 @@ Enter `(asdf:load-system :babel)` and then the remaining forms in
 `tests/asdf/babel.lisp`. Check the output and errors in both a fresh
 cache and a second process sharing that cache. The REPL recovers from
 errors, so exit status alone cannot establish success.
+
+After installing those ports and building the saved executable, run
+`python3 tests/asdf/babel.py` from the repository root. The test starts
+two fresh processes with an isolated home and no tools on PATH. It
+checks the initial package and platform features, runs the forms above,
+and verifies that the warm process leaves the FASL cache unchanged.

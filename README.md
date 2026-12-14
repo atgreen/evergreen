@@ -72,6 +72,22 @@ standard input and exits on EOF or `:quit`. For a local system under
 individual file, use `(asdf:load-asd (truename "my-system.asd"))` first.
 See the [ASDF checks and limitations](tests/asdf/README.md).
 
+After [installing the pinned EGCL ports](tests/asdf/README.md#babel-in-the-saved-repl),
+start the ASDF REPL from the repository root with their source registry.
+
+```sh
+CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/build/babel-ports/ocicl/\") :ignore-inherited-configuration)" target/release/egcl-asdf
+```
+
+```lisp
+CL-USER> (asdf:load-system :babel)
+T
+CL-USER> (defparameter *bytes* (babel:string-to-octets "Héλ🌲" :encoding :utf-8))
+*BYTES*
+CL-USER> (babel:octets-to-string *bytes* :encoding :utf-8)
+"Héλ🌲"
+```
+
 ## Run the compiler preview
 
 On Linux x86-64 with Rust and SBCL, try
