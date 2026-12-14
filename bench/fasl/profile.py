@@ -14,11 +14,17 @@ parser.add_argument("lab", type=Path)
 parser.add_argument("--babel", action="store_true")
 parser.add_argument("--request", action="store_true",
                     help="keep stage prefixes from the Babel request probe")
+parser.add_argument("--census", type=argparse.FileType("w"))
 parser.add_argument("--collections", type=argparse.FileType("w"))
 parser.add_argument("--allocations", type=argparse.FileType("w"))
 args = parser.parse_args()
 if args.request and not args.babel:
     parser.error("--request requires --babel")
+if args.census:
+    census = csv.writer(args.census, lineterminator="\n")
+    census.writerow(("mode sample stage event phase cumulative_object_bytes "
+                     "young_packed young_string young_vector young_other "
+                     "promoted_packed promoted_string promoted_vector promoted_other survivor_count survivor_capacity last_file").split())
 if args.allocations:
     cons = csv.writer(args.allocations, lineterminator="\n")
     cons.writerow(["mode", "sample", "phase", "cons_bytes"])
@@ -63,6 +69,9 @@ def run(work, mode, sample):
     stages = set()
     timed = loads = 0
     for line in p.stderr.splitlines():
+        if args.census and line.startswith("census "):
+            census.writerow([mode, sample, *line.split(maxsplit=15)[1:]])
+            continue
         if args.collections and line.startswith("gc "):
             gc.writerow([mode, sample, *line.split()[1:]])
             continue

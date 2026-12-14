@@ -163,7 +163,9 @@ fn target_identity_and_literals() {
     );
     run(
         &["--eval", "(values (lisp-implementation-type) *features*)"],
-        Ok("\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :X86-64 :64-BIT :LITTLE-ENDIAN)\n"),
+        Ok(
+            "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :X86-64 :64-BIT :LITTLE-ENDIAN)\n",
+        ),
     );
     // Poll inside a temporary dynamic binding and print both the moved
     // list and the global default restored after the binding expires.
@@ -1576,6 +1578,11 @@ fn bootstrap_hash_tables() {
             )),
         );
         call("pressure", &[], Ok("44850\n300\n0\n512\n"));
+        call(
+            "reuse",
+            &[],
+            Ok("8\n48\nT\n:GONE\n:GONE\n5\n42\nT\n80\n79\n"),
+        );
         call("collisions", &[], Ok("T\n:MISSING\n14\n0\n19\n"));
         call("numeric", &["1/2", "2/4"], Ok(":RATIO\nT\n"));
         call("numeric", &["1/2", "2/3"], Ok(":MISSING\nNIL\n"));

@@ -1805,3 +1805,90 @@ above. The two table experiments used CPU 4 for babel_rss.py.
 | [Direct vectors](babel-shells-time.csv) | 62.91 | 43.10 | 123,220 | See repeats above |
 | [Early table](babel-shells-shortmap-time.csv) | 59.77 | 49.92 | [133,664](babel-shells-shortmap-rss.csv) | [0.9983 (0.9896–1.0047)](babel-shells-shortmap-pairs.csv) |
 | [Checked span](babel-shells-spanmap-time.csv) | 61.43 | 52.96 | [134,180](babel-shells-spanmap-rss.csv) | [1.0066 (0.9833–1.0268)](babel-shells-spanmap-pairs.csv) |
+
+## Hash table entries and collection boundaries
+
+Use the probes in this revision on disposable Linux x86-64 source trees
+at 87762d0 and with the Lisp hash table change. Use the same pinned
+ports and ASDF compiler as the release comparison. For each tree run
+
+```sh
+python3 bench/fasl/instrument.py "$lab" --request --collections --census
+(cd "$lab" && compiler/bootstrap/build-asdf-repl.sh)
+taskset -c 5 python3 bench/fasl/profile.py "$lab" --babel --request \
+    --collections "$lab/gc.csv" --census "$lab/census.csv" >"$lab/time.csv"
+```
+
+The census records successful FASL opens and collections. The last file
+is context, not proof that the file caused a collection. Differences
+between adjacent opens include intervening ASDF work. Cumulative bytes
+count variable object allocations through Objects::insert, excluding
+conses, image mappings and collector copies. Young and promoted columns
+count bytes once per evacuated object. Other includes structures,
+closures, symbols and doubles. Survivor count and capacity describe the
+collector's new address map, excluding promoted objects and conses.
+
+The [previous implementation](babel-flat-before-census.csv) had five
+collections per cached request. The last fell during EMG1 decoding in
+enc-ksc-5601.fasl, 655,696 object bytes after open. With the discarded
+[early table](babel-flat-shortmap-census.csv) and
+[checked span](babel-flat-spanmap-census.csv) variants the last
+collection still occurred in that file but more objects had survived.
+The table below uses all three cached processes per variant. Both
+discarded builds used the same probe on CPUs 6 and 8 respectively.
+Compare counts across CPUs, not timings.
+
+| Variant | Last collection phase | Surviving variable objects | Map capacity |
+|---|---|---:|---:|
+| Previous | Decode | 53,506 | 57,344 |
+| Early table | Decode | 61,419 | 114,688 |
+| Checked span | Materialize | 60,828 | 114,688 |
+
+The two smaller formats crossed a map growth boundary, doubling capacity.
+The probe cannot assign the entire observed peak RSS difference to this
+resize. With [flat Lisp entries](babel-flat-after-census.csv), no
+collection left more than 12,781 variable objects in survivor space.
+The largest allocation increase was between opening enc-jpn and enc-gbk.
+This interval grew from 4,342,112 to 6,174,528 bytes. Repeated growth
+now copies the entry vectors. A sixth collection occurred in strings.fasl.
+
+Median exclusive milliseconds for three cached processes on CPU 5
+follow. Sum both request GC phases in each process before taking the
+median. The probes add work inside the collector.
+
+| Phase | [Previous](babel-flat-before-time.csv) | [Flat](babel-flat-after-time.csv) |
+|---|---:|---:|
+| Decode | 30.39 | 31.16 |
+| Materialize | 30.51 | 27.43 |
+| Load actions | 34.95 | 31.04 |
+| Request GC | 42.99 | 36.59 |
+
+In the single instrumented clean requests T1 emission took 2.819 and
+2.818 s, metadata encoding 462 and 414 ms, output 25 and 25 ms and
+request GC 855 and 833 ms. Both clean requests include dependency loads.
+
+### Release comparison
+
+Use loader_pair.py --babel BEFORE AFTER on CPU 3 and loader_report.py.
+Both runs used 21 randomized pairs, fresh ASDF-ready processes, 51
+unchanged cached files and both UTF-8 conversions. Intervals are
+bootstrap 95% intervals of the median paired ratio.
+
+| Cached request | Before, ms | After, ms | Ratio and interval |
+|---|---:|---:|---:|
+| [Load](babel-flat-pairs.csv) | 316.66 | 308.65 | 0.9692 (0.9579–0.9868) |
+| Through first use | 319.15 | 311.15 | 0.9692 (0.9583–0.9865) |
+| [Repeat](babel-flat-repeat.csv) | 332.83 | 320.42 | 0.9575 (0.9508–0.9824) |
+| Through first use | 335.62 | 323.14 | 0.9576 (0.9513–0.9828) |
+
+[Five pairs](babel-flat-rss.csv) with babel_rss.py on CPU 4 showed
+higher median RSS, from 123,220 to 128,264 KiB cached and 248,712
+to 260,268 KiB clean. Clean medians were 8.14 and 8.08 s. The paired
+ratio was 0.993 (range 0.689–0.999), including one unusually slow
+baseline build. Other tests ran concurrently on separate CPUs. One
+[controlled build_pair.py pair](babel-flat-clean.csv) with the sorted
+mapping order matched all 51 files after fingerprint normalization.
+
+The separate [babel.py run](babel-flat-cpu3.csv) on CPU 3 gave cached
+medians of 313.88 ms for EGCL and 158.05 ms for SBCL. Single clean
+requests took 7.81 and 1.62 s respectively.

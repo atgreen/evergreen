@@ -37,6 +37,29 @@
 
 (defun collision-key (n) (list 1 2 3 4 5 6 7 n))
 
+(defun reuse ()
+  ;; Unlink the oldest and an interior entry. Refill both holes before
+  ;; growing, then clear with a hole still on the free list.
+  (let ((h (make-hash-table :test 'equal :size 8)))
+    (dotimes (i 8) (setf (gethash (collision-key i) h) i))
+    (remhash (collision-key 0) h)
+    (remhash (collision-key 4) h)
+    (setf (gethash nil h) nil (gethash (collision-key 8) h) (vector 42))
+    (let ((capacity (hash-table-size h)))
+      (dotimes (i 40) (setf (gethash i h) i))
+      (make-array 8192)
+      (make-array 8192)
+      (values capacity (hash-table-count h) (nth-value 1 (gethash nil h))
+              (gethash (collision-key 0) h :gone)
+              (gethash (collision-key 4) h :gone)
+              (gethash (collision-key 5) h)
+              (svref (gethash (collision-key 8) h) 0)
+              (remhash nil h)
+              (progn (clrhash h)
+                     (dotimes (j 80) (setf (gethash j h) j))
+                     (hash-table-count h))
+              (gethash 79 h)))))
+
 (defun collisions ()
   (let ((h (make-hash-table :test 'equal)))
     (dotimes (i 20) (setf (gethash (collision-key i) h) i))

@@ -308,3 +308,56 @@ pub fn report() {
         change(src / "timing.rs", "map.entry(phase)", "map.entry((CLOCK.with_borrow(|t| t.stage), phase))")
         change(src / "timing.rs", 'for (phase, bytes) in map { eprintln!("cons {phase}',
                'for ((stage, phase), bytes) in map { eprintln!("cons {stage}.{phase}')
+
+if "--census" in sys.argv[2:]:
+    # Disposable single-mutator probe. Record cumulative object allocation
+    # at file and collection boundaries. Count each forwarded buffer once.
+    if "--collections" not in sys.argv:
+        raise ValueError("--census requires --collections")
+    objects = src / "heap/objects.rs"
+    change(objects, "self.fresh.insert(value, object);", """
+        crate::timing::object_bytes(object.bytes());
+        self.fresh.insert(value, object);""")
+    change(objects, "pub(super) packed_moves: usize,", """pub(super) packed_moves: usize,
+    pub(super) moved: [usize; 8],""")
+    change(objects, "let copy = source.clone();", """let copy = source.clone();
+        let kind = match &copy {
+            Object::PackedVector(_) => 0,
+            Object::String(_) => 1,
+            Object::Slots(_) if copy.header().unwrap() as u32 == SIMPLE_VECTOR_LAYOUT => 2,
+            _ => 3,
+        };
+        self.moved[kind + if fresh { 0 } else { 4 }] += copy.bytes();""")
+    change(objects, "    pub fn contains(&self, word: usize)", """
+    pub(super) fn occupancy(&self) -> (usize, usize) {
+        (self.survivors.len(), self.survivors.capacity())
+    }
+    pub fn contains(&self, word: usize)""")
+    change(heap, "evacuation.objects.finish(&mut self.objects);",
+           """crate::timing::census("gc", evacuation.objects.moved, evacuation.objects.occupancy());
+        evacuation.objects.finish(&mut self.objects);""")
+    change(src / "code/files.rs", "let file = match File::open(path) {",
+           """let file = match File::open(&path) {""")
+    change(src / "code/files.rs", "self.register(file)\n    }", """if path.ends_with(".fasl") {
+            crate::timing::opened(&path);
+        }
+        self.register(file)
+    }""")
+    with (src / "timing.rs").open("a") as f:
+        f.write("""
+thread_local! {
+    static TOTAL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LAST: RefCell<String> = RefCell::new("-".into());
+}
+pub fn object_bytes(n: usize) { TOTAL.set(TOTAL.get() + n); }
+pub fn opened(path: &str) {
+    LAST.replace(path.rsplit('/').next().unwrap().to_owned());
+    census("open", [0; 8], (0,0));
+}
+pub fn census(event: &str, moved: [usize; 8], (live, capacity): (usize, usize)) {
+    let stage = CLOCK.with_borrow(|t| t.stage);
+    let phase = STACK.with_borrow(|s| s.last().map_or("other", |(name, _)| *name));
+    let [a,b,c,d,e,f,g,h] = moved;
+    LAST.with_borrow(|file| eprintln!("census {stage} {event} {phase} {} {a} {b} {c} {d} {e} {f} {g} {h} {live} {capacity} {file}", TOTAL.get()));
+}
+""")

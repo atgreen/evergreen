@@ -287,6 +287,15 @@ with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
 value and presence. Its SETF writer evaluates the optional default before
 the new value. REMHASH, CLRHASH, HASH-TABLE-P, HASH-TABLE-COUNT,
 HASH-TABLE-SIZE and HASH-TABLE-TEST use the same traced representation.
+Buckets contain NIL or an offset into a simple general vector. Each
+four-slot entry holds the cached hash, key, value and next offset.
+Offset zero is valid. Removal clears the references and links the slot
+into a free list. Insertion consumes holes before appending, so a full
+table has no holes when it grows. Growth traverses the original chains
+in bucket order, redistributing entries using their cached hashes.
+Both vectors use ordinary traced writes. Rebuild saved images when
+changing the private table structure. FASLs serialize logical contents.
+
 The preview compares strings by character and conses recursively for
 EQUAL. Structural hashing bounds cons traversal to six levels. Full
 comparison resolves collisions. EQUALP, user tests and configurable
