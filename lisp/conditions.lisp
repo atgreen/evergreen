@@ -96,6 +96,26 @@
 (defun %simple-condition-format-control (c) (%slot-value c :format-control))
 (defun %simple-condition-format-arguments (c) (%slot-value c :format-arguments))
 
+;;; The reader signals one condition that is both a READER-ERROR and a
+;;; PACKAGE-ERROR when a package or external symbol is missing, as SBCL
+;;; does. Merge the two standard instances' classes and fields.
+(defun %reader-package-error (package name)
+  (let* ((reader (make-condition 'reader-error :stream nil))
+         (owner (make-condition 'package-error :package package))
+         (classes (%condition-classes reader))
+         (left (%condition-fields reader)) (right (%condition-fields owner))
+         (fields (make-array (+ (length left) (length right)))))
+    (dolist (class (%condition-classes owner))
+      (unless (loop for c in classes thereis (eq c class))
+        (setf classes (append classes (list class)))))
+    (dotimes (i (length left)) (setf (svref fields i) (svref left i)))
+    (dotimes (i (length right)) (setf (svref fields (+ i (length left))) (svref right i)))
+    (%new classes fields
+          (if name
+              (format nil "Symbol ~S is not external in package ~A" name
+                      (if (packagep package) (package-name package) package))
+              (format nil "Package ~A does not exist" package)))))
+
 (defun %handlers () *handlers*)
 
 (defun %dispatch (condition)

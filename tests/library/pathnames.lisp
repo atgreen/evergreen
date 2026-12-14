@@ -14,3 +14,7 @@
 (enough-namestring "/x/c.lisp" "/a/")
 (enough-namestring "rel/c.lisp" "/a/")
 (host-namestring "/a/b")
+(handler-case (write-to-string (make-pathname :type "txt") :readably t) (print-not-readable (c) (list :refused (pathnamep (print-not-readable-object c)))))
+(write-to-string (make-pathname :name "a" :type "txt") :readably t)
+(write-to-string (make-pathname :directory '(:absolute "tmp") :name "a") :readably t)
+(write-to-string (make-pathname :name "a" :type "b") :readably t :escape nil)

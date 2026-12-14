@@ -11,3 +11,5 @@
 (with-input-from-string (in (format nil "Yes~%")) (let ((*query-io* (make-two-way-stream in (make-string-output-stream)))) (yes-or-no-p "really?")))
 (handler-case (invalid-method-error 'm "bad ~A" 1) (error () :signalled))
 (handler-case (method-combination-error "bad ~A" 2) (error () :signalled))
+(handler-case (error 'package-error :package "CL") (package-error (c) (package-error-package c)))
+(handler-case (error "x ~A" 1) (simple-error (c) (simple-condition-format-arguments c)))

@@ -179,12 +179,27 @@
           (%send out (%integer-text (if scientific (1- point) 0) 10)))))
     (%get-output-stream-string out)))
 
+;;; A namestring prints readably only when it parses back to the same
+;;; components. A pathname with only a type, for example, rereads as a
+;;; name that starts with a dot.
+(declaim (special *print-readably*))
+(defun %reparses-p (text path)
+  (let ((back (pathname text)))
+    (and (equal (pathname-directory back) (pathname-directory path))
+         (equal (pathname-name back) (pathname-name path))
+         (equal (pathname-type back) (pathname-type path))
+         ;; A namestring without a version parses as :NEWEST.
+         (let ((a (pathname-version back)) (b (pathname-version path)))
+           (or (equal a b) (and (member a '(nil :newest)) (member b '(nil :newest))))))))
+
 (defun %atom-text (value escape base control)
   (cond ((symbolp value) (%text-op 1 value escape))
         ((stringp value) (if escape (%quoted-text value) value))
         ((typep value 'fixnum) (%integer-text value base))
         ((pathnamep value)
          (let ((text (namestring value)))
+           (when (and escape *print-readably* (not (%reparses-p text value)))
+             (error 'print-not-readable :object value))
            (if escape (concatenate 'string "#P" (%quoted-text text)) text)))
         ((characterp value)
          (if escape

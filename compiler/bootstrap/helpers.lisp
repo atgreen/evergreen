@@ -697,6 +697,8 @@
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)
       (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
       (helper "CELL-ERROR-NAME" #'cell-error-name)
+      (helper "PACKAGE-ERROR-PACKAGE" #'package-error-package)
+      (helper "SIMPLE-CONDITION-FORMAT-ARGUMENTS" #'simple-condition-format-arguments)
       (helper "UNBOUND-SLOT-INSTANCE" #'unbound-slot-instance)
       (helper "SLOT-UNBOUND" #'slot-unbound)
       (helper "EQ" #'eq)
@@ -749,12 +751,14 @@
       (import (list (intern "%USER-READER-MACRO" (world-package-library w))
                     (intern "%USER-TERMINATOR-P" (world-package-library w)))
               (world-reader-package w))
+      (import (condition-symbol s "%READER-PACKAGE-ERROR") (world-reader-package w))
       (install-library-helper s)
       ;; Destructuring checks in native expanders signal in the compiler.
       (setf (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
       #+egcl
       (setf (world-macro-lookup w) (egcl-prim::library-helper "%USER-READER-MACRO")
-            (world-terminator-lookup w) (egcl-prim::library-helper "%USER-TERMINATOR-P"))
+            (world-terminator-lookup w) (egcl-prim::library-helper "%USER-TERMINATOR-P")
+            (world-symbol-error w) (egcl-prim::library-helper "%READER-PACKAGE-ERROR"))
       #+egcl
       (install-native-helpers s)
       (install-place-macros s)

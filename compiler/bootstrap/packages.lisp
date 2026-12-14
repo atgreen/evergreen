@@ -278,7 +278,7 @@
               (cond
                 ((equal arg "%FILL-LITERAL-TABLE")
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
-                ((equal arg "%REPORT")
+                ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))
                 ((member arg '("%USER-READER-MACRO" "%USER-TERMINATOR-P") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-package-library w))))
