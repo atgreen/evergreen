@@ -100,6 +100,12 @@ class Parity(unittest.TestCase):
 1026: jmp 0x1008
 1028: jmp 0xf08"""
         self.assertEqual(adaptive.loop_pc(asm, 4096), 4096)
+        flag = asm.replace("cmpq $0x0,0x50", "cmpb $0x0,0x157")
+        self.assertEqual(adaptive.loop_pc(flag, 4096), 4096)
+        for bad in (flag.replace("cmpb", "cmpq"), flag.replace("0x157", "0x50"),
+                    flag.replace("%r15", "%rax"), asm + "\n" + flag):
+            with self.assertRaisesRegex(ValueError, "Expected one x86 loop poll"):
+                adaptive.loop_pc(bad, 4096)
         with self.assertRaises(ValueError):
             adaptive.loop_pc(asm.replace("cmpq", "nop"), 4096)
 

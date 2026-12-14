@@ -23,7 +23,11 @@ CONTROLS = ("SBCL", "SPEED", "TYPED")
 def loop_pc(assembly, entry):
     # The preview arithmetic remainder also jumps backwards through the
     # poll. The full iteration begins at the outermost backward target.
-    polls = re.findall(r"^\s*([\da-f]+):\s+cmpq\s+\$0x0,0x50\(%r15\)", assembly, re.M)
+    # Match only the ABI's EXEC_POLL word or EXEC_POLL_REQUESTED byte.
+    # Retain both encodings so archived disassemblies remain verifiable.
+    polls = re.findall(
+        r"^\s*([\da-f]+):\s+(?:cmpq\s+\$0x0,0x50|cmpb\s+\$0x0,0x157)\(%r15\)",
+        assembly, re.M)
     if len(polls) != 1:
         raise ValueError("Expected one x86 loop poll")
     poll = int(polls[0], 16)
