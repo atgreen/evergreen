@@ -505,6 +505,8 @@
 
 (defun parse-format-plan (control)
   ;; NIL is a valid empty plan. The second value distinguishes a decline.
+  ;; An empty ~{~} takes its body from an argument, which plans cannot.
+  (when (search "~{~}" control) (return-from parse-format-plan nil))
   (let ((ops nil) (start 0) (nest nil))
     (flet ((literal (end)
              (when (< start end) (push (subseq control start end) ops))))
