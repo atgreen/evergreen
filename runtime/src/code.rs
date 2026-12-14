@@ -169,6 +169,7 @@ struct Execution {
     team: *const (),
     scope: *const (),
     thread_id: usize,
+    fiber: *mut (),
     yield_now: bool,
     slice_end: u64,
 }
@@ -1910,6 +1911,7 @@ impl Window {
             team: std::ptr::null(),
             scope: std::ptr::null(),
             thread_id: 0,
+            fiber: std::ptr::null_mut(),
             yield_now: false,
             slice_end: 0,
             heap: std::ptr::from_mut(&mut self.conses).cast(),

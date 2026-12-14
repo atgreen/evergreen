@@ -307,6 +307,24 @@ fn native_pipeline() {
 }
 
 fn check_parked_parent(files: &HashMap<String, Vec<u8>>) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let child = w.install(verify(&files["FIBER-CHILD"]).unwrap()).unwrap();
+        w.bind(0, child).unwrap();
+        let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
+        let pair = w.install(verify(&files["FIBER-PAIR"]).unwrap()).unwrap();
+        let before = [12, 24].map(|n| w.conses.cons(n, 42).unwrap());
+        let closures = before.map(|v| unsafe { w.invoke_values(make, &[v], None) }.unwrap()[0]);
+        let result = unsafe { w.invoke_values(pair, &closures, Some(&mut [])) }.unwrap();
+        assert_eq!(result.len(), 2);
+        for i in 0..2 {
+            let (payload, carrier) = w.conses.fields(result[i]).unwrap();
+            assert_eq!(carrier, 0, "both fibers run on the invoking OS thread");
+            assert_ne!(payload, before[i]);
+            assert_eq!(w.conses.fields(payload), Some(([12, 24][i], 42)));
+        }
+    }
     check_handoff(files, "TEAM-CHILD", "TEAM-PARK");
     check_handoff(files, "THREAD-CHILD", "THREAD-PARK");
 }

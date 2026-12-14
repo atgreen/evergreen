@@ -47,6 +47,21 @@
              (16 :read-special 2 0) (17 :unbind-special)
              (18 :bind-values 3) (19 :read-special 7 0)
              (20 :return 1 2 3 4 7)))
+;; Both fibers must yield once before either can finish. GC at every
+;; poll moves the two environments across carrier and sibling execution.
+(save-test "FIBER-PAIR" 609 1 2 8
+           '((1 :constant 2 13) (2 :constant 3 524288)
+             (3 :process-env 4 33 2 0 2 3) (4 :process-env 5 33 2 1 2 3)
+             (5 :constant 0 0) (6 :constant 1 0)
+             (7 :constant 2 6) (8 :process-env 6 33 2) (9 :poll)
+             (10 :process-env 6 33 2) (11 :poll) (12 :poll)
+             (13 :constant 2 5) (14 :process-env 6 33 2 4)
+             (15 :process-env 7 33 2 5) (16 :return 6 7)))
+(save-test "FIBER-CHILD" 610 1 0 5
+           '((1 :environment 0) (2 :bind-special 0 0)
+             (3 :constant 0 0) (4 :constant 1 6) (5 :process-env 2 33 1)
+             (6 :poll) (7 :read-special 3 0) (8 :unbind-special)
+             (9 :process-env 4 33 0) (10 :cons 3 3 4) (11 :return 3)))
 (save-test "TEAM-CHILD" 608 1 0 3
            '((1 :environment 0) (2 :constant 1 6) (3 :process-env 2 33 1)
              (4 :poll) (5 :constant 1 123) (6 :write-special 1 0) (7 :return 0)))

@@ -91,6 +91,28 @@ operation tests the ownership transfer needed for parking. The public
 `MAKE-THREAD` must let the caller progress independently and must not
 be implemented as a wrapper around this operation.
 
+### Stackful dispatch on Linux x86-64
+
+The internal scheduler can run several Lisp stacks on one native
+carrier. Operation 13 of the thread primitive queues a zero-argument
+callable with a stack reservation of 512 KiB through 1 GiB. The
+reservation has a low guard page. Only the carrier can resume a stack.
+The execution ID owns locks and dynamic bindings. CURRENT-THREAD
+reports the carrier ID, and ALL-THREADS excludes fiber stacks.
+
+A mapped handoff first publishes the same roots as a native worker.
+The fiber returns to the carrier's dispatch frame on the original
+stack. Only there may the scheduler put the saved stack back on the
+queue, release a completed mapping, or give another worker access to
+the heap. No scheduler mutex guard spans the switch. The switch saves
+the SysV preserved registers, MXCSR and the x87 control word. The
+carrier drains its fibers before it exits.
+
+This mechanism currently uses fixed carrier affinity. It does not
+provide migration, a recoverable stack overflow or the public Lisp
+scheduler group API. The native pipeline forces evacuation while two
+fibers suspend and checks their separate special bindings and carrier.
+
 ## One stack for both languages
 
 Run M stackful fibers on N native threads, with real parallel execution. Give each fiber one nonmoving, downward-growing virtual memory reservation with guard pages, a checked soft limit and emergency space on that same stack. Rust and Lisp call each other on the current SP. No separate Lisp activation stack, no Rust helper stack and no copying on language crossings. A worker's idle scheduler context is used only for scheduling. The thread's initial stack can host its root fiber. An attached foreign thread starts pinned to its own stack.
