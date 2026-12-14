@@ -353,7 +353,7 @@ versions that application code might still hold.
 Use `EGCL_AUTO_T2=adaptive` with the same profiled bundle. This runs
 the background worker and keeps the original `background` policy
 available as a control. Both sample at complete input boundaries.
-Adaptive mode also checks eligible live loops as described below.
+Adaptive mode also checks hot entries and live loops during evaluation.
 
 The owner groups counters by arena, definition and revision, summing
 all backedges with saturation. At normal pressure it accepts any of
@@ -387,6 +387,67 @@ Babel ports to time profiled T1 and both worker policies. Each uses its
 own cache, checks the same 51 files and executes a UTF-8 round trip.
 Total elapsed time includes startup and joining the worker. Publication
 counts alone cannot establish that the optimized code ran during LOAD.
+
+### Live entry promotion on x86-64
+
+Every 16,384 calls, a profiled fixed-arity T1 prologue can notify
+the owner after spilling arguments. An odd second argument to the
+checkpoint callback identifies a pinned entry counter plus one. The
+third argument holds the definition number. This path never walks the
+stack, collects or calls Lisp. Ordinary checkpoints pass an aligned
+frame pointer. A helper with the same definition number cannot qualify
+because the counter address must also match the saved body.
+
+The first notification in each invocation records activity. On a later
+one the adaptive owner can submit retained Core to the background
+compiler, including EGCL library functions. The worker uses its own
+heap and compiles without arithmetic observations. Subsequent visits
+of that definition can install a verified result if the epoch, callable,
+T1 entry and signature still match. Reject recovery exits and speculative
+dependencies. An active T1 frame finishes in T1. Only future calls use
+the new entry. This separate trigger does not use the boundary ranking.
+
+Keep new maps visible to GC and diagnostics while the main body table
+is borrowed. Append them in placement order on return. Allow up to
+16 live entry installations per invocation, reserving the final eight
+for non-internal names. A successful OSR ends admission for that invocation.
+There is still just one outstanding job. A job for a function that stops
+running can occupy the worker slot until the next input boundary.
+
+Run `python3 tests/asdf/live-entry.py` against the profiled ASDF bundle
+for two switches inside one form and unbinding during compilation.
+The Babel benchmark records Linux per-thread running time around LOAD,
+including any overlapping worker startup. Its live count includes
+publications through completion of LOAD, before the UTF-8 check.
+
+#### Babel measurement on Linux x86-64
+
+Build with `compiler/bootstrap/build-cold.sh --bundle --profile --preload
+tests/asdf/loop-worker.lisp`. Run the promotion benchmark above with
+`--samples 6`. On this machine CPUs 6 and 7 are Atom cores. With both
+threads confined to that pair, the following are medians in milliseconds
+over six fresh processes per policy, rotating the order. The single cold
+run includes compilation. Total includes startup, the UTF-8 check and exit.
+
+| Mode | Cold load | Cached load | Owner CPU during cached load | Other CPU | Cached total | Live entries by load |
+|---|---:|---:|---:|---:|---:|---:|
+| Profiled T1 | 13688 | 506 | 503 | 0 | 848 | 0 |
+| Background | 13786 | 521 | 515 | 197 | 951 | 0 |
+| Adaptive | 13903 | 521 | 516 | 268 | 969 | 5 |
+
+There were no reported declines, backoffs or OSR transitions. Adaptive
+installed eight entries during cold load. No speedup is demonstrated.
+These timings preceded the live perf address correction, with perf off.
+
+For a separate attribution run, point `TREE/native` at the checkout and
+run `taskset -c 6,7 python3 bench/fasl/request_samples.py TREE --adaptive
+--event cpu_atom/cycles/u --samples 5`. The perf control pipe brackets
+LOAD. Across five cached processes, 119 of 19,624 owner samples landed
+in newly published T2 ranges. Of these, 99 hit %EQL, 14 %TABLE-CAPACITY
+and six %TABLE-BUCKETS. Another 4,737 samples belonged to the worker.
+This measures exclusive sampled execution after publication. It excludes
+callees and cannot estimate time saved. Frequent tiny accessors account
+for very little CPU even when they cross the threshold many times.
 
 ### Resident OSR target generation
 
@@ -426,7 +487,7 @@ the GC walk while the original registry is borrowed. The checkpoint
 returns a landing address and generated code jumps there after the
 Rust frame has returned. At the outer adapter return, append the body
 to the registry and promote future calls only if there was no deopt
-and the binding still matches. One live admission is possible per
+and the binding still matches. One live OSR admission is possible per
 adapter invocation. Dynamic helpers still use boundary promotion.
 
 Build the profiled loop-worker bundle above and run

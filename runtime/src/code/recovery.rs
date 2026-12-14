@@ -162,6 +162,20 @@ impl Window {
 // Return 0 to stay, 1 for a pending transfer or a prevalidated landing.
 // The generated caller jumps only after returning from this Rust frame.
 pub(super) unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+    if fp & 1 != 0 {
+        // Odd values encode a profile counter, never a walkable frame.
+        let state = unsafe { &mut *exec };
+        if state.pending == 0
+            && !unsafe { (*state.chain.cast::<super::control::Chain>()).suspended_transfer() }
+        {
+            super::live::entry(
+                unsafe { &mut *state.context.cast::<PollContext>() },
+                fp - 1,
+                pc,
+            );
+        }
+        return 0;
+    }
     let ctx = unsafe { (*exec).context.cast::<PollContext>() };
     {
         let Some(route) = (unsafe { &mut *ctx }).route.as_deref_mut() else {

@@ -118,10 +118,10 @@ fn publish(
     Ok((id, exits))
 }
 
-use egcl_runtime::code::{LoopRequest, LoopWorker};
+use egcl_runtime::code::{LiveRequest, LiveWorker};
 
 enum Request {
-    Osr(LoopRequest),
+    Osr(LiveRequest),
     Linked(u32, u32, Vec<usize>),
     Helper(Vec<u8>),
 }
@@ -206,7 +206,7 @@ struct Background {
     results: std::sync::mpsc::Receiver<Response>,
     thread: Option<std::thread::JoinHandle<()>>,
     pending: Option<Pending>,
-    osr: Option<LoopRequest>,
+    live: Option<LiveRequest>,
     guarded: Vec<(usize, u32, u32, u64)>,
 }
 
@@ -236,7 +236,7 @@ impl Background {
             results: receiver,
             thread: Some(thread),
             pending: None,
-            osr: None,
+            live: None,
             guarded: Vec::new(),
         })
     }
@@ -322,13 +322,13 @@ impl Background {
                     false
                 });
         }
-        if self.osr.is_some() {
+        if self.live.is_some() {
             // The invocation ended before a later visit could take the
             // result. Drain it before sending an ordinary promotion.
             if matches!(self.results.try_recv(), Err(TryRecvError::Empty)) {
                 return true;
             }
-            self.osr = None;
+            self.live = None;
         }
         if self.pending.is_none() {
             return false;
@@ -411,33 +411,46 @@ fn eligible(name: &str) -> bool {
     name.contains("::") && !name.starts_with("EGCL-") && !name.starts_with("EGCL.")
 }
 
-impl LoopWorker for ResidentTiering {
-    fn check(&mut self, request: LoopRequest, name: &str) -> Option<Vec<u8>> {
+impl LiveWorker for ResidentTiering {
+    fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
         let bg = self.background.as_mut()?;
-        if bg.pending.is_some() || !eligible(name) || self.attempted.contains(&request.definition) {
+        if bg.pending.is_some()
+            || !(eligible(name) || (request.operation.is_none() && name.starts_with("EGCL-")))
+            || self.attempted.contains(&request.definition)
+        {
             return None;
         }
-        if let Some(old) = bg.osr {
+        if let Some(old) = bg.live {
             if old != request {
                 return None;
             }
             match bg.results.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => return None,
                 result => {
-                    bg.osr = None;
+                    bg.live = None;
                     self.attempted.insert(request.definition);
                     match result.ok()? {
                         Ok(bytes) => return Some(bytes),
                         Err(reason) => {
-                            eprintln!("OSR-declined\t{name:?}\t{reason}");
+                            let kind = if request.operation.is_some() {
+                                "OSR"
+                            } else {
+                                "T2"
+                            };
+                            eprintln!("{kind}-declined\t{name:?}\t{reason}");
                             return None;
                         }
                     }
                 }
             }
         }
-        bg.sender.as_ref()?.send(Request::Osr(request)).ok()?;
-        bg.osr = Some(request);
+        let job = if request.operation.is_some() {
+            Request::Osr(request)
+        } else {
+            Request::Linked(request.definition, request.revision, Vec::new())
+        };
+        bg.sender.as_ref()?.send(job).ok()?;
+        bg.live = Some(request);
         None
     }
 
@@ -447,11 +460,18 @@ impl LoopWorker for ResidentTiering {
         }
     }
 
-    fn admitted(&mut self, request: LoopRequest, name: &str) {
-        eprintln!(
-            "OSR\t{}\t{}\t{}\t{name:?}",
-            request.definition, request.revision, request.operation
-        );
+    fn admitted(&mut self, request: LiveRequest, name: &str) {
+        if let Some(op) = request.operation {
+            eprintln!(
+                "OSR\t{}\t{}\t{op}\t{name:?}",
+                request.definition, request.revision
+            );
+        } else {
+            eprintln!(
+                "T2\t{}\t{}\tlive-entry\t{name:?}",
+                request.definition, request.revision
+            );
+        }
     }
 }
 

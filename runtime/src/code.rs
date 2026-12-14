@@ -11,7 +11,7 @@ mod files;
 mod helpers;
 mod image;
 mod live;
-pub use live::{LoopRequest, LoopWorker};
+pub use live::{LiveRequest, LiveWorker};
 mod packets;
 mod perf;
 mod publication;
@@ -629,7 +629,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             .iter()
             .copied()
             .chain(helpers.into_iter().flat_map(helpers::Arena::ranges))
-            .chain(context.live.as_ref().and_then(live::Live::range));
+            .chain(context.live.iter().flat_map(live::Live::ranges));
         context.callers =
             unsafe { crate::walk::visit(fp, pc, exec.host_fp, registry, &mut collect) }?;
         if failure == 0
@@ -1726,7 +1726,7 @@ impl Window {
         &mut self,
         id: usize,
         args: &[usize],
-        worker: &mut dyn LoopWorker,
+        worker: &mut dyn LiveWorker,
         stress: bool,
     ) -> Result<Vec<usize>, usize> {
         let candidate = self.bodies.len();
@@ -1744,14 +1744,16 @@ impl Window {
                 Some(worker),
             )
         };
-        if let Some(body) = self.bodies.get(candidate)
+        if self.bodies.len() > candidate
+            && let Some(body) = self.bodies.last()
+            && !body.metadata.osr_entries.is_empty()
             && let Some(owner) = body.osr_baseline
             && self.bodies[owner].callable.entry.load(Ordering::Acquire)
                 == self.base.as_ptr().addr() + body.start
         {
             let m = &body.metadata;
             worker.published(
-                candidate,
+                self.bodies.len() - 1,
                 m.definition,
                 m.revision,
                 self.arithmetic_heat(m.definition, m.revision),
@@ -1767,7 +1769,7 @@ impl Window {
         external: Option<&mut [usize]>,
         route: Option<&mut recovery::Route>,
         mode: PollMode,
-        worker: Option<&mut dyn LoopWorker>,
+        worker: Option<&mut dyn LiveWorker>,
     ) -> Result<[usize; 4], usize> {
         let force = mode == PollMode::Forced;
         if args.len() >= COUNT_LIMIT as usize {
@@ -1785,7 +1787,8 @@ impl Window {
                 strings: self.strings.len(),
                 capacity: self.strings.len().max(self.pool_capacity),
                 literals: self.literal_roots.len(),
-                installed: None,
+                seen_entries: Default::default(),
+                installed: Vec::new(),
             }),
             bodies: &self.bodies,
             keep_armed: mode == PollMode::Allocating
@@ -1918,14 +1921,17 @@ impl Window {
             )
         };
         assert!(chain.empty(), "native return left live dynamic records");
-        if let Some(live) = context.and_then(|c| c.live)
-            && let Some((body, epoch)) = live.installed
-        {
+        let installed = context
+            .and_then(|c| c.live)
+            .map(|live| live.installed)
+            .unwrap_or_default();
+        for (body, epoch) in installed {
             let owner = body.osr_baseline.unwrap();
             self.next = body.start + body.len.next_multiple_of(PAGE);
             let candidate = self.bodies.len();
             self.bodies.push(body);
-            if exec.deopts == 0
+            if !self.bodies[candidate].metadata.osr_entries.is_empty()
+                && exec.deopts == 0
                 && self.epochs[owner].get() == epoch
                 && let Ok(ticket) = self.begin_compilation(owner as u32, owner, &[])
             {

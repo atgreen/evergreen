@@ -1344,7 +1344,23 @@
               (when (and (not return-roots) (< arity homes))
                 (emit #x31 #xc0)
                 (clear-local-homes c (if environment (1+ arity) arity) homes #'store-home nil))))
-        (when *profile-t1* (emit-profile c +profile-entry+ 0))
+        (when *profile-t1*
+          (emit-profile c +profile-entry+ 0)
+          ;; At fixed-arity T1 entry all arguments have homes. Every 16K
+          ;; calls let the owner exchange a job without walking the stack.
+          ;; R11 points at the counter. Mark it odd to distinguish it from
+          ;; an aligned frame pointer at a collecting checkpoint.
+          (unless (or minimum selected shuffle)
+            (let ((done (gensym)))
+              (emit #xf7 #xc3) (little c #x3fff 4)
+              (branch #x85 done)
+              (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
+              (emit #x48 #x85 #xc0)
+              (branch #x84 done)
+              (emit #x4c #x89 #xff #x49 #x8d #x73 1 #xba)
+              (little c definition 4)
+              (emit #xff #xd0)
+              (mark-label c done))))
         (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
         (loop for (id op . operands) in operations
               for contract = (core-contract op)

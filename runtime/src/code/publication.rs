@@ -23,6 +23,10 @@ impl Version {
         }
     }
 
+    pub(super) fn available(&self) -> bool {
+        self.generation.get() != u64::MAX
+    }
+
     pub(super) fn advance(&self) {
         bump(&self.generation);
     }

@@ -44,6 +44,10 @@ def check(work, mode):
             rows = [line for line in err.splitlines() if not line.startswith("T1\t")]
             assert tiers == ("(2 42)" if mode == "adaptive" else "(1 42)"), (tiers, rows)
             if mode == "adaptive":
+                # Library lookups during input can independently trigger
+                # live promotion. Keep checking every boundary publication.
+                rows = [row for row in rows if not (
+                    row.startswith("T2\t") and '\tlive-entry\t"EGCL-' in row)]
                 assert rows[0].endswith('\t1\thelper-combined\t16800\t"COMMON-LISP-USER::MIXED"'), rows
                 rows.pop(0)
             assert len(rows) == 1 and rows[0].endswith('\tbackground-entry\t1024\t"ASDF/UPGRADE::ASDF-VERSION"'), rows

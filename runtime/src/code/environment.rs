@@ -248,6 +248,12 @@ pub(super) unsafe extern "C" fn access(
             .load(std::sync::atomic::Ordering::Acquire);
         let current = bodies
             .iter()
+            .chain(
+                ctx.live
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|live| live.installed.iter().map(|(body, _)| body)),
+            )
             .rev()
             .find(|b| {
                 b.specialized
