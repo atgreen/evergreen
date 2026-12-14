@@ -194,11 +194,19 @@
   words)
 
 
+;;; The current *RANDOM-STATE*. Before the image binds it, as in a saved
+;;; application resuming outside its entry, share one private generator.
+(declaim (special *random-state*))
+(defun %default-random-state ()
+  (if (and (boundp '*random-state*) (%random-state-p *random-state*))
+      *random-state*
+      (progn
+        (unless (and (boundp '*generator*) *generator*)
+          (setf *generator* (%initial-state)))
+        (%wrap-random-state *generator*))))
+
 (defun %make-random-state (&optional state)
-  (let ((source (cond ((null state)
-                       (unless (and (boundp '*generator*) *generator*)
-                         (setf *generator* (%initial-state)))
-                       *generator*)
+  (let ((source (cond ((null state) (%random-state-words (%default-random-state)))
                       ((eq state t) (%initial-state))
                       (t (%require (%random-state-p state)) (%random-state-words state))))
         (words (make-array 56)))

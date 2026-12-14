@@ -307,6 +307,7 @@
            (terminal-name (standard-name s "*TERMINAL-IO*")))
       (dolist (setting (append *initial-special-defaults*
                         (list (list "*READTABLE*" (copy-readtable nil))
+                           (list "*RANDOM-STATE*" (make-random-state t))
                            (list "*READ-DEFAULT-FLOAT-FORMAT*" (standard-name s "SINGLE-FLOAT"))
                            (list "*PRINT-PPRINT-DISPATCH*" (make-hash-table))
                            (list "*READ-EVAL*" *read-eval*)
