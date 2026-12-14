@@ -398,6 +398,7 @@
       (helper "PLUSP" #'plusp)
       (helper "+" #'+)
       (helper "TYPE-ERROR-DATUM" #'type-error-datum)
+      (helper "TYPE-ERROR-EXPECTED-TYPE" #'type-error-expected-type)
       (helper "CELL-ERROR-NAME" #'cell-error-name)
       (helper "UNBOUND-SLOT-INSTANCE" #'unbound-slot-instance)
       (helper "SLOT-UNBOUND" #'slot-unbound)

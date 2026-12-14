@@ -54,7 +54,7 @@
 (defun fasl-header ()
   (list 0 69 71 70 4 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
-        egcl.abi::+primitive-version+ 3)) ; Core schema
+        egcl.abi::+primitive-version+ 4)) ; Core schema
 
 (defun fasl-word (out n)
   (unless (typep n '(unsigned-byte 32)) (error "FASL field overflow"))

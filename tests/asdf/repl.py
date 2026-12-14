@@ -57,6 +57,15 @@ with tempfile.TemporaryDirectory() as directory:
     assert output == ["(1 -3 24 -4611686018427387904 -6/35 12 18)"], output
 
     # A registered private helper goes directly into the loaded call pool.
+    reads = work / "reads.lisp"
+    reads.write_text("(defun head-list (x) (list (car x))) (defun tail-cell (x) (cdr x))")
+    run('(compile-file "reads.lisp")')
+    reads.unlink()
+    assert run("""(load "reads.fasl")
+(handler-case (head-list 42) (type-error (c) (type-error-datum c)))
+(handler-case (tail-cell :bad) (type-error (c) (type-error-expected-type c)))
+""") == ["T", "42", "LIST"]
+
     fixed = work / "fixed.lisp"
     fixed.write_text("""(defun store-one (key table value) (setf (gethash key table) value))
 """)

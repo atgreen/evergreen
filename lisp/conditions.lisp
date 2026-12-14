@@ -117,6 +117,9 @@
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
+(defun %list-type-error (datum)
+  (error 'type-error :datum datum :expected-type 'list))
+
 (defun %report (condition)
   (when (%match condition 'unbound-slot)
     (return-from %report (format nil "Unbound slot ~S" (%cell-error-name condition))))

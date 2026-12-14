@@ -64,6 +64,19 @@ emitted maps against the contract. SSA decodes operands before assigning
 outputs, including when the source and destination are the same home.
 The canonical-home oracle encodes the result through the same roles.
 
+On Linux x86-64, CAR and CDR accept a final optional `:failure-slot`.
+Whole units attach it after library discovery, including to first-class
+primitive adapters. Resident helper compilation uses a body-local link.
+An isolated unit with no condition library retains the runtime error exit.
+Slot zero is valid. This immediate is independent of the home count.
+
+T1 and assigned T2 branch on the existing list-tag comparison. A miss
+stub shared by source register and slot forwards the original value to
+the Lisp type-error routine. It has a GC return map and no resumable
+after-call point. A handler can transfer to a dynamic landing pad in
+the caller. This exceptional call uses full frame maps. Sparse return
+masks remain restricted to bodies without these operations.
+
 | Source construct | Core representation |
 |---|---|
 | APPLY, MULTIPLE-VALUE-CALL | Save and extend packets, pack arguments, combine with an optional dispatch slot |

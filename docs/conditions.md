@@ -50,6 +50,12 @@ both storage paths. The [saved REPL test](../tests/asdf/repl.py) checks
 class identity after loading a source-free FASL. Updating parent links
 on a changed condition definition remains open in eg2-j4d7.
 
+The x86-64 CAR and CDR failure paths signal TYPE-ERROR with the
+offending object and LIST as its expected type when the condition
+library is linked. The [list failure test](../tests/preview/conditions.lisp)
+checks that a handler sees the original object before UNWIND-PROTECT
+cleanup and that the receiving clause sees the cleanup's effects.
+
 ## Restart support in the compiler preview
 
 The [restart regression](../tests/preview/restarts.lisp) runs in T1 and

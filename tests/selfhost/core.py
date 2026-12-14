@@ -43,6 +43,9 @@ with tempfile.TemporaryDirectory() as directory:
     # Rebuild from an existing cold image with no host compiler on PATH.
     assert run("--dump-core", cold, saved, text="") == ""
     before = saved.read_bytes()
+    assert run("--repl", cold, saved, text="""
+(handler-case (car 42) (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+""") == "(42 LIST)\n"
     assert run("--repl", cold, saved, text="""*debugger-hook*
 (let ((*debugger-hook* (lambda (c h) (continue c)))) (cerror "Resume" "Try again") 42)
 *debugger-hook*

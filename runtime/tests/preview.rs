@@ -2231,6 +2231,28 @@ fn symbol_designators() {
 }
 
 #[test]
+fn primitive_list_failures_signal_before_cleanup() {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/preview/conditions.lisp"
+    );
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &[
+                "--tier",
+                tier,
+                "--entry",
+                "list-failures",
+                "--script",
+                script,
+            ],
+            Ok("(42 LIST)\n(T LIST (:CLEANUP T) 1)\n:BAD\n:INVALID\n(NIL NIL 1 2)\n"),
+            true,
+        );
+    }
+}
+
+#[test]
 fn condition_clusters_and_transfers() {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),

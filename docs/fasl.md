@@ -209,11 +209,14 @@ time so later redefinitions remain visible. Emit a nested body before
 its parent and add only the local callable to the parent's links.
 Symbols and literals retain their identity across the action.
 
-Core schema 3 retains the nine fields of the saved compiler image in
+Core schema 4 retains the nine fields of the saved compiler image in
 order (arity, minimum, rest flag, home count, instructions, types,
 NOTINLINE sites, trip tests and recovery data). Rebuild older files.
 Each instruction starts with the count of following words, including
-the site ID and opcode.
+the site ID and opcode. CAR and CDR can carry a trailing unsigned
+32-bit failure link. It indexes the same linkage table as a named call.
+The index is local to the body for a file action. Older decoders would
+reject the extra operand, so the loader rejects schema 3 at the header.
 
 The instruction field normally pairs a simple octet vector with a
 simple dictionary vector. Read the bytes as little-endian 16-bit

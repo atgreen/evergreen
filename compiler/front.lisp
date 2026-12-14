@@ -1098,7 +1098,11 @@ slots. Assign each ID before following any edge, including backedges."
                          (or save lhs) rhs))))
                ((member (car x) '(car cdr))
                 (destructuring-bind (src) (cdr x)
-                  (new (if (eq (car x) 'car) :car :cdr) (expr src vars))))
+                  (let* ((value (expr src vars))
+                         (op (if (eq (car x) 'car) :car :cdr))
+                         (failure (and helper-slot diagnostic
+                                       (slot-for (list (condition-symbol s "%LIST-TYPE-ERROR"))))))
+                    (if failure (new op value (cdr failure)) (new op value)))))
                ((eq (car x) 'cons)
                 (destructuring-bind (a d) (cdr x)
                   (apply #'new :cons (inputs (list a d) vars))))
@@ -1590,7 +1594,10 @@ slots. Assign each ID before following any edge, including backedges."
           do (setf (second call) :forward-call (cdr tail) (cddr tail)))
   core)
 
-(defun link-structures (session cores)
+(defun list-error-slot (s slots)
+  (cdr (gethash (condition-symbol s "%LIST-TYPE-ERROR") slots)))
+
+(defun link-structures (session cores &optional list-error)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((layouts (session-layouts session))
          (order (coerce (session-layout-order session) 'list))
@@ -1647,8 +1654,11 @@ slots. Assign each ID before following any edge, including backedges."
                           (getf plan :slots))))
       (loop for core across cores do
         (dolist (op (core-function-operations core))
-          (when (eq (second op) :structure)
-            (setf (fourth op) (apply #'resolve (fourth op)))))))))
+          (case (second op)
+            (:structure (setf (fourth op) (apply #'resolve (fourth op))))
+            ;; Attach only after library discovery, including lifted bodies
+            ;; and address-taken primitive adapters. Small units can omit it.
+            ((:car :cdr) (when list-error (setf (cddddr op) (list list-error))))))))))
 
 (defun trip-profile-sites (core)
   (when (and (eq egcl.abi::*profile-t1* t) (core-function-trip-tests core))

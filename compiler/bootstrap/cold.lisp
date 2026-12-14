@@ -321,7 +321,7 @@
             (let ((name (aref names i)))
               (if (consp name) (error "Undefined setter ~S" (second name))
                   (error "Undefined function ~S" name)))))
-        (link-structures s bodies)
+        (link-structures s bodies (list-error-slot s slots))
         ;; Count only the linked unit. Transient helpers reuse definition 1.
         (when archive (setf (aref archive 1) (make-array (length names))))
         (let ((egcl.abi::*profile-t1* (when heat :heat)))

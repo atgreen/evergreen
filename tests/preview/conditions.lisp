@@ -54,6 +54,27 @@
 (defun report-writes () (error 'multi-write :code 19))
 (defun simple-report () (error "Bad ~A at ~D" :result 34))
 
+(defun read-head (x) (car x))
+(defun list-failures ()
+  (let ((bad (vector 42)) (log nil) (calls 0))
+    (values
+     (handler-case (car 42)
+       (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
+     (handler-case
+         (handler-bind
+             ((type-error
+                (lambda (c)
+                  (push (eq (type-error-datum c) bad) log))))
+           (unwind-protect (cdr (progn (incf calls) bad))
+             (push :cleanup log)))
+       (type-error (c)
+         (list (eq bad (type-error-datum c)) (type-error-expected-type c) log calls)))
+     (handler-case (read-head (cdr (cons nil :bad)))
+       ((or type-error simple-error) (c) (type-error-datum c)))
+     (handler-case (apply #'car (list :invalid))
+       (type-error (c) (type-error-datum c)))
+     (list (car nil) (cdr nil) (car (cons 1 2)) (cdr (cons 1 2))))))
+
 (deftype recoverable () '(and error (not simple-error)))
 
 (defun matching-trouble (c)

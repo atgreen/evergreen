@@ -453,7 +453,9 @@
         (features (symbol-index session (standard-name session "*FEATURES*")))
         (keywords (loop for k in *preview-features* collect (symbol-index session k)))
         (symbols (session-symbol-pool session)))
-    (link-structures session cores)
+    (link-structures session cores
+                     (position (condition-symbol session "%LIST-TYPE-ERROR")
+                               cores :key #'core-function-name))
     ;; A replacement can change the number of values returned.
     (when (and all-hot (zerop (world-replacement-count world)))
       (lower-closed-returns cores))

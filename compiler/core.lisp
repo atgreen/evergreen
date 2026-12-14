@@ -20,7 +20,8 @@
       (define '(:copy) '(:dst :src) :pure :one)
       (define '(:fixnum-test) '(:dst :src :src :parameter :parameter) :pure :one)
       (define '(:tag-test) '(:dst :src :src :parameter) :pure :one)
-      (define '(:car :cdr :array-size :char-code :code-char :bits-single :single-bits) '(:dst :src) :checked :one)
+      (define '(:car :cdr) '(:dst :src :failure-slot) :checked :one)
+      (define '(:array-size :char-code :code-char :bits-single :single-bits) '(:dst :src) :checked :one)
       (define '(:cons-ref :char :aref :svref :add :sub :logand)
               '(:dst :src :src) :checked :one)
       (define '(:ash-right :u16le) '(:dst :src :src) :checked :one :support :general)
@@ -145,6 +146,10 @@ With COLLECT false, validate only. Keep output and packet checks in both modes."
          (setf args nil))
         (:outputs (dolist (out args) (push (check-core-home out homes) outputs)) (setf args nil))
         (:parameters (setf imm args args nil))
+        (:failure-slot
+         (when args
+           (setf imm (pop args))
+           (check-type imm (unsigned-byte 32))))
         (otherwise
          (unless args (error "Missing Core operand ~S" role))
          (let ((arg (pop args)))
@@ -171,6 +176,7 @@ With COLLECT false, validate only. Keep output and packet checks in both modes."
   (loop for role in (core-contract-roles contract)
         append (ecase role
                  (:inputs reads) (:outputs outputs) (:parameters immediate)
+                 (:failure-slot (when immediate (list immediate)))
                  (:dst (list dst)) (:src (list (pop reads))) (:out (list (pop outputs)))
                  (:empty (list nil)) ((:imm :u32) (list immediate))
                  (:parameter (list (pop immediate))))))

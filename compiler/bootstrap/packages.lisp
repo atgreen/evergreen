@@ -229,7 +229,7 @@
                                         "%VECTOR-PUSH" "%VECTOR-PUSH-EXTEND" "%VECTOR-POP" "%BIT" "%SBIT" "%SET-BIT" "%SET-SBIT"
                                         "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
         (cons (world-condition-package w)
-              '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE"
+              '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
                 "%NEW-RESTART" "%COERCE-CONDITION"))))
 

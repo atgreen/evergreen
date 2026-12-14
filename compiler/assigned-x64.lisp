@@ -326,7 +326,7 @@
              ;; R11D is reserved even if RDX holds a live argument.
              (emit (if (> a 7) #x45 #x41) #x89 (+ #xc3 (* 8 (mod a 8)))
                    #x41 #x83 #xe3 egcl.abi::+tag-mask+ #x41 #x83 #xfb egcl.abi::+list-tag+)
-             (branch #x85 bad-list)
+             (branch #x85 (egcl.abi::list-failure-label c a (third args) bad-list))
              (if (eq op :require-cons)
                  (progn (compare-nil a) (branch #x84 bad-arity))
                  (progn

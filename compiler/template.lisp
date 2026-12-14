@@ -5,6 +5,7 @@
   (bytes (make-array 128 :element-type '(unsigned-byte 8))
          :type (vector (unsigned-byte 8)))
   (cursor 0)
+  list-failures
   labels fixups calls resumes profile-stubs return-masks)
 
 (defconstant +sample-multiplier+ 1664525)
@@ -543,11 +544,34 @@
   (octets c #x0f #x82)
   (reference c 0 transfer))
 
+(defun list-failure-label (c source slot fallback)
+  ;; Each source register needs one cold move into the first argument.
+  (if slot
+      (let ((key (cons source slot)))
+        (or (cdr (assoc key (body-code-list-failures c) :test #'equal))
+            (let ((label (gensym)))
+              (push (cons key label) (body-code-list-failures c))
+              label)))
+      fallback))
+
 (defun emit-named-dispatch (c slot transfer &optional frame site)
   (octets c #x48 #x8b #x05)
   (reference c (if site +profile-slot+ 1) slot)
   (when site (emit-profile c +profile-call+ site))
   (emit-callable-dispatch c transfer frame))
+
+;; Forward the failure to Lisp. No normal continuation can resume the
+;; load. The callee owns the datum, and dynamic landing sites already
+;; require canonical frame homes.
+(defun emit-list-failures (c transfer return-roots)
+  (loop for ((reg . slot) . label) in (body-code-list-failures c) do
+    (assert (null return-roots))
+    (mark-label c label)
+    (unless (= reg +x64-args-0+)
+      (octets-3 c (if (> reg 7) #x4c #x48) #x89 (+ #xc7 (* 8 (mod reg 8)))))
+    (octets-5 c #xb9 1 0 0 0)
+    (emit-named-dispatch c slot transfer)
+    (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))
 
 (defun emit-control-call (c action index load-key)
   (octets c #x48 #x89 #xee #xba) ; owner = rbp, action in edx
@@ -1264,10 +1288,10 @@
                (octets-4 c #x49 #x3b #x47 +exec-nil+)
                (branch #x85 bad-arity)))
             ((:car :cdr :require-cons)
-             (destructuring-bind (dst src) (if (eq op :require-cons) (cons nil operands) operands)
+             (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
                (load-home 0 src)
                (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
-               (branch #x85 bad-list)
+               (branch #x85 (list-failure-label c 0 failure bad-list))
                (cond ((eq op :require-cons)
                       (octets-4 c #x49 #x3b #x47 +exec-nil+)
                       (branch #x84 bad-arity))
@@ -1660,6 +1684,7 @@
               (resume id (if reg (+ 16 reg) 1))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
+      (emit-list-failures c transfer return-roots)
       ;; Resolve symbols only after argument evaluation and packing.
       ;; Preserve RCX and the six argument registers until CALL.
       (loop for (miss . entry) in symbol-calls do
