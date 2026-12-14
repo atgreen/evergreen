@@ -93,7 +93,7 @@
            (copy (materialize-literal other nodes)))
       (assert (equalp nodes #((:cons 1 1) (:cons 2 3) (:integer 7) (:integer 8))))
       (assert (eq (car copy) (cdr copy))))
-    (dolist (s '("#P42" "#\\Unknown" "cl:sxhash" "sb-ext:exit" "(a . b c)" "#|##||#" "#|#" "#.1" "#1=#1#" "#2#"
+    (dolist (s '("#P42" "#\\Unknown" "cl:make-instances-obsolete" "sb-ext:exit" "(a . b c)" "#|##||#" "#|#" "#.1" "#1=#1#" "#2#"
                  "cl::host-only" "#x" "#b2" "#o9" "#x|f|" "#1r1" "#37r0" ",a" "`,@x" "`(a . ,@b)" "(a" "a:b:c"))
       (assert (handler-case (progn (parse s) nil) (error () t)) () "Accepted ~A" s))
     (assert (equal (eval (eval (parse "``(1 ,,@'(2 3 4) . 5)"))) '(1 2 3 4 . 5)))
