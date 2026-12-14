@@ -1132,13 +1132,25 @@ this single-mutator window.
 For a unary self call immediately after a guarded add or subtract, a
 dead argument home can be bypassed. The producer must supply the same
 SSA value, and the only intervening moves allowed are stores from
-registers to other homes. Move RAX straight into RDI. On the miss
+registers to other homes. Normally move RAX straight into RDI. On the miss
 edge restore that argument from RDI before resizing the frame. The
 normal path has no poll between the arithmetic and the call. The
 object verifier checks both relative addresses, slot identity, arity,
 call and carry sequence, and matching before and after-call states.
 The native test rebinds the slot during a poll and checks the argument
 received by the replacement and the number of exits.
+
+An immediately preceding fixnum literal can supply a signed displacement
+when it is the exact right-hand SSA operand, dies at the arithmetic
+instruction, and no scheduled move intervenes. Require the verified
+no-overflow proof and a register left operand. LEA cannot signal signed
+overflow. Scale the offset by two for the fixnum tag, negate for SUB
+and require a signed 32-bit displacement. Keep any remaining left tag
+guard at its original operation and rematerialize the literal in the
+guard's T1 recovery recipe. On success the fixed argument prefix emits
+LEA into RDI after all intervening stores have read their registers.
+At a subsequent entry mismatch the normal argument recovery from RDI
+still applies. No call or safepoint separates these two recovery states.
 
 ### Assigned x86-64 frame exits
 

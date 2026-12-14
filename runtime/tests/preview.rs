@@ -102,6 +102,7 @@ fn automatic_arithmetic_promotion() {
             .env("EGCL_DISABLE_DIRECT_SELF_CALLS", disabled)
             .env("EGCL_DISABLE_ENTRY_REUSE", "0")
             .env("EGCL_KEEP_ENTRY_LITERAL", "0")
+            .env("EGCL_DISABLE_ARGUMENT_OFFSETS", "0")
             .env(
                 "EGCL_DISABLE_FRAMELESS_RETURNS",
                 if framed { "1" } else { "0" },
@@ -124,7 +125,8 @@ fn automatic_arithmetic_promotion() {
         } else {
             0
         };
-        assert_eq!(log.matches("  mov rdi,rax").count(), calls, "{log}");
+        assert_eq!(log.matches("  lea rdi,[").count(), calls, "{log}");
+        assert!(!log.contains("  mov rdi,rax"), "{log}");
         assert_eq!(log.matches("-> +0006").count(), calls, "{log}");
         // Only the frameless entry proves the fixnum outcome here.
         assert_eq!(log.contains("  cmp rsi,rdx"), framed, "{log}");

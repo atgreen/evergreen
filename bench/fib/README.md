@@ -324,6 +324,35 @@ Sparse won five of eight pairs, with a median paired CPU ratio of
 [0.936, 1.015] includes parity. These timings compare frame policies.
 The size comparison isolates the exit encoding.
 
+### Forming arguments with LEA
+
+Run `python3 bench/fib/auto.py 6 --offsets > build/offsets.csv` and
+`python3 bench/fib/pairs.py build/offsets.csv`. Both modes use sparse
+maps and packed exits. The separate control and earlier paired tests
+set `EGCL_DISABLE_ARGUMENT_OFFSETS=1`. The driver checks both installed
+calls, the two root masks, overflow handling and float recovery.
+
+Each subtraction previously loaded a tagged literal, copied RBX into
+RAX, subtracted and moved the result to RDI. The signed lower bound
+proves that neither subtraction can overflow on the fixnum path.
+The installed instructions are now `lea rdi,[rbx-2]` and
+`lea rdi,[rbx-4]`. The first subtraction still tests the tag and its
+miss reconstructs the tagged literal before resuming T1. Text falls
+from 588 to 568 bytes. Counting 0006–0010, 0017–003e, 022c–0233
+and 007e–0135 gives 51 instructions per internal invocation and
+18,432,989 total in the installed body for FIB(27).
+
+| Median of process medians | Separate | LEA | SBCL |
+| --- | ---: | ---: | ---: |
+| CPU ms | 1.906 | 1.891 | 1.636 |
+| Wall ms | 1.923 | 1.910 | 1.641 |
+
+The [Linux x86-64 run](auto-offsets-x64.csv) split four pairs each way.
+The median paired CPU ratio was 1.008. One LEA process at offset 32
+took 4.440 ms against 1.900 ms. Including it gives a geometric mean
+of 1.104 and placement bootstrap interval [0.958, 1.397]. This
+experiment establishes an instruction and text reduction only.
+
 ## Declared argument with forced compilation
 
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the

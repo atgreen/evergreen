@@ -21,7 +21,7 @@ def summarize(rows, metric):
     baseline, candidate = list(runs[0, 0])[:2]
     assert (baseline, candidate) in {("framed", "frameless"), ("repeat", "reuse"),
                                     ("indirect", "direct"), ("store", "defer"),
-                                    ("dense", "sparse")}
+                                    ("dense", "sparse"), ("separate", "lea")}
     for (pair, offset), modes in sorted(runs.items()):
         expected = [candidate, baseline] if pair % 2 else [baseline, candidate]
         assert list(modes) == expected + ["sbcl"]

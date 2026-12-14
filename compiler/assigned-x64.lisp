@@ -412,6 +412,65 @@
                 (when (x64-dead-entry-literal-p cfg schedule literal test)
                   (fourth literal))))))))
 
+(defvar *argument-offsets* t)
+
+(defun x64-argument-offsets (machine schedule ops forwards)
+  ;; Forwarding already excludes intervening register writes. Form RDI
+  ;; at the fixed prefix, after the producer's register-to-home stores.
+  (let ((offsets (make-hash-table))
+        (sites (machine-function-sites machine))
+        (plan (machine-function-assignment machine))
+        (live (machine-function-liveness machine)))
+    (loop for (literal producer call) on ops
+          for id = (first producer)
+          when (and (eq (second literal) :constant) (typep (fourth literal) '(signed-byte 32))
+                    (member (second producer) '(:add :sub)) (eq (second call) :call)
+                    (gethash id forwards) (gethash (first literal) sites)) do
+      (let* ((op (gethash id sites)) (lit (gethash (first literal) sites))
+             (inst (machine-op-source op))
+             (args (machine-op-inputs op))
+             (at (gethash op (live-plan-positions live)))
+             (base (x64-assigned-register (assigned-location plan (first args) at)))
+             (value (fourth literal)) (home (third literal))
+             (delta (* (if (eq (second producer) :sub) -2 2) value)))
+        (when (and base (typep delta '(signed-byte 32))
+                   (machine-op-no-overflow op) (logbitp 1 (machine-op-fixnum-mask op))
+                   (eq (machine-op-opcode lit) :literal)
+                   (eq (second args) (first (machine-op-outputs lit)))
+                   (not (eq (first args) (second args)))
+                   (not (mask-member-p home (instruction-live-after inst)))
+                   (null (gethash (first literal) (move-schedule-after schedule)))
+                   (null (gethash id (move-schedule-before schedule))))
+          (setf (gethash (first literal) offsets) :omit
+                (gethash id offsets) (list base home value)
+                (gethash (first call) offsets) (list base delta)))))
+    offsets))
+
+(defun x64-offset-guard (machine op c offset)
+  ;; No literal was materialized. Recreate it only on the tag miss.
+  (unless (logbitp 0 (machine-op-fixnum-mask op))
+    (destructuring-bind (base home value) offset
+      (let* ((key (resume-state-key (instruction-before (machine-op-source op))))
+             (plan (machine-function-assignment machine))
+             (recipe (copy-frame-recipe (gethash key (assignment-recipes plan))))
+             (fail (gensym)))
+        (assert (assoc home (frame-recipe-sources recipe)))
+        (setf (frame-recipe-sources recipe)
+              (cons (list home (list :immediate value))
+                    (remove home (frame-recipe-sources recipe) :key #'first)))
+        (x64-test-fixnum c base)
+        (egcl.abi::octets c #x0f #x85)
+        (egcl.abi::reference c 0 fail)
+        (list fail nil (third key) recipe)))))
+
+(defun x64-offset-argument (c offset)
+  (destructuring-bind (base delta) offset
+    (let ((short (typep delta '(signed-byte 8))) (rm (mod base 8)))
+      (egcl.abi::octets c (if (> base 7) #x49 #x48) #x8d
+                        (+ (if short #x78 #xb8) rm))
+      (when (= rm 4) (egcl.abi::octets c #x24))
+      (egcl.abi::little c delta (if short 1 4)))))
+
 (defun x64-call-forwards (machine schedule ops self-sites)
   ;; Bypass a dead argument home when the preceding checked operation
   ;; leaves the exact SSA argument in RAX. Only register-to-home stores
@@ -527,6 +586,8 @@
                                           (cfg-origins cfg) (core-function-minimum core)
                                           egcl.abi::*profile-t1*))))
          (forwards (and direct (x64-call-forwards machine schedule ops self-sites)))
+         (offsets (when (and forwards *argument-offsets*)
+                    (x64-argument-offsets machine schedule ops forwards)))
          (return-roots
            (unless (or checks force-exit return-barriers inline-encoder osr-entries
                        (cfg-origins cfg) (core-function-minimum core) egcl.abi::*profile-t1*)
@@ -564,6 +625,12 @@
                      (push (list miss nil id state) guard-stubs)
                      (x64-self-dispatch c slot miss transfer prefix))))))
            (encode (op c load store)
+             (let ((offset (and offsets (gethash (instruction-id (machine-op-source op)) offsets))))
+               (when offset
+                 (unless (eq offset :omit)
+                   (let ((stub (x64-offset-guard machine op c offset)))
+                     (when stub (push stub guard-stubs))))
+                 (return-from encode nil)))
              (if (guarded-operation-p op)
                  (let* ((id (instruction-id (machine-op-source op)))
                         (stub (encode-guarded-operation machine op c load store
@@ -619,6 +686,8 @@
                   (let ((fixed (gethash id (assignment-fixed plan))))
                     (when fixed
                       (cond ((eq phase :result) (moves (list (fixed-transfer-result fixed))))
+                            ((and offsets (gethash id offsets))
+                             (x64-offset-argument c (gethash id offsets)))
                             ((and forwards (gethash id forwards)) (x64-rr c #x89 7 0))
                             (t (moves (fixed-transfer-prefix fixed))))
                       t)))

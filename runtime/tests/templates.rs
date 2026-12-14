@@ -1148,6 +1148,30 @@ fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_direct_recursion(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(1).unwrap();
+    let other = w.install(verify(&files["SELF-OTHER"]).unwrap()).unwrap();
+    w.bind(0, other).unwrap();
+    let base = w.install(verify(&files["OFFSET-T1"]).unwrap()).unwrap();
+    w.bind(0, base).unwrap();
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let hot = w
+        .install_compilation(&job, verify(&files["OFFSET-T2"]).unwrap())
+        .unwrap();
+    w.promote(job, hot).unwrap();
+    let arg = (-2isize) as usize; // tagged -1
+    assert_eq!(
+        unsafe { w.invoke_values(hot, &[arg], None) }.unwrap(),
+        [198]
+    );
+    assert_eq!(w.last_deopts, 0);
+    // The stale direct call must resume with 99 already in its home.
+    w.bind(0, other).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(hot, &[arg], None) }.unwrap(),
+        [202]
+    );
+    assert_eq!(w.last_deopts, 1);
+
     let obj = &files["SELF-T2"];
     let word = |i: usize| u32::from_le_bytes(obj[i..i + 4].try_into().unwrap()) as usize;
     let fix = (60..60 + 12 * word(48))

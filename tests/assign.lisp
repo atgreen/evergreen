@@ -335,6 +335,30 @@
                        :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
     (write-sequence (emit-assigned-x64 m :self-sites '(8)) out)))
 
+;; The fallthrough proves N < 0, so N + 100 fits. Exercise disp32 and
+;; reject the same shortcut if the constant is live or overflow possible.
+(flet ((offset-machine (amount live)
+         (let* ((ops `((1 :constant 1 0) (2 :branch-real-ge 0 1 done)
+                       (3 :constant 1 ,amount) (4 :add 2 0 1) (5 :call 3 0 2)
+                       (6 :return 3 ,@(when live '(1))) (7 :label done) (8 :return 0)))
+                (m (build-assigned-machine (test-core 1 4 ops) 1 1 :guard-fixnums t))
+                (schedule (schedule-assignment m))
+                (forwards (x64-call-forwards m schedule ops '(5)))
+                (offsets (x64-argument-offsets m schedule ops forwards)))
+           (assert (gethash 5 forwards))
+           (if (and (= amount 100) (not live))
+               (progn
+                 (assert (= 200 (second (gethash 5 offsets))))
+                 (egcl.abi::save-test "OFFSET-T1" 1 1 1 4 ops)
+                 (with-open-file (out (merge-pathnames "OFFSET-T2" (pathname (second sb-ext:*posix-argv*)))
+                                      :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+                   (write-sequence (emit-assigned-x64 m :self-sites '(5)) out)))
+               (assert (zerop (hash-table-count offsets)))))))
+  (offset-machine 100 nil)
+  (offset-machine 100 t)
+  (offset-machine -1 nil)
+  (offset-machine (ash 1 30) nil))
+
 ;; Use two additions so only the second operation can overflow for
 ;; MAX-1 and 1. Both operands still have to be recoverable at that PC.
 (let* ((ops '((1 :add 2 0 1) (2 :add 2 2 1) (3 :return 2 1)))
