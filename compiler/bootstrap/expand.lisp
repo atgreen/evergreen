@@ -163,7 +163,7 @@
           (gethash (standard-name s "ERROR") (session-helpers s)) #'error)
     (setf (session-io-specials s)
           (append (loop for setting in *initial-special-defaults* collect (standard-name s (car setting)))
-                  (loop for name in '("*READTABLE*" "*READ-DEFAULT-FLOAT-FORMAT*"
+                  (loop for name in '("*READTABLE*" "*READ-DEFAULT-FLOAT-FORMAT*" "*RANDOM-STATE*"
                                       "*PRINT-PPRINT-DISPATCH*" "*STANDARD-INPUT*"
                                       "*STANDARD-OUTPUT*" "*ERROR-OUTPUT*" "*TERMINAL-IO*"
                                       "*DEBUG-IO*" "*QUERY-IO*" "*TRACE-OUTPUT*")

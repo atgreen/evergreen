@@ -266,7 +266,7 @@
     (dolist (row *library-functions*)
       (dolist (entry (library-row-entries row))
         (export (intern (library-entry-name entry) cl) cl)))
-    (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "READTABLE" "READTABLEP"
+    (dolist (name '("WITH-COMPILATION-UNIT" "WITH-STANDARD-IO-SYNTAX" "*READTABLE*" "*RANDOM-STATE*" "READTABLE" "READTABLEP"
                     "READTABLE-CASE" "COPY-READTABLE" "READ-FROM-STRING" "READ-PRESERVING-WHITESPACE"
                     "*READ-DEFAULT-FLOAT-FORMAT*" "*PRINT-PPRINT-DISPATCH*"
                     "WHEN" "UNLESS" "DEFPACKAGE" "IN-PACKAGE" "DEFUN" "DEFMACRO" "DEFTYPE"
