@@ -58,13 +58,44 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     (consumer / "object").write_bytes(damaged)
     # The expander comes after DEFPACKAGE. A valid keyword with the
     # wrong operand count must fail even when no T2 code is requested.
-    damaged = bytearray(original)
     opcode = b"\x11\x07\0\0\0KEYWORD\x04\0\0\0COPY"
-    at = damaged.index(opcode) + len(opcode) - 4
+    at = original.index(opcode) + len(opcode) - 4
     assert original[56:at].count(b"EMG1") > 1
-    damaged[at:at + 4] = b"POLL"
-    damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
-    (consumer / "operand").write_bytes(damaged)
+
+    def bad_operands(name, replacement, index=None):
+        damaged = bytearray(original)
+        damaged[at:at + 4] = replacement
+        if index is not None:
+            # Use a valid graph edge to the opcode in place of a number.
+            # The section and every node reference remain well formed.
+            damaged[index:index + 2] = copy_id.to_bytes(2, "little")
+        damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
+        (consumer / name).write_bytes(damaged)
+
+    bad_operands("surplus", b"POLL")
+    bad_operands("missing", b"CONS")
+    sys.path.insert(0, str(root / "bench/fasl"))
+    from layout import records
+    start = original.rindex(b"EMG1", 0, at)
+    graph = original[start:start + int.from_bytes(original[start - 4:start], "little")]
+    nodes = list(records(graph))
+    copy_id = next(i for i, (record, _) in enumerate(nodes) if record == opcode)
+    edges = [refs for _, refs in nodes]
+    _, name_cell = edges[0]
+    _, tail = edges[name_cell]
+    bodies, _ = edges[tail]
+    vectors = [edges[edges[body][1]][4] for body in edges[bodies]]
+    words = next(i for i in vectors if copy_id in edges[i])
+    assert nodes[words][0][0] == 15
+    base = start + 8 + sum(len(record) for record, _ in nodes[:words]) + 5
+    pos = edges[words].index(copy_id)
+    # Confirm the two-home COPY signature and that neither field
+    # already refers to the opcode.
+    assert pos >= 2 and nodes[edges[words][pos - 2]][0] == bytes([14, 4, 0])
+    assert all(nodes[edges[words][pos + j]][0][0] == 14 for j in (1, 2))
+    dst = base + 2 * (pos + 1)
+    bad_operands("home", b"COPY", dst)
+    bad_operands("unsigned", b"CALL", dst + 2)
     (consumer / "truncated").write_bytes(original[:-1])
     # Add an unreferenced node to a real graph. A skipped check would
     # let the original package action execute. Keep all framing valid.
@@ -107,7 +138,8 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     (consumer / "boundary").write_bytes(extra_node(integer(1, 8, 1 << 62)))
     trace = run(consumer, """
 (defun main ()
-  (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object" "operand" BAD-NODES))
+  (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object"
+                  "surplus" "missing" "home" "unsigned" BAD-NODES))
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")

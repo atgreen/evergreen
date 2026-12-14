@@ -206,8 +206,17 @@
                      (let ((node (aref nodes index)))
                        (unless (and (eq (car node) :symbol) (equal (second node) "KEYWORD"))
                          (error "Invalid FASL opcode"))
-                       (setf (aref contracts index)
-                             (egcl.abi::core-contract (find-symbol (third node) :keyword)))))))
+                       ;; Cache a direct walk only for independent fields.
+                       ;; Packet combinations and overlapping destinations
+                       ;; still require the shared operand decoder.
+                       (let* ((schema (egcl.abi::core-contract (find-symbol (third node) :keyword)))
+                              (roles (egcl.abi::core-contract-roles schema)))
+                         (setf (aref contracts index)
+                               (if (and (not (eq :combine (egcl.abi::core-contract-packet schema)))
+                                        (loop for role in roles
+                                              always (member role '(:dst :src :imm :u32 :inputs))))
+                                   (cons :direct roles)
+                                   schema)))))))
         (dotimes (i count)
           (let* ((body (fields (aref (second bodies) i) 2))
                  (core (fields (aref body 1) 9))
@@ -224,14 +233,32 @@
                   (error "Invalid FASL instruction"))
                 (let ((schema (contract (aref words (+ at 2)))) (arity (- n 2)))
                   (incf at 3)
-                  (loop while (typep (- arity (length scratch)) '(integer 0 4294967295)) do
-                    (vector-push-extend (cons nil (aref scratch (1- (length scratch)))) scratch))
-                  (let ((args (aref scratch arity)))
-                    (loop for cell on args do
-                      (let ((value (aref nodes (aref words at))))
-                        (setf (car cell) (unless (eq value null-node) value)))
-                      (incf at))
-                    (egcl.abi::decode-operands schema args homes nil)))))))))))
+                  (if (consp schema)
+                      (let ((limit (+ at arity)))
+                        (dolist (role (cdr schema))
+                          (if (eq role :inputs)
+                              (loop until (eq at limit) do
+                                (egcl.abi::check-core-home (aref nodes (aref words at)) homes)
+                                (incf at))
+                              (progn
+                                (when (eq at limit) (error "Missing Core operand ~S" role))
+                                (case role
+                                  (:imm nil)
+                                  (:u32 (unless (typep (aref nodes (aref words at)) '(unsigned-byte 32))
+                                          (error "Invalid Core unsigned operand")))
+                                  (otherwise
+                                   (egcl.abi::check-core-home (aref nodes (aref words at)) homes)))
+                                (incf at))))
+                        (unless (eq at limit) (error "Surplus Core operands")))
+                      (progn
+                        (loop while (typep (- arity (length scratch)) '(integer 0 4294967295)) do
+                          (vector-push-extend (cons nil (aref scratch (1- (length scratch)))) scratch))
+                        (let ((args (aref scratch arity)))
+                          (loop for cell on args do
+                            (let ((value (aref nodes (aref words at))))
+                              (setf (car cell) (unless (eq value null-node) value)))
+                            (incf at))
+                          (egcl.abi::decode-operands schema args homes nil)))))))))))))
 
 (defun apply-fasl-action (s action objects data)
   (destructuring-bind (kind name bodies) action

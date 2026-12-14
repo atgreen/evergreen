@@ -1074,3 +1074,26 @@ of 0.9787 (bootstrap 95% interval 0.9760–0.9903). Median readiness
 rose from 93.13 to 98.25 ms. Including readiness and first use,
 the median paired ratio was 0.9992. Keep the existing defaults given
 the extra memory, longer cached pauses and negligible end-to-end gain.
+
+## Walking Core operand edges directly
+
+The loader now classifies operand roles once per distinct opcode
+node. It validates simple operands in place. It still uses the
+shared decoder for packet combinations, repeated destinations and
+other roles requiring additional checks. All graphs are checked
+before the first load action runs.
+
+With the same [CPU 6 probe](babel-core-walk-time.csv), median time
+in request.core for 779 actions fell from 56.19 to 39.33 ms across
+three cached processes. The overall instrumented median rose from
+587.94 to 593.60 ms with more time in GC. Use the separate
+[21 randomized release pairs on CPU 3](babel-core-walk-pairs.csv)
+against f485c72 to estimate the effect on the full request. Cached
+medians were 452.25 and 442.21 ms, paired ratio 0.9725 (bootstrap
+95% interval 0.9613–0.9898). Including first use gave 455.67 and
+445.93 ms, ratio 0.9726 (0.9617–0.9900).
+
+The original ports produced slightly different cache sizes. One
+separate CPU 4 pair with the fixed macro order above gave identical
+payloads for all 51 files after excluding the compiler fingerprint.
+That pair alone cannot establish a change in compilation speed.
