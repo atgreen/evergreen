@@ -2,7 +2,13 @@
 
 ;; Each source session compiles its own method bodies. Only the linked
 ;; unit knows the complete set of methods and their final precedence.
-(defstruct generic-plan name arity signature order methods)
+;; Both the compiler and the resident native entry use this same traced
+;; pair of methods and (signature . argument-precedence-order).
+(defstruct generic-plan name arity state)
+
+(defun generic-plan-methods (plan) (car (generic-plan-state plan)))
+(defun generic-plan-signature (plan) (car (cdr (generic-plan-state plan))))
+(defun generic-plan-order (plan) (cdr (cdr (generic-plan-state plan))))
 
 (defun mop-symbol (s name)
   (intern name (world-mop-package (session-world s))))
@@ -50,15 +56,23 @@
 ;; and recursive calls observe subsequent method replacements.
 (defun install-helper-generic (s plan)
   (let* ((name (generic-plan-name plan))
-         (dispatch (gethash (mop-symbol s "%DISPATCH") (session-helpers s)))
-         (link (gethash name (session-helper-links s)))
-         (fn (lambda (&rest args)
-               (funcall dispatch name (generic-plan-methods plan)
-                        (cons (generic-plan-signature plan) (generic-plan-order plan))
-                        args))))
-    (setf (gethash name (session-helper-generics s)) plan
-          (gethash name (session-helpers s)) fn)
-    (when link (setf (car link) fn))))
+         (state (generic-plan-state plan))
+         (dispatch (mop-symbol s "%DISPATCH"))
+         (publish (session-function-publisher s)))
+    (if publish
+        ;; Application function cells require an immutable native entry.
+        ;; Its literal pool roots the live plan across method replacement.
+        (let* ((args (gensym))
+               (form `(lambda (&rest ,args)
+                        (,dispatch ',name (car ',state) (cdr ',state) ,args))))
+          (funcall publish s name (funcall (session-helper-installer s) s form nil)))
+        (let* ((invoke (gethash dispatch (session-helpers s)))
+               (link (gethash name (session-helper-links s)))
+               (fn (lambda (&rest args)
+                     (funcall invoke name (car state) (cdr state) args))))
+          (setf (gethash name (session-helpers s)) fn)
+          (when link (setf (car link) fn))))
+    (setf (gethash name (session-helper-generics s)) plan)))
 
 (defun ensure-generic-plan (s name args signature explicit early)
   (let* ((w (session-world s))
@@ -66,11 +80,11 @@
                    (find name (world-generics w) :key #'generic-plan-name :test #'equal))))
     (unless plan
       ;; An implicit generic inherits arity but no method-specific keys.
-      (setf plan (make-generic-plan :name name :arity (length args)
-                                   :signature (list (first signature)
-                                                    (if (eq (second signature) :allow)
-                                                        :key (second signature)) nil)
-                                   :order (loop for i below (length args) collect i)))
+      (let ((initial (list (first signature)
+                           (if (eq (second signature) :allow) :key (second signature)) nil))
+            (order (loop for i below (length args) collect i)))
+        (setf plan (make-generic-plan :name name :arity (length args)
+                                      :state (list* nil initial order))))
       (if early (install-helper-generic s plan) (push plan (world-generics w))))
     (unless (= (generic-plan-arity plan) (length args))
       (error "Incongruent method lambda list for ~S" name))
@@ -78,7 +92,7 @@
         (progn
           (dolist (row (generic-plan-methods plan))
             (check-method-signature name signature (fourth row)))
-          (setf (generic-plan-signature plan) signature))
+          (setf (car (cdr (generic-plan-state plan))) signature))
         (check-method-signature name (generic-plan-signature plan) signature))
     (unless early (setf (gethash name (session-functions s)) t))
     plan))
@@ -157,7 +171,7 @@
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
     ;; Qualifiers and ordered specializers identify a method. Keep the
     ;; private body identity distinct even when replacing a prior method.
-    (setf (generic-plan-methods plan)
+    (setf (car (generic-plan-state plan))
           (cons (list qualifier body specs signature)
                 (remove-if (lambda (row) (and (eq qualifier (first row))
                                               (equal specs (third row))))
@@ -173,7 +187,7 @@
       (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
                    (= (length order) (length args)) (null (set-exclusive-or args order)))
         (error "Invalid argument precedence order for ~S" name))
-      (setf (generic-plan-order plan)
+      (setf (cdr (cdr (generic-plan-state plan)))
             (mapcar (lambda (arg) (position arg args)) order))
       (dolist (option options)
         (case (car option)

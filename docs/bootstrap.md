@@ -839,6 +839,15 @@ later construction without an initarg. Readers and writers use ordinary
 generic dispatch, including SETF function names. WITH-SLOTS and
 WITH-ACCESSORS expand to symbol macros over a single instance binding.
 
+Source LOAD publishes each new generic function through the same function
+cell as DEFUN, including the separate SETF writer cell. The resident T1
+entry keeps a traced pair in its literal pool. Its CAR holds the method
+list and its CDR holds the signature and argument precedence order.
+Method replacement updates this pair, so saved function objects and
+previously compiled calls see the replacement. After FMAKUNBOUND a new
+definition gets a fresh entry and pair. A saved reference to the previous
+function continues to dispatch on its own methods.
+
 CHANGE-CLASS preserves the instance identity and replaces the class
 and traced fields together after building the new slot vector. Local
 slots take the first matching explicit initarg, the former slot value
