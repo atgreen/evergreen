@@ -55,6 +55,11 @@ impl Window {
         self.directory_writable = true;
     }
 
+    /// Allow trusted code to create and write files in this window.
+    pub fn enable_file_output(&mut self) {
+        self.file_output = true;
+    }
+
     /// Permit creation of directories independently of removal.
     pub fn enable_directory_creation(&mut self) {
         self.directory_creation = true;
@@ -246,11 +251,24 @@ pub(super) unsafe extern "C" fn access(
         };
         return if result.is_ok() { value } else { exec.nil };
     }
-    if (7..=10).contains(&mode) {
+    if matches!(mode, 7..=10 | 20..=22) {
         // The adapter lends the window's file table to this call.
         let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };
         let result = match (mode, args) {
             (7, &[path]) => text(path).and_then(|s| inputs.open(s)),
+            (20, &[path, policy, direction]) if exec.file_output => {
+                text(path).and_then(|s| inputs.output(s, policy, direction))
+            }
+            (21, &[id, data]) if exec.file_output => {
+                if data & 1 == 0 {
+                    u8::try_from(data >> 1)
+                        .ok()
+                        .and_then(|byte| inputs.write(id, &[byte]))
+                } else {
+                    text(data).and_then(|s| inputs.write(id, s.as_bytes()))
+                }
+            }
+            (22, &[id, peek @ (0 | 2)]) => inputs.character(id, peek != 0),
             _ => inputs.access(mode, args),
         };
         return result.unwrap_or(exec.nil);

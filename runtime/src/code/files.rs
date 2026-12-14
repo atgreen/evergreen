@@ -1,9 +1,9 @@
-//! Synchronous octet input for the bootstrap. Handles belong to one
+//! Synchronous file access for the bootstrap. Handles belong to one
 //! window, contain no Lisp pointers and are never reused while it lives.
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufReader, ErrorKind, Read, Seek, SeekFrom},
+    io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
 };
 
 #[derive(Default)]
@@ -27,6 +27,71 @@ impl Inputs {
         if file.metadata().ok()?.is_dir() {
             return None;
         }
+        self.register(file)
+    }
+
+    pub(super) fn output(
+        &mut self,
+        path: String,
+        policy: usize,
+        direction: usize,
+    ) -> Option<usize> {
+        let mut options = File::options();
+        if !matches!(direction, 0 | 2) {
+            return None;
+        }
+        options.write(true).read(direction == 2).create(true);
+        match policy {
+            0 => options.create_new(true),
+            2 => options.append(true),
+            4 => options.truncate(true),
+            6 => &mut options,
+            _ => return None,
+        };
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(path) {
+            Ok(file) => self.register(file),
+            Err(e) if policy == 0 && e.kind() == ErrorKind::AlreadyExists => {
+                Some((-1isize as usize) << 1)
+            }
+            Err(_) => None,
+        }
+    }
+
+    pub(super) fn write(&mut self, id: usize, bytes: &[u8]) -> Option<usize> {
+        let stream = self.open.get_mut(&id)?;
+        // Discard read-ahead and restore the shared cursor on an IO stream.
+        if !stream.buffer().is_empty() {
+            let position = stream.stream_position().ok()?;
+            stream.seek(SeekFrom::Start(position)).ok()?;
+        }
+        stream.get_mut().write_all(bytes).ok()?;
+        Some(id)
+    }
+
+    pub(super) fn character(&mut self, id: usize, peek: bool) -> Option<usize> {
+        let stream = self.open.get_mut(&id)?;
+        let mut bytes = [0; 4];
+        if stream.read(&mut bytes[..1]).ok()? == 0 {
+            return Some((-1isize as usize) << 1);
+        }
+        let width = match bytes[0] {
+            0..=127 => 1,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return None,
+        };
+        stream.read_exact(&mut bytes[1..width]).ok()?;
+        let ch = std::str::from_utf8(&bytes[..width]).ok()?.chars().next()?;
+        if peek {
+            stream.seek_relative(-(width as i64)).ok()?;
+        }
+        Some((ch as usize) << 1)
+    }
+
+    fn register(&mut self, file: File) -> Option<usize> {
         self.serial = self
             .serial
             .checked_add(2)

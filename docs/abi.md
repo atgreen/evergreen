@@ -458,10 +458,30 @@ new directory, fixnum 0 for an existing directory and NIL for failure
 or denied access. Lisp walks the path in order and reports FILE-ERROR
 for invalid components. The CLI enables creation in its windows.
 
+Primitive version 38 extends the window file table. The CLI enables
+file output explicitly. Other embedders must opt in separately from
+directory creation. All numeric operands and results are tagged.
+
+* Mode 20 takes a namestring, disposition (0 exclusive, 1 append,
+  2 truncate, 3 overwrite) and direction (0 output, 1 bidirectional).
+  It creates missing files, with mode 0600 on Unix subject to umask.
+  Exclusive creation is atomic. Return a handle on success, -1 on
+  exclusive collision and NIL on other errors or denied access.
+* Mode 21 writes a string as UTF-8 or one octet to a handle. Return
+  the handle on success or NIL on failure. Writes discard read-ahead
+  at the logical byte position before updating a bidirectional file.
+* Mode 22 reads one UTF-8 scalar from a handle, preserving position
+  if the second operand is 1 (peek) and advancing for 0. Return its
+  character code, -1 for EOF or NIL on failure.
+
+Position and close use modes 9 and 10. Open files prevent core dumps.
+Writes are synchronous. Close releases the handle even on unwind.
+The bootstrap implementation does not roll back writes on abort.
+
 ## Packed bit vectors, boxed binary64 and complex numbers
 
 Rebuild older native objects for tag version 4, call version 5 and
-primitive version 37. Layout 12 identifies packed bit vectors.
+primitive version 38. Layout 12 identifies packed bit vectors.
 Vector allocation mode 4 accepts a tagged length and a tagged bit.
 User instance layouts begin at 13.
 

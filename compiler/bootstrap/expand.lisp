@@ -279,7 +279,7 @@
                 (check-type symbol symbol)
                 (setf (getf (gethash symbol ,table) key) value)) bindings))
       (let ((aliases
-              (loop for op in '(when unless dolist dotimes do do* destructuring-bind with-input-from-string with-output-to-string with-open-stream catch throw unwind-protect assert block return return-from ecase multiple-value-bind multiple-value-list tagbody go)
+              (loop for op in '(when unless dolist dotimes do do* destructuring-bind with-input-from-string with-output-to-string with-open-stream catch throw unwind-protect assert block return return-from ecase multiple-value-bind multiple-value-list multiple-value-prog1 tagbody go)
                     for rest = (gensym)
                     collect `(,(standard-name s (symbol-name op)) (&rest ,rest)
                               (cons ',op ,rest)))))

@@ -21,6 +21,9 @@
   (unless destination (return-from %send text))
   (unless (%output-p destination)
     (setf destination (%stream-endpoint destination nil)))
+  (when (%input-p destination)
+    (%send-file destination text nil)
+    (return-from %send nil))
   (unless (%output-p destination)
     (dolist (stream (broadcast-stream-streams destination)) (%send stream text))
     (return-from %send nil))
@@ -63,6 +66,11 @@
       (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
   string)
 
+(defun %write-line (string &optional stream &key (start 0) end)
+  (%write-string string stream :start start :end end)
+  (%terpri stream)
+  string)
+
 (defun %write-char (ch &optional stream)
   (%send (if (eq stream t) *terminal-io* (or stream t)) (make-string 1 :initial-element ch))
   ch)
@@ -75,6 +83,11 @@
   (let ((limit (or end (length seq))))
     (%require (and (integerp start) (integerp limit) (<= 0 start)
                    (<= start limit) (<= limit (length seq))))
+    (when (and (%input-p stream) (%input-binary stream))
+      (let ((i start))
+        (loop while (< i limit) do
+          (progn (write-byte (elt seq i) stream) (incf i))))
+      (return-from %write-sequence seq))
     (if (stringp seq)
         (%write-string seq stream :start start :end limit)
         (let ((text (make-string (- limit start)))

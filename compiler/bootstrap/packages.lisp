@@ -287,6 +287,8 @@
           (writer "WRITE-SEQUENCE" #'write-sequence)
           (writer "TERPRI" #'terpri)
           (writer "WRITE-CHAR" #'write-char)
+          (writer "WRITE-LINE" #'write-line)
+          (writer "WRITE-BYTE" #'write-byte)
           (writer "WRITE-STRING" #'write-string)))
       ;; Keep module declarations in the target dynamic binding.
       (helper "PROVIDE"

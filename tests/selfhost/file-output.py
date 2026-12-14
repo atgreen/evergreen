@@ -1,0 +1,50 @@
+"""Exercise UIOP's exclusive file protocol and the shared read/write cursor."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
+image = Path(sys.argv[1]).resolve()
+for mode, env in [(["--script"], None), (["--cold-file", image], {"PATH": "/nonexistent"})]:
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "keep").write_text("untouched")
+        (root / "collision").symlink_to("keep")
+        (root / "driver.lisp").write_text("""
+(eval-when (:compile-toplevel)
+  (with-open-file (log "compiled.log" :direction :output :if-exists :append
+                                      :if-does-not-exist :create)
+    (write-line "package" log)))
+(defun exclusive (name)
+  (open name :direction :io :element-type :default :external-format :utf-8
+             :if-exists nil :if-does-not-exist :create))
+(defun main ()
+  (let ((stream (exclusive "λ.txt")))
+    (with-open-stream (out stream)
+      (write-line "λabc" out)
+      (file-position out :start)
+      (unless (eql (peek-char nil out) (read-char out)) (error "bad peek"))
+      (write-string "Z" out))
+    (with-open-file (log "λ.txt" :direction :output :if-exists :append
+                                 :if-does-not-exist :create)
+      (write-line "consumer" log))
+    (with-open-file (raw "binary" :direction :output :element-type '(unsigned-byte 8)
+                                  :if-exists :supersede)
+      (write-byte 255 raw)
+      (write-sequence '(0 128 10) raw))
+    (values (open-stream-p stream) (input-stream-p stream) (output-stream-p stream)
+            (exclusive "λ.txt") (exclusive "collision")
+            (with-open-file (f "λ.txt") (read-line f))
+            (handler-case (write-line "closed" stream) (stream-error () :closed))
+            (handler-case (exclusive "missing/file") (file-error () :failed)))))
+""")
+        run = subprocess.run([binary, *mode, "driver.lisp"], cwd=root, env=env,
+                             text=True, capture_output=True, timeout=120)
+        expected = 'NIL\nT\nT\nNIL\nNIL\n"λZbc"\n:CLOSED\n:FAILED\n'
+        assert (run.returncode, run.stdout, run.stderr) == (0, expected, ""), run
+        assert (root / "λ.txt").read_bytes() == "λZbc\nconsumer\n".encode()
+        assert (root / "compiled.log").read_bytes() == b"package\n"
+        assert (root / "binary").read_bytes() == bytes([255, 0, 128, 10])
+        assert (root / "keep").read_text() == "untouched"
+print("Exclusive creation, UTF-8 IO, append and binary output passed in both drivers.")

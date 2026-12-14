@@ -133,11 +133,11 @@ slots. Assign each ID before following any edge, including backedges."
                       ((member op '("PRINT-OBJECT" "SUBTYPEP" "MAKE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
-                      ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "READ-BYTE" "READ-CHAR"
+                      ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
                                     "READ-LINE" "FILE-POSITION") :test #'equal)
                        (world-input-package w))
                       ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
-                                    "WRITE-STRING" "WRITE-SEQUENCE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
+                                    "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
                        (world-stream-package w))
                       ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME"
                                     "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
@@ -229,7 +229,10 @@ slots. Assign each ID before following any edge, including backedges."
                                                 (intern "%CAPTURE-PROCESS" packages)
                                                 (intern "%CANONICAL-PATH" packages)
                                                 (intern "%MODIFIED-SECONDS" packages)
-                                                (intern "%CREATE-DIRECTORY" packages))))))))
+                                                (intern "%CREATE-DIRECTORY" packages)
+                                                (intern "%OPEN-OUTPUT" input)
+                                                (intern "%FILE-WRITE" input)
+                                                (intern "%FILE-CHARACTER" input))))))))
            (cell-ops (when packages
                        (append (loop for name in '("%READ-CELL" "%WRITE-CELL" "%CLEAR-CELL" "%CHANGE-HOME"
                                                    "%READ-PLIST" "%WRITE-PLIST" "%WRITE-CAR" "%WRITE-CDR")
