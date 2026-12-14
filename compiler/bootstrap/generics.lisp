@@ -231,8 +231,27 @@
           ((:documentation :argument-precedence-order))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
+(defun initialization-plan (s)
+  ;; The standard primary accepts the complete argument list. Its &REST
+  ;; parameter does not make arbitrary keywords valid for MAKE-INSTANCE.
+  (let* ((name (standard-name s "INITIALIZE-INSTANCE"))
+         (plan (ensure-generic-plan s name '(object) '(0 :allow nil) t nil)))
+    (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t))))
+                  (generic-plan-methods plan))
+      (install-method-row s plan :primary (mop-symbol s "%STANDARD-INITIALIZE")
+                          '(t) '(0 :rest nil) nil))
+    plan))
+
+(defun emit-initialization-state (s)
+  (install-definition s
+    `(,(standard-name s "DEFUN") ,(mop-symbol s "%INITIALIZATION-STATE") ()
+      ',(generic-plan-state (initialization-plan s))) nil t))
+
 (defun emit-generic-entries (s)
-  (dolist (plan (reverse (world-generics (session-world s))))
+  ;; The MOP library supplies the initialization entry and shares its
+  ;; method set with MAKE-INSTANCE for applicable keyword validation.
+  (dolist (plan (remove (standard-name s "INITIALIZE-INSTANCE")
+                        (reverse (world-generics (session-world s))) :key #'generic-plan-name))
     (let* ((args (loop repeat (generic-plan-arity plan) collect (gensym)))
            (signature (generic-plan-signature plan))
            (name (generic-plan-name plan))

@@ -226,6 +226,19 @@ with tempfile.TemporaryDirectory() as directory:
 (progn (defmethod inspect-panel ((p panel)) 99) (funcall *saved-inspect* *panel*))
 """)
     assert output == ["T", "41", "41", "42", "*SAVED-INSPECT*", "100"], output
+    init = work / "initialize.lisp"
+    shutil.copyfile(here.parent / "selfhost/initialize.lisp", init)
+    assert run('(progn (compile-file "initialize.lisp") :compiled)') == [":COMPILED"]
+    init.unlink()
+    output = run("""(defparameter *init* #'initialize-instance)
+(load "initialize.fasl")
+(main)
+(typep *init* 'generic-function)
+(let ((m (make-instance 'meter))) (funcall *init* m :delta 4) (reading m))
+""")
+    assert output == ["*INIT*", "T",
+                      "(:INVALID 13 22 (:AROUND NIL :DEFAULT :AFTER :DONE :AROUND NIL :AFTER :DONE))",
+                      "T", "14"], output
     constants = work / "constants.lisp"
     constants.write_text("""(defconstant +unit+ 7)
 (defconstant +answer+ (* 6 +unit+))

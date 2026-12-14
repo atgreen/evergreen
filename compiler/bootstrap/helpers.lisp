@@ -206,6 +206,7 @@
       (helper "CHANGE-CLASS" #'change-class)
       (helper "REINITIALIZE-INSTANCE" #'reinitialize-instance)
       (helper "MAKE-INSTANCE" #'make-instance)
+      (helper "INITIALIZE-INSTANCE" #'initialize-instance)
       (helper "SLOT-EXISTS-P" #'slot-exists-p)
       (helper "SLOT-MAKUNBOUND" #'slot-makunbound)
       (helper "FIND-CLASS" #'find-class)

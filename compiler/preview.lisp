@@ -316,6 +316,7 @@
                      (preview-source s input))
                  (when (and (null package) (= ordinal (length providers)))
                    (emit-generic-entries s))
+                 (when (eq package mop) (emit-initialization-state s))
                  (when (eq package packages)
                    (setf entry (package-entry s entry descriptors current-package (reverse initializers))))
                  (when (eq package numbers)

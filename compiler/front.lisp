@@ -164,7 +164,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
                       ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "FIND-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
+                      ((member op '("PRINT-OBJECT" "FIND-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
                       ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
@@ -753,7 +753,9 @@ slots. Assign each ID before following any edge, including backedges."
                 (destructuring-bind (name) (cdr x)
                   ;; Capture the current function, not a call-site forwarder.
                   (when (and helper-slot (world-resident (session-world s))
-                             (source-function-name-p s name))
+                             (or (source-function-name-p s name)
+                                 (eq name (standard-name s "INITIALIZE-INSTANCE"))
+                                 (eq name (standard-name s "PRINT-OBJECT"))))
                     (return-from expanded-expr
                       (new :call (cdr (slot-for (list (standard-name s "FDEFINITION"))))
                            (constant name))))

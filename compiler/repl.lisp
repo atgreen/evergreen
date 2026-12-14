@@ -30,6 +30,8 @@
                          (when (eq (first form) 'defun) (definition unit form))))
                  (with-input-from-string (input (funcall (cdr pair)))
                    (process-source unit input))
+                 (when (eq (car pair) (world-mop-package w))
+                   (emit-initialization-state unit))
                  (when (eq (car pair) packages)
                    (with-input-from-string (input (cold-repl-source))
                      (process-source unit input)))

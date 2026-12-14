@@ -854,6 +854,14 @@ later construction without an initarg. Readers and writers use ordinary
 generic dispatch, including SETF function names. WITH-SLOTS and
 WITH-ACCESSORS expand to symbol macros over a single instance binding.
 
+At runtime MAKE-INSTANCE allocates an object with unbound local slots.
+It checks supplied keywords against the effective slots and applicable
+INITIALIZE-INSTANCE methods before running user code. The standard primary
+sets supplied slots and evaluates defaults for still-unbound local slots.
+The constructor returns the allocated instance regardless of the value
+returned by an around method. The linked entry and resident compiler
+share one method table across source and native file loads.
+
 Source LOAD publishes each new generic function through the same function
 cell as DEFUN, including the separate SETF writer cell. The resident T1
 entry keeps a traced pair in its literal pool. Its CAR holds the method

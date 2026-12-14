@@ -201,13 +201,13 @@
                                        initializers nil)
                                  (with-input-from-string (input (cold-resident-source))
                                    (process-source s input))
+                                 (initialization-plan s)
                                  ;; The entry and registrar share one literal root.
                                  (dolist (plan (world-generics world))
                                    (let ((name (generic-plan-name plan)))
                                      (define (initializer
                                               `(,(mop-symbol s "%REGISTER-GENERIC")
-                                                (function ,(if (eq name (standard-name s "PRINT-OBJECT"))
-                                                               (mop-symbol s "%PRINT-OBJECT") name))
+                                                (function ,(or (library-binding s name) name))
                                                 ',(generic-plan-state plan)) nil))))
                                  (when heat
                                    (setf archive (vector 1 nil))
@@ -283,6 +283,8 @@
                                      (world-current world) (car library))
                                (with-input-from-string (input (funcall (cdr library)))
                                  (process-source s input))
+                               (when (eq (car library) (world-mop-package world))
+                                 (emit-initialization-state s))
                                (when (eq (car library) (world-package-library world))
                                  ;; Reserve the wrapper now so outer dynamic
                                  ;; bindings still surround package setup.

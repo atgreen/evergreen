@@ -53,8 +53,33 @@
 (defun %define-class (name bases order slots)
   (%install-class (%classes-table) 'standard-class name bases order slots))
 
+(defun %standard-initialize (next object &rest args)
+  (declare (ignore next))
+  (dolist (slot (%meta-slots (%instance-class object)))
+    (let* ((name (first slot))
+           (supplied (loop for tail on args by #'cddr
+                           when (member (car tail) (second slot)) return (cdr tail))))
+      (cond (supplied (%write-slot object name (car supplied)))
+            ((and (third slot) (not (fourth slot)) (not (%slot-boundp object name)))
+             (%write-slot object name (funcall (third slot)))))))
+  object)
+
+(defun %initialize-instance (object &rest args)
+  (let ((state (%initialization-state)))
+    (%dispatch 'initialize-instance (car state) (cdr state) (cons object args))))
+
 (defun %make-instance (class &rest args)
-  (%instantiate (if (%meta-p class) class (find-class class)) args))
+  ;; Validate before any user methods or instance initforms run. Use the
+  ;; same applicable methods for validation and standard combination.
+  (let* ((meta (if (%meta-p class) class (find-class class)))
+         (object (%new-instance meta (%initialize-fields meta nil nil t)))
+         (state (%initialization-state))
+         (actual (cons object args))
+         (sorted (%applicable-methods (car state) actual (cdr state))))
+    (%check-initargs (%meta-slots meta) args sorted)
+    (%invoke-chain 'initialize-instance (car state) (cdr state) sorted
+                   (%select sorted :around) t actual)
+    object))
 
 (defun %change-class (object class &rest args)
   (%change-instance-class object (if (%meta-p class) class (find-class class)) args))
