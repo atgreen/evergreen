@@ -140,8 +140,21 @@ impl<'a> Chain<'a> {
         })
     }
 
-    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.records
+    // A parked execution keeps its private bindings and control records.
+    // The running execution alone owns the shared globals and plists.
+    pub(super) fn child(&mut self) -> Chain<'_> {
+        Chain::new(self.globals, self.symbols, self.plists, self.writers)
+    }
+
+    pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        Self::dynamic_roots(&mut self.records, &mut self.bindings)
+    }
+
+    fn dynamic_roots<'r>(
+        records: &'r mut [Record],
+        bindings: &'r mut Table,
+    ) -> impl Iterator<Item = &'r mut usize> {
+        records
             .iter_mut()
             .flat_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => std::slice::from_mut(tag),
@@ -149,7 +162,11 @@ impl<'a> Chain<'a> {
                 Kind::Fresh(pair) => pair.as_mut_slice(),
                 _ => &mut [],
             })
-            .chain(self.bindings.roots())
+            .chain(bindings.roots())
+    }
+
+    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
+        Self::dynamic_roots(&mut self.records, &mut self.bindings)
             .chain(self.plists.iter_mut())
             .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
     }

@@ -156,6 +156,22 @@ with tempfile.TemporaryDirectory() as directory:
     custom.unlink()
     assert run('(load "answer.fasl")\n(read-answer)') == ["T", "42"]
 
+    # A worker gets fresh dynamic bindings but captures shared lexical
+    # cells. Nested calls park two callers. Include a tail-position call.
+    assert run("""
+(defvar *child-value* 10)
+(let ((*child-value* 17) (shared (list 1)))
+  (list (egcl-prim::%call-on-worker
+          (lambda ()
+            (setf (car shared) (+ *child-value* 32))
+            (values shared 99)))
+        *child-value* (car shared)))
+(egcl-prim::%call-on-worker (lambda () (values)))
+(egcl-prim::%call-on-worker (lambda () (egcl-prim::%call-on-worker (lambda () 42))))
+(defun worker-answer (x) (egcl-prim::%call-on-worker (lambda () (+ x 2))))
+(worker-answer 40)
+""") == ["*CHILD-VALUE*", "((42) 17 42)", "NIL", "42", "WORKER-ANSWER", "42"]
+
     # ANSI rt.lsp forwards subscripts through APPLY. Exercise callable
     # primitives as literals, symbolic designators and saved FASL entries.
     assert run("""

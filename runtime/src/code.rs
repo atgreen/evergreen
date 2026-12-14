@@ -510,6 +510,7 @@ struct ClosureBinding {
 }
 
 struct PollContext<'a> {
+    handoff: Option<threads::Handoff>,
     live: Option<live::Live<'a>>,
     closure_bindings: &'a mut std::collections::BTreeMap<u32, ClosureBinding>,
     bodies: &'a [Body],
@@ -534,7 +535,9 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
     // The compiler and interactive windows keep the callback armed for inline cons exhaustion.
     // Ordinary loop polls can return before enumerating frames and roots.
-    if context.keep_armed
+    let dispatch = matches!(context.handoff, Some(threads::Handoff::Queued(_)));
+    if !dispatch
+        && context.keep_armed
         && !context.force
         && context.route.is_none()
         && exec.cons_next < exec.cons_end
@@ -543,6 +546,21 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         return 0;
     }
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let registry = context
+            .registry
+            .iter()
+            .copied()
+            .chain(context.helpers.iter().flat_map(|arena| arena.ranges()))
+            .chain(context.live.iter().flat_map(live::Live::ranges));
+        let homes = unsafe { crate::walk::suspend(fp, pc, exec.host_fp, registry) }?;
+        context.callers = homes.callers;
+        if dispatch {
+            let mut status = 0;
+            homes.visit(|slots| {
+                status = unsafe { threads::dispatch(exec, context, slots) };
+            });
+            return Ok(status);
+        }
         let helpers = context.helpers.as_deref();
         let mut failure = 0;
         let mut collect = |slots: &mut [usize]| {
@@ -554,6 +572,14 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
             let mut roots = Vec::with_capacity(slots.len() + context.external.len());
             roots.extend_from_slice(slots);
             roots.extend_from_slice(context.external);
+            let handoff_start = roots.len();
+            roots.extend(
+                context
+                    .handoff
+                    .iter_mut()
+                    .map(threads::Handoff::root)
+                    .map(|v| *v),
+            );
             let literal_start = roots.len();
             // Native code only reads this RW table while the visitor is inactive.
             let literals = unsafe { &mut *context.literal_roots };
@@ -592,7 +618,10 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 slots.copy_from_slice(&roots[..slots.len()]);
                 context
                     .external
-                    .copy_from_slice(&roots[slots.len()..literal_start]);
+                    .copy_from_slice(&roots[slots.len()..handoff_start]);
+                if let Some(value) = context.handoff.as_mut().map(threads::Handoff::root) {
+                    *value = roots[handoff_start];
+                }
                 literals.copy_from_slice(&roots[literal_start..helper_start]);
                 if let Some(arena) = helpers {
                     arena.update_roots(pc, &roots[helper_start..closure_bindings_start]);
@@ -625,15 +654,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
                 exec.poll = None;
             }
         };
-        // The trusted generated frame chain ends at the current host adapter.
-        let registry = context
-            .registry
-            .iter()
-            .copied()
-            .chain(helpers.into_iter().flat_map(helpers::Arena::ranges))
-            .chain(context.live.iter().flat_map(live::Live::ranges));
-        context.callers =
-            unsafe { crate::walk::visit(fp, pc, exec.host_fp, registry, &mut collect) }?;
+        homes.visit(&mut collect);
         if failure == 0
             && let Some(route) = context.route.as_deref_mut()
             && let Some((at, slot, value)) = route.rebind
@@ -1795,6 +1816,7 @@ impl Window {
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
         let mut context = external.map(|external| PollContext {
+            handoff: None,
             live: worker.map(|worker| live::Live {
                 worker,
                 base: self.base,

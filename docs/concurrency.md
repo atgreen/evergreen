@@ -33,6 +33,27 @@ window before the scope ends. This tests closure relocation in isolation.
 Concurrent Lisp callers require independent execution state and a GC
 rendezvous covering every live stack, including blocked joiners.
 
+### Parked caller handoff
+
+The internal `EGCL-PRIM::%CALL-ON-WORKER` takes one zero-argument
+function. It stages the callable with process operation 31, emits a
+mapped poll and takes the primary result with operation 32. Staging
+itself cannot run Lisp because that helper call has no GC map.
+
+At the poll, first validate every frame. Publish the caller's tagged
+homes, outside roots, saved packets, control records and dynamic
+bindings as external roots of the child. The child has its own stack,
+packets, transfer state, dynamic chain and entry cursor. It borrows
+the shared global cells and plists. The parent waits until the native
+worker exits, then adopts its allocation cursor and writes relocated
+roots back even on a failed transfer. The result is a GC root until
+consumed. Nested calls extend the outside roots transitively.
+
+Only one execution mutates this heap at a time. This synchronous
+operation tests the ownership transfer needed for parking. The public
+`MAKE-THREAD` must let the caller progress independently and must not
+be implemented as a wrapper around this operation.
+
 ## One stack for both languages
 
 Run M stackful fibers on N native threads, with real parallel execution. Give each fiber one nonmoving, downward-growing virtual memory reservation with guard pages, a checked soft limit and emergency space on that same stack. Rust and Lisp call each other on the current SP. No separate Lisp activation stack, no Rust helper stack and no copying on language crossings. A worker's idle scheduler context is used only for scheduling. The thread's initial stack can host its root fiber. An attached foreign thread starts pinned to its own stack.
