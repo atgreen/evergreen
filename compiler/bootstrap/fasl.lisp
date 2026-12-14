@@ -39,13 +39,6 @@
       (write-sequence header out)
       (write-sequence data out))))
 
-(defun fasl-core (core)
-  (vector (core-function-arity core) (core-function-minimum core)
-          (core-function-rest-p core) (core-function-homes core)
-          (core-function-operations core) (core-function-types core)
-          (core-function-notinline core) (core-function-trip-tests core)
-          (core-function-recovery core)))
-
 (defun fasl-action (s form out)
   (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
     (labels ((collect-body (bytes pools core)

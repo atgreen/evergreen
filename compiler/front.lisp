@@ -5,6 +5,13 @@
 
 (defstruct core-function name arity minimum rest-p homes operations types notinline trip-tests (recovery :all))
 
+(defun fasl-core (core)
+  (vector (core-function-arity core) (core-function-minimum core)
+          (core-function-rest-p core) (core-function-homes core)
+          (core-function-operations core) (core-function-types core)
+          (core-function-notinline core) (core-function-trip-tests core)
+          (core-function-recovery core)))
+
 (defun symbol-index (s symbol)
   ;; Validate interned symbols against this world. Pool by identity even
   ;; when two uninterned symbols have the same spelling.
@@ -49,7 +56,10 @@ slots. Assign each ID before following any edge, including backedges."
          (queue (make-array (length roots) :initial-contents roots
                             :fill-pointer t :adjustable t))
          (ids (make-hash-table :test #'eq))
+         (symbol-ids (make-hash-table :test #'eq))
          (words (make-array 32 :adjustable t :fill-pointer 0)))
+    (loop for sym across (session-symbol-pool s) for i from 0 do
+      (setf (gethash sym symbol-ids) i))
     (loop for root across roots for i from 0 do (setf (gethash root ids) i))
     ;; Keep each serialized word as two unsigned 32-bit fixnums. Tagging
     ;; a signed 63-bit value before splitting could overflow the target.
@@ -67,7 +77,12 @@ slots. Assign each ID before following any edge, including backedges."
                   (reference egcl.abi::+edge-node+
                              (or (gethash item ids)
                                  (setf (gethash item ids) (vector-push-extend item queue)))))
-                 (symbol (reference egcl.abi::+edge-symbol+ (symbol-index s item)))
+                 (symbol (reference egcl.abi::+edge-symbol+
+                                    (or (gethash item symbol-ids)
+                                        (progn
+                                          (symbol-home (session-world s) item)
+                                          (setf (gethash item symbol-ids)
+                                                (vector-push-extend item (session-symbol-pool s)))))))
                  (string (reference egcl.abi::+edge-string+ (string-index s item)))
                  (character (reference egcl.abi::+character-tag+ (char-code item)))
                  ((signed-byte 63)

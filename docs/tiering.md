@@ -158,6 +158,7 @@ On Linux x86-64, build a separate instrumented REPL and run the probe with
 ```sh
 compiler/bootstrap/build-asdf-repl.sh --profile
 python3 tests/asdf/profile.py
+python3 tests/asdf/linked-core.py
 ```
 
 `target/release/egcl-asdf-profile` counts entries and loop backedges in
@@ -181,8 +182,24 @@ the first row compiles the files. One local run measured these entries.
 At 1,024 entries or 16,384 visits to a single backedge, neither single
 load crossed a threshold in ASDF or UIOP. Five warm loads crossed it in
 both ASDF functions above. FIND-COMPONENT counts the generic entry across
-methods. These are candidate counts only. The saved unit still discards
-Core after emission and runs entirely in T1.
+methods. These are candidate counts only. Saved applications still run
+entirely in T1.
+
+The profile build keeps linked Core in the traced literal graph, after
+call forwarding and home packing. It shares the nine FASL Core fields
+and stores each operation as a length followed by its original ID, opcode
+and operands. References to labels share their original symbol identity.
+Literal and linkage indices refer to this same unit. The resident
+`EGCL.XC::LINKED-CORE` decoder takes a one-based definition ID and revision,
+checks operand contracts and returns fresh operation lists. Only revision
+one of the original linked unit is available. Check the current binding
+and revision before using a body for promotion.
+
+The offline round-trip test restores the application, re-emits all
+4,644 T1 objects in the measured build and compares their complete bytes
+against the executable. Keeping Core increased the profile executable
+from 28,385,968 to 49,813,360 bytes on Linux x86-64. The ordinary build
+omits this archive.
 
 ### Native profile collection
 

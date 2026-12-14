@@ -58,10 +58,23 @@
          (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
     run))
 
+(defun pack-linked-core (body)
+  ;; Flatten operation spines. Keep immediate objects in the unit graph
+  ;; so repeated references to a private label retain EQ identity.
+  (let ((fields (fasl-core body))
+        (words (make-array 32 :adjustable t :fill-pointer 0)))
+    (dolist (op (aref fields 4))
+      (vector-push-extend (length op) words)
+      (dolist (word op) (vector-push-extend word words)))
+    (setf (aref fields 4) (coerce words 'simple-vector))
+    (cons (core-function-name body) fields)))
+
 (defun cold-objects (s stream &optional path truename)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
+        (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
+        (archive nil)
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
         (initializers nil) (entry nil) (serial 0) (source-session s)
@@ -188,6 +201,12 @@
                                        initializers nil)
                                  (with-input-from-string (input (cold-resident-source))
                                    (process-source s input))
+                                 (when heat
+                                   (setf archive (vector 1 nil))
+                                   (define (initializer
+                                            (list (standard-name s "SETF")
+                                                  (intern "*LINKED-CORE*" (lookup-package world "EGCL.XC"))
+                                                  (list 'quote archive)) nil)))
                                  (when (gethash repl slots)
                                    (define `(,(standard-name s "DEFUN") ,repl ()
                                               (,(intern "RESIDENT-REPL" (lookup-package world "EGCL.XC"))
@@ -303,13 +322,14 @@
                   (error "Undefined function ~S" name)))))
         (link-structures s bodies)
         ;; Count only the linked unit. Transient helpers reuse definition 1.
-        (let ((egcl.abi::*profile-t1*
-                #+egcl (when (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") :heat)
-                #-egcl nil))
+        (when archive (setf (aref archive 1) (make-array (length names))))
+        (let ((egcl.abi::*profile-t1* (when heat :heat)))
           (dotimes (i (length names))
             (setf (aref objects i)
-                  (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector)
-                  (aref bodies i) nil)))
+                  (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector))
+            (when archive
+              (setf (aref (aref archive 1) i) (pack-linked-core (aref bodies i))))
+            (setf (aref bodies i) nil)))
         ;; Direct references can call a signaling stub, but a stub does
         ;; not establish a global function binding.
         (dolist (name unresolved) (remhash name slots))
