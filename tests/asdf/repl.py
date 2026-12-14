@@ -103,6 +103,11 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert output == ["-0.0d0", "5.0d-324", "1.7976931348623157d308",
                       '"1.5 1.0d0"', '"0.1f0 0.1"', "2147483648", "2576980378"], output
+    output = run("""(defmacro splice-values (forms) ``(1 ,,@forms . 5))
+(splice-values ())
+(splice-values ((+ 1 1) 3 4))
+""")
+    assert output[-2:] == ["(1 . 5)", "(1 2 3 4 . 5)"], output
     literals = work / "literals.lisp"
     literals.write_text("""(defun literal-words ()
   (list most-negative-fixnum most-positive-fixnum

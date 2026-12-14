@@ -52,6 +52,8 @@
     (dolist (s '("#P42" "#\\Unknown" "cl:sxhash" "sb-ext:exit" "(a . b c)" "#|##||#" "#|#" "#.1" "#1=#1#" "#2#"
                  "cl::host-only" "#x" "#b2" "#o9" "#x|f|" "#1r1" "#37r0" ",a" "`,@x" "`(a . ,@b)" "(a" "a:b:c"))
       (assert (handler-case (progn (parse s) nil) (error () t)) () "Accepted ~A" s))
+    (assert (equal (eval (eval (parse "``(1 ,,@'(2 3 4) . 5)"))) '(1 2 3 4 . 5)))
+    (assert (equal (eval (eval (parse "``(1 ,,@'() 2)"))) '(1 2)))
     (let ((form (parse "`(1 ,(+ 1 1) ,@'(3 4) . 5)")))
       (assert (equal (eval form) '(1 2 3 4 . 5))))
     (assert (equal (eval (eval (parse "``(,,(+ 1 1))"))) '(2)))

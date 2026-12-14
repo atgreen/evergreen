@@ -233,7 +233,12 @@
         ((and (comma-p (car x)) (member (comma-kind (car x)) '(:splice :destructive)))
          (list (if (eq (comma-kind (car x)) :splice) 'append 'nconc)
                (comma-value (car x)) (lower-backquote (cdr x))))
-        (t (list 'cons (lower-backquote (car x)) (lower-backquote (cdr x))))))
+        (t (let ((head (lower-backquote (car x))))
+             ;; In ``(,,@forms . tail) the outer expansion can insert
+             ;; zero or more arguments before the final tail.
+             (list (if (and (comma-p head) (not (eq (comma-kind head) :plain)))
+                       'list* 'cons)
+                   head (lower-backquote (cdr x)))))))
 
 (defun enabled (expr features)
   (if (atom expr) (member expr features)
