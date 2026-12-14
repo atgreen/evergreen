@@ -757,6 +757,23 @@ fn execute(
             w.conses.string_bytes()
         );
     }
+    if application.is_some() {
+        use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
+        for (site, counts) in w.drain_profiles() {
+            let kind = match site.kind {
+                PROFILE_ENTRY => "entry",
+                PROFILE_BACKEDGE => "backedge",
+                _ => continue,
+            };
+            if counts.heat != 0 {
+                let name = &names[site.definition as usize - 1];
+                eprintln!(
+                    "T1\t{}\t{}\t{}\t{kind}\t{}\t{name:?}",
+                    site.definition, site.revision, site.operation, counts.heat
+                );
+            }
+        }
+    }
     if let Some(sink) = profile {
         let batch = w.drain_profile_batch();
         eprintln!("{batch}");

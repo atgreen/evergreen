@@ -302,10 +302,14 @@
               (if (consp name) (error "Undefined setter ~S" (second name))
                   (error "Undefined function ~S" name)))))
         (link-structures s bodies)
-        (dotimes (i (length names))
-          (setf (aref objects i)
-                (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector)
-                (aref bodies i) nil))
+        ;; Count only the linked unit. Transient helpers reuse definition 1.
+        (let ((egcl.abi::*profile-t1*
+                #+egcl (when (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") :heat)
+                #-egcl nil))
+          (dotimes (i (length names))
+            (setf (aref objects i)
+                  (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector)
+                  (aref bodies i) nil)))
         ;; Direct references can call a signaling stub, but a stub does
         ;; not establish a global function binding.
         (dolist (name unresolved) (remhash name slots))

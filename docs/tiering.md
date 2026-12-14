@@ -151,6 +151,39 @@ Use edge frequencies for block layout, cold splitting and register priorities. I
 
 Inline direct lexical bodies and guarded named calls. For closures guard code identity and pass the actual live environment. For generic calls guard applicable class layout and effective method version including method combination. Preserve CALL-NEXT-METHOD context or decline. For sequence functions specialize a known traversal with a profiled closure, retaining evaluation order, termination and element semantics. Materialize each inlined frame in debugger scopes and recovery metadata. Compare disabled, static-only and profile-guided builds under stable, bimorphic and phase-changing distributions. Require redefinition and type-shift tests to miss or deopt correctly.
 
+### Saved ASDF application profiles
+
+On Linux x86-64, build a separate instrumented REPL and run the probe with
+
+```sh
+compiler/bootstrap/build-asdf-repl.sh --profile
+python3 tests/asdf/profile.py
+```
+
+`target/release/egcl-asdf-profile` counts entries and loop backedges in
+the linked T1 unit, including ASDF, UIOP and the resident compiler.
+Transient helpers and subsequently loaded bodies are outside this unit.
+Each process links fresh counters. On return the runtime prints nonzero
+sites to stderr in tab-separated columns (T1, definition, revision, Core
+operation, kind, count, quoted name). Compare counts within one build.
+The ordinary `egcl-asdf` build leaves instrumentation off.
+
+The probe starts a fresh process per row, loads the system definition
+once, calls LOAD-SYSTEM and checks the two-file system returns 42. Only
+the first row compiles the files. One local run measured these entries.
+
+| LOAD-SYSTEM calls | ASDF/COMPONENT::FIND-COMPONENT | ASDF/SESSION::SESSION-CACHE | EGCL.XC::SESSION-WORLD |
+| --- | ---: | ---: | ---: |
+| One cold | 435 | 312 | 6,266 |
+| One warm | 464 | 306 | 3,516 |
+| Five warm | 1,708 | 1,082 | 4,036 |
+
+At 1,024 entries or 16,384 visits to a single backedge, neither single
+load crossed a threshold in ASDF or UIOP. Five warm loads crossed it in
+both ASDF functions above. FIND-COMPONENT counts the generic entry across
+methods. These are candidate counts only. The saved unit still discards
+Core after emission and runs entirely in T1.
+
 ### Native profile collection
 
 On Linux x86-64, run a T1 training job with
