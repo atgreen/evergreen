@@ -182,12 +182,73 @@
     (setf *** ** ** * * (first results))
     (dolist (v results) (write-resident-value v 8) (terpri))))
 
+;;; The text the REPL prints for an unhandled condition.
+(defun condition-text (c reporter)
+  (or (handler-case (funcall (egcl-prim::library-helper "%REPORT") c)
+        (error () nil))
+      (and reporter (ignore-errors (funcall reporter c)))
+      (ignore-errors (symbol-name (class-name (class-of c))))
+      "Evaluation failed"))
+
+;;; SBCL's startup options, read from the raw command line. Return
+;;; NOINFORM and the sysinit and userinit files, each :DEFAULT or NIL.
+(defun startup-options ()
+  (let ((args (cdr (egcl-ext:raw-command-line-arguments)))
+        (noinform nil) (sysinit :default) (userinit :default))
+    (loop while args do
+      (let ((arg (pop args)))
+        (cond ((equal arg "--") (return))
+              ((equal arg "--noinform") (setf noinform t))
+              ((equal arg "--no-sysinit") (setf sysinit nil))
+              ((equal arg "--no-userinit") (setf userinit nil))
+              ((equal arg "--sysinit") (setf sysinit (pop args)))
+              ((equal arg "--userinit") (setf userinit (pop args))))))
+    (values noinform sysinit userinit)))
+
+(defun repl-banner ()
+  (format t "Evergreen Common Lisp ~A (~A, ~A)~%"
+          (lisp-implementation-version) (string-downcase (machine-type)) (software-type))
+  (write-line "Copyright (C) 2026 Anthony Green.")
+  (write-line "Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.")
+  (terpri)
+  (write-line "Type :quit or press Ctrl-D to exit.")
+  (terpri)
+  (finish-output))
+
+;;; Load an init file as SBCL loads ~/.sbclrc: with LOAD, so *PACKAGE*
+;;; and the load variables are rebound. A missing default file is
+;;; normal. Unlike SBCL there is no debugger, so a failure is reported
+;;; and the REPL still starts.
+(defun load-init-file (file explicit reporter)
+  (when (or explicit (probe-file file))
+    (handler-case (load-source file)
+      (error (c)
+        (format *error-output* "; error loading init file ~A~%" file)
+        (write-line (condition-text c reporter) *error-output*)))))
+
+(defun load-init-files (reporter)
+  (multiple-value-bind (noinform sysinit userinit) (startup-options)
+    (declare (ignore noinform))
+    (when sysinit
+      (load-init-file (if (eq sysinit :default) "/etc/egclrc" sysinit)
+                      (not (eq sysinit :default)) reporter))
+    (when userinit
+      (let ((file (if (eq userinit :default)
+                      (let ((home (user-homedir-pathname)))
+                        (and home (merge-pathnames ".egclrc" home)))
+                      userinit)))
+        (when file (load-init-file file (not (eq userinit :default)) reporter))))))
+
 (defun resident-repl (interactive reporter step)
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil))
     (unless (eql step 2)
       (setf * nil ** nil *** nil
-            (session-root s) (apply-declarations (session-root s) '((special * ** ***)))))
+            (session-root s) (apply-declarations (session-root s) '((special * ** ***))))
+      ;; As SBCL does: the banner, then sysinit and userinit, then input.
+      ;; Piped input stays quiet, like the prompts.
+      (when (and interactive (not (startup-options))) (repl-banner))
+      (load-init-files reporter))
     (loop
       (when interactive
         (write-string (if pending "... "
@@ -216,10 +277,6 @@
                   (resident-eval s (car item)))))
           (error (c)
             (setf pending nil)
-            (write-line (or (handler-case (funcall (egcl-prim::library-helper "%REPORT") c)
-                              (error () nil))
-                            (and reporter (ignore-errors (funcall reporter c)))
-                            (ignore-errors (symbol-name (class-name (class-of c))))
-                            "Evaluation failed") *error-output*)))
+            (write-line (condition-text c reporter) *error-output*)))
         ;; Never split a reader operation or discard a partially read form.
         (when (and step (not pending)) (return 1))))))
