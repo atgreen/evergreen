@@ -30,7 +30,7 @@
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
 (defvar *profile-trip-tests* nil "Core test IDs with an unmodified zero-based induction home.")
-(defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, T adds sampling.")
+(defvar *profile-t1* nil "NIL disables instrumentation, :HEAT counts entries and backedges, :ARITHMETIC adds operand tags, T samples all sites.")
 
 (defun pc (code) (body-code-cursor code))
 
@@ -1516,7 +1516,8 @@
                      (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
-                 (when (eq t *profile-t1*) (emit-profile c +profile-tags+ id))
+                 (when (or (eq t *profile-t1*) (eq :arithmetic *profile-t1*))
+                   (emit-profile c +profile-tags+ id))
                  (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
                  (branch #x85 slow)
                  ;; Remove one tag factor. IMUL overflow then tests

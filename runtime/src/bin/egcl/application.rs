@@ -271,10 +271,12 @@ impl ResidentTiering {
             if !name.contains("::")
                 || name.starts_with("EGCL-")
                 || name.starts_with("EGCL.")
-                || !self.attempted.insert(site.definition)
+                || self.attempted.contains(&site.definition)
+                || (self.background.is_some() && w.awaiting_arithmetic_samples(site, heat, 256))
             {
                 continue;
             }
+            self.attempted.insert(site.definition);
             let trigger = if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
                 "entry"
             } else {

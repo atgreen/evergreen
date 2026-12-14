@@ -159,6 +159,7 @@ On Linux x86-64, build an instrumented REPL and run the probe with
 compiler/bootstrap/build-asdf-repl.sh --profile
 python3 tests/asdf/profile.py
 python3 tests/asdf/auto.py
+python3 tests/asdf/tags.py
 python3 tests/asdf/linked-core.py
 python3 tests/asdf/ssa.py
 python3 tests/asdf/range-limits.py
@@ -169,6 +170,20 @@ python3 tests/asdf/ssa.py --select
 `target/release/egcl` counts entries and loop backedges in
 the linked T1 unit, including ASDF, UIOP and the resident compiler.
 Transient helpers and subsequently loaded bodies are outside this unit.
+The profile bundle also samples operand tags at T1 addition, subtraction
+and rational product sites. To inspect one definition at exit, use
+
+```sh
+EGCL_PROFILE_TAGS='UIOP/LAUNCH-PROGRAM::%SIGNAL-TO-EXIT-CODE' target/release/egcl
+```
+
+The extra `T1-tags` row contains the quoted name and a versioned
+`:egcl-profile` batch. Each site records the definition, revision, Core
+operation, kind 15, executions, unclassified samples and (token count)
+pairs. Subtract one from a token to get the two four-bit tags, left
+operand first. An integer pair encodes as 1 when both are fixnums.
+Reading this snapshot leaves call and backedge counters intact.
+
 Each process links fresh counters. On return the runtime prints nonzero
 sites to stderr in tab-separated columns (T1, definition, revision, Core
 operation, kind, count, quoted name). Compare counts within one build.
@@ -247,6 +262,10 @@ An incomplete form stays in the reader. At this boundary the owner
 snapshots hot sites without clearing counters. The thresholds are
 1,024 T1 entries or 16,384 backedges at one site. The owner tries at
 most one new definition per boundary, choosing the highest count.
+In background mode, a definition with observed arithmetic waits until
+one arithmetic site has 256 samples or the triggering counter reaches
+16,384. This limits the wait for rarely taken arithmetic paths. These
+observations inform admission only. They do not prove operand types.
 Only package-qualified names from the saved unit are eligible.
 Names beginning with `EGCL-` or `EGCL.` are excluded to avoid
 compiling the compiler and runtime. A failed attempt leaves T1 active

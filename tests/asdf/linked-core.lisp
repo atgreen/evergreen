@@ -4,7 +4,7 @@
 (egcl.xc::linked-core 0 1)
 (egcl.xc::linked-core (1+ (length (aref (symbol-value 'egcl.xc::*linked-core*) 1))) 1)
 (egcl.xc::linked-core 1 2)
-(let ((egcl.abi::*profile-t1* :heat)
+(let ((egcl.abi::*profile-t1* :arithmetic)
       (count (length (aref (symbol-value 'egcl.xc::*linked-core*) 1))))
   (declare (special egcl.abi::*profile-t1*))
   (with-open-file (out "reemit.bin" :direction :output :element-type '(unsigned-byte 8)

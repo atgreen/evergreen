@@ -331,7 +331,7 @@
         (link-structures s bodies (lambda (name) (cdr (gethash name slots))))
         ;; Count only the linked unit. Transient helpers reuse definition 1.
         (when archive (setf (aref archive 1) (make-array (length names))))
-        (let ((egcl.abi::*profile-t1* (when heat :heat)))
+        (let ((egcl.abi::*profile-t1* (when heat :arithmetic)))
           (dotimes (i (length names))
             (setf (aref objects i)
                   (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector))

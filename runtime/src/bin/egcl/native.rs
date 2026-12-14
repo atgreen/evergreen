@@ -1098,6 +1098,17 @@ fn execute(
         }
         if application.is_some() {
             use egcl_runtime::abi::{PROFILE_BACKEDGE, PROFILE_ENTRY};
+            if let Ok(target) = env::var("EGCL_PROFILE_TAGS") {
+                for (slot, name) in names
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, name)| **name == target)
+                {
+                    let meta = w.metadata(slot).ok_or("missing profile metadata")?;
+                    let rows = w.arithmetic_profile_batch(meta.definition, meta.revision);
+                    eprintln!("T1-tags\t{name:?}\t{rows}");
+                }
+            }
             for (site, counts) in w.drain_profiles() {
                 let kind = match site.kind {
                     PROFILE_ENTRY => "entry",

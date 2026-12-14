@@ -108,6 +108,66 @@ impl Window {
         }
     }
 
+    fn revision_sites(
+        &self,
+        definition: u32,
+        revision: u32,
+    ) -> impl Iterator<Item = (&Site, &usize)> {
+        let start = Site {
+            definition,
+            revision,
+            operation: 0,
+            kind: 0,
+        };
+        let end = Site {
+            operation: u32::MAX,
+            kind: u32::MAX,
+            ..start
+        };
+        self.profiles.range(start..=end)
+    }
+
+    fn arithmetic_profile(
+        &self,
+        definition: u32,
+        revision: u32,
+    ) -> impl Iterator<Item = (Site, &Counts)> {
+        self.revision_sites(definition, revision)
+            .filter(|(site, _)| site.kind == PROFILE_TAGS)
+            .filter_map(|(&site, &offset)| {
+                // SAFETY: the owner is between invocations. The loader
+                // aligned and initialized each record before publishing it.
+                let counts = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
+                (counts.heat != 0).then_some((site, counts))
+            })
+    }
+
+    /// Copy observations without consuming heat or retaining heap pointers.
+    pub fn arithmetic_profile_batch(&self, definition: u32, revision: u32) -> String {
+        Self::encode_batch(
+            self.arithmetic_profile(definition, revision)
+                .map(|(site, counts)| (site, counts.clone()))
+                .collect(),
+        )
+    }
+
+    pub fn awaiting_arithmetic_samples(&self, site: Site, heat: u32, min_samples: u32) -> bool {
+        if min_samples == 0 || heat >= 16384 {
+            return false;
+        }
+        let mut rows = self
+            .arithmetic_profile(site.definition, site.revision)
+            .peekable();
+        rows.peek().is_some()
+            && rows.all(|(_, counts)| {
+                counts
+                    .hits
+                    .iter()
+                    .fold(counts.other, |a, &b| a.saturating_add(b))
+                    < min_samples
+            })
+    }
+
     /// Between native invocations, admit a hot T1 entry using accumulated
     /// counters. A cold probe consumes no observations. Only the owner and
     /// its captured dependencies contribute to this compilation epoch.
@@ -135,45 +195,20 @@ impl Window {
             return Ok(None);
         }
         let owner = &body.metadata;
-        let start = Site {
-            definition: owner.definition,
-            revision: owner.revision,
-            operation: 0,
-            kind: 0,
-        };
-        let end = Site {
-            operation: u32::MAX,
-            kind: u32::MAX,
-            ..start
-        };
-        let sites = self.profiles.range(start..=end);
-        let trigger = sites.clone().find_map(|(&site, &offset)| {
-            let threshold = hot_threshold(site.kind)?;
-            // The window owner is outside native execution. Each record
-            // was initialized at this aligned offset during installation.
-            let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
-            (heat >= threshold).then_some((site, heat))
-        });
+        let trigger = self
+            .revision_sites(owner.definition, owner.revision)
+            .find_map(|(&site, &offset)| {
+                let threshold = hot_threshold(site.kind)?;
+                // The window owner is outside native execution. Each record
+                // was initialized at this aligned offset during installation.
+                let heat = unsafe { (*self.base.as_ptr().add(offset).cast::<Counts>()).heat };
+                (heat >= threshold).then_some((site, heat))
+            });
         let Some((site, heat)) = trigger else {
             return Ok(None);
         };
-        if min_samples > 0 && heat < 16384 {
-            let mut observed = false;
-            let ready = sites
-                .filter(|(s, _)| s.kind == PROFILE_TAGS)
-                .any(|(_, &offset)| {
-                    // The owner is between invocations, just as for heat above.
-                    let counts = unsafe { &*self.base.as_ptr().add(offset).cast::<Counts>() };
-                    observed |= counts.heat > 0;
-                    counts
-                        .hits
-                        .iter()
-                        .fold(counts.other, |a, &b| a.saturating_add(b))
-                        >= min_samples
-                });
-            if observed && !ready {
-                return Ok(None);
-            }
+        if self.awaiting_arithmetic_samples(site, heat, min_samples) {
+            return Ok(None);
         }
         let job = self.begin_compilation(slot, id, dependencies)?;
         let mut revisions = vec![(owner.definition, owner.revision)];

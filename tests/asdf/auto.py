@@ -109,6 +109,15 @@ with tempfile.TemporaryDirectory() as directory:
                     '"UIOP/LAUNCH-PROGRAM::ESCAPE-SH-TOKEN-WITHIN-DOUBLE-QUOTES"'), row
                 assert evaluate("(egcl-ext:function-tier "
                                 "'uiop/launch-program::escape-sh-token-within-double-quotes)") == "2"
+                # At the entry threshold only about 32 tag samples exist.
+                # Admission must defer this site without marking it attempted.
+                add = "uiop/launch-program::%signal-to-exit-code"
+                assert evaluate(f"(loop repeat 1024 do ({add} 7))") == "NIL"
+                assert evaluate(f"(loop repeat 8192 do ({add} 7))") == "NIL"
+                row = completion()
+                assert row.endswith(f'\tbackground-entry\t9216\t"{add.upper()}"'), row
+                assert evaluate(f"(list (egcl-ext:function-tier '{add}) ({add} 7) "
+                                f"({add} 1.5))") == "(2 135 129.5)"
                 out, err = proc.communicate(":quit\n", timeout=30)
                 assert proc.returncode == 0 and not out, (out, err[:500])
                 rows = [row for row in err.splitlines() if not row.startswith("T1\t")]
