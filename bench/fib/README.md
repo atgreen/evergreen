@@ -35,6 +35,14 @@ per mode give no reliable evidence of an arithmetic speedup. Trace
 times exclude host startup. Compiler time includes transport and
 publication. The guards column counts static frame exits.
 
+With the [direct comparison branch](auto-branch-x64.csv), the same
+protocol measured 2.359 ms with speculation, 2.357 ms without and
+1.635 ms for SBCL. Both EGCL modes test the operand tags and compare
+small integers directly. Other real numbers go through the exact
+comparison helper. Avoiding a variadic call on every recursive entry
+benefits both modes. These samples show no clear advantage from
+speculation and EGCL still takes about 44% longer than SBCL.
+
 Run `sh bench/fib/inspect.sh` from the root. Listings, traces and the
 separate T1 profile go to `build/fib/`. Both compilers read the same
 [source](fib.lisp). Only the argument has a fixnum declaration. SBCL

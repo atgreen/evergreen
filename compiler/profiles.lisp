@@ -177,7 +177,7 @@ An unobserved edge remains possible even when its sample count is zero."
             for origin = (and (cfg-origins cfg) (gethash id (cfg-origins cfg)))
             do (setf (instruction-tag-hint inst) nil (instruction-layout-hint inst) nil)
                (cond
-                 ((member op '(:branch-nil :branch-eq :exit-ge :exit-lt))
+                 ((member op '(:branch-nil :branch-eq :branch-real-ge :exit-ge :exit-lt))
                   (let ((site (site-for snapshot cfg id egcl.abi::+profile-branch+)))
                     (when site
                       (let ((taken (or (second (assoc 2 (profile-site-bins site))) 0))

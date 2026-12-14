@@ -695,10 +695,16 @@ slots. Assign each ID before following any edge, including backedges."
                (if (and (consp x) (eq (car x) '<)
                         (consp (cdr x)) (consp (cddr x)) (null (cdddr x))
                         (not (member '< (environment-shadowed env)))
-                        (not (member '< (environment-notinline env)))
-                        (simple-fixnum-p (second x) vars)
-                        (simple-fixnum-p (third x) vars))
-                   (emit :exit-ge (expr (second x) vars) (expr (third x) vars) else)
+                        (not (member '< (environment-notinline env))))
+                   (if (and (simple-fixnum-p (second x) vars)
+                            (simple-fixnum-p (third x) vars))
+                       (emit :exit-ge (expr (second x) vars) (expr (third x) vars) else)
+                       ;; A literal cannot mutate the left binding. Otherwise
+                       ;; snapshot it before evaluating the right operand.
+                       (if (typep (third x) '(signed-byte 63))
+                           (emit :branch-real-ge (expr (second x) vars) (constant (third x)) else)
+                           (destructuring-bind (a b) (inputs (cdr x) vars)
+                             (emit :branch-real-ge a b else))))
                    (emit :branch-nil (expanded-expr x vars) else))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form

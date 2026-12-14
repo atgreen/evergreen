@@ -129,7 +129,7 @@ fn floating_fibonacci_recovery() {
         ("allocated", "6.0", "8.0", 12),
         ("allocated", "6d0", "8.0d0", 12),
     ] {
-        let expected = format!("{value}\n1\n1\n1\n1\n0\n0\n");
+        let expected = format!("{value}\n1\n1\n1\n1\n0\n0\n2\n1\n0\n0\n1\n");
         let trace = run(
             &["--tier", tier, "--trace", "--script", file, input],
             Ok(&expected),
@@ -138,6 +138,23 @@ fn floating_fibonacci_recovery() {
             trace.contains(&format!("deoptimizations={exits} ")),
             "{trace}"
         );
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn comparison_respects_notinline() {
+    for (form, linked) in [
+        ("(if (< 1 2) 3 4)", false),
+        ("(locally (declare (notinline <)) (if (< 1 2) 3 4))", true),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_egcl"))
+            .args(["--tier", "T1", "--disassemble", "--eval", form])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let listing = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(listing.contains("call qword [rax+5]"), linked, "{listing}");
     }
 }
 

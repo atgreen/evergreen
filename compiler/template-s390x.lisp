@@ -1281,6 +1281,17 @@
                (s390-rre c #xb909 2 3)                    ; SGR
                (s390-ril c #xc2e 2 8))                    ; CLGFI
              (s390-branch c (if (eq op :short-group) 4 10) target)))
+          (:branch-real-ge
+           (destructuring-bind (a b done) operands
+             (load-home 3 a)
+             (load-home 4 b)
+             (s390-lgr c 2 13)
+             (s390-lghi c 5 6)
+             (s390-call-helper c +exec-arithmetic+)
+             (s390-sil c #xe558 +exec-pending+ 13 0)
+             (s390-branch c 7 transfer)
+             (s390-rre c #xb902 2 2)
+             (decision 10 done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
              (unless (and shuffle

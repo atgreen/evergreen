@@ -1300,6 +1300,24 @@
                  (load-home 2 i)
                  (emit #x48 #x29 #xd0 #x48 #x83 #xf8 8))
                (branch (if (eq op :short-group) #x82 #x83) target)))
+            (:branch-real-ge
+             ;; Both edges produce signed comparison flags. The noncollecting
+             ;; real comparison helper returns the tagged order in RAX.
+             (destructuring-bind (a b done) operands
+               (let ((fast (gensym)) (decide (gensym)))
+                 (load-home 6 a)
+                 (load-home 2 b)
+                 (emit #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
+                 (branch #x84 fast)
+                 (emit #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
+                       #x49 #x83 #x7f +exec-pending+ 0)
+                 (branch #x85 transfer)
+                 (emit #x48 #x85 #xc0)
+                 (branch nil decide)
+                 (mark-label c fast)
+                 (emit #x48 #x39 #xd6)
+                 (mark-label c decide)
+                 (decision #x8d done id))))
             ((:exit-ge :exit-lt)
              (destructuring-bind (a b done) operands
                (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home bad-number))

@@ -39,6 +39,7 @@
       (define '(:short-group :full-group) '(:src :src :imm) :pure :none :control :exit :support :general)
       (define '(:exit-lt) '(:src :src :imm) :checked :none :control :exit :support :general)
       (define '(:exit-ge) '(:src :src :imm) :checked :none :control :exit)
+      (define '(:branch-real-ge) '(:src :src :imm) :runtime :none :control :exit :support :general)
       (define '(:branch-eq) '(:src :src :imm) :pure :none :control :eq)
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil)
       (define '(:poll) nil :poll :none :safepoint :poll)
