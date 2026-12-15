@@ -1133,7 +1133,7 @@
   (let ((table (%designated-readtable table)))
     (or (%dispatch-function char sub table)
         (and (eq char #\#) (not (digit-char-p sub))
-             (loop for c across "\\'(:|+-.BCOXRP" thereis (eq c (char-upcase sub)))
+             (loop for c across "\\'(:|*+-.BCOXRP" thereis (eq c (char-upcase sub)))
              (%standard-dispatch-function)))))
 
 (defun %read-dispatch (stream char)

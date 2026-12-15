@@ -313,6 +313,29 @@
                             (typep (second parts) 'real))
                  (error 'reader-error :stream stream))
                (complex (car parts) (second parts)))))
+         (bit-token (size)
+           ;; Consume the whole token even in a skipped feature branch.
+           ;; Validate before allocating the requested (possibly padded) size.
+           (let ((bits (unless *suppress*
+                         (make-array 16 :element-type 'bit :adjustable t :fill-pointer 0))))
+             (loop for c = (peek-char nil stream nil nil)
+                   until (or (null c) (whitespace c) (find c "()'\";`,")
+                             (reader-terminator-p w c))
+                   do (read-char stream)
+                      (unless *suppress*
+                        (vector-push-extend
+                         (case c (#\0 0) (#\1 1)
+                           (otherwise (error 'reader-error :stream stream)))
+                         bits)))
+             (unless *suppress*
+               (when consume-space (setf boundary (file-position stream)))
+               (let* ((n (length bits)) (length (or size n)))
+                 (when (or (> n length) (and (zerop n) (plusp length))
+                           (>= length array-dimension-limit))
+                   (error 'reader-error :stream stream))
+                 (let ((result (make-array length :element-type 'bit
+                                           :initial-element (if (zerop n) 0 (aref bits (1- n))))))
+                   (dotimes (i n result) (setf (aref result i) (aref bits i))))))))
          (dispatch ()
            (let* ((ch (read-char stream))
                   (user (and (not (digit-char-p ch)) (reader-macro w #\# ch))))
@@ -320,6 +343,7 @@
              (case ch
                (#\| (skip-block-comment stream) +skip+)
                ((#\c #\C) (complex-token nil))
+               (#\* (bit-token nil))
                ((#\x #\X) (read-token nil 16))
                ((#\o #\O) (read-token nil 8))
                ((#\b #\B) (read-token nil 2))
@@ -358,6 +382,7 @@
                     (when user (return-from dispatch (macro-result user stream sub n)))
                     (case sub
                       ((#\c #\C) (complex-token n))
+                      (#\* (bit-token n))
                       ((#\r #\R) (read-token nil n))
                       (#\= (cond (*suppress* (required))
                                  (t (when (nth-value 1 (gethash n *labels*))

@@ -97,10 +97,15 @@ slots. Assign each ID before following any edge, including backedges."
                (check-type index (unsigned-byte 32))
                (put (logior kind (ash (ldb (byte 28 0) index) 4))
                     (ldb (byte 4 28) index)))
+             (bit-word (bits start)
+               (let ((word 0))
+                 (dotimes (i 32 word)
+                   (when (< (+ start i) (length bits))
+                     (setf word (logior word (ash (aref bits (+ start i)) i)))))))
              (edge (item)
                (typecase item
                  (null (put egcl.abi::+edge-nil+ 0))
-                 ((or cons simple-vector)
+                 ((or cons simple-vector simple-bit-vector)
                   (reference egcl.abi::+edge-node+
                              (or (gethash item ids)
                                  (setf (gethash item ids) (vector-push-extend item queue)))))
@@ -126,6 +131,12 @@ slots. Assign each ID before following any edge, including backedges."
           (cons (put 0 0)
                 (edge (car node))
                 (edge (cdr node)))
+          (simple-bit-vector
+           ;; A high word of one distinguishes a packed leaf. Bit zero
+           ;; is the low bit of the first word, independent of host order.
+           (put (length node) 1)
+           (loop for start from 0 below (length node) by 64 do
+             (put (bit-word node start) (bit-word node (+ start 32)))))
           (simple-vector
            (put (1+ (length node)) 0)
            (loop for item across node do (edge item))))))
@@ -722,7 +733,7 @@ slots. Assign each ID before following any edge, including backedges."
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
                    ((stringp value) (new :string (string-index s value)))
-                   ((or (consp value) (simple-vector-p value)
+                   ((or (consp value) (simple-vector-p value) (simple-bit-vector-p value)
                         (and helper-slot (or (hash-table-p value)
                                              (typep value '(vector (unsigned-byte 8)))))
                         (gethash value (world-pathname-literals (session-world s))))
@@ -1045,7 +1056,8 @@ slots. Assign each ID before following any edge, including backedges."
                         ((functionp place) (new :car (resolve place)))
                         (t (lexical-value place)))))
                ((and (symbolp x) (globally-special-p s x)) (special-read (symbol-index s x)))
-               ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x) (characterp x)) (constant x))
+               ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x)
+                    (simple-bit-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
                ((or (integerp x) (null x) (typep x 'ratio) (typep x 'complex)

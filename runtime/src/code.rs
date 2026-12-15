@@ -993,25 +993,36 @@ pub struct Window {
     inputs: files::Inputs,
 }
 
-struct LiteralNode<'a> {
-    pair: bool,
-    edges: &'a [u64],
+enum LiteralNode<'a> {
+    Pair(&'a [u64]),
+    Vector(&'a [u64]),
+    Bits(usize, &'a [u64]),
 }
 
 // Decode the private preview stream before sizing the nursery. A zero
-// descriptor reserves a cons, all other descriptors encode vector length + 1.
+// descriptor reserves a cons. Ordinary vectors encode length + 1.
+// A high word of one marks packed data with the bit count in the low word.
 fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
     let mut nodes = Vec::new();
     while let Some((&descriptor, rest)) = graph.split_first() {
-        let pair = descriptor == 0;
-        let size = if pair { 2 } else { descriptor - 1 };
-        if size > u64::from(u32::MAX - 2) {
-            return Err(LoadError::Bounds);
-        }
-        let (edges, remaining) = rest
-            .split_at_checked(size as usize)
-            .ok_or(LoadError::Format)?;
-        nodes.push(LiteralNode { pair, edges });
+        let len = descriptor as u32 as usize;
+        let size = match descriptor >> 32 {
+            0 if len == 0 => 2,
+            0 if len < u32::MAX as usize => len - 1,
+            1 if len <= (u32::MAX - 2) as usize => len.div_ceil(64),
+            _ => return Err(LoadError::Bounds),
+        };
+        let (words, remaining) = rest.split_at_checked(size).ok_or(LoadError::Format)?;
+        nodes.push(if descriptor == 0 {
+            LiteralNode::Pair(words)
+        } else if descriptor >> 32 == 0 {
+            LiteralNode::Vector(words)
+        } else {
+            if !len.is_multiple_of(64) && words[size - 1] >> (len % 64) != 0 {
+                return Err(LoadError::Format);
+            }
+            LiteralNode::Bits(len, words)
+        });
         graph = remaining;
     }
     Ok(nodes)
@@ -1079,7 +1090,10 @@ impl Window {
         );
         // Choose space before constructing literals. Their tagged addresses
         // cannot be invalidated by resizing the nursery after linking.
-        let cells = 4096 + pool_capacity + nodes.iter().filter(|node| node.pair).count();
+        let cells = 4096 + pool_capacity + nodes
+            .iter()
+            .filter(|node| matches!(node, LiteralNode::Pair(_)))
+            .count();
         let conses = if compiler {
             ConsSpace::compiler(cells)
         } else {
@@ -1157,15 +1171,19 @@ impl Window {
         // collection or publication can occur while the graph is partial.
         let mut addresses = Vec::with_capacity(nodes.len());
         for node in nodes {
-            let address = if node.pair {
-                self.conses.cons(0, 0)
-            } else {
-                self.conses.vector(node.edges.len(), 0)
+            let address = match node {
+                LiteralNode::Pair(_) => self.conses.cons(0, 0),
+                LiteralNode::Vector(edges) => self.conses.vector(edges.len(), 0),
+                LiteralNode::Bits(len, words) => self.conses.objects.literal_bits(*len, words),
             };
             addresses.push(address.ok_or(LoadError::Memory)?);
         }
         for (&address, node) in addresses.iter().zip(nodes) {
-            for (i, &edge) in node.edges.iter().enumerate() {
+            let edges = match node {
+                LiteralNode::Pair(edges) | LiteralNode::Vector(edges) => *edges,
+                LiteralNode::Bits(..) => continue,
+            };
+            for (i, &edge) in edges.iter().enumerate() {
                 let index = (edge >> 4) as usize;
                 let value = if edge & 1 == 0 {
                     edge as usize
@@ -1183,7 +1201,7 @@ impl Window {
                         _ => return Err(LoadError::Format),
                     }
                 };
-                let stored = if node.pair {
+                let stored = if matches!(node, LiteralNode::Pair(_)) {
                     self.conses.store(address, i == 1, value)
                 } else {
                     self.conses.store_element(address, i, value)
@@ -2244,4 +2262,17 @@ fn only_pinned_callables_can_supply_a_closure_body() {
     assert_eq!(unsafe { pinned_body_version(roots[0]) }, None);
     heap.collect(&mut roots, false).unwrap();
     assert_eq!(unsafe { pinned_body_version(roots[0]) }, None);
+}
+
+#[test]
+fn packed_literal_nodes_validate_lengths_and_padding() {
+    let tag = 1u64 << 32;
+    for invalid in [&[tag + 1][..], &[tag + 65, 0], &[tag + 1, 2], &[tag * 2]] {
+        assert!(literal_nodes(invalid).is_err());
+    }
+    let graph = [tag, tag + 65, u64::MAX, 1, 1];
+    let nodes = literal_nodes(&graph).unwrap();
+    assert!(matches!(nodes[0], LiteralNode::Bits(0, [])));
+    assert!(matches!(nodes[1], LiteralNode::Bits(65, [u64::MAX, 1])));
+    assert!(matches!(nodes[2], LiteralNode::Vector([])));
 }

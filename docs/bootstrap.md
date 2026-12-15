@@ -294,7 +294,8 @@ function binding. The runtime checks the indices before invocation.
 ### Native literal graphs
 
 The [Lisp front end](../compiler/front.lisp) assigns a root index by EQ
-to each directly loaded cons or simple vector. Provider files share that pool. After the
+to each directly loaded cons, simple vector or simple bit vector.
+Provider files share that pool. After the
 last input form, the encoder starts with all those roots and appends
 previously unseen children in CAR then CDR order or ascending vector index. Assigning indices
 before traversing children preserves cycles and sharing. The encoder
@@ -304,8 +305,15 @@ before emitting the pool directories.
 The private preview stream carries two little-endian u32 counts after
 the strings, first the root count and then the total count of little-endian
 u64 words. Each node starts with a descriptor. Zero denotes a cons with
-two edges. Any other descriptor is one plus the number of vector elements,
-each represented by one edge. Even edges are tagged fixnums.
+two edges. A positive descriptor with a zero high word is one plus the
+number of vector elements, each represented by one edge. A high word of
+one identifies a packed bit vector. Its low word gives the bit count.
+The payload uses one u64 per group of up to 64 bits, starting at bit
+zero of the first word. Unused high bits must be zero. The loader
+copies the bytes into untraced layout 12 storage. The separate FASL
+metadata format retains its existing bit-vector record.
+
+Even edges are tagged fixnums.
 For odd edges the low nibble identifies a node index (1),
 symbol index (3), string index (5), NIL (7) or character (9). The
 remaining bits encode the index or Unicode scalar and must be zero
