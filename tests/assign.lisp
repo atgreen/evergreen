@@ -927,21 +927,30 @@
        (cfg (build-pruned-ssa root 471 1)))
   (labels ((resolve (def rev)
              (when (= rev 1) (case def (471 root) (472 leaf))))
-           (job (bin)
+           (job (bin &optional layout)
              (let* ((batch `(:egcl-profile 1
                              (471 1 5 ,egcl.abi::+profile-branch+ 4096 0 (1 4090) (2 6))
                              (471 1 5 ,egcl.abi::+profile-trips+ 6 0 (,bin 6))
+                             ,@(when layout
+                                 `((471 1 6 ,egcl.abi::+profile-layout+ 4090 0
+                                    (,(1+ egcl.abi::+simple-vector-layout+) 500))))
                              (471 1 7 ,egcl.abi::+profile-call+ 4090 0 (,(1+ (ash 472 32)) 500))
                              (472 1 1 ,egcl.abi::+profile-tags+ 4090 0 (1 500))))
                     (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve)))
                (profiled-inline-job cfg snapshot #'resolve))))
-    (let* ((short (job 1)) (long (job 4)) (machine (inline-job-machine long))
+    (let* ((short (job 1)) (generic (job 4)) (long (job 4 t)) (machine (inline-job-machine long))
            (ops (core-function-operations (cfg-core (machine-function-cfg machine)))))
       (assert (null (cfg-origins (machine-function-cfg (inline-job-machine short)))))
+      ;; Keep the first check and the scalar entry. A generic AREF
+      ;; may call out, so the unprofiled vector path keeps all four.
+      (assert (= 2 (length (redundant-binding-guards machine))))
+      (assert (null (redundant-binding-guards (inline-job-machine generic))))
+      (assert (null (redundant-binding-guards (inline-job-machine short))))
       (assert (= 4 (count :inline-guard ops :key #'second)))
       (assert (= 4 (count :guard-add (selected-guards machine) :key #'second)))
       (assert (= 1 (count :poll ops :key #'second)))
       (egcl.abi::save-test "GROUP-CALLER" 471 1 3 6 (core-function-operations root))
       (egcl.abi::save-test "GROUP-LEAF" 472 1 2 2 (core-function-operations leaf))
       (egcl.abi::save-test "GROUP-NEW" 473 1 2 2 '((1 :sub 0 0 1) (2 :return 0)))
-      (save-body (pathname (second sb-ext:*posix-argv*)) "GROUP-INLINE" (emit-inline-job long)))))
+      (save-body (pathname (second sb-ext:*posix-argv*)) "GROUP-INLINE" (emit-inline-job generic))
+      (save-body (pathname (second sb-ext:*posix-argv*)) "GROUP-VECTOR" (emit-inline-job long)))))

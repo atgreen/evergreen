@@ -1599,6 +1599,25 @@ counter marker in R11. It does not publish the general transition
 descriptor or support asynchronous inspection during the copy,
 unboxed materialization. Inline expansion uses a separate exit sequence.
 
+### Sharing binding checks within a group on x86-64
+
+In the single-mutator window, a successful binding check can cover
+later copies of the same call site until another operation could
+change the binding. After instruction selection, `redundant-binding-guards`
+walks grouped Core in execution order. Only native moves, literals,
+proven integer operations, direct vector reads and guarded operations
+whose misses exit T2 carry the proof forward. Labels, polls, calls,
+generic array templates and unknown operations clear it. Scheduling
+that allows another mutator to rebind a function between these
+instructions would require a new invalidation protocol.
+
+For a group of four, the three cloned iterations share the first check.
+The original iteration can also be entered directly for a short tail
+and keeps its own check. Each arithmetic operation retains its type and
+overflow checks and its own recovery state. The native grouped test
+counts the emitted binding comparisons and exercises redefinition,
+moving collection, short tails and recovery at each position.
+
 ### Forced inline recovery on x86-64
 
 `compile-inline-path` takes an explicit chain of fixed-arity Core

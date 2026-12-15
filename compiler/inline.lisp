@@ -180,6 +180,30 @@
       (assert (eq target (machine-function-target machine)))
       (make-inline-job :path path :sites sites :guards guards :machine machine))))
 
+(defun redundant-binding-guards (machine)
+  ;; A clone checks the same slot and expected definition as its origin.
+  ;; In the single-mutator window the binding cannot change along a
+  ;; straight-line path of native operations whose misses leave T2.
+  ;; Every label (including the scalar tail), poll, call, template or
+  ;; unknown operation ends the proof. Keep each arithmetic guard.
+  (let* ((cfg (machine-function-cfg machine))
+         (origins (cfg-origins cfg))
+         (sites (machine-function-sites machine))
+         (checked nil) (redundant nil))
+    (when (and origins (eq :x64 (machine-function-target machine)))
+      (loop for (id kind) in (core-function-operations (cfg-core cfg))
+            for origin = (gethash id origins)
+            for op = (gethash id sites)
+            do (cond ((and origin (eq kind :inline-guard))
+                      (if (eql checked origin)
+                          (push id redundant)
+                          (setf checked origin)))
+                     ((not (and op (member (machine-op-opcode op)
+                                           '(:copy :literal :add :sub :logand :vector-read
+                                             :guard-add :guard-sub :guard-aref))))
+                      (setf checked nil)))))
+    redundant))
+
 (defun emit-inline-job (job)
   (let* ((machine (inline-job-machine job))
          (cfg (machine-function-cfg machine))
@@ -187,6 +211,7 @@
          (definition (cfg-definition cfg))
          (sites (inline-job-sites job))
          (guards (inline-job-guards job))
+         (redundant (redundant-binding-guards machine))
          (misses nil)
          (s390x (eq :s390x (machine-function-target machine)))
          (recipes (assignment-recipes (machine-function-assignment machine))))
@@ -215,6 +240,7 @@
                         (funcall 'emit-inline-exit-s390x c (core-function-homes core) (list root))
                         (emit-inline-exit c (core-function-homes core) (list root)))))
                  (:guard
+                  (when (member id redundant) (return-from encode nil))
                   (destructuring-bind (slot expected) (gethash (original id) guards)
                     (let ((fail (gensym)))
                       (if s390x

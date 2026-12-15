@@ -113,7 +113,8 @@ fn native_pipeline() {
     check_assigned(&files);
     check_list_leaves(&files);
     check_inline_recovery(&files);
-    check_grouped_inline(&files);
+    check_grouped_inline(&files, "GROUP-INLINE", 4);
+    check_grouped_inline(&files, "GROUP-VECTOR", 2);
     check_osr(&files);
     check_suspended_callers(&files);
     check_dynamic_exit(&files);
@@ -652,15 +653,23 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
 }
 
-fn check_grouped_inline(files: &HashMap<String, Vec<u8>>) {
+fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: usize) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, Register};
     let body = |name: &str| verify(&files[name]).unwrap();
     let mut w = Window::reserve(1).unwrap();
     let leaf = w.install(body("GROUP-LEAF")).unwrap();
     w.bind(0, leaf).unwrap();
     let caller = w.install(body("GROUP-CALLER")).unwrap();
-    let hot = w
-        .install_specialized(body("GROUP-INLINE"), caller, &[leaf])
-        .unwrap();
+    let hot = w.install_specialized(body(name), caller, &[leaf]).unwrap();
+    let checks = Decoder::new(64, w.text(hot).unwrap(), DecoderOptions::NONE)
+        .into_iter()
+        .filter(|i| {
+            i.mnemonic() == Mnemonic::Cmp
+                && i.op0_register() == Register::R11
+                && i.is_ip_rel_memory_operand()
+        })
+        .count();
+    assert_eq!(checks, guards, "{name}");
     let mut root = [w.conses.vector(12, 2).unwrap()];
     for n in 0..=12 {
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 6], Some(&mut root)) }.unwrap();
