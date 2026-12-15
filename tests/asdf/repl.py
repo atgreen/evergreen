@@ -208,6 +208,17 @@ with tempfile.TemporaryDirectory() as directory:
     assert intervals == ["UNCHECKED", "101", ":EARLY", ":FINAL",
                          ":CAPTURED", "(2 2 :SHADOW)", ":FIXNUM"], intervals
 
+    # More checked writes than available homes. Check the final
+    # result and the datum at the first failing store.
+    writes = "(setq n (1+ n)) " * 1100
+    pressure = run(f"""(defun pressure (n)
+  (declare (type (integer 0 1100) n))
+  {writes} n)
+(pressure 0)
+(handler-case (pressure 1) (type-error (c) (type-error-datum c)))
+""")
+    assert pressure == ["PRESSURE", "1100", "1101"], pressure
+
     bounds = work / "bounds.lisp"
     bounds.write_text("(defun octet (x) (declare (type (unsigned-byte 8) x)) x)")
     run('(compile-file "bounds.lisp")')

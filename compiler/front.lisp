@@ -772,7 +772,7 @@ slots. Assign each ID before following any edge, including backedges."
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
            (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil)
-           (trip-tests nil) (active-counters nil)
+           (trip-tests nil) (active-counters nil) (check-labels nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
            (streams (world-stream-package (session-world s)))
@@ -1111,6 +1111,8 @@ slots. Assign each ID before following any edge, including backedges."
              (when (plusp (second (assoc 'safety policy)))
                (destructuring-bind (spec low high) assertion
                  (let ((miss (gensym)) (done (gensym)))
+                   (push miss check-labels)
+                   (push done check-labels)
                    (emit :branch-nil (new :fixnum-test value (constant t) low high) miss)
                    (emit :jump done)
                    (emit :label miss)
@@ -2362,9 +2364,16 @@ slots. Assign each ID before following any edge, including backedges."
                            thereis (and (eq (car decl) 'dynamic-extent)
                                         (member (second rest-tail) (cdr decl))))))
             (setf ops rewritten next size rest-site site)))
-        (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
-                                    :operations ops :stack-rest-site rest-site :trip-tests trip-tests :types types :notinline notinline :recovery nil)
-                (mapcar #'car captures))))))
+        (let ((core (make-core-function :name name :arity arity :minimum minimum
+                                        :rest-p (not (null (or keys rest-tail))) :homes next
+                                        :operations ops :stack-rest-site rest-site
+                                        :trip-tests trip-tests :types types
+                                        :notinline notinline :recovery nil)))
+          (when (and check-labels (> next egcl.abi::+home-limit+))
+            (let ((internal (make-hash-table)))
+              (dolist (label check-labels) (setf (gethash label internal) t))
+              (pack-local-homes core internal)))
+          (values core (mapcar #'car captures)))))))
 
 (defun primitive-adapter (s name)
   ;; Only address-taken primitives need callable bodies. Keep the same
@@ -2543,7 +2552,7 @@ slots. Assign each ID before following any edge, including backedges."
                             nil nil nil nil nil nil nil nil nil nil
                             (and local-rest (core-function-stack-rest-site core)))))
 
-(defun pack-local-homes (core)
+(defun pack-local-homes (core &optional internal)
   ;; Labels delimit single-entry regions. Branches can leave a region
   ;; early, but cannot bypass a definition and resume within the region.
   ;; Share only temporaries written before any read and confined to one
@@ -2558,7 +2567,11 @@ slots. Assign each ID before following any edge, including backedges."
     (dolist (type (core-function-types core)) (setf (aref owner (car type)) :fixed))
     (loop for instruction in ops for (nil op . args) = instruction
           for contract = (egcl.abi::core-contract op) do
-      (when (eq op :label) (incf block))
+      ;; A declaration check only branches forward within its private
+      ;; diamond. Neither arm defines a value consumed outside the check.
+      ;; Keep its input live through both arms, then recycle its slot.
+      (when (and (eq op :label) (not (and internal (gethash (car args) internal))))
+        (incf block))
       (flet ((visit (i write)
                (let ((prior (aref owner i)))
                  (unless (eql prior block)
