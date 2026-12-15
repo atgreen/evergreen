@@ -417,6 +417,33 @@
              (guarded-aggregate-reader caller 3
                (lambda (id rev) (assert (= rev 1)) (ecase id (1 sink) (2 body))))))
 
+(let* ((reader (test-core 1 5 '((1 :constant 1 1) (2 :svref 2 0 1)
+                                (3 :cdr 3 2) (4 :car 4 3) (5 :return 4))))
+       (tail '((8 :cons 4 0 1) (9 :copy 5 4) (10 :cons 6 4 5)
+               (11 :poll) (12 :vector-call 7 :elements 5 6)
+               (13 :forward-call nil 0 7)))
+       (caller (test-core 2 8 tail))
+       (looping (test-core 2 8
+                 (append '((1 :constant 2 0) (2 :constant 3 1) (3 :label head)
+                           (4 :add 2 2 3) (5 :branch-eq 2 1 done)
+                           (6 :jump head) (7 :label done) (8 :cons 4 0 2)) (cdr tail)))))
+  (egcl.abi::save-test "GRAPH-READ" 1 1 1 5 (core-function-operations reader))
+  (egcl.abi::save-test "GRAPH-CALL" 2 1 2 8 tail)
+  (flet ((resolve (id rev) (assert (= id rev 1)) reader))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "GRAPH-HOT"
+               (guarded-aggregate-reader caller 2 #'resolve))
+    (multiple-value-bind (base hot) (compile-osr-pair looping 2 1 :resolve #'resolve)
+      (save-body (pathname (second sb-ext:*posix-argv*)) "GRAPH-BASE" base)
+      (save-body (pathname (second sb-ext:*posix-argv*)) "GRAPH-OSR" hot))
+    (setf (core-function-notinline caller) '(13))
+    (assert (null (guarded-graph-reader caller 2 #'resolve)))
+    (setf (core-function-notinline caller) nil)
+    (dolist (op '((9 :copy 0 4) (9 :cell-store 4 0) (9 :copy 4 4)))
+      (assert (null (plan-graph-exit caller (list* (car tail) op (cddr tail)) 2 #'resolve))))
+    (dolist (ops '(((1 :return 0)) ((1 :return))
+                   ((1 :constant 1 2) (2 :svref 2 0 1) (3 :return 2))))
+      (setf (core-function-operations reader) ops)
+      (assert (null (guarded-graph-reader caller 2 #'resolve))))))
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)

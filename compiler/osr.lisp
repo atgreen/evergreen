@@ -62,14 +62,14 @@
       (setf (machine-function-osr-headers machine) headers)
       (attach-assignment (attach-liveness machine) bank))))
 
-(defun emit-osr-target (machine edges)
+(defun emit-osr-target (machine edges &key inline-encoder recovery)
   ;; The caller can compile this entry after T1 has started. Use the
   ;; original Core home count even when the target needs extra spills.
   (let* ((core (cfg-core (machine-function-cfg machine)))
          (homes (core-function-homes core))
          (minimum (core-function-minimum core))
          (spills (assignment-spill-count (machine-function-assignment machine))))
-    (emit-assigned-x64 machine :osr-entries
+    (emit-assigned-x64 machine :inline-encoder inline-encoder :recovery recovery :osr-entries
                        (lambda (c load store)
                          (dolist (edge edges)
                            (emit-osr-entry c load store edge homes spills minimum))))))
@@ -85,23 +85,26 @@
       (let ((machine (build-osr-machine core definition revision :x64 (register-bank :x64))))
         (coerce (emit-osr-target machine (osr-edges machine)) 'simple-vector)))))
 
-(defun compile-osr-pair (core definition revision &key (bank (register-bank :x64)))
-  (let* ((machine (build-osr-machine core definition revision :x64 bank))
-         (homes (core-function-homes core))
-         (minimum (core-function-minimum core))
-         (edges (osr-edges machine)))
-    (values
-     (egcl.abi::emit-baseline
-      definition revision (core-function-arity core) homes
-      ;; Observe caller-owned packets before any local effect. Operation
-      ;; zero is the synthetic entry site, as in T1 profiling.
-      (cons '(0 :checkpoint :before)
-            (loop for op in (core-function-operations core)
-                  for edge = (find (first op) edges :key #'osr-edge-site)
-                  collect (if edge
-                              (list (first op) :osr-header (osr-edge-label edge)
-                                    (osr-edge-depth edge))
-                              op)))
-      minimum (core-function-rest-p core))
-     (emit-osr-target machine edges)
-     edges)))
+(defun compile-osr-pair (core definition revision &key resolve (bank (register-bank :x64)))
+  (multiple-value-bind (special imports)
+      (when (and resolve (= revision 1))
+        (guarded-graph-reader core definition resolve :osr t :bank bank))
+    (let* ((machine (unless special (build-osr-machine core definition revision :x64 bank)))
+           (homes (core-function-homes core))
+           (minimum (core-function-minimum core))
+           (edges (if special imports (osr-edges machine))))
+      (values
+       (egcl.abi::emit-baseline
+        definition revision (core-function-arity core) homes
+        ;; Observe caller-owned packets before any local effect. Operation
+        ;; zero is the synthetic entry site, as in T1 profiling.
+        (cons '(0 :checkpoint :before)
+              (loop for op in (core-function-operations core)
+                    for edge = (find (first op) edges :key #'osr-edge-site)
+                    collect (if edge
+                                (list (first op) :osr-header (osr-edge-label edge)
+                                      (osr-edge-depth edge))
+                                op)))
+        minimum (core-function-rest-p core))
+       (or special (emit-osr-target machine edges))
+       edges))))

@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_graph_exit(&files);
     check_downward_capture(&files);
     check_borrowed_instances(&files);
     check_borrowed_buffers(&files);
@@ -712,6 +713,63 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_graph_exit(files: &HashMap<String, Vec<u8>>) {
+    for osr in [false, true] {
+        let mut w = Window::reserve(2).unwrap();
+        let body = |key: &str| verify(&files[key]).unwrap();
+        let read = w.install(body("GRAPH-READ")).unwrap();
+        w.bind(0, read).unwrap();
+        let base = w
+            .install(body(if osr { "GRAPH-BASE" } else { "GRAPH-CALL" }))
+            .unwrap();
+        w.bind(1, base).unwrap();
+        let hot = w
+            .install_specialized(
+                body(if osr { "GRAPH-OSR" } else { "GRAPH-HOT" }),
+                base,
+                &[read],
+            )
+            .unwrap();
+        let run = |w: &mut Window, value| {
+            let args = [value, 20];
+            if osr {
+                let (out, stats) = unsafe { w.invoke_osr(base, &args, hot, 3, 3) }.unwrap();
+                assert_eq!(stats.entries, 1);
+                out.unwrap()
+            } else {
+                unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap()
+            }
+        };
+        let before = w.conses.nursery_bytes();
+        assert_eq!(run(&mut w, 42), [42]);
+        assert_eq!(w.conses.nursery_bytes(), before);
+        assert_eq!(w.last_deopts, 0);
+        let escape = w.install(body("PAIR-ESCAPE")).unwrap();
+        w.bind(0, escape).unwrap();
+        // The second allocation exhausts this nursery. The first cell
+        // and the captured argument must both move before vector creation.
+        if !osr {
+            w.conses = egcl_runtime::heap::ConsSpace::new(3);
+            w.conses.cons(0, 0).unwrap();
+        }
+        let input = w.conses.cons(22, 44).unwrap();
+        let mut out = run(&mut w, input);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(out.len(), 1);
+        for _ in 0..2 {
+            let child = w.conses.element(out[0], 0).unwrap();
+            let pair = w.conses.element(out[0], 1).unwrap();
+            assert_ne!(pair, child);
+            assert_eq!(w.conses.fields(pair), Some((child, child)));
+            let (moved, count) = w.conses.fields(child).unwrap();
+            assert_ne!(moved, input);
+            assert_eq!(w.conses.fields(moved), Some((22, 44)));
+            assert_eq!(count, 20);
+            w.conses.collect(&mut out, false).unwrap();
+        }
     }
 }
 

@@ -600,7 +600,7 @@
         roots))))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site)
+                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site recovery)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -866,7 +866,7 @@
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
          (x64-early-return ops (core-function-arity core) cfg schedule))
-       (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site))))
+       (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair
@@ -1108,10 +1108,147 @@
             (emit-aggregate-reader core definition cell call nil t
                                    (list :capture body (1+ (core-function-homes core))))))))))
 
+;; V1 is a compiler-local, topologically ordered recipe. Native exits
+;; consume it at emission time. No raw pointers or new FASL records.
+(defstruct materialization (version 1) steps inputs)
+
+(defun graph-projection (reader root)
+  ;; A virtual value is its constructor with the input homes replaced
+  ;; by earlier values. An integer denotes a real, tagged input home.
+  (when (fixed-core-p reader 1)
+    (let ((values (make-array (core-function-homes reader) :initial-element nil)))
+      (setf (aref values 0) root)
+      (loop for (op . tail) on (core-function-operations reader)
+            for dst = (third op) do
+        (case (second op)
+          (:copy (setf (aref values dst) (aref values (fourth op))))
+          (:constant (setf (aref values dst) (list :constant (fourth op))))
+          ((:car :cdr)
+           (let ((pair (aref values (fourth op))))
+             (unless (and (consp pair) (eq (car pair) :cons)) (return nil))
+             (setf (aref values dst) (if (eq (second op) :car) (second pair) (third pair)))))
+          (:svref
+           (let ((vec (aref values (fourth op))) (index (aref values (fifth op))))
+             (unless (and (consp vec) (eq (car vec) :elements)
+                          (consp index) (eq (car index) :constant)
+                          (<= 0 (second index)) (< (second index) (length (cdr vec))))
+               (return nil))
+             (setf (aref values dst) (nth (second index) (cdr vec)))))
+          (:return
+           (return (when (and (null tail) (= 3 (length op)))
+                     (let ((value (aref values dst)))
+                       (and (integerp value) value)))))
+          (otherwise (return nil)))))))
+
+(defun plan-graph-exit (core suffix definition resolve)
+  (let ((values (make-array (core-function-homes core) :initial-element nil))
+        (nodes 0) inputs steps)
+    (labels ((source (h)
+               (or (aref values h) (progn (pushnew h inputs) h)))
+             (bind (dst value)
+               ;; Only fresh destinations. No cycles, overwritten inputs
+               ;; or ambiguous identities across an assignment.
+               (when (or (aref values dst) (member dst inputs)
+                         (< dst (core-function-arity core)))
+                 (return-from plan-graph-exit nil))
+               (setf (aref values dst) value)))
+      (loop for (op . tail) on suffix for dst = (third op) do
+        (case (second op)
+          (:cons
+           (incf nodes)
+           (bind dst (list :cons (source (fourth op)) (source (fifth op)))))
+          (:copy (bind dst (source (fourth op))))
+          (:poll (unless (eq :vector-call (second (first tail))) (return nil)))
+          (:vector-call
+           (unless (and (eq (fourth op) :elements) (eq :poll (second (first steps))))
+             (return nil))
+           (incf nodes)
+           (bind dst (cons :elements (mapcar #'source (cddddr op)))))
+          ((:call :save-call :forward-call)
+           (when (and (> nodes 1) (= (length op) 5)
+                      (/= definition (1+ (fourth op)))
+                      (not (member (first op) (core-function-notinline core)))
+                      (case (second op)
+                        (:forward-call (null tail))
+                        (:call (and (= 1 (length tail)) (equal (cdar tail) (list :return dst))))
+                        (:save-call (and (= 1 (length tail)) (equal (cdar tail) '(:return-saved))))))
+             (let* ((root (aref values (fifth op)))
+                    (leaf (and (consp root)
+                               (graph-projection (funcall resolve (1+ (fourth op)) 1) root))))
+               (when leaf
+                 (return-from plan-graph-exit
+                   (values (make-materialization :steps (nreverse steps) :inputs inputs) op leaf)))))
+           (return nil))
+          (otherwise (return nil)))
+        (push op steps)))))
+
+(defun emit-graph-exit (core definition suffix graph call leaf osr bank)
+  (assert (= 1 (materialization-version graph)))
+  (let* ((body (copy-core-function core))
+         (ops (core-function-operations core))
+         (site (let ((last-id 0))
+                 (dolist (op ops (1+ last-id))
+                   (when (> (first op) last-id) (setf last-id (first op))))))
+         (slot (fourth call)) (miss (gensym))
+         (inputs (materialization-inputs graph)))
+    (setf (core-function-operations body)
+          (append (ldiff ops suffix)
+                  (list (list* site :inline-guard slot inputs) (list (1+ site) :return leaf))))
+    (let* ((machine (if osr
+                        (build-osr-machine body definition 1 :x64 bank)
+                        (build-assigned-machine body definition 1 :target :x64)))
+           (plan (machine-function-assignment machine))
+           (recipe (gethash (list definition 1 site :before) (assignment-recipes plan))))
+      (unless (and recipe (zerop (frame-recipe-depth recipe))
+                   (every (lambda (h) (assoc h (frame-recipe-sources recipe))) inputs))
+        (return-from emit-graph-exit nil))
+      (flet ((guard (kind id c load store)
+               (ecase kind
+                 (:guard
+                  (assert (= id site))
+                  (egcl.abi::octets c #x4c #x8b #x1d)
+                  (egcl.abi::reference c 5 slot)
+                  (egcl.abi::octets c #x4c #x3b #x1d)
+                  (egcl.abi::reference c 6 (1+ slot))
+                  (egcl.abi::octets c #x0f #x85)
+                  (egcl.abi::reference c 0 miss))
+                 ;; Earlier OSR arithmetic can fail before any virtual object exists.
+                 (:exit
+                  (let ((state (gethash (list definition 1 id :before) (assignment-recipes plan))))
+                    (assert state)
+                    (emit-recipe-exit c core state id :before load store)))
+                 (:stubs nil)))
+             (recover (c load store emit)
+               (egcl.abi::mark-label c miss)
+               (restore-tagged-homes c core recipe load store)
+               (dolist (step (materialization-steps graph)) (funcall emit step))
+               (funcall emit (list (first call) :resume))
+               (emit-frame-exit c (core-function-homes core) nil (first call) :before)))
+        (if osr
+            (let ((edges (osr-edges machine)))
+              (values (emit-osr-target machine edges :inline-encoder #'guard :recovery #'recover)
+                      edges))
+            (emit-assigned-x64 machine :inline-encoder #'guard :recovery #'recover))))))
+
+(defun guarded-graph-reader (core definition resolve &key osr bank)
+  (unless (or (core-function-minimum core) (core-function-rest-p core))
+    (loop for suffix on (core-function-operations core) for op = (second (first suffix)) do
+      (cond ((and (or (eq op :cons)
+                      (and (eq op :poll) (eq (second (second suffix)) :vector-call)))
+                  (find-if (lambda (step) (member (second step) '(:cons :vector-call)))
+                           (if (eq op :cons) (cdr suffix) (cddr suffix))))
+             (multiple-value-bind (graph call leaf) (plan-graph-exit core suffix definition resolve)
+               (return (when graph (emit-graph-exit core definition suffix graph call leaf osr bank)))))
+            ((member op '(:nil :constant :copy :character)))
+            ((and osr (member op '(:label :jump :branch-eq :branch-nil :add :sub :poll))))
+            (t (return nil))))))
+
 (defun guarded-aggregate-reader (core definition resolve)
   ;; Only fixed-arity wrappers ending in a global reader call. Prove
   ;; that all intervening copies transfer the same fresh object.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
+    (let ((graph (guarded-graph-reader core definition resolve)))
+      (when graph (return-from guarded-aggregate-reader graph)))
     (let ((capture (guarded-downward-capture core definition resolve)))
       (when capture (return-from guarded-aggregate-reader capture)))
     (let (allocation aliases shape)
