@@ -88,18 +88,34 @@
           ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
           (t (%require (simple-vector-p v)) t))))
 
+(defun %storage-width (type)
+  ;; The bit width of an unsigned integer element type with a specialized
+  ;; store, or NIL. Wider or signed types upgrade to T.
+  (cond ((eq type 'bit) 1)
+        ((not (consp type)) nil)
+        ((and (eq (car type) 'unsigned-byte) (consp (cdr type)) (null (cddr type))
+              (integerp (second type)) (<= 1 (second type) 8))
+         (if (= (second type) 1) 1 8))
+        ((and (eq (car type) 'mod) (consp (cdr type)) (null (cddr type))
+              (integerp (second type)) (<= 1 (second type) 256))
+         (if (<= (second type) 2) 1 8))
+        ((and (eq (car type) 'integer) (consp (cdr type)) (consp (cddr type))
+              (null (cdddr type)) (integerp (second type)) (integerp (third type))
+              (<= 0 (second type)) (<= (third type) 255))
+         (if (<= (third type) 1) 1 8))))
+
 (defun %typed-storage (size type initial supplied)
   ;; Select the same specialized backing stores and default fills as the
-  ;; constant-type lowering. Leave wrapping and contents to the caller.
-  (let ((width (and (consp type) (eq (car type) 'unsigned-byte)
-                    (consp (cdr type)) (null (cddr type)) (second type))))
-    (cond ((eq type t) (make-array size :initial-element initial))
-          ((or (eq type 'bit) (eq width 1))
+  ;; constant-type lowering. Every other element type upgrades to T, as
+  ;; MAKE-ARRAY allows. Leave wrapping and contents to the caller.
+  (let ((width (%storage-width type)))
+    (cond ((eql width 1)
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
-          ((eq width 8)
+          ((eql width 8)
            (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
-          (t (%check-string-type type)
-             (make-string size :initial-element (if supplied initial (code-char 0)))))))
+          ((member type '(character base-char standard-char extended-char))
+           (make-string size :initial-element (if supplied initial (code-char 0))))
+          (t (make-array size :initial-element initial)))))
 
 (defun %check-string-type (type)
   (%require (or (eq type 'character) (eq type 'base-char)
