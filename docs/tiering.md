@@ -2112,8 +2112,11 @@ Aliased inputs and other checked cases retain scratch until success.
 The machine layout pass keys padding requests by the stable label IDs
 of innermost natural loops. The x86-64 stack path assumes a page-aligned
 entry by default. An alternate placement must supply the entry offset
-when planning layout. Consume at most one byte when the header would
-start at byte 63 modulo 64. Emit padding before binding the label and
+when planning layout. If the first operation after the header label
+is a poll, allow up to seven bytes of padding so its eight-byte compare
+can fit on one cache line. This is a layout heuristic. Inserted moves
+can still change the compare's position. Other natural headers retain
+a one-byte budget. Emit padding before binding the label and
 recording the resume PC. Passing a NIL layout disables padding per job.
 The register preview accepts the same plan as a measurement control.
 Its default remains unchanged during migration. The

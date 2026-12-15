@@ -867,3 +867,57 @@ SBCL 2.6.10 configuration above, the median times were 572.17 ms for
 SBCL and 309.57 ms for EGCL. The median of paired ratios was 0.5100
 [0.4687, 0.5400]. This is the undeclared UIOP workload. The previous
 EGCL version already beat SBCL here.
+
+### Compact fixnum loads and poll layout
+
+Repeat the linked UIOP study against 07f562779, with the same CPU 3,
+ASDF 3.3.7, automatic promotion, 300 million calls per sample and 21
+randomized pairs per row. Both functions have the indicated entry
+offset. As above, the offset 16 test changes installation only, leaving
+the compiler's assumed origin at zero. All results were 38400000007.
+
+| Change | Entry mod 64 | Baseline ms | Candidate ms | Paired wall ratio (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| [Compact only](linked-compact-0.csv) | 0 | 295.51 | 338.24 | 1.1447 [1.1417, 1.1531] |
+| [Compact only](linked-compact-16.csv) | 16 | 291.05 | 307.64 | 1.0493 [1.0330, 1.0651] |
+| [Compact and align poll](linked-poll-0.csv) | 0 | 299.21 | 297.75 | 0.9876 [0.9741, 1.0202] |
+| [Compact and align poll](linked-poll-16.csv) | 16 | 293.33 | 297.28 | 1.0157 [0.9851, 1.0270] |
+
+In %SIGNAL-TO-EXIT-CODE the tagged constant 128 becomes 256.
+The load changes from ten bytes to five, shrinking the installed
+leaf from 129 to 124 bytes, including recovery.
+
+```asm
+# Before
+48 ba 00 01 00 00 00 00 00 00   movabs $0x100,%rdx
+# After
+ba 00 01 00 00 00               mov    $0x100,%edx
+```
+
+SIGNAL-LOOP also initializes the counter with a shorter move. With
+the original one-byte padding limit, this moves the first eight-byte
+poll compare from +128 to +122 and the caller shrinks from 326 to
+320 bytes. At offset zero that compare straddles a cache line. At
+offset 16 it fits, yet timing still regresses. The entire loop moved,
+so this experiment cannot attribute the slowdown to one instruction.
+
+Allowing seven bytes of padding at a poll header restores the original
+loop position with six bytes of padding here. Both intervals now include
+a tie. This is a code size win in the leaf with no established throughput
+gain. No allocation or hardware counters were collected. To reproduce
+the compact-only build, set the poll budget to 1 in x64-entry-layout.
+
+The [T1 control](linked-poll-t1.csv) used the same profile bundles
+at offset zero with `--signal --t1`. It omits background promotion
+and checks both tiers before warmup and after timing. Baseline and
+candidate took 987.85 and 1027.01 ms respectively, with a noisy paired
+ratio of 1.0006 [0.9088, 1.1479]. These are steady-state samples after
+the same 20,000 initial and 10 million untimed loop iterations. The
+T1 and T2 rows are separate runs, not paired across tiers.
+
+The [SBCL control](linked-poll-sbcl.csv) used `--signal sbcl` with
+the final image at offset zero. SBCL 2.6.10 (speed 3, safety 1,
+debug 0) took 684.40 ms versus 303.53 ms for EGCL, a paired ratio of
+0.4445 [0.4016, 0.4823]. Both used undeclared source. SBCL times
+varied substantially from the previous study. Use the paired EGCL
+rows above to assess this change.
