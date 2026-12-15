@@ -695,6 +695,49 @@ bytes added 12 bytes of skipped padding. At offset 48, AUTO fell to
 the original 21-block median. The machine was busy and wall times
 varied widely. Neither pilot establishes timing parity.
 
+## Automatic promotion on the Core Ultra 7 255H
+
+At revision `2a5b2507b` (the benchmark fix merged as #1062), run
+`python3 bench/adaptive.py build/paired.csv --cpu 3` on Linux x86-64
+with SBCL 2.6.10. The [462 samples](parity-255h.csv) cover 21 randomized
+blocks. The [archive](parity-255h.txt) records installed code hashes,
+profiles and disassemblies. All 168 AUTO processes promoted after two
+T1 calls. Across 9,058 timed AUTO calls there were zero exits. Separate
+recovery probes recorded 336 exits.
+
+Each cell shows the median paired time ratio and its 95% interval.
+Values below one favor AUTO. TYPED is the speed-3 SBCL control with
+type declarations and NOTINLINE. The named-call benchmark measures
+the benefit of guarded inlining against that explicit restriction.
+
+| Kernel | Entry offset | AUTO/SPEC wall | AUTO/SPEC CPU | AUTO/TYPED wall |
+|---|---:|---:|---:|---:|
+| ARITHMETIC | 0 | 0.965 [0.954, 0.971] | 0.966 [0.956, 0.969] | 0.953 [0.947, 0.963] |
+| ARITHMETIC | 16 | 0.947 [0.938, 1.069] | 0.948 [0.939, 1.052] | 0.965 [0.951, 0.991] |
+| ARITHMETIC | 32 | 0.965 [0.957, 0.971] | 0.964 [0.961, 0.973] | 0.956 [0.945, 0.964] |
+| ARITHMETIC | 48 | 0.963 [0.954, 0.965] | 0.963 [0.958, 0.966] | 0.953 [0.950, 0.957] |
+| NAMED | 0 | 0.768 [0.764, 0.773] | 0.768 [0.763, 0.770] | 0.351 [0.347, 0.354] |
+| NAMED | 16 | 0.788 [0.775, 0.794] | 0.790 [0.783, 0.793] | 0.366 [0.362, 0.368] |
+| NAMED | 32 | 0.769 [0.767, 0.774] | 0.769 [0.767, 0.774] | 0.349 [0.344, 0.354] |
+| NAMED | 48 | 0.774 [0.770, 0.781] | 0.773 [0.769, 0.779] | 0.351 [0.350, 0.358] |
+
+ARITHMETIC retired 10 instructions per element in both compilers. On
+NAMED, AUTO checks the binding on every iteration but shares the poll
+and loop control across four iterations, retiring 13 instructions per
+element versus 15 for SPEC. All placements beat the three SBCL controls
+on these two kernels. Both intervals against SPEC cross one for
+ARITHMETIC at offset 16, so the removal criterion remains unmet.
+
+At that offset AUTO used fewer cycles per element in all 21 pairs
+(AUTO/SPEC 0.970–0.974), yet lost seven pairs on CPU time. Dividing
+cycles by CPU nanoseconds gives 2.28–2.76 cycles/ns for AUTO and
+2.59–2.69 for SPEC. The effective clock rate varied enough to reverse
+the ranking. The data do not establish why the rate varied. Keep all
+samples and the original time criteria.
+
+Reproduce the analysis with `python3 bench/parity.py bench/arithmetic/parity-255h.csv`.
+The expected exit status is 1 for the inconclusive comparison.
+
 To reproduce the aligned pilot from the repository root, run
 `PYTHONPATH=bench python3 -c 'import adaptive as a; a.KERNELS=("ARITHMETIC",); a.run(a.Path("build/aligned.csv"), 2, 0)'`.
 The complete gate still uses the default two kernels and 21 blocks.
