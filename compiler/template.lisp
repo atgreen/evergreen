@@ -1421,7 +1421,7 @@
 (defun emit-borrowed-argument (c kind width args)
   ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
-  (ecase (if (consp kind) :packed kind)
+  (ecase (cond ((atom kind) kind) ((eq :instance (first kind)) :instance) (t :packed))
     (:packed (emit-borrowed-buffer c kind))
     (:rooted-cons
      ;; RSP is the aligned bottom of the fixed frame. The walker updates
@@ -1432,15 +1432,18 @@
     (:cons
      (assert (= 2 width))
      (octets c #x56 #x57 #x48 #x8d #x7c #x24 +list-tag+))
-    (:vector-call
+    ((:vector-call :instance)
      (assert (<= 1 width (length args)))
-     (when (oddp width) (octets c #x6a 0))
-     (loop for i downfrom (1- width) to 0 for reg = (aref args i) do
-       (when (>= reg 8) (octets c #x41))
-       (octets c (+ #x50 (logand 7 reg))))
-     (octets c #x6a (* 2 width) #x48 #xb8)
-     (little c (logior +simple-vector-layout+ (ash (+ 2 width) +size-shift+)) 8)
-     (octets c #x50 #x48 #x8d #x7c #x24 +heap-tag+)))
+     (let* ((instance (consp kind)) (words (+ width (if instance 1 2)))
+            (layout (if instance (second kind) +simple-vector-layout+)))
+       (when (oddp words) (octets c #x6a 0))
+       (loop for i downfrom (1- width) to 0 for reg = (aref args i) do
+         (when (>= reg 8) (octets c #x41))
+         (octets c (+ #x50 (logand 7 reg))))
+       (unless instance (octets c #x6a (* 2 width)))
+       (octets c #x48 #xb8)
+       (little c (logior layout (ash words +size-shift+)) 8)
+       (octets c #x50 #x48 #x8d #x7c #x24 (if instance +instance-tag+ +heap-tag+)))))
   (octets c #xb9 1 0 0 0))
 
 (defun emit-baseline (definition revision arity homes operations

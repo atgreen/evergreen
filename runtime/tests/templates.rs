@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_borrowed_instances(&files);
     check_borrowed_buffers(&files);
     check_inline_recovery(&files);
     check_grouped_inline(&files, "GROUP-INLINE", 4);
@@ -711,6 +712,56 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
     }
+}
+
+fn check_borrowed_instances(files: &HashMap<String, Vec<u8>>) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let mut calls = Vec::new();
+    for name in ["BOX-VIRTUAL", "BOX-BORROW"] {
+        let mut w = Window::reserve(3).unwrap();
+        let [ctor, reader] = ["BOX-CTOR", "BOX-READ"]
+            .map(|key| w.install(verify(&files[key]).unwrap()).unwrap());
+        w.bind(0, ctor).unwrap();
+        w.bind(1, reader).unwrap();
+        let caller = w.install(verify(&files["BOX-CALL"]).unwrap()).unwrap();
+        w.bind(2, caller).unwrap();
+        let obj = verify(&files[name]).unwrap();
+        let mut job = w.begin_compilation(2, caller, &[]).unwrap();
+        w.capture_linked_guards(&mut job, &obj).unwrap();
+        let hot = w.install_compilation(&job, obj).unwrap();
+        w.promote(job, hot).unwrap();
+        calls.push(
+            Decoder::new(64, w.text(hot).unwrap(), DecoderOptions::NONE)
+                .into_iter()
+                .filter(|i| i.mnemonic() == Mnemonic::Call)
+                .count(),
+        );
+        let args = [22, 44];
+        let got = unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(got, [44]);
+        assert_eq!(w.last_deopts, 0);
+
+        // Both guards must resume before allocation with the original arguments.
+        let swap = w.install(verify(&files["BOX-SWAP"]).unwrap()).unwrap();
+        w.bind(0, swap).unwrap();
+        let got = unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(got, [22]);
+        assert_eq!(w.last_deopts, 1);
+        w.bind(0, ctor).unwrap();
+        let escape = w.install(verify(&files["BOX-ESCAPE"]).unwrap()).unwrap();
+        w.bind(1, escape).unwrap();
+        let mut result = unsafe { w.invoke_values(hot, &args, Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 1);
+        let old = result[0];
+        w.conses.collect(&mut result, false).unwrap();
+        assert_ne!(result[0], old);
+        assert_eq!(
+            unsafe { w.invoke_values(reader, &result, None) }.unwrap(),
+            [44]
+        );
+    }
+    // NOTINLINE retains exactly one extra call, to the checked reader.
+    assert_eq!(calls[1], calls[0] + 1);
 }
 
 fn check_borrowed_buffers(files: &HashMap<String, Vec<u8>>) {
