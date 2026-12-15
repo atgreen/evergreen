@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Check Babel in two fresh Linux x86-64 REPLs using the pinned EGCL ports."""
+"""Check cold, cached and forced Babel loads on Linux x86-64 using the pinned EGCL ports."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,3 +45,21 @@ with tempfile.TemporaryDirectory() as home:
         elif files != cached:
             raise RuntimeError("Warm load changed the FASL cache")
         print(f"Babel {phase} passed in {time.monotonic() - start:.2f}s with {len(files)} FASLs", flush=True)
+
+    # Replay the package definitions from source in an already populated world.
+    rebuild = """(asdf:load-system :babel)
+(defparameter *original-package* (find-package :babel-encodings))
+(defparameter *original-symbol* 'babel:string-to-octets)
+(asdf:load-system :babel :force t)
+(eq *original-package* (find-package :babel-encodings))
+(eq *original-symbol* 'babel:string-to-octets)
+"""
+    result = subprocess.run([root / "target/release/egcl"], cwd=home, env=env,
+                            input=rebuild + source, text=True, capture_output=True, timeout=300)
+    prefix = ["T", "*ORIGINAL-PACKAGE*", "*ORIGINAL-SYMBOL*", "T", "T", "T"]
+    if result.returncode or result.stderr or result.stdout.splitlines() != prefix + expected[1:]:
+        raise RuntimeError("forced rebuild", result)
+    if not any(p.name == "gbk-map.fasl" and p.stat().st_mtime_ns != stamp
+               for p, stamp in cached.items()):
+        raise RuntimeError("Forced load did not rebuild Babel")
+    print("Babel forced rebuild preserved package and symbol identity", flush=True)

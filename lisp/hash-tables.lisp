@@ -102,6 +102,8 @@
 (defun %equalp-hash (key depth)
   (cond ((zerop depth) 17)
         ((characterp key) (char-code (char-upcase key)))
+        ;; Table equality ignores insertion order and storage identity.
+        ((%table-p key) (%table-count key))
         ((consp key) (%mix (%equalp-hash (car key) (1- depth))
                            (%equalp-hash (cdr key) (1- depth))))
         ((vectorp key)

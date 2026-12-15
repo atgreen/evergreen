@@ -310,7 +310,16 @@
            (plans (if publish (world-condition-plans w)
                       (append (session-compile-conditions s) (world-condition-plans w))))
            (defaults (cdr (assoc :default-initargs options))))
-      (when (assoc name plans) (error "Duplicate condition ~S" name))
+      ;; A fresh native compilation may shadow a loaded plan until LOAD
+      ;; publishes its replacement. Never change the live class layout.
+      (let ((old (cdr (assoc name plans))))
+        (when old
+          (unless (and (world-resident w) (session-native-file-p s)
+                       (not (assoc name (session-compile-conditions s)))
+                       (equal bases (condition-plan-parents old))
+                       (equal (mapcar (lambda (x) (if (consp x) (car x) x)) slots)
+                              (mapcar #'car (condition-plan-slots old))))
+            (error "Duplicate condition ~S" name))))
       (unless (and (symbolp name) (evenp (length defaults))
                    (= (length slots) (length (remove-duplicates slots :key
                                              (lambda (x) (if (consp x) (car x) x)))))

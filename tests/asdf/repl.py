@@ -1426,6 +1426,16 @@ egcl-fiber:*pinned-blocking-action*
 (progn (defmethod inspect-panel ((p panel)) 99) (funcall *saved-inspect* *panel*))
 """)
     assert output == ["T", "41", "41", "42", "*SAVED-INSPECT*", "100"], output
+    output = run("""(load "methods.fasl")
+(defparameter *old-panel* *panel*)
+(defparameter *panel-class* (find-class 'panel))
+(setf (panel-x *old-panel*) 23)
+(load "methods.fasl")
+(eq *panel-class* (class-of *old-panel*))
+(eq *panel-class* (find-class 'panel))
+(inspect-panel *old-panel*)
+""")
+    assert output == ["T", "*OLD-PANEL*", "*PANEL-CLASS*", "23", "T", "T", "T", "24"], output
     init = work / "initialize.lisp"
     shutil.copyfile(here.parent / "selfhost/initialize.lisp", init)
     assert run('(progn (compile-file "initialize.lisp") :compiled)') == [":COMPILED"]
@@ -1460,6 +1470,21 @@ egcl-fiber:*pinned-blocking-action*
 (list (boundp '+direct+) (symbol-value '+direct+))
 """)
     assert output == ["T", "(42 NIL T)", "(T 42 42 T T)", "T", "+DIRECT+", "(T 23)"], output
+    # Loading the same vector literal twice preserves the first object.
+    # A distinct payload in a separately compiled FASL must still fail.
+    for stem, last in (("original", 2), ("changed", 3)):
+        (work / f"{stem}.lisp").write_text(f"(defconstant +table+ #(1 {last}))")
+        assert run(f'(progn (compile-file "{stem}.lisp") :ok)') == [":OK"]
+    result = subprocess.run([binary], cwd=work, env=env, text=True, capture_output=True,
+                            timeout=30, input="""(load "original.fasl")
+(defparameter *saved* (symbol-value '+table+))
+(load "original.fasl")
+(eq *saved* (symbol-value '+table+))
+(load "changed.fasl")
+(eq *saved* (symbol-value '+table+))
+""")
+    assert result.returncode == 0 and "Incompatible redefinition" in result.stderr, result
+    assert result.stdout.splitlines() == ["T", "*SAVED*", "T", "T", "T"], result
     output = run("""(let ((v (make-array 4 :element-type '(unsigned-byte 8)
                             :initial-contents '(0 127 128 255))))
   (with-open-file (s "packed" :direction :output :element-type '(unsigned-byte 8))
