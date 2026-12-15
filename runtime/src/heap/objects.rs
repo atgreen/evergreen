@@ -44,7 +44,7 @@ pub(super) type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHash
 pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
-const COMPILER_NURSERY: usize = 8 << 20;
+pub(super) const COMPILER_NURSERY: usize = 8 << 20;
 const MIN_PROMOTION: usize = 32 << 20;
 const MAX_PROMOTION: usize = 128 << 20;
 pub(super) const WORDS_PER_CARD: usize = 512 / size_of::<usize>();
@@ -396,6 +396,7 @@ pub(crate) struct Objects {
     pub(super) dirty: HashSet<(usize, usize)>,
     pub(crate) slot_cards: SlotCards,
     pub(super) marking: bool,
+    pub(super) satb: super::g1::Deletions,
     prefer_old_writes: bool,
     compiler_promotion_budget: Option<usize>,
     pub(super) allocated: usize,
@@ -1026,6 +1027,7 @@ impl Objects {
         if remember {
             self.dirty.try_reserve(1).ok()?;
             self.dirty.insert((value, (index + first) / WORDS_PER_CARD));
+            self.satb.record(*field);
         }
         *field = new;
         Some(())

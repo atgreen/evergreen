@@ -323,6 +323,8 @@ impl ConsSpace {
         let old = self.tenured(v);
         let young = old.is_some() && (self.objects.marking || self.young_reference(new));
         let pair = if let Some(i) = old {
+            let Pair(a, d) = *self.old_pair(i);
+            self.objects.satb.record(if cdr { d } else { a });
             self.old_pair_mut(i)
         } else if let Some(i) = self.nursery(v) {
             &mut self.young[i]

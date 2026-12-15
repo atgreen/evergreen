@@ -3782,6 +3782,69 @@ fn check_layout_guard(bytes: &[u8]) {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_satb() {
+    // Isolate collector selection from the rest of the parallel test suite.
+    if std::env::var("EGCL_GC").as_deref() != Ok("g1-verify") {
+        assert!(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "native_satb"])
+                .env("EGCL_GC", "g1-verify")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    let files = fixtures();
+    for name in ["OCTET-STORE", "STORE-REF", "STORE-SLOT"] {
+        let mut w = Window::reserve(1).unwrap();
+        let base = w.install(verify(&files[name]).unwrap()).unwrap();
+        let hot = w
+            .install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
+            .unwrap();
+        for id in [base, hot] {
+            // Promote the large owner first. Its final field or outgoing
+            // structure lies beyond the first snapshot slice.
+            let last = 600_000;
+            let child = w.conses.vector(1, 84).unwrap();
+            let field = if name == "OCTET-STORE" {
+                child
+            } else {
+                w.conses.instance(FIRST_INSTANCE_LAYOUT, &[child]).unwrap()
+            };
+            let mut roots = [w.conses.vector(last + 1, 0).unwrap()];
+            assert!(w.conses.store_element(roots[0], last, field));
+            for _ in 0..2 {
+                w.conses.collect(&mut roots, false).unwrap();
+            }
+            let target = w.conses.element(roots[0], last).unwrap();
+            let (old, args) = if name == "OCTET-STORE" {
+                (target, vec![roots[0], last * 2, 0])
+            } else {
+                (w.conses.slot(target, 0).unwrap(), vec![target, 0])
+            };
+            assert_eq!(unsafe { w.invoke(id, &args) }.unwrap()[1], 0);
+            if name == "OCTET-STORE" {
+                assert_eq!(w.conses.element(roots[0], last), Some(0));
+            } else {
+                assert_eq!(w.conses.slot(target, 0), Some(0));
+            }
+            for _ in 0..3 {
+                w.conses.collect(&mut roots, false).unwrap();
+            }
+            assert_eq!(
+                w.conses.element(old, 0),
+                Some(84),
+                "{name} lost displaced edge"
+            );
+            w.conses.collect(&mut roots, true).unwrap();
+            assert_eq!(w.conses.element(old, 0), None);
+        }
+    }
+}
+
 fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
     use egcl_runtime::abi::{EXEC_SLOT_CARDS, EXEC_STORE_SLOT};
     use iced_x86::{Decoder, DecoderOptions, Register};
