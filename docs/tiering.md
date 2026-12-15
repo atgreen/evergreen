@@ -1920,3 +1920,31 @@ zero and rotating order for 16 rounds, median ns per iteration fell
 from 5.34 to 1.37 in T1 and 5.29 to 1.47 in T2. The paired T2 speedup
 ranged from 2.00x to 3.95x. This isolates the non-revocable loop at one
 code placement. It does not measure application speed or promotion.
+
+### Packed double arrays and x86-64 reductions
+
+A rank-one double-float array stores a header, a tagged length and one
+raw binary64 word per element. Layout 14 is a GC leaf. Tag version 5
+moves the first ordinary instance layout to 15. Rebuild old images and
+FASLs. AREF boxes the word for general Lisp use and SETF checks for a
+double before writing its payload. Displaced vectors share this storage.
+
+The x86-64 T2 compiler recognizes a counted reduction initialized with
+a double constant and accumulating the product of two declared array
+reads with + or -. For example,
+
+```lisp
+(defun dot (a b)
+  (declare (type (simple-array double-float (*)) a b))
+  (let ((sum 0d0))
+    (dotimes (i (length a) sum)
+      (incf sum (* (aref a i) (aref b i))))))
+```
+
+Each chunk checks both simple storage layouts and lengths, then runs
+up to 256 elements between polls. XMM0 holds the sum, XMM1 the product
+and XMM2 the previous sum. MULSD and ADDSD round separately. A nonfinite
+product necessarily gives a nonfinite sum. On such a result T2 restores
+the previous sum and executes the original checked loop starting at
+the current index. GC sees tagged halves and the index at chunk boundaries.
+The successful path allocates only the boxed return value.

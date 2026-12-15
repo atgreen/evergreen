@@ -67,7 +67,8 @@
   ;; The assigned frame also needs spill space above the Core homes.
   (when (> (core-function-homes core) (ash egcl.abi::+home-limit+ -1))
     (pack-local-homes core))
-  (let* ((machine (build-assigned-machine core id 1))
+  (let* ((core (or (lower-double-reduction core) core))
+         (machine (build-assigned-machine core id 1))
          (spills (assignment-spill-count (machine-function-assignment machine))))
     (when (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
       (error "Release definition ~D needs ~D homes and ~D spills"

@@ -449,7 +449,7 @@ slots. Assign each ID before following any edge, including backedges."
                             (if numbers (intern "%INTEGER-OPERATION" numbers) (make-symbol "UNUSED"))
                             (if streams (intern "%BIGNUM-TEXT" streams) (make-symbol "UNUSED"))))))
          (vector-functions (mapcar (lambda (name) (standard-name s name))
-                                   '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
+                                   '("VECTORP" "ARRAY-ELEMENT-TYPE" "UPGRADED-ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                      "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
          (control-operators
            (mapcar (lambda (name) (standard-name s name))
@@ -798,7 +798,7 @@ slots. Assign each ID before following any edge, including backedges."
            (vector-functions (operator-groups-vector-functions groups))
            (array-operators (operator-groups-array-operators groups))
            (control-operators (operator-groups-control-operators groups))
-           (notinline nil)
+           (double-arrays nil) (notinline nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
         (error "Unsupported native definition ~S" kind))
@@ -953,6 +953,8 @@ slots. Assign each ID before following any edge, including backedges."
                              (setf mode :bits))
                             ((and (not stringp) (equal value '(quote (unsigned-byte 8))))
                              (setf mode :octets))
+                            ((and (not stringp) (equal value (list 'quote (standard-name s "DOUBLE-FLOAT"))))
+                             (setf mode :doubles))
                             ((and (not stringp) (or (eq value t) (equal value '(quote t)))))
                             (t (setf mode :dynamic)
                                (push (cons key value) forms))))
@@ -965,7 +967,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (args (inputs (cons size (mapcar #'cdr ordered)) vars))
                         (homes (pairlis (mapcar #'car ordered) (cdr args)))
                         (initial (or (cdr (assoc :initial-element homes))
-                                     (constant (case mode ((:bits :octets) 0) (:string (code-char 0))))))
+                                     (constant (case mode ((:bits :octets) 0) (:doubles 0d0) (:string (code-char 0))))))
                         (contents (cdr (assoc :initial-contents homes)))
                         (fill (cdr (assoc :fill-pointer homes)))
                         (adjustable (cdr (assoc :adjustable homes))))
@@ -982,6 +984,7 @@ slots. Assign each ID before following any edge, including backedges."
                                          (or (cdr (assoc :element-type homes))
                                              (constant (ecase mode
                                                          (:fill t) (:octets '(unsigned-byte 8))
+                                                         (:doubles (standard-name s "DOUBLE-FLOAT"))
                                                          (:bits (standard-name s "BIT"))
                                                          (:string (standard-name s "CHARACTER")))))
                                          (or (cdr (assoc :displaced-to homes)) (constant nil))
@@ -1096,6 +1099,10 @@ slots. Assign each ID before following any edge, including backedges."
                               (dolist (name names)
                                 (let ((var (assoc name bindings)))
                                   (unless var (error "Unknown declared variable ~S" name))
+                                  (when (and (integerp (cdr var)) (consp spec)
+                                             (eq (car spec) (standard-name s "SIMPLE-ARRAY"))
+                                             (eq (second spec) (standard-name s "DOUBLE-FLOAT")))
+                                    (push (cdr var) double-arrays))
                                   (when (and fact (integerp (cdr var)))
                                     (push (cons (cdr var) fact) types)))))))))
              xs)
@@ -1552,7 +1559,9 @@ slots. Assign each ID before following any edge, including backedges."
                         (t (destructuring-bind (sequence) args
                              (let ((src (expr sequence vars)))
                                (if (eq op (standard-name s "LENGTH"))
-                                   (sequence-length src)
+                                   (if (and double-arrays (member (cdr (assoc sequence vars)) double-arrays))
+                                       (new :array-size src)
+                                       (sequence-length src))
                                    (new :array-size src))))))))
                ((eq (car x) 'setq)
                 ;; Keep SETQ a special operator. Lower through the same
@@ -1661,6 +1670,16 @@ slots. Assign each ID before following any edge, including backedges."
                              (emit :copy (cdr dst) src)
                              (when lift (push (list nil :update-cell (cdr dst)) ops))
                              (lexical-value (cdr dst))))))))
+               ;; Expose the standard two-argument numeric primitive when
+               ;; both inputs are declared double array reads. Keep generic
+               ;; error handling and respect explicit call boundaries.
+               ((and double-arrays (eq (car x) (standard-name s "*"))
+                     (= (length x) 3) (not (member (car x) (environment-notinline env)))
+                     (every (lambda (form)
+                              (and (consp form) (eq (car form) (standard-name s "AREF"))
+                                   (member (cdr (assoc (second form) vars)) double-arrays)))
+                            (cdr x)))
+                (apply #'checked-access :rational-product (inputs (cdr x) vars)))
                ((assoc (car x) numeric-primitives)
                 (let ((op (cdr (assoc (car x) numeric-primitives))))
                   (if (member op '(:words-double :make-complex :rational-divide :rational-product :real-compare :ash-right :u16le))

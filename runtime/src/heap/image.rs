@@ -252,7 +252,7 @@ impl ConsSpace {
                     STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
                         Object::String(PackedString(mapping.range(offset, n)?))
                     }
-                    OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
+                    OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
                         Object::PackedVector(mapping.range(offset, n)?)
                     }
                     DOUBLE_LAYOUT if count == 2 => {
@@ -358,7 +358,8 @@ mod tests {
         let nil_hash = h.identity_hash(h.nil()).unwrap();
         let closure = h.objects.closure(1234, cell, 42, 0x2003).unwrap();
         let octets = h.objects.octets(16, 0x17).unwrap();
-        let roots = [cell, vector, object, closure, octets, pinned, h.nil()];
+        let doubles = h.objects.doubles(3, cell as u64).unwrap();
+        let roots = [cell, vector, object, closure, octets, pinned, h.nil(), doubles];
         h.dump(
             &mut file,
             "same",
@@ -433,6 +434,12 @@ mod tests {
             panic!()
         };
         assert_eq!(v[1].0, [usize::from_ne_bytes([0x17; 8]); 2]);
+        let Object::PackedVector(d) = first.objects.get(a[7]).unwrap() else {
+            panic!()
+        };
+        // Raw payloads that look exactly like old cons pointers must not relocate.
+        assert_eq!(d[1].0, [cell; 2]);
+        assert_eq!(d[2].0, [cell, 0]);
         let young = first.cons(84, first.nil()).unwrap();
         assert!(first.store(a[0], false, young));
         assert!(first.store_element(a[1], 0, young));

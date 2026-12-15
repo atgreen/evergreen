@@ -386,6 +386,22 @@ impl Objects {
         )
     }
 
+    pub(crate) fn doubles(&mut self, len: usize, bits: u64) -> Option<usize> {
+        let count = u32::try_from(len).ok()?.checked_add(2)?;
+        let mut blocks = Vec::new();
+        let size = (count as usize).div_ceil(2);
+        blocks.try_reserve_exact(size).ok()?;
+        blocks.push(Block([
+            header(crate::abi::DOUBLE_VECTOR_LAYOUT, count).ok()? as usize,
+            len << 1,
+        ]));
+        blocks.resize(size, Block([bits as usize; 2]));
+        if len % 2 == 1 {
+            blocks[size - 1].0[1] = 0;
+        }
+        self.insert(Object::PackedVector(blocks.into_boxed_slice().into()))
+    }
+
     fn octet_len(words: &[Block]) -> Option<usize> {
         let (header, payload) = words.split_first()?;
         let [layout, length] = header.0;

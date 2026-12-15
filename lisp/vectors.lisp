@@ -77,7 +77,7 @@
 
 (defun %vectorp (v)
   (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
-      (simple-bit-vector-p v) (typep v '(vector (unsigned-byte 8)))))
+      (simple-bit-vector-p v) (typep v '(vector double-float)) (typep v '(vector (unsigned-byte 8)))))
 
 (defun %array-element-type (array)
   ;; Literal packing does not change the Lisp element type.
@@ -85,6 +85,7 @@
     (loop while (%vector-p v) do (setf v (%vector-storage v)))
     (cond ((simple-string-p v) 'character)
           ((simple-bit-vector-p v) 'bit)
+          ((typep v '(vector double-float)) 'double-float)
           ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
           (t (%require (simple-vector-p v)) t))))
 
@@ -104,12 +105,22 @@
               (<= 0 (second type)) (<= (third type) 255))
          (if (<= (third type) 1) 1 8))))
 
+(defun %upgraded-array-element-type (type &optional environment)
+  (declare (ignore environment))
+  (cond ((eq type 'double-float) 'double-float)
+        ((member type '(character base-char standard-char extended-char)) 'character)
+        ((eql (%storage-width type) 1) 'bit)
+        ((eql (%storage-width type) 8) '(unsigned-byte 8))
+        (t t)))
+
 (defun %typed-storage (size type initial supplied)
   ;; Select the same specialized backing stores and default fills as the
   ;; constant-type lowering. Every other element type upgrades to T, as
   ;; MAKE-ARRAY allows. Leave wrapping and contents to the caller.
   (let ((width (%storage-width type)))
-    (cond ((eql width 1)
+    (cond ((eq type 'double-float)
+           (make-array size :element-type 'double-float :initial-element (if supplied initial 0d0)))
+          ((eql width 1)
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
           ((eql width 8)
            (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))

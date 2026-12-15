@@ -189,6 +189,25 @@ with tempfile.TemporaryDirectory() as directory:
     assert forwarded == ["EMIT-MANY", "ROUTE-VALUES", "(1 2 3 4 5)", "NIL",
                          "(:ONE :TWO)", "(6 7 8 9)", "EMIT-MANY", "(:CHANGED)"], forwarded
 
+    assert run("""
+(defun dot (a b)
+  (declare (type (simple-array double-float (*)) a b)
+           (optimize (speed 3) (safety 0)))
+  (let ((sum 0d0))
+    (declare (type double-float sum))
+    (dotimes (i (length a) sum)
+      (incf sum (* (aref a i) (aref b i))))))
+(let ((v (make-array 513 :element-type 'double-float :initial-element 1.5d0)))
+  (setf (aref v 1) -2.5d0)
+  (list (typep v '(simple-array double-float (*))) (array-element-type v)
+        (upgraded-array-element-type 'double-float) (dot v v)))
+(let* ((type 'double-float)
+       (v (make-array 3 :element-type type :initial-contents '(1d0 2d0 3d0)))
+       (u (make-array 2 :element-type type :displaced-to v :displaced-index-offset 1)))
+  (setf (aref u 0) 4d0)
+  (list (aref v 1) (array-element-type u) (dot v v)))
+""") == ["DOT", "(T DOUBLE-FLOAT DOUBLE-FLOAT 1158.25d0)", "(4.0d0 DOUBLE-FLOAT 26.0d0)"]
+
     # Compiling a free reference must neither read the cell prematurely
     # nor turn a subsequent lexical binding into a special one.
     assert run("""

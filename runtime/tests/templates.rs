@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_double_arrays(&files);
     check_double_arithmetic(&files);
     check_double_recovery(&files);
     check_live_graph(&files);
@@ -716,6 +717,53 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_double_arrays(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::double_bits;
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let mut w = Window::reserve(3).unwrap();
+    let object = |name: &str| verify(&files[name]).unwrap();
+    let make = w.install(object("F64-VECTOR")).unwrap();
+    let write = w.install(object("F64-WRITE")).unwrap();
+    let base = w.install(object("F64-DOT")).unwrap();
+    let hot = w
+        .install_specialized(object("F64-DOT-HOT"), base, &[])
+        .unwrap();
+    let ops = Decoder::new(64, w.text(hot).unwrap(), DecoderOptions::NONE)
+        .into_iter()
+        .map(|i| i.mnemonic())
+        .collect::<Vec<_>>();
+    assert!(ops.contains(&Mnemonic::Mulsd) && ops.contains(&Mnemonic::Addsd));
+    for id in [base, hot] {
+        for n in [0, 1, 32, 255, 256, 257, 513] {
+            let x = w.conses.double(1.5).unwrap();
+            let y = w.conses.double(0.5).unwrap();
+            let a = unsafe { w.invoke_values(make, &[2 * n, x], None) }.unwrap()[0];
+            let b = unsafe { w.invoke_values(make, &[2 * n, y], None) }.unwrap()[0];
+            if n != 0 {
+                assert!(unsafe { w.invoke_values(write, &[a, 0, 2], None) }.is_err());
+                assert_eq!(
+                    unsafe { w.invoke_values(write, &[a, 2 * n - 2, y], None) }.unwrap(),
+                    [y]
+                );
+            }
+            let expected = if n == 0 { 0.0 } else { n as f64 * 0.75 - 0.5 };
+            let before = w.conses.object_bytes_since_gc();
+            let result = unsafe { w.invoke_values(id, &[a, b], None) }.unwrap()[0];
+            if id == hot {
+                assert_eq!(w.conses.object_bytes_since_gc() - before, 16);
+            }
+            assert_eq!(unsafe { double_bits(result) }, Some(expected.to_bits()));
+            let gc = unsafe { w.invoke_values(id, &[a, b], Some(&mut [])) }.unwrap()[0];
+            assert_eq!(unsafe { double_bits(gc) }, Some(expected.to_bits()));
+        }
+        let x = w.conses.double(f64::MAX).unwrap();
+        let a = unsafe { w.invoke_values(make, &[4, x], None) }.unwrap()[0];
+        let b = unsafe { w.invoke_values(make, &[2, x], None) }.unwrap()[0];
+        assert!(unsafe { w.invoke_values(id, &[a, b], None) }.is_err());
+        assert!(unsafe { w.invoke_values(id, &[b, b], None) }.is_err());
     }
 }
 
