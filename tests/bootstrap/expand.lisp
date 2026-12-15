@@ -62,7 +62,14 @@
         (validate-expansion w tree)
         (reject (cons tree foreign))
         (reject (cons tree (vector foreign))))
-      (dolist (n '(127 128 129 4096))
+      ;; An expanding CAR cycle must reach identity tracking before
+      ;; exhausting the stack. The rest of the form still gets checked.
+      (let ((nested (cons nil foreign)))
+        (setf (car nested) nested)
+        (reject nested)
+        (setf (cdr nested) nil)
+        (validate-expansion w nested))
+      (dolist (n '(127 128 129 4096 32767 32768 32769))
         (let* ((tail (list 1)) (prefix (make-list n :initial-element 7))
                (form (nconc prefix tail)))
           (setf (cdr tail) form)

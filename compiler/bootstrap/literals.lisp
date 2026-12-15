@@ -160,21 +160,22 @@ Edges are indices. Assign an index before traversing any children."
 
 (defun validate-expansion (world form)
   ;; Expansion needs the literal checks, but no wire IDs or snapshot.
-  ;; Spend a bounded number of pair visits without allocating a table.
-  ;; The budget is shared by both branches. Once exhausted, register
-  ;; every pair before descending, including any revisited prefix.
-  ;; Unusual literals still use the full graph encoder from the root.
-  (let ((remaining 128) (seen nil))
-    (labels ((walk (x)
+  ;; Scanning a long flat literal needs constant stack space. Limit
+  ;; nesting separately so a CAR cycle cannot consume the stack. Both
+  ;; limits switch the whole walk to identity tracking, including any
+  ;; shared branches or cycles back into the unchecked prefix.
+  (let ((remaining 32768) (seen nil))
+    (labels ((walk (x depth)
                (loop
                  (cond ((consp x)
-                        (if (zerop remaining)
-                            (progn
-                              (unless seen (setq seen (make-hash-table :test #'eq)))
-                              (when (gethash x seen) (return t))
-                              (setf (gethash x seen) t))
-                            (decf remaining))
-                        (unless (walk (car x)) (return nil))
+                        (cond (seen
+                               (when (gethash x seen) (return t))
+                               (setf (gethash x seen) t))
+                              ((or (zerop remaining) (zerop depth))
+                               (setq seen (make-hash-table :test #'eq))
+                               (setf (gethash x seen) t))
+                              (t (decf remaining)))
+                        (unless (walk (car x) (1- depth)) (return nil))
                         (setf x (cdr x)))
                        ((symbolp x)
                         ;; Validation needs membership, not the wire spelling.
@@ -186,7 +187,7 @@ Edges are indices. Assign an index before traversing any children."
                         (return t))
                        (t (return (or (integerp x) (characterp x)
                                       (typep x 'simple-string))))))))
-      (unless (walk form) (literal-graph world form))))
+      (unless (walk form 128) (literal-graph world form))))
   nil)
 
 (defun materialize-keyword (w name)

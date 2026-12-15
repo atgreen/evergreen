@@ -3661,3 +3661,42 @@ sizes were 1,883,146 bytes for SBCL and 11,346,574 bytes for EGCL.
 |---|---:|---:|---:|
 | Source build and load | 2538 ms | 3195 ms | 1.266 (1.219–1.295) |
 | Cached load | 240 ms | 285 ms | 1.193 (1.162–1.203) |
+
+## Hash lookups during macro expansion (eg2-ahi0)
+
+A Linux perf call graph on 527c930ef attributed 1,169 of 3,233 samples
+in %FIND-ENTRY to the validation walker, including 265 via SYMBOL-PACKAGE.
+The walker looks up cons identities to detect sharing and cycles, symbol
+identities to find packages, and package identities to check membership.
+MARK-LABEL accounted for another 332 samples. On a cached request,
+36 of 163 samples involved FIND-SYMBOL looking up names, with none under
+the validation walker. These diagnostic counts include startup. They
+come from separate fresh and cached processes with EGCL_PERF_MAP enabled
+and perf record -e cycles:u -g --user-callchains -c 150001 on CPUs 6,7.
+
+A long flat list uses a loop for its CDRs. Budget 32,768 pair visits
+across the entire expansion and at most 128 nested CAR traversals
+before tracking each cons by identity. Hitting either limit enables
+tracking for all remaining branches. Large flat literals such as Babel's
+GBK mapping can now pass validation without hashing every pair.
+The follow-up profile attributed 396 of 2,494 %FIND-ENTRY samples to
+validation, including 251 via SYMBOL-PACKAGE. Cached loads saw three
+validation samples out of 195. The general hash table and GC are unchanged.
+
+[Six release pairs](babel-validation-hash.csv) used the same machine,
+affinity and timing procedure as the idle safepoint experiment. The
+original ports generated a different strings.fasl in each comparison.
+The other 50 files matched after fingerprint normalization. For a
+separate control, sort the mapping keys in INSTANTIATE-CONCRETE-MAPPINGS
+as described above and run build_pair.py --pairs 6. All 51 normalized
+files must match in each control pair. Only the original ports contribute
+cached timings.
+
+| Request | Before median | After median | Paired after/before (95% interval) |
+|---|---:|---:|---:|
+| Source build and load | 3191 ms | 2998 ms | 0.936 (0.914–0.954) |
+| Cached load | 289 ms | 286 ms | 0.994 (0.983–1.023) |
+| Sorted source build and load | 3171 ms | 2994 ms | 0.942 (0.930–0.959) |
+
+All six sorted pairs matched. The source improvement survived the order
+control. The cached interval includes 1, so no cached win is established.
