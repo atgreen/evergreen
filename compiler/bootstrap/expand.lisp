@@ -46,6 +46,30 @@
       (error "Unavailable target symbol COMMON-LISP:~A" name))
     symbol))
 
+(defun resident-standard-name (s symbol)
+  ;; Only the resident session shares the compiled CL symbols. A private
+  ;; bootstrap world must resolve the name against its own package.
+  (if (world-resident (session-world s))
+      symbol
+      (standard-name s (symbol-name symbol))))
+
+(defun install-standard-name-transform (s package)
+  ;; Resolve literal names against the linker target. Keep the session
+  ;; argument in place and leave dynamic or unavailable names alone.
+  (let ((lookup (intern "STANDARD-NAME" package))
+        (resolved (intern "RESIDENT-STANDARD-NAME" package))
+        (cl (world-cl-package (session-world s))))
+    (setf (gethash lookup (session-compiler-macros s))
+          (lambda (form env)
+            (declare (ignore env))
+            (if (and (eq (car form) lookup) (= (length form) 3)
+                     (stringp (third form)))
+                (multiple-value-bind (symbol status) (find-symbol (third form) cl)
+                  (if (eq status :external)
+                      (list resolved (second form) (list 'quote symbol))
+                      form))
+                form)))))
+
 (defun known-constant-p (s form)
   (cond ((symbolp form)
          (or (keywordp form) (eq form t) (null form)

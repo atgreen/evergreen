@@ -2924,3 +2924,34 @@ request outside loading, 19,385 calls on each side took 157.24 ms
 and 20.34 ms of instrumented CPU respectively. List allocation charged
 to that marker fell from 11,251,584 bytes to zero. Each symbol and its
 name still require storage. Timings above exclude the probes.
+
+### Standard symbols in the resident compiler
+
+Compare 00195799f (including bignums) with that same revision plus
+the resident STANDARD-NAME transform. This experiment predates the
+independent GENSYM bignum fix. Use the same CPU 3, compiler_cost.py,
+babel_compare.py, SBCL 2.6.10-1.fc44 and paired percentile procedure
+as for binary numeric calls above. Other jobs shared this x86-64 Linux
+host. Each block used a random order and fresh processes.
+
+| Request | Before ms | After ms | SBCL ms | Ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| [100 definitions, 21 triples](standard-compile.csv) | 25.131 | 23.568 | 17.831 | 0.952 (0.930–0.987) |
+| [Clean Babel, 11 triples](babel-standard.csv) | 4094 | 3850 | 2074 | 0.952 (0.902–0.960) |
+| [Cached Babel, 11 triples](babel-standard.csv) | 282 | 272 | 182 | 1.007 (0.768–1.071) |
+
+The clean build and the larger synthetic compile improved. Cached
+loading is inconclusive. A separate verification used the sorted
+Babel encoding order described above. All 51 payloads after the 52-byte
+file header matched byte for byte, covering 779 actions and 1,056 native
+bodies. The timing runs use the ordinary pinned sources.
+
+For a separate count, instrument both disposable builds with --cpu
+--request --compiler --lower --allocations. Insert a dedicated marker
+at entry to STANDARD-NAME in compiler/bootstrap/expand.lisp. Increment
+one counter per innermost active phase in the request stage before
+normal timer dispatch, then return without changing the timer stack.
+On lower_cost.py's clean Babel request, total calls fell from 3,522,818
+to 962,967. Lowering went from 2,784,795 to 942,555 and expansion from
+680,073 to 15,816. These counts exclude startup. This probe measures
+lookup frequency only and was absent from the timing comparisons.
