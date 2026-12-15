@@ -293,6 +293,22 @@
   (save-body (pathname (second sb-ext:*posix-argv*)) "LITERAL-T2"
              (specialize core 1 1 nil)))
 
+(let* ((reader (test-core 1 2 '((1 :car 1 0) (2 :return 1))))
+       (caller (test-core 2 3 '((1 :cons 2 0 1) (2 :forward-call nil 0 2))))
+       (escape (test-core 1 1 '((1 :return 0)))))
+  (egcl.abi::save-test "PAIR-READ" 1 1 1 2 (core-function-operations reader))
+  (egcl.abi::save-test "PAIR-CALL" 2 1 2 3 (core-function-operations caller))
+  (egcl.abi::save-test "PAIR-ESCAPE" 3 1 1 1 (core-function-operations escape))
+  (assert (not (pair-reader-summary escape)))
+  (assert (not (pair-reader-summary (test-core 1 2 '((1 :poll) (2 :car 1 0) (3 :return 1))))))
+  (assert (not (pair-reader-summary (test-core 1 2 '((1 :car 1 0) (2 :return 0 1))))))
+  (dolist (name '("PAIR-VIRTUAL" "PAIR-BORROW"))
+    (when (equal name "PAIR-BORROW") (setf (core-function-notinline caller) '(2)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) name
+               (guarded-pair-reader caller 2 (lambda (id rev)
+                                               (assert (= id rev 1))
+                                               reader)))))
+
 (egcl.abi::save-test "OCTET-BUFFER" 304 1 2 3
                      '((1 :vector-call 2 :octets 0 1) (2 :return 2)))
 (let* ((leaf (test-core 2 3 '((1 :aref 2 0 1) (2 :return 2))))

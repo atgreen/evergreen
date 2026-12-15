@@ -117,6 +117,13 @@ fn publish(
 ) -> Result<(usize, usize), String> {
     let body = verify(bytes).map_err(load_error)?;
     let exits = body.frame_exits();
+    #[cfg(target_arch = "x86_64")]
+    let job = {
+        let mut ticket = job;
+        w.capture_linked_guards(&mut ticket, &body)
+            .map_err(load_error)?;
+        ticket
+    };
     let id = w.install_compilation(&job, body).map_err(load_error)?;
     w.promote(job, id).map_err(load_error)?;
     Ok((id, exits))

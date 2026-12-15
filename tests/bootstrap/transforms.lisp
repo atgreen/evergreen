@@ -54,6 +54,12 @@
                       "(defun f (x) (let* ((p (cons x nil)) (q p)) (values (car p) q)))"
                       "(defun f (x) (let ((p (cons x nil))) (eq p p)))"))
       (assert (member :cons (ops source))))
+    ;; Only the returning arm exposes the virtual pair. Repeated
+    ;; references on that arm must share a single materialization.
+    (let ((codes (ops "(defun f (x) (let ((p (cons x nil))) (if x (values p p) (car p))))")))
+      (assert (= 1 (count :cons codes)))
+      (assert (< (position :branch-nil codes) (position :cons codes)))
+      (assert (not (member :car codes))))
     ;; Known results bind directly into fresh homes. A cleanup or
     ;; shared label still needs a packet at the merge.
     (dolist (source '("(defun f () (car (tagbody start)))"

@@ -68,6 +68,37 @@ impl Window {
         Ok(job)
     }
 
+    /// Resolve guards against the original linked unit only. The worker
+    /// read immutable revision-one Core, never the current mutable slot.
+    /// Preserve the caller ticket and recheck every epoch at publication.
+    pub fn capture_linked_guards(
+        &self,
+        job: &mut Compilation,
+        obj: &Verified<'_>,
+    ) -> Result<(), LoadError> {
+        self.validate_compilation(job)?;
+        for (_, patch) in &obj.patches {
+            if let Destination::Expected(def, slot) = *patch {
+                let id = slot as usize;
+                let body = self.bodies.get(id).ok_or(LoadError::Stale)?;
+                if slot.checked_add(1) != Some(def)
+                    || body.specialized
+                    || body.metadata.definition != def
+                    || body.metadata.revision != 1
+                    || self.slot(slot)?.load(Ordering::Acquire) != self.callable(id)?
+                {
+                    return Err(LoadError::Stale);
+                }
+                let epoch = self.epochs[id].get();
+                if epoch == u64::MAX {
+                    return Err(LoadError::Stale);
+                }
+                job.bindings.entry(slot).or_insert((id, epoch));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn body_ticket(&self, baseline: usize) -> Result<Compilation, LoadError> {
         let body = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
         if body.specialized {

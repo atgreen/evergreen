@@ -162,9 +162,9 @@ that compute both fields still run in order.
 
 Every incoming definition in a group must be a fresh pair or another
 copy in the group. Replace one constructor above with an argument and
-the proof fails. A return of the object, capture, mutation, identity
-test or call with the object also keeps the entire group on the heap.
-That includes FFI calls. The analysis is local to one function.
+the proof fails. Capture, mutation, an explicit identity test and FFI
+calls keep the entire group on the heap. Terminal escapes and named
+calls have the additional proofs below.
 
 For rest lists, each slot names a suffix of the incoming packet. A copy
 preserves the offset and CDR advances it. All paths reaching a slot must
@@ -184,6 +184,93 @@ These rewrites precede both tiers' frame construction. GC, unwinding,
 deoptimization and OSR see ordinary tagged values. The INFERRED test in
 `tests/preview/extent.lisp` carries a projected pair through loop entry
 and repeated deoptimizations when arithmetic encounters a fraction.
+
+### Partial escape and deoptimization
+
+For a single constructor and immutable aliases, the compiler can delay
+allocation until a terminal use on one branch. For example,
+
+```lisp
+(defun partial (n step expose)
+  (let* ((p (cons step n)) (alias p) (sum 0))
+    (dotimes (i n) (setq sum (+ sum (car p))))
+    (if (eq expose 1) (values p alias sum) (+ sum (cdr alias)))))
+```
+
+The constructor becomes two field snapshots. CAR and CDR read the
+snapshots. The exposing arm builds one pair and shares it across all
+aliases. The other arm allocates nothing for the pair. Both T1 and T2
+use the rewritten Core. When a guard fails inside the loop, ordinary
+recovery moves restore the fields and T1 executes the materialization
+only if control reaches it. No raw address crosses a poll or OSR. A
+second escape site, mutable alias or unsupported observer prevents
+this transformation. A terminal call with local landing pads also
+keeps the heap allocation.
+
+### Guarded pair readers on x86-64
+
+`tests/preview/borrow.lisp` contains this example.
+
+```lisp
+(defun pair-fields (pair) (values (car pair) (cdr pair)))
+(defun borrow (x y) (let ((p (cons x y))) (pair-fields p)))
+```
+
+T2 checks fixed-arity wrappers that pass a fresh pair to a single
+named reader. The reader must take one argument, read its fields
+directly and return one to three field values. Copies of a field are
+allowed. Calls, polls, stores, address returns and other operations
+fail the proof. A single-result reader can be replaced by its field
+unless NOTINLINE applies. A multiple-result or NOTINLINE reader gets
+a real call with a temporary stack pair. Both paths guard the binding.
+
+```asm
+mov r11,[current_binding]
+cmp r11,[expected_callable]
+jne miss                   ; restore fields and resume T1 before CONS
+; Save this exact callable and load the fields into RDI and RSI.
+push rsi                   ; CDR
+push rdi                   ; CAR
+lea rdi,[rsp+1]            ; list tag
+mov ecx,1
+; Load and check the saved callable.
+call qword [rax+5]
+lea rsp,[rbp-30h]          ; discard pair before testing carry
+```
+
+The pair occupies 16 bytes below the fixed frame. No collecting point
+can run while the leaf sees its address. The ordinary indirect call
+map and stack restoration cover both return paths. A guard miss uses
+the original constructor, so a redefined callee can retain the pair.
+The owner checks the linked definition, revision, slot and epoch before
+publication. The worker only reads retained Core. Prebuilt release
+bodies without T1 fallback do not use this specialization.
+
+To inspect the generated code, run the following after building.
+
+```sh
+target/release/egcl-bootstrap --tier allocated --entry borrow \
+  --disassemble --script tests/preview/borrow.lisp
+EGCL_DUMP_PROMOTIONS=1 target/release/egcl-bootstrap --tier auto \
+  --trace --entry heat --script tests/preview/borrow.lisp 3000 --next 10
+```
+
+### Pair-reader measurements
+
+On one x86-64 Linux machine, the loop in `borrow.lisp` took a median
+8.90 ns per iteration on `ea79c06bb` and 6.85 ns with the stack call.
+Replacing `(borrow i n)` with `(reader i n)` gave 8.52 and 4.94 ns.
+The loop includes the addition and caller overhead. Each run pinned
+the script driver to CPU 2, used the auto command above with 3000
+warmup calls, then appended `--next 200000` thirteen times. Discard
+the first 200000-iteration run while HEAT promotes and divide each
+remaining `invoke-cpu-ns` by 200000. Both versions produced 19999900000.
+
+These small probes exercise the optimization on every iteration. An
+instrumented ordinary image reported no terminal pair materializations
+or guarded reader compilations while loading Babel from source or cache.
+The positive control `extent.lisp` triggered two materializations during
+compilation. No Babel speedup follows from the loop measurements.
 
 ### x86-64 allocation check
 
