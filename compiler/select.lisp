@@ -29,7 +29,7 @@
               (:x64 (typep value '(signed-byte 31)))
               (:arm64 (and (member op '(:add :sub))
                            (typep value '(unsigned-byte 11))))
-              (:s390x (typep value '(signed-byte 31))))
+              ((:s390x :aarch64) (typep value '(signed-byte 31))))
         (ash value 1)))))
 
 (defun guarded-operation-p (op)
@@ -51,7 +51,8 @@
                    :complex-real :complex-imag :double-low :double-high
                    :bits-single :single-bits :char-code :code-char :tag-test
                    :logand :ash-right))
-      (and (eq target :s390x) (member op '(:require-cons :character :string :literal :fixnum-test)))
+      (and (member target '(:s390x :aarch64))
+           (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
                         :array-size :svref)))))
@@ -68,9 +69,12 @@
        (make-machine-op :source inst :opcode :template :inputs inputs))
       ;; The guard compares through the reserved scratch (R11 or R8). Only its exit
       ;; consumes the frame recipe, so live values can span the hit.
-      ((and (member target '(:x64 :s390x)) (eq op :inline-guard))
+      ((and (member target '(:x64 :s390x :aarch64)) (eq op :inline-guard))
        (make-machine-op :source inst :opcode :template :inputs inputs
-                        :clobbers (if (eq target :s390x) '(:flags :r8) '(:flags :r11))))
+                        :clobbers (ecase target
+                                    (:s390x '(:flags :r8))
+                                    (:aarch64 '(:flags :x9))
+                                    (:x64 '(:flags :r11)))))
       ((and analysis (member op '(:single-add :single-mul)))
        (make-machine-op :source inst :opcode :template :inputs inputs :outputs outputs
                         :clobbers '(:flags :single-scratch)))
@@ -103,8 +107,8 @@
                           :inputs (if imm (list (first inputs)) inputs)
                           :outputs outputs :immediate imm
                           ;; Both are two-operand machines with a condition register.
-                          :tie (when (member target '(:x64 :s390x)) 0)
-                          :clobbers (when (member target '(:x64 :s390x)) '(:flags)))))
+                          :tie (when (member target '(:x64 :s390x :aarch64)) 0)
+                          :clobbers (when (member target '(:x64 :s390x :aarch64)) '(:flags)))))
       ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
@@ -142,7 +146,7 @@
                                       (:s390x '(:r2 :r8 :flags))
                                       (:x64 (if (eq op :ash-right) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
-                                      (:arm64 '(:x0 :x9 :flags))))))
+                                      ((:arm64 :aarch64) '(:x0 :x9 :flags))))))
       (t
        ;; Until selected individually, template operations consume and
        ;; produce canonical homes and can destroy every managed register.
@@ -169,7 +173,7 @@
     (nreverse runs)))
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums)
-  (check-type target (member :x64 :arm64 :s390x))
+  (check-type target (member :x64 :arm64 :s390x :aarch64))
   (let* ((sites (make-hash-table)) singles
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))

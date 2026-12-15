@@ -374,6 +374,8 @@ fn target_identity_and_literals() {
         // *FEATURES* names the architecture and byte order egcl runs on.
         Ok(if cfg!(target_arch = "s390x") {
             "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :S390X :64-BIT :BIG-ENDIAN)\n"
+        } else if cfg!(target_arch = "aarch64") {
+            "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :ARM64 :64-BIT :LITTLE-ENDIAN)\n"
         } else {
             "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :UNIX :LINUX :X86-64 :64-BIT :LITTLE-ENDIAN)\n"
         }),

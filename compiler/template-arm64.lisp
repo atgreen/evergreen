@@ -116,6 +116,11 @@
 (defun a64-sub (c rd rn rm) (a64 c (logior #xcb000000 (ash rm 16) (ash rn 5) rd)))
 (defun a64-adds (c rd rn rm) (a64 c (logior #xab000000 (ash rm 16) (ash rn 5) rd)))
 (defun a64-subs (c rd rn rm) (a64 c (logior #xeb000000 (ash rm 16) (ash rn 5) rd)))
+(defun a64-arithmetic (c op rd rn rm)
+  (ecase op
+    (:add (a64-add c rd rn rm))
+    (:sub (a64-sub c rd rn rm))
+    (:logand (a64-and c rd rn rm))))
 (defun a64-lsl (c rd rn s) (a64 c (logior #xd3400000 (ash (mod (- s) 64) 16) (ash (- 63 s) 10) (ash rn 5) rd)))
 (defun a64-lsr (c rd rn s) (a64 c (logior #xd340fc00 (ash s 16) (ash rn 5) rd)))
 (defun a64-asr (c rd rn s) (a64 c (logior #x9340fc00 (ash s 16) (ash rn 5) rd)))
@@ -206,6 +211,19 @@
   ;; LDR X16,[X28,#offset]; BLR X16. SP stays 16-byte aligned.
   (a64-ldr c 16 +a64-exec+ offset)
   (a64 c #xd63f0200))
+
+(defun a64-count-deopt (c)
+  ;; LDR X16; ADD X16,X16,#1; STR X16 on the execution's exit count.
+  (a64-ldr c 16 +a64-exec+ +exec-deopts+)
+  (a64-add-imm c 16 16 1)
+  (a64-str c 16 +a64-exec+ +exec-deopts+))
+
+(defun a64-far-branch (c kind target)
+  ;; ADRP X16,target; ADD X16,X16,#lo12; BR X16. The fixup names the
+  ;; ADRP. The pinned T1 body can lie beyond the reach of B.
+  (a64-reference c kind target #x90000010)
+  (a64 c #x91000210)
+  (a64 c #xd61f0200))
 
 (defun a64-pending (c transfer)
   ;; A helper left a pending transfer.
@@ -996,14 +1014,15 @@
 
 (defun emit-baseline-arm64 (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle leaves)
-  "Return an installable AArch64 object for the T1 templates."
-  (declare (ignore encoder layout))
+  "Return an installable AArch64 object for the T1 templates, or for
+stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
+  (declare (ignore layout))
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (or selected shuffle leaves (member *profile-t1* '(t :arithmetic)))
-    (error "The AArch64 T1 emitter does not support profiles or T2 yet"))
+  (when (member *profile-t1* '(t :arithmetic))
+    (error "The AArch64 T1 emitter does not support profiles yet"))
   ;; Heat counters only feed promotion, which AArch64 does not have yet.
   (let ((*profile-t1* nil)
         (c (make-body-code))
@@ -1044,9 +1063,15 @@
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
-               (let ((return (gensym)))
+               (let ((return (gensym)) (start nil))
                  (a64-ldr c 16 +a64-exec+ +exec-poll+)
                  (a64-cbz c 16 disabled)
+                 ;; Assigned T2 publishes register roots only on this slow
+                 ;; edge. The stores use X0 and X17; reload the helper so
+                 ;; its load directly precedes the arguments.
+                 (setf start (pc c))
+                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
+                 (unless (= start (pc c)) (a64-ldr c 16 +a64-exec+ +exec-poll+))
                  (a64-mov c 0 +a64-exec+)
                  (a64-mov c 1 +a64-fp+)
                  (a64-reference c 3 return #x10000002)    ; ADR X2,return
@@ -1056,7 +1081,8 @@
                  (a64-cbnz c 0 transfer)
                  ;; A slow allocation resumes before the bump. All tagged
                  ;; inputs are still in their collector-updated homes.
-                 (resume id 2))))
+                 (resume id 2)
+                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
       ;; Prologue: link the frame, then reserve the homes.
       (a64 c #xa9bf7bfd)                                 ; STP X29,X30,[SP,#-16]!
       (a64-mov c +a64-fp+ +a64-sp+)
@@ -1075,15 +1101,35 @@
             (a64-incoming c arity #'store-home)
             (loop for i from arity below homes
                   unless (eql i environment) do (store-home i +a64-zr+))))
+      (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
+            for replacement = (and selected (gethash id selected))
             for prior-maps = (body-code-calls c) do
         (check-type id (unsigned-byte 32))
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
         (resume id 0)
-        (case op
-          (:label (mark-label c (first operands)))
+        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
+        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+          (:leaf
+           (if (member op '(:add :sub))
+               (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
+               (funcall shuffle :leaf id c #'load-home #'store-home
+                        (list op operands bad-list bad-arity bad-number))))
+          (:inline-keep (assert shuffle))
+          (:inline-guard
+           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
+          (:selected
+           ;; Instruction selection proved these operations need no
+           ;; guard. The encoder reads and writes the same homes.
+           (assert (member op '(:add :sub :logand :aref :copy :constant)))
+           (funcall encoder replacement c #'load-home #'store-home))
+          (:label
+           (destructuring-bind (name) operands
+             (mark-label c name)
+             (when (and shuffle (member name landings))
+               (funcall shuffle :landing id c #'load-home #'store-home))))
           (:jump (a64-branch c :al (first operands)))
           (:constant
            (destructuring-bind (dst number) operands
@@ -1120,9 +1166,10 @@
              (store-home dst 0)))
           (:branch-eq
            (destructuring-bind (a b target) operands
-             (load-home 0 a)
-             (load-home 1 b)
-             (a64-cmp c 0 1)
+             (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+               (load-home 0 a)
+               (load-home 1 b)
+               (a64-cmp c 0 1))
              (a64-branch c :eq target)))
           (:branch-nil
            (destructuring-bind (src target) operands
@@ -1173,10 +1220,11 @@
            ;; The dominating signed test proved both tags and I < N.
            ;; Tagged N-I can span the entire unsigned word.
            (destructuring-bind (i n target) operands
-             (load-home 0 n)
-             (load-home 1 i)
-             (a64-sub c 0 0 1)
-             (a64-cmp-imm c 0 8)
+             (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
+               (load-home 0 n)
+               (load-home 1 i)
+               (a64-sub c 0 0 1)
+               (a64-cmp-imm c 0 8))
              (a64-branch c (if (eq op :short-group) :lo :hs) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
@@ -1191,10 +1239,12 @@
              (a64-branch c :ge done)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (load-home 0 a)
-             (load-home 1 b)
-             (a64-fixnum-pair c bad-number)
-             (a64-cmp c 0 1)
+             (unless (and shuffle
+                          (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+               (load-home 0 a)
+               (load-home 1 b)
+               (a64-fixnum-pair c bad-number)
+               (a64-cmp c 0 1))
              (a64-branch c (if (eq op :exit-ge) :ge :lt) done)))
           (:logand
            (destructuring-bind (dst a b &optional slot) operands
@@ -1248,29 +1298,30 @@
              (a64-branch c :vs slow)
              (store-home dst 0)))
           ((:single-add :single-mul)
-           (destructuring-bind (dst lhs rhs) operands
-             (let ((number (gensym)))
-               (load-home 0 lhs)
-               (load-home 1 rhs)
-               ;; The entire low word is the immediate single tag.
-               (a64-cmp-w-imm c 0 +single-tag+)
-               (a64-branch c :ne bad-number)
-               (a64-cmp-w-imm c 1 +single-tag+)
-               (a64-branch c :ne bad-number)
-               ;; The tagged word keeps the float bits in its high half.
-               (a64-lsr c 16 0 32)
-               (a64 c #x1e270200)                           ; FMOV S0,W16
-               (a64-lsr c 16 1 32)
-               (a64 c #x1e270201)                           ; FMOV S1,W16
-               (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
-               (a64 c #x1e260010)                           ; FMOV W16,S0
-               (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
-               (a64-branch c :vc number)
-               (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
-               (mark-label c number)
-               (a64-lsl c 0 16 32)
-               (a64-movk c 0 +single-tag+ 0)
-               (store-home dst 0))))
+           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+             (destructuring-bind (dst lhs rhs) operands
+               (let ((number (gensym)))
+                 (load-home 0 lhs)
+                 (load-home 1 rhs)
+                 ;; The entire low word is the immediate single tag.
+                 (a64-cmp-w-imm c 0 +single-tag+)
+                 (a64-branch c :ne bad-number)
+                 (a64-cmp-w-imm c 1 +single-tag+)
+                 (a64-branch c :ne bad-number)
+                 ;; The tagged word keeps the float bits in its high half.
+                 (a64-lsr c 16 0 32)
+                 (a64 c #x1e270200)                           ; FMOV S0,W16
+                 (a64-lsr c 16 1 32)
+                 (a64 c #x1e270201)                           ; FMOV S1,W16
+                 (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
+                 (a64 c #x1e260010)                           ; FMOV W16,S0
+                 (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
+                 (a64-branch c :vc number)
+                 (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
+                 (mark-label c number)
+                 (a64-lsl c 0 16 32)
+                 (a64-movk c 0 +single-tag+ 0)
+                 (store-home dst 0)))))
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
              (declare (ignore slot))
@@ -1361,7 +1412,8 @@
                (prepare 0))
              (check-type slot (unsigned-byte 32))
              (let ((tail (a64-overflow c inputs #'load-home)))
-               (loop for src in inputs for reg across args do (load-home reg src))
+               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+                 (loop for src in inputs for reg across args do (load-home reg src)))
                (a64-count c (length inputs))
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
@@ -1370,15 +1422,19 @@
                (ecase op
                  (:forward-call (assert (null dst)) (a64-epilogue c +status-normal+))
                  ((:save-call :save-invoke) (a64-capture c))
-                 ((:call :invoke) (store-home dst +arm64-results-0+))))))
-          ((:return :save-values)
+                 ((:call :invoke)
+                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
+                    (store-home dst +arm64-results-0+)))))))
+          ((:return :save-values :inline-publish)
+           (when (eq op :inline-publish) (assert shuffle))
            (assert (< (length operands) +count-limit+))
            (when (eq op :save-values) (prepare 0))
            (unless operands (a64-load-nil c 0))
            (result-tail (cdddr operands))
-           (loop for src in operands
-                 for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-                 do (load-home reg src))
+           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+             (loop for src in operands
+                   for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
+                   do (load-home reg src)))
            (a64-count c (length operands))
            (if (eq op :return)
                (a64-epilogue c +status-normal+)
@@ -1560,7 +1616,8 @@
                               (assert (eq (rest maps) prior-maps))
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1))))
+          (when (after-call-p contract point) (resume id 1)))
+        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))
       ;; Resolve symbols only after argument evaluation and packing. X7
@@ -1608,9 +1665,11 @@
               do (a64-cmp-imm c 0 i)
                  (a64-branch c :eq target)))
       (a64-epilogue c +status-transfer+)
+      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-arm64+
       *target-feature* :arm64
-      *machine-target* :arm64
+      ;; The EGC1 graph target. :ARM64 remains the A64-unit backend.
+      *machine-target* :aarch64
       *baseline-emitter* #'emit-baseline-arm64)

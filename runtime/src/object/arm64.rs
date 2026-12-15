@@ -46,6 +46,62 @@ const fn ldr(rt: u32, rn: u32, offset: u32) -> u32 {
     0xf9400000 | ((offset / 8) << 10) | (rn << 5) | rt
 }
 
+/// STR Xt,[Xn,#offset] with a scaled unsigned offset.
+const fn str(rt: u32, rn: u32, offset: u32) -> u32 {
+    0xf9000000 | ((offset / 8) << 10) | (rn << 5) | rt
+}
+
+/// Count a deoptimization: LDR X16; ADD X16,X16,#1; STR X16.
+const DEOPT: [u32; 3] = [
+    ldr(16, 28, EXEC_DEOPTS),
+    0x91000610,
+    str(16, 28, EXEC_DEOPTS),
+];
+/// LDR X17,[SP] and STR X17,[SP] carry a ranged frame's raw count.
+const COUNT_LOAD: u32 = 0xf94003f1;
+const COUNT_STORE: u32 = 0xf90003f1;
+/// ADD X16,X16,#lo12 and BR X16 after the ADRP of a far branch.
+const FAR_BRANCH: [u32; 2] = [0x91000210, 0xd61f0200];
+
+/// A frame exit from assigned T2 restores the T1 frame, counts the
+/// deoptimization and names the restored home count before branching
+/// to the pinned T1 resume: [LDR X17,[SP]] MOVZ X16,#SIZE/16; SUB
+/// SP,X29,X16,UXTX#4 [STR X17,[SP]] DEOPT; MOVZ X0,#HOMES; ADRP X16;
+/// ADD X16; BR X16. A ranged entry moves its raw count with the
+/// bracketed instructions. Returns the tagged extent in bytes.
+fn exit_extent(code: &[u32], at: usize, ranged: bool, homes: u32) -> Result<u32, LoadError> {
+    let span = exit_span(ranged);
+    let start = at.checked_sub(span).ok_or(LoadError::Resume)?;
+    let seq = &code[start..at];
+    if code[at] != 0x90000010 || code.get(at + 1..at + 3) != Some(&FAR_BRANCH) {
+        return Err(LoadError::Resume);
+    }
+    let (frame, deopt) = if ranged {
+        if seq[0] != COUNT_LOAD || seq[3] != COUNT_STORE {
+            return Err(LoadError::Resume);
+        }
+        (&seq[1..3], &seq[4..7])
+    } else {
+        (&seq[..2], &seq[2..5])
+    };
+    // MOVZ X0,#HOMES with no shift.
+    let marker = seq[span - 1];
+    if marker & 0xffe0_001f != 0xd280_0000 {
+        return Err(LoadError::Resume);
+    }
+    let count = (marker >> 5) & 0xffff;
+    let size = ((count + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    if count > homes || frame != [movz(16, size / 16), RESTORE] || deopt != DEOPT {
+        return Err(LoadError::Resume);
+    }
+    Ok(count * WORD)
+}
+
+/// Words from the start of a frame exit to its ADRP.
+fn exit_span(ranged: bool) -> usize {
+    if ranged { 8 } else { 6 }
+}
+
 /// MOVZ Xd,#imm16 with no shift.
 const fn movz(rd: u32, imm: u32) -> u32 {
     0xd2800000 | (imm << 5) | rd
@@ -62,6 +118,11 @@ pub(crate) fn relative_branch(insn: u32) -> bool {
     insn == 0x14000000
         || (insn & 0xff00_0010 == 0x5400_0000 && insn & 0x0f < 14 && insn & 0x00ff_ffe0 == 0)
         || (insn & 0xfe00_0000 == 0xb400_0000 && insn & 0x00ff_ffe0 == 0 && insn & 31 != 31)
+}
+
+/// CBZ X16 over a disabled poll.
+fn poll_skip(insn: u32) -> bool {
+    insn & 0xff00_001f == 0xb400_0010
 }
 
 /// ADR Xd with a zero immediate.
@@ -320,6 +381,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut symbol_calls = Vec::new();
+    let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -331,9 +393,27 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         end = pos + 4;
         let at = pos as usize / 4;
         let insn = code[at];
+        // An inline guard's expected callable immediately follows its
+        // slot load.
+        let expected = required_patch.take();
+        if expected.is_some_and(|pair| pair != (pos, kind)) || (kind == 6 && expected.is_none()) {
+            return Err(LoadError::Fixup);
+        }
         let local = value < len && value.is_multiple_of(4);
         let destination = match kind {
             0 if local && relative_branch(insn) => Destination::Local(value),
+            // Assigned leaves load a root into an allocatable register.
+            2 | 9 | 10
+                if insn & 31 != 0
+                    && ARM64_ROOT_MASK & (1 << (insn & 31)) != 0
+                    && root_load(&code, at, insn & 31) =>
+            {
+                match kind {
+                    2 => Destination::Symbol(value),
+                    9 => Destination::String(value),
+                    _ => Destination::Literal(value),
+                }
+            }
             // Roots load into X0 and go straight to a home.
             2 | 9 | 10 | FUNCTION_SLOT
                 if root_load(&code, at, 0) && home_store(&code[at + 2..], homes).is_some() =>
@@ -373,21 +453,62 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 Destination::Local(value)
             }
             // poll(exec, fp, pc) receives the exact mapped return address.
+            // Assigned T2 saves register roots after the CBZ and reloads
+            // the helper directly before the arguments.
             3 if adr(insn, 2)
                 && value == pos + 8
                 && at >= 4
                 && code[at - 2..at] == POLL_ARGS
-                && code[at - 4] == ldr(16, 28, EXEC_POLL)
-                && code[at - 3] & 0xff00_001f == 0xb400_0010
+                && (code[at - 3] == ldr(16, 28, EXEC_POLL)
+                    || (code[at - 4] == ldr(16, 28, EXEC_POLL) && poll_skip(code[at - 3])))
                 && code.get(at + 1) == Some(&BLR_X16)
                 && code.get(at + 2) == Some(&0xb5000000) =>
             {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
+            // Specialized exits restore canonical homes, count the
+            // deoptimization and resume the pinned T1 body.
+            4 if at >= 3
+                && code[at - 3..at] == DEOPT
+                && insn == 0x90000010
+                && code.get(at + 1..at + 3) == Some(&FAR_BRANCH) =>
+            {
+                Destination::Resume(value, Phase::Before, None)
+            }
+            // An inline guard loads the callee's slot into X9 and the
+            // pinned expected callable into X16, then compares them.
+            5 if root_load(&code, at, 9) && root_load(&code, at + 2, 16) => {
+                required_patch = Some((pos + 8, 6));
+                Destination::Slot(value)
+            }
+            6 if expected.is_some()
+                && root_load(&code, at, 16)
+                && code.get(at + 2) == Some(&0xeb10013f)
+                && code.get(at + 3).is_some_and(|&b| b == 0x54000001) =>
+            {
+                let Some((_, Destination::Slot(slot))) = patches.last() else {
+                    return Err(LoadError::Fixup);
+                };
+                Destination::Expected(value, *slot)
+            }
+            // Assigned frame exits restore the T1 frame and resume the
+            // pinned T1 body.
+            EXIT_BEFORE | EXIT_AFTER_CALL | EXIT_AFTER_POLL => {
+                let phase = match kind {
+                    EXIT_BEFORE => Phase::Before,
+                    EXIT_AFTER_CALL => Phase::AfterCall,
+                    _ => Phase::AfterPoll,
+                };
+                let extent = exit_extent(&code, at, ranged, homes)?;
+                Destination::Resume(value, phase, Some(extent))
+            }
             _ => return Err(LoadError::Fixup),
         };
         patches.push((pos, destination));
+    }
+    if required_patch.is_some() {
+        return Err(LoadError::Fixup);
     }
     // Every arity branch is local.
     for at in arity_branches {
@@ -399,7 +520,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     for &(pc, site) in &sites {
         let at = pc as usize / 4;
         let needed = match site {
-            Site::Poll => [at - 5, at],
+            Site::Poll if poll_skip(code[at - 5]) => [at - 5, at],
+            Site::Poll => [at, at],
             Site::Return => {
                 let s = result_start(at).ok_or(LoadError::Fixup)?;
                 [s - 1, s - 1]
@@ -517,6 +639,21 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if pending.next().is_some() {
         return Err(LoadError::Resume);
     }
+    // A frame exit belongs to the latest resume state before it, which
+    // must precede the complete exit sequence.
+    for (pos, dest) in &patches {
+        if let Destination::Resume(op, phase, Some(_)) = dest {
+            let i = resumes.partition_point(|r| r.pc <= *pos);
+            if i == 0
+                || resumes[i - 1].operation != *op
+                || resumes[i - 1].phase != *phase
+                || resumes[i - 1].pc as usize > *pos as usize - 4 * exit_span(ranged)
+                || resumes.get(i).is_some_and(|r| r.pc < pos + 12)
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+    }
     Ok(Verified {
         target: Target::LinuxArm64,
         metadata: Metadata {
@@ -595,6 +732,50 @@ mod tests {
         let resume = &v.metadata.resumes[0];
         assert!(!resume.direct_bind && !resume.live_results);
         assert!(matches!(v.patches[..], [(20, Destination::Local(28))]));
+    }
+
+    /// A body whose Before state for operation 1 leaves for T1 through
+    /// a frame exit naming HOMES restored homes.
+    fn exiting(homes: u32) -> Vec<u32> {
+        let mut text = body()[..6].to_vec();
+        text.extend([movz(16, 2), RESTORE]);
+        text.extend(DEOPT);
+        text.extend([movz(0, homes), 0x90000010]);
+        text.extend(FAR_BRANCH);
+        text.push(0xd65f03c0);
+        text
+    }
+
+    #[test]
+    fn frame_exits_restore_the_t1_frame() {
+        let fixups = [[20, 0, 60], [48, EXIT_BEFORE, 1]];
+        let bytes = object(&exiting(3), &fixups, &[[1, 0, 24]]);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(
+            v.patches[1],
+            (48, Destination::Resume(1, Phase::Before, Some(24)))
+        ));
+        // More homes than the body has, and a missing deoptimization count.
+        assert!(verify(&object(&exiting(4), &fixups, &[[1, 0, 24]])).is_err());
+        let mut uncounted = exiting(3);
+        uncounted[9] = 0x91000a10;
+        assert!(verify(&object(&uncounted, &fixups, &[[1, 0, 24]])).is_err());
+        // The exit belongs to a state that precedes the entire sequence.
+        assert!(verify(&object(&exiting(3), &fixups, &[[1, 0, 28]])).is_err());
+        assert!(verify(&object(&exiting(3), &fixups, &[[2, 0, 24]])).is_err());
+    }
+
+    #[test]
+    fn leaves_load_roots_into_allocatable_registers() {
+        // ADRP X1,root; LDR X1,[X1] keeps a symbol in an allocated register.
+        let mut text = body()[..6].to_vec();
+        text.extend([0x90000001, 0xf9400021, 0xd65f03c0]);
+        let bytes = object(&text, &[[20, 0, 32], [24, 2, 7]], &[[1, 0, 24]]);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(v.patches[1], (24, Destination::Symbol(7))));
+        // X9 is the scratch, outside the register bank.
+        text[6..8].copy_from_slice(&[0x90000009, 0xf9400129]);
+        assert!(verify(&object(&text, &[[20, 0, 32], [24, 2, 7]], &[[1, 0, 24]])).is_err());
     }
 
     #[test]

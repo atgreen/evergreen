@@ -63,8 +63,8 @@ const PAGE: usize = 4096;
 /// end of a little-endian 32-bit field. s390x RIL immediates count
 /// halfwords from the instruction start, two bytes before the field, in
 /// big-endian order. AArch64 fills the zero immediate of the word at
-/// FIELD: a branch or ADR, or an ADRP whose following LDR receives the
-/// low twelve bits.
+/// FIELD: a branch or ADR, or an ADRP whose following LDR or ADD
+/// receives the low twelve bits.
 fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), LoadError> {
     if cfg!(target_arch = "s390x") {
         let delta = target as i64 - (field as i64 - 2);
@@ -83,10 +83,13 @@ fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), L
             let pages = (target >> 12) as i64 - (field >> 12) as i64;
             let next = word(bytes.get(..8).ok_or(LoadError::Fixup)?, 4);
             let low = target as u32 & 0xfff;
-            if !(-(1 << 20)..1 << 20).contains(&pages) || !low.is_multiple_of(8) {
+            // ADD takes the byte offset; LDR scales it by the word.
+            let add = next & 0xffc0_0000 == 0x9100_0000;
+            if !(-(1 << 20)..1 << 20).contains(&pages) || !(add || low.is_multiple_of(8)) {
                 return Err(LoadError::Fixup);
             }
-            bytes[4..8].copy_from_slice(&(next | ((low / 8) << 10)).to_le_bytes());
+            let low = if add { low } else { low / 8 };
+            bytes[4..8].copy_from_slice(&(next | (low << 10)).to_le_bytes());
             let pages = pages as u32;
             insn | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5)
         } else if insn & 0x9f00_0000 == 0x1000_0000 {
