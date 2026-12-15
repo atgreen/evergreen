@@ -115,6 +115,17 @@
     (assert (globally-special-p s (sym "*LATE*")))
     (assert (equal (list (sym "*LATE*") (sym "*LATER*"))
                    (map 'list #'second (session-actions s))))
+    ;; Integer literals and computed definitions share the target
+    ;; constant table, including the EQL redefinition check.
+    (source "(defconstant +offset+ -17)
+             (defconstant +offset+ -17)
+             (defconstant +computed+ (+ +offset+ 19))")
+    (assert (eql -17 (gethash (sym "+OFFSET+") (session-constants s))))
+    (assert (eql 2 (gethash (sym "+COMPUTED+") (session-constants s))))
+    (assert (not (boundp (sym "+OFFSET+"))))
+    (assert (handler-case (progn (source "(defconstant +offset+ 0)") nil)
+              (error () t)))
+    (assert (eql -17 (gethash (sym "+OFFSET+") (session-constants s))))
     (dolist (bad '("(defvar t)" "(defparameter *missing*)" "(defvar :invalid 1)"
                    "(defvar car 1)" "(defconstant *late* 1)" "(defvar *bad* 1 2)"))
       (assert (nth-value 1 (ignore-errors (source bad)))))))

@@ -3282,3 +3282,41 @@ Some runs overlapped local tests.
 
 Both Babel intervals include 1. The large speedups apply to the
 sequence workloads above.
+
+### Integer constants in file compilation
+
+An integer already represents its target value. Against 0e087203f,
+skip building and calling a helper for each integer DEFCONSTANT
+initializer. The value still passes literal validation and the
+constant redefinition check. Computed forms keep their existing
+evaluation path.
+
+[Resident compiler timings](integer-constants.csv) use Linux x86-64,
+CPU 4, compiler_cost.py --constants BEFORE AFTER sbcl. Binary IDs
+follow command line order. The 21 randomized triples used fresh
+processes, the existing file warmup, and 0, 1, 20 or 100 integer
+definitions per file. Times include writing the FASL. Medians and
+paired ratios use the same 10,000-resample percentile intervals as
+above. Concurrent tests contributed noise. The empty-file control
+slowed slightly and its interval was particularly wide.
+
+| Definitions | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 0 | 0.217 | 0.228 | 0.031 | 1.029 (1.011–1.871) |
+| 1 | 0.387 | 0.281 | 0.128 | 0.710 (0.689–0.765) |
+| 20 | 4.878 | 1.182 | 0.770 | 0.336 (0.221–0.432) |
+| 100 | 16.288 | 6.415 | 2.658 | 0.383 (0.326–0.445) |
+
+[A repeat](integer-constants-repeat.csv) with --pairs 31 on CPU 5
+gave 16.97 to 6.41 ms for 100 definitions, paired ratio 0.392
+(0.324–0.423). The empty file took 0.217 and 0.234 ms, ratio 1.056
+(0.989–1.867). Neither workload estimates the change on ordinary DEFUNs.
+
+The [bootstrap comparison](integer-constants-bootstrap.csv) uses a
+different driver. As in tests/selfhost/run.sh, concatenate generated
+abi.lisp and tests/selfhost/bits.lisp. Run egcl-bootstrap --tier TIER
+--script FILE on CPU 3 in fresh processes, checking each result against
+SBCL. The ABI prefix alone contains 188 integer constants. Three pairs
+in each tier with randomized order (seed 2026) gave median wall times
+of 19.09 to 8.10 seconds in T1 and 21.50 to 9.79 seconds in allocated
+T2. These include starting SBCL and compiling the libraries.

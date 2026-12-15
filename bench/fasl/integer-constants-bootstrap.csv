@@ -1,0 +1,13 @@
+pair,tier,build,elapsed_ms
+0,T1,before,19090.658
+0,T1,after,8097.178
+0,allocated,after,9792.343
+0,allocated,before,21329.871
+1,allocated,before,21496.239
+1,allocated,after,10440.823
+1,T1,before,18757.793
+1,T1,after,8032.498
+2,T1,before,19763.03
+2,T1,after,8346.037
+2,allocated,after,9777.093
+2,allocated,before,22195.007
