@@ -841,3 +841,29 @@ SBCL used speed 3, safety 1 and debug 0. Its disassembly calls generic
 addition in %SIGNAL-TO-EXIT-CODE. The comparison includes the loop,
 dispatch and callee together. Only the EGCL before/after pairs above
 isolate the change in slot clearing.
+
+### Incoming argument registers
+
+Repeat the linked arithmetic leaf study above against 474228948 with
+the same CPU, placement controls and 21 pairs per placement. Each
+sample executes 300 million calls and returns 38400000007.
+
+| Entry mod 64 | Baseline median | Candidate median | Paired wall ratio (95% interval) |
+| --- | ---: | ---: | ---: |
+| [0](linked-entry-0.csv) | 309.10 ms | 301.89 ms | 0.9851 [0.9717, 0.9984] |
+| [16](linked-entry-16.csv) | 311.73 ms | 294.76 ms | 0.9443 [0.9338, 0.9510] |
+
+In the promoted UIOP leaf, entry used to store RDI at -8(RBP) and
+reload it into RBX. Replacing those instructions with a register move
+alone gave ratios of 0.9994 [0.9827, 1.0030] and 0.9669 [0.9606, 0.9844].
+With the allocation preference the test and add use RDI directly.
+The leaf shrinks from 143 to 129 bytes including recovery. The CSV
+code size measures the 326-byte caller, whose register choices also
+change. These timings cover both functions together. Placement matters
+and we did not collect hardware counters or allocation data.
+
+In a [separate comparison](linked-entry-sbcl.csv) with the optimized
+SBCL 2.6.10 configuration above, the median times were 572.17 ms for
+SBCL and 309.57 ms for EGCL. The median of paired ratios was 0.5100
+[0.4687, 0.5400]. This is the undeclared UIOP workload. The previous
+EGCL version already beat SBCL here.
