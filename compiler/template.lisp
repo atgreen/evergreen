@@ -1277,6 +1277,43 @@
             (body-code-return-masks c)))
     (after-call-p contract point)))
 
+(defun emit-integer-bits (c op operands transfer bad-number load-home store-home branch)
+  (ecase op
+    (:ash-right
+     (destructuring-bind (dst value count) operands
+       (let ((slow (gensym)) (done (gensym)))
+         (funcall load-home 0 value)
+         (funcall load-home 1 count)
+         (octets c #xf6 #xc1 +fixnum-mask+)
+         (funcall branch #x85 bad-number)
+         ;; A bignum dividend, or a negative or oversized count
+         ;; that SAR would mask, takes the exact helper.
+         (octets c #xa8 +fixnum-mask+)
+         (funcall branch #x85 slow)
+         (octets c #x48 #x83 #xf9 124)
+         (funcall branch #x87 slow)
+         ;; Shift the tagged dividend and clear the discarded bit.
+         (octets c #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe)
+         (funcall branch nil done)
+         (mark-label c slow)
+         (emit-integer-helper c 8 value count load-home branch transfer)
+         (mark-label c done)
+         (funcall store-home dst 0))))
+    (:logand
+     (destructuring-bind (dst a b &optional slot) operands
+       (let ((slow (gensym)) (done (gensym)))
+         (funcall load-home 0 a)
+         (funcall load-home 2 b)
+         (octets c #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+         (funcall branch #x85 slow)
+         (octets c #x48 #x21 #xd0)
+         (funcall branch nil done)
+         (mark-label c slow)
+         (emit-integer-helper c 7 a b load-home branch
+                              (numeric-miss c transfer slot a b +exec-type-error+))
+         (mark-label c done)
+         (funcall store-home dst 0))))))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers)
@@ -1649,40 +1686,8 @@
                  (branch #x85 bad-number)
                  (emit #x48 #x39 #xd0))
                (decision (if (eq op :exit-ge) #x8d #x8c) done id)))
-            (:ash-right
-             (destructuring-bind (dst value count) operands
-               (let ((slow (gensym)) (done (gensym)))
-                 (load-home 0 value)
-                 (load-home 1 count)
-                 (emit #xf6 #xc1 +fixnum-mask+)
-                 (branch #x85 bad-number)
-                 ;; A bignum dividend, or a negative or oversized count
-                 ;; that SAR would mask, takes the exact helper.
-                 (emit #xa8 +fixnum-mask+)
-                 (branch #x85 slow)
-                 (emit #x48 #x83 #xf9 124)
-                 (branch #x87 slow)
-                 ;; Shift the tagged dividend and clear the discarded bit.
-                 (emit #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe)
-                 (branch nil done)
-                 (mark-label c slow)
-                 (emit-integer-helper c 8 value count #'load-home #'branch transfer)
-                 (mark-label c done)
-                 (store-home dst 0))))
-            (:logand
-             (destructuring-bind (dst a b &optional slot) operands
-               (let ((slow (gensym)) (done (gensym)))
-                 (load-home 0 a)
-                 (load-home 2 b)
-                 (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
-                 (branch #x85 slow)
-                 (emit #x48 #x21 #xd0)
-                 (branch nil done)
-                 (mark-label c slow)
-                 (emit-integer-helper c 7 a b #'load-home #'branch
-                                      (numeric-miss c transfer slot a b +exec-type-error+))
-                 (mark-label c done)
-                 (store-home dst 0))))
+            ((:ash-right :logand)
+             (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))
             (:character
              (destructuring-bind (dst code) operands
                (emit-character c code)

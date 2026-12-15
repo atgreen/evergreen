@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 """Check T1 entry accounting, CLOS receiver identity and Linux perf metadata."""
+import argparse
 import os
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--release", action="store_true", help="require T2 for the entire saved unit")
+args = parser.parse_args()
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 with tempfile.TemporaryDirectory() as tmp:
     cwd = Path(tmp)
@@ -50,8 +54,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (magic, version, header, arch, pid, flags) == (0x4A695444, 1, 40, 62, p.pid, 0)
     start = header
     sizes = []
+    # The original linked unit is published before any dynamic helpers.
+    with binary.open("rb") as f:
+        f.seek(-16, 2)
+        offset, footer = struct.unpack("<Q8s", f.read(16))
+        assert footer == b"EGCLREP1"
+        f.seek(offset)
+        tag, _, _, _, _, linked = struct.unpack("<8s4QI", f.read(44))
+        assert tag == b"EGUNIT02" and linked > 0
+    frozen = 0
     for i, line in enumerate((cwd / "profile.map").read_text().splitlines(), 1):
         addr, size, name = line.split()
+        if i <= linked:
+            if args.release:
+                assert name.startswith("T2:"), (i, name)
+            frozen += 1
         op, length, ns, owner, tid, vma, address, n, index = struct.unpack_from("<IIQII4Q", dump, start)
         assert op == 0 and owner == pid and tid > 0 and ns >= stamp and index == i
         assert vma == address == int(addr, 16) and n == int(size, 16)
@@ -63,4 +80,5 @@ with tempfile.TemporaryDirectory() as tmp:
         stamp = ns
     assert start == len(dump) and len(sizes) == 2
     assert lines[3] == f"(:TIER 1 :INVOCATIONS 2 :CODE-BYTES {sizes[0]} :REASON :RESIDENT-BASELINE)"
+    assert frozen == linked, (frozen, linked)
     print(f"Matched {i} perf code records, redefinition, FASL counters and CLOS profiles")

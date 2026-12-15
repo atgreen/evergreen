@@ -51,6 +51,25 @@ The last command prints `42`. Copy `target/release/egcl` anywhere on a
 compatible system. The bundled session needs no source tree, separate core
 file or SBCL. After editing the source, run `make` again to rebuild.
 
+### Choose a build on x86-64 Linux
+
+| Command | Code bundled in `target/release/egcl` |
+|---|---|
+| `make` | Fast development build with T1 |
+| `make profile` | T1 with counters for automatic T2 promotion |
+| `make release` | All linked Lisp definitions compiled ahead of time with T2 |
+| `make packages` | Release build for the DEB, plus the source RPM |
+
+The release builder optimizes the resident compiler, libraries, ASDF,
+UIOP and REPL before saving the image. It uses no speculative type
+assumptions. A failed T2 compilation stops the build. New REPL
+definitions and later COMPILE-FILE calls still start with T1.
+
+Each build replaces the same executable. Plain `make` keeps an up-to-date
+binary. Use `make -B build` to force a return to the development build.
+To check a release build, evaluate
+`(egcl-ext:function-tier 'asdf:asdf-version)`. It returns `2`.
+
 ### Run your first Lisp function
 
 Run `make repl` from the checkout to build if needed and start the REPL.

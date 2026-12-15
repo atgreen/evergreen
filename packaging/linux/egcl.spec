@@ -32,7 +32,7 @@ This test build is intended for use with trusted code.
 export CARGO_HOME="$PWD/.cargo-home"
 export CARGO_NET_OFFLINE=true
 export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
-compiler/bootstrap/build-cold.sh --bundle
+compiler/bootstrap/build-cold.sh --bundle --release
 
 %install
 install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl

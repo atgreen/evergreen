@@ -892,9 +892,11 @@ fn execute(
         .chunks_exact(8)
         .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
         .collect::<Vec<_>>();
-    if input.word()? != 0 {
-        return Err("obsolete native unit with external FORMAT plans".into());
-    }
+    let precompiled_t2 = match input.word()? {
+        0 => false,
+        0x8000_0000 if can_save => true,
+        _ => return Err("obsolete native unit with external FORMAT plans".into()),
+    };
     let mut baseline = Vec::new();
     let mut variants = Vec::new();
     let mut names = Vec::new();
@@ -959,7 +961,7 @@ fn execute(
         (&mut local, (0..count).collect())
     };
     for (&id, name) in bodies.iter().zip(&names) {
-        w.name_body(id, name);
+        w.name_body(id, name, precompiled_t2);
     }
     for (symbol, slot, writer) in links {
         w.link_function(symbol, slot, writer).map_err(load_error)?;

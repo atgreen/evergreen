@@ -8,16 +8,19 @@
 EGCL := target/release/egcl
 IMAGE := build/compiler.cold
 SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" -o -name "*.rs" -o -name "*.S" \)) \
-           Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
+           compiler/bootstrap/build-cold.sh Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
 
 .DEFAULT_GOAL := build
-.PHONY: build profile repl test test-library test-bootstrap test-cold test-selfhost \
+.PHONY: build release profile repl test test-library test-bootstrap test-cold test-selfhost \
         test-preview test-asdf test-all lint packages s390x packages-s390x aarch64 packages-aarch64 android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
 
 build: $(EGCL) ## Build target/release/egcl with ASDF and UIOP (the default)
+
+release: ## Compile the bundled x86-64 REPL and all linked Lisp definitions with T2
+	compiler/bootstrap/build-cold.sh --bundle --release
 
 profile: ## Build target/release/egcl with T1 profiling for automatic T2 promotion
 	compiler/bootstrap/build-cold.sh --bundle --profile
@@ -51,7 +54,7 @@ lint: ## Run Clippy and check the generated library helper table
 	cargo clippy --release --locked --offline
 	sbcl --script compiler/bootstrap/library-helpers.lisp --check
 
-packages: $(EGCL) ## Build the x86-64 .deb and source RPM (see packaging/linux)
+packages: release ## Build the x86-64 .deb and source RPM (see packaging/linux)
 	packaging/linux/build.sh
 
 s390x: ## Cross-build target/s390x-unknown-linux-gnu/release/egcl (needs QEMU)

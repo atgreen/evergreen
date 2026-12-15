@@ -900,6 +900,8 @@ struct Body {
     start: usize,
     len: usize,
     specialized: bool,
+    // A saved T2 body owns its slot and has no speculative fallback.
+    precompiled_t2: bool,
     osr_baseline: Option<usize>,
     // A per-version invalidation word in the pinned RW guard suffix
     // and the same-revision T1 entry for future invocations.
@@ -1841,6 +1843,7 @@ impl Window {
             start,
             len: text.len(),
             specialized: baseline.is_some(),
+            precompiled_t2: false,
             osr_baseline: baseline,
             callable,
             metadata: obj.metadata,
@@ -1851,13 +1854,18 @@ impl Window {
         Ok(id)
     }
 
-    pub fn name_body(&mut self, id: usize, name: &str) {
+    pub fn name_body(&mut self, id: usize, name: &str, precompiled_t2: bool) {
         let Some(body) = self.bodies.get_mut(id) else {
             return;
         };
         if body.name.is_none() {
             body.name = Some(name.to_owned());
-            let tier = if body.specialized { "T2" } else { "T1" };
+            body.precompiled_t2 = precompiled_t2;
+            let tier = if body.specialized || precompiled_t2 {
+                "T2"
+            } else {
+                "T1"
+            };
             perf::publish(tier, name, self.text(id).unwrap());
         }
     }

@@ -34,7 +34,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sbcl
           cargo fetch --locked
-          compiler/bootstrap/build-cold.sh --bundle
+          make release
+          python3 tests/asdf/diagnostics.py --release
+          python3 tests/asdf/repl.py
           packaging/linux/build.sh deb
 
       - name: Install and test on Ubuntu
