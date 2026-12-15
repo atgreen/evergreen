@@ -2532,3 +2532,41 @@ files retained their timestamps. The median load ratio was 0.9778
 (95% bootstrap interval 0.7330–0.9982). Including the UTF-8 check,
 the ratio was 0.9773 (0.7343–0.9978). The wide intervals warrant
 caution about the size of the effect.
+
+### Simple-vector hash table pages
+
+The hash table library allocates its own directories and pages as
+simple vectors of T. Use SVREF for these, retaining AREF on external
+literal data and EQUALP keys. Return from %FIND-ENTRY on a match,
+preserving the previous offset used by REMHASH. In a Linux x86-64 T1
+jitdump the hit path returns three values directly in registers.
+Compared with 6f999e769, the EGCL-HASH package shrank from 71,179 to
+55,385 bytes of native code. %FIND-ENTRY fell from 4,160 to 2,671
+bytes and %GROW from 13,002 to 8,706.
+
+Run `taskset -c 3 python3 bench/fasl/hash_lookup.py BEFORE AFTER`
+with the two release binaries. Each fresh process populates an EQL
+table with 4,096 fixnum keys. Timed requests sum 1,048,576 hits or
+misses. Each includes one REPL call and the loop overhead. Check
+both sums, alternating which request runs first and randomizing the
+order of binaries within each of 21 pairs. Intervals are 95% paired
+bootstrap intervals for median after/before, with 10,000 resamples
+using Python Random(2026) separately per column.
+
+| Experiment | Hit median ms | Hit ratio | Miss median ms | Miss ratio |
+|---|---:|---:|---:|---:|
+| [Simple vectors and direct hit return](hash-lookup.csv) | 42.95 → 41.13 | 0.9576 (0.9511–0.9618) | 42.41 → 42.36 | 0.9965 (0.9930–1.0009) |
+| [Also return early on empty bucket](hash-empty-check.csv) | 42.78 → 41.43 | 0.9715 (0.9617–0.9751) | 42.32 → 42.41 | 1.0000 (0.9947–1.0039) |
+
+The second experiment skipped the entry directory lookup when the
+bucket was empty. It increased %FIND-ENTRY to 2,898 bytes without
+a measurable miss improvement, so we kept the first variant.
+
+[Seven clean Babel pairs](babel-hash-pages.csv) followed the known
+values procedure on CPU 3. Build medians were 5,171 and 5,226 ms.
+The paired ratio was 1.0106 (0.9987–1.0184), so a small slowdown is
+possible. [21 separate cached pairs](babel-hash-pages-cached.csv)
+using `loader_pair.py --babel` gave a load ratio of 0.9944
+(0.9904–0.9971) and 0.9937 (0.9905–0.9967) including first use.
+All 51 files retained their timestamps. The observed load improvement
+was about one millisecond.
