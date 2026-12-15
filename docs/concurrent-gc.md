@@ -12,13 +12,15 @@ python3 bench/g1.py
 Both experimental modes run an old-generation marker on a separate OS
 thread while Lisp executes. The verify mode also traces the current roots
 with the paused collector and asserts that no reachable old object is missing
-before sweeping. Expect extra pauses in this mode. Other platforms use the
+before sweeping. It also checks every live slot for stale forwarding keys
+before releasing an evacuated region. Expect extra pauses in this mode.
+Other platforms use the
 default collector. The modes share the native ABI and saved image format.
 
 Like [HotSpot G1](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html),
 EGCL uses snapshot-at-the-beginning marking and moves selected old objects
-during pauses. EGCL currently pays for an eager snapshot and scans the heap
-to repair references. It has no pause target. The existing restriction to
+during pauses. EGCL pays for an eager snapshot and builds an incoming
+reference index during that pause. It has no pause target. The existing restriction to
 one executing Lisp mutator per heap still applies.
 
 ## What happens during a cycle
@@ -83,11 +85,37 @@ drops. Choose at most one sealed region below half occupancy, preferring the
 fewest live bytes. Mapped image objects, large objects, old conses and other
 layouts remain outside this evacuation policy.
 
-After the minor collection, reserve and copy all destinations before
-changing any source. Abandon the move if staging fails. Forward aliases in
-roots, conses, traced slots, remembered owners and the hash side table.
-Repair indexes from the first moved owner before releasing source storage. This
-whole-heap repair can dominate a pause even when very few objects move.
+### Incoming references
+
+At the start of each epoch, record the members of every sealed region.
+Regions sealed later wait for the next epoch. While capturing the graph,
+record each old source that points to a member. For a cons, keep its
+tagged address. For a slot object, keep its tagged address and the
+header-relative 512-byte card number. A run of equal pointers can be
+one edge for marking but needs an entry for every card it spans.
+
+For example, if the first and last slots of a 1,024-element vector point
+into region R, moving R requires checking just the two affected cards
+in that vector. A write to a middle slot during the epoch can add a
+third card. Physical card collisions can produce extra candidates.
+
+Each intervening nursery collection and the closing minor record pointers
+while scanning promoted objects and changed cards. Remark also records
+changed conses before sweep resets their card bytes. Old source keys
+survive changes to owner ordinals. They are looked up in the heap, never
+dereferenced directly. A stale entry can cause extra scanning. A missing
+entry could lose a live pointer, so a failed reservation or exhaustion
+of the 32 MiB logical entry budget cancels old evacuation for this cycle.
+The membership maps and spare vector capacity are additional memory.
+
+Stage all destinations before changing any source. Abandon the move if
+staging fails. Forward roots, young survivors and the selected region's
+deduplicated incoming sources, including its own internal cycles. The
+old address index still locates moved owners until all slots have been
+repaired. Update hashes and remembered owner keys, then repair indexes
+from the first moved owner before releasing source storage. Only verify
+mode walks the entire heap to check the repair. Drop the incoming index
+at epoch end. Saved images contain no region addresses from the index.
 
 ## Measurement
 
@@ -95,7 +123,9 @@ Defining `EGCL_GC_TRACE` prints collector pause durations in microseconds
 to stderr in every mode. These exclude entry to the safepoint and root
 marshalling. G1 also reports graph capacity, worker elapsed time, join
 wait, remark, verifier, sweep, owner and card reindexing, candidate
-ranking and evacuation. Worker elapsed time overlaps Lisp. The combined
+ranking and evacuation. The `incoming_cards` count includes exact cons
+sources and logical slot cards visited during repair.
+Worker elapsed time overlaps Lisp. The combined
 `remark_sweep_us` includes verification when enabled. The separate
 `sweep_us` excludes `reindex_us` and includes destruction of dead storage.
 
@@ -127,7 +157,8 @@ loading Babel passed the UTF-8 round trip but triggered no old cycle.
 Snapshot capture and final remark both skip immediate values and keep
 one copy of consecutive references to the same object within each slot
 scan. The filter starts fresh for every owner. A reference from a live
-object must survive even if a dead object has the same last field. For example, a vector created
+object must survive even if a dead object has the same last field.
+For example, a vector created
 with `(make-array 4096 :initial-element pair)` has 4,096 edges to the
 same pair. Tracing it once reaches every object reachable through those
 edges. The verifier still follows every tagged field without these filters.
@@ -137,7 +168,7 @@ execution order across pairs and reports the median per-process sum for
 each phase. The verification run is separate from timed comparisons.
 The aliases variant uses 6,144 vectors of 4,096 elements and checks
 the contents and cycles of all 512 retained vectors. Only G1 emits the
-four phase counters. Missing counters contribute zero to the report.
+phase counters. Missing counters contribute zero to the report.
 
 ```sh
 taskset -c 6,7 python3 bench/g1.py --baseline "$BASELINE" --runs 6
@@ -161,3 +192,24 @@ marker wait fell from 149 to 49 ms. The builds had equal epoch counts
 Median old objects moved changed from 16 to 999 for integers and 1,925
 to 729 for aliases. These are end-to-end comparisons on synthetic
 payloads. They do not isolate the contribution of index maintenance.
+
+### Indexed repair (eg2-ryei)
+
+The same commands above compared the released #1153 binary with indexed
+repair on Linux x86-64. Two sets of six alternating pairs gave these
+medians, with workload order reversed for the second set. Snapshot and
+evacuation are cumulative milliseconds per process. Max is the largest
+single GC pause in each process, in milliseconds. Wall includes startup.
+
+| Payload | Build | Snapshot ms | Evacuation ms | Max ms | Wall s |
+|---|---|---:|---:|---:|---:|
+| Integers | #1153 | 84.8 / 107.6 | 68.0 / 72.1 | 30.2 / 37.8 | 0.942 / 1.060 |
+| Integers | Indexed | 102.8 / 108.1 | 11.9 / 14.0 | 26.5 / 29.5 | 0.916 / 0.988 |
+| Aliases | #1153 | 36.9 / 38.7 | 25.6 / 26.2 | 39.7 / 41.0 | 0.676 / 0.694 |
+| Aliases | Indexed | 66.3 / 66.6 | 13.2 / 12.9 | 34.1 / 34.4 | 0.687 / 0.695 |
+
+Both builds had the same median epoch and movement counts within each
+workload. The shorter evacuation pauses came at a cost during snapshot
+capture, especially on aliases. End-to-end time for aliases was flat to
+slightly slower. These are synthetic workloads, with visible run-to-run
+variation. The default collector still uses the original paused trace.
