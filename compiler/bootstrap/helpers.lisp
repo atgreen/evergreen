@@ -685,6 +685,10 @@
       (helper "DELETE-DUPLICATES" #'delete-duplicates)
       (helper "MAKE-SEQUENCE" #'make-sequence)
       (helper "CONCATENATE" #'concatenate)
+      ;; Compiler macros handle direct calls. A stored function such as
+      ;; LOOP's BY argument also needs the callable library entry.
+      (dolist (name (cons 'rest (append *ordinal-accessors* *composed-accessors*)))
+        (helper (symbol-name name) (symbol-function name)))
       (helper "NTH" #'nth)
       (helper "NTHCDR" #'nthcdr)
       (helper "STRING-EQUAL" #'string-equal)
