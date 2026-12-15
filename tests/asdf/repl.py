@@ -36,6 +36,21 @@ with tempfile.TemporaryDirectory() as directory:
         assert result.stdout.splitlines() == [f'"{expected}"', '"3.3.7"'], result
         assert not result.stderr, result
 
+    # An explicit suffix leaves the counter alone. Both direct calls
+    # and FUNCALL must update the caller's innermost dynamic binding.
+    counter = subprocess.run(
+        [standalone], cwd=work, env=env, text=True, capture_output=True,
+        input='(let ((*gensym-counter* 999)) '
+              '(let ((a (gensym "λ")) (b (gensym 999)) (c (funcall #\'gensym))) '
+              '(list (symbol-name a) (symbol-name b) (symbol-name c) '
+              '*gensym-counter* (symbol-package c) (eq b (gensym 999)))))\n'
+              '(let ((*gensym-counter* 0)) (list (symbol-name (gensym "")) '
+              '(let ((*gensym-counter* 10)) (symbol-name (gensym))) '
+              '(symbol-name (gensym))))\n',
+        check=True, timeout=10)
+    assert counter.stdout.splitlines() == [
+        '("λ999" "G999" "G1000" 1001 NIL NIL)', '("0" "G10" "G1")'], counter
+
     # Alternate register-only results with a scratch tail. Grow the
     # scratch vector while both kinds of saved results are suspended.
     packets = subprocess.run([standalone], cwd=work, env=env, text=True, input="""
