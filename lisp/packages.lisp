@@ -875,14 +875,30 @@
         ((vectorp x) 'vector)
         ((hash-table-p x) 'hash-table)
         ((packagep x) 'package)
+        ;; Standard instances name their class, registered structures
+        ;; their most specific type.
+        ((%array-p x) (list 'simple-array (array-element-type x) (array-dimensions x)))
+        ((%instance-p x) (class-name (class-of x)))
+        ((%structure-lineage x) (car (%structure-lineage x)))
         (t t)))
 
 (defun %user-homedir-pathname (&optional host)
   (%home-path (%getenv "HOME") host))
 
+;;; Gray streams live in user code loaded into the image. It installs a
+;;; dispatcher taking an operation keyword, the stream and arguments.
+;;; Native streams never reach it: each operation tries them first.
+(declaim (special egcl-ext:*gray-stream-dispatch*))
+(defun %gray-stream-p (x)
+  (let ((dispatch (%read-cell 'egcl-ext:*gray-stream-dispatch* nil)))
+    (and dispatch (funcall dispatch :streamp x))))
+
+(defun %gray (operation stream &rest args)
+  (apply (%read-cell 'egcl-ext:*gray-stream-dispatch* nil) operation stream args))
+
 (defun %streamp (x)
   (or (%input-p x) (%output-p x) (%two-way-stream-p x) (%synonym-stream-p x) (%echo-stream-p x)
-      (%concatenated-stream-p x) (%broadcast-stream-p x)))
+      (%concatenated-stream-p x) (%broadcast-stream-p x) (%gray-stream-p x)))
 
 (defstruct (%concatenated-stream (:constructor %join-inputs (streams)) (:copier nil))
   streams closed)
@@ -926,6 +942,7 @@
              ((%echo-stream-p stream) (%echo-stream-closed stream))
              ((%concatenated-stream-p stream) (%concatenated-stream-closed stream))
              ((%broadcast-stream-p stream) (%broadcast-stream-closed stream))
+             ((%gray-stream-p stream) (not (%gray :open-stream-p stream)))
              (t (error 'type-error :datum stream :expected-type 'stream)))))
 
 (defun %stream-endpoint (stream input &optional probe)
@@ -952,6 +969,10 @@
                      (or (%output-p stream) (%broadcast-stream-p stream))))
              (unless (or probe (%open-stream-p stream)) (error 'stream-error :stream stream))
              (return stream))
+            ((%gray-stream-p stream)
+             (cond ((%gray (if input :input-stream-p :output-stream-p) stream) (return stream))
+                   (probe (return nil))
+                   (t (error 'stream-error :stream stream))))
             ((not (%streamp stream)) (error 'type-error :datum stream :expected-type 'stream))
             (probe (return nil))
             (t (error 'stream-error :stream stream))))))
@@ -977,18 +998,20 @@
         ((%broadcast-stream-p stream) (setf (%broadcast-stream-closed stream) t))
         ((%concatenated-stream-p stream) (setf (%concatenated-stream-closed stream) t))
         ((%output-p stream) (%close-output stream))
+        ((%gray-stream-p stream) (return-from %close-wrapper (%gray :close stream)))
         (t (error 'type-error :datum stream :expected-type 'stream)))
   t)
 
 ;; Native output transfers are synchronous and flush before returning.
 ;; Resolve each destination so closed and rebound streams still signal.
-(defun %finish-output (&optional stream)
+(defun %finish-output (&optional stream (operation :finish-output))
   (let ((out (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-output*)) nil)))
-    (when (%broadcast-stream-p out)
-      (dolist (child (%broadcast-stream-streams out)) (%finish-output child))))
+    (cond ((%broadcast-stream-p out)
+           (dolist (child (%broadcast-stream-streams out)) (%finish-output child operation)))
+          ((%gray-stream-p out) (%gray operation out))))
   nil)
 
-(defun %force-output (&optional stream) (%finish-output stream))
+(defun %force-output (&optional stream) (%finish-output stream :force-output))
 
 (defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
   (mode :upcase)

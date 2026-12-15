@@ -121,7 +121,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (put (ash (ldb (byte 31 0) item) 1) (ldb (byte 32 31) item)))
                  ;; PATCH-NUMBER fills this edge before exposing its owner.
                  (number (put egcl.abi::+edge-nil+ 0))
-                 (t (let ((cell (gethash item (world-pathname-literals (session-world s)))))
+                 (t (let ((cell (pathname-literal (session-world s) item)))
                       (unless cell (error "Unsupported literal graph element ~S" item))
                       (edge cell))))))
       ;; Zero introduces a pair. A vector stores length + 1 so a
@@ -1030,7 +1030,7 @@ slots. Assign each ID before following any edge, including backedges."
                    ((or (consp value) (simple-vector-p value) (simple-bit-vector-p value)
                         (and helper-slot (or (hash-table-p value)
                                              (typep value '(vector (unsigned-byte 8)))))
-                        (gethash value (world-pathname-literals (session-world s))))
+                        (pathname-literal (session-world s) value))
                     ;; Native expanders keep the original objects in this heap.
                     (let* ((plan (unless helper-slot (cold-literal-plan s value #'patch-number)))
                            (home (new :literal (literal-root s (or plan value)))))
@@ -1076,7 +1076,18 @@ slots. Assign each ID before following any edge, including backedges."
                       spec)
                      (bounds (cons 'integer bounds))
                      ((type-test-form s spec nil :env env) nil)
+                     ;; An array of any rank carries no fact. Reject other
+                     ;; specifiers this compiler cannot interpret.
+                     ((array-spec-p spec) nil)
                      (t (error "Unsupported seed type ~S" spec)))))
+           (array-spec-p (spec)
+             (and (consp spec)
+                  (member (car spec) (list (standard-name s "ARRAY") (standard-name s "SIMPLE-ARRAY")))
+                  (<= (length spec) 3)
+                  (let ((dims (if (cddr spec) (third spec) '*)))
+                    (or (eq dims '*) (typep dims '(integer 0 7))
+                        (and (listp dims)
+                             (every (lambda (d) (or (eq d '*) (typep d '(integer 0 4294967293)))) dims))))))
            (special-names (xs)
              (remove-duplicates
               (loop for form in xs while (and (consp form) (eq 'declare (car form)))
@@ -1097,14 +1108,18 @@ slots. Assign each ID before following any edge, including backedges."
                         (when (eq (car decl) 'type)
                           (destructuring-bind (spec &rest names) (cdr decl)
                             (let ((fact (check-type-spec spec)))
+                              ;; A symbol macro, such as a WITH-ACCESSORS name,
+                              ;; or a special variable gets a free declaration.
                               (dolist (name names)
                                 (let ((var (assoc name bindings)))
-                                  (unless var (error "Unknown declared variable ~S" name))
-                                  (when (and (integerp (cdr var)) (consp spec)
+                                  (unless (or var (globally-special-p s name)
+                                              (eq :symbol-macro (second (variable-entry env name))))
+                                    (error "Unknown declared variable ~S" name))
+                                  (when (and var (integerp (cdr var)) (consp spec)
                                              (eq (car spec) (standard-name s "SIMPLE-ARRAY"))
                                              (eq (second spec) (standard-name s "DOUBLE-FLOAT")))
                                     (push (cdr var) double-arrays))
-                                  (when (and fact (integerp (cdr var)))
+                                  (when (and var fact (integerp (cdr var)))
                                     (push (cons (cdr var) fact) types)))))))))
              xs)
            (forms (xs vars)
@@ -1342,6 +1357,37 @@ slots. Assign each ID before following any edge, including backedges."
                (counted i count (second return) (list action) vars context)))
            (expr (source vars)
              (expanded-expr (expand-for-core source env) vars))
+           (md-array-library ()
+             ;; Only user code: the libraries and the compiler use
+             ;; rank-one arrays, and their images stay unchanged.
+             ;; Callable adapters for CL functions keep the native operation.
+             (let* ((w (session-world s)) (pkg (world-current w))
+                    (home (and pkg (gethash pkg (world-names w))))
+                    (base (if (consp name) (second name) name)))
+               (and home (eq pkg (gethash home (world-packages w)))
+                    (not (equal home "EGCL.XC"))
+                    (not (and (symbolp base) (eq (symbol-package base) (world-cl-package w))))
+                    (world-vector-package w))))
+           (md-dimensions-p (dims)
+             ;; True unless DIMS is known to be an integer or a singleton
+             ;; list, or is the checked temporary of MD-MAKE-ARRAY-FORM.
+             (cond ((integerp dims) nil)
+                   ((and (consp dims) (eq (car dims) 'quote))
+                    (let ((value (second dims)))
+                      (not (or (integerp value) (and (consp value) (null (cdr value)))))))
+                   ((and (symbolp dims) (get dims 'md-checked)) nil)
+                   (t t)))
+           (md-make-array-form (x)
+             (destructuring-bind (op dims &rest options) x
+               (if (and (consp dims) (eq (car dims) 'quote))
+                   (list* (intern "%MAKE-MD-ARRAY" (md-array-library)) dims options)
+                   (let ((temp (make-symbol "DIMENSIONS")))
+                     (setf (get temp 'md-checked) t)
+                     `(,(standard-name s "LET") ((,temp ,dims))
+                       (if (and (,(standard-name s "LISTP") ,temp)
+                                (not (and ,temp (,(standard-name s "NULL") (cdr ,temp)))))
+                           (,(intern "%MAKE-MD-ARRAY" (md-array-library)) ,temp ,@options)
+                           (,op ,temp ,@options)))))))
            (predicate-kind (x)
              (let ((name (call-name s x)))
                (unless (member name (environment-shadowed env))
@@ -1351,6 +1397,21 @@ slots. Assign each ID before following any edge, including backedges."
                ((and (consp x) (world-mop-package (session-world s))
                      (eq (car x) (standard-name s "DEFMETHOD")))
                 (expr (nested-method-form s x) vars))
+               ;; Arrays of rank other than one live in the vector library.
+               ((and (consp x) (eq (car x) (standard-name s "AREF"))
+                     (not (eql (length (cdr x)) 2)) (md-array-library))
+                (expr (cons (intern "%MD-AREF" (md-array-library)) (cdr x)) vars))
+               ((and (consp x) (member (car x) (list (standard-name s "ARRAY-TOTAL-SIZE")
+                                                     (standard-name s "ROW-MAJOR-AREF")))
+                     (md-array-library))
+                (expr (cons (intern (if (eq (car x) (standard-name s "ROW-MAJOR-AREF"))
+                                        "%MD-ROW-MAJOR-AREF" "%MD-TOTAL-SIZE")
+                                    (md-array-library))
+                            (cdr x))
+                      vars))
+               ((and (consp x) (eq (car x) (standard-name s "MAKE-ARRAY")) (cdr x)
+                     (md-array-library) (md-dimensions-p (second x)))
+                (expr (md-make-array-form x) vars))
                ;; OPEN sees no DEFTYPE at run time. Expand a quoted
                ;; element type here, as MAKE-ARRAY does.
                ((and (consp x) (eq (car x) (standard-name s "OPEN"))
@@ -1381,7 +1442,7 @@ slots. Assign each ID before following any edge, including backedges."
                ((or (integerp x) (null x) (typep x 'ratio) (typep x 'complex)
                     (typep x 'single-float) (typep x 'double-float))
                 (constant x))
-               ((and (atom x) (gethash x (world-pathname-literals (session-world s)))) (constant x))
+               ((and (atom x) (pathname-literal (session-world s) x)) (constant x))
                ((free-variable-p x) (special-read (symbol-index s x)))
                ((atom x) (error "Unknown seed expression ~S" x))
                ((eq (car x) *local-lambda*) (lift-lambda (cdr x) vars (second x)))
@@ -1637,6 +1698,25 @@ slots. Assign each ID before following any edge, including backedges."
                       (return-from expanded-expr
                         (vector-call (if (eq (car place) (standard-name s "SCHAR")) :schar-store :char-store)
                                      (list array index rhs) vars))))
+                  (when (and (consp place) (eq (car place) (standard-name s "ROW-MAJOR-AREF"))
+                             (md-array-library))
+                    (destructuring-bind (array index) (cdr place)
+                      (let ((a (gensym "ARRAY")) (i (gensym "INDEX")) (value (gensym "VALUE")))
+                        (return-from expanded-expr
+                          (expr `(,(standard-name s "LET*") ((,a ,array) (,i ,index) (,value ,rhs))
+                                  (,(intern "%MD-SET-ROW-MAJOR-AREF" (md-array-library)) ,a ,i ,value))
+                                vars)))))
+                  (when (and (consp place) (eq (car place) (standard-name s "AREF"))
+                             (not (eql (length (cdr place)) 2)) (md-array-library))
+                    ;; The array, then the subscripts, then the value.
+                    (let ((temps (loop for arg in (cdr place) collect (gensym "ARG")))
+                          (value (gensym "VALUE")))
+                      (return-from expanded-expr
+                        (expr `(,(standard-name s "LET*")
+                                (,@(mapcar #'list temps (cdr place)) (,value ,rhs))
+                                (,(intern "%MD-SET-AREF" (md-array-library))
+                                 ,(first temps) ,value ,@(rest temps)))
+                              vars))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "AREF")
                                                        (standard-name s "ROW-MAJOR-AREF")
@@ -1651,7 +1731,18 @@ slots. Assign each ID before following any edge, including backedges."
                                           (and helper-slot (gethash writer (session-helpers s))))
                                       (if (functionp slots) (funcall slots writer)
                                           (assoc writer slots :test #'equal)))))
-                      (unless slot (error "No writer for ~S" (car place)))
+                      ;; A writer defined later, such as a class accessor
+                      ;; in a following file, is found at run time.
+                      (unless slot
+                        (let ((temps (loop for arg in (cdr place) collect (gensym "ARG")))
+                              (value (gensym "VALUE")))
+                          (return-from expanded-expr
+                            (expr `(,(standard-name s "LET*")
+                                    (,@(mapcar #'list temps (cdr place)) (,value ,rhs))
+                                    (,(standard-name s "FUNCALL")
+                                     (,(standard-name s "FDEFINITION") ',writer)
+                                     ,value ,@temps))
+                                  vars))))
                       ;; Evaluate and save the place before evaluating the new value.
                       (let ((saved (loop for arg in (cdr place) collect (new :copy (expr arg vars)))))
                         (return-from expanded-expr

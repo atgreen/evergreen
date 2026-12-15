@@ -7,14 +7,32 @@
                     (:copier nil))
   storage fill adjustable capacity offset)
 
+;;; Arrays of rank other than one keep their elements in row-major
+;;; order in a rank-one STORAGE array. The native vector operations do
+;;; not apply to them; the array functions below dispatch on %ARRAY-P.
+(defstruct (%array (:constructor %new-md-array (dimensions storage)) (:copier nil)
+                   (:conc-name %md-))
+  dimensions storage)
+
 (defun %array-displacement (v)
+  (when (%array-p v) (return-from %array-displacement (values nil 0)))
   (if (and (%vector-p v) (%vector-offset v))
       (values (%vector-storage v) (%vector-offset v))
       (progn (array-total-size v) (values nil 0))))
 
 ;; Rank-one dimensions include storage beyond an active fill pointer.
 (defun %array-dimensions (v)
-  (list (array-total-size v)))
+  (if (%array-p v) (%copy-dimensions (%md-dimensions v)) (list (array-total-size v))))
+
+;; A fresh list in the same order. The vector library uses no sequence
+;; functions, so walk with CAR and CDR.
+(defun %copy-dimensions (list)
+  (let ((head (cons nil nil)))
+    (let ((last head))
+      (loop while list do
+        (let ((cell (cons (car list) nil)))
+          (setf (cdr last) cell last cell list (cdr list)))))
+    (cdr head)))
 
 (defun %bit (v i)
   (%require (bit-vector-p v))
@@ -85,7 +103,7 @@
 
 (defun %array-element-type (array)
   ;; Literal packing does not change the Lisp element type.
-  (let ((v array))
+  (let ((v (if (%array-p array) (%md-storage array) array)))
     (loop while (%vector-p v) do (setf v (%vector-storage v)))
     (cond ((simple-string-p v) 'character)
           ((simple-bit-vector-p v) 'bit)
@@ -143,10 +161,14 @@
   (%require (%character-type-p type)))
 
 (defun %adjustable-array-p (v)
-  (if (%vector-p v) (%vector-adjustable v) (progn (array-total-size v) nil)))
+  (cond ((%array-p v) nil)
+        ((%vector-p v) (%vector-adjustable v))
+        (t (array-total-size v) nil)))
 
 (defun %array-has-fill-pointer-p (v)
-  (if (%vector-p v) (if (%vector-fill v) t nil) (progn (array-total-size v) nil)))
+  (cond ((%array-p v) nil)
+        ((%vector-p v) (if (%vector-fill v) t nil))
+        (t (array-total-size v) nil)))
 
 (defun %fill-pointer (v)
   (%require (%vector-fill v)))

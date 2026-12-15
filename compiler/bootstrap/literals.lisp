@@ -119,7 +119,7 @@ Edges are indices. Assign an index before traversing any children."
                   (let* ((n (length x)) (edges (make-array n)))
                     (dotimes (i n) (setf (aref edges i) (visit (aref x i))))
                     (list :vector edges)))
-                 (t (let ((cell (gethash x (world-pathname-literals w))))
+                 (t (let ((cell (pathname-literal w x)))
                       (unless cell (error "Unsupported bootstrap literal type ~S" (type-of x)))
                       (list :pathname (map 'vector #'char-code (car cell))))))))
       (visit object)

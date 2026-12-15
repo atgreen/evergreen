@@ -875,7 +875,9 @@
                     (intern "%INPUT-DIRECTION" (world-input-package w)) (intern "%INPUT-CLOSED" (world-input-package w))
                     (intern "%OUTPUT-CLOSED" (world-stream-package w))
                     (intern "%OUTPUT-P" (world-stream-package w))
-                    (intern "%TABLE-VALUES" (world-hash-package w)))
+                    (intern "%TABLE-VALUES" (world-hash-package w))
+                    (intern "%INSTANCE-P" (world-mop-package w))
+                    (intern "%STRUCTURE-LINEAGE" (world-mop-package w)))
               (world-package-library w))
       (let ((pkg (world-package-library w)))
         (import (list (intern "%STREAM-ENDPOINT" pkg) (intern "%CLOSE-WRAPPER" pkg)
@@ -883,6 +885,19 @@
                 (world-input-package w))
         (import (list (intern "%INPUT-P" (world-input-package w)) (intern "%SEND-FILE" (world-input-package w)) (intern "%INPUT-BINARY" (world-input-package w)) (intern "%INPUT-MID-LINE" (world-input-package w))) (world-stream-package w))
         (import (intern "%STREAM-ENDPOINT" pkg) (world-stream-package w))
+        ;; Arrays of rank other than one belong to the vector library.
+        (let ((vector (world-vector-package w)))
+          (import (list (intern "%ARRAY-P" vector) (intern "%MD-TYPEP" vector)) (world-mop-package w))
+          (import (intern "%ARRAY-P" vector) pkg)
+          (import (list (intern "%ARRAY-P" vector) (intern "%MD-SAME-SHAPE" vector)
+                        (intern "%MD-STORAGE" vector))
+                  (world-sequence-package w)))
+        ;; The printer writes arrays of rank other than one.
+        (import (list (intern "%ARRAY-P" (world-vector-package w)) (intern "%MD-ROWS" (world-vector-package w)))
+                (world-stream-package w))
+        ;; Gray stream dispatch belongs to the package library.
+        (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-input-package w))
+        (import (list (intern "%GRAY-STREAM-P" pkg) (intern "%GRAY" pkg)) (world-stream-package w))
         ;; The printer reports conditions for ~A and names them for ~S.
         (import (list (condition-symbol s "%CONDITION-P") (condition-symbol s "%CONDITION-CLASSES")
                       (condition-symbol s "%REPORT"))

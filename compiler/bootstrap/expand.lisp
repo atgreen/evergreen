@@ -571,6 +571,42 @@
                                   (1+ (length (session-actions s)))))))
     (when loadp (record-action s form))))
 
+(defun runtime-registration-p (s name)
+  ;; Immediate registration needs the MOP helper of a running image.
+  (let ((mop (world-mop-package (session-world s))))
+    (and mop (gethash (intern name mop) (session-helpers s)) t)))
+
+(defun user-home-p (w name)
+  ;; NAME lives in a public package other than the compiler's own.
+  (let* ((pkg (symbol-package name)) (home (and pkg (gethash pkg (world-names w)))))
+    (and (world-mop-package w) home (eq pkg (gethash home (world-packages w)))
+         (not (equal home "EGCL.XC")))))
+
+(defun register-runtime-type (s form mode loadp)
+  ;; Run-time TYPEP and SUBTYPEP see a DEFTYPE from the REPL or a
+  ;; resident LOAD or COMPILE-FILE through a compiled expander, as with
+  ;; structures. Unsupplied optional and key parameters default to *.
+  (destructuring-bind (op name lambda-list &rest body) form
+    (declare (ignore op))
+    (let* ((w (session-world s))
+           (later (and loadp (world-resident w) (session-load-initializer s) t))
+           (now (and mode (runtime-registration-p s "%REGISTER-TYPE"))))
+      (when (and (or now later) (symbolp name) (user-home-p w name))
+        (let ((spec (gensym "SPEC")) (mode nil))
+          (process-top-level
+           s `(,(intern "%REGISTER-TYPE" (world-mop-package w)) ',name
+               (,(standard-name s "FUNCTION")
+                (lambda (,spec)
+                  (,(standard-name s "DESTRUCTURING-BIND")
+                   ,(loop for p in lambda-list
+                          collect (cond ((member p '(&optional &key)) (setf mode p) p)
+                                        ((member p lambda-list-keywords) (setf mode nil) p)
+                                        ((and mode (symbolp p)) (list p ''*))
+                                        (t p)))
+                   (if (consp ,spec) (cdr ,spec) nil)
+                   ,@body))))
+           now later))))))
+
 (defun process-top-forms (s forms mode loadp env)
   ;; A DECLAIM in a top-level PROGN or EVAL-WHEN is visible to its
   ;; following siblings, even before control returns to PROCESS-SOURCE.
@@ -668,10 +704,8 @@
          ;; COMPILE-FILE. Previews and bootstrap builds do not. The
          ;; library and compiler structures are never specializers.
          (let ((later (and loadp (world-resident w) (session-load-initializer s) t))
-               (now (and mode #+egcl t)))
-           (when (and (or now later) (world-mop-package w)
-                      (let ((home (public-package-name w (symbol-package name))))
-                        (and home (not (equal home "EGCL.XC")))))
+               (now (and mode (runtime-registration-p s "%REGISTER-STRUCTURE"))))
+           (when (and (or now later) (user-home-p w name))
              (let* ((mop (world-mop-package w))
                     (test (intern (format nil "%STRUCTURE-TEST-~D-~A"
                                           (incf (world-replacement-count w)) name)
@@ -725,8 +759,11 @@
       ((eq op (standard-name s "IN-PACKAGE"))
        (select-package w (string (second form)))
        (when loadp (record-action s form)))
+      ((eq op (standard-name s "DEFTYPE"))
+       (install-definition s form mode loadp)
+       (register-runtime-type s form mode loadp))
       ((member op (mapcar (lambda (name) (standard-name s name))
-                          '("DEFUN" "DEFMACRO" "DEFTYPE" "DEFCONSTANT" "DEFINE-COMPILER-MACRO"
+                          '("DEFUN" "DEFMACRO" "DEFCONSTANT" "DEFINE-COMPILER-MACRO"
                             "DEFINE-MODIFY-MACRO")))
        (install-definition s form mode loadp))
       (t

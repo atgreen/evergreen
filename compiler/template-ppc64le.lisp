@@ -534,8 +534,36 @@
         (ppc-pending c transfer)
         (ppc-cbz c 3 transfer))))                         ; zero means transfer
 
+(defun ppc-check-double (c reg failure)
+  ;; REG holds a boxed double-float, or branch to FAILURE. r14 is scratch.
+  (ppc-andi. c 14 reg 15)
+  (ppc-cmp-imm c 14 +heap-tag+)
+  (ppc-branch c :ne failure)
+  (ppc-layout c reg +heap-tag+ 14)
+  (ppc-cmpl-w-imm c 14 +double-layout+)
+  (ppc-branch c :ne failure))
+
+(defun ppc-box-raw-double (c transfer)
+  ;; r3 holds the raw binary64 payload. Pass its two halves as tagged
+  ;; words to the noncollecting constructor, above a fresh link area.
+  (let ((reserve (+ +ppc-frame-link+ 16)))
+    (ppc-sp-adjust c (- reserve))
+    (ppc c (ppc-md-form 3 14 0 32 0))                     ; CLRLDI r14,r3,32 (low half)
+    (ppc-sldi c 14 14 1)
+    (ppc-std c 14 +ppc-sp+ +ppc-frame-link+)
+    (ppc-srdi c 14 3 32)
+    (ppc-sldi c 14 14 1)
+    (ppc-std c 14 +ppc-sp+ (+ +ppc-frame-link+ +word+))
+    (ppc-addi c 5 +ppc-sp+ +ppc-frame-link+)
+    (ppc-load-constant c 4 +double-layout+)
+    (ppc-li c 6 2)
+    (ppc-mr c 3 +ppc-exec+)
+    (ppc-call-helper c +exec-instance+)
+    (ppc-sp-adjust c reserve)
+    (ppc-cbz c 3 transfer)))
+
 (defun ppc-vector-access (c op load-index failure
-                          &key strings store-word store-character load-byte logical)
+                          &key strings store-word store-character load-byte logical transfer)
   ;; Both vector layouts have a tagged length. No interior address
   ;; survives a poll. Only tagged writes need the remembered-set helper.
   (let ((words (gensym)) (done (gensym)))
@@ -555,10 +583,12 @@
         (:array-size
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
+         (if-layout +double-vector-layout+ words)
          (ppc-check-simple-string c failure))
         ((:svref :svstore) (ppc-branch c :al failure))
         (otherwise
-         (let ((octets (gensym)) (bits (gensym)))
+         (let ((octets (gensym)) (bits (gensym)) (doubles (gensym)))
+           (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (ppc-string-ref c load-index failure t) (ppc-branch c :al done))
@@ -611,6 +641,25 @@
                (progn
                  (ppc-array-payload c +octet-vector-layout+)
                  (ppc-array-tag c +octet-vector-layout+)))
+           (ppc-branch c :al done)
+           ;; Packed binary64 elements, eight bytes each. r12 is the
+           ;; tagged index 2I, so the byte offset is r12*4.
+           (mark-label c doubles)
+           (index)
+           (if load-byte
+               (progn
+                 (funcall load-byte)                      ; r4 = boxed double
+                 (ppc-sldi c 15 12 2)
+                 (ppc-add c 15 3 15)
+                 (ppc-addi c 15 15 (- 16 +heap-tag+))
+                 (ppc-check-double c 4 failure)
+                 (ppc-ld c 4 4 (- 8 +heap-tag+))
+                 (ppc c (ppc-d-form 62 4 15 0)))          ; STD r4,0(r15)
+               (progn
+                 (ppc-sldi c 14 12 2)
+                 (ppc-add c 14 3 14)
+                 (ppc-ld c 3 14 (- 16 +heap-tag+))
+                 (if transfer (ppc-box-raw-double c transfer) (ppc-branch c :al failure))))
            (ppc-branch c :al done))))
       (mark-label c words)
       (if (eq op :array-size)
@@ -633,17 +682,20 @@
        (ppc-compare-nil c 3)
        (ppc-branch c :eq failure))
       (:elements (ppc-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :bits :string)
+      ((:fill :octets :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 3 (first inputs))
        (ppc-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (when (eq mode :doubles)
+         (load-input 4 (second inputs))
+         (ppc-check-double c 4 failure))
        (when (member mode '(:octets :bits))
          (load-input 3 (second inputs))
          (ppc-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
        (when (eq mode :string)
          (load-input 3 (second inputs))
          (ppc-check-tag c +character-tag+ failure))
-       (ppc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
+       (ppc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5))
                         inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -780,8 +832,9 @@
         (:octet-vector (ppc-check-octet-vector c miss))
         (:string (ppc-unwrap-vector c) (ppc-check-simple-string c miss))
         (:simple-string (ppc-check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
-         (when (eq kind :bit-vector) (ppc-unwrap-vector c))
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
+          :double-vector)
+         (when (member kind '(:bit-vector :double-vector)) (ppc-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (ppc-check-tag c +heap-tag+ miss)
          (ppc-layout c 3 +heap-tag+)
@@ -790,6 +843,7 @@
                                 ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
                                 (:complex +complex-layout+)
                                 (:double-float +double-layout+)
+                                (:double-vector +double-vector-layout+)
                                 (:ratio +ratio-layout+)
                                 (:bignum +bignum-layout+)
                                 (:simple-vector +simple-vector-layout+)))
@@ -1556,7 +1610,8 @@
            (destructuring-bind (dst array index &optional failure) operands
              (declare (ignore failure))
              (load-home 3 array)
-             (ppc-vector-access c :aref (lambda () (load-home 12 index)) bad-list :strings t)
+             (ppc-vector-access c :aref (lambda () (load-home 12 index)) bad-list :strings t
+                                :transfer transfer)
              (store-home dst 3)))
           ((:char :schar)
            (destructuring-bind (dst owner index &optional failure) operands

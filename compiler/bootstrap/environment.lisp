@@ -342,6 +342,13 @@
 (defun octet-vector-type-p (s spec)
   (equal spec (list (standard-name s "VECTOR") '(unsigned-byte 8))))
 
+(defun user-code-p (s)
+  ;; The current package is public and not the compiler's: the private
+  ;; libraries and the compiler use rank-one arrays only.
+  (let* ((w (session-world s)) (pkg (world-current w))
+         (home (and pkg (gethash pkg (world-names w)))))
+    (and home (eq pkg (gethash home (world-packages w))) (not (equal home "EGCL.XC")))))
+
 (defun type-test-form (s spec object &key host env)
   ;; Return NIL to decline the entire rewrite, even for a nested type.
   ;; Host helpers operate on target syntax and session-local definitions.
@@ -366,6 +373,9 @@
                                  '*))
                     (shape (if (cddr parts) (third parts) '*))
                     (size (cond ((eq (car parts) (named "VECTOR")) shape)
+                                ;; User code may hold arrays of any rank,
+                                ;; which the run-time test recognizes.
+                                ((and (eq shape '*) (not host) (user-code-p s)) (decline))
                                 ((or (eq shape '*) (eql shape 1)) '*)
                                 ((and (consp shape) (null (cdr shape))) (first shape))
                                 (t (decline))))

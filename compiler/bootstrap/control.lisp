@@ -497,6 +497,17 @@
   (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))
+  ;; CLHS defines MULTIPLE-VALUE-SETQ as (VALUES (SETF (VALUES . VARS) FORM)),
+  ;; so symbol macros among VARS assign through their expansions.
+  (setf (gethash (standard-name s "MULTIPLE-VALUE-SETQ") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op vars value) form
+            (declare (ignore op))
+            (unless (and (listp vars) (every #'symbolp vars))
+              (error "Invalid MULTIPLE-VALUE-SETQ variables ~S" vars))
+            `(,(standard-name s "VALUES")
+              (,(standard-name s "SETF") (,(standard-name s "VALUES") ,@vars) ,value)))))
   ;; LOAD-TIME-VALUE evaluates FORM once, on first use, and keeps the
   ;; value in a private symbol cell. READ-ONLY-P is advisory.
   (setf (gethash (standard-name s "LOAD-TIME-VALUE") (session-macros s))

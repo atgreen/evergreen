@@ -215,11 +215,24 @@
     (install-conditionals s)
     (import (list (intern "%INPUT-P" inputs) (intern "%OUTPUT-P" streams)
                   (intern "%INPUT-DIRECTION" inputs) (intern "%INPUT-CLOSED" inputs) (intern "%OUTPUT-CLOSED" streams)
-                  (intern "%TABLE-VALUES" hashes)) packages)
+                  (intern "%TABLE-VALUES" hashes)
+                  (intern "%INSTANCE-P" mop) (intern "%STRUCTURE-LINEAGE" mop)) packages)
     (import (list (intern "%STREAM-ENDPOINT" packages) (intern "%CLOSE-WRAPPER" packages)
                   (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages) (intern "%EMBEDDED-ENTRY" packages)) inputs)
     (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
+    ;; Arrays of rank other than one belong to the vector library.
+    (import (list (intern "%ARRAY-P" library) (intern "%MD-TYPEP" library)) mop)
+    (import (intern "%ARRAY-P" library) packages)
+    (import (list (intern "%ARRAY-P" library) (intern "%MD-SAME-SHAPE" library)
+                  (intern "%MD-STORAGE" library))
+            sequences)
+    ;; The printer writes arrays of rank other than one.
+    (import (list (intern "%ARRAY-P" (world-vector-package w)) (intern "%MD-ROWS" (world-vector-package w)))
+            streams)
+    ;; Gray stream dispatch belongs to the package library.
+    (import (list (intern "%GRAY-STREAM-P" packages) (intern "%GRAY" packages)) inputs)
+    (import (list (intern "%GRAY-STREAM-P" packages) (intern "%GRAY" packages)) streams)
     (import (intern "%CLOSE-OUTPUT" streams) packages)
     ;; The printer reports conditions for ~A and names them for ~S.
     (import (list (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)
@@ -410,15 +423,24 @@
           (setf descriptors (package-descriptors w)
                 current-package (public-package-name w (world-current w))))
         ;; NTHCDR can signal TYPE-ERROR. Resolve its condition calls
-        ;; before deciding whether to load the condition library.
-        (loop for package in (list readers packages mop inputs numbers sequences conditions streams hashes library)
-              for text in (list (reader-library-source *reader-source* *syntax-source*) *package-source* *mop-source* *input-source* *number-source* *sequence-source* *condition-source* *stream-source* *hash-source* *vector-source*)
-              for ordinal from (1+ (length providers))
-              when (some (lambda (n) (and (symbolp n) (eq (symbol-package n) package))) names)
-              do (let ((current (world-current w)))
-                   (fresh-session)
-                   (with-input-from-string (input text) (source input ordinal nil package))
-                   (setf (world-current w) current))))
+        ;; before deciding whether to load the condition library. A later
+        ;; library can need an earlier one, as the vector library needs
+        ;; sequence and number functions, so repeat until none is added.
+        (let ((loaded nil))
+          (loop
+            (let ((progress nil))
+              (loop for package in (list readers packages mop inputs numbers sequences conditions streams hashes library)
+                    for text in (list (reader-library-source *reader-source* *syntax-source*) *package-source* *mop-source* *input-source* *number-source* *sequence-source* *condition-source* *stream-source* *hash-source* *vector-source*)
+                    for ordinal from (1+ (length providers))
+                    when (and (not (member package loaded))
+                              (some (lambda (n) (and (symbolp n) (eq (symbol-package n) package))) names))
+                      do (let ((current (world-current w)))
+                           (push package loaded)
+                           (setf progress t)
+                           (fresh-session)
+                           (with-input-from-string (input text) (source input ordinal nil package))
+                           (setf (world-current w) current)))
+              (unless progress (return))))))
       ;; A listing names the requested body, even when execution would
       ;; enter through a private package or condition initializer.
       (let* ((index (gethash (if inspect requested entry) slots))
