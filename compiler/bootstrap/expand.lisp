@@ -497,7 +497,11 @@
     (cond
       ((eq op (standard-name s "DEFCONSTANT"))
        (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
-       (let ((value (funcall (compile-helper s nil (list (first tail))))))
+       ;; Generated ABI files define hundreds of numeric constants.
+       ;; An integer already denotes its target value in either compiler.
+       (let* ((init (first tail))
+              (value (if (integerp init) init
+                         (funcall (compile-helper s nil (list init))))))
          (literal-graph (session-world s) value)
          (install-target-constant s name value)))
       ((eq op (standard-name s "DEFUN"))

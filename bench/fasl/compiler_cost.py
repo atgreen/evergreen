@@ -18,7 +18,9 @@ MEASURE = """(defun measure-file (n)
       (error "Compilation failed"))))"""
 
 
-def sample_text(case):
+def sample_text(case, constants=False):
+    if constants:
+        return "".join(f"(defconstant +probe-{i}+ {i})\n" for i in range(case))
     if isinstance(case, int):
         return "".join(f"(defun probe-{i} (x) (+ x {i + 1}))\n" for i in range(case))
     # Each comment line has 64 UTF-8 bytes, including its terminator.
@@ -28,7 +30,7 @@ def sample_text(case):
     return (";" + payload + "\n") * 1024
 
 
-def measure(binary, order):
+def measure(binary, order, constants=False):
     cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"] if binary == "sbcl" else [
         Path(binary).resolve()]
     with tempfile.TemporaryDirectory() as tmp:
@@ -40,7 +42,7 @@ def measure(binary, order):
                 source.write_text("(defun warmup (x) (+ x 1))\n")
                 request(p, "(measure-file 1)", "T")
                 for n in order:
-                    source.write_bytes(sample_text(n).encode("utf-8"))
+                    source.write_bytes(sample_text(n, constants).encode("utf-8"))
                     output.unlink()
                     repeats = 10 if n in (0, 1, "empty") else 3
                     ms = request(p, f"(measure-file {repeats})", "T")
@@ -56,8 +58,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="+", help="paths to EGCL binaries or sbcl")
     parser.add_argument("--pairs", type=int, default=21)
-    parser.add_argument("--source", action="store_true",
-                        help="compile empty and 64 KiB comment files to isolate source costs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--constants", action="store_true", help="compile integer DEFCONSTANT forms")
+    mode.add_argument("--source", action="store_true",
+                      help="compile empty and 64 KiB comment files to isolate source costs")
     args = parser.parse_args()
     cases = ["empty", "ascii", "mixed"] if args.source else [0, 1, 20, 100]
     rng = random.Random(690)
@@ -66,6 +70,6 @@ if __name__ == "__main__":
     for sample in range(args.pairs):
         order = rng.sample(cases, len(cases))
         for i in rng.sample(range(len(args.binary)), len(args.binary)):
-            for row in measure(args.binary[i], order):
+            for row in measure(args.binary[i], order, args.constants):
                 writer.writerow([sample, i, *row])
             sys.stdout.flush()
