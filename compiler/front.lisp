@@ -261,6 +261,26 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defstruct local-target push depth exits keep)
 
+(defun forward-local-results (ops)
+  ;; Walk backwards so only forward jumps through labels can qualify.
+  ;; Any effect, including a poll or cleanup, stops propagation. Keep
+  ;; shared landing pads for predecessors that still carry a packet.
+  (let ((labels (make-hash-table)) (returning nil) (result nil))
+    (dolist (op (nreverse ops) result)
+      (case (second op)
+        (:label (when returning (setf (gethash (third op) labels) t)))
+        (:jump (setf returning (gethash (third op) labels)))
+        (:return-saved (setf returning t))
+        ((:save-values :save-call)
+         (when returning
+           (setf (second op) (if (eq (second op) :save-values) :return :forward-call))
+           ;; No other path can enter an unlabeled successor.
+           (when (member (second (car result)) '(:jump :return-saved))
+             (pop result)))
+         (setf returning nil))
+        (otherwise (setf returning nil)))
+      (push op result))))
+
 (defun lower-local-exits (ops)
   ;; Only run on freshly lowered code, before home reuse. Each target has
   ;; a private home. LIFT-LAMBDA closes over it by consing the token into
@@ -328,7 +348,7 @@ slots. Assign each ID before following any edge, including backedges."
             ((:combine-values :invoke-packet)
              (when depth (setf depth (1+ (- depth arg))))))))
       (assert (null stack))
-      (delete-if-not #'second ops))))
+      (forward-local-results (delete-if-not #'second ops)))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
