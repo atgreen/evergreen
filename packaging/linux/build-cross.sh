@@ -5,17 +5,20 @@
 # Package a cross-built egcl as a .deb and a binary .rpm for the target,
 # and as egcl-target-TARGET-linux for x86-64 hosts, which runs it under
 # QEMU through the egcl-TARGET-linux command.
-#   compiler/bootstrap/build-cross.sh s390x
-#   packaging/linux/build-cross.sh s390x
+#   compiler/bootstrap/build-cross.sh s390x|aarch64
+#   packaging/linux/build-cross.sh s390x|aarch64
 # The packages land in target/packages. The executable is installed as
 # built: its appended image must not be stripped.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 target=${1:-}
 case "$target" in
-    s390x) triple=s390x-unknown-linux-gnu deb_arch=s390x rpm_arch=s390x ;;
-    *) echo "usage: $0 s390x" >&2; exit 2 ;;
+    s390x) deb_arch=s390x loader=ld64.so.1 ;;
+    aarch64) deb_arch=arm64 loader=ld-linux-aarch64.so.1 ;;
+    *) echo "usage: $0 s390x|aarch64" >&2; exit 2 ;;
 esac
+triple=$target-unknown-linux-gnu
+rpm_arch=$target
 bin=target/$triple/release/egcl
 [[ -f $bin ]] || { echo "Build $bin with compiler/bootstrap/build-cross.sh $target first." >&2; exit 2; }
 [[ $(tail -c 8 "$bin") == EGCLREP1 ]] || { echo "$bin has no bundled REPL image." >&2; exit 2; }
@@ -72,7 +75,7 @@ mv -f "$tmp"/rpm/RPMS/"$rpm_arch"/*.rpm "$out/"
 # needs from the cross root, and the launcher. lib64 points at lib so
 # both Fedora's and Debian's loader search paths find them.
 name=$target-linux
-if [[ -e /usr/$target-linux-gnu/lib/ld64.so.1 ]]; then
+if [[ -e /usr/$target-linux-gnu/lib/$loader ]]; then
     libs=/usr/$target-linux-gnu/lib
 else
     libs=build/cross/$target/root/lib64

@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build profile repl test test-library test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-all lint packages s390x packages-s390x clean help
+        test-preview test-asdf test-all lint packages s390x packages-s390x aarch64 packages-aarch64 clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -59,6 +59,12 @@ s390x: ## Cross-build target/s390x-unknown-linux-gnu/release/egcl (needs QEMU)
 
 packages-s390x: ## Package the s390x build, and egcl-target-s390x-linux for x86-64
 	packaging/linux/build-cross.sh s390x
+
+aarch64: ## Cross-build target/aarch64-unknown-linux-gnu/release/egcl (needs QEMU)
+	compiler/bootstrap/build-cross.sh aarch64
+
+packages-aarch64: ## Package the aarch64 build, and egcl-target-aarch64-linux for x86-64
+	packaging/linux/build-cross.sh aarch64
 
 clean: ## Remove Cargo output and built images
 	cargo clean

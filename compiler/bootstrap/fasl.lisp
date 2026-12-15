@@ -80,8 +80,11 @@
 (defun compile-helper-t2 (bytes)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
+  ;; AArch64 has no optimizing tier yet.
   (handler-case
-      (let* ((world (session-world (resident-session)))
+      (let* ((world (if (eq egcl.abi::*target-architecture* :aarch64)
+                        (return-from compile-helper-t2 nil)
+                        (session-world (resident-session))))
              (fields (decode-metadata world bytes))
              (core (unpack-core-fields 'helper fields)))
         (coerce (funcall (if (eq egcl.abi::*target-architecture* :s390x)
@@ -91,8 +94,10 @@
     (error () nil)))
 
 (defun fasl-header ()
-  (list 0 69 71 70 4 (if (eq egcl.abi::*target-architecture* :s390x)
-                         egcl.abi::+linux-s390x+ egcl.abi::+linux-x64+)
+  (list 0 69 71 70 4 (case egcl.abi::*target-architecture*
+                       (:s390x egcl.abi::+linux-s390x+)
+                       (:aarch64 egcl.abi::+linux-arm64+)
+                       (t egcl.abi::+linux-x64+))
         egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 11)) ; Core schema

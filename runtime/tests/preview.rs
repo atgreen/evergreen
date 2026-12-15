@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 #![cfg(all(
-    any(target_arch = "x86_64", target_arch = "s390x"),
+    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
     target_os = "linux"
 ))]
 use std::process::Command;

@@ -13,6 +13,7 @@ root=${EGCL_CROSS_ROOT:-/usr/libexec/egcl}
 directory=$root/$target
 case "$target" in
     s390x-linux) arch=s390x ;;
+    aarch64-linux) arch=aarch64 ;;
     *) echo "Unknown EGCL cross target: $target" >&2; exit 2 ;;
 esac
 if [ ! -f "$directory/egcl" ]; then
