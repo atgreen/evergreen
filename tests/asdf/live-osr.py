@@ -56,6 +56,13 @@ with tempfile.TemporaryDirectory() as home:
             end = kinds.index("promotion", start)
             assert any(e["kind"] == "gc-moved" and e["value"] > 0
                        for e in events[start:end]), kinds[:40]
+            # A checked store must still signal after a live frame transfer.
+            assert call("(egcl-ext:events-start)") == "T"
+            assert call("(handler-case (progn (loop-worker::bounded-counter 50000001) :missed) "
+                        "(type-error (c) (type-error-datum c)))") == "50000001"
+            assert call("(egcl-ext:events-stop)") == "NIL"
+            events = json.loads(json.loads(call("(egcl-ext:events-json nil)")))["events"]
+            assert any(e["kind"] == "osr" for e in events), events[:10]
             # Remove the running definition on the very first trip after
             # submission. Even a ready result cannot be taken until the
             # following checkpoint. Keep the old callable for inspection.

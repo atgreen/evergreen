@@ -20,3 +20,9 @@
     (dotimes (i n)
       (setq last (cons i keep)))
     last))
+
+(defun bounded-counter (n)
+  (let ((sum 0))
+    (declare (type (integer 0 50000000) sum))
+    (dotimes (i n sum)
+      (setq sum (1+ sum)))))

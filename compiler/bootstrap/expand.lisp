@@ -32,7 +32,7 @@
 
 (defstruct (environment (:constructor environment (session &key shadowed notinline)))
   session shadowed notinline inlining macros variables extent local-functions
-  function-facts user-declarations declaration-names
+  function-facts user-declarations declaration-names integer-assertions
   (policy '((speed 1) (safety 1) (debug 1) (space 1) (compilation-speed 1))))
 
 (defvar *source-environment* nil)
