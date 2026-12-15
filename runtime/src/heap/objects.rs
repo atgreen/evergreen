@@ -187,6 +187,7 @@ pub(crate) struct Objects {
     pub(super) old: AddressMap<Object>,
     pub(super) sizes: HashMap<u32, u32>,
     pub(super) dirty: HashSet<(usize, usize)>,
+    prefer_old_writes: bool,
     compiler_promotion_budget: Option<usize>,
     allocated: usize,
     promoted: usize,
@@ -553,20 +554,31 @@ impl Objects {
         new: usize,
         nursery_cons: bool,
     ) -> Option<()> {
-        // Only an old owner can need a remembered card. Reuse its lookup
-        // for the store and avoid probing the young maps for fresh writes.
-        let (obj, remember) = if let Some(obj) = self.old.get_mut(&value) {
+        // Initialization and mutation both come in runs. Predict only
+        // which map to probe first. The hit determines the barrier even
+        // if a collection has moved the owner since the previous write.
+        let fresh_index = if self.prefer_old_writes {
+            None
+        } else {
+            self.fresh.index.get(&value).copied()
+        };
+        let (obj, remember) = if let Some(index) = fresh_index {
+            (self.fresh.owners.get_mut(index)?, false)
+        } else if let Some(obj) = self.old.get_mut(&value) {
+            self.prefer_old_writes = true;
             let young = nursery_cons
                 || (Self::object_tag(new)
                     && (self.fresh.index.contains_key(&new) || self.survivors.contains_key(&new)));
             (obj, young)
         } else {
-            (
-                self.fresh
-                    .get_mut(&value)
-                    .or_else(|| self.survivors.get_mut(&value))?,
-                false,
-            )
+            let skipped_fresh = self.prefer_old_writes;
+            self.prefer_old_writes = false;
+            let obj = if skipped_fresh {
+                self.fresh.get_mut(&value)
+            } else {
+                None
+            };
+            (obj.or_else(|| self.survivors.get_mut(&value))?, false)
         };
         if let Object::String(text) = obj {
             let Field::Element(index) = field else {

@@ -2332,3 +2332,44 @@ profiles from two fresh requests per binary using
 1,778/115,100 samples before and 712/111,483 after (1.54% to 0.64%).
 Rust control::eql fell from 0.85% to 0.35%. These are exclusive
 user-cycle shares, not invocation counts.
+
+### Heap write lookup order
+
+A diagnostic build counted writes by generation in Objects::write.
+Subtract a fresh process evaluating only `(find-package :babel)` from
+one evaluating `(asdf:load-system :babel)` with an empty cache. Of
+37,603,002 writes, 33,782,096 (89.84%) targeted fresh objects,
+2,341,396 targeted survivors and 1,479,510 targeted old objects.
+424,932 old writes met the remembered-set condition. The release
+binaries below contain no diagnostic counters.
+
+Compare 1a1c28ede with a per-heap hint that tries the previous
+generation first, treating survivors as young. Only a successful old
+lookup can trigger the write barrier. Alternate the order of two
+release builds on CPU 3 for four pairs of
+`bench/fasl/request_samples.py TREE --cold --samples 1` runs with the
+same pinned ports and default user-cycle event.
+
+| Pair | First | Total before | Total after | Objects::write before | Objects::write after |
+|---|---|---:|---:|---:|---:|
+| 1 | Before | 55,714 | 54,523 | 4,486 | 3,284 |
+| 2 | After | 57,681 | 55,966 | 4,606 | 3,410 |
+| 3 | Before | 57,602 | 56,764 | 4,623 | 3,308 |
+| 4 | After | 57,261 | 55,156 | 4,468 | 3,288 |
+
+Across the four requests per binary, total samples fell 2.56% and
+exclusive write samples fell 26.91%. This measures the compiler
+workload. Repeated mutation of old objects can still cost more.
+A separate Rust loop wrote ten million immediate values to 4,096
+promoted eight-element vectors, with an additional 4,096 fresh vectors
+in the heap. Store i used vector (2111 × i) mod 4096 and slot i mod 8.
+Three runs per variant gave approximate medians of 7.62 ns originally
+and 8.00 ns with the hint. Always checking fresh objects first took
+9.77 ns in a separate pilot, so we rejected that version.
+
+[Seven unprofiled pairs](babel-write-order.csv) followed the literal
+EQL experiment's protocol. The clean build medians were 6,289 and
+6,202 ms. Five pairs improved, but the median paired reduction was
+only 0.35%. Cached medians were 302 and 294 ms with a 2.96% median
+paired reduction. Two baseline cached requests were outliers.
+These shared-host timings do not establish a clean build speedup.

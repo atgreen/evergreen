@@ -359,6 +359,39 @@ fn vector_cycles_and_card_boundaries() {
 }
 
 #[test]
+fn alternate_write_generations_across_collections() {
+    let mut h = ConsSpace::new(8);
+    let nil = h.nil();
+    let mut roots = [h.vector(2, nil).unwrap()];
+    for _ in 0..2 {
+        h.collect(&mut roots, false).unwrap();
+    }
+    let old = roots[0];
+    let child = h.vector(1, nil).unwrap();
+    assert!(h.store_element(old, 0, child));
+    assert!(h.store_element(child, 0, old));
+    assert_eq!(h.collect(&mut roots, false).unwrap().scanned_cards, 1);
+
+    // Only OLD is rooted. Write to a survivor after both an old owner
+    // and a fresh owner, then cross the promotion boundary again.
+    let survivor = h.element(old, 0).unwrap();
+    let fresh = h.vector(1, nil).unwrap();
+    assert!(h.store_element(old, 1, fresh));
+    assert!(h.store_element(survivor, 0, old));
+    assert!(h.store_element(fresh, 0, survivor));
+    assert!(h.store_element(survivor, 0, fresh));
+    assert!(h.store_element(old, 1, nil));
+    for _ in 0..2 {
+        h.collect(&mut roots, false).unwrap();
+        let a = h.element(old, 0).unwrap();
+        let b = h.element(a, 0).unwrap();
+        assert_ne!(a, b);
+        assert_ne!(b, old);
+        assert_eq!(h.element(b, 0), Some(a));
+    }
+}
+
+#[test]
 fn remember_forwarded_aliases_on_every_card() {
     let mut h = ConsSpace::new(8);
     let nil = h.nil();
