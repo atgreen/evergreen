@@ -5,7 +5,7 @@
 //! on disk. The pinned prefix is supplied by the newly linked code window.
 //! No forwarding headers or address-dependent keys survive a dump.
 use super::{
-    objects::{Block, Object},
+    objects::{Block, Object, View},
     storage::Mapping,
     *,
 };
@@ -72,7 +72,7 @@ impl ConsSpace {
             if let Some((car, cdr)) = self.fields(v) {
                 pairs.push(v);
                 work.extend([car, cdr]); // Pack each CDR spine first.
-            } else if let Some(obj) = self.objects.get(v) {
+            } else if let Some(obj) = self.objects.view(v) {
                 other.push(v);
                 work.extend(obj.fields());
             } else {
@@ -83,11 +83,11 @@ impl ConsSpace {
             }
         }
         // Put pointer-bearing objects before packed leaves, grouped by layout.
-        other.sort_by_key(|&v| match self.objects.get(v).unwrap() {
-            Object::Slots(b) => (0, b[0].0[0] as u32),
-            Object::PackedVector(b) => (1, b[0].0[0] as u32),
-            Object::String(_) => (1, STRING_LAYOUT),
-            Object::Double(_) => (1, DOUBLE_LAYOUT),
+        other.sort_by_key(|&v| match self.objects.view(v).unwrap() {
+            View::Slots(b) => (0, b[0].0[0] as u32),
+            View::PackedVector(b) => (1, b[0].0[0] as u32),
+            View::String(_) => (1, STRING_LAYOUT),
+            View::Double(_) => (1, DOUBLE_LAYOUT),
         });
         let ids: HashMap<_, _> = pins
             .iter()
@@ -142,13 +142,13 @@ impl ConsSpace {
             out.extend([encode(a)?, encode(d)?])
         }
         for v in other {
-            let object = self.objects.get(v).unwrap();
+            let object = self.objects.view(v).unwrap();
             let start = out.len();
             match object {
-                Object::String(s) => out.extend(s.0.iter().flat_map(|w| w.0)),
-                Object::Double(b) => out.extend(b[0].0),
-                Object::PackedVector(b) => out.extend(b.iter().flat_map(|w| w.0)),
-                Object::Slots(b) => {
+                View::String(s) => out.extend(s.0.iter().flat_map(|w| w.0)),
+                View::Double(b) => out.extend(b[0].0),
+                View::PackedVector(b) => out.extend(b.iter().flat_map(|w| w.0)),
+                View::Slots(b) => {
                     out.extend(b.iter().flat_map(|w| w.0));
                     for i in object.bounds() {
                         out[start + i] = encode(out[start + i])?

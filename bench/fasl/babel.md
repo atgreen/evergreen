@@ -3128,3 +3128,66 @@ provides context for these comparisons. Neither Babel interval excludes 1.
 | [100 definitions, 41 triples](closures-repeat.csv) | 22.30 | 23.28 | 18.06 | 1.014 (1.006–1.034) |
 | [Clean Babel](babel-closures.csv) | 3204 | 3376 | 1997 | 1.005 (0.935–1.041) |
 | [Cached Babel](babel-closures.csv) | 263 | 267 | 184 | 1.023 (0.990–1.124) |
+
+### Nursery pages for closures
+
+Compare 824ee8078c with 1,024 closures per page on Linux x86-64
+(Core Ultra 7 255H). Index one address per page and validate the pinned
+function using its header. A page holds 48 KiB of closures. Live objects
+still move independently. Use the same request protocol and paired
+median ratios with 10,000 bootstrap resamples as above. Some builds
+and tests ran concurrently on this machine.
+
+Run [closures.py](closures.py) with BEFORE AFTER on CPU 3. Each call
+creates a closure capturing one integer and immediately invokes it.
+[21 timing pairs](closure-pages.csv) and [11 separate pairs with
+--record](closure-pages-events.csv) gave the following medians.
+
+| Calls | Before ms | After ms | Paired ratio (95% interval) | Collections both | GC event ms before → after |
+|---|---:|---:|---:|---:|---:|
+| First 100k after warmup | 17.46 | 10.72 | 0.617 (0.604–0.639) | 1 | 4.29 → 4.12 |
+| First million | 62.37 | 47.97 | 0.801 (0.783–0.822) | 8 | 3.49 → 4.14 |
+| Second million | 51.83 | 43.56 | 0.837 (0.809–0.880) | 7 | 2.18 → 1.94 |
+
+The first million improved despite higher recorded GC time in the
+separate event runs. Median peak RSS on CPU 3 fell from 100,696 to
+91,948 KiB over nine fresh processes each using the same stdin replay
+and /usr/bin/time procedure as above.
+
+Run [closures.py sbcl AFTER](closure-pages-sbcl.csv) on CPU 4, 21 pairs.
+Here the before column is SBCL 2.6.10-1.fc44. Medians for the second
+million were 10.69 ms (SBCL) and 43.83 ms (EGCL), paired ratio 4.100
+(3.991–4.250). SBCL disassembly of PROBE retains both calls. In MAKER
+the allocation fast path advances the thread's free pointer inline.
+
+```asm
+mov rdx, [r13+112]    ; next free address
+lea rax, [rdx+32]     ; reserve space including the captured value
+cmp rax, [r13+120]    ; past the end of the allocation region?
+ja  slow
+mov [r13+112], rax
+```
+
+See SBCL 20b0efd74 src/compiler/x86-64/alloc.lisp, MAKE-CLOSURE and
+EMIT-ALLOCATION. EGCL calls the instance helper to allocate a 48-byte
+record with an environment word and a pinned body reference. The test
+includes creation, dispatch, loop overhead and GC. It does not isolate
+the cost of the helper.
+
+[COMPILE-FILE](closure-pages-compile.csv) used compiler_cost.py BEFORE
+AFTER sbcl --pairs 31 on CPU 4, with binary IDs in command line order.
+[Babel](babel-closure-pages.csv) used babel_compare.py BEFORE AFTER
+on CPU 3 for 11 triples with 51 files and a UTF-8 check.
+
+| Request | Before ms | After ms | SBCL ms | Paired after/before ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Empty file | 0.220 | 0.211 | 0.031 | 0.974 (0.949–0.988) |
+| 1 definition | 0.495 | 0.472 | 0.316 | 0.980 (0.956–0.992) |
+| 20 definitions | 6.935 | 6.402 | 3.499 | 0.957 (0.941–0.984) |
+| 100 definitions | 23.533 | 22.386 | 18.052 | 0.969 (0.951–0.971) |
+| Clean Babel | 3621 | 3441 | 2089 | 0.956 (0.842–1.083) |
+| Cached Babel | 275 | 286 | 181 | 0.972 (0.935–1.292) |
+
+The 100-definition compile improved modestly. Both Babel intervals
+include 1. Clean requests include ASDF planning and loading the new
+files, so they cannot measure compiler throughput in isolation.
