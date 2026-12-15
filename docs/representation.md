@@ -199,11 +199,19 @@ and private image mappings can share a byte. The table never identifies
 a unique owner.
 
 Promotion and image restore index the old vector and instance slots
-by physical region. Each index entry names an owner by its position
-in a dense array of old object descriptors and a
-512-byte logical card measured from its header. A logical card that
-straddles a physical boundary appears in both buckets. Young owners
-need no index because evacuation traces every live young object.
+by physical card. Group the masked card numbers into 1 MiB ranges.
+Each populated range has 1,024 list heads and one vector of 12-byte
+entries. A head or link of zero ends a list. Other links are one-based
+positions in the same vector. The entries hold the old owner ordinal,
+the link and the span of 512-byte logical cards relative to that owner.
+A physical card can touch up to three logical cards. Two low bits encode
+the span length minus one. The remaining bits hold the first logical card
+number. Ordinals or links exceeding 32 bits use a full-width spill list.
+
+A logical card straddling a physical boundary appears in both lists.
+Young owners need no index because evacuation traces every live young
+object. These ranges organize metadata only. They do not partition
+object storage or establish the lifetime required for a concurrent reader.
 
 A major sweep compacts the descriptor array and rebuilds both address
 and card indexes before resolving pending marks. The backing buffers
