@@ -64,7 +64,10 @@
           (gethash (standard-name s "CHANGE-CLASS") (session-helpers s))
           (lambda (object class &rest args)
             (%change-instance-class object (if (%meta-p class) class (%lookup-class table class t)) args))
-          (gethash (standard-name s "REINITIALIZE-INSTANCE") (session-helpers s)) #'%reinitialize-instance
+          (gethash (standard-name s "REINITIALIZE-INSTANCE") (session-helpers s))
+          (lambda (object &rest args)
+            (%check-initargs (%meta-slots (%instance-class object)) args)
+            (%reinitialize-fields object args))
           (gethash (standard-name s "MAKE-INSTANCE") (session-helpers s))
           (lambda (class &rest args)
             (%instantiate table (if (%meta-p class) class (%lookup-class table class t)) args))

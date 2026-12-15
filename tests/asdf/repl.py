@@ -219,6 +219,18 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (octet 256) (type-error (c) (type-error-expected-type c)))
 """) == ["T", "255", "(UNSIGNED-BYTE 8)"]
 
+    # A library extending REINITIALIZE-INSTANCE must not displace the
+    # standard primary used by ASDF through a quoted function designator.
+    reinit = run("""(defclass record-a () ((x :initarg :x :accessor record-x)))
+(defclass record-b () ((x :initarg :x :accessor record-x)))
+(defmethod reinitialize-instance ((r record-a) &rest args &key extra &allow-other-keys) (call-next-method) (when extra (incf (record-x r) extra)) r)
+(record-x (reinitialize-instance (make-instance 'record-a :x 1) :x 40 :extra 2))
+(record-x (apply 'reinitialize-instance (make-instance 'record-b :x 1) '(:x 7)))
+(handler-case (reinitialize-instance (make-instance 'record-b) :extra 1) (error () :unknown))
+(asdf:load-asd (truename "egcl-asdf-probe.asd"))
+""")
+    assert reinit[3:6] == ["42", "7", ":UNKNOWN"], reinit
+
     # Compile-file snapshots must isolate parent, siblings and nested
     # writers across replacement, deletion, free-list reuse and growth.
     snapshot = run("""

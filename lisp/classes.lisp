@@ -239,10 +239,9 @@
           (%instance-fields object) fields))
   object)
 
-(defun %reinitialize-instance (object &rest args)
+(defun %reinitialize-fields (object args)
   (unless (%instance-p object) (error "Expected a standard instance"))
   (let ((slots (%meta-slots (%instance-class object))))
-    (%check-initargs slots args)
     (dolist (slot slots)
       (loop for tail on args by #'cddr
             when (member (car tail) (second slot))

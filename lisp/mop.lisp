@@ -148,6 +148,19 @@
   (let ((state (%initialization-state)))
     (%dispatch 'initialize-instance (car state) (cdr state) (cons object args))))
 
+(defun %standard-reinitialize (next object &rest args)
+  (declare (ignore next))
+  (%reinitialize-fields object args))
+
+(defun %reinitialize-instance (object &rest args)
+  (unless (%instance-p object) (error "Expected a standard instance"))
+  (let* ((state (%reinitialization-state))
+         (actual (cons object args))
+         (sorted (%applicable-methods (car state) actual (cdr state))))
+    (%check-initargs (%meta-slots (%instance-class object)) args sorted)
+    (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
+                   (%select sorted :around) t actual)))
+
 (defun %make-instance (class &rest args)
   ;; Validate before any user methods or instance initforms run. Use the
   ;; same applicable methods for validation and standard combination.
