@@ -191,10 +191,18 @@
                           (unwind-protect
                                (progn
                                  (setf s (cold-library-session source)
-                                       (session-on-action s) #'accept
                                        (session-load-initializer s) #'initializer
                                        (gethash key (session-macros s)) (gethash key (session-macros source))
                                        initializers nil)
+                                 ;; EGCL.XC first exists after its DEFPACKAGE action.
+                                 ;; Keep the rewrite private to this embedded source.
+                                 (setf (session-on-action s)
+                                       (lambda (form id)
+                                         (accept form id)
+                                         (when (and (eq (car form) (standard-name s "DEFPACKAGE"))
+                                                    (equal (string (second form)) "EGCL.XC"))
+                                           (install-standard-name-transform s (lookup-package world "EGCL.XC"))
+                                           (setf (session-on-action s) #'accept))))
                                  (with-input-from-string (input (cold-resident-source))
                                    (process-source s input))
                                  (initialization-plan s)
