@@ -14,24 +14,38 @@ binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 name = "LOOP-WORKER::ACCUMULATE-STEP"
 
 
-def installed(dump):
+def installed(dump, target):
     pos = 40
     while pos < len(dump):
         op, size = struct.unpack_from("<II", dump, pos)
         assert op == 0 and size > 56 and pos + size <= len(dump)
         end = dump.index(b"\0", pos + 56, pos + size)
-        if dump[pos + 56:end].decode() == "T2:" + name:
+        if dump[pos + 56:end].decode() == "T2:" + target:
             yield dump[end + 1:pos + size]
         pos += size
 
 
-def check_loop(body, work):
+def decode(body, work):
     path = work / "body"
     path.write_bytes(body)
     asm = subprocess.check_output(["objdump", "-b", "binary", "-mi386:x86-64",
                                    "-D", path], text=True)
     rows = [(int(pc, 16), text) for pc, text in
             re.findall(r"^\s*([0-9a-f]+):\t[^\t\n]*\t(.+)$", asm, re.M)]
+    return rows
+
+
+def check_leaf(body, work):
+    # The UIOP leaf adds 128 to its sole argument. Keep the incoming
+    # register until the add. Stack reconstruction belongs on cold exits.
+    ops = [op for _, op in decode(body, work)]
+    hot = ops[:ops.index("ret")]
+    assert any(op.startswith("add ") and "%rdi" in op for op in hot), hot
+    assert not any("(%rbp)" in op and not op.startswith("lea ") for op in hot), hot
+
+
+def check_loop(body, work):
+    rows = decode(body, work)
     # Select the backwards edge that includes both the accumulation and
     # the signed exit test. Cold stubs may also jump backwards.
     loops = []
@@ -53,7 +67,7 @@ def check_loop(body, work):
     print(len(body), "bytes, checked overflow, poll and register reuse")
 
 
-def exercise(work, miss, expected):
+def exercise(work, miss, expected, leaf_input, leaf_result):
     directory = str(work)
     env = dict(PATH="/nonexistent", HOME=directory, EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="profile.dump")
@@ -91,6 +105,9 @@ def exercise(work, miss, expected):
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
             assert call(f"({caller} 10000 7)") == "1280007"
+            # Recover the input from its register on either kind of miss.
+            assert call(f"({target} {leaf_input})") == leaf_result
+            assert call(f"(egcl-ext:function-tier '{target})") == "1"
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -98,7 +115,10 @@ def exercise(work, miss, expected):
         finally:
             if proc.poll() is None:
                 proc.kill()
-    [body] = installed((work / "profile.dump").read_bytes())
+    dump = (work / "profile.dump").read_bytes()
+    [body] = installed(dump, name)
+    [leaf] = installed(dump, target.upper())
+    check_leaf(leaf, work)
     check_loop(body, work)
 
 
@@ -111,9 +131,10 @@ with tempfile.TemporaryDirectory() as directory:
                            text=True, capture_output=True, timeout=60, check=True)
     assert probe.stdout.splitlines() == ["CHECK-OSR", "(1 T T T)", "(1 T T T)"], (
         probe.stdout, probe.stderr[:500])
-    exercise(work, "10 1 1.5", "16.0")
+    exercise(work, "10 1 1.5", "16.0", "1.5", "129.5")
     # The second add wraps in the accumulator register. T1 must resume
     # with the original sum, finish the third add and avoid replaying INCF.
     overflow = work / "overflow"
     overflow.mkdir()
-    exercise(overflow, f"3 {(1 << 62) - 3} 2", str((1 << 62) + 3))
+    exercise(overflow, f"3 {(1 << 62) - 3} 2", str((1 << 62) + 3),
+             str((1 << 62) - 1), str((1 << 62) + 127))

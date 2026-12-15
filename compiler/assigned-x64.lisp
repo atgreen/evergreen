@@ -536,6 +536,24 @@
   (egcl.abi::reference c 0 transfer)
   t)
 
+(defun x64-register-entry (schedule arity)
+  ;; Fuse the incoming stores and the verified entry shuffle only for
+  ;; independent loads from argument homes. Retain every other store.
+  (let ((moves (move-schedule-entry schedule)))
+    (when (and moves (<= arity 6)
+               (every (lambda (move)
+                        (and (eq (caar move) :reg) (eq (caadr move) :slot)
+                             (< (cadadr move) arity))) moves)
+               (= (length moves) (length (remove-duplicates moves :key #'second :test #'equal))))
+      (let ((pairs
+              (loop for reg in (argument-registers :x64) for i below arity
+                    for slot = (list :slot i)
+                    for load = (find slot moves :key #'second :test #'equal)
+                    collect (list (if load (first load) slot) (list :reg reg)))))
+        ;; Incoming registers can form cycles with allocated destinations.
+        (setf (move-schedule-entry schedule) (parallel-moves pairs))
+        t))))
+
 (defvar *register-call-results* t)
 
 (defun x64-result-registers (plan schedule roots)
@@ -965,6 +983,7 @@
                            (recipe (gethash key (assignment-recipes plan))))
                       (assert recipe)
                       (emit-return-barrier c core recipe id :before load store))))
+                 (:register-entry (x64-register-entry schedule (core-function-arity core)))
                  (:entry (unless checks (moves (move-schedule-entry schedule))))
                  (:before
                   (when (and checks (= id (caar ops)))

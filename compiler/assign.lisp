@@ -370,6 +370,8 @@ lets the overflow edge invert an in-place operation modulo word size."
          (width (1+ (live-block-exit (aref blocks (1- (length blocks))))))
          (occupied (make-array 32 :initial-element nil))
          (registers (loop for r in bank collect (list :reg r)))
+         (incoming (when (and *prefer-ties* (eq (machine-function-target machine) :x64))
+                     (argument-registers :x64)))
          (table (make-hash-table))
          (allocation (make-assignment :bank bank :fragments table
                                       :splits (make-hash-table) :edges (make-hash-table)))
@@ -400,7 +402,15 @@ lets the overflow edge invert an in-place operation modulo word size."
                        :start (fragment-start piece) :end (fragment-end piece))
                  (setf (fragment-location piece) location)))
              (choose (pieces)
-               (find-if (lambda (loc) (available loc pieces)) registers))
+               ;; A register already holding an argument needs no entry
+               ;; move. Demand and interference still take precedence.
+               (or (and incoming
+                        (loop for piece in pieces for name = (fragment-name piece)
+                              when (eq :entry (ssa-name-origin name)) do
+                                (let* ((r (nth (ssa-name-variable name) incoming))
+                                       (loc (and r (find r registers :key #'second))))
+                                  (when (and loc (available loc pieces)) (return loc)))))
+                   (find-if (lambda (loc) (available loc pieces)) registers)))
              (try-result (name &optional hint)
                ;; Restrict promotion to computed names whose entire
                ;; range is free of forced homes and ordinary demand.

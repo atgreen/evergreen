@@ -384,6 +384,27 @@
                                  (3 :call 1 0 0) (4 :return 1)))
                 932 1))
 
+;; Exercise every six-argument permutation, including cycles through the
+;; last register. Register entry must preserve any unallocated arguments.
+(let ((regs (loop for r in (argument-registers :x64) collect (list :reg r))))
+  (labels ((check (targets)
+             (let* ((state (make-hash-table :test #'equal))
+                    (moves (loop for dst in targets for i from 0
+                                 when dst collect (list dst (list :slot i))))
+                    (schedule (make-move-schedule :entry moves)))
+               (loop for reg in regs for i from 0 do (setf (gethash reg state) i))
+               (assert (x64-register-entry schedule 6))
+               (replay-shuffle state (move-schedule-entry schedule))
+               (loop for dst in targets for i from 0
+                     do (assert (eql i (gethash (or dst (list :slot i)) state))))))
+           (permute (prefix remaining)
+             (if remaining
+                 (dolist (target remaining)
+                   (permute (cons target prefix) (remove target remaining)))
+                 (check prefix))))
+    (permute nil regs)
+    (check (list (second regs) nil (sixth regs) nil nil (third regs)))))
+
 ;; A call-free leaf needs dense homes only after an arithmetic miss.
 (let ((ops '((1 :add 3 0 0) (2 :return 1 3))))
   (egcl.abi::save-test "ROOT-LEAF-T1" 957 1 2 5 ops)

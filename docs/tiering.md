@@ -1682,6 +1682,22 @@ object still uses the ordinary zero-call header. A cold numeric failure
 that calls a handler emits its own return mask. Standalone polls remain
 ineligible. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
 
+### Incoming arguments on Linux x86-64
+
+When register ties are enabled, prefer an argument's incoming register
+if it belongs to the allocation bank and is free for the whole group.
+Sparse frames with at most six arguments can also bypass the initial
+store and reload. Require a verified entry shuffle consisting entirely
+of register loads from distinct argument slots. Rebuild it as parallel
+moves from the ABI registers, keeping a store for each argument without
+a load. Schedule cycles with the existing scratch register. A value
+already in its destination requires no instruction.
+
+The resulting locations must match the verified schedule at the first
+operation. As with other sparse homes, a skipped slot is unavailable
+until materialized. The assignment still spills values live across a
+call, and guard recovery reconstructs T1 homes from assigned locations.
+
 ### Register results on Linux x86-64
 
 After assignment verification, a fixed primary store and its only

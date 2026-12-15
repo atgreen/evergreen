@@ -2095,7 +2095,7 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
     assert!(meta.polls.is_empty() && meta.returns.is_empty() && meta.return_masks.is_empty());
     let code = w.text(leaf).unwrap();
     let entry = meta.resumes.iter().find(|r| r.operation == 1).unwrap();
-    // Only the two arguments are stored on entry. The cold exit restores
+    // Only the unallocated argument needs a home. The cold exit restores
     // live values then clears homes 2 and 3 together, and home 4 alone.
     use iced_x86::{Decoder, DecoderOptions, OpKind, Register};
     let stores = |bytes: &[u8]| {
@@ -2105,7 +2105,7 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
             .map(|op| op.memory_displacement64() as i64)
             .collect::<Vec<_>>()
     };
-    assert_eq!(stores(&code[..entry.pc as usize]), [-8, -16]);
+    assert_eq!(stores(&code[..entry.pc as usize]), [-16]);
     assert!(stores(code).ends_with(&[-32, -40]));
     let half = w.numbers.rational(1, 2).unwrap();
     for (arg, expected, exits) in [(2, 4, 0), (half, 2, 1)] {
