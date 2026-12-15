@@ -129,6 +129,12 @@
        (or (null low) (if low-open (%less low value) (not (%less value low))))
        (or (null high) (if high-open (%less value high) (not (%less high value))))))
 
+(defun %byte-width-p (value width signed)
+  (and (or (typep value 'fixnum) (typep value 'bignum))
+       (if signed
+           (%less (%integer-length value) width)
+           (and (not (%less value 0)) (not (%less width (%integer-length value)))))))
+
 (defun %1+ (n) (+ n 1))
 (defun %1- (n) (- n 1))
 

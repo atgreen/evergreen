@@ -248,13 +248,13 @@
     (funcall register "POSITION-IF" (predicate-scan #'position-if))))
 
 (defun private-helper-groups (w)
-  (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
+  (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
         (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
-        (cons (world-number-package w) '("%INTEGER-RANGE" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
+        (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
         (cons (world-sequence-package w) '("%SET-ELT"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"

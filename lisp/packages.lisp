@@ -429,6 +429,10 @@
   (or (%read-function (%function-base name) (consp name))
       (error 'undefined-function :name name)))
 
+(defun %publish-macro (name expander)
+  (funcall (%registry-macro-query *registry*) name expander)
+  name)
+
 (defun %install-macro-query (query)
   (setf (%registry-macro-query *registry*) query))
 
