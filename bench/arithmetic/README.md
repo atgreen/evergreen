@@ -727,6 +727,14 @@ and loop control across four iterations, retiring 13 instructions per
 element versus 15 for SPEC. All placements beat the three SBCL controls
 on these two kernels. Both intervals against SPEC cross one for
 ARITHMETIC at offset 16, so the removal criterion remains unmet.
+
+At that offset AUTO used fewer cycles per element in all 21 pairs
+(AUTO/SPEC 0.970–0.974), yet lost seven pairs on CPU time. Dividing
+cycles by CPU nanoseconds gives 2.28–2.76 cycles/ns for AUTO and
+2.59–2.69 for SPEC. The effective clock rate varied enough to reverse
+the ranking. The data do not establish why the rate varied. Keep all
+samples and the original time criteria.
+
 Reproduce the analysis with `python3 bench/parity.py bench/arithmetic/parity-255h.csv`.
 The expected exit status is 1 for the inconclusive comparison.
 
