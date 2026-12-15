@@ -11,7 +11,7 @@ import statistics
 import subprocess
 import time
 
-PHASES = ("remark", "sweep", "reindex", "rank")
+PHASES = ("remark", "sweep", "reindex", "rank", "evacuation", "snapshot")
 
 PROGRAM = """
 (defun pressure (n)

@@ -66,6 +66,72 @@ fn region(obj: &Object) -> Option<usize> {
     }
 }
 
+// Source addresses are lookup keys, never pointers to dereference. They
+// remain valid across sweep's ordinal changes. Dead owners simply miss.
+// Pair keys denote the exact cons; slot keys use header-relative cards.
+#[derive(Default)]
+struct Sources {
+    members: Vec<usize>,
+    cards: Vec<(usize, usize)>,
+}
+
+#[derive(Default)]
+pub(super) struct Incoming {
+    targets: AddressMap<usize>,
+    regions: AddressMap<Sources>,
+    remaining: usize,
+    disabled: bool,
+}
+
+impl Incoming {
+    fn build(h: &ConsSpace) -> Option<Self> {
+        let active = h.g1.as_ref()?.arena.active;
+        let mut index = Self {
+            remaining: (32 << 20) / size_of::<(usize, usize)>(),
+            ..Self::default()
+        };
+        // Only sealed regions are candidates. They cannot gain new
+        // members before the next epoch, even during intervening minors.
+        for obj in &h.objects.old.owners {
+            let Some(base) = region(obj) else { continue };
+            if Some(base) == active {
+                continue;
+            }
+            let key = obj.tagged();
+            index.targets.try_reserve(1).ok()?;
+            index.targets.insert(key, base);
+            index.regions.try_reserve(1).ok()?;
+            let sources = index.regions.entry(base).or_default();
+            sources.members.try_reserve(1).ok()?;
+            sources.members.push(key);
+        }
+        Some(index)
+    }
+
+    pub(super) fn record(&mut self, owner: usize, card: usize, target: usize) {
+        use crate::abi::{HEAP_TAG, INSTANCE_TAG, TAG_MASK};
+        if self.disabled || !matches!((target & TAG_MASK as usize) as u32, HEAP_TAG | INSTANCE_TAG)
+        {
+            return;
+        }
+        let Some(base) = self.targets.get(&target) else {
+            return;
+        };
+        let cards = &mut self.regions.get_mut(base).unwrap().cards;
+        if cards.last() == Some(&(owner, card)) {
+            return;
+        }
+        if self.remaining == 0 || cards.try_reserve(1).is_err() {
+            // Losing one incoming edge invalidates evacuation. Marking and
+            // sweeping can still complete without moving an old region.
+            self.disabled = true;
+            return;
+        }
+        self.remaining -= 1;
+        cards.push((owner, card));
+    }
+}
+
 pub(super) struct Marks {
     pub(super) objects: AddressSet,
     pub(super) marked: Vec<bool>,
@@ -104,8 +170,25 @@ fn fields(obj: &Object, card: Option<usize>) -> impl Iterator<Item = usize> + '_
     bounds.map(move |i| words[i / 2].0[i % 2])
 }
 
+fn fix_slots(obj: &mut Object, card: Option<usize>, fix: impl Fn(&mut usize)) {
+    let mut bounds = obj.bounds();
+    if let Some(c) = card {
+        bounds.start = bounds.start.max(c * WORDS_PER_CARD);
+        bounds.end = bounds.end.min((c + 1) * WORDS_PER_CARD);
+    }
+    if let Object::Slots(words) = obj {
+        for i in bounds {
+            fix(&mut words[i / 2].0[i % 2]);
+        }
+    }
+}
+
 impl Snapshot {
-    fn capture(h: &ConsSpace, roots: &[usize]) -> Option<Self> {
+    fn capture(
+        h: &ConsSpace,
+        roots: &[usize],
+        mut incoming: Option<&mut Incoming>,
+    ) -> Option<Self> {
         let conses = h.occupied.len();
         // Bound extra memory before allocating graph or worker tables.
         // Charge node, DFS stack, two hash tables and occupancy together.
@@ -146,6 +229,10 @@ impl Snapshot {
                 }
                 edges.try_reserve(2).ok()?;
                 edges.extend([pair.0, pair.1].into_iter().filter(|v| v & 1 != 0));
+                if let Some(index) = incoming.as_deref_mut() {
+                    index.record(word(pair), 0, pair.0);
+                    index.record(word(pair), 0, pair.1);
+                }
                 word(pair)
             } else {
                 0
@@ -156,7 +243,34 @@ impl Snapshot {
             });
         }
         for obj in &h.objects.old.owners {
-            for v in references(fields(obj, None)) {
+            let key = obj.tagged();
+            let mut previous = 0;
+            let mut previous_card = usize::MAX;
+            let Object::Slots(words) = obj else {
+                nodes.push(Node {
+                    key,
+                    end: edges.len(),
+                });
+                continue;
+            };
+            // A run of identical edges may cross several card boundaries.
+            // Queue it once for marking, but remember every source card.
+            for i in obj.bounds() {
+                let v = words[i / 2].0[i % 2];
+                if v & 1 == 0 {
+                    continue;
+                }
+                let card = i / WORDS_PER_CARD;
+                if (v != previous || card != previous_card)
+                    && let Some(index) = incoming.as_deref_mut()
+                {
+                    index.record(key, card, v);
+                }
+                previous_card = card;
+                if v == previous {
+                    continue;
+                }
+                previous = v;
                 if edges.len() >= edge_limit {
                     return None;
                 }
@@ -164,7 +278,7 @@ impl Snapshot {
                 edges.push(v);
             }
             nodes.push(Node {
-                key: obj.tagged(),
+                key,
                 end: edges.len(),
             });
         }
@@ -231,6 +345,7 @@ pub(super) struct Collector {
     lead: usize,
     started: Option<(Instant, usize)>,
     pub(super) arena: Arena,
+    pub(super) incoming: Option<Incoming>,
     worker: Option<JoinHandle<Option<(Marks, u128)>>>,
     verify: bool,
     trace: bool,
@@ -318,12 +433,21 @@ impl ConsSpace {
             }
         }
         for (i, &live) in marks.marked.iter().enumerate() {
-            if live
+            if self.occupied[i]
                 && (remembered.contains(&(i / PER_CARD))
                     || self.cards[i / PER_CARD].load(Ordering::Relaxed) != 0)
             {
-                let Pair(a, d) = *self.old_pair(i);
-                work.extend([a, d]);
+                let pair = self.old_pair(i);
+                let key = word(pair);
+                let Pair(a, d) = *pair;
+                // Sweep clears cons cards before the closing minor.
+                if let Some(index) = self.g1.as_mut().unwrap().incoming.as_mut() {
+                    index.record(key, 0, a);
+                    index.record(key, 0, d);
+                }
+                if live {
+                    work.extend([a, d]);
+                }
             }
         }
         self.trace_work::<true>(work, marks);
@@ -349,6 +473,7 @@ impl ConsSpace {
         let result = worker.join().ok().flatten();
         let wait = start.elapsed();
         let Some((mut marks, elapsed)) = result.filter(|_| !forced) else {
+            gc.incoming = None;
             gc.promotions.clear();
             gc.object_cards.clear();
             gc.cons_cards.clear();
@@ -389,11 +514,11 @@ impl ConsSpace {
         let sweep = start.elapsed();
         let reindex = self.reclaim(marks, trace);
         let rank = start.elapsed();
-        let active = self.g1.as_ref()?.arena.active;
+        let incoming = self.g1.as_ref()?.incoming.as_ref();
         let mut live = AddressMap::<usize>::default();
         for obj in &self.objects.old.owners {
             if let Some(base) = region(obj)
-                && Some(base) != active
+                && incoming.is_some_and(|idx| !idx.disabled && idx.regions.contains_key(&base))
             {
                 *live.entry(base).or_default() += obj.bytes();
             }
@@ -425,8 +550,12 @@ impl ConsSpace {
         base: usize,
         stats: &mut Collection,
     ) -> Option<usize> {
-        let arena = &mut self.g1.as_mut()?.arena;
-        if arena.active == Some(base) {
+        let gc = self.g1.as_mut()?;
+        let verify = gc.verify;
+        let trace = gc.trace;
+        let arena = &mut gc.arena;
+        let index = gc.incoming.as_mut()?;
+        if index.disabled || arena.active == Some(base) {
             return None;
         }
         // Stage all destinations before changing a single pointer. Keep the
@@ -434,7 +563,13 @@ impl ConsSpace {
         let owners = &mut self.objects.old.owners;
         let mut copies = Vec::new();
         let mut forwarding = AddressMap::default();
-        for (i, obj) in owners.iter().enumerate() {
+        let Sources { members, mut cards } = index.regions.remove(&base)?;
+        for key in members {
+            let Some(&i) = self.objects.old.index.get(&key) else {
+                continue;
+            };
+            let obj = &owners[i];
+            // Dead members may already be absent after sweeping.
             if region(obj) != Some(base) {
                 continue;
             }
@@ -459,32 +594,69 @@ impl ConsSpace {
             }
             std::mem::swap(&mut owners[*i], copy);
         }
-        for v in roots {
+        for v in roots.iter_mut() {
             fix(v);
         }
         for Pair(a, d) in &mut self.young[..self.next] {
             fix(a);
             fix(d);
         }
-        for i in 0..self.occupied.len() {
-            if self.occupied[i] {
+        for obj in self.objects.survivors.values_mut() {
+            fix_slots(obj, None, fix);
+        }
+
+        // Address -> ordinal still describes the old addresses until
+        // reindex_from below. This also locates the staged destinations of
+        // self references and cycles inside the evacuated region.
+        cards.sort_unstable();
+        cards.dedup();
+        let mut repaired = 0usize;
+        for (key, card) in cards {
+            if let Some(i) = self.tenured(key) {
                 let Pair(a, d) = self.old_pair_mut(i);
                 fix(a);
                 fix(d);
+            } else if let Some(&i) = self.objects.old.index.get(&key) {
+                fix_slots(&mut self.objects.old.owners[i], Some(card), fix);
+            } else {
+                continue;
             }
+            repaired += 1;
         }
-        for obj in self
-            .objects
-            .old
-            .owners
-            .iter_mut()
-            .chain(self.objects.survivors.values_mut())
-        {
-            let bounds = obj.bounds();
-            if let Object::Slots(words) = obj {
-                for i in bounds {
-                    fix(&mut words[i / 2].0[i % 2]);
+        if trace {
+            eprintln!("g1 incoming_cards={repaired}");
+        }
+        if verify {
+            // Full independent scan while all from-space mappings are
+            // still held. A missed edge must fail before address reuse.
+            let check = |v: usize| {
+                assert!(
+                    !forwarding.contains_key(&v),
+                    "unrepaired G1 reference {v:#x}"
+                )
+            };
+            for &v in roots.iter() {
+                check(v);
+            }
+            for &Pair(a, d) in &self.young[..self.next] {
+                check(a);
+                check(d);
+            }
+            for i in 0..self.occupied.len() {
+                if self.occupied[i] {
+                    let Pair(a, d) = *self.old_pair(i);
+                    check(a);
+                    check(d);
                 }
+            }
+            for obj in self
+                .objects
+                .old
+                .owners
+                .iter()
+                .chain(self.objects.survivors.values())
+            {
+                fields(obj, None).for_each(check);
             }
         }
         for (&old, &new) in &forwarding {
@@ -531,6 +703,9 @@ impl ConsSpace {
                 );
             }
         }
+        if !self.objects.marking {
+            self.g1.as_mut().unwrap().incoming = None;
+        }
         let gc = self.g1.as_ref().unwrap();
         let budget = self.objects.promotion_budget();
         let lead = if self.objects.compiler_heap() {
@@ -542,7 +717,8 @@ impl ConsSpace {
             return;
         }
         let start = Instant::now();
-        let job = Snapshot::capture(self, roots).and_then(|snapshot| {
+        let mut incoming = Incoming::build(self);
+        let job = Snapshot::capture(self, roots, incoming.as_mut()).and_then(|snapshot| {
             if trace {
                 eprintln!(
                     "g1 snapshot_us={} graph_bytes={} nodes={}",
@@ -559,6 +735,7 @@ impl ConsSpace {
         });
         if let Some(worker) = job {
             let gc = self.g1.as_mut().unwrap();
+            gc.incoming = incoming;
             gc.first_new = self.objects.old.owners.len();
             gc.started = Some((Instant::now(), self.objects.promoted));
             gc.intervals = 0;
@@ -597,7 +774,7 @@ mod tests {
         }
         let target = h.element(roots[0], 0).unwrap();
         for root in roots {
-            let snapshot = Snapshot::capture(&h, &[root]).unwrap();
+            let snapshot = Snapshot::capture(&h, &[root], None).unwrap();
             assert_eq!(snapshot.edges.len() - snapshot.seeds, 2);
             let (marks, _) = snapshot.mark().unwrap();
             assert!(marks.marked[h.tenured(target).unwrap()]);
@@ -615,7 +792,7 @@ mod tests {
         }
         let a = h.element(roots[0], 0).unwrap();
         let b = roots[1];
-        let snapshot = Snapshot::capture(&h, &roots[..1]).unwrap();
+        let snapshot = Snapshot::capture(&h, &roots[..1], None).unwrap();
         let (send, recv) = std::sync::mpsc::channel();
         h.g1.as_mut().unwrap().worker = Some(std::thread::spawn(move || {
             recv.recv().unwrap();
@@ -632,6 +809,129 @@ mod tests {
         assert!(h.tenured(a).is_some() && h.tenured(b).is_some());
         h.collect(&mut roots[..1], true).unwrap();
         assert!(h.tenured(a).is_none() && h.tenured(b).is_some());
+    }
+
+    fn native_store(h: &mut ConsSpace, target: usize, i: usize, value: usize) {
+        let Object::Slots(words) = &mut h.objects.old.owners[h.objects.old.index[&target]] else {
+            unreachable!()
+        };
+        let slot = &mut words[(i + 2) / 2].0[(i + 2) % 2];
+        *slot = value;
+        let card = (std::ptr::from_mut(slot).addr() >> crate::abi::SLOT_CARD_SHIFT)
+            & crate::abi::SLOT_CARD_MASK as usize;
+        // SAFETY: the masked card index is within the byte table.
+        unsafe {
+            *h.objects.slot_cards.base().add(card) = 1;
+        }
+    }
+
+    #[test]
+    fn mapped_sources_survive_intervening_minor_and_evacuate() {
+        use std::{fs::File, io::Seek};
+        let mut h = heap();
+        let pair = h.cons(0, 0).unwrap();
+        let vector = h.vector(192, 0).unwrap();
+        let path = std::env::temp_dir().join(format!("egcl-incoming-{}", std::process::id()));
+        let mut file = File::options()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(path).unwrap();
+        h.dump(&mut file, "incoming", b"", &[h.nil()], &[pair, vector])
+            .unwrap();
+        file.rewind().unwrap();
+        // SAFETY: unlinked private file, no writers after dump.
+        let (image, mut roots, _) = unsafe {
+            h.restore(
+                &mut file,
+                "incoming",
+                vec![h.nil()],
+                0,
+                Default::default(),
+                |_, _, _| Ok(()),
+            )
+        }
+        .unwrap();
+        image.install(&mut h);
+        h.g1 = Some(Collector::new(true, false));
+        roots.extend((0..10).map(|_| h.vector(16382, 0).unwrap()));
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let old = roots[2];
+        let mut keep = [roots[0], roots[1], old, h.vector(9000, 0).unwrap()];
+        for _ in 0..2 {
+            h.collect(&mut keep, false).unwrap();
+        }
+        assert!(h.objects.marking);
+        h.objects.configure_compiler();
+        // Hold back worker completion while a nursery pause consumes both
+        // kinds of cards. Neither source will be dirty at the closing pause.
+        let gc = h.g1.as_mut().unwrap();
+        let marker = gc.worker.take().unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        gc.worker = Some(std::thread::spawn(move || {
+            recv.recv().unwrap();
+            marker.join().unwrap()
+        }));
+        native_store(&mut h, keep[1], 170, old);
+        assert!(h.store(keep[0], false, old));
+        h.collect(&mut keep, false).unwrap();
+        assert!(h.objects.marking);
+        assert!(h.objects.dirty.is_empty());
+        assert_eq!(h.cards[0].load(Ordering::Relaxed), 0);
+        send.send(()).unwrap();
+        h.g1.as_mut().unwrap().intervals = 4;
+        h.collect(&mut keep, false).unwrap();
+        assert_ne!(keep[2], old);
+        assert_eq!(h.element(keep[1], 170), Some(keep[2]));
+        assert_eq!(h.fields(keep[0]), Some((keep[2], 0)));
+    }
+
+    #[test]
+    #[should_panic(expected = "unrepaired G1 reference")]
+    fn verification_detects_a_missing_incoming_card() {
+        let mut h = heap();
+        let mut roots: Vec<_> = (0..10).map(|_| h.vector(16382, 0).unwrap()).collect();
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let mut keep = [roots[0], roots[9], h.vector(9000, 0).unwrap()];
+        assert!(h.store_element(keep[1], 0, keep[0]));
+        for _ in 0..2 {
+            h.collect(&mut keep, false).unwrap();
+        }
+        // Simulate an omitted barrier. The verifier must detect the stale
+        // source before the from-space mapping can be released.
+        let index = h.g1.as_mut().unwrap().incoming.as_mut().unwrap();
+        let base = index.targets[&keep[0]];
+        index.regions.get_mut(&base).unwrap().cards.clear();
+        h.collect(&mut keep, false).unwrap();
+    }
+
+    #[test]
+    fn incoming_overflow_during_closing_minor_cancels_the_move() {
+        let mut h = heap();
+        let mut roots: Vec<_> = (0..10).map(|_| h.vector(16382, 0).unwrap()).collect();
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let old = roots[0];
+        let mut keep = [old, roots[9], h.vector(9000, 0).unwrap()];
+        for _ in 0..2 {
+            h.collect(&mut keep, false).unwrap();
+        }
+        let gc = h.g1.as_mut().unwrap();
+        gc.incoming.as_mut().unwrap().remaining = 0;
+        native_store(&mut h, keep[1], 130, old);
+        let report = h.collect(&mut keep, false).unwrap();
+        assert_eq!(report.vector_moves, 0);
+        assert_eq!(keep[0], old);
+        assert_eq!(h.element(keep[1], 130), Some(old));
+        assert!(h.g1.as_ref().unwrap().incoming.is_none());
+        assert!(h.objects.view(roots[1]).is_none());
     }
 
     #[test]
@@ -657,32 +957,40 @@ mod tests {
             h.objects
                 .instance_with_raw(crate::abi::FIRST_INSTANCE_LAYOUT, &[old, old], 1)
                 .unwrap(),
+            h.vector(192, old).unwrap(),
+            h.cons(0, 0).unwrap(),
+            0,
+            0,
         ];
         h.collect(&mut keep, false).unwrap();
         // The first epoch conservatively kept the other eight vectors.
         assert_eq!(keep[0], old);
+        // These two sources promote in the same pause as old evacuation.
+        keep[7] = h.vector(1, old).unwrap();
+        keep[8] = h.cons(0, old).unwrap();
         h.collect(&mut keep, false).unwrap();
         assert!(h.objects.marking);
         let child = h.cons(old, 0).unwrap();
-        // Emulate generated SVREF code, bypassing the Rust store helper.
-        let Object::Slots(words) = &mut h.objects.old.owners[h.objects.old.index[&old]] else {
-            unreachable!()
-        };
-        let slot = &mut words[1].0[1];
-        *slot = child;
-        let card = (std::ptr::from_mut(slot).addr() >> crate::abi::SLOT_CARD_SHIFT)
-            & crate::abi::SLOT_CARD_MASK as usize;
-        // SAFETY: the masked card index is within the byte table.
-        unsafe {
-            *h.objects.slot_cards.base().add(card) = 1;
-        }
+        // Install new old-to-old edges after the graph was captured.
+        native_store(&mut h, old, 1, child);
+        native_store(&mut h, parent, 140, old);
+        assert!(h.store_element(parent, 350, old));
+        assert!(h.store(keep[6], true, old));
 
         let report = h.collect(&mut keep, false).unwrap();
-        assert_eq!(report.vector_moves, 1);
+        assert_eq!(report.vector_moves, 2);
         let new = keep[0];
         assert_ne!(new, old);
         assert_eq!(h.element(new, 0), Some(new));
         assert_eq!(h.element(keep[1], 0), Some(new));
+        assert_eq!(h.element(keep[1], 140), Some(new));
+        assert_eq!(h.element(keep[1], 350), Some(new));
+        for i in 0..192 {
+            assert_eq!(h.element(keep[5], i), Some(new));
+        }
+        assert_eq!(h.fields(keep[6]), Some((0, new)));
+        assert_eq!(h.element(keep[7], 0), Some(new));
+        assert_eq!(h.fields(keep[8]), Some((0, new)));
         assert_eq!(h.identity_hash(new), Some(hash));
         assert_eq!(h.slot(keep[4], 0), Some(new));
         let Some(super::super::objects::View::Slots(words)) = h.objects.view(keep[4]) else {
@@ -721,7 +1029,7 @@ mod tests {
         for _ in 0..2 {
             h.collect(&mut roots, false).unwrap();
         }
-        let snapshot = Snapshot::capture(&h, &roots[..2]).unwrap();
+        let snapshot = Snapshot::capture(&h, &roots[..2], None).unwrap();
         let (send, recv) = std::sync::mpsc::channel();
         let gc = h.g1.as_mut().unwrap();
         gc.first_new = h.objects.old.owners.len();

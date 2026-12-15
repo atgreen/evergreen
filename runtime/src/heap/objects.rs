@@ -1194,6 +1194,11 @@ impl super::Evacuation {
                 let slot = &mut words[i / 2].0[i % 2];
                 if *slot & 1 != 0 {
                     remember |= self.forward_slot(heap, slot);
+                    if old
+                        && let Some(index) = heap.g1.as_mut().and_then(|gc| gc.incoming.as_mut())
+                    {
+                        index.record(value, c, *slot);
+                    }
                 }
             }
             if old && remember {

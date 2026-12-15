@@ -371,7 +371,12 @@ impl ConsSpace {
                     && objects.insert(v)
                 {
                     if REMARK {
-                        work.extend(g1::references(object.fields()));
+                        // Use the tagged interval directly in this hot loop.
+                        // Header, raw suffix and padding are outside it.
+                        if let objects::View::Slots(words) = &object {
+                            let slots = object.bounds().map(|i| words[i / 2].0[i % 2]);
+                            work.extend(g1::references(slots));
+                        }
                     } else {
                         work.extend(object.fields());
                     }
@@ -612,7 +617,13 @@ impl Evacuation {
     fn scan_old(&mut self, h: &mut ConsSpace, i: usize) {
         let mut pair = *h.old_pair(i);
         let remember = self.scan(h, &mut pair);
-        *h.old_pair_mut(i) = pair;
+        let dest = h.old_pair_mut(i);
+        *dest = pair;
+        let key = word(dest);
+        if let Some(index) = h.g1.as_mut().and_then(|gc| gc.incoming.as_mut()) {
+            index.record(key, 0, pair.0);
+            index.record(key, 0, pair.1);
+        }
         if remember {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }
