@@ -86,8 +86,21 @@
 ;;; zero-argument initializer and a shared flag. The most specific
 ;;; direct slot selects storage. Only its defining class owns the cell.
 (defun %install-class (table metaclass name bases order slots)
-  (when (gethash name table) (error "Class already defined: ~S" name))
-  (let ((class (%new-meta name)) (effective nil))
+  (let ((old (gethash name table)) (class (%new-meta name)) (effective nil))
+    ;; Reload a compatible definition without invalidating instances,
+    ;; specializers or shared cells. Bootstrap classes have no precedence.
+    (when old
+      (unless (and (%meta-precedence old)
+                   (eq (%meta-metaclass old) (%lookup-class table metaclass t))
+                   (equal bases (mapcar #'%meta-name (%meta-parents old)))
+                   (equal order (%meta-precedence old))
+                   (= (length slots) (length (%meta-direct-slots old)))
+                   (every (lambda (a b)
+                            (and (eq (first a) (first b))
+                                 (equal (second a) (second b))
+                                 (eq (fourth a) (fourth b))))
+                          slots (%meta-direct-slots old)))
+        (error "Incompatible class redefinition: ~S" name)))
     (setf (%meta-metaclass class) (%lookup-class table metaclass t)
           (%meta-parents class) (mapcar (lambda (base) (%lookup-class table base t)) bases)
           (%meta-precedence class) order
@@ -108,6 +121,11 @@
               (push row effective)))
           (setf (car (cdr row)) (append (second row) (second slot)))
           (unless (third row) (setf (car (cddr row)) (third slot))))))
+    (when old
+      (setf (%meta-direct-slots old) slots)
+      (dolist (row effective)
+        (setf (car (cddr (assoc (car row) (%meta-slots old)))) (third row)))
+      (return-from %install-class old))
     ;; Merge inherited initforms before evaluating each new shared
     ;; slot once. An inherited cell can already be explicitly unbound.
     (dolist (slot slots)

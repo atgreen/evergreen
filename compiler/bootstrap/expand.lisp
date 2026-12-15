@@ -750,7 +750,7 @@
                (unless (and (= (length doc) 2) (stringp (second doc))
                             (= (count :documentation options :key #'car) 1))
                  (error "Invalid package documentation ~S" options)))
-             (let ((pkg (define-package w (string (second form)) :use (names :use)
+             (let ((pkg (define-package w (string (second form)) :redefine t :use (names :use)
                            :shadowing-imports (imports :shadowing-import-from)
                            :imports (imports :import-from) :interns (names :intern)
                            :shadows (names :shadow) :exports (names :export) :nicknames (names :nicknames))))

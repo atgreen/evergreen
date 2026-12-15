@@ -223,6 +223,9 @@ errors, so exit status alone cannot establish success.
 
 After installing those ports and building the saved executable, run
 `python3 tests/asdf/babel.py` from the repository root. The test starts
-two fresh processes with an isolated home and no tools on PATH. It
+fresh processes with an isolated home and no tools on PATH. It
 checks the initial package and platform features, runs the forms above,
 and verifies that the warm process leaves the FASL cache unchanged.
+It then loads Babel from cache and runs `(asdf:load-system :babel :force t)`
+in the same process. The test checks that ASDF rewrites a Babel FASL,
+preserves package and symbol identity, and still converts UTF-8 correctly.

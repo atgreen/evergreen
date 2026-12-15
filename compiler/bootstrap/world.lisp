@@ -62,26 +62,38 @@
   (loop for name = (format nil "EGCL.XC.~D" (incf (world-private-package-index world)))
         unless (find-package name) return (make-package name :use nil)))
 
-(defun define-package (world name &key nicknames use exports shadows shadowing-imports imports interns)
-  (dolist (alias (cons name nicknames))
-    (when (gethash alias (world-packages world))
-      (error "Duplicate target package name ~A" alias)))
-  (let ((packages (mapcar (lambda (n) (lookup-package world n)) use))
-        (pkg (if (world-resident world) (make-package name :nicknames nicknames :use nil)
-                 (make-private-package world))))
-    ;; Resolve conflicts before importing any inherited names. SHADOW
-    ;; must create local symbols even for the names T and NIL.
-    ;; Legacy EGCL hosts reject an empty designator list.
-    (when shadows (shadow shadows pkg))
-    (when shadowing-imports (shadowing-import shadowing-imports pkg))
-    (when packages (use-package packages pkg))
-    (when imports (import imports pkg))
-    (dolist (s interns) (intern s pkg))
-    (dolist (s exports) (export (intern s pkg) pkg))
-    (setf (gethash pkg (world-names world)) name)
+(defun define-package (world name &key redefine nicknames use exports shadows shadowing-imports imports interns)
+  ;; COMPILE-FILE can encounter DEFPACKAGE again in the same world.
+  ;; Keep existing symbols (and their bindings) and replay the options.
+  (let* ((registry (world-packages world))
+         (existing (and redefine (gethash name registry)))
+         (packages (mapcar (lambda (n) (lookup-package world n)) use)))
+    (when (and existing (not (equal name (gethash existing (world-names world)))))
+      (error "Duplicate target package name ~A" name))
     (dolist (alias (cons name nicknames))
-      (setf (gethash alias (world-packages world)) pkg))
-    pkg))
+      (let ((owner (gethash alias registry)))
+        (when (and owner (not (eq owner existing)))
+          (error "Duplicate target package name ~A" alias))))
+    (let ((pkg (or existing
+                   (if (world-resident world) (make-package name :nicknames nicknames :use nil)
+                       (make-private-package world)))))
+      (when (and existing (world-resident world) nicknames)
+        (let ((old (package-nicknames pkg)))
+          (unless (subsetp nicknames old :test #'equal)
+            (rename-package pkg name (union old nicknames :test #'equal)))))
+      ;; Resolve conflicts before importing any inherited names. SHADOW
+      ;; must create local symbols even for the names T and NIL.
+      ;; Legacy EGCL hosts reject an empty designator list.
+      (when shadows (shadow shadows pkg))
+      (when shadowing-imports (shadowing-import shadowing-imports pkg))
+      (when packages (use-package packages pkg))
+      (when imports (import imports pkg))
+      (dolist (s interns) (intern s pkg))
+      (dolist (s exports) (export (intern s pkg) pkg))
+      (setf (gethash pkg (world-names world)) name)
+      (dolist (alias (cons name nicknames))
+        (setf (gethash alias (world-packages world)) pkg))
+      pkg)))
 
 ;;; A resident world signals the library's READER-ERROR, which is also a
 ;;; PACKAGE-ERROR. NAME is NIL when the package itself is missing.

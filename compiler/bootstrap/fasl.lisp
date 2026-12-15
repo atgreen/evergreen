@@ -559,7 +559,24 @@
        (destructuring-bind (generic qualifier specs signature) name
          (let ((plan (ensure-generic-plan s generic specs signature nil t)))
            (install-method-row s plan qualifier fn specs signature t))))
-      (:constant (install-target-constant s (first name) (second name)))
+      (:constant
+       ;; Decoding a container literal creates a fresh object even when
+       ;; the source initializer returned the original constant. Preserve
+       ;; identity only for an exact, element-for-element replay.
+       (let* ((key (first name)) (value (second name))
+              (old (gethash key (session-constants s))))
+         (install-target-constant s key
+           (if (or (and (vectorp old) (vectorp value)
+                        (equal (array-element-type old) (array-element-type value))
+                        (= (length old) (length value))
+                        (every #'eql old value))
+                   (and (hash-table-p old) (hash-table-p value)
+                        (eq (hash-table-test old) (hash-table-test value))
+                        (= (hash-table-count old) (hash-table-count value))
+                        (loop for key being the hash-keys of old using (hash-value item)
+                              always (multiple-value-bind (other present) (gethash key value)
+                                       (and present (eql item other))))))
+               old value))))
       (:special (declare-target-special s name) (funcall fn))
       (:layout
        ;; A separately compiled child must still have the prefix assumed
