@@ -428,6 +428,18 @@ impl Objects {
         )
     }
 
+    pub(crate) fn literal_bits(&mut self, len: usize, words: &[u64]) -> Option<usize> {
+        debug_assert_eq!(words.len(), len.div_ceil(64));
+        let value = self.bits(len, false)?;
+        let Object::PackedVector(blocks) = self.fresh.get_mut(&value)? else {
+            return None;
+        };
+        for (i, &word) in words.iter().enumerate() {
+            blocks[1 + i / 2].0[i % 2] = usize::from_ne_bytes(word.to_le_bytes());
+        }
+        Some(value)
+    }
+
     fn packed_vector(
         &mut self,
         layout: u32,

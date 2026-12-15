@@ -176,12 +176,22 @@
             (funcall (gethash name macros) form env)))))
 
 (defun write-resident-value (v depth)
-  ;; The bootstrap printer only knows simple atoms and lists of them.
+  ;; Retain the REPL's depth and width bounds for recursive containers.
   (cond ((packagep v) (format t "~S" (package-name v)))
         ((pathnamep v) (format t "#P~S" (namestring v)))
         ((or (symbolp v) (characterp v) (stringp v) (integerp v) (typep v 'ratio)
              (typep v 'single-float) (typep v 'double-float) (typep v 'complex))
          (format t "~S" v))
+        ((bit-vector-p v) (format t "~S" v))
+        ((vectorp v)
+         (if (zerop depth) (write-string "#")
+             (progn
+               (write-string "#(")
+               (dotimes (i (min 100 (length v)))
+                 (when (plusp i) (write-char #\Space))
+                 (write-resident-value (aref v i) (1- depth)))
+               (when (> (length v) 100) (write-string " ..."))
+               (write-char #\)))))
         ((consp v)
          (if (zerop depth) (write-string "#")
              (progn

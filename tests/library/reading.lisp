@@ -15,3 +15,19 @@
 (handler-case (read-from-string "cl:no-such-thing-xyz") (package-error (c) (list :package (typep c 'reader-error) (package-name (package-error-package c)))))
 (handler-case (read-from-string "no-such-pkg-xyz::foo") (reader-error (c) (list :reader (typep c 'package-error))))
 (find-symbol "NO-SUCH-THING-XYZ" :cl)
+#(1 #("nested" 3) (4 5))
+#*101
+#0*
+#7*01
+#7*10
+(list #* #*0 #*1)
+(read-from-string "#*1101 rest")
+(read-from-string "(#*1 #*01)")
+(handler-case (read-from-string "#2*100") (reader-error () :invalid))
+(handler-case (read-from-string "#3*") (reader-error () :invalid))
+(handler-case (read-from-string "#*0102") (reader-error () :invalid))
+(let ((*read-suppress* t)) (read-from-string "#4*11100"))
+(not (null (get-dispatch-macro-character #\# #\*)))
+(let ((v (make-array 3 :fill-pointer 2 :initial-contents '(9 8 7)))) v)
+(let ((v (vector nil))) (setf (aref v 0) v) (write-to-string v :circle t))
+(read-from-string "#*010 rest" t nil :preserve-whitespace t)

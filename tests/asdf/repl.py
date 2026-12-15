@@ -207,6 +207,18 @@ with tempfile.TemporaryDirectory() as directory:
 (call-primitives "xYz" 9 5)
 """) == ["T", '(4 "XYZ")']
 
+    literals = work / "bits.lisp"
+    literals.write_text("""
+(defun bit-literals ()
+  (let ((v #(#1=#*101 #1# #*)))
+    (list (eq (aref v 0) (aref v 1)) v #65*01)))
+""")
+    run('(compile-file "bits.lisp")')
+    literals.unlink()
+    assert run('(load "bits.fasl")\n(bit-literals)') == [
+        "T", "(T #(#*101 #*101 #*) #*0" + "1" * 64 + ")",
+    ]
+
     # Exercise both immediate Core operands and quoted metadata without
     # the source file or any objects from the compiling process.
     numbers = work / "complex.lisp"
