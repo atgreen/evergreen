@@ -51,6 +51,7 @@ test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 
 test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded libraries
 	python3 tests/ffi/scalars.py
+	python3 tests/ffi/aggregates.py
 	python3 tests/ffi/embedded.py
 
 test-all: test test-selfhost test-preview test-asdf test-ffi ## Every suite above

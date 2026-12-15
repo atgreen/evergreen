@@ -8,6 +8,9 @@
 //! runtime only moves bits between Lisp integers, C memory and registers,
 //! so no Lisp object is live across a foreign call and nothing here can
 //! collect. A call that re-enters Lisp needs callbacks (eg2-6i0.4).
+//! Buffered calls (operation 12) read each argument from foreign storage
+//! and write the result to foreign storage, so structures and unions pass
+//! by value under each target's aggregate rules.
 //!
 //! A type code is a byte: bits 0-3 the size in bytes (0 for void), bit 4
 //! set for a signed integer and bit 5 set for a float or double.
@@ -141,6 +144,7 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 9 | function, descriptor octets | raw result as an integer |
 /// | 10 | base address | T when freed, or NIL when not owned |
 /// | 11 | embedded library name, symbol name | address, or NIL |
+/// | 12 | function, buffered descriptor octets | T, after writing the result |
 ///
 /// # Safety
 /// The words are live tagged values from a native frame. Operations 4, 5
@@ -218,15 +222,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let p = address as *const u8;
-            let raw = unsafe {
-                match size {
-                    1 => p.read() as u64,
-                    2 => p.cast::<u16>().read_unaligned() as u64,
-                    4 => p.cast::<u32>().read_unaligned() as u64,
-                    _ => p.cast::<u64>().read_unaligned(),
-                }
-            };
+            let raw = unsafe { read(address as *const u8, size) };
             let code = if code & FLOATING != 0 { code & 15 } else { code };
             result_integer(exec, code, raw)
         }
@@ -240,15 +236,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let p = address as *mut u8;
-            unsafe {
-                match size {
-                    1 => p.write(bits as u8),
-                    2 => p.cast::<u16>().write_unaligned(bits as u16),
-                    4 => p.cast::<u32>().write_unaligned(bits as u32),
-                    _ => p.cast::<u64>().write_unaligned(bits),
-                }
-            }
+            unsafe { write(address as *mut u8, size, bits) };
             2
         }
         (Some(6), &[path]) => {
@@ -321,12 +309,44 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let Some(raw) = (unsafe { call.invoke(function as usize) }) else {
+            let Some(Output::Bits(raw)) = (unsafe { call.invoke(function as usize) }) else {
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let code = if call.result & FLOATING != 0 { call.result & 15 } else { call.result };
+            let code = match call.result {
+                Returned::Scalar(code) if code & FLOATING != 0 => code & 15,
+                Returned::Scalar(code) => code,
+                _ => 0,
+            };
             result_integer(exec, code, raw)
+        }
+        (Some(12), &[function, descriptor]) => {
+            let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
+            let call = (|| {
+                let function = word(function).filter(|&f| f != 0)?;
+                let bytes = heap.objects.octet_slice(descriptor)?;
+                let (call, output) = unsafe { Call::decode_buffered(bytes) }?;
+                Some((function, call, output))
+            })();
+            let Some((function, call, output)) = call else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(result) = (unsafe { call.invoke(function as usize) }) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let p = output as *mut u8;
+            match (&call.result, result) {
+                (Returned::Scalar(code), Output::Bits(bits)) => unsafe {
+                    write(p, (code & 15) as usize, bits)
+                },
+                (Returned::Aggregate(_), Output::Bytes(bytes)) => unsafe {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len())
+                },
+                _ => {}
+            }
+            2
         }
         _ => {
             exec.pending = exec.type_error;
@@ -335,49 +355,195 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     }
 }
 
-/// A decoded call descriptor: result code, fixed count when variadic, and
-/// each argument's code with its raw bits.
+/// The layout Lisp computed for a structure or union: its size, alignment
+/// and every scalar leaf with its byte offset. Union members overlap.
+#[derive(Clone, Debug)]
+struct Shape {
+    size: usize,
+    leaves: Vec<(usize, u8)>,
+}
+
+impl Shape {
+    /// The member type and count when every leaf is the same float type
+    /// and the aggregate is an array of at most MAX of them: an AAPCS64
+    /// HFA or an ELFv2 homogeneous float aggregate.
+    #[cfg_attr(any(target_arch = "x86_64", target_arch = "s390x"), allow(dead_code))]
+    fn homogeneous(&self, max: usize) -> Option<(u8, usize)> {
+        let code = self.leaves.first()?.1;
+        let width = (code & 15) as usize;
+        let n = self.size / width;
+        (code & FLOATING != 0
+            && self.size % width == 0
+            && (1..=max).contains(&n)
+            && self.leaves.iter().all(|&(at, c)| c == code && at % width == 0))
+            .then_some((code, n))
+    }
+}
+
+/// One argument: raw scalar bits, or an aggregate's bytes.
+#[derive(Clone, Debug)]
+enum Value {
+    Scalar(u8, u64),
+    Aggregate(Shape, Vec<u8>),
+}
+
+#[derive(Clone, Debug)]
+enum Returned {
+    Void,
+    Scalar(u8),
+    Aggregate(Shape),
+}
+
+/// What the callee returned: scalar bits, or an aggregate's bytes.
+enum Output {
+    Bits(u64),
+    Bytes(Vec<u8>),
+}
+
+/// A decoded call: result, fixed count when variadic, and arguments.
 struct Call {
-    result: u8,
+    result: Returned,
     fixed: Option<usize>,
-    arguments: Vec<(u8, u64)>,
+    arguments: Vec<Value>,
 }
 
 /// Arguments beyond this are rejected; C guarantees at least 127.
 const MAX_ARGUMENTS: usize = 256;
+/// Larger aggregates are rejected, as are deeper or wider descriptions.
+const MAX_AGGREGATE: usize = 1 << 16;
+const AGGREGATE: u8 = 0xff;
 
-impl Call {
-    /// Layout: result code, a 16-bit little-endian fixed count (0xffff when
-    /// not variadic), a reserved byte, then nine bytes per argument: its
-    /// code and its little-endian bits.
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        let (head, rest) = bytes.split_at_checked(4)?;
-        if rest.len() % 9 != 0 || rest.len() / 9 > MAX_ARGUMENTS {
-            return None;
-        }
-        let result = head[0];
-        if result != 0 {
-            size_of(result)?;
-        }
-        let fixed = match u16::from_le_bytes([head[1], head[2]]) {
+/// A little reader over a descriptor.
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn bytes(&mut self, n: usize) -> Option<&[u8]> {
+        let (head, rest) = self.0.split_at_checked(n)?;
+        self.0 = rest;
+        Some(head)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.bytes(1)?[0])
+    }
+    fn u32(&mut self) -> Option<usize> {
+        Some(u32::from_le_bytes(self.bytes(4)?.try_into().ok()?) as usize)
+    }
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.bytes(8)?.try_into().ok()?))
+    }
+    /// The header: a reserved byte, the 16-bit fixed count or 0xffff, and
+    /// another reserved byte.
+    fn fixed(&mut self) -> Option<Option<usize>> {
+        let head = self.bytes(4)?;
+        Some(match u16::from_le_bytes([head[1], head[2]]) {
             0xffff => None,
             n => Some(n as usize),
-        };
-        let arguments = rest
-            .chunks_exact(9)
-            .map(|c| Some((c[0], u64::from_le_bytes(c[1..9].try_into().ok()?))))
-            .collect::<Option<Vec<_>>>()?;
-        if fixed.is_some_and(|n| n > arguments.len()) {
+        })
+    }
+    /// An aggregate's size, alignment, leaf count and leaves.
+    fn shape(&mut self) -> Option<Shape> {
+        let size = self.u32()?;
+        let alignment = self.u32()?;
+        let n = self.u32()?;
+        if !(1..=MAX_AGGREGATE).contains(&size)
+            || !matches!(alignment, 1 | 2 | 4 | 8)
+            || size % alignment != 0
+            || !(1..=MAX_AGGREGATE).contains(&n)
+        {
             return None;
         }
-        for &(code, _) in &arguments {
+        let leaves = (0..n)
+            .map(|_| {
+                let at = self.u32()?;
+                let code = self.u8()?;
+                (at.checked_add(size_of(code)?)? <= size).then_some((at, code))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Shape { size, leaves })
+    }
+}
+
+impl Call {
+    /// The scalar descriptor of operation 9: the result code in the first
+    /// header byte, then nine bytes per argument: its code and its
+    /// little-endian bits.
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut reader = Reader(bytes);
+        let result = bytes.first().copied()?;
+        let fixed = reader.fixed()?;
+        let mut arguments = Vec::new();
+        while !reader.0.is_empty() {
+            let code = reader.u8()?;
             size_of(code)?;
+            arguments.push(Value::Scalar(code, reader.u64()?));
         }
-        Some(Self {
-            result,
-            fixed,
-            arguments,
-        })
+        let result = match result {
+            0 => Returned::Void,
+            code => {
+                size_of(code)?;
+                Returned::Scalar(code)
+            }
+        };
+        Self::checked(result, fixed, arguments)
+    }
+
+    /// The buffered descriptor of operation 12: the header, then the
+    /// result and each argument as a code (0xff for an aggregate) and the
+    /// address of its storage, followed by an aggregate's shape. A void
+    /// result has code 0. Each argument is read from its storage now.
+    ///
+    /// # Safety
+    /// Each argument address must be readable for its type's size.
+    unsafe fn decode_buffered(bytes: &[u8]) -> Option<(Self, u64)> {
+        let mut reader = Reader(bytes);
+        let fixed = reader.fixed()?;
+        let mut entries = Vec::new();
+        while !reader.0.is_empty() {
+            let code = reader.u8()?;
+            let address = reader.u64()?;
+            let shape = if code == AGGREGATE {
+                Some(reader.shape()?)
+            } else {
+                if code != 0 || !entries.is_empty() {
+                    size_of(code)?;
+                }
+                None
+            };
+            entries.push((code, address, shape));
+        }
+        let mut entries = entries.into_iter();
+        let (code, output, shape) = entries.next()?;
+        let result = match (code, shape) {
+            (0, _) => Returned::Void,
+            (_, Some(shape)) => Returned::Aggregate(shape),
+            (code, None) => Returned::Scalar(code),
+        };
+        if !matches!(result, Returned::Void) && output == 0 {
+            return None;
+        }
+        let arguments = entries
+            .map(|(code, address, shape)| {
+                let p = (address != 0).then_some(address as *const u8)?;
+                Some(match shape {
+                    Some(shape) => {
+                        let bytes = unsafe { std::slice::from_raw_parts(p, shape.size) }.to_vec();
+                        Value::Aggregate(shape, bytes)
+                    }
+                    None => Value::Scalar(code, unsafe { read(p, size_of(code)?) }),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((Self::checked(result, fixed, arguments)?, output))
+    }
+
+    fn checked(result: Returned, fixed: Option<usize>, arguments: Vec<Value>) -> Option<Self> {
+        (arguments.len() <= MAX_ARGUMENTS && fixed.is_none_or(|n| n <= arguments.len())).then_some(
+            Self {
+                result,
+                fixed,
+                arguments,
+            },
+        )
     }
 
     fn variadic(&self, position: usize) -> bool {
@@ -388,19 +554,91 @@ impl Call {
     ///
     /// # Safety
     /// FUNCTION must have this C signature.
-    unsafe fn invoke(&self, function: usize) -> Option<u64> {
+    unsafe fn invoke(&self, function: usize) -> Option<Output> {
         let mut frame = Frame::default();
         let mut stack = Vec::new();
-        self.place(&mut frame, &mut stack)?;
+        // Aggregates the ABI passes by reference, and a result returned
+        // through a hidden pointer, live here until the call returns.
+        let mut copies = Vec::new();
+        let mut hidden = match &self.result {
+            Returned::Aggregate(shape) if Self::returns_in_memory(shape) => {
+                Some(vec![0u64; shape.size.div_ceil(8)])
+            }
+            _ => None,
+        };
+        let address = hidden.as_mut().map(|h| h.as_mut_ptr() as u64);
+        self.place(&mut frame, &mut stack, &mut copies, address)?;
         frame.stack = stack.as_ptr();
         frame.count = stack.len() as u64;
         unsafe { egcl_ffi_call(function, &mut frame) };
-        Some(self.result_bits(&frame))
+        drop(copies);
+        Some(match &self.result {
+            Returned::Void => Output::Bits(0),
+            Returned::Scalar(code) => Output::Bits(Self::scalar_result(*code, &frame)),
+            Returned::Aggregate(shape) => Output::Bytes(match hidden {
+                Some(words) => bytes_of(&words)[..shape.size].to_vec(),
+                None => Self::aggregate_result(shape, &frame),
+            }),
+        })
     }
 }
 
+/// Read SIZE bytes at P as an unsigned native-endian integer.
+///
+/// # Safety
+/// P must be readable for SIZE bytes.
+unsafe fn read(p: *const u8, size: usize) -> u64 {
+    unsafe {
+        match size {
+            1 => p.read() as u64,
+            2 => p.cast::<u16>().read_unaligned() as u64,
+            4 => p.cast::<u32>().read_unaligned() as u64,
+            _ => p.cast::<u64>().read_unaligned(),
+        }
+    }
+}
+
+/// Write the low SIZE bytes of BITS at P in native order.
+///
+/// # Safety
+/// P must be writable for SIZE bytes.
+unsafe fn write(p: *mut u8, size: usize, bits: u64) {
+    unsafe {
+        match size {
+            1 => p.write(bits as u8),
+            2 => p.cast::<u16>().write_unaligned(bits as u16),
+            4 => p.cast::<u32>().write_unaligned(bits as u32),
+            _ => p.cast::<u64>().write_unaligned(bits),
+        }
+    }
+}
+
+/// An aggregate's bytes as the doublewords that hold it in memory,
+/// padded with zeros.
+fn words(bytes: &[u8]) -> Vec<u64> {
+    bytes
+        .chunks(8)
+        .map(|chunk| {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            u64::from_ne_bytes(word)
+        })
+        .collect()
+}
+
+fn bytes_of(words: &[u64]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_ne_bytes()).collect()
+}
+
+/// Member K of a homogeneous float aggregate, as its raw bits.
+#[cfg_attr(any(target_arch = "x86_64", target_arch = "s390x"), allow(dead_code))]
+fn member(bytes: &[u8], width: usize, k: usize) -> u64 {
+    unsafe { read(bytes[k * width..].as_ptr(), width) }
+}
+
 /// The trampoline's view of one call. Every target uses the same layout;
-/// each uses only the registers its ABI has.
+/// each uses only the registers its ABI has. XR is the AArch64 indirect
+/// result register.
 #[repr(C)]
 struct Frame {
     gpr: [u64; 8],
@@ -408,8 +646,9 @@ struct Frame {
     stack: *const u64,
     count: u64,
     vector: u64,
-    ret: u64,
-    fret: u64,
+    ret: [u64; 2],
+    xr: u64,
+    fret: [u64; 8],
 }
 
 impl Default for Frame {
@@ -420,8 +659,9 @@ impl Default for Frame {
             stack: std::ptr::null(),
             count: 0,
             vector: 0,
-            ret: 0,
-            fret: 0,
+            ret: [0; 2],
+            xr: 0,
+            fret: [0; 8],
         }
     }
 }
@@ -432,7 +672,8 @@ const _: () = {
     assert!(std::mem::offset_of!(Frame, count) == 176);
     assert!(std::mem::offset_of!(Frame, vector) == 184);
     assert!(std::mem::offset_of!(Frame, ret) == 192);
-    assert!(std::mem::offset_of!(Frame, fret) == 200);
+    assert!(std::mem::offset_of!(Frame, xr) == 208);
+    assert!(std::mem::offset_of!(Frame, fret) == 216);
 };
 
 unsafe extern "C" {
@@ -456,31 +697,118 @@ fn promoted(call: &Call, position: usize, code: u8, raw: u64) -> (u8, u64) {
     }
 }
 
+/// Integer results from the first return register, floats from the first
+/// float return register.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+impl Call {
+    fn scalar_result(code: u8, frame: &Frame) -> u64 {
+        if code & FLOATING != 0 { frame.fret[0] } else { frame.ret[0] }
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 impl Call {
-    /// System V: integers fill six GPRs and floats eight XMM registers,
-    /// independently, and the rest go to the stack in order. AL carries
-    /// the number of vector registers for a variadic callee.
-    fn place(&self, frame: &mut Frame, stack: &mut Vec<u64>) -> Option<()> {
+    /// System V eightbyte classes: true for SSE. None when the aggregate
+    /// is larger than 16 bytes or has an unaligned field, which makes it
+    /// MEMORY. A union's overlapping leaves merge as the ABI says.
+    fn classes(shape: &Shape) -> Option<Vec<Option<bool>>> {
+        if shape.size > 16 {
+            return None;
+        }
+        let mut classes = vec![None; shape.size.div_ceil(8)];
+        for &(at, code) in &shape.leaves {
+            let width = (code & 15) as usize;
+            if at % width != 0 {
+                return None;
+            }
+            let sse = code & FLOATING != 0;
+            for class in &mut classes[at / 8..=(at + width - 1) / 8] {
+                *class = Some(class.is_none_or(|c| c) && sse);
+            }
+        }
+        Some(classes)
+    }
+
+    fn returns_in_memory(shape: &Shape) -> bool {
+        Self::classes(shape).is_none()
+    }
+
+    /// Integers fill six GPRs and floats eight XMM registers, independently.
+    /// An aggregate goes in registers only when all its eightbytes fit, and
+    /// otherwise to the stack whole. AL carries the vector register count
+    /// for a variadic callee.
+    fn place(
+        &self,
+        frame: &mut Frame,
+        stack: &mut Vec<u64>,
+        _copies: &mut Vec<Vec<u64>>,
+        hidden: Option<u64>,
+    ) -> Option<()> {
         let (mut gprs, mut fprs) = (0, 0);
-        for (position, &(code, raw)) in self.arguments.iter().enumerate() {
-            let (code, raw) = promoted(self, position, code, raw);
-            if code & FLOATING != 0 && fprs < 8 {
-                frame.fpr[fprs] = raw;
-                fprs += 1;
-            } else if code & FLOATING == 0 && gprs < 6 {
-                frame.gpr[gprs] = raw;
-                gprs += 1;
-            } else {
-                stack.push(raw);
+        if let Some(address) = hidden {
+            frame.gpr[0] = address;
+            gprs = 1;
+        }
+        for (position, value) in self.arguments.iter().enumerate() {
+            match value {
+                &Value::Scalar(code, raw) => {
+                    let (code, raw) = promoted(self, position, code, raw);
+                    if code & FLOATING != 0 && fprs < 8 {
+                        frame.fpr[fprs] = raw;
+                        fprs += 1;
+                    } else if code & FLOATING == 0 && gprs < 6 {
+                        frame.gpr[gprs] = raw;
+                        gprs += 1;
+                    } else {
+                        stack.push(raw);
+                    }
+                }
+                Value::Aggregate(shape, bytes) => {
+                    let words = words(bytes);
+                    let classes = Self::classes(shape).filter(|classes| {
+                        let sse = classes.iter().filter(|c| **c == Some(true)).count();
+                        let int = classes.iter().filter(|c| **c == Some(false)).count();
+                        gprs + int <= 6 && fprs + sse <= 8
+                    });
+                    match classes {
+                        Some(classes) => {
+                            for (word, class) in words.iter().zip(classes) {
+                                match class {
+                                    Some(true) => {
+                                        frame.fpr[fprs] = *word;
+                                        fprs += 1;
+                                    }
+                                    Some(false) => {
+                                        frame.gpr[gprs] = *word;
+                                        gprs += 1;
+                                    }
+                                    None => {}
+                                }
+                            }
+                        }
+                        None => stack.extend(words),
+                    }
+                }
             }
         }
         frame.vector = fprs as u64;
         Some(())
     }
 
-    fn result_bits(&self, frame: &Frame) -> u64 {
-        if self.result & FLOATING != 0 { frame.fret } else { frame.ret }
+    /// Integer eightbytes come back in RAX then RDX, SSE eightbytes in
+    /// XMM0 then XMM1.
+    fn aggregate_result(shape: &Shape, frame: &Frame) -> Vec<u8> {
+        let (mut ints, mut sses) = (frame.ret.iter(), frame.fret.iter());
+        let words: Vec<u64> = Self::classes(shape)
+            .unwrap_or_default()
+            .iter()
+            .map(|class| match class {
+                Some(true) => *sses.next().unwrap(),
+                Some(false) => *ints.next().unwrap(),
+                None => 0,
+            })
+            .collect();
+        bytes_of(&words)[..shape.size].to_vec()
     }
 }
 
@@ -533,7 +861,9 @@ std::arch::global_asm!(
     "mov rax, [rbx + 184]",
     "call r11",
     "mov [rbx + 192], rax",
-    "movq [rbx + 200], xmm0",
+    "mov [rbx + 200], rdx",
+    "movq [rbx + 216], xmm0",
+    "movq [rbx + 224], xmm1",
     "lea rsp, [rbp - 16]",
     "pop r12",
     "pop rbx",
@@ -546,13 +876,57 @@ std::arch::global_asm!(
 
 #[cfg(target_arch = "aarch64")]
 impl Call {
+    fn returns_in_memory(shape: &Shape) -> bool {
+        shape.homogeneous(4).is_none() && shape.size > 16
+    }
+
     /// AAPCS64 as Linux and Android use it: integers fill x0-x7 and floats
-    /// v0-v7, independently. The rest take eight-byte stack slots in order,
-    /// including the variadic tail.
-    fn place(&self, frame: &mut Frame, stack: &mut Vec<u64>) -> Option<()> {
+    /// v0-v7, independently, and the rest take eight-byte stack slots in
+    /// order. An HFA takes one vector register per member, other
+    /// aggregates up to 16 bytes take consecutive GPRs, and larger ones
+    /// pass a pointer to a copy. A part that does not fit goes to the
+    /// stack and closes its register file. X8 carries a result's address.
+    fn place(
+        &self,
+        frame: &mut Frame,
+        stack: &mut Vec<u64>,
+        copies: &mut Vec<Vec<u64>>,
+        hidden: Option<u64>,
+    ) -> Option<()> {
         let (mut gprs, mut fprs) = (0, 0);
-        for (position, &(code, raw)) in self.arguments.iter().enumerate() {
-            let (code, raw) = promoted(self, position, code, raw);
+        frame.xr = hidden.unwrap_or(0);
+        for (position, value) in self.arguments.iter().enumerate() {
+            let (code, raw) = match value {
+                &Value::Scalar(code, raw) => promoted(self, position, code, raw),
+                Value::Aggregate(shape, bytes) => {
+                    if let Some((code, n)) = shape.homogeneous(4) {
+                        if fprs + n <= 8 {
+                            for k in 0..n {
+                                frame.fpr[fprs] = member(bytes, (code & 15) as usize, k);
+                                fprs += 1;
+                            }
+                        } else {
+                            fprs = 8;
+                            stack.extend(words(bytes));
+                        }
+                        continue;
+                    }
+                    if shape.size > 16 {
+                        copies.push(words(bytes));
+                        (8, copies.last().unwrap().as_ptr() as u64)
+                    } else {
+                        let words = words(bytes);
+                        if gprs + words.len() <= 8 {
+                            frame.gpr[gprs..gprs + words.len()].copy_from_slice(&words);
+                            gprs += words.len();
+                        } else {
+                            gprs = 8;
+                            stack.extend(words);
+                        }
+                        continue;
+                    }
+                }
+            };
             if code & FLOATING != 0 && fprs < 8 {
                 frame.fpr[fprs] = raw;
                 fprs += 1;
@@ -566,8 +940,21 @@ impl Call {
         Some(())
     }
 
-    fn result_bits(&self, frame: &Frame) -> u64 {
-        if self.result & FLOATING != 0 { frame.fret } else { frame.ret }
+    /// An HFA comes back in v0-v3, other small aggregates in x0 and x1.
+    fn aggregate_result(shape: &Shape, frame: &Frame) -> Vec<u8> {
+        let mut bytes = match shape.homogeneous(4) {
+            Some((code, n)) => {
+                let width = (code & 15) as usize;
+                let mut bytes = vec![0u8; n * width];
+                for k in 0..n {
+                    unsafe { write(bytes[k * width..].as_mut_ptr(), width, frame.fret[k]) };
+                }
+                bytes
+            }
+            None => bytes_of(&frame.ret),
+        };
+        bytes.truncate(shape.size);
+        bytes
     }
 }
 
@@ -612,9 +999,11 @@ std::arch::global_asm!(
     "ldp x2, x3, [x19, #16]",
     "ldp x4, x5, [x19, #32]",
     "ldp x6, x7, [x19, #48]",
+    "ldr x8, [x19, #208]",
     "blr x16",
-    "str x0, [x19, #192]",
-    "str d0, [x19, #200]",
+    "stp x0, x1, [x19, #192]",
+    "stp d0, d1, [x19, #216]",
+    "stp d2, d3, [x19, #232]",
     "mov sp, x29",
     "ldp x19, x20, [sp, #16]",
     "ldp x29, x30, [sp], #32",
@@ -626,45 +1015,116 @@ std::arch::global_asm!(
 
 #[cfg(target_arch = "powerpc64")]
 impl Call {
-    /// ELFv2: every argument owns the parameter-save doubleword at its
-    /// position, and the first eight of those travel in r3-r10. Floats
-    /// also take the next of f1-f13, as doubles, and leave their GPR
-    /// unused unless the callee is variadic, which reads the save area.
-    fn place(&self, frame: &mut Frame, stack: &mut Vec<u64>) -> Option<()> {
-        let mut fprs = 0;
-        for (position, &(code, raw)) in self.arguments.iter().enumerate() {
-            let (code, raw) = promoted(self, position, code, raw);
-            let mut slot = code & FLOATING == 0;
-            if code & FLOATING != 0 {
-                if fprs < 13 {
-                    frame.fpr[fprs] = if code & 15 == 4 { widen(raw) } else { raw };
-                    fprs += 1;
-                    slot = self.variadic(position);
-                } else {
-                    slot = true;
-                }
-            }
-            if position < 8 {
-                if slot {
-                    frame.gpr[position] = raw;
-                }
+    fn returns_in_memory(shape: &Shape) -> bool {
+        shape.homogeneous(8).is_none() && shape.size > 16
+    }
+
+    /// ELFv2: arguments fill consecutive parameter-save doublewords, an
+    /// aggregate as its memory image, and the first eight of those travel
+    /// in r3-r10. Floats, and the members of a homogeneous float aggregate,
+    /// also take the next of f1-f13 as doubles. A float then leaves its
+    /// doubleword unused unless the callee is variadic and reads the save
+    /// area. A hidden result pointer takes the first doubleword.
+    fn place(
+        &self,
+        frame: &mut Frame,
+        stack: &mut Vec<u64>,
+        _copies: &mut Vec<Vec<u64>>,
+        hidden: Option<u64>,
+    ) -> Option<()> {
+        let mut put = |slot: usize, word: u64| {
+            if slot < 8 {
+                frame.gpr[slot] = word;
             } else {
-                stack.resize(position - 7, 0);
-                if slot {
-                    stack[position - 8] = raw;
+                if stack.len() <= slot - 8 {
+                    stack.resize(slot - 7, 0);
+                }
+                stack[slot - 8] = word;
+            }
+        };
+        let (mut slot, mut fprs) = (0, 0);
+        let mut floats = Vec::new();
+        if let Some(address) = hidden {
+            put(0, address);
+            slot = 1;
+        }
+        for (position, value) in self.arguments.iter().enumerate() {
+            match value {
+                &Value::Scalar(code, raw) => {
+                    let (code, raw) = promoted(self, position, code, raw);
+                    let mut used = code & FLOATING == 0;
+                    if code & FLOATING != 0 {
+                        if fprs < 13 {
+                            floats.push((fprs, if code & 15 == 4 { widen(raw) } else { raw }));
+                            fprs += 1;
+                            used = self.variadic(position);
+                        } else {
+                            used = true;
+                        }
+                    }
+                    if used {
+                        put(slot, raw);
+                    } else if slot >= 8 {
+                        put(slot, 0);
+                    }
+                    slot += 1;
+                }
+                Value::Aggregate(shape, bytes) => {
+                    if let Some((code, n)) = shape.homogeneous(8) {
+                        let width = (code & 15) as usize;
+                        for k in 0..n {
+                            if fprs < 13 {
+                                let bits = member(bytes, width, k);
+                                floats.push((fprs, if width == 4 { widen(bits) } else { bits }));
+                                fprs += 1;
+                            }
+                        }
+                    }
+                    // The image also fills the doublewords, which a variadic
+                    // callee or members beyond f13 read.
+                    for word in words(bytes) {
+                        put(slot, word);
+                        slot += 1;
+                    }
                 }
             }
+        }
+        for (index, bits) in floats {
+            frame.fpr[index] = bits;
         }
         Some(())
     }
 
     /// The result FPR holds a double even for a float result.
-    fn result_bits(&self, frame: &Frame) -> u64 {
-        match self.result {
-            r if r == FLOATING | 4 => (f64::from_bits(frame.fret) as f32).to_bits() as u64,
-            r if r & FLOATING != 0 => frame.fret,
-            _ => frame.ret,
+    fn scalar_result(code: u8, frame: &Frame) -> u64 {
+        match code {
+            c if c == FLOATING | 4 => (f64::from_bits(frame.fret[0]) as f32).to_bits() as u64,
+            c if c & FLOATING != 0 => frame.fret[0],
+            _ => frame.ret[0],
         }
+    }
+
+    /// A homogeneous float aggregate comes back in f1-f8, as doubles, and
+    /// other small aggregates in r3 and r4.
+    fn aggregate_result(shape: &Shape, frame: &Frame) -> Vec<u8> {
+        let mut bytes = match shape.homogeneous(8) {
+            Some((code, n)) => {
+                let width = (code & 15) as usize;
+                let mut bytes = vec![0u8; n * width];
+                for k in 0..n {
+                    let bits = if width == 4 {
+                        (f64::from_bits(frame.fret[k]) as f32).to_bits() as u64
+                    } else {
+                        frame.fret[k]
+                    };
+                    unsafe { write(bytes[k * width..].as_mut_ptr(), width, bits) };
+                }
+                bytes
+            }
+            None => bytes_of(&frame.ret),
+        };
+        bytes.truncate(shape.size);
+        bytes
     }
 }
 
@@ -672,14 +1132,43 @@ impl Call {
 
 #[cfg(target_arch = "s390x")]
 impl Call {
+    /// Every aggregate comes back through a hidden pointer in r2.
+    fn returns_in_memory(_shape: &Shape) -> bool {
+        true
+    }
+
     /// s390x ELF: integers fill r2-r6 and floats f0, f2, f4 and f6, with
-    /// independent counters. The rest take stack doublewords in order. A
-    /// float sits in the high half of its FPR and, big-endian, in the low
-    /// half of its stack doubleword.
-    fn place(&self, frame: &mut Frame, stack: &mut Vec<u64>) -> Option<()> {
+    /// independent counters, and the rest take stack doublewords in order.
+    /// A float sits in the high half of its FPR and, big-endian, in the low
+    /// half of its stack doubleword. An aggregate of one float or double
+    /// passes as that value, one of 1, 2, 4 or 8 bytes as an integer, and
+    /// any other by a pointer to a copy.
+    fn place(
+        &self,
+        frame: &mut Frame,
+        stack: &mut Vec<u64>,
+        copies: &mut Vec<Vec<u64>>,
+        hidden: Option<u64>,
+    ) -> Option<()> {
         let (mut gprs, mut fprs) = (0, 0);
-        for (position, &(code, raw)) in self.arguments.iter().enumerate() {
-            let (code, raw) = promoted(self, position, code, raw);
+        if let Some(address) = hidden {
+            frame.gpr[0] = address;
+            gprs = 1;
+        }
+        for (position, value) in self.arguments.iter().enumerate() {
+            let (code, raw) = match value {
+                &Value::Scalar(code, raw) => promoted(self, position, code, raw),
+                Value::Aggregate(shape, bytes) => match (shape.leaves.as_slice(), shape.size) {
+                    (&[(0, code)], size) if code & FLOATING != 0 && size == (code & 15) as usize => {
+                        (code, unsafe { read(bytes.as_ptr(), size) })
+                    }
+                    (_, size @ (1 | 2 | 4 | 8)) => (size as u8, unsafe { read(bytes.as_ptr(), size) }),
+                    _ => {
+                        copies.push(words(bytes));
+                        (8, copies.last().unwrap().as_ptr() as u64)
+                    }
+                },
+            };
             let single = code == FLOATING | 4;
             if code & FLOATING != 0 && fprs < 4 {
                 frame.fpr[fprs] = if single { raw << 32 } else { raw };
@@ -694,12 +1183,16 @@ impl Call {
         Some(())
     }
 
-    fn result_bits(&self, frame: &Frame) -> u64 {
-        match self.result {
-            r if r == FLOATING | 4 => frame.fret >> 32,
-            r if r & FLOATING != 0 => frame.fret,
-            _ => frame.ret,
+    fn scalar_result(code: u8, frame: &Frame) -> u64 {
+        match code {
+            c if c == FLOATING | 4 => frame.fret[0] >> 32,
+            c if c & FLOATING != 0 => frame.fret[0],
+            _ => frame.ret[0],
         }
+    }
+
+    fn aggregate_result(_shape: &Shape, _frame: &Frame) -> Vec<u8> {
+        unreachable!("s390x returns every aggregate in memory")
     }
 }
 
@@ -750,7 +1243,7 @@ std::arch::global_asm!(
     "lmg %r2, %r6, 0(%r12)",
     "basr %r14, %r13",
     "stg %r2, 192(%r12)",
-    "std %f0, 200(%r12)",
+    "std %f0, 216(%r12)",
     "lmg %r6, %r15, 48(%r11)",
     ".cfi_restore %r11",
     "br %r14",
@@ -805,7 +1298,10 @@ mod tests {
 
     fn call(function: usize, result: u8, fixed: Option<u16>, args: &[(u8, u64)]) -> u64 {
         let call = Call::decode(&descriptor(result, fixed, args)).unwrap();
-        unsafe { call.invoke(function) }.unwrap()
+        match unsafe { call.invoke(function) }.unwrap() {
+            Output::Bits(bits) => bits,
+            Output::Bytes(_) => panic!("scalar call returned bytes"),
+        }
     }
 
     const I8: u8 = 1 | SIGNED;
@@ -867,6 +1363,244 @@ mod tests {
         let text = CStr::from_bytes_until_nul(&buffer).unwrap().to_str().unwrap();
         assert_eq!(text, "7 3.25 0.5 -9 ok");
         assert_eq!(n as usize, text.len());
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Pair {
+        a: i32,
+        b: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Mixed {
+        x: f64,
+        n: i64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Floats {
+        x: f32,
+        y: f32,
+        z: f32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Quad {
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Big {
+        v: [i64; 5],
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Bytes3 {
+        a: u8,
+        b: u8,
+        c: u8,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct One {
+        x: f64,
+    }
+
+    fn raw<T: Copy>(value: &T) -> Vec<u8> {
+        let p = (value as *const T).cast::<u8>();
+        unsafe { std::slice::from_raw_parts(p, std::mem::size_of_val(value)) }.to_vec()
+    }
+
+    fn shape(size: usize, leaves: &[(usize, u8)]) -> Shape {
+        Shape {
+            size,
+            leaves: leaves.to_vec(),
+        }
+    }
+
+    fn pair_shape() -> Shape {
+        shape(8, &[(0, I32), (4, I32)])
+    }
+    fn mixed_shape() -> Shape {
+        shape(16, &[(0, F64), (8, I64)])
+    }
+    fn floats_shape() -> Shape {
+        shape(12, &[(0, F32), (4, F32), (8, F32)])
+    }
+    fn quad_shape() -> Shape {
+        shape(32, &[(0, F64), (8, F64), (16, F64), (24, F64)])
+    }
+    fn big_shape() -> Shape {
+        shape(40, &(0..5).map(|k| (8 * k, I64)).collect::<Vec<_>>())
+    }
+    fn bytes3_shape() -> Shape {
+        shape(3, &[(0, 1), (1, 1), (2, 1)])
+    }
+    fn one_shape() -> Shape {
+        shape(8, &[(0, F64)])
+    }
+
+    fn aggregate<T: Copy>(shape: Shape, value: &T) -> Value {
+        Value::Aggregate(shape, raw(value))
+    }
+
+    /// Call FUNCTION returning an aggregate of type T.
+    fn returning<T: Copy>(function: usize, result: Shape, arguments: Vec<Value>) -> T {
+        let call = Call {
+            result: Returned::Aggregate(result),
+            fixed: None,
+            arguments,
+        };
+        let Some(Output::Bytes(bytes)) = (unsafe { call.invoke(function) }) else {
+            panic!("aggregate call returned bits");
+        };
+        assert_eq!(bytes.len(), std::mem::size_of::<T>());
+        unsafe { bytes.as_ptr().cast::<T>().read_unaligned() }
+    }
+
+    unsafe extern "C" fn swap(p: Pair, m: Mixed, f: Floats, q: Quad, b: Big, c: Bytes3, o: One) -> Mixed {
+        Mixed {
+            x: m.x + f.x as f64 * 10.0 + f.y as f64 * 100.0 + f.z as f64 * 1000.0
+                + q.a + q.b * 2.0 + q.c * 3.0 + q.d * 4.0 + o.x,
+            n: m.n + p.a as i64 * p.b as i64 + b.v.iter().sum::<i64>()
+                + (c.a as i64) * 10000 + (c.b as i64) * 100 + c.c as i64,
+        }
+    }
+    unsafe extern "C" fn make_pair(a: i32, b: i32) -> Pair {
+        Pair { a: b, b: a }
+    }
+    unsafe extern "C" fn make_floats(x: f32) -> Floats {
+        Floats { x, y: x * 2.0, z: x * 3.0 }
+    }
+    unsafe extern "C" fn make_quad(q: Quad) -> Quad {
+        Quad { a: q.d, b: q.c, c: q.b, d: q.a }
+    }
+    unsafe extern "C" fn make_big(n: i64, b: Big) -> Big {
+        Big { v: b.v.map(|v| v * n) }
+    }
+    unsafe extern "C" fn make_bytes3(c: Bytes3) -> Bytes3 {
+        Bytes3 { a: c.c, b: c.b, c: c.a }
+    }
+    #[allow(clippy::too_many_arguments)]
+    unsafe extern "C" fn nine(a: Pair, b: Pair, c: Pair, d: Pair, e: Pair, f: Pair, g: Pair, h: Pair, i: Pair, x: f64) -> i64 {
+        [a, b, c, d, e, f, g, h, i]
+            .iter()
+            .enumerate()
+            .map(|(k, p)| (k as i64 + 1) * (p.a as i64 * 1000 + p.b as i64))
+            .sum::<i64>()
+            + x as i64
+    }
+
+    #[test]
+    fn aggregates_pass_by_value() {
+        let p = Pair { a: 6, b: -7 };
+        let m = Mixed { x: 0.5, n: 1 << 40 };
+        let f = Floats { x: 1.0, y: 2.0, z: 3.0 };
+        let q = Quad { a: 1.0, b: 2.0, c: 3.0, d: 4.0 };
+        let b = Big { v: [1, 2, 3, 4, 5] };
+        let c = Bytes3 { a: 1, b: 2, c: 3 };
+        let o = One { x: 0.25 };
+        let args = vec![
+            aggregate(pair_shape(), &p),
+            aggregate(mixed_shape(), &m),
+            aggregate(floats_shape(), &f),
+            aggregate(quad_shape(), &q),
+            aggregate(big_shape(), &b),
+            aggregate(bytes3_shape(), &c),
+            aggregate(one_shape(), &o),
+        ];
+        let expected = unsafe { swap(p, m, f, q, b, c, o) };
+        assert_eq!(returning::<Mixed>(swap as *const () as usize, mixed_shape(), args), expected);
+    }
+
+    #[test]
+    fn aggregates_return_by_value() {
+        let scalars = |values: &[i64]| values.iter().map(|&v| Value::Scalar(I32, v as u64)).collect();
+        assert_eq!(
+            returning::<Pair>(make_pair as *const () as usize, pair_shape(), scalars(&[1, -2])),
+            Pair { a: -2, b: 1 }
+        );
+        let floats_result: Floats = returning(
+            make_floats as *const () as usize,
+            floats_shape(),
+            vec![Value::Scalar(F32, 1.5f32.to_bits() as u64)],
+        );
+        assert_eq!(floats_result, Floats { x: 1.5, y: 3.0, z: 4.5 });
+        let q = Quad { a: 1.0, b: 2.0, c: 3.0, d: 4.0 };
+        assert_eq!(
+            returning::<Quad>(make_quad as *const () as usize, quad_shape(), vec![aggregate(quad_shape(), &q)]),
+            Quad { a: 4.0, b: 3.0, c: 2.0, d: 1.0 }
+        );
+        let b = Big { v: [1, -2, 3, -4, 5] };
+        assert_eq!(
+            returning::<Big>(
+                make_big as *const () as usize,
+                big_shape(),
+                vec![Value::Scalar(I64, 3), aggregate(big_shape(), &b)]
+            ),
+            Big { v: [3, -6, 9, -12, 15] }
+        );
+        let c = Bytes3 { a: 7, b: 8, c: 9 };
+        assert_eq!(
+            returning::<Bytes3>(make_bytes3 as *const () as usize, bytes3_shape(), vec![aggregate(bytes3_shape(), &c)]),
+            Bytes3 { a: 9, b: 8, c: 7 }
+        );
+    }
+
+    #[test]
+    fn aggregates_overflow_to_the_stack() {
+        let pairs: Vec<Pair> = (1..=9).map(|k| Pair { a: k, b: -k }).collect();
+        let mut args: Vec<Value> = pairs.iter().map(|p| aggregate(pair_shape(), p)).collect();
+        args.push(Value::Scalar(F64, 100.0f64.to_bits()));
+        let expected = unsafe {
+            nine(pairs[0], pairs[1], pairs[2], pairs[3], pairs[4], pairs[5], pairs[6], pairs[7], pairs[8], 100.0)
+        };
+        let call = Call {
+            result: Returned::Scalar(I64),
+            fixed: None,
+            arguments: args,
+        };
+        let Some(Output::Bits(bits)) = (unsafe { call.invoke(nine as *const () as usize) }) else {
+            panic!();
+        };
+        assert_eq!(bits as i64, expected);
+    }
+
+    #[test]
+    fn buffered_descriptors_read_their_storage() {
+        let p = Pair { a: 3, b: 4 };
+        let n = 5i32;
+        let mut out = Pair { a: 0, b: 0 };
+        let mut bytes = vec![0, 0xff, 0xff, 0];
+        let mut entry = |code: u8, address: u64, shape: Option<&Shape>| {
+            bytes.push(code);
+            bytes.extend(address.to_le_bytes());
+            if let Some(shape) = shape {
+                bytes.extend((shape.size as u32).to_le_bytes());
+                bytes.extend(4u32.to_le_bytes());
+                bytes.extend((shape.leaves.len() as u32).to_le_bytes());
+                for &(at, code) in &shape.leaves {
+                    bytes.extend((at as u32).to_le_bytes());
+                    bytes.push(code);
+                }
+            }
+        };
+        entry(AGGREGATE, &mut out as *mut Pair as u64, Some(&pair_shape()));
+        entry(I32, &n as *const i32 as u64, None);
+        entry(AGGREGATE, &p as *const Pair as u64, Some(&pair_shape()));
+        let (call, output) = unsafe { Call::decode_buffered(&bytes) }.unwrap();
+        assert_eq!(output, &mut out as *mut Pair as u64);
+        assert!(matches!(call.arguments[0], Value::Scalar(I32, 5)));
+        assert!(matches!(&call.arguments[1], Value::Aggregate(_, b) if *b == raw(&p)));
+        // A leaf past the end and a misaligned size are rejected.
+        let mut bad = bytes.clone();
+        let leaf = bad.len() - 5;
+        bad[leaf] = 7;
+        assert!(unsafe { Call::decode_buffered(&bad) }.is_none());
     }
 
     #[test]
