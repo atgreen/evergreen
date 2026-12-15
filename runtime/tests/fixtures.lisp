@@ -395,6 +395,28 @@
                       (test-core 2 3 `((1 :structure 2 ,spec ,@(if (second (third spec)) '(0 1) '(1 0)))
                                        (2 :return 2))) 2))))))
 
+(let* ((sink (test-core 1 2 '((1 :copy 1 0) (2 :save-invoke nil 1) (3 :return-saved))))
+       (body (test-core 0 3 '((3 :environment 0) (4 :car 1 0) (1 :car 2 1) (2 :return 2))))
+       (caller (test-core 1 7 '((8 :nil 6) (9 :cons 1 0 6) (1 :function 2 1)
+                                (2 :nil 3) (3 :cons 4 1 3) (4 :poll)
+                                (5 :closure 5 2 4) (6 :forward-call nil 0 5)))))
+  (egcl.abi::save-test "DOWN-SINK" 1 1 1 2 (core-function-operations sink))
+  (egcl.abi::save-test "DOWN-BODY" 2 1 0 3 (core-function-operations body))
+  (egcl.abi::save-test "DOWN-CALL" 3 1 1 7 (core-function-operations caller))
+  (egcl.abi::save-test "DOWN-OTHER" 5 1 0 2 '((1 :environment 0) (2 :constant 1 17) (3 :return 1)))
+  (assert (not (immediate-invoker-p (test-core 1 1 '((1 :return 0))))))
+  (assert (not (captured-value-reader-p (test-core 0 2 '((1 :environment 0) (2 :return 0))))))
+  ;; The callable itself lives below the mapped pairs. Neither function
+  ;; may reach a safepoint, even when the captured cell would be safe.
+  (assert (not (immediate-invoker-p
+                (test-core 1 1 '((1 :poll) (2 :save-invoke nil 0) (3 :return-saved))))))
+  (assert (not (captured-value-reader-p
+                (test-core 0 3 '((1 :environment 0) (2 :car 1 0) (3 :poll)
+                                 (4 :car 2 1) (5 :return 2))))))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "DOWN-HOT"
+             (guarded-aggregate-reader caller 3
+               (lambda (id rev) (assert (= rev 1)) (ecase id (1 sink) (2 body))))))
+
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)

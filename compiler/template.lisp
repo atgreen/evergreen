@@ -1421,8 +1421,23 @@
 (defun emit-borrowed-argument (c kind width args)
   ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
-  (ecase (cond ((atom kind) kind) ((eq :instance (first kind)) :instance) (t :packed))
+  (ecase (cond ((atom kind) kind) ((member (first kind) '(:instance :capture)) (first kind)) (t :packed))
     (:packed (emit-borrowed-buffer c kind))
+    (:capture
+     ;; RDI is the captured value and RSI is NIL. Two mapped pairs
+     ;; hold the cell and environment at the bottom of the fixed frame.
+     (assert (= width 2))
+     (octets c #x48 #x89 #x3c #x24 #x48 #x89 #x74 #x24 8
+             #x48 #x8d #x44 #x24 +list-tag+ #x48 #x89 #x44 #x24 16
+             #x48 #x89 #x74 #x24 24 #x48 #x8d #x54 #x24 (+ 16 +list-tag+))
+     ;; Copy the pinned body's entry and version into a temporary
+     ;; callable. Only the proved immediate invoker receives this address.
+     (octets c #x48 #x8b #x85)
+     (little c (* -8 (1+ (third kind))) 4)
+     (octets c #x6a 0 #x50 #xff #x70 (- +callable-version-offset+ +callable-tag+)
+             #x52 #xff #x70 (- +entry-offset+ +callable-tag+) #x48 #xb8)
+     (little c (logior +callable-layout+ (ash 5 +size-shift+)) 8)
+     (octets c #x50 #x48 #x8d #x7c #x24 +callable-tag+))
     (:rooted-cons
      ;; RSP is the aligned bottom of the fixed frame. The walker updates
      ;; the fields in place even while the callee holds the tagged address.
