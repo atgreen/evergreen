@@ -14,51 +14,70 @@ thread while Lisp executes. The verify mode also traces the current roots
 with the paused collector and asserts that no reachable old object is missing
 before sweeping. It also checks every live slot for stale forwarding keys
 before releasing an evacuated region. Expect extra pauses in this mode.
-Other platforms use the
-default collector. The modes share the native ABI and saved image format.
+Other platforms use the default collector. The modes share the native ABI and saved image format.
 
 Like [HotSpot G1](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html),
 EGCL uses snapshot-at-the-beginning marking and moves selected old objects
-during pauses. EGCL pays for an eager snapshot and builds an incoming
-reference index during that pause. It has no pause target. The existing restriction to
-one executing Lisp mutator per heap still applies.
+during pauses. EGCL splits graph capture across safepoints and traces
+the published graph on a worker. There is no pause target. Only one
+Lisp mutator executes at a time per heap.
 
 ## What happens during a cycle
 
 ```text
-Lisp      -- pause -- run -- nursery pause -- run -- pause -------- run
-             |                                       |
-             copy graph                              remark + sweep
-             |                                       minor + optional move
-worker       +------ trace immutable graph ---------> join
+Lisp     minor -- run -- slice -- run -- slice -- run -- minor -- run -- remark
+           |                               |                               |
+         roots + arm log                 disarm + publish             sweep + move
+           |------- save deletions --------|                               |
+worker                                     +------ trace graph ----------> join
 ```
 
-**Initial pause.** After a minor collection the live nursery consists of
-survivors. Capture the precise root words and all survivor references as
-seeds. For every occupied old cons and old object, including mapped data,
-copy potential references into a flat adjacency table. Scan only the tagged
-part of mixed objects. The worker treats addresses as opaque integer keys.
-It owns its graph and cannot race Lisp or Rust by reading mutable slots.
+**Initial pause.** Capture precise roots and all references in nursery
+survivors after a minor collection. Freeze the old cons and owner counts
+and catalog sealed regions. Arm the heap's bounded deletion log before
+resuming Lisp. Root capture, nursery scanning and the membership catalog
+still run during this pause.
 
-For example, suppose Lisp executes `(setf (svref v 0) 42)` before the
-worker reaches V.
+**Incremental capture.** The heap owner scans up to 262,144 units of
+old data per slice. Each cons costs two units, each headered object one
+plus the number of tagged fields scanned. A vector can span slices.
+Only integer cursors and owned data survive a poll. Objects already in
+the old generation retain their addresses until the epoch finishes.
+Intervening minors can append promotions. Incoming cards are recorded
+as the corresponding fields are visited.
+
+**Deletion barrier.** Suppose the scan has yet to reach V when Lisp
+executes `(setf (svref v 0) 42)`.
 
 ```text
-frozen graph        root --> V[0] --> A --> B
-live heap           root --> V[0] --> 42
+initial heap       root --> V[0] --> A --> B
+after the store    root --> V[0] --> 42
+deletion log                         A --> B
 ```
 
-The worker can still reach A and B. They may survive one extra cycle.
-This covers even stores of immediates without a deletion barrier. Capturing
-every edge up front costs time proportional to the heap during a pause.
-The snapshot budget estimates 128 bytes per node including worker tables
-and twice the edge payload for vector capacity, with a 256 MiB limit.
-This estimate is not a process memory limit.
+Both native tiers save the displaced reference before writing 42.
+Rust helpers protect old conses, symbols and tagged fields the same way.
+This includes mapped owners. The card barrier for new edges remains
+separate. Raw numbers, characters in strings and padding are untraced.
+A heap has one active writer, so fibers and threads sharing that heap
+also share the cursor. Parallel mutators would require a different
+publication protocol.
+
+At the last slice, disarm logging and append the displaced words as
+extra roots. The worker owns this graph and treats addresses as opaque
+keys. It never reads mutable Lisp storage. This can retain floating
+garbage for one epoch. A saturated 65,536-word log, a failed publication
+or an unfinished scan at the nursery deferral limit forces an exact
+paused trace before reclamation. A forced full collection also cancels
+capture. The graph budget estimates 128 bytes per node and twice the
+edge payload for vector capacity with a 256 MiB limit. This estimate
+excludes incoming lists, the log and other runtime storage.
 
 **While marking.** The compiler heap estimates how many bytes it can
 allocate during the previous mark duration and starts up to half a
 promotion budget early. It can defer joining a busy worker for up to four
-nursery pauses while below budget. Ordinary program heaps join at the next
+nursery pauses while below budget. The first busy-worker pause permits
+up to one nursery of extra promotion debt. Ordinary program heaps join at the next
 collection. Old addresses and owner ordinals remain stable. Preserve
 dirty card identities across intervening minors, remember new cons keys
 including reused slots, and retain all appended old owners. The existing
@@ -88,7 +107,7 @@ layouts remain outside this evacuation policy.
 ### Incoming references
 
 At the start of each epoch, record the members of every sealed region.
-Regions sealed later wait for the next epoch. While capturing the graph,
+Regions sealed later wait for the next epoch. While incrementally capturing the graph,
 record each old source that points to a member. For a cons, keep its
 tagged address. For a slot object, keep its tagged address and the
 header-relative 512-byte card number. A run of equal pointers can be
@@ -125,8 +144,10 @@ marshalling. G1 also reports graph capacity, worker elapsed time, join
 wait, remark, verifier, sweep, owner and card reindexing, candidate
 ranking and evacuation. The `incoming_cards` count includes exact cons
 sources and logical slot cards visited during repair.
-Worker elapsed time overlaps Lisp. The combined
-`remark_sweep_us` includes verification when enabled. The separate
+Worker elapsed time overlaps Lisp. Standalone capture polls report `satb_slice=1`.
+The benchmark counts them in total pause time and all-pause percentiles,
+and reports an ordinary-collection p99 without them. Snapshot time is
+cumulative across slices. The combined `remark_sweep_us` includes verification when enabled. The separate
 `sweep_us` excludes `reindex_us` and includes destruction of dead storage.
 
 The [pressure probe](../bench/g1.py) rotates 8,000 self-referencing vectors
@@ -213,3 +234,33 @@ workload. The shorter evacuation pauses came at a cost during snapshot
 capture, especially on aliases. End-to-end time for aliases was flat to
 slightly slower. These are synthetic workloads, with visible run-to-run
 variation. The default collector still uses the original paused trace.
+
+### Incremental snapshot publication (eg2-52i7)
+
+Two sets of six alternating pairs on Linux x86-64, CPUs 6 and 7, used
+the commands above with the #1154 release as baseline. The second set
+reversed workload order. Each value is a median within its set. The
+ordinary p99 excludes standalone slices and equals the maximum in these
+short processes. All-pause p99 includes the extra slices. Compare both,
+since more short pauses can lower the all-pause percentile by themselves.
+
+| Payload | Build | Ordinary p99 ms | All-pause p99 ms | Total paused ms | Wall s | Peak MiB |
+|---|---|---:|---:|---:|---:|---:|
+| Integers | #1154 | 28.9 / 28.8 | 28.9 / 28.8 | 732 / 710 | 0.995 / 0.966 | 246.6 / 246.7 |
+| Integers | Incremental | 24.8 / 24.6 | 21.2 / 20.3 | 709 / 704 | 0.969 / 0.968 | 251.0 / 250.7 |
+| Aliases | #1154 | 38.4 / 34.4 | 38.4 / 34.4 | 486 / 478 | 0.696 / 0.680 | 148.5 / 148.4 |
+| Aliases | Incremental | 27.9 / 28.0 | 27.3 / 27.2 | 427 / 421 | 0.629 / 0.626 | 167.4 / 168.0 |
+
+Integers had 63 ordinary pauses and 385 additional slices. Aliases had
+24 ordinary pauses and 93 additional slices. The median maximum slice
+was 0.50–0.53 ms and 0.70–0.73 ms respectively. Neither workload
+cancelled an epoch. Alias worker waits fell from 42–44 ms to under
+0.1 ms per process. The later join retained more memory. Alias epochs
+fell from five to four and old moves from 1,925 to 1,043. Integer epochs
+stayed at seven but old moves increased from 16 to 745. These results
+combine capture and scheduling changes.
+
+A separate six-pair check with the default collector measured 1.106
+versus 1.125 s for integers and 0.562 versus 0.568 s for aliases. Native
+stores check the cursor even while disarmed. A single comparison does
+not isolate this overhead from code layout or run-to-run variation.

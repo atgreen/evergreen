@@ -62,11 +62,19 @@ def run(binary, mode, aliases=False):
         raise RuntimeError("missing pause or evacuation evidence")
     percentiles = [pauses[math.ceil(p * len(pauses)) - 1] / 1000
                    for p in (0.50, 0.95, 0.99, 1.00)]
+    # Extra small slices change the percentile population. Also compare
+    # ordinary collections alone, and include every slice in total time.
+    ordinary = sorted(int(x) for x in re.findall(r"^gc pause_us=(\d+)$", result.stderr, re.M))
+    slices = [int(x) for x in re.findall(r"^gc pause_us=(\d+) satb_slice=1$", result.stderr, re.M)]
+    if not ordinary or len(ordinary) + len(slices) != len(pauses):
+        raise RuntimeError("missing or unrecognized collector timing")
     totals = [sum(samples(name + "_us")) / 1000 for name in PHASES]
     return [seconds, samples("rss_kib")[0] / 1024, len(pauses), *percentiles,
             len(samples("mark_us")), sum(samples("moved")),
             sum(samples("wait_us")) / 1000, max(samples("graph_bytes"), default=0) / 2**20,
-            *totals]
+            *totals, len(slices), max(slices, default=0) / 1000,
+            ordinary[math.ceil(.99 * len(ordinary)) - 1] / 1000,
+            sum(pauses) / 1000, sum(samples("deletions")), sum(samples("snapshot_cancelled"))]
 
 
 if __name__ == "__main__":
@@ -80,7 +88,8 @@ if __name__ == "__main__":
         parser.error("runs must be positive")
     print("mode seconds rss_MiB pauses p50_ms p95_ms p99_ms max_ms epochs "
           "moved wait_total_ms peak_graph_MiB",
-          *(name + "_total_ms" for name in PHASES))
+          *(name + "_total_ms" for name in PHASES),
+          "slices max_slice_ms ordinary_p99_ms total_pause_ms deletions cancelled")
     print("g1-verify", *run(args.binary, "g1-verify", args.aliases), flush=True)
     control = ("baseline", args.baseline, "g1") if args.baseline else ("default", args.binary, "default")
     configs = [control, ("g1", args.binary, "g1")]

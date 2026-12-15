@@ -271,6 +271,7 @@ struct Execution {
     yield_now: bool,
     slice_end: u64,
     slot_cards: *mut u8,
+    satb: *mut usize,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
@@ -281,6 +282,7 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
+    assert!(offset_of!(Execution, satb) == EXEC_SATB as usize);
     assert!(offset_of!(Execution, slot_cards) == EXEC_SLOT_CARDS as usize);
     assert!(offset_of!(Execution, process_env) == EXEC_PROCESS_ENV as usize);
     assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
@@ -783,12 +785,29 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let exec = unsafe { &mut *exec };
     let context = unsafe { &*exec.context.cast::<PollContext>() };
     let dispatch = matches!(context.handoff, Some(threads::Handoff::Queued(_)));
+    // A snapshot slice does not move objects or consume stack roots.
+    // Never postpone a handoff, a forced poll or an allocation slow path.
+    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+    if heap.capture_pending()
+        && !dispatch
+        && !context.force
+        && context.route.is_none()
+        && exec.cons_next < exec.cons_end
+        && !heap.objects.due()
+    {
+        heap.capture_poll();
+        exec.poll_requested = heap.capture_pending();
+        if !context.keep_armed && !exec.poll_requested {
+            exec.poll = None;
+        }
+        return unsafe { team::schedule(exec, fp, pc) };
+    }
     if dispatch
         || !context.keep_armed
         || context.force
         || context.route.is_some()
         || exec.cons_next >= exec.cons_end
-        || unsafe { &*exec.heap.cast::<ConsSpace>() }.objects.due()
+        || heap.objects.due()
     {
         return unsafe { service_poll(exec, fp, pc, dispatch) };
     }
@@ -926,7 +945,10 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 failure = exec.storage_error;
             }
             (exec.cons_next, exec.cons_end) = heap.allocation_range();
-            exec.poll_requested = context.force || context.route.is_some() || heap.objects.due();
+            exec.poll_requested = context.force
+                || context.route.is_some()
+                || heap.objects.due()
+                || heap.capture_pending();
             if !context.keep_armed && !exec.poll_requested {
                 exec.poll = None;
             }
@@ -2226,9 +2248,9 @@ impl Window {
             &self.writers,
         );
         // An armed allocation slow path alone requires no loop exit.
-        let poll_requested = context
-            .as_ref()
-            .is_some_and(|ctx| force || ctx.route.is_some() || self.conses.objects.due());
+        let poll_requested = context.as_ref().is_some_and(|ctx| {
+            force || ctx.route.is_some() || self.conses.objects.due() || self.conses.capture_pending()
+        });
         let requested = poll_requested || context.as_ref().is_some_and(|ctx| ctx.keep_armed);
         let mut exec = Execution {
             team: std::ptr::null(),
@@ -2238,6 +2260,7 @@ impl Window {
             yield_now: false,
             slice_end: 0,
             slot_cards: self.conses.objects.slot_cards.base(),
+            satb: self.conses.satb_buffer(),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             fp_region: float::region,
             fp_traps: 0x0d,

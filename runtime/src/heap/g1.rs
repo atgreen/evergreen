@@ -145,6 +145,62 @@ impl Marks {
     }
 }
 
+// The heap has one writer at a time. Native stores use this same cursor
+// across thread/fiber switches. Zero disarms it, the limit means the
+// epoch must be abandoned. The worker never reads this allocation.
+pub(super) struct Deletions(Box<[usize]>);
+
+impl Default for Deletions {
+    fn default() -> Self {
+        Self(Box::new([0]))
+    }
+}
+
+impl Deletions {
+    fn prepare(&mut self) {
+        if self.0.len() == 1 {
+            self.0 = vec![0; crate::abi::SATB_LIMIT as usize].into_boxed_slice();
+        }
+    }
+
+    fn arm(&mut self) {
+        self.prepare();
+        self.0[0] = 1;
+    }
+
+    pub(super) fn record(&mut self, old: usize) {
+        let next = self.0[0];
+        if next != 0 && next < self.0.len() && old & 1 != 0 {
+            self.0[next] = old;
+            self.0[0] = next + 1;
+        }
+    }
+
+    fn overflowed(&self) -> bool {
+        self.0[0] >= self.0.len()
+    }
+
+    fn stop(&mut self) -> Option<&[usize]> {
+        let end = std::mem::replace(&mut self.0[0], 0);
+        if end == 0 || end >= self.0.len() {
+            return None;
+        }
+        Some(&self.0[1..end])
+    }
+}
+
+// A slice can end in the middle of a single very large vector. Only
+// integer cursors survive the handoff. No heap reference crosses a poll.
+const SLICE_WORDS: usize = 256 * 1024;
+struct Capture {
+    graph: Snapshot,
+    count: usize,
+    limit: usize,
+    offset: usize,
+    slices: usize,
+    elapsed: std::time::Duration,
+}
+
 struct Node {
     key: usize,
     end: usize,
@@ -183,12 +239,8 @@ fn fix_slots(obj: &mut Object, card: Option<usize>, fix: impl Fn(&mut usize)) {
     }
 }
 
-impl Snapshot {
-    fn capture(
-        h: &ConsSpace,
-        roots: &[usize],
-        mut incoming: Option<&mut Incoming>,
-    ) -> Option<Self> {
+impl Capture {
+    fn begin(h: &ConsSpace, roots: &[usize]) -> Option<Self> {
         let conses = h.occupied.len();
         // Bound extra memory before allocating graph or worker tables.
         // Charge node, DFS stack, two hash tables and occupancy together.
@@ -221,7 +273,39 @@ impl Snapshot {
             }
         }
         let seeds = edges.len();
-        for i in 0..conses {
+        Some(Self {
+            graph: Snapshot {
+                conses,
+                nodes,
+                seeds,
+                edges,
+            },
+            count,
+            limit: edge_limit,
+            offset: 0,
+            slices: 0,
+            elapsed: std::time::Duration::ZERO,
+        })
+    }
+
+    fn step(
+        &mut self,
+        h: &ConsSpace,
+        mut incoming: Option<&mut Incoming>,
+        mut budget: usize,
+    ) -> Option<bool> {
+        let Snapshot {
+            conses,
+            nodes,
+            edges,
+            ..
+        } = &mut self.graph;
+        let edge_limit = self.limit;
+        let conses = *conses;
+        self.slices += 1;
+        while nodes.len() < conses && budget >= 2 {
+            let i = nodes.len();
+            budget -= 2;
             let key = if h.occupied[i] {
                 let pair = h.old_pair(i);
                 if edges.len() + 2 > edge_limit {
@@ -242,7 +326,13 @@ impl Snapshot {
                 end: edges.len(),
             });
         }
-        for obj in &h.objects.old.owners {
+        if nodes.len() < conses {
+            return Some(false);
+        }
+        // The first count owners remain append-only until final remark.
+        while nodes.len() < self.count && budget > 0 {
+            let obj = &h.objects.old.owners[nodes.len() - conses];
+            budget -= 1;
             let key = obj.tagged();
             let mut previous = 0;
             let mut previous_card = usize::MAX;
@@ -255,7 +345,11 @@ impl Snapshot {
             };
             // A run of identical edges may cross several card boundaries.
             // Queue it once for marking, but remember every source card.
-            for i in obj.bounds() {
+            let bounds = obj.bounds();
+            let start = bounds.start + self.offset;
+            let end = bounds.end.min(start.saturating_add(budget));
+            budget -= end - start;
+            for i in start..end {
                 let v = words[i / 2].0[i % 2];
                 if v & 1 == 0 {
                     continue;
@@ -277,17 +371,35 @@ impl Snapshot {
                 edges.try_reserve(1).ok()?;
                 edges.push(v);
             }
+            if end < bounds.end {
+                self.offset = end - bounds.start;
+                return Some(false);
+            }
+            self.offset = 0;
             nodes.push(Node {
                 key,
                 end: edges.len(),
             });
         }
-        Some(Self {
-            conses,
-            nodes,
-            seeds,
-            edges,
-        })
+        Some(nodes.len() == self.count)
+    }
+
+    fn publish(mut self, deletions: &[usize]) -> Option<Snapshot> {
+        if self.graph.edges.len().checked_add(deletions.len())? > self.limit {
+            return None;
+        }
+        self.graph.edges.try_reserve(deletions.len()).ok()?;
+        self.graph.edges.extend_from_slice(deletions);
+        Some(self.graph)
+    }
+}
+
+impl Snapshot {
+    #[cfg(test)]
+    fn capture(h: &ConsSpace, roots: &[usize], incoming: Option<&mut Incoming>) -> Option<Self> {
+        let mut c = Capture::begin(h, roots)?;
+        assert!(c.step(h, incoming, usize::MAX)?);
+        c.publish(&[])
     }
 
     fn mark(self) -> Option<(Marks, u128)> {
@@ -308,6 +420,10 @@ impl Snapshot {
             .objects
             .try_reserve(self.nodes.len() - self.conses)
             .ok()?;
+        // Values displaced before the cursor reached them are additional
+        // roots. Keep the original per-node offsets unchanged.
+        let end = self.nodes.last().map_or(self.seeds, |node| node.end);
+        let mut extra = Some(end..self.edges.len());
         let mut range = 0..self.seeds;
         loop {
             for key in &self.edges[range] {
@@ -319,6 +435,10 @@ impl Snapshot {
                     }
                     stack.push(i);
                 }
+            }
+            if let Some(deleted) = extra.take() {
+                range = deleted;
+                continue;
             }
             let Some(i) = stack.pop() else {
                 return Some((marks, start.elapsed().as_micros()));
@@ -346,6 +466,8 @@ pub(super) struct Collector {
     started: Option<(Instant, usize)>,
     pub(super) arena: Arena,
     pub(super) incoming: Option<Incoming>,
+    capture: Option<Capture>,
+    failed: bool,
     worker: Option<JoinHandle<Option<(Marks, u128)>>>,
     verify: bool,
     trace: bool,
@@ -453,14 +575,110 @@ impl ConsSpace {
         self.trace_work::<true>(work, marks);
     }
 
+    pub(crate) fn satb_buffer(&mut self) -> *mut usize {
+        if self.g1.is_some() {
+            self.objects.satb.prepare();
+        }
+        self.objects.satb.0.as_mut_ptr()
+    }
+
+    pub(crate) fn capture_pending(&self) -> bool {
+        self.g1.as_ref().is_some_and(|gc| gc.capture.is_some())
+    }
+
+    // This runs only on the heap owner. The worker receives immutable
+    // words once deletions have been appended and the barrier disarmed.
+    pub(crate) fn capture_step(&mut self) {
+        let start = Instant::now();
+        let gc = self.g1.as_mut().unwrap();
+        let mut capture = gc.capture.take().unwrap();
+        let mut incoming = gc.incoming.take();
+        let complete = if self.objects.satb.overflowed() {
+            None
+        } else {
+            capture.step(self, incoming.as_mut(), SLICE_WORDS)
+        };
+        let gc = self.g1.as_mut().unwrap();
+        gc.incoming = incoming;
+        capture.elapsed += start.elapsed();
+        if complete == Some(false) {
+            gc.capture = Some(capture);
+            return;
+        }
+        let deleted = self.objects.satb.stop();
+        let job = deleted.and_then(|log| {
+            complete?;
+            let slices = capture.slices;
+            let elapsed = capture.elapsed;
+            let snapshot = capture.publish(log)?;
+            if gc.trace {
+                eprintln!(
+                    "g1 snapshot_us={} slices={slices} deletions={} graph_bytes={} nodes={}",
+                    elapsed.as_micros(),
+                    log.len(),
+                    snapshot.nodes.capacity() * size_of::<Node>()
+                        + snapshot.edges.capacity() * size_of::<usize>(),
+                    snapshot.nodes.len()
+                );
+            }
+            std::thread::Builder::new()
+                .name("egcl-g1-mark".into())
+                .spawn(move || snapshot.mark())
+                .ok()
+        });
+        if let Some(worker) = job {
+            gc.started = Some((Instant::now(), self.objects.promoted));
+            gc.worker = Some(worker);
+        } else {
+            gc.failed = true;
+        }
+    }
+
+    pub(crate) fn capture_poll(&mut self) {
+        let trace = self.g1.as_ref().unwrap().trace;
+        let start = Instant::now();
+        self.capture_step();
+        if trace {
+            eprintln!("gc pause_us={} satb_slice=1", start.elapsed().as_micros());
+        }
+    }
+
     pub(super) fn finish_mark(&mut self, roots: &[usize], forced: bool) -> Option<usize> {
         let gc = self.g1.as_mut()?;
-        // Avoid waiting on a fast allocator. A hard debt limit and a
-        // bound on the number of intervening pauses cap log growth.
+        if gc.capture.is_some() || gc.failed {
+            if !forced && !gc.failed && !self.objects.satb.overflowed() && gc.intervals < 4 {
+                gc.intervals += 1;
+                return None;
+            }
+            // Never reclaim from a partial graph. A forced collection
+            // will perform its own exact trace and preflight.
+            self.objects.satb.stop();
+            self.objects.marking = false;
+            gc.capture = None;
+            gc.failed = false;
+            gc.incoming = None;
+            gc.promotions.clear();
+            gc.object_cards.clear();
+            gc.cons_cards.clear();
+            if gc.trace {
+                eprintln!("g1 snapshot_cancelled=1");
+            }
+            if !forced {
+                self.sweep(roots);
+            }
+            return None;
+        }
+        // Capture now consumes part of the worker's previous head start.
+        // If the first nursery fills before it finishes, overlap one
+        // more minor with marking. Bound that grace by one nursery of
+        // extra debt; forced collections and cons pressure always win.
         if !forced
             && self.objects.compiler_heap()
             && gc.intervals < 4
-            && self.objects.promoted < self.objects.promotion_budget()
+            && (self.objects.promoted < self.objects.promotion_budget()
+                || (gc.intervals == 0
+                    && self.objects.promoted
+                        < self.objects.promotion_budget() + super::objects::COMPILER_NURSERY))
             && !gc.worker.as_ref()?.is_finished()
         {
             gc.intervals += 1;
@@ -706,6 +924,10 @@ impl ConsSpace {
         if !self.objects.marking {
             self.g1.as_mut().unwrap().incoming = None;
         }
+        if self.capture_pending() {
+            self.capture_step();
+            return;
+        }
         let gc = self.g1.as_ref().unwrap();
         let budget = self.objects.promotion_budget();
         let lead = if self.objects.compiler_heap() {
@@ -717,33 +939,20 @@ impl ConsSpace {
             return;
         }
         let start = Instant::now();
-        let mut incoming = Incoming::build(self);
-        let job = Snapshot::capture(self, roots, incoming.as_mut()).and_then(|snapshot| {
-            if trace {
-                eprintln!(
-                    "g1 snapshot_us={} graph_bytes={} nodes={}",
-                    start.elapsed().as_micros(),
-                    snapshot.nodes.capacity() * size_of::<Node>()
-                        + snapshot.edges.capacity() * size_of::<usize>(),
-                    snapshot.nodes.len()
-                );
-            }
-            std::thread::Builder::new()
-                .name("egcl-g1-mark".into())
-                .spawn(move || snapshot.mark())
-                .ok()
-        });
-        if let Some(worker) = job {
-            let gc = self.g1.as_mut().unwrap();
-            gc.incoming = incoming;
-            gc.first_new = self.objects.old.owners.len();
-            gc.started = Some((Instant::now(), self.objects.promoted));
-            gc.intervals = 0;
-            gc.worker = Some(worker);
-            self.objects.marking = true;
-        } else {
+        let Some(mut capture) = Capture::begin(self, roots) else {
             self.sweep(roots);
-        }
+            return;
+        };
+        let incoming = Incoming::build(self);
+        capture.elapsed = start.elapsed();
+        let gc = self.g1.as_mut().unwrap();
+        gc.capture = Some(capture);
+        gc.incoming = incoming;
+        gc.first_new = self.objects.old.owners.len();
+        gc.intervals = 0;
+        self.objects.marking = true;
+        self.objects.satb.arm();
+        self.capture_step();
     }
 }
 
@@ -778,6 +987,69 @@ mod tests {
             assert_eq!(snapshot.edges.len() - snapshot.seeds, 2);
             let (marks, _) = snapshot.mark().unwrap();
             assert!(marks.marked[h.tenured(target).unwrap()]);
+        }
+    }
+
+    #[test]
+    fn incremental_capture_preserves_all_runtime_deletions() {
+        let mut h = heap();
+        let mut roots = [
+            h.cons(0, 0).unwrap(),
+            h.objects.symbol(0, 0, 0, 0).unwrap(),
+            h.instance(crate::abi::FIRST_INSTANCE_LAYOUT, &[0]).unwrap(),
+            h.vector(600001, 0).unwrap(),
+        ];
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        assert!(h.capture_pending());
+        assert!(h.store(roots[0], false, 1));
+        assert!(h.store(roots[0], true, 3));
+        assert!(h.store_symbol_home(roots[1], 5));
+        assert!(h.store_symbol_value(roots[1], 7));
+        assert!(h.store_symbol_plist(roots[1], 9));
+        assert!(h.store_slot(roots[2], 0, 11));
+        assert!(h.store_element(roots[3], 600000, 13));
+        let before = h.objects.satb.0[0];
+        assert!(!h.store_element(roots[3], 600001, 0));
+        assert_eq!(h.objects.satb.0[0], before);
+        assert!(h.store(roots[0], false, 0));
+        assert!(h.store(roots[0], true, 0));
+        assert!(h.store_symbol_home(roots[1], 0));
+        assert!(h.store_symbol_value(roots[1], 0));
+        assert!(h.store_symbol_plist(roots[1], 0));
+        assert!(h.store_slot(roots[2], 0, 0));
+        assert!(h.store_element(roots[3], 600000, 0));
+        assert_eq!(
+            &h.objects.satb.0[before..h.objects.satb.0[0]],
+            &[1, 3, 5, 7, 9, 11, 13]
+        );
+        while h.capture_pending() {
+            h.capture_poll();
+        }
+        assert_eq!(h.objects.satb.0[0], 0);
+        h.collect(&mut roots, false).unwrap();
+    }
+
+    #[test]
+    fn saturated_or_forced_snapshot_is_never_published() {
+        for forced in [false, true] {
+            let mut h = heap();
+            let mut roots = [h.vector(600001, 0).unwrap(), h.cons(2, 4).unwrap()];
+            for _ in 0..2 {
+                h.collect(&mut roots, false).unwrap();
+            }
+            assert!(h.capture_pending());
+            if !forced {
+                for _ in 0..crate::abi::SATB_LIMIT {
+                    h.objects.satb.record(roots[1]);
+                }
+                assert!(h.objects.satb.overflowed());
+            }
+            h.collect(&mut roots[..1], forced).unwrap();
+            assert_eq!(h.objects.satb.0[0], 0);
+            assert!(!h.capture_pending() && !h.objects.marking);
+            assert!(h.tenured(roots[1]).is_none());
         }
     }
 

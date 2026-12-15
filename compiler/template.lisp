@@ -1090,9 +1090,32 @@
               (emit-named-dispatch c slot transfer)
               (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))))))
 
+(defun emit-satb-deletion (c displacement indexed)
+  ;; A single mutator owns this heap, including across fiber handoffs.
+  ;; Cursor zero disables logging. A saturated log forces exact tracing.
+  ;; Use only RSI and RCX, preserving the resolved owner, index and value.
+  (let ((done (fresh-label)))
+    (octets c #x49 #x8b #xb7) (little c +exec-satb+ 4) ; RSI = stable log
+    (octets c #x48 #x8b #x0e #x48 #x85 #xc9 #x0f #x84)
+    (reference c 0 done)
+    (octets c #x48 #x81 #xf9) (little c +satb-limit+ 4)
+    (octets c #x0f #x83) (reference c 0 done)
+    (octets c #x48 #x8d #x34 #xce) ; RSI = log + cursor * 8
+    ;; Inspect the old slot before even a fixnum replacement.
+    (if indexed
+        (octets c #x4a #x8b #x4c #x98 displacement)
+        (progn (octets c #x48 #x8b #x88) (little c displacement 4)))
+    (octets c #xf6 #xc1 +fixnum-mask+ #x0f #x84)
+    (reference c 0 done)
+    (octets c #x48 #x89 #x0e)
+    (octets c #x49 #x8b #xb7) (little c +exec-satb+ 4)
+    (octets c #x48 #xff #x06)
+    (mark-label c done)))
+
 (defun emit-tagged-store (c displacement indexed)
   ;; RAX is the resolved owner, RDX the value, R11 the tagged vector
   ;; subscript. All live inputs have homes. No poll can split mark/store.
+  (emit-satb-deletion c displacement indexed)
   (let ((store (fresh-label)))
     (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x84)
     (reference c 0 store)
@@ -1201,7 +1224,8 @@
                    (little c (* -8 (1+ (second inputs))) 4)
                    ;; CHECK-FIELD has already proved a bounded integer is immediate.
                    (if fixnum
-                       (progn (octets c #x48 #x89 #x90) (little c offset 4))
+                       (progn (emit-satb-deletion c offset nil)
+                              (octets c #x48 #x89 #x90) (little c offset 4))
                        (emit-tagged-store c offset nil))
                    (octets c #xe9) (reference c 0 stored)
                    (mark-label c slow)
