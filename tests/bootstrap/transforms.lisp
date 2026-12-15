@@ -195,12 +195,32 @@
     (assert (member :save-call (operations "(defun indirect (x) (funcall #'+ x 1))")))
     (assert (member :save-call (operations "(defun named (x) (declare (notinline +)) (+ x 1))")))))
 
+(let* ((s (new-session)) (env (environment s)))
+  (loop for name in '("1+" "1-") for binary in '(+ -) do
+    (let* ((op (standard-name s name)) (form (list op 'x)))
+      (assert (equal (list binary 'x 1) (expand-for-core form env)))
+      (assert (eq form (expand-for-core form (environment s :notinline (list op)))))
+      (assert (eq form (expand-for-core form (environment s :shadowed (list op)))))
+      (assert (eq form (expand-for-core form env :compiler-macros nil)))
+      (dolist (bad (list (list op) (list op 1 2)))
+        (assert (eq bad (expand-for-core bad env)))))))
+
 ;; The host compiler can also run without the target numeric library.
 (let* ((s (new-session)) (w (session-world s)) (env (environment s)))
   (flet ((parse (text) (with-input-from-string (in text) (read-target w in))))
     (let ((form (parse "(= x y)")))
       (assert (eq form (expansion-step form env t))))
     (setf (world-number-package w) (define-package w "EGCL-NUMBERS" :use '("CL")))
+    ;; An inlined branch still needs a real call for non-fixnums.
+    (let* ((op (standard-name s "ZEROP"))
+           (slots (list (cons (library-binding s op) 1))))
+      (flet ((ops (text)
+               (mapcar #'second (core-function-operations (lower-seed s (parse text) slots)))))
+        (let ((fast (ops "(defun zero-branch (x) (if (zerop x) 1 2))"))
+              (slow (ops "(defun named-zero (x) (declare (notinline zerop)) (if (zerop x) 1 2))")))
+          (assert (= 1 (count :fixnum-test fast) (count :branch-eq fast)
+                     (count :call fast) (count :call slow)))
+          (assert (not (member :fixnum-test slow))))))
     (dolist (op '("=" "LOGIOR"))
       (let ((names (list (standard-name s op)))
             (helper (intern (if (equal op "=") "%NUMBER-EQUAL" "%BINARY-LOGIOR")
