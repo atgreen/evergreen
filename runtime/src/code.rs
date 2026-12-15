@@ -515,6 +515,11 @@ unsafe extern "C" fn allocate_vector(
         (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
             objects.octets(size >> 1, (initial >> 1) as u8)
         }
+        (5, &[size, initial]) if size & 1 == 0 => {
+            // The caller passed a rooted Lisp word. Capture its payload before allocation.
+            unsafe { crate::data::double_bits(initial) }
+                .and_then(|bits| objects.doubles(size >> 1, bits))
+        }
         (4, &[size, initial]) if size & 1 == 0 && matches!(initial, 0 | 2) => {
             objects.bits(size >> 1, initial == 2)
         }

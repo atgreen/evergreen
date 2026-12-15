@@ -369,8 +369,8 @@
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
         (:simple-string (check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
-         (when (eq kind :bit-vector) (unwrap-vector c))
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector :double-vector)
+         (when (member kind '(:bit-vector :double-vector)) (unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (check-rax-tag c +heap-tag+ miss)
          (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+))
@@ -379,6 +379,7 @@
                      ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
                      (:complex +complex-layout+)
                      (:double-float +double-layout+)
+                     (:double-vector +double-vector-layout+)
                      (:ratio +ratio-layout+)
                      (:bignum +bignum-layout+)
                      (:simple-vector +simple-vector-layout+))
@@ -821,8 +822,26 @@
         (octets c #x48 #x85 #xc0 #x0f #x84))
     (reference c 0 transfer)))
 
+(defun box-raw-double (c transfer)
+  ;; RAX is the raw payload. Pass two tagged words to the existing
+  ;; non-collecting constructor. No interior pointer survives the call.
+  (octets c #x89 #xc2 #x48 #xd1 #xe2 #x48 #xc1 #xe8 32 #x48 #xd1 #xe0)
+  (octets c #x50 #x52 #x4c #x89 #xff #xbe) (little c +double-layout+ 4)
+  (octets c #x48 #x89 #xe2 #xb9) (little c 2 4)
+  (octets c #x41 #xff #x97) (little c +exec-instance+ 4)
+  (octets c #x48 #x83 #xc4 16 #x48 #x85 #xc0 #x0f #x84)
+  (reference c 0 transfer))
+
+(defun unbox-rdx (c failure)
+  ;; Preserve the storage address and checked tagged index in RAX/R11.
+  (octets c #x89 #xd1 #x83 #xe1 +tag-mask+ #x83 #xf9 +heap-tag+ #x0f #x85)
+  (reference c 0 failure)
+  (octets c #x83 #x7a (- 256 +heap-tag+) +double-layout+ #x0f #x85)
+  (reference c 0 failure)
+  (octets c #x48 #x8b #x52 (- 8 +heap-tag+)))
+
 (defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical
-                                                        svref-slot)
+                                                        svref-slot transfer)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
   (let ((words (fresh-label)) (done (fresh-label)) (index-failure failure))
@@ -850,12 +869,14 @@
       (if-layout +simple-vector-layout+ words)
       (case op
         (:array-size
+         (if-layout +double-vector-layout+ words)
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
          (check-simple-string c failure))
         ((:svref :svstore) (jump failure))
         (otherwise
-         (let ((octets (fresh-label)) (bits (fresh-label)))
+         (let ((octets (fresh-label)) (bits (fresh-label)) (doubles (fresh-label)))
+           (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
@@ -865,6 +886,17 @@
                   (funcall store-character)
                   (jump done))
                  (t (jump failure)))
+           (mark-label c doubles)
+           (index)
+           (if load-byte
+               (progn
+                 (funcall load-byte)
+                 (unbox-rdx c failure)
+                 (octets c #x4a #x89 #x54 #x98 (- 16 +heap-tag+)))
+               (progn
+                 (octets c #x4a #x8b #x44 #x98 (- 16 +heap-tag+))
+                 (if transfer (box-raw-double c transfer) (jump failure))))
+           (jump done)
            (mark-label c bits)
            (index)
            (if load-byte
@@ -915,7 +947,7 @@
         miss)
       fallback))
 
-(defun emit-indexed-read (c op id operands load-home store-home fallback)
+(defun emit-indexed-read (c op id operands load-home store-home fallback transfer)
   (destructuring-bind (dst owner &optional index slot) operands
     (funcall load-home 0 owner)
     (when (and (eq op :aref) (eq t *profile-t1*))
@@ -929,7 +961,7 @@
            (emit-string-ref c #'subscript miss t))
           (:char (emit-string-ref c #'subscript miss))
           (otherwise
-           (emit-vector-access c op #'subscript miss :strings (eq op :aref)
+           (emit-vector-access c op #'subscript miss :strings (eq op :aref) :transfer transfer
                                :svref-slot (and (eq op :svref) slot))))))
     (funcall store-home dst 0)))
 
@@ -1054,17 +1086,20 @@
        (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
        (reference c 0 failure))
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :bits :string)
+      ((:fill :octets :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (emit-fixnum-guard c 0 (- #xffffffff 2) failure)
        (when (member mode '(:octets :bits))
          (load-input 0 (second inputs))
          (emit-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
+       (when (eq mode :doubles)
+         (load-input 2 (second inputs))
+         (unbox-rdx c failure))
        (when (eq mode :string)
          (load-input 0 (second inputs))
          (check-rax-tag c +character-tag+ failure))
-       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
+       (emit-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5))
                          inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -1660,7 +1695,7 @@
                  (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error-label c (fourth operands))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number))))
-            (:double-run (funcall shuffle :double-run id c #'load-home #'store-home operands))
+            ((:double-run :double-reduce) (funcall shuffle op id c #'load-home #'store-home operands))
             (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
@@ -1839,7 +1874,7 @@
                  (if (eq op :char-code) (emit-char-code c miss) (emit-code-char c miss)))
                (store-home dst 0)))
             ((:char :schar :aref :svref :array-size)
-             (emit-indexed-read c op id operands #'load-home #'store-home bad-list))
+             (emit-indexed-read c op id operands #'load-home #'store-home bad-list transfer))
             (:u16le
              (destructuring-bind (dst array index) operands
                (let ((miss (fresh-label)) (done (fresh-label)))

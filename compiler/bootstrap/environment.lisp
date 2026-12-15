@@ -384,11 +384,14 @@
                                (test (named (if simple "SIMPLE-STRING" "STRING")) key))
                               ((or (eq element (named "BIT")) (equal element '(unsigned-byte 1)))
                                (test (named (if simple "SIMPLE-BIT-VECTOR" "BIT-VECTOR")) key))
+                              ((eq element (named "DOUBLE-FLOAT"))
+                               (if host `(typep ,key '(vector double-float))
+                                   (list *tag-test* key :double-vector)))
                               ((equal element '(unsigned-byte 8))
                                (if host `(typep ,key '(vector (unsigned-byte 8)))
                                    (list *tag-test* key :octet-vector)))
                               (t (decline))))
-                      (plain (and simple (or (eq element '*) (equal element '(unsigned-byte 8))))))
+                      (plain (and simple (or (eq element (named "DOUBLE-FLOAT")) (eq element '*) (equal element '(unsigned-byte 8))))))
                  `(let ((,key ,value))
                     (and ,storage
                          ,@(when plain
