@@ -3,6 +3,25 @@
 
 (in-package #:egcl.xc)
 
+(let ((s (new-session)))
+  (flet ((ops (source)
+           (with-input-from-string (in source)
+             (mapcar #'second
+                     (core-function-operations
+                      (lower-seed s (read-target (session-world s) in) nil))))))
+    (dolist (form '("(defun f (x) (tagbody a (if x (go b)) (go a) b))"
+                    "(defun f (x) (block b (if x (return-from b (values x x x x))) nil))"
+                    "(defun f (x) (return-from f x))"
+                    "(defun f (x) (block b (tagbody a (if x (return-from b x)) (go a))))"))
+      (let ((code (ops form)))
+        (assert (member :jump code))
+        (assert (not (intersection code '(:push-block :push-tags :pop-target :go :return-from))))))
+    (assert (member :poll (ops "(defun f () (tagbody start (go start)))")))
+    (assert (member :go (ops "(defun f () (tagbody (unwind-protect (go end) nil) end))")))
+    (assert (member :go (ops "(defun f () (tagbody (multiple-value-prog1 1 (go end)) end))")))
+    (assert (member :return-from
+                    (ops "(defun f () (block b (catch 1 (return-from b 2))))")))))
+
 (let* ((s (new-session)) (env (environment s)))
   (flet ((parse (text)
            (with-input-from-string (in text) (read-target (session-world s) in))))

@@ -97,6 +97,28 @@ The preview checks the entire forced T2 unit before writing any output.
 A known unsupported site signals T2-DECLINE with function, ID and opcode.
 An unknown opcode is a compiler error. See the [contract checks](../tests/core.lisp).
 
+## Local GO and RETURN-FROM
+
+The shared front end runs `lower-local-exits` after resolving closure
+captures and before reusing any homes. A fresh BLOCK or TAGBODY owns a
+unique token home. The pass keeps a stack of enclosing scopes and records
+the saved-value packet depth at entry. Branches and control landings
+carry that depth to labels. A transfer ends the current fallthrough.
+
+At the matching pop, inner targets have already been considered. Remove
+the push and pop only if the token was never captured and every reference
+can jump directly. A GO must arrive with exactly the original packet
+depth. Its destination remains the original tag label, including its
+poll. A RETURN-FROM must deliver exactly one extra packet, which can
+hold zero, one or many values. It jumps to the block landing after the
+removed pop. The ordinary receiving code consumes the packet.
+
+An intervening special binding, PROGV, CATCH, cleanup or surviving
+lexical target requires runtime unwinding. So does a transfer that would
+discard another saved packet. Captured targets retain their tokens, and
+imported references have no local owner. The decision is per target.
+Keeping one exit dynamic keeps all exits to that target dynamic.
+
 ## Baseline algorithm
 
 Core is a compact arena of blocks, typed operands and explicit edges. Each operation records source span, value context (discard, primary, fixed count, all), exceptional successor and effect flags (allocate, call, signal, mutate, transfer). Required forms reduce to constants, reads, writes, bind/unbind, closure creation, branches, calls, result packing, dynamic record operations, landing blocks, polls and returns. Preserve left-to-right evaluation. One shared core feeds both tiers. The baseline never executes this representation.

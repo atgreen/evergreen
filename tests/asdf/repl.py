@@ -53,6 +53,24 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Direct jumps preserve the surrounding packet. A closure, cleanup
+    # or special binding still requires a live target and unwinding.
+    exits = run("""
+(let ((n 0)) (block out (tagbody again (incf n) (if (< n 8) (go again)) (return-from out n))))
+(multiple-value-list (block b (return-from b (values 1 2 3 4 5))))
+(multiple-value-list (block b (return-from b (values))))
+(block b (list (block b (return-from b 2)) (block b 3)))
+(let ((n 0)) (tagbody (unwind-protect (go done) (incf n)) (incf n) done) n)
+(let ((n 0)) (list (block b (unwind-protect (return-from b 8) (incf n))) n))
+(block b (funcall (lambda () (return-from b 17))) 0)
+(let ((x 1)) (tagbody (funcall (lambda () (go end))) (setq x 2) end) x)
+(let ((*tmp* 1)) (declare (special *tmp*)) (block b (let ((*tmp* 2)) (declare (special *tmp*)) (return-from b *tmp*))) *tmp*)
+(multiple-value-list (multiple-value-prog1 (values 2 3) (block b (return-from b 1))))
+(multiple-value-list (block b (multiple-value-prog1 1 (return-from b (values 4 5)))))
+""")
+    assert exits == ["8", "(1 2 3 4 5)", "NIL", "(2 3)", "1", "(8 1)", "17", "1",
+                     "1", "(2 3)", "(4 5)"], exits
+
     # Compiling a free reference must neither read the cell prematurely
     # nor turn a subsequent lexical binding into a special one.
     assert run("""

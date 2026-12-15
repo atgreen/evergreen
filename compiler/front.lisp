@@ -259,6 +259,77 @@ slots. Assign each ID before following any edge, including backedges."
                         ((:char :char-store) "%CHAR-ERROR")
                         ((:schar :schar-store) "%SCHAR-ERROR"))))
 
+(defstruct local-target push depth exits keep)
+
+(defun lower-local-exits (ops)
+  ;; Only run on freshly lowered code, before home reuse. Each target has
+  ;; a private home. LIFT-LAMBDA closes over it by consing the token into
+  ;; an environment. Imported tokens have no target in this function.
+  (let ((stack nil) (depth 0) (labels (make-hash-table)))
+    (labels ((owner (home)
+               (loop for frame in stack
+                     when (and frame (eql home (third (local-target-push frame))))
+                       return frame))
+             (edge (label d)
+               (when d (setf (gethash label labels) d)))
+             (close-target (frame end)
+               ;; Inner scopes close first. A skipped scope must have
+               ;; disappeared completely, including its normal pop.
+               (let ((start (local-target-push frame)))
+                 (unless (or (local-target-keep frame)
+                             (loop for (nil crossed) in (local-target-exits frame)
+                                   thereis (some (lambda (inner)
+                                                   (or (null inner)
+                                                       (second (local-target-push inner))))
+                                                 crossed)))
+                   (dolist (exit (local-target-exits frame))
+                     (let* ((op (first exit))
+                            (label (if (eq (second op) :go)
+                                       (nth (fourth op) (cdddr start))
+                                       (fourth start))))
+                       (setf (cdr op) (list :jump label))))
+                   (setf (second start) nil (second end) nil)))))
+      (dolist (op ops)
+        (let ((kind (second op)) (arg (third op)))
+          ;; The front end emits balanced lexical scopes even after a
+          ;; transfer. Packet depth follows the reachable paths instead.
+          (case kind
+            ((:push-block :push-tags)
+             (push (make-local-target :push op :depth depth) stack)
+             (if (eq kind :push-tags)
+                 (dolist (label (cdddr op)) (edge label depth))
+                 (edge (fourth op) (and depth (1+ depth)))))
+            (:pop-target (close-target (pop stack) op))
+            ((:push-cleanup :push-catch)
+             (push nil stack)
+             (edge (if (eq kind :push-cleanup) arg (fourth op)) (and depth (1+ depth))))
+            ((:bind-special :bind-progv) (push nil stack))
+            ((:pop-catch :end-cleanup :unbind-special :end-progv) (pop stack))
+            (:cons
+             (let ((frame (owner (fourth op))))
+               (when frame (setf (local-target-keep frame) t))))
+            ((:go :return-from)
+             (let ((frame (owner arg)))
+               (when frame
+                 (if (and depth (local-target-depth frame)
+                          (= depth (+ (local-target-depth frame)
+                                      (if (eq kind :go) 0 1))))
+                     (push (list op (ldiff stack (member frame stack)))
+                           (local-target-exits frame))
+                     (setf (local-target-keep frame) t))))
+             (setf depth nil))
+            (:label (setf depth (or depth (gethash arg labels))))
+            (:jump (edge arg depth) (setf depth nil))
+            (:branch-nil (edge (fourth op) depth))
+            ((:branch-eq :branch-real-ge :exit-ge :exit-lt) (edge (fifth op) depth))
+            ((:return :return-saved :throw :numeric-failure) (setf depth nil))
+            ((:save-call :save-invoke :save-values) (when depth (incf depth)))
+            ((:take-primary :bind-values :nth-value) (when depth (decf depth)))
+            ((:combine-values :invoke-packet)
+             (when depth (setf depth (1+ (- depth arg))))))))
+      (assert (null stack))
+      (delete-if-not #'second ops))))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -276,7 +347,7 @@ slots. Assign each ID before following any edge, including backedges."
            (minimum (and (or keys rest-tail (cdr marker)) (length required)))
            ;; A ranged entry adds a tagged count after the positional homes.
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
-           (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil)
+           (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
            (captures nil) (cells nil)
            (trip-tests nil) (active-counters nil)
@@ -681,6 +752,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (let ((body (nreverse (ldiff ops before)))
                        (landing (gensym)) (normal (gensym)))
                    (setf ops before)
+                   (setf targets t)
                    (emit :push-block token landing)
                    (dolist (op body)
                      (case (second op)
@@ -1344,6 +1416,7 @@ slots. Assign each ID before following any edge, including backedges."
                             (= (length names) (length (remove-duplicates names))))
                  (error "Invalid TAGBODY tags ~S" names))
                (when names
+                 (setf targets t)
                  (let ((key (apply #'new :push-tags labels)))
                    (loop for tag in names for i from 0 for label in labels
                          do (push (list tag key i label) tags))))
@@ -1385,6 +1458,7 @@ slots. Assign each ID before following any edge, including backedges."
                   (destructuring-bind (name &rest forms) (cdr x)
                     (check-type name symbol)
                     (let ((landing (gensym)))
+                      (setf targets t)
                       (push (cons name (new :push-block landing)) blocks)
                       (save-forms forms vars)
                       (pop blocks)
@@ -1646,8 +1720,10 @@ slots. Assign each ID before following any edge, including backedges."
                 tags (loop for (name token index) in outer-tags collect (list name (importer token) index))))
         (if macro-p (macro-body) (function-body))
         (when lift (finish-lexicals))
+        (setf ops (nreverse ops))
+        (when targets (setf ops (lower-local-exits ops)))
         (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
-                                    :operations (nreverse ops) :trip-tests trip-tests :types types :notinline notinline :recovery nil)
+                                    :operations ops :trip-tests trip-tests :types types :notinline notinline :recovery nil)
                 (mapcar #'car captures))))))
 
 (defun primitive-adapter (s name)
