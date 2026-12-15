@@ -330,7 +330,9 @@ and recovery uses for precisely the arithmetic guards we actually emit."
     view))
 
 (defun profiled-inline-job (cfg snapshot resolve &key (target egcl.abi::*machine-target*))
-  (let ((path (profiled-inline-path cfg snapshot resolve))
+  ;; AArch64 does not verify inline exits yet. Hot code there uses
+  ;; assigned T2 without inlining.
+  (let ((path (unless (eq target :aarch64) (profiled-inline-path cfg snapshot resolve)))
         (def (cfg-definition cfg)))
     (when path
       ;; Two-operand targets keep loop-carried values in place.

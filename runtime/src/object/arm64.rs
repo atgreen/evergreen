@@ -5,7 +5,7 @@
 //! little-endian A64 words. A fixup names a whole instruction word whose
 //! immediate field is still zero. Anything outside the accepted subset
 //! is rejected, never guessed.
-use super::{Destination, LoadError, Metadata, Phase, Reader, Resume, Verified};
+use super::{Checkpoint, Destination, LoadError, Metadata, Phase, Reader, Resume, Verified};
 use crate::{
     abi::*,
     verify::{self, Frame, Location, Map, Site, Target},
@@ -95,6 +95,160 @@ fn exit_extent(code: &[u32], at: usize, ranged: bool, homes: u32) -> Result<u32,
         return Err(LoadError::Resume);
     }
     Ok(count * WORD)
+}
+
+/// After ADRP X16,site: ADD X16,X16,#lo12; LDR W17,[X16]; CMN W17,#1;
+/// B.EQ over the update; ADD W17,W17,#1; STR W17,[X16]. A sampled site
+/// continues with LDR W9,[X16,#4]; CMP W17,W9; B.LO over the call and
+/// BL to its stub.
+fn profile_site(tail: &[u32], sampled: bool) -> bool {
+    let skip = if sampled { 0x540000e0 } else { 0x54000060 };
+    tail.starts_with(&[
+        0x91000210, 0xb9400211, 0x3100063f, skip, 0x11000631, 0xb9000211,
+    ]) && (!sampled || tail.get(6..10) == Some(&[0xb9400609, 0x6b09023f, 0x54000043, 0x94000000]))
+}
+/// Words in a sampled site, ADRP included.
+const PROFILE_SITE: usize = 11;
+
+/// Checkpoint block, from its start to the mapped return and from the
+/// return to the landing beyond the indirect branch:
+/// LDR X16,checkpoint; CBZ X16,landing; MOV X0,X28; MOV X1,X29;
+/// ADR X2,return; BLR X16; return: CMP X0,#1; B.EQ transfer;
+/// B.LO landing; BR X0; landing:
+const CHECKPOINT_RETURN: u32 = 24;
+const CHECKPOINT_LANDING: u32 = 16;
+
+/// The block around the ADR at AT.
+fn checkpoint_block(code: &[u32], at: usize) -> bool {
+    at >= 4
+        && code[at - 4] == ldr(16, 28, EXEC_CHECKPOINT)
+        && poll_skip(code[at - 3])
+        && code[at - 2..at] == POLL_ARGS
+        && code.get(at + 1..at + 6)
+            == Some(&[BLR_X16, 0xf100041f, 0x54000000, 0x54000003, 0xd61f0000])
+}
+
+/// MOVZ Xd,#imm16 with no shift: its immediate.
+fn movz_value(insn: u32, rd: u32) -> Option<u32> {
+    (insn & 0xffe0_001f == 0xd280_0000 | rd).then_some((insn >> 5) & 0xffff)
+}
+
+/// A T1 loop header leaves its depth in X9 at the checkpoint landing.
+fn osr_source(
+    operation: u32,
+    pc: u32,
+    homes: u32,
+    code: &[u32],
+) -> Result<crate::osr::Entry, LoadError> {
+    let at = ((pc + CHECKPOINT_RETURN + CHECKPOINT_LANDING) / 4) as usize;
+    let depth = code
+        .get(at)
+        .and_then(|&w| movz_value(w, 9))
+        .ok_or(LoadError::Resume)?;
+    Ok(crate::osr::Entry {
+        operation,
+        pc,
+        homes,
+        depth,
+        imports: 0,
+    })
+}
+
+/// A load of a home into any register: the register, home and length.
+fn home_load(code: &[u32], homes: u32) -> Option<(u32, u32, usize)> {
+    let first = *code.first()?;
+    let reg = if first & 0xff80_001f == 0x9280_0011 {
+        *code.get(1)? & 31
+    } else {
+        first & 31
+    };
+    home_access(code, homes, true, reg).map(|(home, n)| (reg, home, n))
+}
+
+/// The no-safepoint import stub of an assigned body: MOVZ X0,HOMES;
+/// MOVZ X9,DEPTH; the frame resize to TOTAL homes; one XZR store per
+/// spill slot in order; loads from distinct canonical homes into
+/// distinct allocatable registers or, through X0, fresh spills; and B
+/// to the header's Before landing.
+fn osr_target(
+    operation: u32,
+    pc: u32,
+    total: u32,
+    ranged: bool,
+    code: &[u32],
+    patches: &[(u32, Destination)],
+    states: &[Resume],
+) -> Option<crate::osr::Entry> {
+    let mut at = pc as usize / 4;
+    let homes = movz_value(*code.get(at)?, 0)?;
+    let depth = movz_value(*code.get(at + 1)?, 9)?;
+    if homes > total {
+        return None;
+    }
+    at += 2;
+    let size = ((total + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT);
+    let resize = [movz(16, size / 16), RESTORE];
+    if ranged {
+        if code.get(at..at + 4)? != [COUNT_LOAD, resize[0], resize[1], COUNT_STORE] {
+            return None;
+        }
+        at += 4;
+    } else {
+        if code.get(at..at + 2)? != resize {
+            return None;
+        }
+        at += 2;
+    }
+    for i in homes..total {
+        let (home, n) = home_access(code.get(at..)?, total, false, 31)?;
+        if home != i {
+            return None;
+        }
+        at += n;
+    }
+    let mut written = HashSet::new();
+    let mut sources = HashSet::new();
+    while *code.get(at)? != 0x14000000 {
+        let (reg, src, n) = home_load(code.get(at..)?, total)?;
+        if src >= homes || !sources.insert(src) {
+            return None;
+        }
+        at += n;
+        let dst = if reg == 0 {
+            let (spill, n) = home_access(code.get(at..)?, total, false, 0)?;
+            if spill < homes {
+                return None;
+            }
+            at += n;
+            32 + spill
+        } else {
+            if ARM64_ROOT_MASK & (1 << reg) == 0 {
+                return None;
+            }
+            reg
+        };
+        if !written.insert(dst) {
+            return None;
+        }
+    }
+    let landing = states
+        .iter()
+        .find(|s| s.operation == operation && s.phase == Phase::Before)?
+        .pc;
+    let field = 4 * at as u32;
+    let mut local = patches.iter().filter(|(p, _)| *p >= pc && *p <= field);
+    if !matches!(local.next(), Some((p, Destination::Local(t))) if *p == field && *t == landing && landing < pc)
+        || local.next().is_some()
+    {
+        return None;
+    }
+    Some(crate::osr::Entry {
+        operation,
+        pc,
+        depth,
+        homes,
+        imports: written.len(),
+    })
 }
 
 /// Words from the start of a frame exit to its ADRP.
@@ -381,6 +535,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut symbol_calls = Vec::new();
+    let mut checkpoints = Vec::new();
+    let mut profile_sites = Vec::new();
+    let mut profile_keys = HashSet::new();
     let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
@@ -394,9 +551,11 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let at = pos as usize / 4;
         let insn = code[at];
         // An inline guard's expected callable immediately follows its
-        // slot load.
+        // slot load. A sampled call needs its whole relocation chain.
         let expected = required_patch.take();
-        if expected.is_some_and(|pair| pair != (pos, kind)) || (kind == 6 && expected.is_none()) {
+        if expected.is_some_and(|pair| pair != (pos, kind))
+            || (matches!(kind, 6 | PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
+        {
             return Err(LoadError::Fixup);
         }
         let local = value < len && value.is_multiple_of(4);
@@ -467,6 +626,52 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
+            // A sampled call profiles the loaded callable, then calls it.
+            PROFILE_SLOT
+                if root_load(&code, at, 7)
+                    && code.get(at + 2) == Some(&0x90000010)
+                    && profile_site(&code[at + 3..], true)
+                    && code.get(at + 2 + PROFILE_SITE..at + 4 + PROFILE_SITE) == Some(&CALL)
+                    && result_start(at + 4 + PROFILE_SITE).is_some() =>
+            {
+                sites.push((4 * (at + 4 + PROFILE_SITE) as u32, Site::Return));
+                required_patch = Some((pos + 8, PROFILE_CALL));
+                Destination::Slot(value)
+            }
+            PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
+            | PROFILE_LAYOUT | PROFILE_TRIPS
+                if insn == 0x90000010 =>
+            {
+                let sampled = !matches!(kind, PROFILE_ENTRY | PROFILE_BACKEDGE);
+                if !profile_site(&code[at + 1..], sampled) || !profile_keys.insert((kind, value)) {
+                    return Err(LoadError::Fixup);
+                }
+                if sampled {
+                    required_patch = Some((pos + 40, PROFILE_SAMPLE));
+                }
+                profile_sites.push((pos, kind, value));
+                Destination::Profile {
+                    kind,
+                    operation: value,
+                }
+            }
+            PROFILE_SAMPLE if local && insn == 0x94000000 => Destination::Local(value),
+            // A checkpoint probe passes the exact mapped return. Both local
+            // skips land just beyond the indirect branch.
+            7 | 8 if adr(insn, 2) && value == pos + 8 && checkpoint_block(&code, at) => {
+                checkpoints.push(Checkpoint {
+                    operation: 0,
+                    phase: if kind == 7 {
+                        Phase::Before
+                    } else {
+                        Phase::AfterCall
+                    },
+                    return_pc: value,
+                    landing: value + CHECKPOINT_LANDING,
+                });
+                sites.push((value, Site::Poll));
+                Destination::Local(value)
+            }
             // Specialized exits restore canonical homes, count the
             // deoptimization and resume the pinned T1 body.
             4 if at >= 3
@@ -517,7 +722,11 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
     }
     // The poll's CBZ and status CBNZ are ordinary local branches.
+    // Checkpoints are checked with their resume states below.
     for &(pc, site) in &sites {
+        if checkpoints.iter().any(|c| c.return_pc == pc) {
+            continue;
+        }
         let at = pc as usize / 4;
         let needed = match site {
             Site::Poll if poll_skip(code[at - 5]) => [at - 5, at],
@@ -581,10 +790,43 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut resumes = Vec::new();
     let mut keys = HashSet::new();
     let mut prev: Option<(u32, u32)> = None;
+    let mut osr_sources: Vec<crate::osr::Entry> = Vec::new();
+    let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();
     for _ in 0..states {
         let operation = r.word()?;
         let kind = r.word()?;
         let pc = r.word()?;
+        if matches!(kind, 3 | 4) {
+            if kind == 3 {
+                // A T1 loop header shares its Before state's PC.
+                if prev != Some((operation, pc))
+                    || !osr_entries.is_empty()
+                    || osr_sources.iter().any(|e| e.operation == operation)
+                {
+                    return Err(LoadError::Resume);
+                }
+                osr_sources.push(osr_source(operation, pc, homes, &code)?);
+            } else {
+                // Assigned entry stubs follow every ordinary state.
+                if !osr_sources.is_empty()
+                    || !pc.is_multiple_of(4)
+                    || prev.is_none_or(|(_, p)| p >= pc)
+                    || osr_entries
+                        .iter()
+                        .any(|e| e.operation == operation || e.pc >= pc)
+                {
+                    return Err(LoadError::Resume);
+                }
+                osr_entries.push(
+                    osr_target(operation, pc, homes, ranged, &code, &patches, &resumes)
+                        .ok_or(LoadError::Resume)?,
+                );
+            }
+            continue;
+        }
+        if !osr_entries.is_empty() {
+            return Err(LoadError::Resume);
+        }
         let phase = match kind {
             0 => Phase::Before,
             1 => Phase::AfterCall,
@@ -639,6 +881,55 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if pending.next().is_some() {
         return Err(LoadError::Resume);
     }
+    for &(pos, kind, operation) in &profile_sites {
+        // The entry site precedes every state. Others belong to their
+        // operation's Before interval.
+        let index = resumes.partition_point(|r| r.pc <= pos);
+        if kind == PROFILE_ENTRY {
+            if operation != 0 || index != 0 {
+                return Err(LoadError::Resume);
+            }
+        } else if index == 0
+            || resumes[index - 1].operation != operation
+            || resumes[index - 1].phase != Phase::Before
+        {
+            return Err(LoadError::Resume);
+        }
+    }
+    let local = |at: u32, to: Option<u32>| {
+        patches.iter().any(|(p, d)| {
+            *p == at && matches!(d, Destination::Local(t) if to.is_none_or(|to| *t == to))
+        })
+    };
+    for point in &mut checkpoints {
+        // The block starts at its resume state. Its local skips reach
+        // the landing, and the transfer test branches locally.
+        let start = point.return_pc - CHECKPOINT_RETURN;
+        if !local(start + 4, Some(point.landing))
+            || !local(point.return_pc + 8, Some(point.landing))
+            || !local(point.return_pc + 4, None)
+        {
+            return Err(LoadError::Resume);
+        }
+        let r = resumes
+            .iter()
+            .rev()
+            .find(|r| r.phase == point.phase && r.pc == start)
+            .ok_or(LoadError::Resume)?;
+        if point.phase == Phase::AfterCall && !r.packet {
+            return Err(LoadError::Resume);
+        }
+        point.operation = r.operation;
+    }
+    for source in &osr_sources {
+        if !checkpoints.iter().any(|c| {
+            c.operation == source.operation
+                && c.phase == Phase::Before
+                && c.return_pc == source.pc + CHECKPOINT_RETURN
+        }) {
+            return Err(LoadError::Resume);
+        }
+    }
     // A frame exit belongs to the latest resume state before it, which
     // must precede the complete exit sequence.
     for (pos, dest) in &patches {
@@ -657,9 +948,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     Ok(Verified {
         target: Target::LinuxArm64,
         metadata: Metadata {
-            osr_sources: Vec::new(),
-            osr_entries: Vec::new(),
-            checkpoints: Vec::new(),
+            osr_sources,
+            osr_entries,
+            checkpoints,
             definition,
             revision,
             arity,
@@ -680,6 +971,10 @@ mod tests {
     use super::*;
 
     fn object(text: &[u32], fixups: &[[u32; 3]], states: &[[u32; 3]]) -> Vec<u8> {
+        mapped(text, fixups, &[], states)
+    }
+
+    fn mapped(text: &[u32], fixups: &[[u32; 3]], calls: &[u32], states: &[[u32; 3]]) -> Vec<u8> {
         let mut out = Vec::new();
         let header = [
             OBJECT_MAGIC,
@@ -695,12 +990,13 @@ mod tests {
             3,
             4 * text.len() as u32,
             fixups.len() as u32,
-            0,
+            calls.len() as u32,
             states.len() as u32,
         ];
         for w in header
             .iter()
             .chain(fixups.iter().flatten())
+            .chain(calls)
             .chain(states.iter().flatten())
             .chain(text)
         {
@@ -776,6 +1072,102 @@ mod tests {
         // X9 is the scratch, outside the register bank.
         text[6..8].copy_from_slice(&[0x90000009, 0xf9400129]);
         assert!(verify(&object(&text, &[[20, 0, 32], [24, 2, 7]], &[[1, 0, 24]])).is_err());
+    }
+
+    /// An unsampled entry counter between the arity check and the return.
+    fn counted() -> Vec<u32> {
+        let mut text = body()[..6].to_vec();
+        text.extend([
+            0x90000010, 0x91000210, 0xb9400211, 0x3100063f, 0x54000060, 0x11000631, 0xb9000211,
+        ]);
+        text.push(0xd65f03c0);
+        text
+    }
+
+    #[test]
+    fn entry_counters_precede_every_state() {
+        let fixups = [[20, 0, 52], [24, PROFILE_ENTRY, 0]];
+        let bytes = object(&counted(), &fixups, &[[1, 0, 52]]);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(
+            v.patches[1],
+            (
+                24,
+                Destination::Profile {
+                    kind: PROFILE_ENTRY,
+                    operation: 0
+                }
+            )
+        ));
+        // Only operation zero, before the first state, and only the
+        // unsampled shape for an unsampled kind.
+        assert!(
+            verify(&object(
+                &counted(),
+                &[[20, 0, 52], [24, PROFILE_ENTRY, 1]],
+                &[[1, 0, 52]]
+            ))
+            .is_err()
+        );
+        assert!(verify(&object(&counted(), &fixups, &[[1, 0, 24]])).is_err());
+        assert!(
+            verify(&object(
+                &counted(),
+                &[[20, 0, 52], [24, PROFILE_BRANCH, 0]],
+                &[[1, 0, 52]]
+            ))
+            .is_err()
+        );
+        // A sample call needs a sampled site in front of it.
+        assert!(
+            verify(&object(
+                &counted(),
+                &[[20, 0, 52], [24, PROFILE_SAMPLE, 52]],
+                &[[1, 0, 52]]
+            ))
+            .is_err()
+        );
+    }
+
+    /// A checkpoint for operation 1 whose transfer and skip reach the
+    /// landing at the final return.
+    fn checkpointed() -> Vec<u32> {
+        let mut text = body()[..6].to_vec();
+        text.extend([ldr(16, 28, EXEC_CHECKPOINT), 0xb4000010]);
+        text.extend(POLL_ARGS);
+        text.extend([
+            0x10000002, BLR_X16, 0xf100041f, 0x54000000, 0x54000003, 0xd61f0000,
+        ]);
+        text.push(0xd65f03c0);
+        text
+    }
+
+    #[test]
+    fn checkpoints_land_beyond_their_branch() {
+        let fixups = [
+            [20, 0, 64],
+            [28, 0, 64],
+            [40, 7, 48],
+            [52, 0, 64],
+            [56, 0, 64],
+        ];
+        let calls = [0x8000_0000 | 48];
+        let bytes = mapped(&checkpointed(), &fixups, &calls, &[[1, 0, 24]]);
+        let v = verify(&bytes).unwrap();
+        let point = &v.metadata.checkpoints[0];
+        assert_eq!(
+            (point.operation, point.phase, point.return_pc, point.landing),
+            (1, Phase::Before, 48, 64)
+        );
+        // The skip must reach the landing, and the state must start the block.
+        let mut short = fixups;
+        short[1][2] = 60;
+        assert!(verify(&mapped(&checkpointed(), &short, &calls, &[[1, 0, 24]])).is_err());
+        assert!(verify(&mapped(&checkpointed(), &fixups, &calls, &[[1, 0, 28]])).is_err());
+        // An after-call checkpoint needs a packet state.
+        let mut after = fixups;
+        after[2][1] = 8;
+        assert!(verify(&mapped(&checkpointed(), &after, &calls, &[[1, 0, 24]])).is_err());
     }
 
     #[test]

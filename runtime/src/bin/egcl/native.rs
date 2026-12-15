@@ -167,12 +167,17 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         if cfg!(target_arch = "s390x") {
             program.push(b'\n');
             program.extend_from_slice(include_bytes!("../../../../compiler/osr-s390x.lisp"));
+        } else if cfg!(target_arch = "aarch64") {
+            program.push(b'\n');
+            program.extend_from_slice(include_bytes!("../../../../compiler/osr-aarch64.lisp"));
         }
     }
     if profile || adaptive(tier) {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
         if cfg!(target_arch = "s390x") {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
+        } else if cfg!(target_arch = "aarch64") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-aarch64.lisp"));
         } else {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
         }
@@ -407,9 +412,6 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "aarch64") && (args[3] == "T2-osr" || profile || adaptive(args[3])) {
-        return Err("on-stack replacement and profiling are not available on AArch64 yet".into());
-    }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
     // In profile mode the compiler closes its output after the unit and

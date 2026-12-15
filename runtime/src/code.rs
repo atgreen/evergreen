@@ -99,7 +99,8 @@ fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), L
             let delta = delta as u32;
             insn | ((delta & 3) << 29) | (((delta >> 2) & 0x7ffff) << 5)
         } else {
-            if delta % 4 != 0 || !crate::object::arm64_branch(insn) {
+            // BL reaches a private profile stub in the same body.
+            if delta % 4 != 0 || !(crate::object::arm64_branch(insn) || insn == 0x9400_0000) {
                 return Err(LoadError::Fixup);
             }
             let words = delta / 4;
