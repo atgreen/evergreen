@@ -443,12 +443,16 @@ impl Execution {
 // loading any result registers. The caller still has all sources in homes.
 pub(super) unsafe extern "C" fn prepare(exec: *mut Execution, tail: usize) -> usize {
     let exec = unsafe { &mut *exec };
-    if tail >= COUNT_LIMIT as usize - 3
-        || unsafe { (*exec.packets.cast::<Packets>()).prepare(tail) }.is_err()
-    {
+    let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
+    // A zero request pushes a packet, but only growing the separate
+    // scratch vector can change the address or length cached by Lisp.
+    let grows = tail > packets.scratch.len();
+    if tail >= COUNT_LIMIT as usize - 3 || packets.prepare(tail).is_err() {
         return 1;
     }
-    exec.refresh();
+    if grows {
+        exec.refresh();
+    }
     0
 }
 
@@ -478,11 +482,11 @@ pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     packets.depth -= 1;
     let slot = &mut packets.slots[packets.depth];
+    let prefix = slot.prefix.as_ptr();
     if slot.prefix[0] > 3 {
         std::mem::swap(&mut packets.scratch, &mut slot.tail);
+        exec.refresh();
     }
-    let prefix = slot.prefix.as_ptr();
-    exec.refresh();
     prefix
 }
 
