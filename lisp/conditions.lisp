@@ -158,7 +158,11 @@
 (defun %numeric-error (op x y)
   (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
   (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
-  ;; The public division entry has already rejected both signs of zero.
+  ;; The runtime restores the host FP mode before this normal Lisp call.
+  (case (egcl-prim:float-control 1)
+    (1 (error 'floating-point-invalid-operation :operation op :operands (list x y)))
+    (4 (error 'division-by-zero :operation op :operands (list x y)))
+    (8 (error 'floating-point-overflow :operation op :operands (list x y))))
   (when (and (or (floatp x) (floatp y)) (%finite-real-p x) (%finite-real-p y))
     (error 'floating-point-overflow :operation op :operands (list x y)))
   (error 'arithmetic-error :operation op :operands (list x y)))
@@ -173,7 +177,7 @@
 (defun %sub-error (x y) (%numeric-error '- x y))
 (defun %product-error (x y) (%numeric-error '* x y))
 (defun %divide-error (x y)
-  (when (eq y 0)
+  (when (and (eq y 0) (rationalp x))
     (error 'division-by-zero :operation '/ :operands (list x y)))
   (%numeric-error '/ x y))
 (defun %rational-error (operation x)

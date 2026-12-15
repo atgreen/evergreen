@@ -89,16 +89,33 @@ for a non-rational input. A valid ratio whose requested component
 exceeds the fixnum range signals ARITHMETIC-ERROR pending bignums.
 Storage exhaustion bypasses numeric condition dispatch.
 
-The generic arithmetic helper rejects nonfinite results. After the
-public divisor check, a nonfinite result from finite real inputs with
-a floating operand signals FLOATING-POINT-OVERFLOW. Lisp inspects the
-input exponent bits only on failure, without repeating the computation.
-Nonfinite inputs and unrepresentable exact results retain the broader
-ARITHMETIC-ERROR with the binary operation and its operands. Bignum
-promotion remains separate. FLOATING-POINT-UNDERFLOW, FLOATING-POINT-INEXACT
-and FLOATING-POINT-INVALID-OPERATION inherit the same slots and can be
-constructed or signalled explicitly. This does not enable traps for
-those three conditions or alter raw binary32 instructions.
+### Floating-point traps on Linux x86-64
+
+For ordinary single and double arithmetic, overflow, invalid operation
+and division by zero signal FLOATING-POINT-OVERFLOW,
+FLOATING-POINT-INVALID-OPERATION and DIVISION-BY-ZERO by default.
+For example, 0d0 / 0d0 is invalid, while 1d0 / -0d0 divides by zero.
+Infinity plus a finite value and quiet NaN propagation need no exception.
+Underflow and inexact remain masked. Exact division by zero always signals.
+
+```lisp
+(let ((saved (egcl-ext:float-traps)))
+  (unwind-protect
+      (progn
+        (egcl-ext:set-float-traps '(:invalid :overflow))
+        (/ 1d0 0d0))                 ; positive infinity
+    (egcl-ext:set-float-traps saved)))
+```
+
+The setting belongs to the current execution. Threads and fibers copy
+the initial setting and can change it independently. NIL masks all three.
+The signal handler redirects a synchronous fault inside the active
+machine-code range to its local exit. The runtime restores MXCSR before
+Lisp receives the condition with the binary operation and operands.
+When SIGFPE already has a handler at installation, or is blocked on
+first use on a thread, EGCL uses masked scalar arithmetic and reads the
+exception flags. Embedders must keep that disposition and mask stable
+after initialization. Other architectures retain checked arithmetic.
 
 T1 reloads operands from frame homes. Unspecialized register-allocated
 T2 undoes a wrapped add or subtract using the intact right operand,

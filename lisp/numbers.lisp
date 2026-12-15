@@ -365,24 +365,26 @@
             (setf n upper bits (+ bits shift)))))
       (+ bits n)))
 
-  (defun %nonfixnum-zero-divisor-p (x)
-    (unless (numberp x) (error 'type-error :datum x :expected-type 'number))
-    (and (floatp x) (eq (%real-compare x 0) 0)))
+  ;; Floating division must reach the processor, including both signs
+  ;; of zero. Exact division by zero is independent of the trap mask.
+  (defun %exact-zero-divisor-p (x y)
+    (unless (numberp y) (error 'type-error :datum y :expected-type 'number))
+    (and (eq y 0) (rationalp x)))
 
   (defun %/ (x &optional (y nil supplied) &rest more)
     (if supplied
         (progn
           (unless (or (typep x 'fixnum) (numberp x))
             (error 'type-error :datum x :expected-type 'number))
-          (when (if (typep y 'fixnum) (eq y 0) (%nonfixnum-zero-divisor-p y))
+          (when (%exact-zero-divisor-p x y)
             (error 'division-by-zero :operation '/ :operands (list* x y more)))
           (let ((result (%rational-divide x y)))
             (dolist (divisor more result)
-              (when (if (typep divisor 'fixnum) (eq divisor 0) (%nonfixnum-zero-divisor-p divisor))
+              (when (%exact-zero-divisor-p result divisor)
                 (error 'division-by-zero :operation '/ :operands (list* x y more)))
               (setf result (%rational-divide result divisor)))))
         (progn
-          (when (if (typep x 'fixnum) (eq x 0) (%nonfixnum-zero-divisor-p x))
+          (when (%exact-zero-divisor-p 1 x)
             (error 'division-by-zero :operation '/ :operands (list x)))
           (%rational-divide 1 x))))
 

@@ -663,6 +663,14 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 }
             }
             PROFILE_SAMPLE if value < len => Destination::Local(value),
+            // RIP-relative addresses for the landing and start of a
+            // floating-point region, stored into the TLS descriptor.
+            0 if value < len && before.ends_with(&[0x4c, 0x8d, 0x1d])
+                && (text[end as usize..].starts_with(&[0x4d, 0x89, 0x5a, 8])
+                    || text[end as usize..].starts_with(&[0x4d, 0x89, 0x1a])) =>
+            {
+                Destination::Local(value)
+            }
             0 if value < len
                 && (before.ends_with(&[0xe9])
                     || matches!(before, [.., 0x0f, 0x80..=0x87 | 0x8c | 0x8d | 0x8f])) =>

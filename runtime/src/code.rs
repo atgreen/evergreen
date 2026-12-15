@@ -8,6 +8,8 @@ mod embedded;
 mod environment;
 mod events;
 mod files;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod float;
 mod helpers;
 mod image;
 mod live;
@@ -268,10 +270,16 @@ struct Execution {
     fiber: *mut (),
     yield_now: bool,
     slice_end: u64,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
+    fp_traps: u32,
+    fp_fault: u32,
 }
 
 const _: () = {
     use std::mem::offset_of;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
     assert!(offset_of!(Execution, process_env) == EXEC_PROCESS_ENV as usize);
     assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
     assert!(offset_of!(Execution, symbol_cell) == EXEC_SYMBOL_CELL as usize);
@@ -593,6 +601,7 @@ unsafe extern "C" fn arithmetic(
     // All arguments come from the active trusted template invocation.
     let ctx = unsafe { &mut *exec };
     let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+    ctx.fp_fault = 0;
     // Fixnum overflow re-enters here. A 63-bit sum or product fits i128,
     // so only a result outside the fixnum range allocates limbs.
     if l & 1 == 0 && r & 1 == 0 && matches!(operation, 0 | 1 | 5) {
@@ -646,17 +655,43 @@ unsafe extern "C" fn arithmetic(
         macro_rules! calculate {
             ($a:expr, $b:expr) => {{
                 let (a, b) = ($a, $b);
-                let result = match operation {
-                    0 => a + b,
-                    1 => a - b,
-                    2 => a / b,
-                    _ => a * b,
-                };
-                if !result.is_finite() {
-                    ctx.pending = ctx.number_error;
-                    return 0;
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                {
+                    let double = size_of_val(&a) == 8;
+                    match float::calculate(
+                        ctx.fp_traps,
+                        operation,
+                        u64::from(a.to_bits()),
+                        u64::from(b.to_bits()),
+                        double,
+                    ) {
+                        Ok(bits) => bits,
+                        Err(fault) => {
+                            ctx.fp_fault = fault;
+                            ctx.pending = ctx.number_error;
+                            return 0;
+                        }
+                    }
                 }
-                result.to_bits()
+                #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+                {
+                    if operation == 2 && b == 0.0 {
+                        ctx.fp_fault = 4;
+                        ctx.pending = ctx.number_error;
+                        return 0;
+                    }
+                    let result = match operation {
+                        0 => a + b,
+                        1 => a - b,
+                        2 => a / b,
+                        _ => a * b,
+                    };
+                    if !result.is_finite() {
+                        ctx.pending = ctx.number_error;
+                        return 0;
+                    }
+                    result.to_bits()
+                }
             }};
         }
         if matches!(x, Real::Double(_)) || matches!(y, Real::Double(_)) {
@@ -2200,6 +2235,10 @@ impl Window {
             fiber: std::ptr::null_mut(),
             yield_now: false,
             slice_end: 0,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            fp_region: float::region,
+            fp_traps: 0x0d,
+            fp_fault: 0,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,
             text_state: std::ptr::from_mut(&mut self.text_state).cast(),

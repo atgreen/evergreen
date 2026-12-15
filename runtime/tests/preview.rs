@@ -44,6 +44,18 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
 }
 
 #[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn float_trap_operands() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/float-traps.lisp");
+    for tier in ["T1", "allocated"] {
+        run(
+            &["--tier", tier, "--entry", "main", "--script", file],
+            Ok("((* T) (+ T) + 5.0d0 2146435072)\n"),
+        );
+    }
+}
+
+#[test]
 #[cfg(target_arch = "x86_64")]
 fn typed_early_return() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../bench/fib/fib.lisp");

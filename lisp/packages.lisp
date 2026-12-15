@@ -382,6 +382,21 @@
   (if (functionp name) name
       (%read-function (%function-base name) (consp name))))
 
+(defun %float-traps ()
+  (let ((mask (egcl-prim:float-control)) traps)
+    (unless (zerop (logand mask 8)) (push :overflow traps))
+    (unless (zerop (logand mask 4)) (push :divide-by-zero traps))
+    (unless (zerop (logand mask 1)) (push :invalid traps))
+    traps))
+
+(defun %set-float-traps (traps)
+  (let ((mask 0))
+    (dolist (trap traps)
+      (setq mask (logior mask
+                         (ecase trap (:invalid 1) (:divide-by-zero 4) (:overflow 8)))))
+    (egcl-prim:float-control 0 mask)
+    (%float-traps)))
+
 (defun %function-tier (name)
   (%native-body (%diagnostic-body name) 0))
 
