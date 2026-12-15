@@ -11,6 +11,10 @@ Run `sha256sum -c SHA256SUMS`, then install one package for your distribution.
 - Ubuntu 24.04 amd64 — `sudo apt install ./egcl_*.deb`
 - Fedora 44 x86-64 — `sudo dnf install ./egcl-*.x86_64.rpm`
 
+The **egcl-linux-s390x** artifact holds the same packages for IBM Z:
+`egcl_*_s390x.deb` for Debian or Ubuntu and `egcl-*.s390x.rpm` for Fedora.
+Both architectures build in parallel jobs of the same run.
+
 Both provide `/usr/bin/egcl`. The package name is also used by legacy
 Evergreen. Use a clean environment to keep both versions available.
 Run `egcl --version` and `echo '(asdf:asdf-version)' | egcl`.
@@ -49,3 +53,20 @@ package in a fresh container with networking disabled, verifies the
 DEB executable against the original, verifies the installed RPM files and
 evaluates Lisp with ASDF.
 Do not strip the binary after bundling. Its appended image is essential.
+
+## Cross-build the s390x packages
+
+On x86-64 Linux, install SBCL, `qemu-user-static` with binfmt for s390x,
+the Rust target (`rustup target add s390x-unknown-linux-gnu`) and an
+s390x cross toolchain: `gcc-s390x-linux-gnu`, `libc6-dev-s390x-cross` and
+`libgcc-s1-s390x-cross` on Ubuntu, or `gcc-s390x-linux-gnu` and
+`sysroot-s390x-fc44-glibc` on Fedora. Then run the following from the
+repository root.
+
+```sh
+make s390x packages-s390x
+```
+
+The runtime is cross-compiled. Its cold image, core and bundled ASDF
+REPL are built by running it under QEMU, so the build takes several
+times longer than a native one.
