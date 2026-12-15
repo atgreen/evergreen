@@ -1410,10 +1410,12 @@ slots. Assign each ID before following any edge, including backedges."
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
            (result-slot (form)
-             ;; Direct arithmetic still produces one value when an
-             ;; indirect call has installed the variadic adapter.
+             ;; Direct arithmetic and array operations still produce one
+             ;; value when a function reference installs a callable body.
+             ;; Keep their specialized lowering in result position too.
              (unless (and (consp form)
                           (or (member (car form) '(+ -))
+                              (member (car form) array-operators)
                               (and (eq (car form) (standard-name s "LOGAND"))
                                    (= (length form) 3)))
                           (not (member (car form) (environment-notinline env))))
@@ -1877,7 +1879,8 @@ slots. Assign each ID before following any edge, including backedges."
                    (body (list x '&rest y) `(if ,y ,fold (- 0 ,x))))))
             ((or (member name '(car cdr not))
                  (tag-kind s name #'second)
-                 (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR") :test #'equal))
+                 (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR"
+                                              "LENGTH" "ARRAY-TOTAL-SIZE") :test #'equal))
              (body (list x) (list name x)))
             ;; Array access currently supports one subscript. Use the
             ;; direct operator in each adapter to preserve its checks.
