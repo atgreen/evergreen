@@ -186,6 +186,14 @@ record. Preflight checks ordering, return maps and resume points for
 every object. The enclosing file still requires the exact build
 fingerprint.
 
+Native helper bodies address their pool slots directly. The compiler
+reserves the first 64 MiB of its helper code window for these slots,
+starting with one writable page and doubling writable capacity in place.
+Only successfully installed slots become GC roots or saved image entries.
+On 64-bit targets the prefix holds 8,388,608 slots. Exhaustion signals a
+storage error. The arena retains installed bodies and their roots for the
+lifetime of the window, including across forced ASDF rebuilds.
+
 The Linux x86-64 helper arena can transfer verified metadata to the
 installer once, in file order. Buffer up to 256 objects and 3 MiB of
 serialized bytes per arena, plus their decoded metadata. Save a private

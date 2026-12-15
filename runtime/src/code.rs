@@ -1083,7 +1083,7 @@ pub struct Window {
     closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
-    epochs: Box<[std::cell::Cell<u64>]>,
+    epochs: Vec<std::cell::Cell<u64>>,
     dependents: std::collections::BTreeMap<u32, Vec<usize>>,
     base: NonNull<u8>,
     next: usize,
