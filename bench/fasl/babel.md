@@ -2798,3 +2798,76 @@ SOURCE-TEXT took 364 ms and 25 ms of thread CPU respectively over
 These counts exclude string and vector storage. Whole-request
 consing fell from 439.66 to 337.35 MB, and collections outside loading
 fell from 111 to 87. Treat these as single diagnostic observations.
+
+## Private x86-64 T1 labels
+
+An x86-64 branch can refer to a label before its address is known.
+The emitter keys its table by identity and later writes the bound
+offset into the fixup. Previously each private label ran GENSYM,
+including FORMAT to print a counter value which the emitter never
+read. FRESH-LABEL now makes a new uninterned symbol with the same
+short spelling on each call. The regression test binds two such
+labels across table growth and checks that the counter stays put.
+
+[COMPILE-FILE timings](label-compile.csv) compare b05ccd101, the same
+tree with the label change, and SBCL 2.6.10-1.fc44 on Linux x86-64.
+Use the 21-triple compiler_cost.py procedure above on CPU 3. Times
+are medians per file. Each paired ratio is the median across pairs
+with a 95% bootstrap interval using 10,000 resamples, Random(2026)
+per row. Independent medians and paired ratios can diverge on this
+shared workstation.
+
+| Functions | Before ms | After ms | SBCL ms | Paired after/before (95% interval) |
+|---:|---:|---:|---:|---:|
+| 0 | 0.502 | 0.509 | 0.030 | 1.001 (0.991–1.035) |
+| 1 | 0.869 | 0.802 | 0.279 | 0.923 (0.916–0.953) |
+| 20 | 6.526 | 6.126 | 3.360 | 0.831 (0.657–1.038) |
+| 100 | 31.156 | 24.261 | 17.496 | 0.779 (0.765–0.822) |
+
+An earlier experiment stored fixups and resume records in pages of
+32 triples. All 51 controlled FASL payloads matched, but the
+100-function ratio was 1.017 (1.008–1.031) and the 11-pair clean
+Babel ratio was 1.016 (0.994–1.028). That change was discarded before
+the label comparisons. The emitter still uses ordinary lists for
+these records.
+
+[Eleven randomized triples](babel-labels.csv) used babel_compare.py
+as in the preceding source comparison. All eleven clean requests
+improved. The cached interval includes 1. SBCL used the same ports
+with its normal reader features and emitted style warnings. Compare
+the binaries within each run since load on the workstation varied.
+
+| ASDF request | Before ms | After ms | SBCL ms | Paired after/before (95% interval) |
+|---|---:|---:|---:|---:|
+| Clean | 4,896 | 4,161 | 2,068 | 0.859 (0.824–0.889) |
+| Cached | 285 | 259 | 183 | 0.967 (0.722–1.008) |
+
+For the [before](label-before.csv) and [after](label-after.csv)
+diagnostics use the macro validation procedure with
+`--emitter --widths` added to instrument.py. All 74 x86-64 label
+sites are marked. These markers and the argument length walks affect
+CPU times, so use the uninstrumented triples above for elapsed time.
+
+Outside FASL loading there were 103,468 private labels, plus 489
+during loading. List allocation charged to their combined marker
+fell from 59,879,232 bytes to zero. The symbols themselves and their
+names still need storage. Total request consing went from 337.35
+to 277.45 MB and collections outside loading went from 87 to 71.
+Fixup and resume insertion accounted for 17.60 and 14.28 MB of
+conses in both probes. Multiplying argument counts by 16 bytes per
+cons gives 4.53 MB of local EMIT and 5.37 MB of global OCTETS rest
+lists outside loading. These are estimates because the markers run
+after rest argument binding and allocations are published in batches.
+
+Compiler-private labels no longer advance *GENSYM-COUNTER*. As a
+result, later source expansions can pick different generated names.
+The strict build_pair.py comparison reported a mismatch even after
+sorting Babel's encoding iteration as above. For all 51 controlled
+files, compare the 779 raw action graphs in order and compare each
+action's native section including its count and lengths. All 1,056
+EGC1 bodies matched byte for byte. In the 464 differing graphs,
+compare layout.records at the same node indices. All 8,928 differing
+nodes were uninterned symbols with the same encoding tag and the same
+name prefix after removing trailing decimal digits. All references
+and all other records matched. The ordinary comparison still rejects
+these changes.

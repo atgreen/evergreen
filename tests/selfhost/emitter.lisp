@@ -6,7 +6,11 @@
 (defun main ()
   ;; Offset zero is bound. Grow the index with numeric labels and
   ;; preserve the identity of two symbols with the same spelling.
-  (let ((code (make-body-code)) (a (make-symbol "L")) (b (make-symbol "L")))
+  (let* ((*gensym-counter* 42)
+         (code (make-body-code)) (a (fresh-label)) (b (fresh-label)))
+    (assert (= *gensym-counter* 42))
+    (assert (not (eq a b)))
+    (assert (and (null (symbol-package a)) (null (symbol-package b))))
     (mark-label code a)
     (dotimes (i 512)
       (octets code 0)
