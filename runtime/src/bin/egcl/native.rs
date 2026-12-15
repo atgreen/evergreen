@@ -75,7 +75,7 @@ const PREVIEW: &str = concat!(
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
 Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-init] [--no-sysinit] [--no-userinit]
             [--sysinit FILE] [--userinit FILE]
-       egcl [--no-init] --eval FORM [--eval FORM ...]
+       egcl [--no-init] {--load FILE | --eval FORM} ...
        egcl --dump-core IMAGE CORE
        egcl --image APPLICATION [-- ARG ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
@@ -88,8 +88,8 @@ Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-init] [--no-sysinit] [--n
 Use -- after script or cold-file operands to supply application arguments.
 The REPL loads /etc/egclrc and then ~/.egclrc unless told otherwise, as SBCL
 loads its sysinit and userinit files. --noinform suppresses the banner.
---no-init skips both init files. The bundled --eval (or -e) reads forms
-in order in one ASDF session, skips init files and exits without prompting.
+--no-init skips both init files. Bundled --load FILE and --eval FORM (or -e)
+run in order in one ASDF session, skip init files and exit without prompting.
 --profile collects a T1 sample batch on stderr.
 --tier auto starts scripts in T1. Separate calls with --next to promote
 hot definitions between calls. auto-generic disables arithmetic and self-call speculation.
@@ -1625,6 +1625,9 @@ fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
             "--noinform" | "--no-init" | "--no-sysinit" | "--no-userinit" => {}
             "--eval" | "-e" if bundled && rest.is_empty() => {
                 args.next().ok_or(format!("missing form after {arg}"))?;
+            }
+            "--load" if bundled && rest.is_empty() => {
+                args.next().ok_or("missing file after --load")?;
             }
             "--sysinit" | "--userinit" => {
                 args.next().ok_or(format!("missing file after {arg}"))?;
