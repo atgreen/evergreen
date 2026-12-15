@@ -7,8 +7,7 @@
 ;;; moves bits between Lisp integers, C memory and C registers. Its
 ;;; operation codes are documented in runtime/src/code/ffi.rs.
 ;;;
-;;; Not yet supported: aggregate calls (FOREIGN-CALL-BUFFERED,
-;;; eg2-6i0.2) and callbacks (eg2-6i0.4). Both signal FFI-ERROR.
+;;; Not yet supported: callbacks (eg2-6i0.4), which signal FFI-ERROR.
 
 (in-package :egcl-ffi)
 
@@ -40,12 +39,39 @@
     ((:pointer :string) (values 8 :pointer))
     (t (%ffi-error "Unknown foreign type ~S" type))))
 
-(defun foreign-type-size (type)
-  (logand (%type-code type) 15))
+;;; An aggregate descriptor is (:STRUCT field ...), (:PACKED-STRUCT
+;;; field ...) or (:UNION member ...), where each field is a scalar type
+;;; or another descriptor. Return its size, alignment and scalar leaves
+;;; as (offset . code), in order. Fields take their natural alignment
+;;; unless packed, and every scalar is aligned to its size on the
+;;; supported ABIs. This matches Evergreen's layout, which the pinned
+;;; CFFI backend checks against its own.
+(defun %layout (type &optional (depth 0))
+  (when (> depth 64) (%ffi-error "Foreign aggregate nesting exceeds 64 levels"))
+  (if (not (consp type))
+      (let* ((code (%type-code type)) (size (logand code 15)))
+        (values size (max 1 size) (if (zerop size) nil (list (cons 0 code)))))
+      (let ((kind (car type)) (fields (cdr type))
+            (size 0) (alignment 1) (leaves nil))
+        (unless (member kind '(:struct :packed-struct :union))
+          (%ffi-error "Unknown foreign aggregate ~S" kind))
+        (unless (and fields (list-length fields))
+          (%ffi-error "A foreign ~A needs a proper list of fields" kind))
+        (dolist (field fields)
+          (multiple-value-bind (field-size field-alignment field-leaves)
+              (%layout field (1+ depth))
+            (when (zerop field-size) (%ffi-error "VOID is not a field type"))
+            (let* ((align (if (eq kind :packed-struct) 1 field-alignment))
+                   (offset (if (eq kind :union) 0 (* align (ceiling size align)))))
+              (setf alignment (max alignment align)
+                    size (max size (+ offset field-size)))
+              (dolist (leaf field-leaves)
+                (push (cons (+ offset (car leaf)) (cdr leaf)) leaves)))))
+        (values (* alignment (ceiling size alignment)) alignment (nreverse leaves)))))
 
-;; Every scalar is aligned to its size on the supported ABIs.
-(defun foreign-type-alignment (type)
-  (max 1 (foreign-type-size type)))
+(defun foreign-type-size (type) (values (%layout type)))
+
+(defun foreign-type-alignment (type) (nth-value 1 (%layout type)))
 
 ;;; Pointers
 
@@ -285,10 +311,50 @@
       (%bits-value kind (egcl-prim:foreign-operation
                          9 function (%descriptor code argument-types arguments fixed-count))))))
 
+;;; The descriptor of runtime operation 12: a header like %DESCRIPTOR's,
+;;; then the result and each argument as its code (#xFF for an aggregate)
+;;; and the address of its storage. An aggregate adds its size, alignment,
+;;; leaf count and each leaf's offset and code.
+(defun %buffered-descriptor (fixed-count entries)
+  (let ((bytes nil) (fixed (if fixed-count fixed-count #xffff)))
+    (flet ((put (value n)
+             (dotimes (k n) (push (ldb (byte 8 (* 8 k)) value) bytes))))
+      (put 0 1) (put fixed 2) (put 0 1)
+      (loop for (type address) in entries
+            do (multiple-value-bind (size alignment leaves) (%layout type)
+                 (cond ((consp type)
+                        (put #xff 1) (put address 8)
+                        (put size 4) (put alignment 4) (put (length leaves) 4)
+                        (loop for (offset . code) in leaves do (put offset 4) (put code 1)))
+                       (t (put (if (zerop size) 0 (%type-code type)) 1) (put address 8))))))
+    (let ((octets (make-array (length bytes) :element-type '(unsigned-byte 8))))
+      (loop for i downfrom (1- (length bytes)) for byte in bytes
+            do (setf (aref octets i) byte))
+      octets)))
+
+;;; Each argument and the result live in foreign storage, so aggregates
+;;; pass by value under the target's rules. Return RESULT-BUFFER, or NIL
+;;; for a void result.
 (defun foreign-call-buffered (pointer return-type argument-types argument-buffers result-buffer
                               &optional fixed-count)
-  (declare (ignore pointer return-type argument-types argument-buffers result-buffer fixed-count))
-  (%ffi-error "Aggregate foreign calls are not supported yet"))
+  (unless (and (listp argument-types) (listp argument-buffers)
+               (list-length argument-types)
+               (eql (list-length argument-types) (list-length argument-buffers)))
+    (%ffi-error "Foreign call argument types and buffers must be proper lists of the same length"))
+  (unless (or (null fixed-count) (typep fixed-count `(integer 0 ,(length argument-types))))
+    (%ffi-error "Fixed argument count ~S does not fit ~D arguments" fixed-count (length argument-types)))
+  (let ((function (pointer-address pointer))
+        (result-size (foreign-type-size return-type)))
+    (when (zerop function) (%ffi-error "Foreign call through a null pointer"))
+    (let ((entries
+            (cons (list return-type (if (zerop result-size) 0 (%access result-buffer 0 result-size)))
+                  (loop for type in argument-types
+                        for buffer in argument-buffers
+                        collect (let ((size (foreign-type-size type)))
+                                  (when (zerop size) (%ffi-error "VOID is not an argument type"))
+                                  (list type (%access buffer 0 size)))))))
+      (egcl-prim:foreign-operation 12 function (%buffered-descriptor fixed-count entries))
+      (if (zerop result-size) nil result-buffer))))
 
 ;;; Callbacks
 
