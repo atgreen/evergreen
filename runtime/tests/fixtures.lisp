@@ -370,6 +370,31 @@
            (ops (list (list 1 :constant 0 n) (list 2 :constant 1 value) op)))
       (assert (null (packed-reader-shape ops op 3))))))
 
+(let* ((ctor (test-core 2 4 '((1 :copy 2 0) (2 :poll)
+                              (3 :structure 3 (:allocate 14 (nil nil)) 2 1) (4 :return 3))))
+       (reader (test-core 1 2 '((1 :structure 1 (:read 1 ((14 nil))) 0) (2 :return 1))))
+       (caller (test-core 2 5 '((1 :copy 2 0) (2 :call 3 0 2 1) (3 :call 4 1 3) (4 :return 4)))))
+  (egcl.abi::save-test "BOX-CTOR" 1 1 2 4 (core-function-operations ctor))
+  (egcl.abi::save-test "BOX-READ" 2 1 1 2 (core-function-operations reader))
+  (egcl.abi::save-test "BOX-CALL" 3 1 2 5 (core-function-operations caller))
+  (egcl.abi::save-test "BOX-ESCAPE" 4 1 1 1 '((1 :return 0)))
+  (egcl.abi::save-test "BOX-SWAP" 5 1 2 3
+                       '((1 :poll) (2 :structure 2 (:allocate 14 (nil nil)) 1 0) (3 :return 2)))
+  (flet ((compile-box ()
+           (guarded-aggregate-reader caller 3
+             (lambda (id rev) (assert (= rev 1)) (ecase id (1 ctor) (2 reader))))))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "BOX-VIRTUAL" (compile-box))
+    (setf (core-function-notinline caller) '(3))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "BOX-BORROW" (compile-box))
+    (setf (core-function-notinline caller) '(2))
+    (assert (null (compile-box)))
+    (assert (null (instance-reader-fields reader 15 2)))
+    (assert (null (instance-reader-fields reader 14 1)))
+    (dolist (spec '((:allocate 14 (nil (0 10))) (:allocate 14 (nil nil))))
+      (assert (null (positional-instance-layout
+                      (test-core 2 3 `((1 :structure 2 ,spec ,@(if (second (third spec)) '(0 1) '(1 0)))
+                                       (2 :return 2))) 2))))))
+
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)

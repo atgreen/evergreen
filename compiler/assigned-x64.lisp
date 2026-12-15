@@ -940,6 +940,41 @@
                           (every #'integerp results) results))))
           (otherwise (return nil)))))))
 
+(defun positional-instance-layout (core width)
+  ;; Accept only an unchecked positional constructor. Even an unused
+  ;; slot's type check could signal, so decline the whole optimization.
+  (when (and core (eql (core-function-arity core) width)
+             (not (core-function-minimum core)) (not (core-function-rest-p core)))
+    (let ((origins (make-array (core-function-homes core) :initial-element nil)))
+      (dotimes (i width) (setf (aref origins i) i))
+      (loop for (op . more) on (core-function-operations core) do
+        (case (second op)
+          (:copy (setf (aref origins (third op)) (aref origins (fourth op))))
+          (:poll)
+          (:structure
+           (destructuring-bind (kind layout checks) (fourth op)
+             (return
+               (and (eq kind :allocate) (integerp layout)
+                    (>= layout egcl.abi::+first-instance-layout+)
+                    (= width (length checks) (length (cddddr op)))
+                    (every #'null checks)
+                    (loop for h in (cddddr op) for i from 0 always (eql i (aref origins h)))
+                    (= (length more) 1) (equal (cdar more) (list :return (third op)))
+                    layout))))
+          (otherwise (return nil)))))))
+
+(defun instance-reader-fields (reader layout width)
+  (when (and reader (eql 1 (core-function-arity reader))
+             (not (core-function-minimum reader)) (not (core-function-rest-p reader)))
+    (let* ((ops (core-function-operations reader)) (op (first ops))
+           (desc (fourth op)))
+      (when (and (= 2 (length ops)) (eq :structure (second op))
+                 (equal '(0) (cddddr op)) (eq :read (first desc))
+                 (<= 0 (second desc)) (< (second desc) width)
+                 (assoc layout (third desc))
+                 (equal (cdadr ops) (list :return (third op))))
+        (list (second desc))))))
+
 (defun emit-aggregate-reader (core definition allocation call fields collecting shape)
   (let* ((site (first allocation)) (slot (fourth call))
          (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
@@ -972,12 +1007,16 @@
                (ecase kind
                  (:guard
                   (assert (= id site))
-                  (egcl.abi::octets c #x4c #x8b #x1d)
-                  (egcl.abi::reference c 5 slot)
-                  (egcl.abi::octets c #x4c #x3b #x1d)
-                  (egcl.abi::reference c 6 (1+ slot))
-                  (egcl.abi::octets c #x0f #x85)
-                  (egcl.abi::reference c 0 miss)
+                  ;; Check both bindings before skipping the constructor.
+                  ;; The reader must be last so R11 holds its callable.
+                  (dolist (linked (if (eq :call (second allocation))
+                                      (list (fourth allocation) slot) (list slot)))
+                    (egcl.abi::octets c #x4c #x8b #x1d)
+                    (egcl.abi::reference c 5 linked)
+                    (egcl.abi::octets c #x4c #x3b #x1d)
+                    (egcl.abi::reference c 6 (1+ linked))
+                    (egcl.abi::octets c #x0f #x85)
+                    (egcl.abi::reference c 0 miss))
                   ;; Keep the exit inside the constructor's verified
                   ;; before-operation interval, prior to any argument move.
                   (let ((hit (gensym)))
@@ -994,8 +1033,26 @@
                                                (cons (core-function-homes core)
                                                      (or shape (if collecting :rooted-cons (second allocation))))))))))
 
+(defun specialize-aggregate-call (core definition allocation op shape resolve)
+  (let* ((reader (funcall resolve (1+ (fourth op)) 1))
+         (width (length (cddddr allocation)))
+         (fields
+           (case (second allocation)
+             (:cons (mapcar (lambda (field) (if (eq :car field) 0 1))
+                            (pair-reader-summary reader)))
+             (:call
+              (let ((layout (positional-instance-layout
+                             (funcall resolve (1+ (fourth allocation)) 1) width)))
+                (when layout
+                  (setf shape (list :instance layout))
+                  (instance-reader-fields reader layout width))))
+             (:vector-call (vector-reader-summary reader (or (second shape) width) shape)))))
+    (when (and fields (or (not (eq :call (second op))) (null (cdr fields))))
+      (emit-aggregate-reader core definition allocation op fields
+                             (find :poll (core-function-operations reader) :key #'second) shape))))
+
 (defun guarded-aggregate-reader (core definition resolve)
-  ;; Only fixed-arity wrappers ending in a single global call. Prove
+  ;; Only fixed-arity wrappers ending in a global reader call. Prove
   ;; that all intervening copies transfer the same fresh object.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
     (let (allocation aliases shape)
@@ -1018,22 +1075,24 @@
              (push (third op) aliases)))
           ((:poll :nil :constant :character) (when allocation (return nil)))
           ((:call :save-call :forward-call)
-           (return
-             (when (and allocation (= (length (cddddr op)) 1)
-                        (member (fifth op) aliases) (/= definition (1+ (fourth op)))
-                        (case (second op)
-                          (:forward-call (null more))
-                          (:call (and (= 1 (length more))
-                                      (equal (cdar more) (list :return (third op)))))
-                          (:save-call (and (= 1 (length more)) (eq :return-saved (second (car more)))))))
-               (let* ((reader (funcall resolve (1+ (fourth op)) 1))
-                      (fields (if (eq :cons (second allocation))
-                                  (mapcar (lambda (field) (if (eq :car field) 0 1))
-                                          (pair-reader-summary reader))
-                                  (vector-reader-summary reader (or (second shape) (length (cddddr allocation))) shape))))
-                 (when (and fields (or (not (eq :call (second op))) (null (cdr fields))))
-                   (emit-aggregate-reader core definition allocation op fields
-                                          (find :poll (core-function-operations reader) :key #'second) shape))))))
+           (cond
+             ((null allocation)
+              (unless (and (eq :call (second op)) (third op)
+                           (<= 1 (length (cddddr op)) 6)
+                           (/= definition (1+ (fourth op)))
+                           (not (member (first op) (core-function-notinline core))))
+                (return nil))
+              (setf allocation op aliases (list (third op))))
+             (t
+               (return
+                 (when (and (= (length (cddddr op)) 1)
+                            (member (fifth op) aliases) (/= definition (1+ (fourth op)))
+                            (case (second op)
+                              (:forward-call (null more))
+                              (:call (and (= 1 (length more))
+                                          (equal (cdar more) (list :return (third op)))))
+                              (:save-call (and (= 1 (length more)) (eq :return-saved (second (car more)))))))
+                   (specialize-aggregate-call core definition allocation op shape resolve))))))
           (otherwise (return nil)))))))
 
 #+egcl
