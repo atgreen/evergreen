@@ -656,6 +656,11 @@
          (form (expand-for-core input env :compiler-macros nil))
          (op (and (consp form) (car form))) (w (session-world s)))
     (cond
+      ((eq op (standard-name s "DEFINE-SYMBOL-MACRO"))
+       (let ((init (symbol-macro-definition s form)))
+         (install-symbol-macro s (second form) (third form))
+         (when loadp (record-action s (list :initialize init)))
+         (second form)))
       ((eq op 'progn)
        (process-top-forms s (cdr form) mode loadp env))
       ((scope-operator-p s op)
@@ -758,6 +763,9 @@
        (when loadp (record-action s form)))
       ((eq op (standard-name s "IN-PACKAGE"))
        (select-package w (string (second form)))
+       ;; The native expander's INTERN and the reader must agree.
+       ;; COMPILE-FILE and LOAD dynamically bind the caller's package.
+       (when (world-resident w) (setf *package* (world-current w)))
        (when loadp (record-action s form)))
       ((eq op (standard-name s "DEFTYPE"))
        (install-definition s form mode loadp)

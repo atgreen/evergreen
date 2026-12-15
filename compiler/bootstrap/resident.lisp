@@ -57,11 +57,13 @@
         (dolist (name *linked-specials*) (declare-target-special s name))
         (let ((cl (world-cl-package w)))
           (egcl-prim::library-helper "%INSTALL-MACRO-QUERY"
-            (lambda (name &optional expander)
+            (lambda (name &optional expander symbol-macro-p)
               ;; COMPILE-FILE owns a private macro table until LOAD.
-              (let ((macros (session-macros (or *active-compile-session* s))))
-                (if expander (setf (gethash name macros) expander)
-                    (or (gethash name macros) (intrinsic-macro-p name cl)))))))
+              (let* ((session (or *active-compile-session* s))
+                     (macros (session-macros session)))
+                (cond (symbol-macro-p (install-symbol-macro session name expander))
+                      (expander (setf (gethash name macros) expander))
+                      (t (or (gethash name macros) (intrinsic-macro-p name cl))))))))
         (setf (session-function-publisher s) #'publish-loaded-function
               (world-resident w) t
               (world-feature-reader w) (lambda () *features*)
