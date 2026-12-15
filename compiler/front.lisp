@@ -2272,7 +2272,8 @@ slots. Assign each ID before following any edge, including backedges."
                  ;; Other slot types are declarations the writers leave
                  ;; unchecked, as CLHS permits.
                  (unless (eq type t)
-                   (or (and (octet-vector-type-p session type) :octet-vector)
+                   (or (and (eq type (standard-name session "DOUBLE-FLOAT")) :double)
+                       (and (octet-vector-type-p session type) :octet-vector)
                        (target-fixnum-interval session type)))))
              (field (slot inherited)
                (let ((bounds (constraint slot)) (parent (cdr inherited)))
@@ -2283,12 +2284,26 @@ slots. Assign each ID before following any edge, including backedges."
                    (error "Widened inherited slot ~S" (getf slot :name)))
                  (cons (getf slot :read-only) bounds)))
              (variant (kind candidate index)
-               (let ((slots (gethash candidate fields)))
+               ;; Partition each actual layout into a traced prefix and
+               ;; an untraced suffix. Inherited accessors retain their
+               ;; logical index even if a child adds more traced fields.
+               (let* ((slots (gethash candidate fields))
+                      (n (length slots)) (raw 0) (before 0))
+                 (dotimes (i n)
+                   (when (eq (cdr (aref slots i)) :double)
+                     (incf raw)
+                     (when (and index (< i index)) (incf before))))
                  (list (gethash candidate ids)
                        (case kind
-                         (:copy (length slots))
-                         (:write (let ((slot (aref slots index)))
-                                   (if (car slot) :read-only (cdr slot))))))))
+                         (:copy (if (zerop raw) n (list n raw)))
+                         ((:read :write)
+                          (let* ((slot (aref slots index))
+                                 (type (cdr slot))
+                                 (physical (if (eq type :double) (+ (- n raw) before)
+                                               (- index before))))
+                            (cond ((and (eq kind :write) (car slot)) :read-only)
+                                  ((plusp raw) (list :field physical type))
+                                  ((eq kind :write) type))))))))
              (resolve (kind name index)
                (when (and (eq name :symbol) (eq kind :allocate))
                  (return-from resolve (list kind egcl.abi::+symbol-layout+ '(nil nil))))

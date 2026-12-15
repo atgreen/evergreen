@@ -2,13 +2,16 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;; All offsets in bytes. Register numbers use instruction encoding order.
-((object-magic #x31434745) (abi-version 1) (tag-version 5) (call-version 5) (map-version 1)
+((object-magic #x31434745) (abi-version 1) (tag-version 6) (call-version 5) (map-version 1)
  (primitive-version 50) (primitive-invalid 0)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
  (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
  (layout-mask #xffffffff) (size-shift 32)
+ ;; Mixed instances use the low 16 size bits for total words and the
+ ;; next 15 for the number of trailing raw binary64 words.
+ (mixed-size #x80000000) (raw-count-shift 16) (mixed-word-mask #xffff)
  ;; Serialized literal edges use pool indices, never machine addresses.
  (edge-node 1) (edge-symbol 3) (edge-string 5) (edge-nil 7)
  (car-offset 0) (cdr-offset 8) (entry-offset 8) (environment-offset 16)

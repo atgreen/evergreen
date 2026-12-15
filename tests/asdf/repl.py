@@ -208,6 +208,33 @@ with tempfile.TemporaryDirectory() as directory:
   (list (aref v 1) (array-element-type u) (dot v v)))
 """) == ["DOT", "(T DOUBLE-FLOAT DOUBLE-FLOAT 1158.25d0)", "(4.0d0 DOUBLE-FLOAT 26.0d0)"]
 
+    assert run("""
+(defstruct point (x 0d0 :type double-float) label (y 1d0 :type double-float))
+(defstruct (color-point (:include point)) color (opacity 0.5d0 :type double-float))
+(let* ((p (make-color-point :x 1.25d0 :label :old :color :blue)) (q (copy-point p)))
+  (setf (point-x p) 2.5d0 (point-label p) :new)
+  (list (point-x q) (point-x p) (point-label q) (point-label p)
+        (point-y p) (color-point-color q) (color-point-opacity q)))
+(handler-case (make-point :x 2) (type-error () :bad-init))
+(let ((p (make-point :x -0d0)))
+  (list (handler-case (setf (point-x p) 42) (type-error () :bad-write))
+        (egcl-prim:double-high (point-x p))))
+""") == ["POINT", "COLOR-POINT", "(1.25d0 2.5d0 :OLD :NEW 1.0d0 :BLUE 0.5d0)",
+        ":BAD-INIT", "(:BAD-WRITE 2147483648)"]
+
+    pairs = work / "point-fasl.lisp"
+    pairs.write_text("""
+(defstruct fp-pair (x 0d0 :type double-float) (y 0d0 :type double-float))
+(defun pair-value (x) (fp-pair-y (copy-fp-pair (make-fp-pair :y x))))
+""")
+    run('(compile-file "point-fasl.lisp")')
+    pairs.unlink()
+    assert run("""
+(load "point-fasl.fasl")
+(pair-value -1.25d0)
+(egcl-prim:double-low (pair-value (egcl-prim:words-double 123 #x7ff80000)))
+""") == ["T", "-1.25d0", "123"]
+
     # Compiling a free reference must neither read the cell prematurely
     # nor turn a subsequent lexical binding into a special one.
     assert run("""

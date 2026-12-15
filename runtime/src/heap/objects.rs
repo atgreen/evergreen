@@ -100,6 +100,18 @@ pub(super) enum Field {
 }
 
 impl Object {
+    /// Only mixed instances encode a raw suffix. All other layouts
+    /// retain the ordinary 32-bit word count.
+    pub(super) fn instance_words(size: u32) -> Option<(usize, usize)> {
+        use crate::abi::{MIXED_SIZE, MIXED_WORD_MASK, RAW_COUNT_SHIFT};
+        if size & MIXED_SIZE == 0 {
+            return (size != 0).then_some((size as usize, size as usize));
+        }
+        let total = (size & MIXED_WORD_MASK) as usize;
+        let raw = ((size ^ MIXED_SIZE) >> RAW_COUNT_SHIFT) as usize;
+        (raw > 0 && raw < total).then(|| (total, total - raw))
+    }
+
     // Every allocation has at least one aligned block, including a
     // one-word instance. A zero header is impossible for a live object.
     fn first_block(&mut self) -> &mut [usize; 2] {
@@ -150,6 +162,10 @@ impl Object {
         match header as u32 {
             CALLABLE_LAYOUT => 2..3,
             SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT => 2..header >> SIZE_SHIFT,
+            id if id >= FIRST_INSTANCE_LAYOUT => {
+                let size = (header >> SIZE_SHIFT) as u32;
+                1..Self::instance_words(size).expect("validated instance size").1
+            }
             _ => 1..header >> SIZE_SHIFT,
         }
     }
@@ -540,13 +556,36 @@ impl Objects {
     }
 
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
-        let count = u32::try_from(slots.len()).ok()?.checked_add(1)?;
+        self.instance_with_raw(layout, slots, 0)
+    }
+
+    pub(crate) fn instance_with_raw(
+        &mut self,
+        layout: u32,
+        slots: &[usize],
+        raw: u32,
+    ) -> Option<usize> {
+        use crate::abi::{MIXED_SIZE, MIXED_WORD_MASK, RAW_COUNT_SHIFT};
+        let words = u32::try_from(slots.len()).ok()?.checked_add(1)?;
+        let count = if raw == 0 {
+            if words >= MIXED_SIZE {
+                return None;
+            }
+            words
+        } else {
+            if layout < FIRST_INSTANCE_LAYOUT || raw >= words || words > MIXED_WORD_MASK
+                || raw >= MIXED_SIZE >> RAW_COUNT_SHIFT
+            {
+                return None;
+            }
+            MIXED_SIZE | (raw << RAW_COUNT_SHIFT) | words
+        };
         if (layout < FIRST_INSTANCE_LAYOUT && !(layout == ADJUSTABLE_VECTOR_LAYOUT && count == 6))
             || self.sizes.get(&layout).is_some_and(|&n| n != count)
         {
             return None;
         }
-        let len = (count as usize).div_ceil(2);
+        let len = (words as usize).div_ceil(2);
         let mut words = Vec::new();
         words.try_reserve_exact(len).ok()?;
         words.resize(len, Block::default());
@@ -1023,6 +1062,36 @@ mod tests {
                 assert!(heap.objects.fresh.index.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn trace_only_tagged_prefix_of_mixed_instances() {
+        use super::{FIRST_INSTANCE_LAYOUT, Object};
+        let mut heap = crate::heap::ConsSpace::new(16);
+        let layout = FIRST_INSTANCE_LAYOUT;
+        let ptr = heap.cons(42, 84).unwrap();
+        // Identical bits in a traced slot and a raw double. Only one moves.
+        let nan = 0x7ff8_0000_0000_0007;
+        let mut roots = [heap.objects.instance_with_raw(layout, &[ptr, ptr, nan], 2).unwrap()];
+        assert!(heap.objects.instance_with_raw(layout, &[ptr, ptr, nan], 1).is_none());
+        assert!(heap.objects.instance_with_raw(layout + 1, &[ptr], 2).is_none());
+        assert!(heap.objects.instance_with_raw(layout + 1, &[ptr], 1).is_some());
+        assert!(!heap.store_slot(roots[0], 1, 0));
+        for major in [false, true] {
+            heap.collect(&mut roots, major).unwrap();
+            let child = heap.slot(roots[0], 0).unwrap();
+            assert_ne!(child, ptr);
+            assert_eq!(heap.fields(child), Some((42, 84)));
+            assert_eq!(heap.slot(roots[0], 1), None);
+            let Object::Slots(s) = heap.objects.get(roots[0]).unwrap() else {
+                panic!()
+            };
+            assert_eq!(s[1].0, [ptr, nan]);
+        }
+        let young = heap.cons(6, 8).unwrap();
+        assert!(heap.store_slot(roots[0], 0, young));
+        heap.collect(&mut roots, false).unwrap();
+        assert_eq!(heap.fields(heap.slot(roots[0], 0).unwrap()), Some((6, 8)));
     }
 
     #[test]
