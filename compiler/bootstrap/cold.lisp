@@ -105,7 +105,7 @@
                              (cons name (vector-push-extend name names)))))))
              (primitive (name)
                (or (gethash name slots)
-                   (let ((body (primitive-adapter s name)))
+                   (let ((body (primitive-adapter s name #'slot)))
                      (when body
                        (vector-push-extend body bodies)
                        (setf (gethash name slots)
