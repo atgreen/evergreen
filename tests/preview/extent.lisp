@@ -49,8 +49,27 @@
     (dotimes (i 257) (setq args (cons i args)))
     (apply #'prefix args)))
 
+(defun inferred (n &rest xs)
+  (let* ((args (if n xs xs))
+         (p (if n (cons (car args) n) (cons 0 0)))
+         (q p)
+         (sum 0))
+    (dotimes (i n (values sum (cdr p)))
+      (setq sum (+ sum (car q))))))
+
+(defun join (flag x y)
+  (let* ((p (if flag (cons x y) (cons y x)))
+         (alias p))
+    (values (car alias) (cdr p))))
+
+(defun rotate (n)
+  (let ((p (cons 0 1)))
+    (dotimes (i n (values (car p) (cdr p)))
+      (setq p (cons (cdr p) (+ (car p) (cdr p)))))))
+
 (defun main ()
   (multiple-value-call #'list
     (prefix 1) (prefix 1 2) (prefix 1 2 3 4 5 6 7 8)
     (pair 4 5) (local 4 5) (closed 4 5) (opaque 4) (replace-rest 1 2)
-    (protected-pair 11) (captured 12 13) (wide)))
+    (protected-pair 11) (captured 12 13) (wide)
+    (join t 4 5) (join nil 4 5) (rotate 10)))

@@ -462,63 +462,132 @@ slots. Assign each ID before following any edge, including backedges."
                           :key-ops key-ops :vector-functions vector-functions
                           :array-operators array-operators :control-operators control-operators)))
 
-;; Work on resolved Core before packing homes or building either tier's
-;; snapshots. A declaration nominates a candidate. Only a closed set of
-;; projections proves that no observer needs its identity or address.
-(defun project-temporary (ops homes home packet prefix)
-  (let ((aliases (list (cons home 0))) (width 0) edits allocation binding)
-    (unless packet
-      ;; LET copies the fresh CONS result into a private lexical home.
-      (loop for (producer copy) on ops
-            when (and (eq (second producer) :cons) (eq (second copy) :copy)
-                      (eql (third copy) home) (eql (fourth copy) (third producer)))
-              do (setf allocation producer binding copy))
-      (unless allocation (return-from project-temporary ops)))
-    (let ((root (when allocation (third allocation))))
-      ;; Check all writes as well as reads, including packet destinations.
-      ;; No edit takes effect until captures, escapes and mutation are ruled out.
+;; Index resolved homes before packing or assigning recovery locations.
+;; Copies link two homes even at joins. An unknown input or an observable
+;; use disqualifies the whole connected group, including all predecessors.
+(defun pair-component (start reads writes seen)
+  (let ((pending (list start)) members car-p cdr-p (safe t))
+    (loop while pending for home = (pop pending) do
+      (unless (aref seen home)
+        (setf (aref seen home) t)
+        (push home members)
+        (dolist (op (aref writes home))
+          (case (second op)
+            (:copy (push (fourth op) pending))
+            (:cons)
+            (otherwise (setf safe nil))))
+        (dolist (op (aref reads home))
+          (case (second op)
+            (:copy (push (third op) pending))
+            (:car (setf car-p t))
+            (:cdr (setf cdr-p t))
+            (otherwise (setf safe nil))))))
+    (when safe (values members car-p cdr-p))))
+
+(defun project-pairs (seeds reads writes edits homes id)
+  (let ((seen (make-array (length reads) :initial-element nil))
+        (tails (make-array (length reads) :initial-element nil)))
+    (dolist (start seeds)
+      (multiple-value-bind (members car-p cdr-p) (pair-component start reads writes seen)
+        (when members
+          ;; Parallel data flow for the two fields. Each edge, including
+          ;; a loop backedge, copies the fields at the original write.
+          (let ((both (and car-p cdr-p)))
+            (when (or (not both) (<= (+ homes (length members)) egcl.abi::+home-limit+))
+              (when both
+                (dolist (home members)
+                  (setf (aref tails home) homes)
+                  (incf homes)))
+              (dolist (home members)
+                (dolist (op (aref writes home))
+                  (let* ((a (fourth op))
+                         (d (if (eq (second op) :cons) (fifth op) (aref tails a))))
+                    (setf (gethash op edits)
+                          (cond (both
+                                 (list (list (first op) :copy home a)
+                                       (list (incf id) :copy (aref tails home) d)))
+                                (car-p (list (list (first op) :copy home a)))
+                                (cdr-p (list (list (first op) :copy home
+                                                   (if (eq (second op) :copy) a d))))))))
+                (dolist (op (aref reads home))
+                  (when (member (second op) '(:car :cdr))
+                    (setf (gethash op edits)
+                          (list (list (first op) :copy (third op)
+                                      (if (and both (eq (second op) :cdr))
+                                          (aref tails home) home))))))))))))
+    homes))
+
+(defun project-rest (root packet prefix reads writes edits homes)
+  ;; Each alias names a suffix. Propagate its depth through copies, then
+  ;; verify every incoming edge agrees, including joins and backedges.
+  (let ((depth (make-array homes :initial-element nil))
+        (pending (list root)) members (width 0))
+    (setf (aref depth root) 0)
+    (loop while pending for home = (pop pending) for i = (aref depth home) do
+      (push home members)
+      (dolist (op (aref reads home))
+        (case (second op)
+          ((:copy :cdr)
+           (let ((dst (third op)) (n (if (eq (second op) :copy) i (1+ i))))
+             (cond ((null (aref depth dst))
+                    (setf (aref depth dst) n)
+                    (push dst pending))
+                   ((/= n (aref depth dst)) (return-from project-rest homes)))))
+          (:car (setf width (max width (1+ i))))
+          (otherwise (return-from project-rest homes)))))
+    (when (or (> width prefix) (> (+ homes width) egcl.abi::+home-limit+))
+      (return-from project-rest homes))
+    (dolist (home members)
+      (dolist (op (aref writes home))
+        (unless (and (member (second op) '(:copy :cdr)) (aref depth (fourth op)))
+          (return-from project-rest homes))))
+    (dolist (home members)
+      (dolist (op (aref reads home))
+        (setf (gethash op edits)
+              (when (eq (second op) :car)
+                (list (list (first op) :copy (third op) (+ homes (aref depth home))))))))
+    ;; BIND-VALUES consumes the packet and pads missing arguments with NIL.
+    (dolist (op (cdr packet)) (setf (gethash op edits) nil))
+    (setf (gethash (car packet) edits)
+          (list (list* (caar packet) :bind-values
+                       (loop for i below width collect (+ homes i)))))
+    (+ homes width)))
+
+(defun eliminate-temporaries (ops homes id arity pairs root packet)
+  (let ((reads (make-array homes :initial-element nil))
+        (writes (make-array homes :initial-element nil))
+        (edits (make-hash-table :test 'eq)))
+    ;; Arguments have an implicit incoming definition. Ignore only the
+    ;; private rest construction loop, whose output is the suffix root.
+    (dotimes (i arity) (push '(nil :argument) (aref writes i)))
+    ;; Walk the operand roles in place. Building decoded lists for
+    ;; every instruction costs time even when all candidates escape.
+    (let ((begin (car (last packet))) (end (car packet)) skipping)
       (dolist (op ops)
-        (unless (or (member op packet) (eq op allocation) (eq op binding))
-          (multiple-value-bind (reads dst outputs)
-              (egcl.abi::decode-operands (egcl.abi::core-contract (second op)) (cddr op) homes)
-            (when (or (and root (member root reads))
-                      (assoc dst aliases) (some (lambda (out) (assoc out aliases)) outputs)
-                      (and root (or (eql root dst) (member root outputs))))
-              (return-from project-temporary ops))
-            (dolist (src reads)
-              (let ((alias (assoc src aliases)))
-                (when alias
-                  (unless (member (second op) '(:car :cdr))
-                    (return-from project-temporary ops))
-                  (cond
-                    ((and packet (eq (second op) :cdr))
-                     ;; Accessors always define fresh temporaries.
-                     (push (cons dst (1+ (cdr alias))) aliases)
-                     (push (list op) edits))
-                    (packet
-                     (setf width (max width (1+ (cdr alias))))
-                     (when (or (> width prefix) (> (+ homes width) egcl.abi::+home-limit+))
-                       (return-from project-temporary ops))
-                     (push (cons op (list (first op) :copy dst (+ homes (cdr alias)))) edits))
-                    (t
-                     (push (cons op (list (first op) :copy dst
-                                          (if (eq (second op) :car) home root))) edits)))))))))
-      (if packet
-          ;; The final BIND-VALUES consumes the packet and pads missing
-          ;; arguments with NIL. Packed calls keep later words separately.
-          (progn
-            (dolist (op (cdr packet)) (push (list op) edits))
-            (push (cons (car packet)
-                        (list* (caar packet) :bind-values
-                               (loop for i below width collect (+ homes i)))) edits))
-          ;; Reuse the result and binding slots as field snapshots.
-          ;; Both inputs are available here before any user assignment.
-          (progn
-            (push (cons allocation (list (first allocation) :copy root (fifth allocation))) edits)
-            (push (cons binding (list (first binding) :copy home (fourth allocation))) edits)))
-      (values (loop for op in ops for edit = (assoc op edits)
-                    unless (and edit (null (cdr edit))) collect (if edit (cdr edit) op))
-              (+ homes width)))))
+        (when (eq op begin) (setf skipping t))
+        (unless skipping
+          (case (second op)
+            ((:copy :car :cdr)
+             (push op (aref writes (third op)))
+             (push op (aref reads (fourth op))))
+            (otherwise
+             (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))
+               (dolist (arg (cddr op))
+                 (case (car roles)
+                   ((:src :inputs) (push op (aref reads arg)))
+                   ((:dst :out :outputs) (push op (aref writes arg))))
+                 (unless (member (car roles) '(:inputs :outputs :parameters)) (pop roles)))))))
+        (when (eq op end) (setf skipping nil))))
+    (when root
+      (unless (aref writes root)
+        (setf homes (project-rest root packet (max 0 (- 6 (1- arity))) reads writes edits homes)))
+      (push '(nil :rest) (aref writes root)))
+    (when pairs (setf homes (project-pairs pairs reads writes edits homes id)))
+    (values (if (zerop (hash-table-count edits)) ops
+                (loop for op in ops append
+                      (multiple-value-bind (replacement present) (gethash op edits)
+                        (if present replacement (list op)))))
+            homes)))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
@@ -539,7 +608,7 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
-           (captures nil) (cells nil) (temporary-homes nil) (rest-home nil) (rest-ops nil)
+           (captures nil) (cells nil) (pairs nil) (rest-home nil) (rest-ops nil)
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -858,11 +927,6 @@ slots. Assign each ID before following any edge, including backedges."
            (declarations (xs bindings)
              (loop while (and (consp (car xs)) (eq 'declare (caar xs)))
                    do (dolist (decl (cdr (pop xs)))
-                        (when (eq (car decl) 'dynamic-extent)
-                          (dolist (name (cdr decl))
-                            (let ((home (cdr (assoc name bindings))))
-                              (when (and (integerp home) (>= home arity))
-                                (pushnew home temporary-homes)))))
                         (when (eq (car decl) 'type)
                           (destructuring-bind (spec &rest names) (cdr decl)
                             (let ((fact (check-type-spec spec)))
@@ -1473,7 +1537,9 @@ slots. Assign each ID before following any edge, including backedges."
                   (checked-access (if (eq (car x) 'car) :car :cdr) (expr src vars))))
                ((eq (car x) 'cons)
                 (destructuring-bind (a d) (cdr x)
-                  (apply #'new :cons (inputs (list a d) vars))))
+                  (let ((home (apply #'new :cons (inputs (list a d) vars))))
+                    (push home pairs)
+                    home)))
                ((eq (car x) 'list)
                 (let ((inputs (inputs (cdr x) vars)))
                   (reduce (lambda (a d) (new :cons a d)) inputs
@@ -1924,11 +1990,10 @@ slots. Assign each ID before following any edge, including backedges."
         (if macro-p (macro-body) (function-body))
         (when lift (finish-lexicals))
         (setf ops (nreverse ops))
-        (dolist (home temporary-homes)
-          (multiple-value-bind (new-ops size)
-              (project-temporary ops next home (and (eql rest-home home) rest-ops)
-                                 (max 0 (- 6 (1- arity))))
-            (setf ops new-ops next (or size next))))
+        (when (or pairs rest-home)
+          (multiple-value-bind (rewritten size)
+              (eliminate-temporaries ops next id arity pairs rest-home rest-ops)
+            (setf ops rewritten next size)))
         (when targets (setf ops (lower-local-exits ops)))
         (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
                                     :operations ops :trip-tests trip-tests :types types :notinline notinline :recovery nil)

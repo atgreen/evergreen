@@ -325,8 +325,31 @@ fn dynamic_extent_projections() {
     for tier in ["T1", "allocated"] {
         checked_with_gc(
             &["--tier", tier, "--entry", "main", "--script", file],
-            Ok("(1 NIL NIL 1 2 NIL 1 2 3 4 5 9 9 5 T 4 17 11 12 256 255 254)\n"),
+            Ok("(1 NIL NIL 1 2 NIL 1 2 3 4 5 9 9 5 T 4 17 11 12 256 255 254 4 5 5 4 55 89)\n"),
             true,
+        );
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn inferred_fields_survive_osr_and_deopt() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/extent.lisp");
+    for (step, answer, exits) in [("2", "20\n10\n", 0), ("1/2", "5\n10\n", 8)] {
+        let (_, trace) = checked_with_gc(
+            &[
+                "--tier", "osr", "--trace", "--entry", "inferred", "--script", file, "10", step,
+            ],
+            Ok(answer),
+            true,
+        );
+        assert!(
+            trace.contains(&format!("osr-entries={} ", exits + 1)),
+            "{trace}"
+        );
+        assert!(
+            trace.contains(&format!("deoptimizations={exits} ")),
+            "{trace}"
         );
     }
 }

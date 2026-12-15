@@ -140,62 +140,73 @@ sets b to NIL. The fresh homes cannot overwrite later sources. Even
 a label prevents this rewrite because a second producer may enter
 there. Enclosing saved results stay on the packet stack.
 
-## Eliminating dynamic-extent temporaries
+## Escape analysis and scalar replacement
 
-A `DYNAMIC-EXTENT` declaration nominates a binding. The shared front end
-eliminates the object only when it can account for every use. For example,
+The shared front end finds fresh CONS results and ordinary rest parameters
+without a `DYNAMIC-EXTENT` declaration. It indexes reads and writes of
+lexical slots after closure conversion. A copy connects two slots, including
+a copy on a branch edge. For example,
 
 ```lisp
-(defun prefix (x &rest xs)
-  (declare (dynamic-extent xs))
-  (values x (car xs) (car (cdr xs))))
+(defun join (flag x y)
+  (let* ((p (if flag (cons x y) (cons y x)))
+         (alias p))
+    (values (car alias) (cdr p))))
 ```
 
-Both tiers bind two tagged values directly from the incoming argument
-packet. Missing arguments become NIL. Calls with over 256 arguments keep
-the suffix in a separate vector, so this transformation can read only the
-first six arguments minus the positional parameters. Keyword scanning
-keeps its ordinary binding path.
+Both branches create a fresh pair. The only observations of that pair
+are its fields. The compiler replaces the pair with two tagged values,
+copying both at each assignment so a loop can carry them independently.
+When only one field is needed, it reuses the original slot. The expressions
+that compute both fields still run in order.
 
-For a fresh pair in a lexical binding, Core saves the two fields when
-the constructor runs. Later assignments to the inputs cannot change the
-saved values. A capture, write to the binding, identity test, mutation,
-return of the list or call with the list leaves the ordinary allocation
-in place. This includes calls through FFI. The analysis runs after
-lexical cells have been resolved.
+Every incoming definition in a group must be a fresh pair or another
+copy in the group. Replace one constructor above with an argument and
+the proof fails. A return of the object, capture, mutation, identity
+test or call with the object also keeps the entire group on the heap.
+That includes FFI calls. The analysis is local to one function.
 
-A single local FLET function or lambda in LET can disappear when its
-only use is an immediate call in the same lexical scope. This requires
-a sole dynamic-extent declaration, required parameters and simple atomic
-arguments. Parallel bindings preserve argument order and the named
-function keeps its implicit block. More general closures keep their
-ordinary representation.
+For rest lists, each slot names a suffix of the incoming packet. A copy
+preserves the offset and CDR advances it. All paths reaching a slot must
+agree on the offset. CAR then reads a tagged argument, with missing
+arguments padded with NIL. Packed calls store arguments beyond the first
+six separately, so the pass limits projections to the register prefix
+after positional parameters. Keyword scanning retains its normal path.
 
-All three transformations precede T1 and T2 frame construction. Polls,
-unwinding, deoptimization and OSR see ordinary tagged values. No stack
-object, interior pointer or materialization recipe crosses a transition.
+Single-use local functions have a separate, narrower proof. A FLET
+function or lambda bound by LET can become parallel argument bindings
+when the only use is an immediate call at the definition scope, with
+required parameters, simple atomic arguments and no declaration other
+than optional `DYNAMIC-EXTENT`. Named functions keep their implicit block.
+General higher-order calls still use closures.
+
+These rewrites precede both tiers' frame construction. GC, unwinding,
+deoptimization and OSR see ordinary tagged values. The INFERRED test in
+`tests/preview/extent.lisp` carries a projected pair through loop entry
+and repeated deoptimizations when arithmetic encounters a fraction.
 
 ### x86-64 allocation check
 
-Use `target/release/egcl-bootstrap --tier allocated --entry prefix
---disassemble --script tests/preview/extent.lisp` with each entry below.
-Compare the entry body against main at `be5923674`. A cons allocation
-advances the nursery cursor with `add qword [r15+28h],10h`. The counts
-are static sites, so the old PREFIX loop could execute its site repeatedly.
-These are code sizes, not timings.
+Remove the `(declare (dynamic-extent ...))` lines in a copy of
+`tests/preview/extent.lisp`. Run `target/release/egcl-bootstrap --tier
+allocated --entry prefix --disassemble --script /tmp/extent.lisp`
+with each entry below. Compare against main at `ea79c06bb`, which
+required the declarations. A cons site advances the nursery cursor
+with `add qword [r15+28h],10h`. One site in a loop can allocate many
+pairs. The byte counts measure entry code size.
 
 | Entry | T2 bytes before | T2 bytes after | Cons sites before → after |
 |---|---:|---:|---:|
 | PREFIX | 480 | 260 | 1 → 0 |
-| PAIR | 318 | 149 | 1 → 0 |
+| PAIR | 318 | 150 | 1 → 0 |
 | LOCAL | 657 | 205 | 2 → 0 |
 | CLOSED | 657 | 190 | 2 → 0 |
 | OPAQUE | 284 | 284 | 1 → 1 |
 
-SBCL 2.6.10 at speed 3, safety 1, debug 0 reported zero bytes consed
-over a million warmed calls to each entry with fixnums. Its OPAQUE
-uses two pushes for a stack pair. EGCL still allocates 16 bytes there
-because the callee can observe the pair's address and identity.
+With the declarations, SBCL 2.6.10 at speed 3, safety 1, debug 0
+reported zero bytes consed over a million warmed calls to each entry
+with fixnums. Its OPAQUE uses two pushes for a stack pair. EGCL still
+allocates 16 bytes there because the callee can observe the pair.
 
 ## Baseline algorithm
 
