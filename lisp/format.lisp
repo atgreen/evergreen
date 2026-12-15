@@ -311,9 +311,23 @@
          (concatenate 'string "#C(" (%atom-text (realpart value) escape base control radix) " "
                       (%atom-text (imagpart value) escape base control radix) ")"))
         ((%array-p value)
-         ;; #nA followed by the nested rows.
-         (concatenate 'string "#" (%integer-text (array-rank value) 10) "A"
-                      (%object-text (%md-rows value) escape base control radix)))
+         ;; #nA followed by the nested rows. Write each of the N list
+         ;; levels here, so an empty one prints as () rather than NIL.
+         (let ((out (%open)))
+           (%send out "#")
+           (%send out (%integer-text (array-rank value) 10))
+           (%send out "A")
+           (labels ((level (x depth)
+                      (if (eql depth 0)
+                          (%send out (%object-text x escape base control radix))
+                          (progn
+                            (%send out "(")
+                            (do ((tail x (cdr tail))) ((null tail))
+                              (level (car tail) (- depth 1))
+                              (when (cdr tail) (%send out " ")))
+                            (%send out ")")))))
+             (level (%md-rows value) (array-rank value)))
+           (%get-output-stream-string out)))
         ((bit-vector-p value)
          (let ((out (%open)))
            (%send out "#*")

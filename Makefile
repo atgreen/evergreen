@@ -47,6 +47,7 @@ test-preview: ## Run the compiler preview tests (slow)
 
 test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/repl.py
+	python3 tests/asdf/arrays.py
 
 test-all: test test-selfhost test-preview test-asdf ## Every suite above
 

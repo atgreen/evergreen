@@ -257,6 +257,18 @@
                                     adjustable fill-pointer displaced-to
                                     (displaced-index-offset 0))
   (%require (not (and initial-p contents-p)))
+  ;; A call that reaches this function at run time, such as through
+  ;; FUNCALL or the reader, may still ask for rank zero or several.
+  (when (and (listp dimensions) (or (null dimensions) (cdr dimensions)))
+    (return-from %make-array
+      (cond (initial-p
+             (%make-md-array dimensions :element-type element-type :initial-element initial-element
+                                        :fill-pointer fill-pointer :displaced-to displaced-to))
+            (contents-p
+             (%make-md-array dimensions :element-type element-type :initial-contents initial-contents
+                                        :fill-pointer fill-pointer :displaced-to displaced-to))
+            (t (%make-md-array dimensions :element-type element-type
+                                          :fill-pointer fill-pointer :displaced-to displaced-to)))))
   (let ((size (if (consp dimensions)
                   (progn (%require (null (cdr dimensions))) (car dimensions))
                   dimensions)))
