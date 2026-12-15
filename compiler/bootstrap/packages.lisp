@@ -280,7 +280,7 @@
               (cond
                 ((member arg '("%READ-FUNCTION" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
-                ((equal arg "%OWNED-STORAGE")
+                ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
                 ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
