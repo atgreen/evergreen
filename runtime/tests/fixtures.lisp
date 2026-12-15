@@ -300,7 +300,7 @@
   (egcl.abi::save-test "PAIR-CALL" 2 1 2 3 (core-function-operations caller))
   (egcl.abi::save-test "PAIR-ESCAPE" 3 1 1 1 (core-function-operations escape))
   (assert (not (pair-reader-summary escape)))
-  (assert (not (pair-reader-summary (test-core 1 2 '((1 :poll) (2 :car 1 0) (3 :return 1))))))
+  (assert (not (pair-reader-summary (test-core 1 2 '((1 :poll) (2 :call 1 0 0) (3 :return 1))))))
   (assert (not (pair-reader-summary (test-core 1 2 '((1 :car 1 0) (2 :return 0 1))))))
   (dolist (name '("PAIR-VIRTUAL" "PAIR-BORROW"))
     (when (equal name "PAIR-BORROW") (setf (core-function-notinline caller) '(2)))
@@ -308,6 +308,23 @@
                (guarded-aggregate-reader caller 2 (lambda (id rev)
                                                (assert (= id rev 1))
                                                reader)))))
+
+(let* ((reader (test-core 1 4 '((1 :car 1 0) (2 :poll) (3 :cdr 2 0)
+                                 (4 :poll) (5 :car 3 0) (6 :return 1 2 3))))
+       (caller (test-core 2 3 '((1 :cons 2 0 1) (2 :forward-call nil 0 2)))))
+  (egcl.abi::save-test "PAIR-POLL" 1 1 1 4 (core-function-operations reader))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "PAIR-ROOTED"
+             (or (guarded-aggregate-reader caller 2
+                   (lambda (id rev) (assert (= id rev 1)) reader))
+                 (error "Missing rooted pair call"))))
+
+;; Request a yield immediately before entering the borrowing caller.
+;; Its reader is the first poll, so the parked frame owns a live pair.
+(egcl.abi::save-test "ROOTED-CHILD" 611 1 0 4
+                     '((1 :environment 0) (2 :constant 1 6) (3 :process-env 2 33 1)
+                       (4 :call 3 1 0 0) (5 :return 3)))
+(egcl.abi::save-test "ROOTED-CLOSURE" 612 1 1 3
+                     '((1 :function 1 2) (2 :closure 2 1 0) (3 :return 2)))
 
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.

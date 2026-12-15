@@ -219,7 +219,7 @@ keeps the heap allocation.
 T2 checks fixed-arity wrappers that pass a fresh pair to a single
 named reader. The reader must take one argument, read its fields
 directly and return one to three field values. Copies of a field are
-allowed. Calls, polls, stores, address returns and other operations
+allowed. Pair readers may poll. Calls, stores, address returns and other operations
 fail the proof. A single-result reader can be replaced by its field
 unless NOTINLINE applies. A multiple-result or NOTINLINE reader gets
 a real call with a temporary stack pair. Both paths guard the binding.
@@ -238,8 +238,12 @@ call qword [rax+5]
 lea rsp,[rbp-30h]          ; discard pair before testing carry
 ```
 
-The pair occupies 16 bytes below the fixed frame. No collecting point
-can run while the leaf sees its address. The ordinary indirect call
+A noncollecting reader uses 16 bytes below the fixed frame. When the
+pair reader polls, T2 always preserves the call and reserves an aligned
+pair at the bottom of the fixed frame, after all spills. The prologue
+clears the extra tagged homes. The dense return map keeps both fields
+visible to the walker while the caller is suspended. The stack address
+stays fixed while a collection rewrites the heap references inside it. The ordinary indirect call
 map and stack restoration cover both return paths. A guard miss uses
 the original constructor, so a redefined callee can retain the pair.
 The owner checks the linked definition, revision, slot and epoch before

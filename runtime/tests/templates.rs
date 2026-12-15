@@ -113,6 +113,7 @@ fn native_pipeline() {
     check_assigned(&files);
     check_list_leaves(&files);
     check_borrowed_aggregates(&files);
+    check_rooted_pair(&files);
     check_inline_recovery(&files);
     check_grouped_inline(&files, "GROUP-INLINE", 4);
     check_grouped_inline(&files, "GROUP-VECTOR", 2);
@@ -708,6 +709,45 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
     }
+}
+
+fn check_rooted_pair(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(3).unwrap();
+    let reader = w.install(verify(&files["PAIR-POLL"]).unwrap()).unwrap();
+    w.bind(0, reader).unwrap();
+    let caller = w.install(verify(&files["PAIR-CALL"]).unwrap()).unwrap();
+    w.bind(1, caller).unwrap();
+    let obj = verify(&files["PAIR-ROOTED"]).unwrap();
+    let mut job = w.begin_compilation(1, caller, &[]).unwrap();
+    w.capture_linked_guards(&mut job, &obj).unwrap();
+    let hot = w.install_compilation(&job, obj).unwrap();
+    w.promote(job, hot).unwrap();
+    assert!(w.metadata(hot).unwrap().return_masks.is_empty());
+    let a = w.conses.cons(22, 44).unwrap();
+    let d = w.conses.cons(66, 88).unwrap();
+    let got = unsafe { w.invoke_values(hot, &[a, d], Some(&mut [])) }.unwrap();
+    assert_ne!(got[0], a);
+    assert_ne!(got[1], d);
+    assert_eq!(got[0], got[2]);
+    assert_eq!(w.conses.fields(got[0]), Some((22, 44)));
+    assert_eq!(w.conses.fields(got[1]), Some((66, 88)));
+    assert_eq!(w.last_deopts, 0);
+    let child = w.install(verify(&files["ROOTED-CHILD"]).unwrap()).unwrap();
+    w.bind(2, child).unwrap();
+    let make = w.install(verify(&files["ROOTED-CLOSURE"]).unwrap()).unwrap();
+    let pair = w.install(verify(&files["FIBER-PAIR"]).unwrap()).unwrap();
+    let closures = got[..2]
+        .iter()
+        .map(|&v| unsafe { w.invoke(make, &[v]) }.unwrap()[1])
+        .collect::<Vec<_>>();
+    let results = unsafe { w.invoke_values(pair, &closures, Some(&mut [])) }.unwrap();
+    assert_eq!(w.conses.fields(results[0]), Some((22, 44)));
+    assert_eq!(w.conses.fields(results[1]), Some((66, 88)));
+    let escape = w.install(verify(&files["PAIR-ESCAPE"]).unwrap()).unwrap();
+    w.bind(0, escape).unwrap();
+    let got = unsafe { w.invoke_values(hot, &[2, 4], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(w.conses.fields(got[0]), Some((2, 4)));
 }
 
 fn check_borrowed_aggregates(files: &HashMap<String, Vec<u8>>) {

@@ -1370,9 +1370,15 @@
     (funcall store-home dst 0)))
 
 (defun emit-borrowed-argument (c kind width args)
-  ;; The checked leaf cannot poll, mutate or retain its argument. RSP is
+  ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
   (ecase kind
+    (:rooted-cons
+     ;; RSP is the aligned bottom of the fixed frame. The walker updates
+     ;; the fields in place even while the callee holds the tagged address.
+     (assert (= 2 width))
+     (octets c #x48 #x89 #x3c #x24 #x48 #x89 #x74 #x24 8)
+     (octets c #x48 #x8d #x7c #x24 +list-tag+))
     (:cons
      (assert (= 2 width))
      (octets c #x56 #x57 #x48 #x8d #x7c #x24 +list-tag+))

@@ -854,7 +854,12 @@
                     (egcl.abi::reference c 0 target)))))))
       (egcl.abi::emit-baseline
        (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
-       (+ homes (assignment-spill-count plan)) ops
+       (let ((total (+ homes (assignment-spill-count plan))))
+         ;; A collecting call needs two aligned, initialized tagged slots
+         ;; below every spill. Inline guards already disable sparse maps.
+         (if (eq (cdr borrow-aggregate) :rooted-cons)
+             (+ total (if (oddp total) 3 2))
+             total)) ops
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
@@ -863,15 +868,16 @@
        (when direct #'self-dispatch) return-roots result-registers borrow-aggregate))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
-;; projections of the borrowed argument. In particular no safepoint,
-;; publication, failure edge on a field, or return of the address itself
-;; is permitted while the temporary is on the machine stack.
+;; projections of the borrowed argument. A poll requires a fixed pair
+;; with both fields mapped. No store, publication or return of the
+;; borrowed address is permitted.
 (defun pair-reader-summary (core)
   (when (and core (eql 1 (core-function-arity core))
              (not (core-function-minimum core)) (not (core-function-rest-p core)))
     (let ((fields nil))
       (loop for (op . more) on (core-function-operations core) do
         (case (second op)
+          (:poll)
           ((:car :cdr)
            (unless (and (eql 0 (fourth op)) (plusp (third op))) (return nil))
            (push (cons (third op) (second op)) fields))
@@ -908,9 +914,9 @@
                           (every #'integerp results) results))))
           (otherwise (return nil)))))))
 
-(defun emit-aggregate-reader (core definition allocation call fields)
+(defun emit-aggregate-reader (core definition allocation call fields collecting)
   (let* ((site (first allocation)) (slot (fourth call))
-         (borrow (or (cdr fields) (member (first call) (core-function-notinline core))))
+         (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
          (inputs (if (eq :cons (second allocation)) (cdddr allocation) (cddddr allocation)))
          (body (copy-core-function core))
          (miss (gensym)))
@@ -929,7 +935,12 @@
     (let* ((machine (build-assigned-machine body definition 1 :target :x64))
            (recipes (assignment-recipes (machine-function-assignment machine)))
            (recipe (gethash (list definition 1 site :before) recipes)))
-      (unless (and recipe (every (lambda (h) (assoc h (frame-recipe-sources recipe))) inputs))
+      (unless (and recipe
+                   (or (not collecting)
+                       (<= (+ (core-function-homes body)
+                              (assignment-spill-count (machine-function-assignment machine)) 2)
+                           egcl.abi::+home-limit+))
+                   (every (lambda (h) (assoc h (frame-recipe-sources recipe))) inputs))
         (return-from emit-aggregate-reader nil))
       (flet ((guard (kind id c load store)
                (ecase kind
@@ -953,7 +964,9 @@
                   (when borrow (funcall store (core-function-homes core) 11)))
                  (:stubs nil))))
         (emit-assigned-x64 machine :inline-encoder #'guard
-                           :borrow-aggregate (and borrow (cons (core-function-homes core) (second allocation))))))))
+                           :borrow-aggregate (when borrow
+                                               (cons (core-function-homes core)
+                                                     (if collecting :rooted-cons (second allocation)))))))))
 
 (defun guarded-aggregate-reader (core definition resolve)
   ;; Only fixed-arity wrappers ending in a single global call. Prove
@@ -988,7 +1001,8 @@
                                           (pair-reader-summary reader))
                                   (vector-reader-summary reader (length (cddddr allocation))))))
                  (when (and fields (or (not (eq :call (second op))) (null (cdr fields))))
-                   (emit-aggregate-reader core definition allocation op fields))))))
+                   (emit-aggregate-reader core definition allocation op fields
+                                          (find :poll (core-function-operations reader) :key #'second)))))))
           (otherwise (return nil)))))))
 
 #+egcl
