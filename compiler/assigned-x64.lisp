@@ -312,7 +312,7 @@
     (egcl.abi::mark-label c pass)))
 
 (defun x64-fixnum-branches (cfg schedule)
-  ;; Delay a pure full-width test to the adjacent branch. The input
+  ;; Delay a pure interval test to the adjacent branch. The input
   ;; location remains valid only across an empty move schedule. The
   ;; Boolean must be dead on both successors, including recovery uses.
   (let ((leaves (move-schedule-leaves schedule)) pairs)
@@ -326,15 +326,14 @@
                (from (instruction-id test)) (to (instruction-id branch))
                (leaf (gethash from leaves)))
           (when (and leaf (gethash to leaves)
-                     (= (fourth args) -4611686018427387904)
-                     (= (fifth args) 4611686018427387903)
                      (= result (first (instruction-args branch)))
                      (not (mask-member-p result (instruction-live-after branch)))
                      (null (gethash from (move-schedule-after schedule)))
                      (null (gethash to (move-schedule-before schedule))))
             (unless pairs (setf pairs (make-hash-table)))
             (setf (gethash from pairs) :omit
-                  (gethash to pairs) (first (assigned-leaf-inputs leaf)))
+                  (gethash to pairs) (list (first (assigned-leaf-inputs leaf))
+                                           (fourth args) (fifth args)))
             ;; The truth symbol is now unused. Only drop its load if it
             ;; feeds this test alone and no intervening move reads it.
             (when (and prior (eq (instruction-op prior) :symbol)
@@ -346,6 +345,26 @@
                        (null (gethash from (move-schedule-before schedule))))
               (setf (gethash (instruction-id prior) pairs) :omit))))))
     pairs))
+
+(defun encode-interval-branch (c homes load store guard miss)
+  (destructuring-bind (source low high) guard
+    (let* ((full (and (= low -4611686018427387904) (= high 4611686018427387903)))
+           (small (and (zerop low) (typep high '(unsigned-byte 30))))
+           ;; General intervals subtract LOW destructively in scratch RAX.
+           (reg (or (and (or full small) (x64-assigned-register source)) 0)))
+      (encode-assigned-move c homes load store (list :reg reg) source)
+      (cond ((or full small)
+             (x64-test-fixnum c reg)
+             (egcl.abi::octets c #x0f #x85)
+             (egcl.abi::reference c 0 miss)
+             (when small
+               ;; Unsigned JA also rejects negative tagged values.
+               (egcl.abi::octets c (if (> reg 7) #x49 #x48)
+                                 (if (< high 64) #x83 #x81) (+ #xf8 (mod reg 8)))
+               (egcl.abi::little c (* 2 high) (if (< high 64) 1 4))
+               (egcl.abi::octets c #x0f #x87)
+               (egcl.abi::reference c 0 miss)))
+            (t (egcl.abi::emit-fixnum-guard c low high miss))))))
 
 (defun encode-x64-leaf (leaf context c homes load store)
   (destructuring-bind (op args bad-list bad-arity bad-number) context
@@ -988,11 +1007,7 @@
                   (let ((source (and fixnum-branches (gethash id fixnum-branches))))
                     (cond ((eq source :omit) nil)
                           (source
-                           (let ((reg (or (x64-assigned-register source) 0)))
-                             (encode-assigned-move c homes load store (list :reg reg) source)
-                             (x64-test-fixnum c reg)
-                             (egcl.abi::octets c #x0f #x85)
-                             (egcl.abi::reference c 0 (second (second detail)))))
+                           (encode-interval-branch c homes load store source (second (second detail))))
                           (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
                                               detail c homes load store)))))
                  (:numeric

@@ -1082,3 +1082,22 @@ rounds, offset 0 went from 450.3 to 400.3 ms (median paired ratio
 medians were 447.4 and 393.3 ms (0.879 [0.801, 0.891]). SUM-JUMP
 shrank from 923 to 890 bytes with ratios 0.893 and 0.902. All
 four million sums returned a total of 20200000000 per sample.
+
+### Branch directly on a failed interval test
+
+On the Core Ultra 7 255H under x86-64 Linux, run
+`taskset -c 3 python3 bench/arithmetic/local.py --typed --iterations 4000000 BEFORE AFTER`
+with profile bundles and automatic T2. Both builds enforce the declared
+integer intervals from #1179. Each sample returned 20200000000. Repeat
+with both builds shifting the T2 installation by 16 bytes as above.
+
+| T2 shift | SUM-DOWN median before → after | Paired ratio (95% bootstrap CI) | SUM-JUMP before → after |
+|---|---|---|---|
+| 0 | 636.3 → 534.2 ms | 0.8412 (0.8408–0.8424) | 676.3 → 542.9 ms |
+| 16 | 666.2 → 530.2 ms | 0.7942 (0.7914–0.7963) | 661.0 → 534.1 ms |
+
+The installed SUM-DOWN body shrank from 1453 to 1341 bytes. After the
+tag test, `cmp rbx,0xc8` and `ja` reject values outside 0..100 directly.
+Negative fixnums compare above the tagged upper bound as unsigned words.
+All 15 pairs still perform checks in the loop. These timings measure
+the cost of branching without constructing a Lisp Boolean.

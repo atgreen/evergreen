@@ -125,21 +125,24 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert call("(local-sum 3d0 0)") == "6.0d0"
             assert call("(local-sum -0d0 10)") == "10"
             assert call(f"(local-sum 3 {leaf_input})") == local_result
-            assert call("(defun pass-small (n) (declare (optimize (speed 3) (safety 1)) "
-                        "(type (integer 0 100) n)) n)") == "PASS-SMALL"
-            for tier in ("1", "2"):
-                assert call("(egcl-ext:function-tier 'pass-small)") == tier
-                assert call("(list (pass-small 0) (pass-small 100))") == "(0 100)"
-                for bad in ("-1", "101", "3d0", "4611686018427387904"):
-                    assert call(f"(handler-case (pass-small {bad}) "
-                                "(type-error (c) (type-error-expected-type c)))") == "(INTEGER 0 100)"
-                assert call("(egcl-ext:function-tier 'pass-small)") == tier
-                if tier == "1":
-                    deadline = time.monotonic() + 30
-                    while call("(egcl-ext:function-tier 'pass-small)") != "2":
-                        assert time.monotonic() < deadline
-                        assert call("(dotimes (i 5000) (pass-small 42))") == "NIL"
-                        time.sleep(.01)
+            # Cover signed imm8, imm32 and scratch-register comparisons.
+            for lo, hi in ((0, 63), (0, 100), (0, 1073741823), (-7, 1073741824)):
+                spec = f"(integer {lo} {hi})"
+                assert call("(defun pass-small (n) (declare (optimize (speed 3) (safety 1)) "
+                            f"(type {spec} n)) n)") == "PASS-SMALL"
+                for tier in ("1", "2"):
+                    assert call("(egcl-ext:function-tier 'pass-small)") == tier
+                    assert call(f"(list (pass-small {lo}) (pass-small {hi}))") == f"({lo} {hi})"
+                    for bad in (lo - 1, hi + 1, "3d0", 4611686018427387904):
+                        assert call(f"(handler-case (pass-small {bad}) "
+                                    "(type-error (c) (type-error-expected-type c)))") == spec.upper()
+                    assert call("(egcl-ext:function-tier 'pass-small)") == tier
+                    if tier == "1":
+                        deadline = time.monotonic() + 30
+                        while call("(egcl-ext:function-tier 'pass-small)") != "2":
+                            assert time.monotonic() < deadline
+                            assert call("(dotimes (i 5000) (pass-small 42))") == "NIL"
+                            time.sleep(.01)
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
