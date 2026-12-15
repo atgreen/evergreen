@@ -856,6 +856,18 @@ egcl-fiber:*pinned-blocking-action*
         (gethash '(1 2 3 4 5 6 7 254) h)))
 """)
     assert output == ["(T :GONE 256 254)"], output
+    # An empty bucket and a miss at the end of a collision chain both
+    # return the default. A NIL value in slot zero is still present.
+    output = run("""(let ((h (make-hash-table :test 'equal))
+      (a '(1 2 3 4 5 6 7 a)) (b '(1 2 3 4 5 6 7 b)) (c '(1 2 3 4 5 6 7 c)))
+  (let ((empty (multiple-value-list (gethash a h :empty))))
+    (setf (gethash a h) nil (gethash b h) 20)
+    (list empty (multiple-value-list (gethash c h :missing))
+          (multiple-value-list (gethash a h :wrong))
+          (remhash b h) (remhash b h)
+          (multiple-value-list (gethash a h :wrong)) (hash-table-count h))))
+""")
+    assert output == ["((:EMPTY NIL) (:MISSING NIL) (NIL T) T NIL (NIL T) 1)"], output
     # Exercise hole reuse, growth and enumeration.
     output = run("""(let ((h (make-hash-table :size 1024)) (total 0))
   (dotimes (i 1024) (setf (gethash i h) i))

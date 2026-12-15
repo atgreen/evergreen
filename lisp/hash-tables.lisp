@@ -3,7 +3,8 @@
 
 ;;; Each bucket holds NIL or a global slot offset. Entry pages contain
 ;;; 256 records of four traced slots (hash, key, value, next). Bucket
-;;; pages contain 1024 heads. Directories grow independently of pages.
+;;; pages contain 1024 heads. Both pages and directories are simple
+;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
   test capacity buckets entries (count 0) free)
 
@@ -12,8 +13,8 @@
 
 (defun %page (directory index size)
   (let ((i (ash index -10)))
-    (or (aref directory i)
-        (setf (aref directory i)
+    (or (svref directory i)
+        (setf (svref directory i)
               (make-array (if (typep size '(integer 0 1024)) size 1024)
                           :initial-element nil)))))
 
@@ -94,24 +95,24 @@
 
 (defun %find-entry (table key hash)
   (let* ((index (logand hash (- (%table-capacity table) 1)))
-         (heads (aref (%table-buckets table) (ash index -10)))
+         (heads (svref (%table-buckets table) (ash index -10)))
          (pages (%table-entries table))
-         (entry (if heads (aref heads (logand index 1023))))
-         (previous nil) (found nil))
-    (loop while (if found nil entry) do
-      (let* ((page (aref pages (ash entry -10))) (at (logand entry 1023))
-             (candidate (aref page (+ at 1))))
-        (if (or (eq key candidate)
-                (and (eq hash (aref page at))
-                     (%matches (%table-test table) key candidate)))
-            (setf found page)
-            (setf previous entry entry (aref page (+ at 3))))))
-    (values found entry previous)))
+         (entry (if heads (svref heads (logand index 1023))))
+         (previous nil))
+    (loop while entry do
+      (let* ((page (svref pages (ash entry -10))) (at (logand entry 1023))
+             (candidate (svref page (+ at 1))))
+        (when (or (eq key candidate)
+                  (and (eq hash (svref page at))
+                       (%matches (%table-test table) key candidate)))
+          (return-from %find-entry (values page entry previous)))
+        (setf previous entry entry (svref page (+ at 3)))))
+    (values nil nil previous)))
 
 (defun %gethash (key table &optional default)
   (multiple-value-bind (page entry) (%find-entry table key (%hash table key))
     (if page
-        (values (aref page (+ (logand entry 1023) 2)) t)
+        (values (svref page (+ (logand entry 1023) 2)) t)
         (values default nil))))
 
 (defun %grow (table)
@@ -120,28 +121,28 @@
          (old (%table-entries table)) (entries (%entry-directory capacity))
          (buckets (%directory capacity)))
     (if (typep size '(integer 0 255))
-        (let* ((src (aref old 0)) (n (length src)) (out (%page entries 0 (+ n n))))
-          (dotimes (i n) (setf (aref out i) (aref src i))))
-        (dotimes (i (length old)) (setf (aref entries i) (aref old i))))
+        (let* ((src (svref old 0)) (n (length src)) (out (%page entries 0 (+ n n))))
+          (dotimes (i n) (setf (svref out i) (svref src i))))
+        (dotimes (i (length old)) (setf (svref entries i) (svref old i))))
     ;; Allocate before changing any links shared with the old table.
     ;; Grow only full tables, so the new head pages can be dense.
     (dotimes (i (length buckets))
-      (setf (aref buckets i)
+      (setf (svref buckets i)
             (make-array (if (typep capacity '(integer 0 1024)) capacity 1024)
                         :initial-element nil)))
     (let ((old-heads (%table-buckets table)))
       (dotimes (i (length old-heads))
-        (let ((heads (aref old-heads i)))
+        (let ((heads (svref old-heads i)))
           (when heads
             (dotimes (j (length heads))
-              (let ((entry (aref heads j)))
+              (let ((entry (svref heads j)))
                 (loop while entry do
-                  (let* ((page (aref entries (ash entry -10)))
-                         (at (logand entry 1023)) (next (aref page (+ at 3)))
-                         (index (logand (aref page at) (- capacity 1)))
-                         (out (aref buckets (ash index -10))) (k (logand index 1023)))
-                    (setf (aref page (+ at 3)) (aref out k)
-                          (aref out k) entry entry next)))))))))
+                  (let* ((page (svref entries (ash entry -10)))
+                         (at (logand entry 1023)) (next (svref page (+ at 3)))
+                         (index (logand (svref page at) (- capacity 1)))
+                         (out (svref buckets (ash index -10))) (k (logand index 1023)))
+                    (setf (svref page (+ at 3)) (svref out k)
+                          (svref out k) entry entry next)))))))))
     (setf (%table-entries table) entries (%table-buckets table) buckets
           (%table-capacity table) capacity)))
 
@@ -150,7 +151,7 @@
   (let ((hash (%hash table key)))
     (multiple-value-bind (current entry) (%find-entry table key hash)
       (if current
-        (setf (aref current (+ (logand entry 1023) 2)) value)
+        (setf (svref current (+ (logand entry 1023) 2)) value)
         (let* ((count (%table-count table)) (old (%table-capacity table))
                (size (if (eq count old) (%grow table) old))
                (index (logand hash (- size 1))) (j (logand index 1023))
@@ -159,12 +160,12 @@
                (offset (if free free (+ n n))) (at (logand offset 1023))
                (twice (+ size size))
                (page (%page (%table-entries table) offset (+ twice twice))))
-          (if free (setf (%table-free table) (aref page (+ at 3))))
-          (setf (aref page at) hash
-                (aref page (+ at 1)) key
-                (aref page (+ at 2)) value
-                (aref page (+ at 3)) (aref heads j)
-                (aref heads j) offset
+          (if free (setf (%table-free table) (svref page (+ at 3))))
+          (setf (svref page at) hash
+                (svref page (+ at 1)) key
+                (svref page (+ at 2)) value
+                (svref page (+ at 3)) (svref heads j)
+                (svref heads j) offset
                 (%table-count table) (+ count 1)))))
     value))
 
@@ -187,12 +188,12 @@
                (heads (%page buckets index size)) (slot (logand index 1023))
                (offset (+ j j)) (at (logand offset 1023)))
           (when (eq at 0) (setf page (%page entries offset (+ words words))))
-          (setf (aref page at) hash
-                (aref page (+ at 1)) key
-                (aref page (+ at 2)) (let ((v (aref edges (+ j 1))))
+          (setf (svref page at) hash
+                (svref page (+ at 1)) key
+                (svref page (+ at 2)) (let ((v (aref edges (+ j 1))))
                                        (if objects (aref objects v) v))
-                (aref page (+ at 3)) (aref heads slot)
-                (aref heads slot) offset
+                (svref page (+ at 3)) (svref heads slot)
+                (svref heads slot) offset
                 previous key))))
     (setf (%table-count table) (ash limit -1))))
 
@@ -201,17 +202,17 @@
     (multiple-value-bind (page entry previous) (%find-entry table key hash)
       (if page
           (let* ((at (logand entry 1023))
-                 (next (aref page (+ at 3))))
+                 (next (svref page (+ at 3))))
             (if previous
-                (setf (aref (aref entries (ash previous -10))
+                (setf (svref (svref entries (ash previous -10))
                             (+ (logand previous 1023) 3)) next)
                 (let ((index (logand hash (- (%table-capacity table) 1))))
-                  (setf (aref (aref (%table-buckets table) (ash index -10))
+                  (setf (svref (svref (%table-buckets table) (ash index -10))
                               (logand index 1023)) next)))
-            (setf (aref page at) nil
-                  (aref page (+ at 1)) nil
-                  (aref page (+ at 2)) nil
-                  (aref page (+ at 3)) (%table-free table)
+            (setf (svref page at) nil
+                  (svref page (+ at 1)) nil
+                  (svref page (+ at 2)) nil
+                  (svref page (+ at 3)) (%table-free table)
                   (%table-free table) entry
                   (%table-count table) (- (%table-count table) 1))
             t)))))
@@ -221,14 +222,14 @@
         (offset (if keys 1 2))
         (result (make-array (%table-count table))) (index 0))
     (dotimes (i (length buckets) result)
-      (let ((heads (aref buckets i)))
+      (let ((heads (svref buckets i)))
         (when heads
           (dotimes (j (length heads))
-            (let ((entry (aref heads j)))
+            (let ((entry (svref heads j)))
               (loop while entry do
-                (let ((page (aref entries (ash entry -10))) (at (logand entry 1023)))
-                  (setf (svref result index) (aref page (+ at offset)))
-                  (setf index (+ index 1) entry (aref page (+ at 3))))))))))))
+                (let ((page (svref entries (ash entry -10))) (at (logand entry 1023)))
+                  (setf (svref result index) (svref page (+ at offset)))
+                  (setf index (+ index 1) entry (svref page (+ at 3))))))))))))
 
 (defun %hash-table-count (table) (%table-count table))
 (defun %hash-table-size (table) (%table-capacity table))
@@ -236,8 +237,8 @@
 (defun %hash-table-p (obj) (%table-p obj))
 (defun %clrhash (table)
   (let ((buckets (%table-buckets table)) (entries (%table-entries table)))
-    (dotimes (i (length buckets)) (setf (aref buckets i) nil))
-    (dotimes (i (length entries)) (setf (aref entries i) nil))
+    (dotimes (i (length buckets)) (setf (svref buckets i) nil))
+    (dotimes (i (length entries)) (setf (svref entries i) nil))
     (setf (%table-free table) nil (%table-count table) 0)
     table))
 
