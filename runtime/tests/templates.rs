@@ -3786,11 +3786,11 @@ fn check_layout_guard(bytes: &[u8]) {
 #[test]
 fn native_satb() {
     // Isolate collector selection from the rest of the parallel test suite.
-    if std::env::var("EGCL_GC").as_deref() != Ok("g1-verify") {
+    if std::env::var("EGCL_GC").as_deref() != Ok("grove-verify") {
         assert!(
             Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "native_satb"])
-                .env("EGCL_GC", "g1-verify")
+                .env("EGCL_GC", "grove-verify")
                 .status()
                 .unwrap()
                 .success()

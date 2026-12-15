@@ -185,6 +185,16 @@ The [early SBCL comparison](bench/early.md)
 covers selected kernels on one machine. See the [validation plan](docs/validation.md)
 for broader performance and FASL loading goals.
 
+## Garbage collection
+
+**Timber** is the default generational collector. It pauses Lisp during
+collection. **Grove** is an experimental Linux x86-64 collector that marks
+older objects on a background thread. Both move live objects during pauses.
+
+Run `EGCL_GC=grove target/release/egcl` to try Grove. Leave `EGCL_GC`
+unset or set it to `timber` for Timber. The choice applies at startup.
+Both collectors use the same saved images and FASLs.
+
 ## Platform support
 
 Linux x86-64 is the development and self-hosting target. AArch64, s390x
@@ -204,7 +214,7 @@ establish hardware performance or feature parity. See the
 | [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Inlining, deoptimization and on-stack replacement |
 | [Object representation](docs/representation.md) and [Lisp ABI](docs/abi.md) | Tags, native calls and multiple values |
 | [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, stacks, fibers and native files |
-| [Experimental G1 collector](docs/concurrent-gc.md) | Concurrent marking and selective evacuation on Linux x86-64 |
+| [Timber and Grove](docs/concurrent-gc.md) | Concurrent marking and selective evacuation on Linux x86-64 |
 | [Conditions](docs/conditions.md) and [tooling](docs/tooling.md) | Error handling, debugging and native listings |
 | [Extensions](docs/extensions.md) and [FFI](docs/ffi.md) | Compatibility plans and implementation boundaries |
 

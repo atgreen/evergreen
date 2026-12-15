@@ -3,7 +3,7 @@
 
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
-mod g1;
+mod grove;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) mod image;
 pub(crate) mod objects;
@@ -62,7 +62,7 @@ pub struct PromotionFailure;
 
 pub struct ConsSpace {
     pub(crate) objects: objects::Objects,
-    g1: Option<g1::Collector>,
+    grove: Option<grove::Collector>,
     nil: Box<Pair>,
     young: Box<[Pair]>,
     spare: Box<[Pair]>,
@@ -89,7 +89,7 @@ pub struct ConsSpace {
 impl ConsSpace {
     pub(crate) fn program(cells: usize) -> Self {
         let mut heap = Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells));
-        heap.g1 = g1::Collector::configured();
+        heap.grove = grove::Collector::configured();
         heap
     }
 
@@ -110,7 +110,7 @@ impl ConsSpace {
         *nil = Pair(address, address);
         Self {
             objects: objects::Objects::default(),
-            g1: None,
+            grove: None,
             nil,
             young: semispace(capacity),
             spare: semispace(capacity),
@@ -346,13 +346,13 @@ impl ConsSpace {
 
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
-    fn trace(&self, roots: &[usize], marks: &mut g1::Marks) -> usize {
+    fn trace(&self, roots: &[usize], marks: &mut grove::Marks) -> usize {
         self.trace_work::<false>(roots.to_vec(), marks)
     }
 
     // Keep the paused oracle independent of the concurrent tag filter.
-    fn trace_work<const REMARK: bool>(&self, mut work: Vec<usize>, marks: &mut g1::Marks) -> usize {
-        let g1::Marks { objects, marked } = marks;
+    fn trace_work<const REMARK: bool>(&self, mut work: Vec<usize>, marks: &mut grove::Marks) -> usize {
+        let grove::Marks { objects, marked } = marks;
         let mut seen = vec![false; self.next];
         while let Some(v) = work.pop() {
             if REMARK && v & 1 == 0 {
@@ -377,7 +377,7 @@ impl ConsSpace {
                         // Header, raw suffix and padding are outside it.
                         if let objects::View::Slots(words) = &object {
                             let slots = object.bounds().map(|i| words[i / 2].0[i % 2]);
-                            work.extend(g1::references(slots));
+                            work.extend(grove::references(slots));
                         }
                     } else {
                         work.extend(object.fields());
@@ -390,8 +390,8 @@ impl ConsSpace {
         seen[..self.survivors].iter().filter(|&&x| x).count()
     }
 
-    fn reclaim(&mut self, marks: g1::Marks, trace: bool) -> u128 {
-        let g1::Marks { objects, marked } = marks;
+    fn reclaim(&mut self, marks: grove::Marks, trace: bool) -> u128 {
+        let grove::Marks { objects, marked } = marks;
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
         }
@@ -413,7 +413,7 @@ impl ConsSpace {
     }
 
     fn sweep(&mut self, roots: &[usize]) -> usize {
-        let mut marks = g1::Marks::new(self.occupied.len());
+        let mut marks = grove::Marks::new(self.occupied.len());
         let needed = self.trace(roots, &mut marks);
         self.reclaim(marks, false);
         needed
@@ -431,7 +431,7 @@ impl ConsSpace {
         // No forwarding or root mutation until every possible promotion fits.
         let forced = major || self.available() < self.survivors;
         let cycle = self.finish_mark(roots, forced);
-        if forced || (self.g1.is_none() && self.objects.major_due()) {
+        if forced || (self.grove.is_none() && self.objects.major_due()) {
             let needed = self.sweep(roots);
             if needed > self.available() {
                 return Err(PromotionFailure);
@@ -461,7 +461,7 @@ impl ConsSpace {
                 continue;
             }
             if self.objects.marking {
-                self.g1.as_mut().unwrap().cons_cards.insert(i);
+                self.grove.as_mut().unwrap().cons_cards.insert(i);
             }
             evacuation.stats.scanned_cards += 1;
             for j in i * PER_CARD..((i + 1) * PER_CARD).min(self.occupied.len()) {
@@ -483,7 +483,7 @@ impl ConsSpace {
         cards.sort_unstable();
         cards.dedup();
         if self.objects.marking {
-            self.g1
+            self.grove
                 .as_mut()
                 .unwrap()
                 .object_cards
@@ -530,7 +530,7 @@ impl ConsSpace {
         });
         evacuation.stats.vector_moves += evacuation.objects.packed_moves;
         self.objects
-            .account_promoted_conses(evacuation.stats.promoted, self.g1.is_some());
+            .account_promoted_conses(evacuation.stats.promoted, self.grove.is_some());
         evacuation.objects.finish(&mut self.objects);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
@@ -580,7 +580,7 @@ impl Evacuation {
         let Some(i) = h.nursery(*slot) else {
             return self.objects.forward_slot(
                 &mut h.objects,
-                h.g1.as_mut().map(|g| &mut g.arena),
+                h.grove.as_mut().map(|g| &mut g.arena),
                 slot,
                 &mut self.work,
             );
@@ -593,7 +593,7 @@ impl Evacuation {
             let j = h.promote(h.young[i]);
             if h.objects.marking {
                 let key = word(h.old_pair(j));
-                h.g1.as_mut().unwrap().promotions.push(key);
+                h.grove.as_mut().unwrap().promotions.push(key);
             }
             self.stats.promoted += 1;
             self.work.push(Destination::Old(j));
@@ -622,7 +622,7 @@ impl Evacuation {
         let dest = h.old_pair_mut(i);
         *dest = pair;
         let key = word(dest);
-        if let Some(index) = h.g1.as_mut().and_then(|gc| gc.incoming.as_mut()) {
+        if let Some(index) = h.grove.as_mut().and_then(|gc| gc.incoming.as_mut()) {
             index.record(key, 0, pair.0);
             index.record(key, 0, pair.1);
         }

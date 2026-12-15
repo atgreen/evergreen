@@ -48,7 +48,7 @@ impl Restored {
         heap.spare = std::mem::take(&mut current.spare);
         heap.old = std::mem::take(&mut current.old);
         heap.old.clear();
-        heap.g1 = super::g1::Collector::configured();
+        heap.grove = super::grove::Collector::configured();
         *current = heap;
     }
 }
