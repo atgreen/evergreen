@@ -2871,3 +2871,30 @@ nodes were uninterned symbols with the same encoding tag and the same
 name prefix after removing trailing decimal digits. All references
 and all other records matched. The ordinary comparison still rejects
 these changes.
+
+### Binary LOGIOR and numeric equality
+
+Compare a5bf915e9 with the two compiler macros on Linux x86-64, pinned
+to CPU 3 alongside other builds. SBCL was 2.6.10-1.fc44. Use the same
+[compiler_cost.py](compiler_cost.py) and [babel_compare.py](babel_compare.py)
+triples as for private labels. Timings are independent medians. Ratios
+are medians of paired after/before times with percentile intervals from
+10,000 resamples of whole pairs (Random(2026), indices 250 and 9750).
+
+| Request | Before ms | After ms | SBCL ms | Ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| [100 definitions, 21 triples](binary-compile.csv) | 24.854 | 24.521 | 17.834 | 0.997 (0.985–1.013) |
+| [Clean Babel, 11 triples](babel-binary.csv) | 4069 | 4086 | 2113 | 1.036 (0.952–1.076) |
+| [Cached Babel, 11 triples](babel-binary.csv) | 260 | 256 | 180 | 0.996 (0.809–1.006) |
+
+A separate instrumented clean request built 51 FASLs on each side.
+With instrument.py --cpu --request --compiler --lower --allocations,
+count the length of nonempty numeric rest lists at function entry
+within EMIT (including FINISH) during lower_cost.py's Babel request.
+Before, 368,256 binary LOGIOR calls needed two cells each and 573,113
+binary equality calls needed one each. Neither reached the variadic
+entry after the change. All 91 three-argument equality calls remained.
+At 16 bytes per cell this removes 20,954,000 bytes of rest lists.
+Total measured request consing fell from 277.45 to 255.14 MB and
+collections outside loading from 71 to 63. These are single diagnostic
+runs. The uninstrumented timings do not establish a speedup.

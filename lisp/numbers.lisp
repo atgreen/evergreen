@@ -169,6 +169,9 @@
       (setf result (+ (%logandc2 result x) (%logandc2 x result))))
     result))
 
+(defun %binary-logior (x y)
+  (%lognot (logand (%lognot x) (%lognot y))))
+
 (defun %logior (&rest numbers)
   (let ((inverse -1))
     (dolist (x numbers) (setf inverse (logand inverse (%lognot x))))

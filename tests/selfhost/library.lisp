@@ -8,6 +8,11 @@
         (v (make-array 4 :element-type '(unsigned-byte 8) :initial-element 0)))
     (values
      (let ((calls 0))
+       (list (= (incf calls) (1- (incf calls))) calls
+             (funcall #'logior (incf calls) (incf calls)) calls
+             (funcall #'= 1 1.0d0) (= 1 1 2) (= 4)
+             (logior -4611686018427387904 4611686018427387903)))
+     (let ((calls 0))
        (list (eql 1 (incf calls)) (funcall #'eql (incf calls) 2) calls
              (eql 1 1.0d0) (eql (code-char 65) #\A) (eql #\A 65)))
      (let ((calls 0))
