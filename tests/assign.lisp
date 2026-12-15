@@ -4,6 +4,24 @@
 (in-package #:egcl.xc)
 (load "../tests/pressure.lisp")
 
+;; Exercise both opcode register banks and both sides of each tagged
+;; immediate boundary. Derive the payload independently with host bignums.
+(dolist (r '(2 10))
+  (dolist (value '(-4611686018427387904 -1073741825 -1073741824 -1
+                   0 128 1073741824 2147483647 2147483648 4611686018427387903))
+    (let* ((c (egcl.abi::make-body-code))
+           (bits (* 2 value))
+           (prefix (cond ((typep bits '(unsigned-byte 32))
+                          (if (= r 2) '(#xba) '(#x41 #xba)))
+                         ((typep bits '(signed-byte 32))
+                          (list (if (= r 2) #x48 #x49) #xc7 #xc2))
+                         (t (list (if (= r 2) #x48 #x49) #xba))))
+           (width (if (<= (- (ash 1 31)) bits (1- (ash 1 32))) 4 8)))
+      (x64-load-fixnum c r value)
+      (assert (equalp (subseq (egcl.abi::body-code-bytes c) 0 (egcl.abi::pc c))
+                      (concatenate 'vector prefix
+                                   (loop for i below width collect (ldb (byte 8 (* i 8)) bits))))))))
+
 ;; Check every cursor position against the original half-open list
 ;; search, including backward jumps, holes and both outer boundaries.
 (dolist (n '(8 9 31))

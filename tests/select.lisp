@@ -60,6 +60,7 @@
        (layout (x64-loop-layout machine :origin 5)))
   (assert (= 1 (hash-table-count layout)))
   (assert (gethash 3 layout))
+  (assert (equal (gethash 3 (x64-entry-layout machine 5)) '(5 64 1)))
   (assert (equalp (emit-selected-stack machine)
                   (emit-selected-stack machine :layout (x64-loop-layout machine :budget 0)))))
 
@@ -85,8 +86,8 @@
                target)))
     (dotimes (origin 64)
       (let ((body (emit-selected-stack machine :layout (x64-entry-layout machine origin))))
-        (if (= 63 (mod (+ origin (header base)) 64))
-            (assert (= (header body) (1+ (header base))))
+        (if (> (mod (+ origin (header base)) 64) 56)
+            (assert (zerop (mod (+ origin (header body)) 64)))
             (assert (equalp base body)))))
     (dotimes (origin 16)
       (let* ((layout (x64-loop-layout machine :origin origin))

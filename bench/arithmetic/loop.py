@@ -18,7 +18,7 @@ root = Path(__file__).resolve().parents[2]
 source = root / "tests/asdf/loop-worker.lisp"
 
 
-def sample(binary, n, signal):
+def sample(binary, n, signal, t1=False):
     name = "loop-worker::signal-loop" if signal else "loop-worker::accumulate-step"
     args_lisp = "7" if signal else "1 2"
 
@@ -33,8 +33,9 @@ def sample(binary, n, signal):
             if sbcl else [str(Path(binary).resolve())])
     with tempfile.TemporaryDirectory() as work:
         env = dict(os.environ) if sbcl else dict(PATH="/nonexistent", HOME=work,
-                                                EGCL_AUTO_T2="background",
                                                 EGCL_PERF_JITDUMP="profile.dump")
+        if not sbcl and not t1:
+            env["EGCL_AUTO_T2"] = "background"
         with subprocess.Popen(args, cwd=work, env=env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=None if sbcl else subprocess.DEVNULL) as proc:
             def call(form):
@@ -53,8 +54,11 @@ def sample(binary, n, signal):
                 assert call(f"({name} 20000 {args_lisp})") == expected(20000)
                 tier = f"(egcl-ext:function-tier '{name})"
                 if signal:
-                    tier = f"(min {tier} (egcl-ext:function-tier 'uiop/launch-program::%signal-to-exit-code))"
-                if not sbcl:
+                    combine = "max" if t1 else "min"
+                    tier = f"({combine} {tier} (egcl-ext:function-tier 'uiop/launch-program::%signal-to-exit-code))"
+                if not sbcl and t1:
+                    assert call(tier) == 1
+                elif not sbcl:
                     deadline = time.monotonic() + 30
                     while call(tier) != 2:
                         if time.monotonic() > deadline:
@@ -70,7 +74,9 @@ def sample(binary, n, signal):
                 if elapsed < 200_000_000:
                     raise ValueError("increase --iterations to measure at least 200 ms")
                 offset = size = ""
-                if not sbcl:
+                if not sbcl and t1:
+                    assert call(tier) == 1
+                elif not sbcl:
                     assert call(tier) == 2
                     dump = Path(work, "profile.dump").read_bytes()
                     pos = dump.index(b"T2:" + name.upper().encode() + b"\0")
@@ -91,6 +97,7 @@ def main():
     parser.add_argument("--pairs", type=int, default=21)
     parser.add_argument("--signal", action="store_true", help="measure the linked UIOP call loop")
     parser.add_argument("--iterations", type=int)
+    parser.add_argument("--t1", action="store_true", help="disable promotion and verify T1 on EGCL")
     args = parser.parse_args()
     if args.iterations is None:
         args.iterations = 300_000_000 if args.signal else 1_250_000_000
@@ -104,7 +111,7 @@ def main():
         rng.shuffle(order)
         times = {}
         for label, binary in order:
-            row = sample(binary, args.iterations, args.signal)
+            row = sample(binary, args.iterations, args.signal, args.t1)
             times[label] = row[1]
             out.writerow([pair, label, args.iterations, *row])
             sys.stdout.flush()

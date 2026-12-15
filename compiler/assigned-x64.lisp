@@ -14,6 +14,23 @@
   (egcl.abi::octets c (+ #x48 (if (> src 7) 4 0) (if (> dst 7) 1 0))
                     opcode (+ #xc0 (* 8 (mod src 8)) (mod dst 8))))
 
+(defun x64-load-fixnum (c r value)
+  ;; Test the untagged range before doubling. A full tagged word may
+  ;; exceed the host fixnum range. All three MOV forms preserve flags.
+  (let ((low (mod r 8)))
+    (cond ((<= 0 value #x7fffffff)
+           ;; Writing a 32-bit register clears its high half.
+           (when (> r 7) (egcl.abi::octets c #x41))
+           (egcl.abi::octets c (+ #xb8 low))
+           (egcl.abi::little c (+ value value) 4))
+          ((<= (- #x40000000) value -1)
+           ;; REX.W + C7 /0 sign-extends the immediate.
+           (egcl.abi::octets c (if (> r 7) #x49 #x48) #xc7 (+ #xc0 low))
+           (egcl.abi::little c (+ value value) 4))
+          (t
+           (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 low))
+           (egcl.abi::little-tagged-difference c value)))))
+
 (defun encode-assigned-move (c homes load store dst src)
   ;; R11 may be holding the saved side of a parallel copy cycle.
   ;; Use the separately reserved RAX for a memory-to-memory copy.
@@ -21,8 +38,7 @@
     (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
       (cond ((eq (first src) :immediate)
              (let ((r (or d 0)))
-               (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 (mod r 8)))
-               (egcl.abi::little-tagged-difference c (second src))
+               (x64-load-fixnum c r (second src))
                (unless d (funcall store (x64-assigned-slot dst homes) r))))
             ((and d s) (x64-rr c #x89 d s))
             (d (funcall load d (x64-assigned-slot src homes)))
@@ -110,9 +126,7 @@
     (when (eq code :copy)
       (return-from encode-assigned-operation (encode-assigned-move c homes load store dst lhs)))
     (if (eq code :literal)
-        (progn
-          (egcl.abi::octets c (if (> r 7) #x49 #x48) (+ #xb8 (mod r 8)))
-          (egcl.abi::little-tagged-difference c imm))
+        (x64-load-fixnum c r imm)
         (progn
           (assert (eql 0 (machine-op-tie op)))
           (encode-assigned-move c homes load store result lhs)
