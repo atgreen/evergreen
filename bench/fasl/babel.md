@@ -3245,3 +3245,40 @@ The cached ratio was noisy. An isolated repeat using loader_pair.py
 249.07 ms](record-cached.csv), ratio 0.998 (0.948–1.093). Neither
 experiment established a cached change. The clean improvement includes
 compilation, planning and loading.
+
+### Single-source sequence operations
+
+Compare f6d14d351 with a direct FUNCALL for one input sequence.
+The multi-input case still uses APPLY. On Linux x86-64 CPU 3,
+run [mapping.py](mapping.py) BEFORE AFTER. It also invokes SBCL
+2.6.10-1.fc44. The [21 randomized triples](mapping.csv) use fresh
+processes. A shared probe takes the operator and predicate at runtime.
+Each operation warms up with two traversals, then runs 50 traversals
+of a 10,000-element vector. EVERY succeeds throughout and SOME never
+finds a match, so each case visits 500,000 elements. DISCARD calls
+MAP with a NIL result type. Times include one REPL request. Ratios
+use paired medians with 10,000 bootstrap resamples and seed 2026.
+
+| Operation | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| MAP NIL | 24.74 | 5.40 | 1.19 | 0.227 (0.218–0.319) |
+| EVERY | 17.43 | 5.76 | 2.30 | 0.332 (0.327–0.336) |
+| SOME | 17.04 | 5.47 | 2.36 | 0.324 (0.317–0.334) |
+
+[compiler_cost.py BEFORE AFTER sbcl](mapping-compile.csv) on CPU 4
+used 21 triples with IDs in command line order. For 100 definitions
+the medians were 19.10, 20.37 and 17.56 ms. The paired ratio was
+0.989 (0.970–0.998). The direction differs between the paired
+comparison and the separate medians. The effect is small.
+
+[babel_compare.py BEFORE AFTER](babel-mapping.csv) on CPU 3 used
+11 randomized triples with the 51-file cache and UTF-8 checks.
+Some runs overlapped local tests.
+
+| Request | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Clean Babel | 3487 | 3431 | 2132 | 1.000 (0.926–1.027) |
+| Cached Babel | 257 | 256 | 181 | 0.980 (0.889–1.009) |
+
+Both Babel intervals include 1. The large speedups apply to the
+sequence workloads above.
