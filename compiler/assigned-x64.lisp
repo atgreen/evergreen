@@ -311,6 +311,42 @@
         (emit-frame-exit c (core-function-homes core) nil id :before))
     (egcl.abi::mark-label c pass)))
 
+(defun x64-fixnum-branches (cfg schedule)
+  ;; Delay a pure full-width test to the adjacent branch. The input
+  ;; location remains valid only across an empty move schedule. The
+  ;; Boolean must be dead on both successors, including recovery uses.
+  (let ((leaves (move-schedule-leaves schedule)) pairs)
+    (dolist (block (cfg-blocks cfg))
+      (loop for tail on (bb-instructions block)
+            for prior = nil then test
+            for test = (car tail) for branch = (second tail)
+            when (and (eq (instruction-op test) :fixnum-test)
+                      branch (eq (instruction-op branch) :branch-nil)) do
+        (let* ((args (instruction-args test)) (result (first args))
+               (from (instruction-id test)) (to (instruction-id branch))
+               (leaf (gethash from leaves)))
+          (when (and leaf (gethash to leaves)
+                     (= (fourth args) -4611686018427387904)
+                     (= (fifth args) 4611686018427387903)
+                     (= result (first (instruction-args branch)))
+                     (not (mask-member-p result (instruction-live-after branch)))
+                     (null (gethash from (move-schedule-after schedule)))
+                     (null (gethash to (move-schedule-before schedule))))
+            (unless pairs (setf pairs (make-hash-table)))
+            (setf (gethash from pairs) :omit
+                  (gethash to pairs) (first (assigned-leaf-inputs leaf)))
+            ;; The truth symbol is now unused. Only drop its load if it
+            ;; feeds this test alone and no intervening move reads it.
+            (when (and prior (eq (instruction-op prior) :symbol)
+                       (= (first (instruction-args prior)) (third args))
+                       (/= (second args) (third args))
+                       (not (mask-member-p (third args) (instruction-live-after test)))
+                       (gethash (instruction-id prior) leaves)
+                       (null (gethash (instruction-id prior) (move-schedule-after schedule)))
+                       (null (gethash from (move-schedule-before schedule))))
+              (setf (gethash (instruction-id prior) pairs) :omit))))))
+    pairs))
+
 (defun encode-x64-leaf (leaf context c homes load store)
   (destructuring-bind (op args bad-list bad-arity bad-number) context
     (let* ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
@@ -861,6 +897,8 @@
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
          (schedule (schedule-assignment machine)) (register-call nil)
+         (fixnum-branches (unless (or force-exit (cfg-origins cfg))
+                            (x64-fixnum-branches cfg schedule)))
          (numeric-stubs nil) (guard-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
@@ -947,8 +985,16 @@
                  (return-from shuffle t))
                (ecase phase
                  (:leaf
-                  (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
-                                   detail c homes load store))
+                  (let ((source (and fixnum-branches (gethash id fixnum-branches))))
+                    (cond ((eq source :omit) nil)
+                          (source
+                           (let ((reg (or (x64-assigned-register source) 0)))
+                             (encode-assigned-move c homes load store (list :reg reg) source)
+                             (x64-test-fixnum c reg)
+                             (egcl.abi::octets c #x0f #x85)
+                             (egcl.abi::reference c 0 (second (second detail)))))
+                          (t (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
+                                              detail c homes load store)))))
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) detail
                     (declare (ignore overflow))
