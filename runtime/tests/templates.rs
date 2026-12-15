@@ -2136,6 +2136,25 @@ fn check_sparse_return_maps(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_frameless_return(files: &HashMap<String, Vec<u8>>) {
+    let obj = &files["EARLY-SUB"];
+    let start = obj.len() - u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize;
+    assert_eq!(&obj[start + 16..start + 21], &[0x2d, 0, 0, 0, 0x80]);
+    for at in [3, 4, 5, 8, 9, 10, 11, 14, 15, 16, 17, 21, 22, 23, 24] {
+        let mut bad = obj.clone();
+        bad[start + at] ^= 1;
+        assert!(verify(&bad).is_err(), "accepted offset corruption at {at}");
+    }
+    let mut w = Window::reserve(1).unwrap();
+    let id = w.install(verify(obj).unwrap()).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(id, &[6], None) }.unwrap(),
+        [2147483654]
+    );
+    assert_eq!(unsafe { w.invoke(id, &[]) }, Err(1));
+    assert_eq!(unsafe { w.invoke(id, &[2, 4]) }, Err(1));
+    let left = w.install(verify(&files["LEFT-SUB"]).unwrap()).unwrap();
+    assert_eq!(unsafe { w.invoke_values(left, &[6], None) }.unwrap(), [8]);
+
     let obj = &files["EARLY-SIX"];
     let start = obj.len() - u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize;
     let prefix = &obj[start..start + 28];

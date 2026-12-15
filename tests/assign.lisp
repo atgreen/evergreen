@@ -347,6 +347,18 @@
   (egcl.abi::save-test "REAL-BOUND-T1" 926 1 1 3 ops)
   (save-assigned "REAL-BOUND-T2" (build-assigned-machine (test-core 1 3 ops) 926 1 :guard-fixnums t)))
 
+;; A checked unary offset can return through RAX before framing.
+(save-assigned "EARLY-SUB"
+               (build-assigned-machine
+                (test-core 1 3 '((1 :constant 1 -1073741824) (2 :sub 2 0 1) (3 :return 2)))
+                984 1))
+
+;; Subtraction cannot commute its literal to the right.
+(save-assigned "LEFT-SUB"
+               (build-assigned-machine
+                (test-core 1 3 '((1 :constant 1 7) (2 :sub 2 1 0) (3 :return 2)))
+                985 1))
+
 ;; Check R9 and return R10 through a one-value, six-argument prefix.
 (save-assigned "EARLY-SIX"
                (build-assigned-machine

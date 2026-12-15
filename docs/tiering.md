@@ -1751,6 +1751,22 @@ PCs. An asynchronous unwinder observing this prefix must use the
 incoming stack pointer, with the return address at [RSP] and the
 caller's RBP unchanged. The normal prologue rules begin after it.
 
+### Frameless fixnum offsets on x86-64
+
+A fixed unary body consisting of a fixnum literal in a separate home,
+addition in either order or argument minus literal, and a single return
+can use a 25-byte prefix. The signed tagged literal must fit 32 bits.
+Check arity and the tag, copy RDI to RAX and use the accumulator form
+of ADD or SUB. A successful return reuses RCX = 1 and clears carry.
+
+The verifier checks the exact instructions, an even immediate and
+all three branch destinations. All misses restart at the ordinary
+prologue with RDI, RCX and the stack untouched. Overflow has changed
+RAX, which carried the callable on entry. The three-operation shape
+excludes any environment read. No observable action has taken place.
+The framed path retains its normal recovery states and general arithmetic.
+The same unwinding rules apply as for the comparison prefix.
+
 ### Guarded direct recursion on x86-64
 
 For the automatic script driver, a named primary-value call is a

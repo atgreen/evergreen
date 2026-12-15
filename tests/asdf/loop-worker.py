@@ -40,9 +40,11 @@ def check_leaf(body, work):
     # register until the add. Stack reconstruction belongs on cold exits.
     ops = [op for _, op in decode(body, work)]
     hot = ops[:ops.index("ret")]
-    assert any(re.fullmatch(r"mov\s+\$0x100,%[a-z0-9]+", op) for op in hot), hot
-    assert any(op.startswith("add ") and "%rdi" in op for op in hot), hot
-    assert not any("(%rbp)" in op and not op.startswith("lea ") for op in hot), hot
+    assert [op.split()[0] for op in hot] == [
+        "cmp", "jne", "test", "jne", "mov", "add", "jo", "clc"
+    ], hot
+    assert hot[4].endswith("%rdi,%rax") and hot[5].endswith("$0x100,%rax"), hot
+    assert ops[len(hot) + 1].startswith("push"), ops
 
 
 def check_loop(body, work):
