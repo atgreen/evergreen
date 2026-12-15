@@ -28,6 +28,19 @@
              (mapcar #'second
                      (core-function-operations
                       (lower-seed s (read-target (session-world s) in) slots))))))
+    ;; Projected arguments can only read the register prefix. With six
+    ;; positional parameters a packed call has no prefix left for rest.
+    (dolist (source '("(defun f (&rest x) (declare (dynamic-extent x)) (car (cdr x)))"
+                      "(defun f (&rest x) (declare (dynamic-extent x)) 7)"
+                      "(defun f (a b) (let ((p (cons a b))) (declare (dynamic-extent p)) (cdr p)))"
+                      "(defun f (a b) (flet ((g (x) (+ x a))) (declare (dynamic-extent (function g))) (g b)))"
+                      "(defun f (a b) (let ((g #'(lambda (x) (+ x a)))) (declare (dynamic-extent g)) (funcall g b)))"))
+      (assert (not (intersection (ops source) '(:cons :closure :pop-value :invoke)))))
+    (dolist (source '("(defun f (a b c d e f &rest x) (declare (dynamic-extent x)) (car x))"
+                      "(defun f (&rest x) (declare (dynamic-extent x)) (eq x (cdr x)))"
+                      "(defun f (&rest x) (declare (dynamic-extent x)) (setq x nil) (car x))"
+                      "(defun f (a b) (let ((p (cons a b))) (declare (dynamic-extent p)) (eq p p)))"))
+      (assert (member :cons (ops source))))
     ;; Known results bind directly into fresh homes. A cleanup or
     ;; shared label still needs a packet at the merge.
     (dolist (source '("(defun f () (car (tagbody start)))"

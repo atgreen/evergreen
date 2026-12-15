@@ -320,6 +320,18 @@ fn tiers_and_recovery() {
 }
 
 #[test]
+fn dynamic_extent_projections() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/extent.lisp");
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &["--tier", tier, "--entry", "main", "--script", file],
+            Ok("(1 NIL NIL 1 2 NIL 1 2 3 4 5 9 9 5 T 4 17 11 12 256 255 254)\n"),
+            true,
+        );
+    }
+}
+
+#[test]
 fn native_control_and_values() {
     run(
         &["--entry", "catch-wide", "--script", CONTROL],

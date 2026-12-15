@@ -462,6 +462,64 @@ slots. Assign each ID before following any edge, including backedges."
                           :key-ops key-ops :vector-functions vector-functions
                           :array-operators array-operators :control-operators control-operators)))
 
+;; Work on resolved Core before packing homes or building either tier's
+;; snapshots. A declaration nominates a candidate. Only a closed set of
+;; projections proves that no observer needs its identity or address.
+(defun project-temporary (ops homes home packet prefix)
+  (let ((aliases (list (cons home 0))) (width 0) edits allocation binding)
+    (unless packet
+      ;; LET copies the fresh CONS result into a private lexical home.
+      (loop for (producer copy) on ops
+            when (and (eq (second producer) :cons) (eq (second copy) :copy)
+                      (eql (third copy) home) (eql (fourth copy) (third producer)))
+              do (setf allocation producer binding copy))
+      (unless allocation (return-from project-temporary ops)))
+    (let ((root (when allocation (third allocation))))
+      ;; Check all writes as well as reads, including packet destinations.
+      ;; No edit takes effect until captures, escapes and mutation are ruled out.
+      (dolist (op ops)
+        (unless (or (member op packet) (eq op allocation) (eq op binding))
+          (multiple-value-bind (reads dst outputs)
+              (egcl.abi::decode-operands (egcl.abi::core-contract (second op)) (cddr op) homes)
+            (when (or (and root (member root reads))
+                      (assoc dst aliases) (some (lambda (out) (assoc out aliases)) outputs)
+                      (and root (or (eql root dst) (member root outputs))))
+              (return-from project-temporary ops))
+            (dolist (src reads)
+              (let ((alias (assoc src aliases)))
+                (when alias
+                  (unless (member (second op) '(:car :cdr))
+                    (return-from project-temporary ops))
+                  (cond
+                    ((and packet (eq (second op) :cdr))
+                     ;; Accessors always define fresh temporaries.
+                     (push (cons dst (1+ (cdr alias))) aliases)
+                     (push (list op) edits))
+                    (packet
+                     (setf width (max width (1+ (cdr alias))))
+                     (when (or (> width prefix) (> (+ homes width) egcl.abi::+home-limit+))
+                       (return-from project-temporary ops))
+                     (push (cons op (list (first op) :copy dst (+ homes (cdr alias)))) edits))
+                    (t
+                     (push (cons op (list (first op) :copy dst
+                                          (if (eq (second op) :car) home root))) edits)))))))))
+      (if packet
+          ;; The final BIND-VALUES consumes the packet and pads missing
+          ;; arguments with NIL. Packed calls keep later words separately.
+          (progn
+            (dolist (op (cdr packet)) (push (list op) edits))
+            (push (cons (car packet)
+                        (list* (caar packet) :bind-values
+                               (loop for i below width collect (+ homes i)))) edits))
+          ;; Reuse the result and binding slots as field snapshots.
+          ;; Both inputs are available here before any user assignment.
+          (progn
+            (push (cons allocation (list (first allocation) :copy root (fifth allocation))) edits)
+            (push (cons binding (list (first binding) :copy home (fourth allocation))) edits)))
+      (values (loop for op in ops for edit = (assoc op edits)
+                    unless (and edit (null (cdr edit))) collect (if edit (cdr edit) op))
+              (+ homes width)))))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -481,7 +539,7 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
-           (captures nil) (cells nil)
+           (captures nil) (cells nil) (temporary-homes nil) (rest-home nil) (rest-ops nil)
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -800,6 +858,11 @@ slots. Assign each ID before following any edge, including backedges."
            (declarations (xs bindings)
              (loop while (and (consp (car xs)) (eq 'declare (caar xs)))
                    do (dolist (decl (cdr (pop xs)))
+                        (when (eq (car decl) 'dynamic-extent)
+                          (dolist (name (cdr decl))
+                            (let ((home (cdr (assoc name bindings))))
+                              (when (and (integerp home) (>= home arity))
+                                (pushnew home temporary-homes)))))
                         (when (eq (car decl) 'type)
                           (destructuring-bind (spec &rest names) (cdr decl)
                             (let ((fact (check-type-spec spec)))
@@ -1779,7 +1842,12 @@ slots. Assign each ID before following any edge, including backedges."
                  (when rest-tail
                    (unless (= 2 (length rest-tail)) (error "Expected one rest parameter in ~S" args))
                    (push (check-var (second rest-tail)) bindings)
-                   (push (or rest (lambda (scope) (declare (ignore scope)) (packet-list 1))) sources))
+                   (push (or rest (lambda (scope)
+                                    (declare (ignore scope))
+                                    (let ((before ops))
+                                      (setf rest-home (packet-list 1)
+                                            rest-ops (ldiff ops before))
+                                      rest-home))) sources))
                  (loop for (nil var init flag home present) in parameters do
                    (push var bindings)
                    (push (key-source home present init) sources)
@@ -1856,6 +1924,11 @@ slots. Assign each ID before following any edge, including backedges."
         (if macro-p (macro-body) (function-body))
         (when lift (finish-lexicals))
         (setf ops (nreverse ops))
+        (dolist (home temporary-homes)
+          (multiple-value-bind (new-ops size)
+              (project-temporary ops next home (and (eql rest-home home) rest-ops)
+                                 (max 0 (- 6 (1- arity))))
+            (setf ops new-ops next (or size next))))
         (when targets (setf ops (lower-local-exits ops)))
         (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
                                     :operations ops :trip-tests trip-tests :types types :notinline notinline :recovery nil)
