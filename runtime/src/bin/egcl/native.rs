@@ -130,6 +130,11 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(include_bytes!("../../../../compiler/s390x.lisp"));
         program.push(b'\n');
     }
+    if cfg!(target_arch = "aarch64") {
+        // Replaces the x86-64 T1 templates and object target.
+        program.extend_from_slice(include_bytes!("../../../../compiler/template-arm64.lisp"));
+        program.push(b'\n');
+    }
     if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
         if cfg!(target_arch = "s390x") {
@@ -391,6 +396,9 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
+    if cfg!(target_arch = "aarch64") && (args[3] != "T1" || profile) {
+        return Err("only tier T1 without profiling is available on AArch64".into());
+    }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
     // In profile mode the compiler closes its output after the unit and
@@ -650,6 +658,46 @@ fn disassemble(
             }
             writeln!(output)?;
             offset += insn.len;
+        }
+        Ok(())
+    };
+    write().map_err(|e| e.to_string())
+}
+
+// AArch64 has no Rust decoder yet. List the raw words with their maps.
+#[cfg(target_arch = "aarch64")]
+fn disassemble(
+    w: &Window,
+    id: usize,
+    name: &str,
+    tier: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let bytes = w.text(id).ok_or("missing installed text")?;
+    let meta = w.metadata(id).ok_or("missing installed metadata")?;
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for &pc in &meta.polls {
+        notes.entry(pc).or_default().push("poll".into());
+    }
+    for &pc in &meta.returns {
+        notes.entry(pc).or_default().push("return".into());
+    }
+    for point in &meta.resumes {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("resume {:?} {}", point.phase, point.operation));
+    }
+    let mut write = || -> std::io::Result<()> {
+        writeln!(output, "; {name} {tier} arm64 ({} bytes)", bytes.len())?;
+        for (i, insn) in bytes.chunks_exact(4).enumerate() {
+            let pc = 4 * i as u32;
+            for note in notes.get(&pc).into_iter().flatten() {
+                writeln!(output, "                    ; {note}")?;
+            }
+            let word = u32::from_le_bytes(insn.try_into().unwrap());
+            writeln!(output, "{pc:08x}  {word:08x}  .inst 0x{word:08x}")?;
         }
         Ok(())
     };
