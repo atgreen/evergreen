@@ -154,22 +154,24 @@
              (values next (not (eq form next)) name)))
           (t (values form nil nil)))))
 
-(defun direct-extent-call (s form env named)
+(defun direct-local-call (s form env named)
   ;; A single call immediately inside the definition scope needs no
   ;; closure or captured cells. Never substitute source at a different
   ;; lexical depth or expand a macro twice to discover references.
-  (when (and (consp (third form)) (eq (car (third form)) 'declare)
-             (= (length form) 4) (consp (second form)) (null (cdr (second form)))
-             (consp (first (second form))) (consp (fourth form)))
+  (when (and (consp (second form)) (null (cdr (second form)))
+             (consp (first (second form))) (consp (third form))
+             (or (null (cdddr form)) (and (eq (car (third form)) 'declare)
+                                          (consp (fourth form)) (null (cddddr form)))))
     (let* ((binding (first (second form))) (name (first binding))
-           (call (fourth form)) (init (second binding))
+           (call (or (fourth form) (third form))) (init (second binding))
            (fn (if named binding
                    (if (and (consp init) (eq (car init) 'function) (= 2 (length init)))
                        (second init) init))))
       (when (and (symbolp name) name (not (keywordp name)) (not (eq name t))
-                 (equal (third form)
-                        (list 'declare (list 'dynamic-extent
-                                             (if named (list 'function name) name))))
+                 (or (null (fourth form))
+                     (equal (third form)
+                            (list 'declare (list 'dynamic-extent
+                                                 (if named (list 'function name) name)))))
                  (if named
                      (and (eq name (car call))
                           (not (member name (environment-notinline env))))
@@ -208,9 +210,14 @@
                (function (lambda ,parameters
                            ,@(named-function-body name body (standard-name s "BLOCK")))))))
           ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
-           (or (and (eq op (standard-name s "FLET")) (direct-extent-call s form env t))
+           (or (and (eq op (standard-name s "FLET")) (direct-local-call s form env t))
                (local-function-form s form)))
-          ((eq op 'let) (or (direct-extent-call s form env nil) form))
+          ((eq op 'let)
+           (let ((binding (car (second form))))
+             (or (and (consp binding) (consp (second binding))
+                      (member (car (second binding)) '(lambda function))
+                      (direct-local-call s form env nil))
+                 form)))
           ((null functions) form)
           ((eq op 'function)
            (or (second (assoc (second form) functions :test #'equal)) form))

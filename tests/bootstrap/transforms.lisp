@@ -41,6 +41,19 @@
                       "(defun f (&rest x) (declare (dynamic-extent x)) (setq x nil) (car x))"
                       "(defun f (a b) (let ((p (cons a b))) (declare (dynamic-extent p)) (eq p p)))"))
       (assert (member :cons (ops source))))
+    ;; Follow both sides of a join. A single unknown input or escape
+    ;; through another alias must preserve every incoming allocation.
+    (dolist (source '("(defun f (a &rest x) (let ((y (if a x x))) (car (cdr y))))"
+                      "(defun f (a b) (let* ((p (if a (cons a b) (cons b a))) (q p)) (values (car q) (cdr p))))"
+                      "(defun f (a b) (flet ((g (x) (+ x a))) (g b)))"
+                      "(defun f (a b) (let ((g #'(lambda (x) (+ x a)))) (funcall g b)))"))
+      (assert (not (intersection (ops source) '(:cons :closure :pop-value :invoke)))))
+    (dolist (source '("(defun f (a b) (car (if a (cons a b) b)))"
+                      "(defun f (a &rest x) (car (if a x (cdr x))))"
+                      "(defun f (a &rest x) (car (if a x a)))"
+                      "(defun f (x) (let* ((p (cons x nil)) (q p)) (values (car p) q)))"
+                      "(defun f (x) (let ((p (cons x nil))) (eq p p)))"))
+      (assert (member :cons (ops source))))
     ;; Known results bind directly into fresh homes. A cleanup or
     ;; shared label still needs a packet at the merge.
     (dolist (source '("(defun f () (car (tagbody start)))"

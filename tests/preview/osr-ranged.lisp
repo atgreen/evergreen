@@ -7,4 +7,6 @@
 
 (defun rest-loop (n &optional (step 2) &rest tail)
   (let ((total 0))
-    (dotimes (i n (values total (car tail))) (setf total (+ total step)))))
+    ;; Distinguish an empty list from (NIL) so this probe still imports
+    ;; the packet-draining loop as well as the counted loop.
+    (dotimes (i n (values total (if tail (car tail) :empty))) (setf total (+ total step)))))
