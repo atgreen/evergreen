@@ -8,6 +8,26 @@
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
   test capacity buckets entries (count 0) free)
 
+(defun %copy-table-directory (pages)
+  (let ((out (make-array (length pages) :initial-element nil)))
+    (dotimes (i (length pages) out)
+      (let ((page (svref pages i)))
+        (when page
+          (let ((copy (make-array (length page))))
+            (dotimes (j (length page))
+              (setf (svref copy j) (svref page j)))
+            (setf (svref out i) copy)))))))
+
+(defun %copy-compiler-table (table)
+  ;; Keys and values are shared. Bucket heads, chains and the free list
+  ;; use slot offsets, so they remain valid in independent page copies.
+  (let ((copy (%new-table (%table-test table) (%table-capacity table)
+                          (%copy-table-directory (%table-buckets table))
+                          (%copy-table-directory (%table-entries table)))))
+    (setf (%table-count copy) (%table-count table)
+          (%table-free copy) (%table-free table))
+    copy))
+
 (defun %directory (words)
   (make-array (ash (+ words 1023) -10) :initial-element nil))
 

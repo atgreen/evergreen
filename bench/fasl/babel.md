@@ -2992,3 +2992,44 @@ The ordinary combined builds produced 11,138,518 and 11,142,932 bytes
 across 51 FASLs. For each comparison separately, rerun the sorted
 encoding control described above. All payloads after the 52-byte
 header matched, including 779 metadata graphs and 1,056 native bodies.
+
+### File compilation environment snapshots
+
+On Linux x86-64 (Core Ultra 7 255H), compare 0c7d3775a with the same
+build copying hash table storage. COMPILE-FILE inherits seven tables
+by value. A new session in the saved ASDF binary already has 1,274
+helper entries. Copying occupied pages preserves slot offsets, holes
+and cached hashes while keeping writes local to each compilation.
+The function table still needs its own pass to reset :LOADED state.
+
+[COMPILE-FILE samples](table-copy-compile.csv) from
+`taskset -c 3 python3 bench/fasl/compiler_cost.py BEFORE AFTER sbcl`.
+Binary IDs 0, 1 and 2 follow command line order. Each function adds
+a literal to its argument. Times include writing the FASL. Medians
+and paired after/before ratios use 21 randomized triples, with the
+same 10,000-resample percentile intervals as the earlier experiments.
+
+| Definitions | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 0 | 0.522 | 0.209 | 0.029 | 0.403 (0.378–0.414) |
+| 1 | 0.793 | 0.456 | 0.293 | 0.589 (0.557–0.595) |
+| 20 | 6.891 | 6.632 | 3.384 | 0.934 (0.718–0.955) |
+| 100 | 23.331 | 21.518 | 17.392 | 0.958 (0.931–0.986) |
+
+[Separate probes](table-copy-parts.csv) on CPU 4 used two persistent
+REPLs, one per EGCL binary. In EGCL.XC, define one function per case
+with body `(let ((s (resident-session))) (dotimes (i n t) BODY))`.
+Warm each once, then use alexandria.py's request timer with n=100,
+dividing elapsed time by 100. Shuffle cases then binary order per case
+with Python Random(2026). Medians over 15 blocks, in microseconds:
+
+| Case | Body | Before | After |
+|---|---|---:|---:|
+| 0 | `(fasl-table (session-helpers s))` | 335 | 82 |
+| 1 | PROGN of the same call for helpers, macros, compiler-macros, constants, types, place-expanders and layouts | 398 | 102 |
+| 2 | `(write-native-file "test.fasl" #())` | 35 | 36 |
+| 3 | `(compile-file "test.lisp" :output-file "test.fasl" :verbose nil :print nil)` on an empty file | 508 | 199 |
+
+These probes overlap. The seven copies account for most of the change
+on empty input. Larger files still pay for lowering and emitting each
+function. Timing varied with concurrent builds on the shared machine.

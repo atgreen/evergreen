@@ -261,9 +261,7 @@
         (dolist (obj (nreverse objects)) (vector-push-extend obj out))))))
 
 (defun fasl-table (table)
-  (let ((copy (make-hash-table :test (hash-table-test table))))
-    (maphash (lambda (key value) (setf (gethash key copy) value)) table)
-    copy))
+  (funcall (egcl-prim::library-helper "%COPY-COMPILER-TABLE") table))
 
 (defun compile-source (input &key (output-file nil supplied) (verbose *compile-verbose*)
                              (print *compile-print*) (external-format :default))

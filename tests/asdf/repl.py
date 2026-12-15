@@ -789,6 +789,24 @@ egcl-fiber:*pinned-blocking-action*
 
     # Share COPY across two actions as both data and an opcode. The
     # second frame is too small even though the first action passed.
+    # A file inherits helper bindings but owns all table storage. Cover
+    # sparse pages, a freed slot, structural keys, and growth after copying.
+    output = run("""(in-package :egcl.xc)
+(let ((parent (make-hash-table :test #'equal :size 2048)) (value (list 42)))
+  (dotimes (i 300) (setf (gethash i parent) i))
+  (setf (gethash (list 'setf 'probe) parent) value)
+  (remhash 257 parent)
+  (let ((child (fasl-table parent)))
+    (setf (gethash 0 child) :changed (gethash :new child) t)
+    (remhash 270 parent)
+    (dotimes (i 2100) (setf (gethash (+ 500 i) child) i))
+    (list (eq value (gethash (list 'setf 'probe) child))
+          (gethash 0 parent) (gethash :new parent) (gethash 270 child)
+          (gethash 257 child) (gethash :new child)
+          (hash-table-count parent) (hash-table-count child))))
+""")
+    assert output[-1] == "(T 0 NIL 270 NIL T 299 2401)", output
+
     # Exercise the adjustable encoder output without packing it first.
     output = run("""(in-package :egcl.xc)
 (let* ((w (session-world (resident-session)))
