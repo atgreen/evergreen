@@ -133,7 +133,7 @@ impl Snapshot {
             append(d)?;
         }
         for obj in h.objects.survivors.values() {
-            for v in fields(obj, None) {
+            for v in references(fields(obj, None)) {
                 append(v)?;
             }
         }
@@ -156,7 +156,7 @@ impl Snapshot {
             });
         }
         for obj in &h.objects.old.owners {
-            for v in fields(obj, None).filter(|v| v & 1 != 0) {
+            for v in references(fields(obj, None)) {
                 if edges.len() >= edge_limit {
                     return None;
                 }
@@ -268,6 +268,22 @@ impl Drop for Collector {
     }
 }
 
+// Within one scan each run of aliases has a single destination. Keeping
+// one copy on the worklist is sufficient even if the object is cyclic.
+// All four managed pointer tags are odd. The oracle still visits all words.
+// Reset previous at each owner boundary. An equal edge from another
+// owner can be the only live path to its target in the snapshot.
+pub(super) fn references(words: impl Iterator<Item = usize>) -> impl Iterator<Item = usize> {
+    let mut previous = 0;
+    words.filter(move |&v| {
+        if v & 1 == 0 || v == previous {
+            return false;
+        }
+        previous = v;
+        true
+    })
+}
+
 impl ConsSpace {
     // A card is a small address range. Native stores dirty physical cards,
     // helpers dirty logical ones. Keep both sets for the following minor.
@@ -284,7 +300,7 @@ impl ConsSpace {
         for (i, c) in gc.object_cards.drain() {
             let obj = &self.objects.old.owners[i];
             if marks.objects.contains(&obj.tagged()) {
-                work.extend(fields(obj, Some(c)));
+                work.extend(references(fields(obj, Some(c))));
             }
         }
         let remembered = std::mem::take(&mut gc.cons_cards);
@@ -297,10 +313,8 @@ impl ConsSpace {
         }
         for &(v, c) in &self.objects.dirty {
             if marks.objects.contains(&v) {
-                work.extend(fields(
-                    &self.objects.old.owners[self.objects.old.index[&v]],
-                    Some(c),
-                ));
+                let obj = &self.objects.old.owners[self.objects.old.index[&v]];
+                work.extend(references(fields(obj, Some(c))));
             }
         }
         for (i, &live) in marks.marked.iter().enumerate() {
@@ -312,7 +326,7 @@ impl ConsSpace {
                 work.extend([a, d]);
             }
         }
-        self.trace(&work, marks);
+        self.trace_work::<true>(work, marks);
     }
 
     pub(super) fn finish_mark(&mut self, roots: &[usize], forced: bool) -> Option<usize> {
@@ -353,6 +367,7 @@ impl ConsSpace {
             gc.lead = lead.min(self.objects.promotion_budget() / 2);
         }
         self.remark(roots, &mut marks);
+        let remark = start.elapsed();
         if verify {
             let mut exact = Marks::new(self.occupied.len());
             self.trace(roots, &mut exact);
@@ -371,7 +386,9 @@ impl ConsSpace {
                     .all(|v| !self.objects.old.index.contains_key(v) || marks.objects.contains(v))
             );
         }
-        self.reclaim(marks);
+        let sweep = start.elapsed();
+        let reindex = self.reclaim(marks, trace);
+        let rank = start.elapsed();
         let active = self.g1.as_ref()?.arena.active;
         let mut live = AddressMap::<usize>::default();
         for obj in &self.objects.old.owners {
@@ -381,18 +398,25 @@ impl ConsSpace {
                 *live.entry(base).or_default() += obj.bytes();
             }
         }
-        if trace {
-            eprintln!(
-                "g1 mark_us={elapsed} wait_us={} remark_sweep_us={} sealed={}",
-                wait.as_micros(),
-                (start.elapsed() - wait).as_micros(),
-                live.len()
-            );
-        }
-        live.into_iter()
+        let sealed = live.len();
+        let selected = live
+            .into_iter()
             .filter(|&(_, bytes)| bytes < REGION / 2)
             .min_by_key(|&(base, bytes)| (bytes, base))
-            .map(|(base, _)| base)
+            .map(|(base, _)| base);
+        if trace {
+            let total = start.elapsed();
+            eprintln!(
+                "g1 mark_us={elapsed} wait_us={} remark_sweep_us={} remark_us={} verify_us={} sweep_us={} reindex_us={reindex} rank_us={} sealed={sealed}",
+                wait.as_micros(),
+                (total - wait).as_micros(),
+                (remark - wait).as_micros(),
+                (sweep - remark).as_micros(),
+                (rank - sweep).as_micros().saturating_sub(reindex),
+                (total - rank).as_micros()
+            );
+        }
+        selected
     }
 
     fn evacuate_region(
@@ -477,7 +501,12 @@ impl ConsSpace {
                 (v, c)
             })
             .collect();
-        self.objects.reindex();
+        if let Some(&(first, _)) = copies.first() {
+            for old in forwarding.keys() {
+                self.objects.old.index.remove(old);
+            }
+            self.objects.reindex_from(first);
+        }
         Some(copies.len())
     }
 
@@ -549,6 +578,30 @@ mod tests {
         let mut h = ConsSpace::new(64);
         h.g1 = Some(Collector::new(true, false));
         h
+    }
+
+    #[test]
+    fn references_skip_immediates_and_preserve_distinct_targets() {
+        let mut work = vec![7];
+        work.extend(references([0, 1, 1, 2, 1, 3, 3, 5, 7, 7, 1].into_iter()));
+        assert_eq!(work, [7, 1, 3, 5, 7, 1]);
+    }
+
+    #[test]
+    fn identical_edges_from_distinct_owners_survive_independently() {
+        let mut h = heap();
+        let child = h.cons(42, 0).unwrap();
+        let mut roots = [h.vector(128, child).unwrap(), h.vector(128, child).unwrap()];
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let target = h.element(roots[0], 0).unwrap();
+        for root in roots {
+            let snapshot = Snapshot::capture(&h, &[root]).unwrap();
+            assert_eq!(snapshot.edges.len() - snapshot.seeds, 2);
+            let (marks, _) = snapshot.mark().unwrap();
+            assert!(marks.marked[h.tenured(target).unwrap()]);
+        }
     }
 
     #[test]

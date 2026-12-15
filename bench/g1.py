@@ -3,13 +3,15 @@
 
 """Compare EGCL heap pauses on Linux. Run after make release."""
 
+import argparse
 import math
 import os
 import re
 import statistics
 import subprocess
-import sys
 import time
+
+PHASES = ("remark", "sweep", "reindex", "rank")
 
 PROGRAM = """
 (defun pressure (n)
@@ -24,15 +26,32 @@ PROGRAM = """
 """
 
 
-def run(binary, mode):
+ALIASES = """
+(defun ref-pressure (n)
+  (let ((keep (make-array 512 :initial-element nil)))
+    (dotimes (i n)
+      (let* ((pair (cons i nil)) (v (make-array 4096 :initial-element pair)))
+        (setf (cdr pair) v)
+        (setf (svref keep (mod i 512)) v)))
+    (dotimes (j 512 t)
+      (let* ((v (svref keep j)) (p (svref v 2047)))
+        (unless (and (eq (cdr p) v) (eq p (svref v 4095))
+                     (= (car p) (+ j (- n 512))))
+          (return nil))))))
+(ref-pressure 6144)
+"""
+
+
+def run(binary, mode, aliases=False):
     start = time.monotonic()
     result = subprocess.run(
         ["/usr/bin/time", "-f", "rss_kib=%M", binary],
         env=dict(os.environ, EGCL_GC=mode, EGCL_GC_TRACE="1"),
-        input=PROGRAM, text=True, capture_output=True, timeout=120,
+        input=ALIASES if aliases else PROGRAM, text=True, capture_output=True, timeout=120,
     )
     seconds = time.monotonic() - start
-    if result.returncode or result.stdout.splitlines()[-1:] != ["(T 7999)"]:
+    expected = "T" if aliases else "(T 7999)"
+    if result.returncode or result.stdout.splitlines()[-1:] != [expected]:
         raise RuntimeError((result.stdout, result.stderr))
 
     def samples(name):
@@ -43,19 +62,31 @@ def run(binary, mode):
         raise RuntimeError("missing pause or evacuation evidence")
     percentiles = [pauses[math.ceil(p * len(pauses)) - 1] / 1000
                    for p in (0.50, 0.95, 0.99, 1.00)]
+    totals = [sum(samples(name + "_us")) / 1000 for name in PHASES]
     return [seconds, samples("rss_kib")[0] / 1024, len(pauses), *percentiles,
             len(samples("mark_us")), sum(samples("moved")),
-            sum(samples("wait_us")) / 1000, max(samples("graph_bytes"), default=0) / 2**20]
+            sum(samples("wait_us")) / 1000, max(samples("graph_bytes"), default=0) / 2**20,
+            *totals]
 
 
 if __name__ == "__main__":
-    binary = sys.argv[1] if len(sys.argv) > 1 else "target/release/egcl"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", default="target/release/egcl")
+    parser.add_argument("--aliases", action="store_true", help="fill vectors with repeated references")
+    parser.add_argument("--baseline", help="compare G1 against another executable running G1")
+    parser.add_argument("--runs", type=int, default=4)
+    args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("runs must be positive")
     print("mode seconds rss_MiB pauses p50_ms p95_ms p99_ms max_ms epochs "
-          "moved wait_total_ms peak_graph_MiB")
-    print("g1-verify", *run(binary, "g1-verify"), flush=True)
-    trials = {"default": [], "g1": []}
-    for i in range(4):
-        for mode in list(trials)[::(-1)**i]:
-            trials[mode].append(run(binary, mode))
+          "moved wait_total_ms peak_graph_MiB",
+          *(name + "_total_ms" for name in PHASES))
+    print("g1-verify", *run(args.binary, "g1-verify", args.aliases), flush=True)
+    control = ("baseline", args.baseline, "g1") if args.baseline else ("default", args.binary, "default")
+    configs = [control, ("g1", args.binary, "g1")]
+    trials = {name: [] for name, _, _ in configs}
+    for i in range(args.runs):
+        for name, binary, mode in configs[::(-1)**i]:
+            trials[name].append(run(binary, mode, args.aliases))
     for mode, rows in trials.items():
         print(mode, *(round(statistics.median(col), 3) for col in zip(*rows)))
