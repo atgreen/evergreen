@@ -1584,6 +1584,27 @@ egcl-fiber:*pinned-blocking-action*
 """)
     assert package_result == ["T", "T", "42"], package_result
 
+    accessors = run("""(loop for x on '(1 2 3 4 5 6) by #'cdddr collect (car x))
+(let ((f #'third)) (funcall f '(1 2 3)))
+(let ((f #'rest)) (funcall f '(1 2 3)))
+""")
+    assert accessors == ["(1 4)", "3", "(2 3)"], accessors
+
+    # The expander comes from another FASL. Its EVAL must see the
+    # compiling file's constants before they enter the live image.
+    (work / "eval-def.lisp").write_text("""(defmacro read-rounds (sym) (eval sym))
+""")
+    (work / "eval-use.lisp").write_text("""(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defconstant +round-count+ 12))
+(defun test-rounds () (read-rounds +round-count+))
+""")
+    rounds = run("""(progn (compile-file "eval-def.lisp") (load "eval-def.fasl"))
+(progn (compile-file "eval-use.lisp") (boundp '+round-count+))
+(load "eval-use.fasl")
+(test-rounds)
+""")
+    assert rounds == ["T", "NIL", "T", "12"], rounds
+
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))

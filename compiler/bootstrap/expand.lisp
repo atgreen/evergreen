@@ -37,6 +37,7 @@
 
 (defvar *source-environment* nil)
 (defvar *source-form* nil)
+(defvar *active-compile-session* nil)
 
 (defun standard-name (s name)
   ;; An external NIL is a hit. Never intern a missing standard name.
@@ -180,7 +181,11 @@
             (unless (symbolp name) (error 'type-error :datum name :expected-type 'symbol))
             (target-fdefinition s name))
           (gethash (standard-name s "EVAL") (session-helpers s))
-          (lambda (form) (funcall (compile-helper s nil (list form) (session-root s))))
+          (lambda (form)
+            ;; A macro loaded from another file can evaluate constants
+            ;; defined by the current file before they are published.
+            (let ((session (or *active-compile-session* s)))
+              (funcall (compile-helper session nil (list form) (session-root session)))))
           (gethash (standard-name s "VALUES") (session-helpers s)) #'values
           (gethash (standard-name s "FUNCALL") (session-helpers s))
           (lambda (fn &rest args) (apply (or (gethash fn (session-helpers s)) fn) args))
@@ -207,8 +212,6 @@
         (pb (symbol-home (session-world s) b)))
     (if (equal pa pb) (string< (symbol-name a) (symbol-name b))
         (string< pa pb))))
-
-(defvar *active-compile-session* nil)
 
 (defun call-with-compile-bindings (s fn args)
   ;; Only the outermost helper installs the session defaults. Nested calls
