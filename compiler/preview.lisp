@@ -543,7 +543,7 @@
                                (or (and (equal tier "T2-assigned")
                                         (fboundp 'emit-assigned-x64)
                                         (eq *graph-emitter* (symbol-function 'emit-assigned-x64))
-                                        (guarded-pair-reader core id
+                                        (guarded-aggregate-reader core id
                                           (lambda (def rev)
                                             (declare (ignore rev))
                                             (aref cores (1- def)))))

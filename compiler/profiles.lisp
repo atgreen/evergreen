@@ -358,8 +358,8 @@ and recovery uses for precisely the arithmetic guards we actually emit."
              (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) resolve)))
         (assert (eq core (funcall resolve definition revision)))
         (when (and (= revision 1) (eq egcl.abi::*machine-target* :x64))
-          (let ((pair (guarded-pair-reader core definition resolve)))
-            (when pair (return-from compile-hot-entry (values pair :pair-reader)))))
+          (let ((body (guarded-aggregate-reader core definition resolve)))
+            (when body (return-from compile-hot-entry (values body :aggregate-reader)))))
         (let* ((cfg (build-pruned-ssa core definition revision))
                (job (profiled-inline-job cfg snapshot resolve)))
           (if job
@@ -433,7 +433,7 @@ and recovery uses for precisely the arithmetic guards we actually emit."
                                 (make-list (length *profile-controls*) :initial-element defaults)
                               ;; Paired trials republish using caller-only tickets.
                               (or (and speculate (not paired) (eq egcl.abi::*machine-target* :x64)
-                                       (guarded-pair-reader (resolve id 1) id #'resolve))
+                                       (guarded-aggregate-reader (resolve id 1) id #'resolve))
                                   (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
                                                                          :speculate speculate)))
                                     (if (and speculate *direct-self-calls*

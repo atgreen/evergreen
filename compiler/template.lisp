@@ -1369,9 +1369,27 @@
     (octets-4 c #x48 #x83 #xc0 +list-tag+)
     (funcall store-home dst 0)))
 
+(defun emit-borrowed-argument (c kind width args)
+  ;; The checked leaf cannot poll, mutate or retain its argument. RSP is
+  ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
+  (ecase kind
+    (:cons
+     (assert (= 2 width))
+     (octets c #x56 #x57 #x48 #x8d #x7c #x24 +list-tag+))
+    (:vector-call
+     (assert (<= 1 width (length args)))
+     (when (oddp width) (octets c #x6a 0))
+     (loop for i downfrom (1- width) to 0 for reg = (aref args i) do
+       (when (>= reg 8) (octets c #x41))
+       (octets c (+ #x50 (logand 7 reg))))
+     (octets c #x6a (* 2 width) #x48 #xb8)
+     (little c (logior +simple-vector-layout+ (ash (+ 2 width) +size-shift+)) 8)
+     (octets c #x50 #x48 #x8d #x7c #x24 +heap-tag+)))
+  (octets c #xb9 1 0 0 0))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots result-registers borrow-pair)
+                        self-dispatch return-roots result-registers borrow-aggregate)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1838,16 +1856,14 @@
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
-               (unless borrow-pair
+               (unless borrow-aggregate
                  (emit #xb9)
                  (little c (length inputs) 4))
                (let ((cleanup (and (> (length inputs) 6) frame)))
-                 (cond (borrow-pair
-                        (assert (and (eq op :forward-call) (= 2 (length inputs))))
-                        ;; Push CDR then CAR and tag RSP. Use the normal
-                        ;; mapped indirect call, restoring RSP on both edges.
-                        (emit #x56 #x57 #x48 #x8d #x7c #x24 +list-tag+ #xb9 1 0 0 0)
-                        (invoke borrow-pair frame))
+                 (cond (borrow-aggregate
+                        (assert (eq op :forward-call))
+                        (emit-borrowed-argument c (cdr borrow-aggregate) (length inputs) args)
+                        (invoke (car borrow-aggregate) frame))
                        ((member op '(:invoke :save-invoke)) (invoke slot cleanup))
                        ((and self-dispatch (eq op :call) (not cleanup)
                              (= arity (length inputs))

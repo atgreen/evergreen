@@ -305,9 +305,46 @@
   (dolist (name '("PAIR-VIRTUAL" "PAIR-BORROW"))
     (when (equal name "PAIR-BORROW") (setf (core-function-notinline caller) '(2)))
     (save-body (pathname (second sb-ext:*posix-argv*)) name
-               (guarded-pair-reader caller 2 (lambda (id rev)
+               (guarded-aggregate-reader caller 2 (lambda (id rev)
                                                (assert (= id rev 1))
                                                reader)))))
+
+;; The resident DEFUN exit follows RETURN even in straight-line bodies.
+;; Peeling the vector exposes both pair projections to the existing pass.
+(let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)
+              (4 :vector-call 4 :elements 2 3) (5 :copy 5 4)
+              (6 :constant 6 0) (7 :constant 7 1)
+              (8 :svref 8 5 6) (9 :aref 9 4 7)
+              (10 :car 10 8) (11 :car 11 9) (12 :return 10 11)
+              (13 :label end) (14 :return-saved)))
+       (result (eliminate-temporaries ops 12 14 2 '(2 3) nil nil 0 t)))
+  (assert (find :poll result :key #'second))
+  (assert (notany (lambda (op) (member (second op) '(:cons :car :vector-call :svref :aref)))
+                  result)))
+
+(flet ((unchanged (ops)
+         (assert (equal ops (eliminate-temporaries ops 6 6 2 nil nil nil 0 t)))))
+  (dolist (use '((3 :return 3) (3 :svstore 5 2 4 0) (3 :call 5 0 3)
+                 (3 :aref 5 2 0) (3 :svref 5 2 4) (3 :copy 0 1)))
+    (unchanged (list '(1 :vector-call 2 :elements 0 1) '(2 :copy 3 2)
+                     '(4 :constant 4 2) use)))
+  (unchanged '((1 :constant 2 1) (2 :constant 3 256)
+               (3 :vector-call 4 :octets 2 3) (4 :return 0))))
+
+(let* ((reader (test-core 1 3 '((1 :constant 1 1) (2 :svref 2 0 1) (3 :return 2))))
+       (caller (test-core 2 3 '((1 :vector-call 2 :elements 0 1) (2 :forward-call nil 0 2)))))
+  (assert (not (vector-reader-summary reader 1)))
+  (assert (not (vector-reader-summary (test-core 1 1 '((1 :return 0))) 2)))
+  (assert (not (vector-reader-summary (test-core 1 3 '((1 :poll) (2 :constant 1 1)
+                                                       (3 :svref 2 0 1) (4 :return 2))) 2)))
+  (egcl.abi::save-test "VECTOR-READ" 1 1 1 3 (core-function-operations reader))
+  (egcl.abi::save-test "VECTOR-CALL" 2 1 2 3 (core-function-operations caller))
+  (dolist (name '("VECTOR-VIRTUAL" "VECTOR-BORROW"))
+    (when (equal name "VECTOR-BORROW") (setf (core-function-notinline caller) '(2)))
+    (save-body (pathname (second sb-ext:*posix-argv*)) name
+               (guarded-aggregate-reader caller 2 (lambda (id rev)
+                                                    (assert (= id rev 1))
+                                                    reader)))))
 
 (egcl.abi::save-test "OCTET-BUFFER" 304 1 2 3
                      '((1 :vector-call 2 :octets 0 1) (2 :return 2)))

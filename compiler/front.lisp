@@ -613,7 +613,69 @@ slots. Assign each ID before following any edge, including backedges."
                        (loop for i below width collect (+ homes i)))))
     (+ homes width)))
 
-(defun eliminate-temporaries (ops homes id arity pairs root packet)
+(defun immutable-definition (home writes)
+  (let ((defs (aref writes home)))
+    (and (null (cdr defs)) (car defs))))
+
+(defun constant-index (home writes)
+  (loop for op = (immutable-definition home writes) do
+    (case (second op)
+      (:constant (return (fourth op)))
+      (:copy (setf home (fourth op)))
+      (otherwise (return nil)))))
+
+(defun fixed-vector-width (origin writes)
+  (let ((mode (fourth origin)))
+    (if (eq mode :elements)
+        (length (cddddr origin))
+        (when (member mode '(:fill :string :bits :octets))
+          (let ((width (constant-index (fifth origin) writes))
+                (initial (sixth origin)))
+            (and width (<= 0 width 1024)
+                 (case mode
+                   (:fill t)
+                   (:string (eq :character (second (immutable-definition initial writes))))
+                   (otherwise
+                    (let ((n (constant-index initial writes)))
+                      (and n (<= 0 n (if (eq mode :bits) 1 255))))))
+                 width))))))
+
+(defun project-vector-fields (origin reads writes edits)
+  ;; Follow the complete alias family before committing any edit. A
+  ;; returned alias, store, unknown call or possible bounds error keeps
+  ;; the allocation and every checked access intact.
+  (let* ((mode (fourth origin)) (width (fixed-vector-width origin writes))
+         (elements (cddddr origin))
+         (pending (list (third origin))) (drop (list origin)) replacements)
+    (unless (and width (immutable-definition (third origin) writes)
+                 (every (lambda (h) (immutable-definition h writes)) elements))
+      (return-from project-vector-fields nil))
+    (loop while pending for home = (pop pending) do
+      (dolist (op (aref reads home))
+        (case (second op)
+          (:copy
+           (unless (immutable-definition (third op) writes)
+             (return-from project-vector-fields nil))
+           (push op drop)
+           (push (third op) pending))
+          ((:aref :svref :char :schar)
+           (let ((i (constant-index (fifth op) writes)))
+             (unless (and (= home (fourth op)) i (<= 0 i) (< i width)
+                          (case (second op)
+                            (:svref (member mode '(:elements :fill)))
+                            ((:char :schar) (eq mode :string))
+                            (:aref t)))
+               (return-from project-vector-fields nil))
+             (push (cons op (list (first op) :copy (third op) (if (eq mode :elements) (nth i elements) (sixth origin))))
+                   replacements)))
+          (:array-size
+           (push (cons op (list (first op) :constant (third op) width)) replacements))
+          (otherwise (return-from project-vector-fields nil)))))
+    (dolist (op drop) (setf (gethash op edits) nil))
+    (dolist (edit replacements) (setf (gethash (car edit) edits) (list (cdr edit))))
+    t))
+
+(defun eliminate-temporaries (ops homes id arity pairs root packet &optional (depth 0) vectors)
   (let ((reads (make-array homes :initial-element nil))
         (writes (make-array homes :initial-element nil))
         (edits (make-hash-table :test 'eq)))
@@ -638,6 +700,22 @@ slots. Assign each ID before following any edge, including backedges."
                    ((:dst :out :outputs) (push op (aref writes arg))))
                  (unless (member (car roles) '(:inputs :outputs :parameters)) (pop roles)))))))
         (when (eq op end) (setf skipping nil))))
+    ;; Peel outer containers before analyzing their children. Reindex
+    ;; rewritten uses so a surviving child can never be dropped. Bound
+    ;; analysis cost and exclude loop-carried definitions and rest packets.
+    (when (and vectors (< depth 4) (not root)
+               ;; The resident compiler leaves a trailing implicit exit.
+               (loop for (op . more) on ops always
+                 (or (not (eq :label (second op)))
+                     (and (eq :return-saved (second (car more))) (null (cdr more))))))
+      (dolist (op ops)
+        (when (eq (second op) :vector-call)
+          (project-vector-fields op reads writes edits)))
+      (when (plusp (hash-table-count edits))
+        (return-from eliminate-temporaries
+          (eliminate-temporaries
+           (loop for op in ops append (gethash op edits (list op)))
+           homes id arity pairs root packet (1+ depth) vectors))))
     (when root
       (unless (aref writes root)
         (setf homes (project-rest root packet (max 0 (- 6 (1- arity))) reads writes edits homes)))
@@ -668,7 +746,7 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
-           (captures nil) (cells nil) (pairs nil) (rest-home nil) (rest-ops nil)
+           (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil)
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -797,7 +875,7 @@ slots. Assign each ID before following any edge, including backedges."
            (vector-call (mode forms vars)
              (let ((homes (inputs forms vars)))
                (if (eq mode :elements)
-                   (progn (emit :poll) (apply #'new :vector-call mode homes))
+                   (progn (setf vectors t) (emit :poll) (apply #'new :vector-call mode homes))
                    (apply #'checked-access mode homes))))
            (checked-operands (op homes)
              (let ((failure (and helper-slot diagnostic (slot-for (list (guard-error-name s op))))))
@@ -890,7 +968,7 @@ slots. Assign each ID before following any edge, including backedges."
                                 (library-call "%TYPED-STORAGE"
                                   (list length (cdr (assoc :element-type homes)) initial
                                         (constant (if (assoc :initial-element homes) t nil)))))
-                              (t (emit :poll) (new :vector-call mode length initial)))))
+                              (t (setf vectors t) (emit :poll) (new :vector-call mode length initial)))))
                      (when contents
                        (setf storage (library-call "%INITIALIZE" (list storage contents))))
                      (if (or fill adjustable)
@@ -2053,9 +2131,9 @@ slots. Assign each ID before following any edge, including backedges."
         ;; Resolve implicit DEFUN blocks before classifying terminal
         ;; uses. The resident compiler sees saved packets until this step.
         (when targets (setf ops (lower-local-exits ops)))
-        (when (or pairs rest-home)
+        (when (or pairs vectors rest-home)
           (multiple-value-bind (rewritten size)
-              (eliminate-temporaries ops next id arity pairs rest-home rest-ops)
+              (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors)
             (setf ops rewritten next size)))
         (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
                                     :operations ops :trip-tests trip-tests :types types :notinline notinline :recovery nil)
