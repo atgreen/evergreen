@@ -857,9 +857,10 @@
        (let ((total (+ homes (assignment-spill-count plan))))
          ;; A collecting call needs two aligned, initialized tagged slots
          ;; below every spill. Inline guards already disable sparse maps.
-         (if (eq (cdr borrow-aggregate) :rooted-cons)
-             (+ total (if (oddp total) 3 2))
-             total)) ops
+         (let ((size (cond ((eq (cdr borrow-aggregate) :rooted-cons) 2)
+                           ((and (consp (cdr borrow-aggregate))
+                                 (eq (second borrow-aggregate) :capture)) 4))))
+           (if size (+ total (mod total 2) size) total))) ops
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) #'encode layout #'shuffle (move-schedule-leaves schedule)
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
@@ -977,6 +978,7 @@
 
 (defun emit-aggregate-reader (core definition allocation call fields collecting shape)
   (let* ((site (first allocation)) (slot (fourth call))
+         (capture (and (consp shape) (eq (first shape) :capture)))
          (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
          (inputs (if (eq :cons (second allocation)) (cdddr allocation) (cddddr allocation)))
          (body (copy-core-function core))
@@ -984,9 +986,9 @@
     ;; No original call arguments or effects occur between allocation
     ;; and dispatch. A miss can safely resume T1 at the constructor.
     (when borrow
-      (when (>= (core-function-homes body) egcl.abi::+home-limit+)
-        (return-from emit-aggregate-reader nil))
-      (incf (core-function-homes body)))
+      (incf (core-function-homes body) (if capture 2 1))
+      (when (> (core-function-homes body) egcl.abi::+home-limit+)
+        (return-from emit-aggregate-reader nil)))
     (setf (core-function-operations body)
           (append (ldiff (core-function-operations core)
                          (member allocation (core-function-operations core)))
@@ -999,7 +1001,8 @@
       (unless (and recipe
                    (or (not collecting)
                        (<= (+ (core-function-homes body)
-                              (assignment-spill-count (machine-function-assignment machine)) 2)
+                              (assignment-spill-count (machine-function-assignment machine))
+                              (if capture 4 2))
                            egcl.abi::+home-limit+))
                    (every (lambda (h) (assoc h (frame-recipe-sources recipe))) inputs))
         (return-from emit-aggregate-reader nil))
@@ -1009,14 +1012,17 @@
                   (assert (= id site))
                   ;; Check both bindings before skipping the constructor.
                   ;; The reader must be last so R11 holds its callable.
-                  (dolist (linked (if (eq :call (second allocation))
-                                      (list (fourth allocation) slot) (list slot)))
+                  (dolist (linked (cond (capture (list (second shape) slot))
+                                        ((eq :call (second allocation)) (list (fourth allocation) slot))
+                                        (t (list slot))))
                     (egcl.abi::octets c #x4c #x8b #x1d)
                     (egcl.abi::reference c 5 linked)
                     (egcl.abi::octets c #x4c #x3b #x1d)
                     (egcl.abi::reference c 6 (1+ linked))
                     (egcl.abi::octets c #x0f #x85)
-                    (egcl.abi::reference c 0 miss))
+                    (egcl.abi::reference c 0 miss)
+                    (when (and capture (/= linked slot))
+                      (funcall store (third shape) 11)))
                   ;; Keep the exit inside the constructor's verified
                   ;; before-operation interval, prior to any argument move.
                   (let ((hit (gensym)))
@@ -1051,10 +1057,63 @@
       (emit-aggregate-reader core definition allocation op fields
                              (find :poll (core-function-operations reader) :key #'second) shape))))
 
+(defun fixed-core-p (core arity)
+  (and core (eql arity (core-function-arity core))
+       (not (core-function-minimum core)) (not (core-function-rest-p core))))
+
+(defun immediate-invoker-p (core)
+  ;; The closure may only be invoked, never published or inspected.
+  (when (fixed-core-p core 1)
+    (let ((target 0) (ops (core-function-operations core)))
+      (loop while (eq :copy (second (first ops))) do
+        (unless (eql target (fourth (first ops))) (return-from immediate-invoker-p nil))
+        (setf target (third (pop ops))))
+      (and (= 2 (length ops))
+           (equal (cdar ops) (list :save-invoke nil target))
+           (equal (cdadr ops) '(:return-saved))))))
+
+(defun captured-value-reader-p (core)
+  ;; The first CAR reads the environment, the second the lexical cell.
+  ;; Only the captured value can leave the frame.
+  (when (fixed-core-p core 0)
+    (let ((ops (core-function-operations core)))
+      (when (= 4 (length ops))
+        (destructuring-bind (env cell value ret) ops
+          (and (equal (cdr env) '(:environment 0))
+               (eq (second cell) :car) (equal (cdddr cell) '(0))
+               (eq (second value) :car) (equal (cdddr value) (list (third cell)))
+               (equal (cdr ret) (list :return (third value)))))))))
+
+(defun guarded-downward-capture (core definition resolve)
+  ;; Follow the cell and environment created by LIFT-LAMBDA. Require
+  ;; distinct destinations so a later write cannot change either edge.
+  (let ((ops (core-function-operations core)))
+    (when (and (eq :nil (second (first ops))) (null (nthcdr 8 ops))
+               (equal (mapcar #'second ops)
+                      '(:nil :cons :function :nil :cons :poll :closure :forward-call)))
+      (destructuring-bind (zero cell fn end env poll closure call) ops
+        (declare (ignore poll))
+        (let ((body (fourth fn)) (sink (fourth call)))
+          (when (and (< (fourth cell) (core-function-arity core))
+                     (not (eql (fourth cell) (third zero)))
+                     (= 6 (length (remove-duplicates
+                                   (mapcar #'third (list zero cell fn end env closure)))))
+                     (eql (fifth cell) (third zero))
+                     (equal (cdddr env) (list (third cell) (third end)))
+                     (equal (cdddr closure) (list (third fn) (third env)))
+                     (equal (cddddr call) (list (third closure)))
+                     (/= (1+ body) definition (1+ sink))
+                     (immediate-invoker-p (funcall resolve (1+ sink) 1))
+                     (captured-value-reader-p (funcall resolve (1+ body) 1)))
+            (emit-aggregate-reader core definition cell call nil t
+                                   (list :capture body (1+ (core-function-homes core))))))))))
+
 (defun guarded-aggregate-reader (core definition resolve)
   ;; Only fixed-arity wrappers ending in a global reader call. Prove
   ;; that all intervening copies transfer the same fresh object.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
+    (let ((capture (guarded-downward-capture core definition resolve)))
+      (when capture (return-from guarded-aggregate-reader capture)))
     (let (allocation aliases shape)
       (loop for (op . more) on (core-function-operations core) do
         (case (second op)

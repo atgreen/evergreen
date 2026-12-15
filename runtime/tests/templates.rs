@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_downward_capture(&files);
     check_borrowed_instances(&files);
     check_borrowed_buffers(&files);
     check_inline_recovery(&files);
@@ -712,6 +713,47 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
     }
+}
+
+fn check_downward_capture(files: &HashMap<String, Vec<u8>>) {
+    let mut w = Window::reserve(3).unwrap();
+    let [sink, body] = ["DOWN-SINK", "DOWN-BODY"]
+        .map(|key| w.install(verify(&files[key]).unwrap()).unwrap());
+    w.bind(0, sink).unwrap();
+    w.bind(1, body).unwrap();
+    let caller = w.install(verify(&files["DOWN-CALL"]).unwrap()).unwrap();
+    w.bind(2, caller).unwrap();
+    let obj = verify(&files["DOWN-HOT"]).unwrap();
+    let mut job = w.begin_compilation(2, caller, &[]).unwrap();
+    w.capture_linked_guards(&mut job, &obj).unwrap();
+    let hot = w.install_compilation(&job, obj).unwrap();
+    w.promote(job, hot).unwrap();
+
+    let child = w.conses.cons(42, 44).unwrap();
+    let before = w.conses.nursery_bytes();
+    let got = unsafe { w.invoke_values(hot, &[child], None) }.unwrap();
+    assert_eq!(got, [child]);
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(w.conses.nursery_bytes(), before);
+
+    let other = w.install(verify(&files["DOWN-OTHER"]).unwrap()).unwrap();
+    w.bind(1, other).unwrap();
+    let got = unsafe { w.invoke_values(hot, &[88], Some(&mut [])) }.unwrap();
+    assert_eq!(got, [34]);
+    assert_eq!(w.last_deopts, 1);
+
+    // A replacement receiver can retain the closure after its creator
+    // returns. Invoke it only after moving the entire captured graph.
+    w.bind(1, body).unwrap();
+    let escape = w.install(verify(&files["BOX-ESCAPE"]).unwrap()).unwrap();
+    w.bind(0, escape).unwrap();
+    let child = w.conses.cons(66, 88).unwrap();
+    let mut result = unsafe { w.invoke_values(hot, &[child], None) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(w.conses.collect(&mut result, false).unwrap().closure_moves, 1);
+    let got = unsafe { w.invoke_values(sink, &result, None) }.unwrap();
+    assert_ne!(got[0], child);
+    assert_eq!(w.conses.fields(got[0]), Some((66, 88)));
 }
 
 fn check_borrowed_instances(files: &HashMap<String, Vec<u8>>) {
