@@ -116,6 +116,37 @@
              (,(name 'setf) ,var nil)
              ,result))))))
 
+(defun expand-with-package-iterator (s form)
+  ;; Snapshot the accessible symbols of each package before BODY runs,
+  ;; as DO-SYMBOLS does. The iterator returns MORE, SYMBOL, STATUS and
+  ;; PACKAGE, the status as FIND-SYMBOL reports it.
+  (destructuring-bind (op (name packages &rest types) &body body) form
+    (declare (ignore op))
+    (unless (and (symbolp name) types
+                 (every (lambda (type) (member type '(:internal :external :inherited))) types))
+      (error "Invalid WITH-PACKAGE-ITERATOR ~S" form))
+    (flet ((n (name) (standard-name s name)))
+      (let ((entries (gensym "ENTRIES")) (designators (gensym "PACKAGES"))
+            (package (gensym "PACKAGE")) (symbol (gensym "SYMBOL"))
+            (found (gensym "FOUND")) (status (gensym "STATUS")) (entry (gensym "ENTRY")))
+        `(let ((,entries nil) (,designators ,packages))
+           (,(n "DOLIST") (,package (if (,(n "LISTP") ,designators) ,designators
+                                         (list ,designators)))
+            (,(n "SETF") ,package (,(n "FIND-PACKAGE") ,package))
+            (,(n "DO-SYMBOLS") (,symbol ,package)
+             (,(n "MULTIPLE-VALUE-BIND") (,found ,status)
+              (,(n "FIND-SYMBOL") (,(n "SYMBOL-NAME") ,symbol) ,package)
+              (when (and (eq ,found ,symbol) (,(n "MEMBER") ,status ',types))
+                (,(n "PUSH") (list ,symbol ,status ,package) ,entries)))))
+           (,(n "SETF") ,entries (,(n "NREVERSE") ,entries))
+           (,(n "MACROLET")
+            ((,name ()
+              '(if ,entries
+                   (let ((,entry (,(n "POP") ,entries)))
+                     (,(n "VALUES") t (car ,entry) (car (cdr ,entry)) (car (cdr (cdr ,entry)))))
+                   (,(n "VALUES") nil nil nil nil))))
+            ,@body))))))
+
 (defun expand-case (s form env)
   (declare (ignore env))
   (destructuring-bind (op keyform &rest clauses) form
@@ -466,6 +497,19 @@
   (dolist (op '("DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-do-symbols s form))))
+  ;; LOAD-TIME-VALUE evaluates FORM once, on first use, and keeps the
+  ;; value in a private symbol cell. READ-ONLY-P is advisory.
+  (setf (gethash (standard-name s "LOAD-TIME-VALUE") (session-macros s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op value &optional read-only-p) form
+            (declare (ignore op read-only-p))
+            (let ((cell (list 'quote (make-symbol "LOAD-TIME-VALUE"))))
+              `(if (,(standard-name s "BOUNDP") ,cell)
+                   (,(standard-name s "SYMBOL-VALUE") ,cell)
+                   (,(standard-name s "SET") ,cell ,value))))))
+  (setf (gethash (standard-name s "WITH-PACKAGE-ITERATOR") (session-macros s))
+        (lambda (form env) (declare (ignore env)) (expand-with-package-iterator s form)))
   ;; Evergreen lib/boot.lisp DOLIST, with target control names. Each
   ;; iteration binds a fresh cell and the result sees a final NIL.
   (setf (gethash (standard-name s "DOLIST") (session-macros s))

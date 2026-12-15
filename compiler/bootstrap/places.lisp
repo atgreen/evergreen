@@ -226,6 +226,27 @@
               (lambda (plist key value) (setf (getf plist key) value) plist))
         (setf (gethash (standard-name s "GETF") (session-place-expanders s))
               (lambda (form env) (getf-expansion s form env putf))))))
+  ;; (SETF (THE TYPE PLACE) V) stores (THE TYPE V) into PLACE.
+  (setf (gethash 'the (session-place-expanders s))
+        (lambda (form env)
+          (destructuring-bind (op type place) form
+            (multiple-value-bind (vars inits stores writer reader) (target-place s place env)
+              (values vars inits stores
+                      `(let* ,(loop for store in stores collect (list store (list op type store)))
+                         ,writer)
+                      (list op type reader))))))
+  ;; (SETF SUBSEQ) copies the new value with REPLACE, as CLHS specifies,
+  ;; and returns it.
+  (setf (gethash (standard-name s "SUBSEQ") (session-place-expanders s))
+        (lambda (form env)
+          (declare (ignore env))
+          (destructuring-bind (op sequence start &optional end) form
+            (let ((seq (gensym "SEQ")) (from (gensym "START")) (to (gensym "END"))
+                  (store (gensym "NEW")))
+              (values (list seq from to) (list sequence start end) (list store)
+                      `(progn (,(standard-name s "REPLACE") ,seq ,store :start1 ,from :end1 ,to)
+                              ,store)
+                      (list op seq from to))))))
   (dolist (op '("PUSH" "PUSHNEW" "POP"))
     (setf (gethash (standard-name s op) (session-macros s))
           (lambda (form env) (expand-stack-place s form env))))

@@ -130,6 +130,8 @@
              (assoc spec (world-class-plans (session-world s)))
              (assoc spec (world-condition-plans (session-world s)))
              (assoc spec (session-compile-conditions s))
+             ;; Dispatch finds structures through the run-time registry.
+             (and (symbolp spec) (gethash spec (session-layouts s)))
              (and (session-function-publisher s) (symbolp spec) (find-class spec nil))
              (member spec (mapcar (lambda (name) (standard-name s name))
                                    '("SYMBOL" "NULL" "CONS" "LIST" "STRING" "CHARACTER"
@@ -214,6 +216,50 @@
               (install-definition s (list* (standard-name s "DEFUN") body params forms) nil t)))))
     (install-method-row s plan qualifier body specs signature early)))
 
+;;; Attach a method closure to the live plan, as loading a FASL does.
+#+egcl
+(defun add-nested-method (name qualifier specs signature body)
+  (let* ((s (resident-session))
+         (plan (ensure-generic-plan s name specs signature nil t)))
+    (install-method-row s plan qualifier body specs signature t)))
+
+(defun nested-method-form (s form)
+  ;; A DEFMETHOD that is not a top-level form, such as one closing over
+  ;; LET bindings, adds its method when evaluated in a running image. The
+  ;; body takes the next-method continuation first, as compiled methods do.
+  (destructuring-bind (op name &rest tail) form
+    (declare (ignore op))
+    (let* ((qualifier (if (and (car tail) (atom (car tail))) (pop tail) :primary))
+           (lambda-list (pop tail))
+           (parameters (required-parameters lambda-list))
+           (extra (nthcdr (length parameters) lambda-list))
+           (signature (generic-signature extra))
+           (bindings (if (eq (second signature) :key)
+                         (let ((aux (member '&aux extra)))
+                           (append (ldiff extra aux) '(&allow-other-keys) aux))
+                         extra))
+           (args (loop for p in parameters collect (if (consp p) (first p) p)))
+           (specs (loop for p in parameters
+                        collect (if (consp p) (method-specializer s (second p)) t)))
+           (next (gensym "NEXT"))
+           (rest (gensym "ARGS")))
+      (unless (member qualifier '(:primary :before :after :around))
+        (error "Unsupported method qualifier ~S" qualifier))
+      (when (and (stringp (first tail)) (rest tail)) (pop tail))
+      (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
+                         collect (pop tail))))
+        `(,(intern "ADD-NESTED-METHOD" (lookup-package (session-world s) "EGCL.XC"))
+          ',name ',qualifier ',specs ',signature
+          (lambda (,next ,@args ,@bindings)
+            (declare (ignorable ,next))
+            ,@decls
+            (,(standard-name s "MACROLET")
+             ((,(standard-name s "CALL-NEXT-METHOD") (&rest ,rest)
+               (list* ',(mop-symbol s "%CALL-NEXT") ',next ,rest))
+              (,(standard-name s "NEXT-METHOD-P") ()
+               (list 'not (list 'not ',next))))
+             (,(standard-name s "BLOCK") ,(if (consp name) (second name) name) ,@tail))))))))
+
 (defun register-generic (s form early)
   (destructuring-bind (op name parameters &rest options) form
     (declare (ignore op))
@@ -231,7 +277,8 @@
       (dolist (option options)
         (case (car option)
           (:method (register-method s name (cdr option) early))
-          ((:documentation :argument-precedence-order))
+          ;; DECLARE allows only OPTIMIZE, which is advisory.
+          ((:documentation :argument-precedence-order declare))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
 (defun initialization-plan (s)

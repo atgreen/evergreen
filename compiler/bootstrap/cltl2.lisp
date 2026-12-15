@@ -59,6 +59,29 @@
        (push (cons name (acons key value (remove key facts :key #'car)))
              (environment-function-facts env))))))
 
+;; CLHS Figure 4-2. Each may stand for (TYPE NAME ...) in a declaration.
+(defparameter +standard-type-names+
+  '("ARITHMETIC-ERROR" "ARRAY" "ATOM" "BASE-CHAR" "BASE-STRING" "BIGNUM" "BIT"
+    "BIT-VECTOR" "BOOLEAN" "BROADCAST-STREAM" "BUILT-IN-CLASS" "CELL-ERROR"
+    "CHARACTER" "CLASS" "COMPILED-FUNCTION" "COMPLEX" "CONCATENATED-STREAM"
+    "CONDITION" "CONS" "CONTROL-ERROR" "DIVISION-BY-ZERO" "DOUBLE-FLOAT"
+    "ECHO-STREAM" "END-OF-FILE" "ERROR" "EXTENDED-CHAR" "FILE-ERROR" "FILE-STREAM"
+    "FIXNUM" "FLOAT" "FLOATING-POINT-INEXACT" "FLOATING-POINT-INVALID-OPERATION"
+    "FLOATING-POINT-OVERFLOW" "FLOATING-POINT-UNDERFLOW" "FUNCTION"
+    "GENERIC-FUNCTION" "HASH-TABLE" "INTEGER" "KEYWORD" "LIST" "LOGICAL-PATHNAME"
+    "LONG-FLOAT" "METHOD" "METHOD-COMBINATION" "NIL" "NULL" "NUMBER" "PACKAGE"
+    "PACKAGE-ERROR" "PARSE-ERROR" "PATHNAME" "PRINT-NOT-READABLE" "PROGRAM-ERROR"
+    "RANDOM-STATE" "RATIO" "RATIONAL" "READER-ERROR" "READTABLE" "REAL"
+    "RESTART" "SEQUENCE" "SERIOUS-CONDITION" "SHORT-FLOAT" "SIGNED-BYTE"
+    "SIMPLE-ARRAY" "SIMPLE-BASE-STRING" "SIMPLE-BIT-VECTOR" "SIMPLE-CONDITION"
+    "SIMPLE-ERROR" "SIMPLE-STRING" "SIMPLE-TYPE-ERROR" "SIMPLE-VECTOR"
+    "SIMPLE-WARNING" "SINGLE-FLOAT" "STANDARD-CHAR" "STANDARD-CLASS"
+    "STANDARD-GENERIC-FUNCTION" "STANDARD-METHOD" "STANDARD-OBJECT"
+    "STORAGE-CONDITION" "STREAM" "STREAM-ERROR" "STRING" "STRING-STREAM"
+    "STRUCTURE-CLASS" "STRUCTURE-OBJECT" "STYLE-WARNING" "SYMBOL"
+    "SYNONYM-STREAM" "T" "TWO-WAY-STREAM" "TYPE-ERROR" "UNBOUND-SLOT"
+    "UNBOUND-VARIABLE" "UNDEFINED-FUNCTION" "UNSIGNED-BYTE" "VECTOR" "WARNING"))
+
 (defun record-declaration (env spec)
   ;; ENV is a fresh overlay. No shared list cells are mutated.
   (let* ((s (environment-session env)) (key (car spec))
@@ -89,9 +112,8 @@
                    (dolist (fact info) (apply #'add-binding-fact env kind fact))))))
              ((member key (environment-declaration-names env)))
              ((or (tag-kind s key #'first)
-                  (and (symbolp key) (member (symbol-name key)
-                        '("FIXNUM" "INTEGER" "NUMBER" "REAL" "FLOAT" "RATIONAL"
-                          "SEQUENCE" "VECTOR") :test #'equal)
+                  (and (symbolp key) (member (symbol-name key) +standard-type-names+
+                                             :test #'equal)
                        (eq key (standard-name s (symbol-name key))))
                   (gethash key (session-types s))
                   (gethash key (session-layouts s))

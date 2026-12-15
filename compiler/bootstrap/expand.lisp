@@ -662,6 +662,29 @@
            (record-action s (list :layout plan)))
          (dolist (definition (structure-definitions w plan))
            (install-definition s definition mode loadp))
+         ;; Let code dispatch on and test the structure at run time:
+         ;; register its lineage with a compiled type test, immediately
+         ;; in the REPL and as a load action in resident LOAD and
+         ;; COMPILE-FILE. Previews and bootstrap builds do not. The
+         ;; library and compiler structures are never specializers.
+         (let ((later (and loadp (world-resident w) (session-load-initializer s) t))
+               (now (and mode #+egcl t)))
+           (when (and (or now later) (world-mop-package w)
+                      (let ((home (public-package-name w (symbol-package name))))
+                        (and home (not (equal home "EGCL.XC")))))
+             (let* ((mop (world-mop-package w))
+                    (test (intern (format nil "%STRUCTURE-TEST-~D-~A"
+                                          (incf (world-replacement-count w)) name)
+                                  mop))
+                    (object (make-symbol "OBJECT")))
+               (install-definition s (list (standard-name s "DEFUN") test (list object)
+                                           (list '%structure-p name object))
+                                   now later)
+               (process-top-level s (list (intern "%REGISTER-STRUCTURE" mop)
+                                          (list 'quote name)
+                                          (list 'quote (structure-lineage layouts name))
+                                          (list (standard-name s "FUNCTION") test))
+                                  now later))))
          name))
       ((or (eq op (standard-name s "DEFSETF"))
            (eq op (standard-name s "DEFINE-SETF-EXPANDER")))

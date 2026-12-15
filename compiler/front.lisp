@@ -1340,6 +1340,26 @@ slots. Assign each ID before following any edge, including backedges."
                  (if (eq name 'not) :null (tag-kind s name #'second)))))
            (expanded-expr (x vars)
              (cond
+               ((and (consp x) (world-mop-package (session-world s))
+                     (eq (car x) (standard-name s "DEFMETHOD")))
+                (expr (nested-method-form s x) vars))
+               ;; OPEN sees no DEFTYPE at run time. Expand a quoted
+               ;; element type here, as MAKE-ARRAY does.
+               ((and (consp x) (eq (car x) (standard-name s "OPEN"))
+                     (loop for (key value) on (cddr x) by #'cddr
+                           thereis (and (eq key :element-type) (consp value)
+                                        (eq (car value) 'quote) (consp (cdr value))
+                                        (not (eq (second value)
+                                                 (expand-derived-type s (second value) env))))))
+                (expr (list* (car x) (second x)
+                             (loop for (key value) on (cddr x) by #'cddr
+                                   append (list key
+                                                (if (and (eq key :element-type) (consp value)
+                                                         (eq (car value) 'quote))
+                                                    (list 'quote (expand-derived-type
+                                                                  s (second value) env))
+                                                    value))))
+                      vars))
                ((assoc x vars)
                 (let ((place (cdr (assoc x vars))))
                   (cond ((consp place) (special-read (second place)))
@@ -2230,10 +2250,11 @@ slots. Assign each ID before following any edge, including backedges."
          (fields (make-hash-table)))
     (labels ((constraint (slot)
                (let ((type (getf slot :type)))
+                 ;; Other slot types are declarations the writers leave
+                 ;; unchecked, as CLHS permits.
                  (unless (eq type t)
                    (or (and (octet-vector-type-p session type) :octet-vector)
-                       (target-fixnum-interval session type)
-                       (error "Unsupported structure slot type ~S" type)))))
+                       (target-fixnum-interval session type)))))
              (field (slot inherited)
                (let ((bounds (constraint slot)) (parent (cdr inherited)))
                  (when (and parent (not (equal bounds parent))

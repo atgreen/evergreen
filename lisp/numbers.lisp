@@ -51,12 +51,25 @@
       (setf value (logand mask (%draw state))))
     value))
 
+(defun %random-float (limit words)
+  ;; Scale a uniform draw of the format's significand width into
+  ;; [0, LIMIT). Rounding can reach LIMIT itself, which is excluded.
+  (%require (and (floatp limit) (> limit 0)))
+  (let* ((double (typep limit 'double-float))
+         (scale (if double 9007199254740992 16777216))
+         (value (* limit (/ (float (%bounded-random scale words) limit)
+                            (float scale limit)))))
+    (if (< value limit) value (float 0 limit))))
+
 (declaim (special *generator*))
 (defun %random (limit &optional state)
   ;; The target draws from *RANDOM-STATE*. The preview host keeps its
   ;; private generator, because it does not load integers.lisp.
   #+egcl
-  (%bounded-random limit (%random-state-words (or state (%default-random-state))))
+  (let ((words (%random-state-words (or state (%default-random-state)))))
+    (if (floatp limit)
+        (%random-float limit words)
+        (%bounded-random limit words)))
   #-egcl
   (progn
     (unless (and (boundp '*generator*) *generator*)
