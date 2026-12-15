@@ -3472,3 +3472,61 @@ resamples of paired after/before ratios with seed 2026.
 
 The large local gain only affects a small part of compilation. None
 of the four end-to-end intervals above resolves a change in time.
+
+### Emitting packed octets into EMG1
+
+Revision 01a7c74d7 packs finished sections in bulk. Earlier in the
+pipeline, ENCODE-METADATA pushes each byte of a packed literal or
+serialized Core vector individually. The resident writer now reserves
+room and copies payloads of 16 bytes or more in chunks up to 4096.
+SBCL still emits one octet at a time when hosting the cross-compiler.
+An exploratory unconditional bulk copy slowed 8-byte graphs by 4.4%
+in 21 pairs, motivating the cutoff.
+
+[encoding.py BEFORE AFTER](encoding.csv) on CPU 4 used 21 randomized
+pairs on Linux x86-64. Each graph has one octet vector, a fresh symbol
+dictionary and 13 bytes of framing. The timer includes graph creation
+from the vector, encoding and checks of the length and last byte.
+The vector is allocated once per batch of 1000 graphs (100 for 8193
+bytes). Medians below use microseconds per graph. Intervals here and
+below use the median paired after/before ratio and 10,000 percentile
+bootstrap resamples with seed 2026. Some tests and builds overlapped.
+
+| Payload bytes | Before µs | After µs | Paired ratio (95% interval) |
+|---|---:|---:|---:|
+| 8 | 3.95 | 3.91 | 1.006 (0.989–1.029) |
+| 16 | 4.08 | 3.95 | 0.991 (0.939–1.021) |
+| 64 | 5.77 | 3.99 | 0.680 (0.672–0.703) |
+| 512 | 18.61 | 4.12 | 0.218 (0.184–0.225) |
+| 8193 | 275.01 | 8.23 | 0.034 (0.028–0.037) |
+
+With mapping order controlled as above, build_pair.build produced
+identical normalized bytes for every one of 51 Babel files. Scanning
+the 779 EMG1 sections by node tag found 1,841 tag-12 records with
+1,435,156 payload bytes. The 1,064 records meeting the cutoff account
+for 1,432,309 of those bytes. The complete graphs occupy 3,239,117
+bytes. The wire format and action order are unchanged.
+
+Use compiler_cost.py BEFORE AFTER sbcl on CPU 4 for [simple functions](encoding-compile.csv)
+and add --loops for [extended LOOP](encoding-loops.csv), 21 triples
+each. [Babel](babel-encoding.csv) used babel_compare.py BEFORE AFTER
+on CPU 3, 11 triples with the original ports. Medians are in ms.
+
+| Request | Before | After | SBCL 2.6.10 | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 100 simple definitions | 18.88 | 19.44 | 17.57 | 1.009 (0.996–1.014) |
+| 100 LOOP definitions | 60.50 | 60.08 | 36.66 | 0.992 (0.928–1.111) |
+| Clean Babel | 3238 | 3180 | 2175 | 0.978 (0.902–1.133) |
+| Cached Babel | 252 | 254 | 180 | 0.996 (0.979–1.308) |
+
+All cached runs reused 51 files and the UTF-8 checks passed. All four
+end-to-end intervals include 1. [Three separate clean Babel CPU
+profiles](encoding-phases.csv) explain the limited scope of the win.
+Use the disposable instrument.py --cpu --request --compiler procedure
+above on the updated tree, CPU 5, with an empty home for every sample.
+Median process CPU was 3251 ms. The exclusive encoding timer covered
+102 ms across 779 sections, including the records written by other
+branches of the encoder. Building the graphs took another 165 ms.
+The largest measured phase was LOWER-SEED at 1039 ms, followed by
+the rest of PROCESS-SOURCE at 552 ms and T1 emission at 518 ms plus
+108 ms finishing objects. These diagnostic runs include timer overhead.

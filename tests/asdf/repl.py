@@ -841,6 +841,31 @@ egcl-fiber:*pinned-blocking-action*
 """)
     assert output[-1] == "(T 0 NIL 270 NIL T 299 2401)", output
 
+    # Check the exact EMG1 payload across the inline cutoff and copy
+    # boundaries, including the prefix already written before growth.
+    output = run("""(in-package :egcl.xc)
+(let ((w (session-world (resident-session))))
+  (loop for n in '(0 1 15 16 17 4095 4096 4097 8193)
+        collect
+        (let ((v (make-array n :element-type '(unsigned-byte 8))))
+          (dotimes (i n) (setf (aref v i) (logand (+ i 127) 255)))
+          (let* ((data (encode-metadata w v (make-hash-table :test #'equal)))
+                 (graph (vector v 37 v (make-array 32 :element-type '(unsigned-byte 8)
+                                                   :initial-element 241)))
+                 (wire (encode-metadata w graph (make-hash-table :test #'equal)))
+                 (nodes (decode-metadata nil wire 0 (length wire) (metadata-high-bytes)
+                                         (make-array 1 :adjustable t :fill-pointer 0)))
+                 (copy (materialize-literal w nodes t)))
+            (assert (eq (aref copy 0) (aref copy 2)))
+            (assert (equalp graph copy))
+            (fasl-checksum data)))))
+""")
+    checks = []
+    for n in (0, 1, 15, 16, 17, 4095, 4096, 4097, 8193):
+        record = b"EMG1" + (1).to_bytes(4, "little") + bytes([12]) + n.to_bytes(4, "little")
+        checks.append(str(zlib.adler32(record + bytes((i + 127) % 256 for i in range(n)))))
+    assert output[-1] == "(" + " ".join(checks) + ")", output
+
     # Exercise the adjustable encoder output without packing it first.
     output = run("""(in-package :egcl.xc)
 (let* ((w (session-world (resident-session)))

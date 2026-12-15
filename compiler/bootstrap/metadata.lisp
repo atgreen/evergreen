@@ -89,8 +89,14 @@
                      (:binary64 (octet 9) (uint a) (uint b))
                      (:complex (octet 10) (uint a) (uint b))
                      (:bits (octet 11) (uint (length a)) (map nil #'octet a))
-                     (:octets (octet 12) (uint (length a))
-                              (dotimes (i (length a)) (octet (aref a i))))
+                     (:octets
+                      (octet 12) (uint (length a))
+                      ;; Small load programs cost less to push directly.
+                      (cond
+                        #+egcl
+                        ((>= (length a) 16)
+                         (funcall (egcl-prim::library-helper "%APPEND-OCTETS") bytes a))
+                        (t (dotimes (i (length a)) (octet (aref a i))))))
                      (:table16 (octet 20) (octet a) (uint (length b))
                                (map nil #'short-word b))
                      (:table (octet (if narrow 16 13)) (octet a) (uint (length b))

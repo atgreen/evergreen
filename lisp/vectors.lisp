@@ -49,6 +49,32 @@
   ;; Displaced views need their offset, even when the storage is simple.
   (if (and (%vector-p v) (null (%vector-offset v))) (%vector-storage v) v))
 
+;; Private to the metadata encoder. The builder owns its packed storage
+;; and the literal graph has already rejected displaced octet sources.
+(defun %copy-packed-octets (out at source n)
+  (let ((i 0))
+    (loop until (eq i n) do
+      (let ((size (min 4096 (- n i))))
+        (%require (egcl-prim:copy-octets out (+ at i) source i size))
+        (incf i size)))))
+
+(defun %append-octets (builder source)
+  (let* ((at (%vector-fill builder)) (n (length source))
+         (end (+ at n)) (capacity (%vector-capacity builder))
+         (storage (%vector-storage builder)))
+    (when (> end capacity)
+      ;; Keep space for records following a large payload.
+      (%require (typep end '(integer 0 4294967293)))
+      (let* ((size (min 4294967293 (max (+ capacity capacity) (+ end 64))))
+             (next (make-array size :element-type '(unsigned-byte 8))))
+        (%copy-packed-octets next 0 storage at)
+        (setq storage next)))
+    (%copy-packed-octets storage at source n)
+    (when (> end capacity)
+      (setf (%vector-storage builder) storage
+            (%vector-capacity builder) (length storage)))
+    (setf (%vector-fill builder) end)))
+
 (defun %vectorp (v)
   (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
       (simple-bit-vector-p v) (typep v '(vector (unsigned-byte 8)))))
