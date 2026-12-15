@@ -600,7 +600,7 @@
         roots))))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-pair)
+                                    return-barriers inline-encoder osr-entries borrow-aggregate)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -860,7 +860,7 @@
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
          (x64-early-return ops (core-function-arity core) cfg schedule))
-       (when direct #'self-dispatch) return-roots result-registers borrow-pair))))
+       (when direct #'self-dispatch) return-roots result-registers borrow-aggregate))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. In particular no safepoint,
@@ -885,30 +885,52 @@
                         (mapcar (lambda (i) (cdr (assoc i fields))) (cddr op)))))
           (otherwise (return nil)))))))
 
-(defun emit-pair-reader (core definition allocation call fields)
+(defun vector-reader-summary (core width)
+  ;; Each home denotes the borrowed owner, a constant subscript or a
+  ;; projected field number. Only the last may leave the function.
+  (when (and core (eql 1 (core-function-arity core))
+             (not (core-function-minimum core)) (not (core-function-rest-p core)))
+    (let ((facts (make-array (core-function-homes core) :initial-element nil)))
+      (setf (aref facts 0) :owner)
+      (loop for (op . more) on (core-function-operations core) do
+        (case (second op)
+          (:copy (setf (aref facts (third op)) (aref facts (fourth op))))
+          (:constant (setf (aref facts (third op)) (list (fourth op))))
+          (:svref
+           (let ((index (aref facts (fifth op))))
+             (unless (and (eq :owner (aref facts (fourth op))) (consp index)
+                          (<= 0 (car index)) (< (car index) width))
+               (return nil))
+             (setf (aref facts (third op)) (car index))))
+          (:return
+           (let ((results (mapcar (lambda (h) (aref facts h)) (cddr op))))
+             (return (and (null more) (<= 1 (length results) 3)
+                          (every #'integerp results) results))))
+          (otherwise (return nil)))))))
+
+(defun emit-aggregate-reader (core definition allocation call fields)
   (let* ((site (first allocation)) (slot (fourth call))
          (borrow (or (cdr fields) (member (first call) (core-function-notinline core))))
-         (a (fourth allocation)) (d (fifth allocation))
+         (inputs (if (eq :cons (second allocation)) (cdddr allocation) (cddddr allocation)))
          (body (copy-core-function core))
          (miss (gensym)))
     ;; No original call arguments or effects occur between allocation
     ;; and dispatch. A miss can safely resume T1 at the constructor.
     (when borrow
       (when (>= (core-function-homes body) egcl.abi::+home-limit+)
-        (return-from emit-pair-reader nil))
+        (return-from emit-aggregate-reader nil))
       (incf (core-function-homes body)))
     (setf (core-function-operations body)
           (append (ldiff (core-function-operations core)
                          (member allocation (core-function-operations core)))
-                  (list (list site :inline-guard slot a d)
-                        (if borrow (list (first call) :forward-call nil slot a d)
-                            (list (first call) :return (if (eq :car (first fields)) a d))))))
+                  (list (list* site :inline-guard slot inputs)
+                        (if borrow (list* (first call) :forward-call nil slot inputs)
+                            (list (first call) :return (nth (first fields) inputs))))))
     (let* ((machine (build-assigned-machine body definition 1 :target :x64))
            (recipes (assignment-recipes (machine-function-assignment machine)))
            (recipe (gethash (list definition 1 site :before) recipes)))
-      (unless (and recipe (assoc a (frame-recipe-sources recipe))
-                   (assoc d (frame-recipe-sources recipe)))
-        (return-from emit-pair-reader nil))
+      (unless (and recipe (every (lambda (h) (assoc h (frame-recipe-sources recipe))) inputs))
+        (return-from emit-aggregate-reader nil))
       (flet ((guard (kind id c load store)
                (ecase kind
                  (:guard
@@ -931,23 +953,26 @@
                   (when borrow (funcall store (core-function-homes core) 11)))
                  (:stubs nil))))
         (emit-assigned-x64 machine :inline-encoder #'guard
-                           :borrow-pair (and borrow (core-function-homes core)))))))
+                           :borrow-aggregate (and borrow (cons (core-function-homes core) (second allocation))))))))
 
-(defun guarded-pair-reader (core definition resolve)
+(defun guarded-aggregate-reader (core definition resolve)
   ;; Only fixed-arity wrappers ending in a single global call. Prove
-  ;; that all intervening copies transfer the same fresh cons.
+  ;; that all intervening copies transfer the same fresh object.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
     (let (allocation aliases)
       (loop for (op . more) on (core-function-operations core) do
         (case (second op)
-          (:cons
-           (when allocation (return nil))
+          ((:cons :vector-call)
+           (when (or allocation
+                     (and (eq (second op) :vector-call)
+                          (not (and (eq (fourth op) :elements) (<= 1 (length (cddddr op)) 6)))))
+             (return nil))
            (setf allocation op aliases (list (third op))))
           (:copy
            (when allocation
              (unless (member (fourth op) aliases) (return nil))
              (push (third op) aliases)))
-          ((:nil :constant) (when allocation (return nil)))
+          ((:poll :nil :constant) (when allocation (return nil)))
           ((:call :save-call :forward-call)
            (return
              (when (and allocation (= (length (cddddr op)) 1)
@@ -957,9 +982,13 @@
                           (:call (and (= 1 (length more))
                                       (equal (cdar more) (list :return (third op)))))
                           (:save-call (and (= 1 (length more)) (eq :return-saved (second (car more)))))))
-               (let ((fields (pair-reader-summary (funcall resolve (1+ (fourth op)) 1))))
+               (let* ((reader (funcall resolve (1+ (fourth op)) 1))
+                      (fields (if (eq :cons (second allocation))
+                                  (mapcar (lambda (field) (if (eq :car field) 0 1))
+                                          (pair-reader-summary reader))
+                                  (vector-reader-summary reader (length (cddddr allocation))))))
                  (when (and fields (or (not (eq :call (second op))) (null (cdr fields))))
-                   (emit-pair-reader core definition allocation op fields))))))
+                   (emit-aggregate-reader core definition allocation op fields))))))
           (otherwise (return nil)))))))
 
 #+egcl
@@ -970,7 +999,7 @@
   (let ((core (linked-core definition revision)))
     (when core
       (when (= revision 1)
-        (let ((special (guarded-pair-reader core definition #'linked-core)))
+        (let ((special (guarded-aggregate-reader core definition #'linked-core)))
           (when special (return-from compile-linked-t2 (coerce special 'simple-vector)))))
       (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
         (let ((sites (and observations (make-hash-table))))

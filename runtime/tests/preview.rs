@@ -320,6 +320,28 @@ fn tiers_and_recovery() {
 }
 
 #[test]
+fn aggregate_projections() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/aggregate.lisp");
+    for tier in ["T1", "allocated"] {
+        checked_with_gc(
+            &["--tier", tier, "--entry", "main", "--script", file],
+            Ok("((1 2) (3 4) 6 8 (9 42))\n"),
+            true,
+        );
+        checked_with_gc(
+            &["--tier", tier, "--entry", "buffers", "--script", file],
+            Ok("65\n255\n19\n"),
+            true,
+        );
+        checked_with_gc(
+            &["--tier", tier, "--entry", "odd-width", "--script", file, "1", "2", "3", "4", "5"],
+            Ok("1\n5\n"),
+            true,
+        );
+    }
+}
+
+#[test]
 fn dynamic_extent_projections() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/extent.lisp");
     for tier in ["T1", "allocated"] {
@@ -380,11 +402,23 @@ fn materialize_on_escape() {
 #[cfg(target_arch = "x86_64")]
 fn automatic_borrowed_pair() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/borrow.lisp");
+    check_borrow(file, "heat", "promoted=BORROW ", "lea rdi,[rsp+1]");
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn automatic_borrowed_vector() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/aggregate.lisp");
+    check_borrow(file, "heat-vectors", "promoted=LEND ", "lea rdi,[rsp+7]");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn check_borrow(file: &str, entry: &str, promoted: &str, operand: &str) {
     let output = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
         .env("EGCL_DUMP_PROMOTIONS", "1")
         .env("EGCL_GC_STRESS", "0")
         .args([
-            "--tier", "auto", "--trace", "--entry", "heat", "--script", file, "3000", "--next",
+            "--tier", "auto", "--trace", "--entry", entry, "--script", file, "3000", "--next",
             "10",
         ])
         .output()
@@ -392,8 +426,8 @@ fn automatic_borrowed_pair() {
     let trace = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{trace}");
     assert_eq!(output.stdout, b"4498500\n45\n");
-    assert!(trace.contains("promoted=BORROW "), "{trace}");
-    assert!(trace.contains("lea rdi,[rsp+1]"), "{trace}");
+    assert!(trace.contains(promoted), "{trace}");
+    assert!(trace.contains(operand), "{trace}");
 }
 
 #[test]

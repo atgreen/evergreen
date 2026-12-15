@@ -1,0 +1,32 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun nested-fields (x y)
+  (let* ((v (vector (cons x y) (cons y x)))
+         (alias v))
+    (values (car (svref v 0)) (car (aref alias 1)))))
+
+(defun two-fields (v) (values (svref v 0) (svref v 1)))
+(defun lend (x y) (let ((v (vector x y))) (two-fields v)))
+(defun keep (x y) (vector x y))
+(defun change (x y)
+  (let ((v (vector x y)))
+    (setf (svref v 0) y)
+    (svref v 0)))
+(defun effects (x)
+  (let ((v (vector x (setq x 42)))) (values (svref v 0) (svref v 1))))
+(defun main ()
+  (list (multiple-value-list (nested-fields 1 2))
+        (multiple-value-list (lend 3 4))
+        (svref (keep 5 6) 1) (change 7 8)
+        (multiple-value-list (effects 9))))
+
+(defun edge-fields (v) (values (svref v 0) (svref v 4)))
+(defun odd-width (a b c d e) (edge-fields (vector a b c d e)))
+(defun buffers ()
+  (values (char-code (schar (make-string 4 :initial-element #\A) 2))
+          (aref (make-array 3 :element-type '(unsigned-byte 8) :initial-element 255) 1)
+          (svref (make-array 6 :initial-element 19) 4)))
+(defun heat-vectors (n)
+  (let ((sum 0))
+    (dotimes (i n sum) (setq sum (+ sum (lend i n))))))

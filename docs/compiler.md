@@ -255,6 +255,44 @@ EGCL_DUMP_PROMOTIONS=1 target/release/egcl-bootstrap --tier auto \
   --trace --entry heat --script tests/preview/borrow.lisp 3000 --next 10
 ```
 
+### Temporary vectors and nested fields
+
+In `tests/preview/aggregate.lisp`, NESTED-FIELDS constructs a vector
+containing two pairs and reads one field from each.
+
+```lisp
+(let* ((v (vector (cons x y) (cons y x)))
+       (alias v))
+  (values (car (svref v 0)) (car (aref alias 1))))
+```
+
+The shared Core pass checks every use of every alias. With stable
+element homes and constant in-bounds reads it replaces the accesses
+with copies, then repeats the analysis to expose child objects. It
+peels up to four vector layers before the pair pass. Argument effects
+and polls remain in order. Unknown indices, mutation, escaping aliases
+and loops prevent the rewrite. For fixed fills up to 1024 elements
+the pass also handles simple strings, bit vectors and octet vectors
+when the initializer is known valid. The limit bounds optimization
+eligibility and does not change the language's array size limit.
+
+On x86-64 a separate T2 path handles a real call to a one-argument
+reader using constant SVREF indices. For one to six VECTOR arguments
+it uses the same binding guard and pre-constructor exit as the pair
+reader. A single result can use a field directly. For multiple results
+or NOTINLINE, push the elements in reverse order, the tagged length
+and the normal header. Pad odd lengths before pushing any elements.
+The tagged address remains valid only through the proven leaf call.
+Strings and specialized vectors have no stack representation here.
+
+The x86-64 assigned body of NESTED-FIELDS shrank from 993 to 203 bytes
+relative to 924c8b657. A disposable instrumented release counted vector
+and buffer constructors at lowering and successful scalar replacements.
+Compiling Babel and its dependencies from source saw 71 sites and zero
+replacements. A cached load saw no constructors. Compiling the aggregate
+fixture in each process gave four replacements among nine sites.
+These are compile-time counts. They establish no Babel speedup.
+
 ### Pair-reader measurements
 
 On one x86-64 Linux machine, the loop in `borrow.lisp` took a median
