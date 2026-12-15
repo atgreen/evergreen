@@ -135,19 +135,22 @@ target names to preceding plans. No defaults run at definition time."
                   (push (if boa-p (positional-constructor ctor args slots)
                             (keyword-constructor ctor slots))
                         ctors))))
-            (list :name name :documentation doc :parent (car include) :storage storage
-                  :predicate (setting :predicate (lambda () (generated text "-P")))
-                  :copier (setting :copier (lambda () (generated "COPY-" text)))
-                  :constructors (nreverse ctors)
-                  :slots (loop for slot in slots for key = (getf slot :name)
-                               for index from 0
-                               for accessor = (if prefix
-                                                  (generated (string prefix) (symbol-name key))
-                                                  key)
-                               collect (let ((entry (copy-list slot)))
-                                         (setf (getf entry :index) index
-                                               (getf entry :accessor) accessor)
-                                         entry)))))))))
+            ;; Ordinary layouts have a fixed metadata record. Vector
+            ;; plans only live until their DEFUNs have been generated.
+            (append (when storage (list :storage storage))
+                    (list :name name :documentation doc :parent (car include)
+                          :predicate (setting :predicate (lambda () (generated text "-P")))
+                          :copier (setting :copier (lambda () (generated "COPY-" text)))
+                          :constructors (nreverse ctors)
+                          :slots (loop for slot in slots for key = (getf slot :name)
+                                       for index from 0
+                                       for accessor = (if prefix
+                                                          (generated (string prefix) (symbol-name key))
+                                                          key)
+                                       collect (let ((entry (copy-list slot)))
+                                                 (setf (getf entry :index) index
+                                                       (getf entry :accessor) accessor)
+                                                 entry))))))))))
 
 (defun structure-signature (plan)
   (cons (getf plan :parent)
