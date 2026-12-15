@@ -2103,6 +2103,9 @@
                          (:poll (let ((done (fresh-label)))
                                   (cold-poll done id)
                                   (mark-label c done)))
+                         (:words-double
+                          (emit-buffer-call c +exec-instance+ +double-layout+ (cdr operands) homes transfer)
+                          (store-home (first operands) 0))
                          (:vector-call
                           (assert (eq (second operands) :elements))
                           (emit-vector-call c :elements (cddr operands) homes bad-list transfer)

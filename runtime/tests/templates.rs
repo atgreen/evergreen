@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_double_recovery(&files);
     check_live_graph(&files);
     check_graph_exit(&files);
     check_downward_capture(&files);
@@ -714,6 +715,69 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_double_recovery(files: &HashMap<String, Vec<u8>>) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let mut w = Window::reserve(3).unwrap();
+    let body = |key: &str| verify(&files[key]).unwrap();
+    let read = w.install(body("D-READ")).unwrap();
+    w.bind(0, read).unwrap();
+    let base = w.install(body("D-PAIR")).unwrap();
+    let local = w.install(body("D-LOCAL")).unwrap();
+    let hot = w
+        .install_specialized(body("D-PAIR-HOT"), base, &[read])
+        .unwrap();
+    let direct = w
+        .install_specialized(body("D-LOCAL-HOT"), local, &[])
+        .unwrap();
+    // The cons cursor does not count boxed doubles. Check the actual
+    // fall-through code for the allocation helper as well.
+    let calls = |id| {
+        Decoder::new(64, w.text(id).unwrap(), DecoderOptions::NONE)
+            .into_iter()
+            .take_while(|i| i.mnemonic() != Mnemonic::Ret)
+            .filter(|i| i.mnemonic() == Mnemonic::Call)
+            .count()
+    };
+    assert!(calls(local) > 0);
+    assert_eq!((calls(direct), calls(hot)), (0, 0));
+    let bits = [
+        0_u64,
+        1,
+        0x8000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0xfff8_dead_beef_1234,
+        u64::MAX,
+    ];
+    let args = |v: u64| [(v as u32 as usize) << 1, ((v >> 32) as usize) << 1];
+    let escape = w.install(body("PAIR-ESCAPE")).unwrap();
+    for v in bits {
+        let words = args(v);
+        w.bind(0, read).unwrap();
+        let before = w.conses.nursery_bytes();
+        for (id, expected) in [(hot, words[1]), (direct, words[0])] {
+            let got = unsafe { w.invoke_values(id, &words, Some(&mut [])) }.unwrap();
+            assert_eq!(got, [expected]);
+            assert_eq!(w.last_deopts, 0);
+        }
+        assert_eq!(before, w.conses.nursery_bytes());
+        w.bind(0, escape).unwrap();
+        let mut pair = unsafe { w.invoke_values(hot, &words, Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 1);
+        w.conses.collect(&mut pair, false).unwrap();
+        let (a, b) = w.conses.fields(pair[0]).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(unsafe { egcl_runtime::data::double_bits(a) }, Some(v));
+    }
+    w.bind(0, read).unwrap();
+    for invalid in [[1 << 33, 0], [0, usize::MAX - 1], [0, w.conses.nil()]] {
+        for (slow, fast) in [(base, hot), (local, direct)] {
+            let error = unsafe { w.invoke_values(slow, &invalid, None) }.unwrap_err();
+            assert_eq!(unsafe { w.invoke_values(fast, &invalid, None) }, Err(error));
+        }
     }
 }
 

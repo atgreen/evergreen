@@ -450,6 +450,19 @@
                    ((1 :constant 1 2) (2 :svref 2 0 1) (3 :return 2))))
       (setf (core-function-operations reader) ops)
       (assert (null (guarded-graph-reader caller 2 #'resolve))))))
+(let* ((reader (test-core 1 3 '((1 :car 1 0) (2 :double-high 2 1) (3 :return 2))))
+       (caller (test-core 2 5 '((1 :poll) (2 :words-double 2 0 1)
+                                (3 :copy 3 2) (4 :cons 4 2 3) (5 :forward-call nil 0 4))))
+       (local (test-core 2 4 '((1 :poll) (2 :words-double 2 0 1)
+                               (3 :double-low 3 2) (4 :return 3)))))
+  (egcl.abi::save-test "D-READ" 1 1 1 3 (core-function-operations reader))
+  (egcl.abi::save-test "D-PAIR" 2 1 2 5 (core-function-operations caller))
+  (egcl.abi::save-test "D-LOCAL" 3 1 2 4 (core-function-operations local))
+  (flet ((resolve (id rev) (assert (= id rev 1)) reader))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "D-PAIR-HOT"
+               (guarded-aggregate-reader caller 2 #'resolve))
+    (save-body (pathname (second sb-ext:*posix-argv*)) "D-LOCAL-HOT"
+               (guarded-aggregate-reader local 3 #'resolve))))
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)
