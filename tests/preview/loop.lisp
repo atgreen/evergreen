@@ -14,6 +14,10 @@
        (loop for i from 1 to (progn (setf calls (+ calls 1)) 10) by 3 finally (return i))
        calls
        (loop for i downfrom 4 above 1 sum i)
+       (loop for i below 0 finally (return i))
+       (loop for i from 0 when (= i 2) do (loop-finish) finally (return i))
+       (loop for i below 3 for j = i then (+ i j) collect j)
+       (loop for i below 5 for x in (quote (a b)) finally (return i))
        (loop for x in '(1 2 3) for y = (+ x 1) collect y)
        (loop for i from 1 for x in '(1 2 3) when (eq i 2) return x)
        (loop for x across "abc" count x)

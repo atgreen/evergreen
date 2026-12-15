@@ -32,8 +32,8 @@ def sample_text(case, constants=False, loops=False):
     return (";" + payload + "\n") * 1024
 
 
-def measure(binary, order, constants=False, loops=False):
-    cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"] if binary == "sbcl" else [
+def measure(binary, order, constants=False, loops=False, *, sbcl=SBCL):
+    cmd = [*sbcl, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"] if binary == "sbcl" else [
         Path(binary).resolve()]
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "sample.lisp"

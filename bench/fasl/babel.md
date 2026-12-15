@@ -3367,3 +3367,61 @@ checked a UTF-8 round trip and each cached request reused all 51 files.
 
 Neither interval establishes a change in Babel time. The effect on
 extended LOOP compilation is much clearer than on these requests.
+
+### What SBCL compiles for LOOP
+
+On Linux x86-64 with SBCL 2.6.10-1.fc44, compare
+[LOOP expansion](https://github.com/sbcl/sbcl/blob/sbcl-2.6.10/src/code/loop.lisp)
+and [top-level compilation](https://github.com/sbcl/sbcl/blob/sbcl-2.6.10/src/compiler/main.lisp#L1485-L1518).
+For `(loop for i below n sum i)`, SBCL tests the bound, adds to
+the sum, increments I and jumps back. EGCL at 7c2d9db55 also buffers
+the next I, checks a first-pass flag and binds an unused accumulator
+helper. Moving the first arithmetic step to the end of the body
+removes all three for this case. A preceding body operation can
+change the order of effects, and AND drivers must step in parallel.
+Both keep the original stepping scheme.
+
+[Resident COMPILE-FILE](loop-step.csv) ran compiler_cost.py BEFORE
+AFTER sbcl --loops --pairs 21 on CPU 3. Times are medians in ms.
+Ratios are medians of paired after/before times with 95% percentile
+intervals from 10,000 bootstrap resamples (seed 2026). Separate medians
+can order differently from paired measurements. Tests ran concurrently.
+
+| Functions | Before | After | SBCL | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 0 | 0.222 | 0.222 | 0.033 | 0.984 (0.957–1.042) |
+| 1 | 0.982 | 1.050 | 0.828 | 0.925 (0.889–0.942) |
+| 20 | 15.98 | 13.84 | 8.04 | 0.857 (0.836–0.885) |
+| 100 | 70.31 | 60.70 | 36.13 | 0.863 (0.840–0.876) |
+
+The 100-function FASL shrank from 277,683 to 232,183 bytes. SBCL
+wrote 48,783 bytes. EGCL includes Core for subsequent optimization.
+
+In a separate untimed SBCL run, TRACE on SB-C::COMPILE-COMPONENT
+and SB-REGALLOC:PACK showed 105 calls each for 100 loop functions.
+Five components were top-level forms. Setting SB-C::TOP-LEVEL-LAMBDA-MAX
+to zero increased those counts to 200 and 100 respectively. The
+default threshold of 20 flushes when the pending list exceeds 20.
+The function bodies still go through optimization and register allocation.
+
+[SBCL control](sbcl-batch.csv) ran sbcl_batch.py on CPU 5 with 11
+randomized pairs per case, 100 definitions, the same timing harness
+and interval method, and tracing off. Some runs overlapped Babel.
+
+| Source | Threshold 0 ms | Default ms | Default / zero (95% interval) |
+|---|---:|---:|---:|
+| Simple functions | 22.43 | 18.35 | 0.818 (0.759–0.840) |
+| LOOP functions | 40.73 | 36.30 | 0.900 (0.623–0.912) |
+| Integer constants | 5.18 | 2.63 | 0.517 (0.508–0.522) |
+
+EGCL's FASL-ACTION already describes these definitions with load
+operations and encodes each action's metadata separately. The SBCL
+ratios measure the cost of its own initializer compilation strategy.
+
+[Babel](babel-loop-step.csv) ran babel_compare.py BEFORE AFTER on
+CPU 3 with 11 randomized triples and the original ports. Clean
+medians were 3357, 3246 and 2039 ms for before, after and SBCL.
+Cached medians were 247, 250 and 177 ms. The paired intervals
+include 1 for both clean (0.949, 0.907–1.014) and cached (0.996,
+0.672–1.038) requests. All cached loads reused 51 files and the
+UTF-8 checks passed. A Babel speedup remains unproven.

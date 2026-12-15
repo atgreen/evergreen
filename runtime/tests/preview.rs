@@ -2645,7 +2645,7 @@ fn restart_transfer_and_correctable_places() {
 fn compound_iteration() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/loop.lisp");
     let reference =
-        "(((1 10) (2 1) (3 2)) 13 1 9 (2 3 4) 2 3 (:ITEM :ITEM :ITEM) (1 2) 33 2 2 2)\n";
+        "(((1 10) (2 1) (3 2)) 13 1 9 0 2 (0 1 3) 2 (2 3 4) 2 3 (:ITEM :ITEM :ITEM) (1 2) 33 2 2 2)\n";
     for tier in ["T1", "allocated"] {
         run(
             &["--tier", tier, "--script", script],
