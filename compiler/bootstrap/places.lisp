@@ -190,7 +190,21 @@
               do (setf body (store-form s names source body)))
         `(let* (,@bindings (,result ,(first readers))) ,body)))))
 
+(defun ldb-expansion (s form env)
+  (destructuring-bind (op bytes place) form
+    (multiple-value-bind (vars forms stores writer reader) (target-place s place env)
+      ;; Evaluate the byte specifier first. Fetch the containing integer
+      ;; after the new value, which may itself change the other bits.
+      (let ((spec (gensym "BYTE")) (new (gensym "NEW")))
+        (values (cons spec vars) (cons bytes forms) (list new)
+                `(progn ,(store-form s stores
+                                     `(,(standard-name s "DPB") ,new ,spec ,reader) writer)
+                        ,new)
+                `(,op ,spec ,reader))))))
+
 (defun install-place-macros (s)
+  (setf (gethash (standard-name s "LDB") (session-place-expanders s))
+        (lambda (form env) (ldb-expansion s form env)))
   (setf (gethash (standard-name s "ROTATEF") (session-macros s))
         (lambda (form env) (expand-rotatef s (cdr form) env)))
   (dolist (name '("PSETF" "PSETQ"))
