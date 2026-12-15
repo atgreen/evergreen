@@ -384,6 +384,12 @@
                                  (3 :call 1 0 0) (4 :return 1)))
                 932 1))
 
+;; A call-free leaf needs dense homes only after an arithmetic miss.
+(let ((ops '((1 :add 3 0 0) (2 :return 1 3))))
+  (egcl.abi::save-test "ROOT-LEAF-T1" 957 1 2 5 ops)
+  (save-assigned "ROOT-LEAF-T2"
+                 (build-assigned-machine (test-core 2 5 ops) 957 1 :guard-fixnums t)))
+
 ;; A failed arithmetic guard resumes in a dense frame before the poll.
 (let ((ops '((1 :add 3 0 0) (2 :call 4 0 3) (3 :return 1 4))))
   (egcl.abi::save-test "ROOT-EXIT-T1" 931 1 2 7 ops)

@@ -14,15 +14,21 @@ import sys
 import tempfile
 import time
 
-source = Path(__file__).resolve().parents[2] / "tests/asdf/loop-worker.lisp"
-name = "loop-worker::accumulate-step"
+root = Path(__file__).resolve().parents[2]
+source = root / "tests/asdf/loop-worker.lisp"
 
 
-def sample(binary, n):
+def sample(binary, n, signal):
+    name = "loop-worker::signal-loop" if signal else "loop-worker::accumulate-step"
+    args_lisp = "7" if signal else "1 2"
+
+    def expected(count):
+        return 128 * count + 7 if signal else 2 * count + 1
+
     sbcl = binary == "sbcl"
     args = (["sbcl", "--noinform", "--no-sysinit", "--no-userinit", "--disable-debugger",
-             "--eval", "(require :asdf)", "--eval",
-             "(declaim (optimize (speed 3) (safety 1) (debug 0)))", "--load", str(source),
+             "--eval", "(declaim (optimize (speed 3) (safety 1) (debug 0)))",
+             "--load", str(root / "lisp/asdf.lisp"), "--load", str(source),
              "--script", "/dev/stdin"]
             if sbcl else [str(Path(binary).resolve())])
     with tempfile.TemporaryDirectory() as work:
@@ -44,21 +50,23 @@ def sample(binary, n):
                 return int(fields[11]) + int(fields[12])
 
             try:
-                assert call(f"({name} 20000 1 2)") == 40001
+                assert call(f"({name} 20000 {args_lisp})") == expected(20000)
                 tier = f"(egcl-ext:function-tier '{name})"
+                if signal:
+                    tier = f"(min {tier} (egcl-ext:function-tier 'uiop/launch-program::%signal-to-exit-code))"
                 if not sbcl:
                     deadline = time.monotonic() + 30
                     while call(tier) != 2:
                         if time.monotonic() > deadline:
                             raise TimeoutError("T2 promotion")
                         time.sleep(.01)
-                assert call(f"({name} 10000000 1 2)") == 20000001
+                assert call(f"({name} 10000000 {args_lisp})") == expected(10000000)
                 ticks = cpu()
                 start = time.monotonic_ns()
-                result = call(f"({name} {n} 1 2)")
+                result = call(f"({name} {n} {args_lisp})")
                 elapsed = time.monotonic_ns() - start
                 cpu_ms = (cpu() - ticks) * 1000 / os.sysconf("SC_CLK_TCK")
-                assert result == 2 * n + 1
+                assert result == expected(n)
                 if elapsed < 200_000_000:
                     raise ValueError("increase --iterations to measure at least 200 ms")
                 offset = size = ""
@@ -81,8 +89,11 @@ def main():
     parser.add_argument("baseline")
     parser.add_argument("candidate")
     parser.add_argument("--pairs", type=int, default=21)
-    parser.add_argument("--iterations", type=int, default=1_250_000_000)
+    parser.add_argument("--signal", action="store_true", help="measure the linked UIOP call loop")
+    parser.add_argument("--iterations", type=int)
     args = parser.parse_args()
+    if args.iterations is None:
+        args.iterations = 300_000_000 if args.signal else 1_250_000_000
     rng = random.Random(771)
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["pair", "version", "iterations", "result", "wall_ns", "cpu_ms",
@@ -93,7 +104,7 @@ def main():
         rng.shuffle(order)
         times = {}
         for label, binary in order:
-            row = sample(binary, args.iterations)
+            row = sample(binary, args.iterations, args.signal)
             times[label] = row[1]
             out.writerow([pair, label, args.iterations, *row])
             sys.stdout.flush()

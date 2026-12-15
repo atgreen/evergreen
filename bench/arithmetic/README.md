@@ -796,3 +796,48 @@ each placement. Allocation and hardware counters were not collected.
 Each row uses 21 randomized fresh-process pairs and 10,000 bootstrap
 resamples of the median paired ratio, seed 771. Both builds used the
 release runtime and the same instrumented Lisp image sources.
+
+## Linked arithmetic leaves
+
+Use the profile bundles and machine setup from the preceding experiment.
+The baseline is a643d0d19. For each measurement, the harness waits for
+both SIGNAL-LOOP and UIOP's %SIGNAL-TO-EXIT-CODE to reach T2, warms the
+loop, checks the result 38,400,000,007 and verifies both tiers again.
+
+```sh
+taskset -c 3 python3 bench/arithmetic/loop.py --signal /path/to/baseline target/release/egcl
+```
+
+Each timed request makes 300 million calls. The calling loop remains
+326 bytes. In the callee, two unused slots were cleared on every entry.
+T2 now clears the dead slot on the guard exit, after restoring the live
+argument and constant. The callee shrank from 152 to 143 bytes. The CSV
+reports the caller's size and entry offset. The placement experiment
+shifted both functions using the same installation change as above.
+
+| Entry mod 64 | Baseline median | Candidate median | Paired wall ratio (95% interval) |
+| --- | ---: | ---: | ---: |
+| [0](linked-leaf-0.csv) | 335.26 ms | 304.26 ms | 0.9097 [0.9042, 0.9195] |
+| [16](linked-leaf-16.csv) | 341.53 ms | 317.21 ms | 0.9255 [0.9174, 0.9436] |
+
+The 21 pairs per placement include outliers during other builds.
+The ratios compare each pair before taking the median. These results
+apply to this leaf-heavy workload. No allocation or hardware counters
+were collected.
+
+Three other experiments on the same baseline stayed out of the compiler.
+Rotating ACCUMULATE-STEP gave a ratio of 1.0016 [0.9966, 1.0038].
+Moving the poll callback outside the loop gave 1.0010 [0.9931, 1.0044].
+Together they gave 0.9970 [0.9955, 0.9985] at the default placement,
+too little evidence to change poll recovery layout. Forwarding the
+SIGNAL-LOOP callee result from RAX after the required stack write gave
+1.0083 [1.0003, 1.0233] and 1.0092 [0.9937, 1.0212] at offsets 0 and 16.
+
+In [21 additional pairs](linked-leaf-sbcl.csv), using `--signal sbcl`
+with the candidate as the second binary, SBCL 2.6.10 took 570.86 ms
+and EGCL took 306.34 ms (paired ratio 0.5378 [0.5307, 0.5407]).
+Both used the repository's ASDF 3.3.7 and undeclared loop source.
+SBCL used speed 3, safety 1 and debug 0. Its disassembly calls generic
+addition in %SIGNAL-TO-EXIT-CODE. The comparison includes the loop,
+dispatch and callee together. Only the EGCL before/after pairs above
+isolate the change in slot clearing.
