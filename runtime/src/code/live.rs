@@ -128,6 +128,7 @@ impl Live<'_> {
                 start,
                 len: text.len(),
                 version: publication::Version::new(Some(id), Vec::new()),
+                precompiled_t2: false,
                 specialized: true,
                 osr_baseline: Some(id),
                 revocation: None,

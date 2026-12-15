@@ -576,8 +576,13 @@ Primitive version 42 repurposes the execution offset 184 helper for
 text primitives. Mode 0 writes a diagnostic. Mode 1 copies the bare
 or qualified spelling of a symbol. Mode 2 counts a dynamic parse.
 Mode 3 records an unsupported control and starts the pending transfer.
-The native unit plan count is reserved and must be zero. Literal plans
-live in the normal traced literal graph.
+The former native unit plan count is zero for ordinary units. A saved
+file unit may instead use exactly `#x80000000` to identify an entire
+linked unit compiled with non-speculative T2. Other values are invalid.
+Literal plans live in the normal traced literal graph. The bit selects
+diagnostic and perf labels only. Each body still owns its original
+entry and has no speculative fallback. Newly installed helpers have
+their own tier information.
 
 Primitive version 44 extends layout 9 to six words including its header.
 The five traced slots hold immediate backing storage, fill pointer or

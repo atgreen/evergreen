@@ -7,10 +7,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 heat=0
+release=0
 bundle=0
 if [[ ${1:-} == --bundle ]]; then bundle=1; shift; fi
 if [[ ${1:-} == --profile ]]; then
     heat=1
+    shift
+fi
+if [[ ${1:-} == --release ]]; then
+    if (( !bundle || heat || $# != 1 )); then
+        echo "usage: $0 --bundle --release" >&2
+        exit 2
+    fi
+    release=1
     shift
 fi
 preload=()
@@ -26,6 +35,7 @@ elif [[ $heat == 1 && $# != 0 ]]; then
     exit 2
 fi
 image=${1:-build/compiler.cold}
+if (( release )); then image=build/release.cold; fi
 mkdir -p "$(dirname "$image")"
 # Same filesystem for atomic replacement of live private mappings.
 out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
@@ -36,11 +46,14 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
     compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
     compiler/front.lisp >"$out/base.lisp"
-cat "$out/base.lisp" compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr}.lisp \
+optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr}.lisp)
+cat "$out/base.lisp" "${optimizer[@]}" \
     compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \
     "$out/resident.lisp" >"$out/libraries.lisp"
-cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
+# Only the release builder needs the optimizer in its own cold image.
+if (( !release )); then optimizer=(); fi
+cat "$out/base.lisp" "${optimizer[@]}" "$out/libraries.lisp" compiler/repl.lisp \
     compiler/bootstrap/{helpers,cold,resident,fasl}.lisp >"$out/unit.lisp"
 # Preserve the exact expanded input for host-free rebuilds on request.
 if [[ -n ${2:-} ]]; then
@@ -68,13 +81,16 @@ if [[ $# == 0 || $bundle == 1 ]]; then
     } >"$work/repl.lisp"
     (
         cd "$work"
-        env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" \
+        env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" EGCL_IMAGE_T2="$release" \
             "$root/target/release/egcl-bootstrap" --cold-file "$image" repl.lisp
         # Mark only this private output as CLI-capable. Saved applications
         # still get every argument. Never patch Cargo's hard-linked binary.
         [[ $(tail -c 8 egcl-asdf) == EGCLAPP1 ]]
         printf EGCLREP1 | dd of=egcl-asdf bs=1 seek="$(($(stat -c %s egcl-asdf) - 8))" \
             conv=notrunc,fsync status=none
+        if (( release )); then
+            "$root/compiler/bootstrap/check-release.sh" ./egcl-asdf
+        fi
         mv -f egcl-asdf "$root/target/release/egcl"
     )
 fi

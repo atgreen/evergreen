@@ -34,8 +34,7 @@ rpmbuild. Run the following from the repository root.
 
 ```sh
 cargo fetch --locked
-compiler/bootstrap/build-cold.sh --bundle
-packaging/linux/build.sh
+make packages
 docker build -t egcl-rpmbuild - < packaging/linux/Containerfile
 docker run --rm --network=none \
   -v "$(realpath target/packages/*.src.rpm):/input.src.rpm:ro" \
@@ -43,6 +42,10 @@ docker run --rm --network=none \
 (cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
 packaging/linux/check.sh
 ```
+
+The x86-64 DEB requires a verified T2 release image. The x86-64 RPM
+rebuilds that image offline from source. Cross-target packages keep
+their existing build policies.
 
 The SRPM contains the spec, tracked sources and locked Cargo dependencies.
 The RPM build runs the SBCL bootstrap and checks the installed executable

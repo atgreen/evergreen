@@ -62,11 +62,24 @@
          (,(standard-name s "APPLY") (function ,entry) ,args)) nil t)
     run))
 
+(defun emit-release-body (core id)
+  (forward-result-calls core)
+  ;; The assigned frame also needs spill space above the Core homes.
+  (when (> (core-function-homes core) (ash egcl.abi::+home-limit+ -1))
+    (pack-local-homes core))
+  (let* ((machine (build-assigned-machine core id 1))
+         (spills (assignment-spill-count (machine-function-assignment machine))))
+    (when (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
+      (error "Release definition ~D needs ~D homes and ~D spills"
+             id (core-function-homes core) spills))
+    (emit-assigned-x64 machine)))
+
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition
   ;; immediately while its lexical and compile-time environment is active.
   (let ((unresolved nil) (slots (make-hash-table :test #'equal))
         (heat #+egcl (equal (egcl-ext:getenv "EGCL_T1_HEAT") "1") #-egcl nil)
+        (release #+egcl (equal (egcl-ext:getenv "EGCL_IMAGE_T2") "1") #-egcl nil)
         (archive nil)
         (names (make-array 8 :adjustable t :fill-pointer 0))
         (bodies (make-array 8 :adjustable t :fill-pointer 0))
@@ -350,15 +363,19 @@
         (when archive (setf (aref archive 1) (make-array (length names))))
         (let ((egcl.abi::*profile-t1* (when heat :arithmetic)))
           (dotimes (i (length names))
-            (setf (aref objects i)
-                  (coerce (emit-seed (aref bodies i) (1+ i) 1) 'simple-vector))
+            (let ((core (aref bodies i)))
+              (setf (aref objects i)
+                    (coerce (if release
+                                (emit-release-body core (1+ i))
+                                (emit-seed core (1+ i) 1))
+                            'simple-vector)))
             (when archive
               (setf (aref (aref archive 1) i) (pack-linked-core (aref bodies i))))
             (setf (aref bodies i) nil)))
         ;; Direct references can call a signaling stub, but a stub does
         ;; not establish a global function binding.
         (dolist (name unresolved) (remhash name slots))
-        (values objects start names slots)))))
+        (values objects start names slots release)))))
 
 #+egcl
 (defun cold-lambda (s stream)
@@ -370,7 +387,7 @@
     ;; file-mode library discovery and linking, including macro helpers.
     (cold-objects s stream nil nil form)))
 
-(defun cold-unit-fields (s objects entry names slots &optional (start 0))
+(defun cold-unit-fields (s objects entry names slots &optional (start 0) release)
   ;; Same wire order as PREVIEW-OUTPUT. Keep large byte vectors intact.
   ;; The driver writes words and length-prefixed UTF-8 strings or blobs.
   (let* ((w (session-world s)) (fields (make-array 256 :adjustable t :fill-pointer 0))
@@ -404,7 +421,8 @@
       (field (length (session-literal-roots s)))
       (field (ash (length edges) -1))
       (map nil #'field edges)
-      (field 0) ; reserved in the native unit header
+      ;; Keep obsolete external FORMAT plan counts invalid.
+      (field (if release #x80000000 0))
       (dotimes (i (length objects))
         (identity-fields (aref names i))
         (field 1) ; conservatively enable cons collection for file units
@@ -439,8 +457,9 @@
                  (*compile-file-truename* (and path (read-physical-path world package)))
                  (*features* (copy-list (world-features world))))
             (setf (world-feature-reader world) (lambda () *features*))
-            (multiple-value-bind (objects entry names slots) (cold-objects session input path package)
-              (cold-unit-fields session objects entry names slots)))
+            (multiple-value-bind (objects entry names slots release)
+                (cold-objects session input path package)
+              (cold-unit-fields session objects entry names slots 0 release)))
           (multiple-value-bind (objects entry names slots) (cold-lambda session input)
             (when (> (length objects) 1)
               (return-from main (cold-unit-fields session objects entry names slots)))

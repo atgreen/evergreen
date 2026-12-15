@@ -1122,6 +1122,7 @@ impl Window {
                 start: start + offset,
                 len,
                 osr_baseline: (osr && offset == 0).then_some(id + 1),
+                precompiled_t2: false,
                 specialized: baseline.is_some() && offset == 0,
                 version: publication::Version::new(
                     baseline.filter(|_| offset == 0),

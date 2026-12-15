@@ -238,7 +238,7 @@ pub(super) unsafe extern "C" fn access(
             && let Some(id) = arena.code.bodies.iter().rposition(matches)
         {
             if let Some(name) = text(query) {
-                arena.code.name_body(id, &name);
+                arena.code.name_body(id, &name, false);
                 return function;
             }
             &arena.code.bodies[..]
@@ -268,7 +268,7 @@ pub(super) unsafe extern "C" fn access(
             .unwrap_or(owner);
         return match query {
             0 => {
-                if current.specialized {
+                if current.specialized || current.precompiled_t2 {
                     4
                 } else {
                     2

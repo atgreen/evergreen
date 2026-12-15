@@ -20,6 +20,7 @@ tmp=$(mktemp -d "$out/.stage.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 
 if [[ $part != srpm ]]; then
+    compiler/bootstrap/check-release.sh "$bin"
     # Require the newest glibc symbol actually imported by the executable.
     glibc=$(readelf --version-info "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
     [[ $glibc ]]

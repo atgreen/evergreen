@@ -1,5 +1,51 @@
 # Precompile the linked image with T2
 
+## Supported x86-64 release build
+
+Use `make` and `make release` in separate clean checkouts of the same
+revision, after `cargo fetch --locked`. The release cold compiler includes
+the resident optimizer sources. Every linked definition goes through
+the assigned x86-64 T2 backend without profile assumptions. The builder
+publishes only after checking the restored ASDF, compiler, library and a
+new REPL definition. Later user code and FASLs keep the ordinary policy.
+The archived experiments below use an older build script and source patch.
+
+The two builds on Linux x86-64 produced 7,622 linked definitions with
+identical ordered names and entry index. The T1 executable took 40,848,752
+bytes and the T2 executable took 40,447,968. The T2 image changed 6,720
+native objects, including 762 of 805 names in packages starting with
+ASDF or UIOP. Identical object bytes are possible across tiers.
+`python3 tests/asdf/diagnostics.py --release` also checked 7,622 T2
+perf labels followed by dynamically compiled code.
+
+Run from a checkout with the pinned ports, using absolute executable paths
+in T1 and T2. SBCL was 2.6.10. The default cache is private to each trial.
+
+```sh
+taskset -c 4 python3 bench/fasl/compiler_cost.py "$T1" "$T2" sbcl --pairs 21 --loops
+taskset -c 3 python3 bench/fasl/babel_compare.py "$T1" "$T2" --samples 21
+```
+
+[LOOP compilation](release-loops.csv) uses binary IDs in argument order.
+[Babel](release-babel.csv) uses before for T1 and after for T2. Times
+are medians in ms. The last column gives median paired T2/T1 ratios
+with 95% percentile intervals from 10,000 bootstrap resamples per row
+using Python Random(2026).
+
+| Request | T1 | T2 | SBCL | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Empty file | 0.126 | 0.119 | 0.031 | 0.944 (0.930–0.960) |
+| 1 LOOP | 0.740 | 0.674 | 0.569 | 0.918 (0.909–0.946) |
+| 20 LOOPs | 12.006 | 11.109 | 7.952 | 0.912 (0.897–0.929) |
+| 100 LOOPs | 52.233 | 47.209 | 36.042 | 0.892 (0.887–0.907) |
+| Clean Babel | 2617.7 | 2404.9 | 1810.7 | 0.918 (0.916–0.923) |
+| Cached Babel | 246.7 | 228.0 | 176.8 | 0.915 (0.909–0.931) |
+
+All cached runs reused 51 files and every UTF-8 check passed. Both
+Babel intervals favor T2. SBCL remains faster on both requests.
+
+## Historical profile selection experiment
+
 Use a disposable Linux x86-64 archive. The opt-in builder makes the same
 SSA compiler available in the build process as in the saved REPL.
 Prepare the pinned Babel ports as in [babel.md](babel.md). From the root
