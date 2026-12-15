@@ -57,13 +57,16 @@
           (copy-code-prefix next 0 bytes (pc code))
           (setf (body-code-bytes code) next)))))
 
-(defun append-octets (code bytes)
-  (let* ((at (pc code)) (end (+ at (length bytes))) (out (reserve-code code end)))
-    (dolist (b bytes)
-      (setf (aref out at) b)
-      (incf at))
-    (setf (body-code-cursor code) end)
-    nil))
+;; Keep traversal visible in the two dynamic-extent callers. Evaluate
+;; both forms before introducing any of the loop's local variables.
+(defmacro append-octets (destination elements)
+  `(let ((code ,destination) (bytes ,elements))
+     (let* ((at (pc code)) (end (+ at (length bytes))) (out (reserve-code code end)))
+       (dolist (b bytes)
+         (setf (aref out at) b)
+         (incf at))
+       (setf (body-code-cursor code) end)
+       nil)))
 
 (defun octets (code &rest bytes)
   (declare (dynamic-extent bytes))
@@ -1369,6 +1372,33 @@
     (octets-4 c #x48 #x83 #xc0 +list-tag+)
     (funcall store-home dst 0)))
 
+(defconstant +stack-rest-limit+ 12)
+
+(defun emit-rest-cons (c id operands exhausted branch poll load store homes maximum)
+  ;; The packet contains exactly max(0, argc - maximum) rest arguments.
+  ;; Decide from the immutable raw count, so the entire spine uses one
+  ;; storage class. The first cell is the lowest addressed pair.
+  (destructuring-bind (dst item tail) operands
+    (let ((heap (fresh-label)) (ready (fresh-label)) (done (fresh-label)))
+      (octets c #x48 #x81 #x3c #x24)
+      (little c (+ maximum +stack-rest-limit+) 4)
+      (funcall branch #x87 heap)
+      (funcall load 2 tail)
+      (octets c #x48 #x8d #x42 +alignment+) ; lea rax,[rdx+16]
+      (octets c #x49 #x3b #x57 +exec-nil+)
+      (funcall branch #x85 ready)
+      (octets c #x48 #x8d #x85)
+      (little c (- +list-tag+ (* homes +word+)) 4)
+      (mark-label c ready)
+      (octets c #x48 #x89 #x50 (- +cdr-offset+ +list-tag+))
+      (funcall load 2 item)
+      (octets c #x48 #x89 #x50 (- 256 +list-tag+))
+      (funcall store dst 0)
+      (funcall branch nil done)
+      (mark-label c heap)
+      (emit-heap-cons c id operands exhausted branch poll load store)
+      (mark-label c done))))
+
 (defun emit-borrowed-argument (c kind width args)
   ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
@@ -1395,7 +1425,7 @@
 
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots result-registers borrow-aggregate)
+                        self-dispatch return-roots result-registers borrow-aggregate stack-rest-site)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1405,6 +1435,10 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
+  (when stack-rest-site
+    (assert (and minimum rest-p (not return-roots)))
+    (let ((total (+ homes (mod homes 2) (* 2 +stack-rest-limit+))))
+      (if (<= total +home-limit+) (setf homes total) (setf stack-rest-site nil))))
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
@@ -1651,7 +1685,10 @@
             ((:cons-ref :check-end :car :cdr :require-cons)
              (emit-list-access c op operands bad-list bad-arity #'branch #'load-home #'store-home))
             (:cons
-             (emit-heap-cons c id operands exhausted #'branch #'poll #'load-home #'store-home))
+             (if (eql id stack-rest-site)
+                 (emit-rest-cons c id operands exhausted #'branch #'poll #'load-home #'store-home
+                                 homes (1- arity))
+                 (emit-heap-cons c id operands exhausted #'branch #'poll #'load-home #'store-home)))
             (:numeric-failure (branch nil bad-number))
             ((:real-compare :rational-divide :rational-numerator :rational-denominator)
              (let* ((dst (first operands)) (lhs (second operands))

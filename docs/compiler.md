@@ -207,6 +207,32 @@ second escape site, mutable alias or unsupported observer prevents
 this transformation. A terminal call with local landing pads also
 keeps the heap allocation.
 
+### Bounded rest lists in the x86-64 compiler
+
+After direct projections, a remaining `&rest` list declared
+`dynamic-extent` can use a fixed area at the bottom of a tagged frame.
+The compiler follows all copies and suffixes, including loop-carried
+cursors. Only traversal, type checks, length and field reads are safe.
+A returned tail, mutation, capture or unknown call keeps the heap path.
+APPEND-OCTETS expands inside OCTETS and the local EMIT function so the
+compiler can check their traversals without assuming a global binding
+will remain unchanged.
+
+The unprofiled T1 seed compiler and frozen T2 emitter use this proof
+before serialization. Linked Core reloaded for tier changes, OSR pairs
+and profiled entries retain the ordinary representation. The original
+argument count stays outside the tagged range. Up to 12 surplus
+arguments use 192 bytes of initialized pair storage, plus alignment
+padding if necessary. Larger calls use the original heap loop for the
+whole list. The walker traces every CAR and CDR across calls and polls.
+Both return and nonlocal exit discard the area with its owning frame.
+
+An instrumented T1 rebuild of a fixed compiler input recorded 1,063,994
+stack cells in OCTETS and 413,595 in the local emitter. A separate
+four-pair comparison on CPU 4 with the same compiler source and identical
+output measured median invocation CPU times of 6,074 ms with heap lists
+and 6,152 ms with stack lists. This is an allocation saving only.
+
 ### Guarded pair readers on x86-64
 
 `tests/preview/borrow.lisp` contains this example.

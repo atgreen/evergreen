@@ -72,7 +72,7 @@
     (when (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
       (error "Release definition ~D needs ~D homes and ~D spills"
              id (core-function-homes core) spills))
-    (emit-assigned-x64 machine)))
+    (emit-assigned-x64 machine :stack-rest-site (core-function-stack-rest-site core))))
 
 (defun cold-objects (s stream &optional path truename lambda-form)
   ;; Assign linkage slots at first reference. Process each definition

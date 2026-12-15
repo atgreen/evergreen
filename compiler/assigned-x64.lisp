@@ -600,7 +600,7 @@
         roots))))
 
 (defun emit-assigned-x64 (machine &key (layout (x64-entry-layout machine)) force-exit self-sites
-                                    return-barriers inline-encoder osr-entries borrow-aggregate)
+                                    return-barriers inline-encoder osr-entries borrow-aggregate stack-rest-site)
   (assert (eq :x64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -865,7 +865,7 @@
        (unless (or checks force-exit return-barriers inline-encoder osr-entries
                    (core-function-minimum core) egcl.abi::*profile-t1*)
          (x64-early-return ops (core-function-arity core) cfg schedule))
-       (when direct #'self-dispatch) return-roots result-registers borrow-aggregate))))
+       (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair

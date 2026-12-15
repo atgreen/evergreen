@@ -326,6 +326,27 @@
 (egcl.abi::save-test "ROOTED-CLOSURE" 612 1 1 3
                      '((1 :function 1 2) (2 :closure 2 1 0) (3 :return 2)))
 
+(let* ((session (new-session)) (world (session-world session)))
+  (with-input-from-string (source "
+    (defun last-local (x &rest xs)
+      (declare (dynamic-extent xs))
+      (tagbody next (if xs (progn (setq x (car xs) xs (cdr xs)) (go next)) nil)) x)
+    (defun escape-local (&rest xs)
+      (declare (dynamic-extent xs))
+      (let ((alias xs)) alias))
+    (defun unknown-local (&rest xs)
+      (declare (dynamic-extent xs))
+      (sink xs))")
+    (let* ((slots (list (cons (target-symbol world nil "SINK") 0)))
+           (core (lower-seed session (read-target world source) slots))
+           (site (core-function-stack-rest-site core)))
+      (assert site)
+      (assert (null (core-function-stack-rest-site (lower-seed session (read-target world source) slots))))
+      (assert (null (core-function-stack-rest-site (lower-seed session (read-target world source) slots))))
+      (save-body (pathname (second sb-ext:*posix-argv*)) "LOCAL-REST" (emit-seed core 1 1))
+      (save-body (pathname (second sb-ext:*posix-argv*)) "LOCAL-REST-T2"
+                 (emit-assigned-x64 (build-assigned-machine core 1 1) :stack-rest-site site)))))
+
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)
