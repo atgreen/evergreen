@@ -365,8 +365,13 @@ image with empty input. The stepped REPL yields after initialization,
 before reading the first form, using the same resume value as an input
 boundary. It cannot yield with an active thread team. Lazy mode skips
 live promotion during that setup invocation. No ordinary boundary job
-is submitted at this first yield. Cumulative diagnostic counters still
-include initialization. Use `EGCL_WORKER_START=eager` for a prestarted
+is submitted at this first yield. On that first return, reset entry and
+backedge heat in the saved image and helper arena. This restarts the
+generated checkpoint cadence as well as the boundary thresholds. The
+word at byte 4 in each unsampled counter stores prior heat. Sampled sites
+still use that word for their next sample. Tag feedback is retained.
+FUNCTION-INVOKE-COUNT and final T1 diagnostics include initialization
+and saturate at the same 32-bit limit. Use `EGCL_WORKER_START=eager` for a prestarted
 worker, including live admission during setup. Unprofiled release builds
 do not use this worker.
 
@@ -563,10 +568,16 @@ candidates for a particular workload. A missing name, mismatched
 definition or revision, or exhausted call forecast gives no live entry
 job. Retrain after changing the image or workload.
 
-The EGCL-ENTRY-1 header precedes tab-separated definition, revision,
+The EGCL-ENTRY-2 header precedes tab-separated definition, revision,
 mean T1 entries, summed exclusive samples, summed inclusive samples and
-qualified name. The training process records user cycles over LOAD only.
-Entry totals cover the process, including startup and a UTF-8 check.
+qualified name. Regenerate old EGCL-ENTRY-1 files with train_entries.py.
+Those forecasts included setup calls and are incompatible with the new
+counter origin. The trainer uses EGCL_PROFILE_WORKLOAD=2 in a T1-only
+profiled REPL. This one-based index selects a complete input boundary.
+The second input loads Babel. The readiness check and final UTF-8 test
+contribute no calls to the T1-work rows. Perf is enabled around LOAD
+only. During normal adaptive use, counts accumulate from the end of
+setup, so other user inputs before LOAD can still affect the forecast.
 Exclusive samples charge the interrupted PC. Inclusive samples also
 count each named caller at most once per stack, limited by frame-pointer
 coverage. Ambiguous names are skipped. Only exclusive samples drive
@@ -641,6 +652,40 @@ running in T2. The largest runtime symbol was Objects::write with
 thread nor the cost of application startup appears in these shares.
 The worker can still affect coverage by finishing too late to promote
 an entry while it is useful.
+
+#### Workload-only call counts (eg2-n4lj)
+
+Compare d19605d38 and the updated profiled bundle on Linux x86-64
+CPUs 6 and 7. Train each separately on four cached loads and alternate
+the order across ten [pairs](../bench/fasl/workload-heat.csv). Each
+binary used its own 51-file cache and passed the UTF-8 round trip.
+The figures below are calls per process in the old training profile,
+calls per LOAD in the new one and total exclusive samples in the new
+profile. The benchmark uses a private HOME and a minimal environment.
+The startup counts from an interactive checkout need not match it.
+
+| Function | Process | LOAD | Samples |
+|---|---:|---:|---:|
+| %FIND-ENTRY | 251669 | 204816 | 394 |
+| %EQUAL-HASH | 162314 | 122761 | 269 |
+| %EQL | 803056 | 696652 | 83 |
+| CHECK-FASL-CORE | 779 | 779 | 294 |
+| MATERIALIZE-LITERAL | 779 | 779 | 150 |
+| DECODE-METADATA | 779 | 779 | 137 |
+
+The ranked live entry path excludes EGCL.* names (891 of 5365
+exclusive samples in the training rows). A further 1726 samples
+belonged to functions with at most 49,152 calls. Even with an idle
+worker, a request at the second notification needs a third notification
+to publish and another call to benefit. These are limits on live
+entry promotion alone. OSR is a separate mechanism. The three loader
+functions above are tracked in eg2-2sg2.
+
+Median cached LOAD went from 416.08 to 413.50 ms. Median paired
+new/old ratio was 0.989 with a 95% percentile bootstrap interval of
+[0.985, 1.003] over 10,000 paired resamples. Four separate perf runs
+per version attributed 184/12,296 and 190/12,336 owner samples to live
+T2. Neither speed nor T2 coverage improved convincingly.
 
 ### Resident OSR target generation
 

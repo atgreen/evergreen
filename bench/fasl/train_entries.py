@@ -60,9 +60,11 @@ def train(binary, home, event, samples):
             log.seek(0)
             for line in log:
                 row = line.rstrip().split("\t")
-                if row[0] == "T1" and row[4] == "entry":
-                    calls[row[1], row[2], row[6].strip('"')] += int(row[5])
-    print("EGCL-ENTRY-1")
+                if row[0] == "T1-work":
+                    calls[row[1], row[2], row[4].strip('"')] += int(row[3])
+    if not calls:
+        raise ValueError("No workload counts. Rebuild the profiled REPL.")
+    print("EGCL-ENTRY-2")
     for (definition, revision, name), count in sorted(calls.items()):
         if own[name] and count >= samples and "::" in name:
             print(definition, revision, count // samples, own[name], total[name], name, sep="\t")
