@@ -230,6 +230,15 @@ with tempfile.TemporaryDirectory() as directory:
 (handler-case (octet 256) (type-error (c) (type-error-expected-type c)))
 """) == ["T", "255", "(UNSIGNED-BYTE 8)"]
 
+    assert run("""
+(defmethod vector-kind ((x t)) :other)
+(defmethod vector-kind ((x vector)) :vector)
+(defmethod vector-kind ((x string)) :string)
+(list (vector-kind (make-array 3 :element-type '(unsigned-byte 8)))
+      (vector-kind (make-array 2 :element-type 'double-float))
+      (vector-kind #*01) (vector-kind "abc") (vector-kind 5))
+""")[-1] == "(:VECTOR :VECTOR :VECTOR :STRING :OTHER)"
+
     # A library extending REINITIALIZE-INSTANCE must not displace the
     # standard primary used by ASDF through a quoted function designator.
     reinit = run("""(defclass record-a () ((x :initarg :x :accessor record-x)))
