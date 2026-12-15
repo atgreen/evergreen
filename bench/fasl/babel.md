@@ -1,5 +1,8 @@
 # Babel loading and compilation on Linux x86-64
 
+See the [empty-cache compiler profile](#empty-cache-compiler-profile)
+for user-cycle samples from the bundled REPL.
+
 Use the [pinned ports](../../tests/asdf/README.md#babel-in-the-saved-repl)
 and a release build. Each command measures one empty-cache build
 followed by five fresh-process loads of those same 51 FASLs. The driver
@@ -2209,3 +2212,55 @@ With the controlled mapping order above, build_pair.py verified
 all 51 native files after normalizing only the compiler fingerprint.
 The two fresh loads took 9.61 and 7.18 seconds. This single pair
 checks output equivalence and cannot establish a speedup on its own.
+
+## Empty-cache compiler profile
+
+On Linux x86-64, Intel Core Ultra 7 255H, CPU 3, revision `8f1186b1c`,
+the [three timing rounds](babel-times-255h.csv) gave these median wall
+times. Each round ran the default EGCL build first, then SBCL 2.6.10.
+Each implementation used a private empty HOME and loaded the resulting
+51 files in a second process. Both verified the UTF-8 round trip.
+
+| ASDF request | EGCL | SBCL |
+|---|---:|---:|
+| Build dependencies and Babel, then load | 11,837 ms | 2,985 ms |
+| Load cached files | 582 ms | 295 ms |
+
+These observations on a shared host describe the whole request. Startup
+and the conversion check are outside the timer. Reader conditionals differ
+between systems. This is a small fixed-order comparison and cannot measure
+the cost of template emission alone.
+
+In [three separate empty-cache profiles](babel-cold-255h.csv), perf
+recorded 182,470 user-cycle samples between ASDF readiness and the reply
+to LOAD-SYSTEM. The profiler takes one sample per 500,003 user cycles.
+The table groups by the sampled instruction, with no caller attribution.
+
+| Exclusive sample group | Share |
+|---|---:|
+| All resident EGCL-HASH functions | 13.5% |
+| Runtime code::packets helpers, including argument handling | 11.3% |
+| Runtime control::control | 8.8% |
+| Objects::write | 7.0% |
+| Runtime poll and team::schedule | 6.0% |
+| EGCL.ABI::EMIT-BASELINE itself | 0.9% |
+
+The two hottest named Lisp functions were %FIND-ENTRY (4.2%) and
+%EQUAL-HASH (3.3%). Both are included in the hash row. A separate
+startup jitdump showed T1 bodies of 4,223 and 2,920 bytes respectively.
+Time in callees, including helper functions used during emission, is
+charged to those callees. The small exclusive share of EMIT-BASELINE
+therefore does not contradict the inclusive emission timings above.
+The poll samples include checks when no workers are active.
+
+The profiler names only resident ranges present before the request.
+Anonymous and newly loaded code may remain unidentified. Restricting
+attribution this way avoids assigning earlier samples to later code.
+Run after setting up the pinned ports from the introduction.
+
+```sh
+make
+taskset -c 3 python3 bench/fasl/request_samples.py . --cold --samples 3 >build/cold.csv
+taskset -c 3 python3 bench/fasl/babel.py --samples 1 target/release/egcl
+taskset -c 3 python3 bench/fasl/babel.py --samples 1 sbcl
+```
