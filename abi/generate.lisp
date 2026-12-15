@@ -55,7 +55,9 @@
           (format out "(defpackage #:egcl.abi (:use #:cl))~%(in-package #:egcl.abi)~%")
           ;; The architecture a cold image's resident compiler targets.
           ;; A cross build sets it after loading this file.
-          (format out "(defvar *target-architecture* :x86-64)~%"))
+          (format out "(defvar *target-architecture* :x86-64)~%")
+          ;; :ANDROID for a bionic runtime, which also keeps :LINUX.
+          (format out "(defvar *target-os* :linux)~%"))
         (loop for (name . value) in items
               for id = (substitute #\_ #\- name)
               do (cond ((string= file "abi.lisp")

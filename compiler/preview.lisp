@@ -33,8 +33,10 @@
       (process-source session input))))
 
 (defparameter *preview-features*
-  (list :egcl :common-lisp :unix :linux egcl.abi::*target-feature* :64-bit
-        egcl.abi::*target-byte-order*))
+  ;; Android keeps :LINUX for the kernel and adds :ANDROID for bionic.
+  (append (list :egcl :common-lisp :unix :linux)
+          (when (eq egcl.abi::*target-os* :android) (list :android))
+          (list egcl.abi::*target-feature* :64-bit egcl.abi::*target-byte-order*)))
 
 (defun install-preview-helpers (s)
   (install-package-helpers s)
