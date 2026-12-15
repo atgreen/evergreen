@@ -33,7 +33,7 @@
               (first (gensym "LOOP-FIRST")) (accumulators nil)
               (result nil) (boolean-result-p nil)
               (pending nil) (checks nil) (parallel nil) (it nil)
-              (numeric-vars nil))
+              (numeric-vars nil) (drivers 0) (leading-step nil))
           (labels
               ((take ()
                  (unless remaining (error "Missing operand in LOOP: ~S" clauses))
@@ -112,7 +112,8 @@
                        (bind var (if (eq family :sum)
                                      (if (subtypep type 'float) (coerce 0 type) 0)
                                      nil))
-                       (bind aux (if (eq family :list) '(list nil) nil))
+                       (unless (eq family :sum)
+                         (bind aux (if (eq family :list) '(list nil) nil)))
                        ;; A list collector keeps its tail separately from the
                        ;; visible result, so references to that result stay live.
                        (let ((tail (when (eq family :list)
@@ -188,6 +189,7 @@
                                       (return-from ,block-name nil))))))
                      (t (error "Unsupported LOOP action ~S" clause)))))
                (driver ()
+                 (incf drivers)
                  (let* ((var (take)) (type (read-type)) (mode (%loop-key (take))))
                    (cond
                      ((equal mode "BEING")
@@ -292,7 +294,13 @@
                                (when (member option '("ABOVE" "DOWNTO") :test #'equal)
                                  (setq down t))))))
                         (bind var start)
-                        (assign var `(if ,first ,var (,(if down '- '+) ,var ,stride)))
+                        ;; A leading arithmetic driver already has its initial
+                        ;; value. Step it on the back edge, before any other
+                        ;; driver runs again. AND needs simultaneous stores.
+                        (let ((step `(,(if down '- '+) ,var ,stride)))
+                          (if (and (= drivers 1) (null body) (not (at "AND")))
+                              (setq leading-step `(setq ,var ,step))
+                              (assign var `(if ,first ,var ,step))))
                         (when boundary
                           (let ((comparison (cond ((equal boundary "BELOW") '>=)
                                                   ((equal boundary "ABOVE") '<=)
@@ -356,14 +364,18 @@
                 ((at "INITIALLY") (take) (setq initially (append initially (forms))))
                 ((at "FINALLY") (take) (setq finally (append finally (forms))))
                 (t (emit (action)))))
-            (let ((execution
+            (let* ((flag (unless (and leading-step (= drivers 1)) first))
+                   (execution
                     `(macrolet ((,(standard-name s "LOOP-FINISH") () '(go ,end)))
                        ,@initially
-                       (tagbody ,top ,@(nreverse body) (setq ,first nil) (go ,top) ,end)
+                       (tagbody ,top ,@(nreverse body)
+                         ,@(when flag `((setq ,flag nil)))
+                         ,@(when leading-step (list leading-step))
+                         (go ,top) ,end)
                        ,@finally
                        ,result)))
               `(block ,block-name
-                 (let* ((,first t) ,@(nreverse bindings)) ,execution))))))))
+                 (let* (,@(when flag `((,flag t))) ,@(nreverse bindings)) ,execution))))))))
 
 (defun target-loop-form (s clauses expansion)
   ;; Translate only generated syntax. In particular a source expression
