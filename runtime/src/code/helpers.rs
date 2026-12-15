@@ -206,9 +206,13 @@ impl Window {
     /// The arena and all its callables live until this window is dropped.
     pub fn enable_compiler(&mut self) -> Result<(), LoadError> {
         if self.helpers.is_none() {
+            // Helper windows have no symbol or literal arrays after the
+            // slots. Leave the rest of the prefix inaccessible until used.
+            let mut code = Window::reserve(protection_granule() / size_of::<AtomicUsize>())?;
+            code.next = POOL_BYTES;
             self.helpers = Some(Box::new(Arena {
                 preflight: Preflight::default(),
-                code: Window::reserve(65536)?,
+                code,
                 functions: Default::default(),
                 used: 0,
                 recording: None,
@@ -220,7 +224,34 @@ impl Window {
     }
 }
 
+// Reserve 64 MiB of the existing near-code window for helper roots.
+// Published instructions address slots directly, so their base must
+// never move. The rest of the window remains available for RX bodies.
+const POOL_BYTES: usize = 64 << 20;
+
 impl Arena {
+    fn grow_pool(&mut self) -> Result<(), LoadError> {
+        let code = &mut self.code;
+        let limit = POOL_BYTES / size_of::<AtomicUsize>();
+        if code.slots >= limit {
+            return Err(LoadError::Memory);
+        }
+        let extra = code.slots.min(limit - code.slots);
+        code.epochs
+            .try_reserve_exact(extra)
+            .map_err(|_| LoadError::Memory)?;
+        // Both ends are multiples of the native protection granule.
+        code.protect(
+            code.slots * size_of::<AtomicUsize>(),
+            extra * size_of::<AtomicUsize>(),
+            RW,
+        )?;
+        code.epochs
+            .resize_with(code.slots + extra, Default::default);
+        code.slots += extra;
+        Ok(())
+    }
+
     pub(super) fn update_roots(&self, pc: usize, values: &[usize]) {
         if pc.wrapping_sub(self.code.base.as_ptr().addr()) < self.code.next {
             self.collections.set(self.collections.get() + 1);
@@ -356,6 +387,9 @@ impl Arena {
                 } else {
                     0
                 };
+                if next as usize == self.code.slots {
+                    self.grow_pool()?;
+                }
                 self.code.slot(next)?.store(value, Ordering::Relaxed);
                 indices.insert(key, next);
                 next += 1;
@@ -504,6 +538,40 @@ mod tests {
         bytes.extend(text);
         bytes.resize(bytes.len() + padding, 0x90);
         bytes
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn helper_pool_grows_mid_body_without_moving_roots() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let first = arena.code.slot(0).unwrap().as_ptr();
+        arena.code.slot(0).unwrap().store(42, Ordering::Relaxed);
+        while arena.code.slots < 65536 {
+            arena.grow_pool().unwrap();
+        }
+        // One free slot, two distinct literal references in a single body.
+        arena.used = 65535;
+        let mut bytes = object(1, 14);
+        bytes[12 * 4..13 * 4].copy_from_slice(&2u32.to_le_bytes());
+        let mut payload = bytes.split_off(15 * 4);
+        let start = payload.len() - 14;
+        for i in 0..2 {
+            let at = start + i * 7;
+            payload[at..at + 7].copy_from_slice(&[0x4c, 0x8b, 0x05, 0, 0, 0, 0]);
+            for field in [25 + i as u32 * 7, 10, i as u32] {
+                bytes.extend(field.to_le_bytes());
+            }
+        }
+        bytes.extend(payload);
+        arena.link(&bytes, None).unwrap();
+        assert_eq!(arena.code.slot(0).unwrap().as_ptr(), first);
+        assert_eq!(arena.roots().next().unwrap().load(Ordering::Relaxed), 42);
+        assert_eq!(arena.roots().count(), 65537);
+        assert_eq!(arena.code.epochs.len(), arena.code.slots);
+        assert!(arena.code.slots > arena.used as usize);
+        assert!(arena.code.bodies[0].start >= POOL_BYTES);
     }
 
     #[test]
