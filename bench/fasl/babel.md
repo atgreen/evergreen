@@ -2456,3 +2456,44 @@ with the same loader_pair.py and loader_report.py procedure as the
 idle poll test gave medians of 282.426 and 268.957 ms. The median
 paired ratio was 0.9555 (95% bootstrap interval 0.9526–0.9677).
 Including the UTF-8 check gave 0.9557 (0.9531–0.9676).
+
+### Bind adjacent x86-64 T1 call results directly
+
+Compare 967caf40c with [direct binding](../../docs/abi.md#adjacent-result-binding-on-linux-x86-64).
+The compiler still emits a packet consumer for recovery after a T2 call.
+The normal T1 call skips the packet helpers, reads the registers and
+uses scratch only for additional values.
+
+Repeat the preceding capture diagnostic with the same pinned ports.
+The %GETHASH caller went from 8,097,690 three-value captures to none.
+Single-value captures include argument handling outside the scope of
+this optimization.
+
+| Values in packet | Before | After |
+|---|---:|---:|
+| 0 | 2,843,475 | 2,843,133 |
+| 1 | 23,212,607 | 23,205,322 |
+| 2 | 8,678,525 | 334,077 |
+| 3 | 9,886,817 | 1,625 |
+| 4 or more | 47,081 | 380 |
+| Total | 44,668,505 | 26,384,537 |
+
+[Seven clean pairs](babel-direct-bind.csv) followed the same timing
+procedure on CPU 3 without counters. Six improved. Build medians
+were 6,291 and 5,996 ms with a median paired reduction of 2.63%.
+The range went from a 12.39% regression to a 13.51% improvement.
+[A separate cached comparison](babel-direct-bind-cached.csv) with
+21 pairs gave a load ratio of 0.9819 (95% bootstrap interval
+0.7765–1.0030) and 0.9813 (0.7780–1.0029) including the UTF-8
+round trip. These timings do not establish a cached-load improvement.
+
+Four alternating CPU profile pairs used the idle poll procedure,
+grouping symbols containing `::packets::`. Packet samples fell 20.91%
+in aggregate while total user-cycle samples fell only 0.74%.
+
+| Pair | First | Total before | Total after | Packets before | Packets after |
+|---|---|---:|---:|---:|---:|
+| 1 | Before | 49,939 | 50,225 | 4,042 | 3,191 |
+| 2 | After | 48,978 | 48,872 | 4,049 | 3,196 |
+| 3 | Before | 48,706 | 47,897 | 4,017 | 3,239 |
+| 4 | After | 49,551 | 48,724 | 4,052 | 3,155 |

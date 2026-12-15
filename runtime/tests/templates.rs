@@ -708,6 +708,25 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
         w.bind(0, child).unwrap();
         let caller = w.install(body(&format!("BRANCH-{id}"))).unwrap();
         let replacement = w.install(body("BRANCH-NEW")).unwrap();
+        if id == 342 {
+            // The caller consumes a packet on after-call recovery, but
+            // no packet is reserved when rebuilding the still-active child.
+            let mut bad = files["BRANCH-HOT-342"].clone();
+            let word = |i: usize| u32::from_le_bytes(bad[i..i + 4].try_into().unwrap()) as usize;
+            let fix = (60..60 + 12 * word(48))
+                .step_by(12)
+                .find(|i| word(i + 4) == egcl_runtime::abi::INLINE_CALL as usize)
+                .unwrap();
+            let flags = bad.len() - word(44) + word(fix) + 19;
+            assert_eq!(bad[flags], 0x40);
+            bad[flags] = 0xc0;
+            assert!(verify(&bad).is_err());
+            bad[flags] = 0x80;
+            assert_eq!(
+                w.install_specialized(verify(&bad).unwrap(), caller, &[child]),
+                Err(LoadError::Resume)
+            );
+        }
         let hot = w
             .install_specialized(body(&format!("BRANCH-HOT-{id}")), caller, &[child])
             .unwrap();
@@ -1210,6 +1229,51 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     assert_ne!(values[0], root);
     assert_eq!(w.conses.fields(values[0]), Some((14, 22)));
     assert_eq!(w.last_deopts, 1);
+
+    // T1 receives registers on a normal edge and a packet after T2
+    // invalidation. Both paths must bind the same relocated tail.
+    w.bind(0, producer).unwrap();
+    let (direct, hot) = install(&mut w, "DIRECT");
+    let obj = &files["REBIND-DIRECT-T1"];
+    let pc = w
+        .metadata(direct)
+        .unwrap()
+        .resumes
+        .iter()
+        .find(|r| r.phase == Phase::AfterCall)
+        .unwrap()
+        .pc as usize;
+    let start = obj.len() - u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize + pc;
+    assert_eq!(obj[start - 2..start], [0xeb, 25]);
+    for offset in [start - 1, start + 6, start + 24] {
+        let mut bad = obj.clone();
+        bad[offset] ^= 1;
+        assert!(verify(&bad).is_err());
+    }
+    let root = w.conses.cons(30, 32).unwrap();
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(hot, &[root], &mut [], producer, 0, new) }.unwrap();
+    assert!(changed);
+    assert_eq!(w.last_deopts, 1);
+    let values = result.unwrap();
+    assert_eq!(values, vec![values[0]; 5]);
+    assert_ne!(values[0], root);
+    assert_eq!(w.conses.fields(values[0]), Some((30, 32)));
+    w.bind(0, producer).unwrap();
+    assert_eq!(
+        unsafe { w.invoke_values(direct, &[8], None) },
+        Ok(vec![8; 5])
+    );
+    let nil = w.conses.nil();
+    for (name, expected) in [
+        ("DIRECT-ZERO", vec![nil; 5]),
+        ("add2", vec![12, nil, nil, nil, nil]),
+        ("DIRECT-THREE", vec![8, 4, 6, nil, nil]),
+    ] {
+        let callee = w.install(body(name)).unwrap();
+        w.bind(0, callee).unwrap();
+        assert_eq!(unsafe { w.invoke_values(direct, &[8], None) }, Ok(expected));
+    }
 
     let fail = w.install(body("REBIND-FAIL")).unwrap();
     w.bind(0, fail).unwrap();

@@ -573,6 +573,14 @@
          (save-assigned (format nil "REBIND-~A" name)
                         (build-assigned-machine (test-core 1 1 ops) id 1) nil t))
 
+(let ((ops '((1 :save-call nil 0 0) (2 :bind-values 1 2 3 4 5)
+             (3 :return 1 2 3 4 5))))
+  (egcl.abi::save-test "REBIND-DIRECT-T1" 404 1 1 6 ops)
+  (save-assigned "REBIND-DIRECT" (build-assigned-machine (test-core 1 6 ops) 404 1) nil t))
+(egcl.abi::save-test "DIRECT-ZERO" 405 1 1 1 '((1 :return)))
+(egcl.abi::save-test "DIRECT-THREE" 406 1 1 3
+                     '((1 :constant 1 2) (2 :constant 2 3) (3 :return 0 1 2)))
+
 ;; Equal arguments bypass the only named call. Redefinition must be
 ;; noticed at the poll itself, even with no subsequent return barrier.
 (loop for name in '("POLL" "CONS")

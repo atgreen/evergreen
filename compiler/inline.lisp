@@ -14,6 +14,8 @@
           for inst = (inline-frame-instruction frame)
           for state = (if child (instruction-after inst) (instruction-before inst)) do
             (incf depth (resume-state-depth state))
+            (when (and child (eq (inline-frame-packet frame) :direct))
+              (decf depth))
             (dolist (name (recovery-names state))
               (let ((home (ssa-name-variable name)))
                 (unless (and child (member home (instruction-writes inst)))
@@ -32,7 +34,7 @@
                :read-special :write-special :call :save-call
                :save-values :bind-values :return)))
 
-(defun flatten-inline-path (path)
+(defun flatten-inline-path (path &optional direct-bind)
   "Each entry supplies (definition Core call-site), ending with a NIL site."
   (let ((sites (make-hash-table)) (guards (make-hash-table))
         (next 0) (words 0) ops)
@@ -82,9 +84,12 @@
                                 (assert (= (length inputs) (core-function-arity child)))
                                 (apply #'emit stack :inline-guard immediate inputs)
                                 (setf (gethash next guards) (list immediate (first (second tail))))
-                                ;; The original CALL instruction assumes
-                                ;; a reserved result packet on entry.
-                                (when (eq op :save-call) (emit stack :save-values))
+                                ;; Rebuilt parents re-enter at the original CALL.
+                                ;; A direct binder has no reserved packet there.
+                                (when (eq op :save-call)
+                                  (if (and direct-bind (eq (second (car remaining)) :bind-values))
+                                      (setf (inline-frame-packet frame) :direct)
+                                      (emit stack :save-values)))
                                 (loop for src in inputs for dest from words
                                       do (emit stack :copy dest src))
                                 (expand (rest tail) stack
@@ -94,7 +99,10 @@
                                           (when (and (eq op :call) (rest results))
                                             (apply #'emit stack :inline-keep (rest results)))
                                           (cond ((eq op :save-call)
-                                                 (apply #'emit stack :inline-publish results))
+                                                 (apply #'emit stack
+                                                        (if (eq (inline-frame-packet frame) :direct)
+                                                            :save-values :inline-publish)
+                                                        results))
                                                 (results (emit stack :copy (home dst) (first results)))
                                                 (t (emit stack :nil (home dst))))))))
                              ((eq op :return)
@@ -158,7 +166,10 @@
       ;; Unreachable descriptor follows the unconditional branch.
       (word (inline-frame-definition frame)) (word 1) (word homes)
       (word (logior (core-function-arity core)
-                    (if (and child (inline-frame-packet frame)) #x80000000 0)))
+                    (cond ((not child) 0)
+                          ((eq (inline-frame-packet frame) :direct) #x40000000)
+                          ((inline-frame-packet frame) #x80000000)
+                          (t 0))))
       (word base) (word total))))
 
 (defun emit-assigned-for (machine &rest keys)
@@ -172,7 +183,7 @@
 
 (defun prepare-inline-job (path target bank &optional builder)
   (assert (= (length path) (length (remove-duplicates path :key #'first))))
-  (multiple-value-bind (core sites guards) (flatten-inline-path path)
+  (multiple-value-bind (core sites guards) (flatten-inline-path path (eq target :x64))
     (let ((machine (if builder
                        (funcall builder core sites)
                        (build-assigned-machine core (caar path) 1 :target target

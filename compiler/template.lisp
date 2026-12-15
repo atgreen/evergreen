@@ -708,6 +708,33 @@
     (funcall store item 0)
     (funcall store present 2)))
 
+(defun emit-register-bind (c destinations store)
+  ;; Normal returns jump over RESTORE. An after-call or before-bind
+  ;; recovery arrives with the saved packet and reconstructs the same
+  ;; ABI registers. No helper or poll until every home is initialized.
+  (let ((start (pc c)))
+    (emit-saved-results c)
+    (assert (= (- (pc c) start) 25)))
+  (when destinations
+    ;; Zero values already return NIL in RAX.
+    (funcall store (first destinations) +x64-results-0+)
+    (when (cdr destinations)
+      (octets c #x48 #x83 #xf9 2 #x49 #x0f #x42 #x57 +exec-nil+)
+      (funcall store (second destinations) +x64-results-1+))
+    (when (cddr destinations)
+      (octets c #x48 #x83 #xf9 3 #x4d #x0f #x42 #x47 +exec-nil+)
+      (funcall store (third destinations) +x64-results-2+))
+    (when (cdddr destinations)
+      (octets c #x4d #x8b #x1f)
+      (loop for dst in (cdddr destinations) for i from 0 for ready = (gensym)
+            do (octets c #x49 #x8b #x57 +exec-nil+ #x48 #x81 #xf9)
+               (little c (+ i 4) 4)
+               (octets c #x0f #x82)
+               (reference c 0 ready)
+               (octets c #x49 #x8b #x93) (little c (* 8 i) 4)
+               (mark-label c ready)
+               (funcall store dst 2)))))
+
 (defun emit-bind-values (c destinations store)
   ;; The restored tail is untraced until all tagged homes are filled.
   (emit-helper c +exec-restore+)
@@ -1237,7 +1264,7 @@
         (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
         (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
-        (landings nil) (seen (make-hash-table)) (fast-headers nil))
+        (landings nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
                (append-octets c bytes))
@@ -1367,7 +1394,7 @@
               (emit #xff #xd0)
               (mark-label c done))))
         (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
-        (loop for (id op . operands) in operations
+        (loop for ((id op . operands) . remaining) on operations
               for contract = (core-contract op)
               for replacement = (and selected (gethash id selected))
               for prior-maps = (body-code-calls c) do
@@ -1744,7 +1771,9 @@
              (destructuring-bind (dst slot &rest inputs) operands
                (when (member op '(:save-call :save-invoke))
                  (assert (null dst))
-                 (prepare 0))
+                 (setf register-bind (and (not shuffle) (not selected)
+                                          (eq (second (car remaining)) :bind-values)))
+                 (unless register-bind (prepare 0)))
                (check-type slot (unsigned-byte 32))
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
@@ -1759,7 +1788,8 @@
                        (t (emit-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id)))))
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
-                 ((:save-call :save-invoke) (capture))
+                 ((:save-call :save-invoke)
+                  (if register-bind (octets c #xeb 25) (capture)))
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +x64-results-0+))))))
@@ -1827,7 +1857,11 @@
                (emit-extend-values c transfer)
                (store-home dst 0)))
             (:pop-value (emit-pop-value c operands #'store-home))
-            (:bind-values (emit-bind-values c operands #'store-home))
+            (:bind-values
+             (if register-bind
+                 (progn (emit-register-bind c operands #'store-home)
+                        (setf register-bind nil))
+                 (emit-bind-values c operands #'store-home)))
             (:take-primary
              (destructuring-bind (dst) operands
                (helper +exec-restore+)

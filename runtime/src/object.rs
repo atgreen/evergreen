@@ -76,6 +76,7 @@ pub struct Resume {
     /// An assigned continuation with no canonical primary-result store.
     pub primary_register: Option<u8>,
     pub(crate) packet: bool,
+    pub(crate) direct_bind: bool,
     #[cfg(target_arch = "aarch64")]
     pub(crate) slot: Option<u32>,
     pub(crate) direct_call: Option<(u32, u32)>,
@@ -245,6 +246,7 @@ pub(crate) struct InlineTarget {
     pub operation: u32,
     pub descend: bool,
     pub packet: bool,
+    pub direct_bind: bool,
 }
 
 // A chain consists of consecutive cold stubs. Check the slice of
@@ -269,9 +271,15 @@ fn inline_target(
         operation,
         descend,
         packet: false,
+        direct_bind: false,
     };
     t.packet = t.arity & 0x8000_0000 != 0;
-    t.arity &= 0x7fff_ffff;
+    t.direct_bind = t.arity & 0x4000_0000 != 0;
+    if t.direct_bind && t.packet {
+        return Err(LoadError::Resume);
+    }
+    t.packet |= t.direct_bind;
+    t.arity &= 0x3fff_ffff;
     if (t.packet && !descend)
         || t.total > capacity
         || t.base > t.total
@@ -952,6 +960,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
         }
         let mut direct_call = None;
+        let mut direct_bind = false;
         if phase == Phase::AfterCall {
             let call = *pending.next().ok_or(LoadError::Resume)?;
             // Both named call forms have a verified slot load and
@@ -973,12 +982,32 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             let packet = result.len() == 13
                 && result.starts_with(&[0x48, 0x89, 0xc6, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97])
                 && result[9..] == EXEC_CAPTURE.to_le_bytes();
-            if packet {
+            // An adjacent T1 binder skips exactly the recovery load.
+            // The resume PC itself must still consume a published packet.
+            if result == [0xeb, 25] {
+                let restore = text
+                    .get(pc as usize..pc as usize + 25)
+                    .ok_or(LoadError::Resume)?;
+                if sparse
+                    || primary_register.is_some()
+                    || restore[..6] != [0x4c, 0x89, 0xff, 0x41, 0xff, 0x97]
+                    || restore[6..10] != EXEC_RESTORE.to_le_bytes()
+                    || restore[10..]
+                        != [
+                            0x48, 0x8b, 0x08, 0x48, 0x8b, 0x50, 16, 0x4c, 0x8b, 0x40, 24, 0x48,
+                            0x8b, 0x40, 8,
+                        ]
+                {
+                    return Err(LoadError::Resume);
+                }
+                direct_bind = true;
+            }
+            if packet || direct_bind {
                 packet_returns.insert(pc);
             }
             let published = match primary_register {
                 Some(reg) => result == [0x48 | (reg >> 3), 0x89, 0xc0 | (reg & 7)],
-                None => single || packet,
+                None => single || packet || direct_bind,
             };
             if prev.is_none_or(|(op, p)| op != operation || p >= call) || !published {
                 return Err(LoadError::Resume);
@@ -989,6 +1018,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             phase,
             pc,
             primary_register,
+            direct_bind,
             direct_call,
             #[cfg(target_arch = "aarch64")]
             slot: None,

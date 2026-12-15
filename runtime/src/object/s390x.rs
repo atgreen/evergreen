@@ -890,6 +890,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             phase,
             pc,
             packet,
+            direct_bind: false,
             direct_call,
             #[cfg(target_arch = "aarch64")]
             slot: None,
