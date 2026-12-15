@@ -166,6 +166,9 @@
 (defun %real-error (x y)
   (error 'type-error :datum (if (realp x) y x) :expected-type 'real))
 
+(defun %logand-error (x y)
+  (error 'type-error :datum (if (integerp x) y x) :expected-type 'integer))
+
 (defun %add-error (x y) (%numeric-error '+ x y))
 (defun %sub-error (x y) (%numeric-error '- x y))
 (defun %product-error (x y) (%numeric-error '* x y))

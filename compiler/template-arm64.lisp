@@ -1197,7 +1197,8 @@
              (a64-cmp c 0 1)
              (a64-branch c (if (eq op :exit-ge) :ge :lt) done)))
           (:logand
-           (destructuring-bind (dst a b) operands
+           (destructuring-bind (dst a b &optional slot) operands
+             (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 0 a)
                (load-home 1 b)
