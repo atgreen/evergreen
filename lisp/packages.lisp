@@ -797,12 +797,34 @@
       (loop for tail on result do (%write-car tail (cdr (car tail))))
       result)))
 
+(defun %gensym-name (prefix number)
+  ;; Every nonnegative target fixnum has at most 19 decimal digits.
+  ;; Walk from the highest required place to the units, including zeros.
+  (let* ((powers #(1 10 100 1000 10000 100000 1000000 10000000 100000000
+                   1000000000 10000000000 100000000000 1000000000000
+                   10000000000000 100000000000000 1000000000000000
+                   10000000000000000 100000000000000000 1000000000000000000))
+         (place 0) (at (length prefix)))
+    (loop while (and (not (eq place 18))
+                     (typep (- number (svref powers (1+ place))) '(integer 0 4611686018427387903)))
+          do (incf place))
+    (let ((name (make-string (+ at (1+ place)))))
+      (dotimes (i at) (setf (char name i) (char prefix i)))
+      (loop
+        (let ((step (svref powers place)) (digit 0))
+          (loop while (typep (- number step) '(integer 0 4611686018427387903))
+                do (progn (decf number step) (incf digit)))
+          (setf (char name at) (char "0123456789" digit)))
+        (when (eq place 0) (return name))
+        (decf place)
+        (incf at)))))
+
 (defun %gensym (&optional (prefix "G"))
   (let* ((explicit (typep prefix '(integer 0 4611686018427387903)))
          (number (if explicit prefix *gensym-counter*)))
     (%require (or explicit (stringp prefix)))
     (unless explicit (incf *gensym-counter*))
-    (make-symbol (format nil "~A~D" (if explicit "G" prefix) number))))
+    (%new-symbol (%gensym-name (if explicit "G" prefix) number) nil)))
 
 ;;; Classify the representations available to the cold literal reader.
 #+egcl

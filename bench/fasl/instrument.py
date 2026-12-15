@@ -35,6 +35,13 @@ def measure(name, form, path="fasl", *, multiple=False, count=1):
            f"({keep} {form} {guard}(egcl-prim:install-code 0 0)))", count)
 
 
+if "--gensym" in sys.argv[2:]:
+    packages = (lab / "lisp/packages.lisp").read_text()
+    creation = ('(%new-symbol (%gensym-name (if explicit "G" prefix) number) nil)'
+                if "(defun %gensym-name " in packages else
+                '(make-symbol (format nil "~A~D" (if explicit "G" prefix) number))')
+    measure("gensym", creation, "../../lisp/packages")
+
 measure("read", "(read-sequence data file)")
 measure("checksum", "(= digest (fasl-checksum data))")
 measure("write_checksum", "(fasl-word header (fasl-checksum data))")

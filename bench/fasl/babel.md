@@ -2898,3 +2898,29 @@ At 16 bytes per cell this removes 20,954,000 bytes of rest lists.
 Total measured request consing fell from 277.45 to 255.14 MB and
 collections outside loading from 71 to 63. These are single diagnostic
 runs. The uninstrumented timings do not establish a speedup.
+
+### GENSYM decimal suffixes
+
+The baseline is cd8460cb8 with the corrected dynamic counter. Use
+the CPU, workload, SBCL version and paired resampling procedure from
+the binary numeric comparison above. Compare within this run only.
+
+| Request | Before ms | After ms | SBCL ms | Ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| [100 definitions, 21 triples](gensym-compile.csv) | 24.354 | 23.387 | 17.732 | 0.965 (0.932–0.984) |
+| [Clean Babel, 11 triples](babel-gensym.csv) | 4170 | 4026 | 2115 | 0.967 (0.863–1.006) |
+| [Cached Babel, 11 triples](babel-gensym.csv) | 260 | 271 | 181 | 0.983 (0.820–1.160) |
+
+The 100-definition compile improved. Both Babel intervals include 1.
+The clean build used pinned ports and checked conversion after loading
+all 51 FASLs. The cached medians and paired ratio differ on this shared
+machine.
+
+In a separate disposable tree for each revision use the updated
+instrument.py with --cpu --request --compiler --lower --allocations
+--gensym, then make and run lower_cost.py. The marker covers the name
+and symbol construction after the counter update. On the clean Babel
+request outside loading, 19,385 calls on each side took 157.24 ms
+and 20.34 ms of instrumented CPU respectively. List allocation charged
+to that marker fell from 11,251,584 bytes to zero. Each symbol and its
+name still require storage. Timings above exclude the probes.

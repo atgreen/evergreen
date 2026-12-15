@@ -51,6 +51,15 @@ with tempfile.TemporaryDirectory() as directory:
     assert counter.stdout.splitlines() == [
         '("λ999" "G999" "G1000" 1001 NIL NIL)', '("0" "G10" "G1")'], counter
 
+    # Exercise every change of decimal width and the final fixnum.
+    suffixes = [10**k + delta for k in range(19) for delta in (-1, 0, 1)]
+    suffixes.append(2**62 - 1)
+    names = subprocess.run(
+        [standalone], cwd=work, env=env, text=True, capture_output=True,
+        input="".join(f"(symbol-name (gensym {n}))\n" for n in suffixes),
+        check=True, timeout=10)
+    assert names.stdout.splitlines() == [f'"G{n}"' for n in suffixes], names
+
     # Alternate register-only results with a scratch tail. Grow the
     # scratch vector while both kinds of saved results are suspended.
     packets = subprocess.run([standalone], cwd=work, env=env, text=True, input="""
