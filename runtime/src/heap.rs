@@ -345,10 +345,17 @@ impl ConsSpace {
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn trace(&self, roots: &[usize], marks: &mut g1::Marks) -> usize {
+        self.trace_work::<false>(roots.to_vec(), marks)
+    }
+
+    // Keep the paused oracle independent of the concurrent tag filter.
+    fn trace_work<const REMARK: bool>(&self, mut work: Vec<usize>, marks: &mut g1::Marks) -> usize {
         let g1::Marks { objects, marked } = marks;
         let mut seen = vec![false; self.next];
-        let mut work = roots.to_vec();
         while let Some(v) = work.pop() {
+            if REMARK && v & 1 == 0 {
+                continue;
+            }
             let Pair(a, d) = if let Some(i) = self.nursery(v) {
                 if std::mem::replace(&mut seen[i], true) {
                     continue;
@@ -363,7 +370,11 @@ impl ConsSpace {
                 if let Some(object) = self.objects.view(v)
                     && objects.insert(v)
                 {
-                    work.extend(object.fields());
+                    if REMARK {
+                        work.extend(g1::references(object.fields()));
+                    } else {
+                        work.extend(object.fields());
+                    }
                 }
                 continue;
             };
@@ -372,7 +383,7 @@ impl ConsSpace {
         seen[..self.survivors].iter().filter(|&&x| x).count()
     }
 
-    fn reclaim(&mut self, marks: g1::Marks) {
+    fn reclaim(&mut self, marks: g1::Marks, trace: bool) -> u128 {
         let g1::Marks { objects, marked } = marks;
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
@@ -391,13 +402,13 @@ impl ConsSpace {
         }
         let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
         self.objects
-            .sweep(&objects, &mut self.hashes, live_cons_bytes);
+            .sweep(&objects, &mut self.hashes, live_cons_bytes, trace)
     }
 
     fn sweep(&mut self, roots: &[usize]) -> usize {
         let mut marks = g1::Marks::new(self.occupied.len());
         let needed = self.trace(roots, &mut marks);
-        self.reclaim(marks);
+        self.reclaim(marks, false);
         needed
     }
 

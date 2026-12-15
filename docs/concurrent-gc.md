@@ -65,7 +65,10 @@ marks from generated code. Helpers remember old writes during the epoch.
 
 **Final pause.** Join the worker, revisit roots, promotions and changed
 fields, then drain the mark worklist. Check the optional oracle. Sweep
-dead old objects, maintain identity hashes and rebuild the card index.
+dead old objects and maintain identity hashes. Owner ordinals before
+the first deletion are stable. Preserve their card entries and rebuild
+the suffix, including every remaining alias of a pending physical mark.
+A sweep with no dead owners leaves both indexes intact.
 Forced full collections and cons reserve pressure discard the worker result
 and use the exact paused trace. Snapshot budget, reservation, thread startup
 or worker failure also select paused tracing. An outstanding worker joins
@@ -83,7 +86,7 @@ layouts remain outside this evacuation policy.
 After the minor collection, reserve and copy all destinations before
 changing any source. Abandon the move if staging fails. Forward aliases in
 roots, conses, traced slots, remembered owners and the hash side table.
-Rebuild owner and card indexes before releasing source storage. This
+Repair indexes from the first moved owner before releasing source storage. This
 whole-heap repair can dominate a pause even when very few objects move.
 
 ## Measurement
@@ -91,7 +94,10 @@ whole-heap repair can dominate a pause even when very few objects move.
 Defining `EGCL_GC_TRACE` prints collector pause durations in microseconds
 to stderr in every mode. These exclude entry to the safepoint and root
 marshalling. G1 also reports graph capacity, worker elapsed time, join
-wait, remark and sweep, and evacuation. Worker elapsed time overlaps Lisp.
+wait, remark, verifier, sweep, owner and card reindexing, candidate
+ranking and evacuation. Worker elapsed time overlaps Lisp. The combined
+`remark_sweep_us` includes verification when enabled. The separate
+`sweep_us` excludes `reindex_us` and includes destruction of dead storage.
 
 The [pressure probe](../bench/g1.py) rotates 8,000 self-referencing vectors
 through 1,024 live slots, checks the final cycle and payload, and requires
@@ -115,3 +121,43 @@ forwarding lookups to addresses inside the selected region matters for
 this fixnum-heavy payload. This is a narrow workload. Both runs show
 higher median pauses and RSS despite lower maximum pauses. Building and
 loading Babel passed the UTF-8 round trip but triggered no old cycle.
+
+### Measuring final remark (eg2-o3ip)
+
+Snapshot capture and final remark both skip immediate values and keep
+one copy of consecutive references to the same object within each slot
+scan. The filter starts fresh for every owner. A reference from a live
+object must survive even if a dead object has the same last field. For example, a vector created
+with `(make-array 4096 :initial-element pair)` has 4,096 edges to the
+same pair. Tracing it once reaches every object reachable through those
+edges. The verifier still follows every tagged field without these filters.
+
+Use a baseline built with the same phase probes. The benchmark alternates
+execution order across pairs and reports the median per-process sum for
+each phase. The verification run is separate from timed comparisons.
+The aliases variant uses 6,144 vectors of 4,096 elements and checks
+the contents and cycles of all 512 retained vectors. Only G1 emits the
+four phase counters. Missing counters contribute zero to the report.
+
+```sh
+taskset -c 6,7 python3 bench/g1.py --baseline "$BASELINE" --runs 6
+taskset -c 6,7 python3 bench/g1.py --baseline "$BASELINE" --runs 6 --aliases
+```
+
+Linux x86-64 medians over six alternating pairs against b6971025e with
+phase instrumentation. Each row sums phase times within one process
+before taking medians. Max is the median of per-process maximum pauses.
+
+| Payload | Build | Remark ms | Sweep ms | Reindex ms | Rank ms | p50 ms | Max ms | Wall s | RSS MiB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Integers | Baseline | 130.8 | 40.3 | 5.7 | 0.18 | 7.0 | 48.2 | 1.023 | 246.7 |
+| Integers | Filtered | 24.0 | 35.3 | 5.5 | 0.22 | 7.2 | 32.0 | 0.950 | 248.8 |
+| Aliases | Baseline | 50.9 | 25.4 | 2.2 | 0.09 | 14.3 | 72.7 | 0.946 | 198.5 |
+| Aliases | Filtered | 34.3 | 19.6 | 1.2 | 0.10 | 14.5 | 42.5 | 0.695 | 151.2 |
+
+The alias graph peaked at 3.16 MiB versus 65.16 MiB and cumulative
+marker wait fell from 149 to 49 ms. The builds had equal epoch counts
+(seven for integers, five for aliases) but different region occupancy.
+Median old objects moved changed from 16 to 999 for integers and 1,925
+to 729 for aliases. These are end-to-end comparisons on synthetic
+payloads. They do not isolate the contribution of index maintenance.

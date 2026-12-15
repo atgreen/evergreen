@@ -278,6 +278,34 @@ impl SlotCards {
         self.wide.clear();
     }
 
+    // Owners register in ascending ordinal order. Each chain points back
+    // to earlier entries. Preserve pending marks and the unchanged prefix,
+    // including aliases of removed owners on the same physical card.
+    fn truncate_index(&mut self, first: usize) {
+        if first == 0 {
+            self.reset_index();
+            return;
+        }
+        self.wide.retain(|&(_, owner, _)| owner < first);
+        for slot in &mut self.regions {
+            let Some(region) = slot else { continue };
+            if region.entries.last().is_none_or(|e| (e.owner as usize) < first) {
+                continue;
+            }
+            let keep = region.entries.partition_point(|e| (e.owner as usize) < first);
+            if keep == 0 {
+                *slot = None;
+                continue;
+            }
+            for head in &mut region.heads {
+                while (*head as usize) > keep {
+                    *head = region.entries[*head as usize - 1].next;
+                }
+            }
+            region.entries.truncate(keep);
+        }
+    }
+
     fn add(&mut self, page: usize, ordinal: usize, first: usize, last: usize) {
         let region =
             self.regions[page / REGION_CARDS].get_or_insert_with(|| Box::new(CardRegion::new()));
@@ -1008,33 +1036,44 @@ impl Objects {
         marked: &AddressSet,
         hashes: &mut AddressMap<u32>,
         live_cons_bytes: usize,
-    ) {
+        trace: bool,
+    ) -> u128 {
         let mut live = live_cons_bytes;
+        let mut prefix = 0;
+        let mut compacting = false;
         self.old.owners.retain(|object| {
             let key = object.tagged();
             if marked.contains(&key) {
+                if !compacting {
+                    prefix += 1;
+                }
                 live += object.bytes();
                 return true;
             }
+            compacting = true;
+            self.old.index.remove(&key);
             hashes.remove(&key);
             false
         });
         self.dirty.retain(|(word, _)| marked.contains(word));
-        // Compaction changes owner ordinals. Rebuild both indexes before
-        // resolving pending physical marks against the remaining objects.
-        self.reindex();
+        // Only owners after the first deletion have changed ordinals.
+        let started = trace.then(std::time::Instant::now);
+        if compacting {
+            self.reindex_from(prefix);
+        }
+        let reindex = started.map_or(0, |t| t.elapsed().as_micros());
         // Amortize full scans over approximately one live old generation
         // of new promotions. Cap growth even for large compiler sessions.
         if self.compiler_heap() {
             self.compiler_promotion_budget = Some(live.clamp(MIN_PROMOTION, MAX_PROMOTION));
         }
         self.promoted = 0;
+        reindex
     }
 
-    pub(super) fn reindex(&mut self) {
-        self.old.index.clear();
-        self.slot_cards.reset_index();
-        for (i, obj) in self.old.owners.iter().enumerate() {
+    pub(super) fn reindex_from(&mut self, first: usize) {
+        self.slot_cards.truncate_index(first);
+        for (i, obj) in self.old.owners.iter().enumerate().skip(first) {
             self.old.index.insert(obj.tagged(), i);
             self.slot_cards.register(i, obj);
         }
@@ -1243,6 +1282,47 @@ mod tests {
             let mut dirty = Vec::new();
             table.drain(&mut dirty);
             assert_eq!(dirty, cards.into_iter().map(|c| (7, c)).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn truncation_preserves_marked_aliases_and_reused_ordinals() {
+        let mut table = super::SlotCards::default();
+        table.add(10, 0, 1, 2);
+        table.add(10, 1, 3, 3);
+        table.add(10, 2, 4, 4);
+        table.add(11, 2, 5, 5);
+        table.add(1024, 3, 6, 6);
+        table.add(10, u32::MAX as usize + 1, 7, 7);
+        for page in [10, 11, 1024] {
+            table.marks[page] = 1;
+        }
+        table.truncate_index(1);
+        table.add(11, 1, 8, 8);
+        let mut dirty = Vec::new();
+        table.drain(&mut dirty);
+        dirty.sort_unstable();
+        assert_eq!(dirty, [(0, 1), (0, 2), (1, 8)]);
+    }
+
+    #[test]
+    fn sweep_repairs_only_compacted_owners() {
+        let mut heap = crate::heap::ConsSpace::new(32);
+        let mut roots = (0..6).map(|_| heap.vector(2, 0).unwrap()).collect::<Vec<_>>();
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let before = heap.objects.old.owners.iter().map(super::Object::tagged).collect::<Vec<_>>();
+        let mut keep = [before[0], before[1], before[3], before[5]];
+        for _ in 0..2 {
+            heap.collect(&mut keep, true).unwrap();
+            assert_eq!(heap.objects.old.index.len(), keep.len());
+            for (i, key) in keep.iter().enumerate() {
+                assert_eq!(heap.objects.old.index[key], i);
+                assert_eq!(heap.objects.old.owners[i].tagged(), *key);
+            }
+            assert!(!heap.objects.old.index.contains_key(&before[2]));
+            assert!(!heap.objects.old.index.contains_key(&before[4]));
         }
     }
 
@@ -1501,7 +1581,7 @@ mod tests {
         assert!(!objects.major_due());
         objects.allocated = 0;
         for live in [0, 64 << 20, 256 << 20, 0] {
-            objects.sweep(&Default::default(), &mut Default::default(), live);
+            objects.sweep(&Default::default(), &mut Default::default(), live, false);
             let limit = live.clamp(super::MIN_PROMOTION, super::MAX_PROMOTION);
             objects.account_promoted_conses(limit / super::super::STRIDE - 1, false);
             assert!(!objects.due());
