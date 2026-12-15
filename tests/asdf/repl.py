@@ -185,6 +185,21 @@ with tempfile.TemporaryDirectory() as directory:
 (list (cl-user::standard-length #(1 2)) (operator-test::custom-length #(1 2)))
 """) == ["T", "(2 12)"]
 
+    # Resolve function objects again in a fresh process with no source.
+    callbacks = work / "callbacks.lisp"
+    callbacks.write_text("""
+(defun invoke-two (fn a b) (funcall fn a b))
+(defun transform-sequence (fn text) (map 'string fn text))
+(defun call-primitives (s a b)
+  (list (invoke-two #'- a b) (transform-sequence #'char-upcase s)))
+""")
+    run('(compile-file "callbacks.lisp")')
+    callbacks.unlink()
+    assert run("""
+(load "callbacks.fasl")
+(call-primitives "xYz" 9 5)
+""") == ["T", '(4 "XYZ")']
+
     # Exercise both immediate Core operands and quoted metadata without
     # the source file or any objects from the compiling process.
     numbers = work / "complex.lisp"
