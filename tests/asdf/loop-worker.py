@@ -122,6 +122,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                 assert time.monotonic() < deadline
                 time.sleep(.01)
             assert call("(local-sum 100000 0)") == "5000050000"
+            assert call("(local-sum 3d0 0)") == "6.0d0"
+            assert call("(local-sum -0d0 10)") == "10"
             assert call(f"(local-sum 3 {leaf_input})") == local_result
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
@@ -135,10 +137,25 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     [leaf] = installed(dump, target.upper())
     [local] = installed(dump, "COMMON-LISP-USER::LOCAL-SUM")
     rows = decode(local, work)
-    assert any((jump := re.fullmatch(r"jmp\s+0x([0-9a-f]+)", op))
-               and int(jump[1], 16) < pc
-               and any(addr == int(jump[1], 16) and ins.startswith("cmpb")
-                       for addr, ins in rows) for pc, op in rows), rows
+    # Follow a positive fixnum iteration. The poll takes its clear
+    # branch, type misses, zero and overflow branches fall through.
+    positions = {pc: i for i, (pc, _) in enumerate(rows)}
+    header = next(i for i, (_, op) in enumerate(rows) if op.startswith("cmpb") and "0x157(%r15)" in op)
+    hot = []
+    i = header
+    for _ in rows:
+        op = rows[i][1]
+        hot.append(op)
+        jump = re.fullmatch(r"(jmp|je)\s+0x([0-9a-f]+)", op)
+        if jump and (jump[1] == "jmp" or len(hot) == 2):
+            i = positions[int(jump[2], 16)]
+        else:
+            i += 1
+        if i == header:
+            break
+    assert i == header and not any(op.startswith("call") for op in hot), hot
+    assert any(op.startswith("sub ") for op in hot), hot
+    assert any(op.startswith("add ") for op in hot), hot
     check_leaf(leaf, work)
     check_loop(body, work)
 

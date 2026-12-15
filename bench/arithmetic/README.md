@@ -1016,3 +1016,52 @@ Optimized SBCL 2.6.10 (speed 3, safety 1, debug 0) emits 115 bytes
 for SUM-DOWN, with a backward JNE and generic arithmetic calls.
 Converting the local call closes the gap with EGCL's explicit loop.
 The gap between implementations remains.
+
+### Checked unit steps and ZEROP in local loops
+
+Using the same profile builds and driver above, compare against
+2c0d40618 on Linux x86-64 (Core Ultra 7 255H, CPU 3). Both SUM-DOWN
+and SUM-JUMP compute 5050 for input 100. Each row reports 15 shuffled
+rounds after warmup, process wall medians in ms and the paired median
+SUM-DOWN ratio with a 95% bootstrap interval. T2 promotion is automatic.
+The T1 control disables promotion. SBCL 2.6.10-1.fc44 uses speed 3,
+safety 1 and debug 0. EGCL uses its normal checked arithmetic. No unsafe
+arithmetic declarations are used.
+
+| Reference | EGCL | Offset | Calls (M) | Reference ms | EGCL ms | Ratio [95% interval] |
+|---|---|---:|---:|---:|---:|---|
+| Previous T2 | Unit steps only | 0 | 1.6 | 930.5 | 647.2 | 0.695 [0.695, 0.696] |
+| Previous T1 | T1 | 0 | 1.6 | 1064.7 | 334.1 | 0.314 [0.313, 0.316] |
+| Previous T2 | T2 | 0 | 3.2 | 1859.3 | 360.5 | 0.205 [0.193, 0.255] |
+| Previous T2 | T2 | 16 | 3.2 | 1744.6 | 354.7 | 0.203 [0.191, 0.209] |
+| SBCL | T2 | 0 | 3.2 | 506.8 | 354.6 | 0.701 [0.699, 0.703] |
+| SBCL | T2 | 16 | 3.2 | 505.6 | 351.9 | 0.696 [0.693, 0.697] |
+| Typed SBCL | Typed T2 | 0 | 8 | 243.4 | 895.8 | 3.676 [3.658, 3.741] |
+| Typed SBCL | Typed T2 | 16 | 8 | 243.0 | 880.7 | 3.618 [3.603, 4.004] |
+
+Use `--iterations 3200000` for ordinary T2, `--t1 --iterations 1600000`
+for T1 and `--typed --iterations 8000000` for the typed comparison.
+Shorter pilot samples fell below the driver's 200 ms floor. For the
+shifted runs set the last argument of the helper install_body call in
+runtime/src/code/helpers.rs to `if baseline.is_some() {16} else {0}`
+in both builds. Jitdump confirmed T2 entries at 0 and 16 modulo 64.
+The timings describe one kernel and include driver overhead. Some
+runs overlapped builds pinned to other CPUs.
+
+The old loop called ZEROP and 1- on each iteration. The new loop
+checks the low tag bit and compares a fixnum with zero. For a nonzero
+fixnum, the decrement subtracts tagged one (2) with SUB and JO.
+ADD and JO accumulate the sum. The ordinary ZEROP call handles
+non-fixnums. Arithmetic overflow and the poll still have cold calls.
+The installed SUM-DOWN body grew from 759 to 990 bytes. SUM-JUMP grew
+from 672 to 923 bytes and its untyped time relative to SBCL was 0.764
+and 0.763 at the two placements.
+
+The typed variant declares N and I in [0,100] and ACC in [0,5050].
+Parameter declarations now survive LABELS conversion. Previously they
+disabled the conversion. Both final EGCL loop bodies disassemble
+identically with and without those declarations, including against the
+ordinary runs recorded before the declaration fix. SBCL shrinks
+SUM-DOWN from 115 to 59 bytes, replacing its two generic arithmetic
+calls with LEA instructions and a range check. Propagating the bounds
+in EGCL and removing redundant tag tests remain open.

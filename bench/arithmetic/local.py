@@ -34,7 +34,21 @@ for name in names:
                          (dotimes (k n result) (incf result ({name} 100)))))""")
 
 
-def prepare(stack, binary, t1):
+def definitions(typed):
+    if not typed:
+        return forms
+    # Keep the driver identical. Only the two 0..100 sum kernels gain
+    # integer facts, with the same bounds in both implementations.
+    result = forms.copy()
+    for i in range(2):
+        result[i] = result[i].replace("(n)", "(n) (declare (type (integer 0 100) n))", 1)
+    facts = " (declare (type (integer 0 100) i) (type (integer 0 5050) acc))"
+    result[0] = result[0].replace("(walk (i acc)", "(walk (i acc)" + facts)
+    result[1] = result[1].replace("(acc 0))", "(acc 0))" + facts)
+    return result
+
+
+def prepare(stack, binary, t1, typed=False):
     sbcl = binary == "sbcl"
     work = stack.enter_context(tempfile.TemporaryDirectory())
     args = (["sbcl", "--noinform", "--no-userinit", "--no-sysinit", "--disable-debugger",
@@ -66,7 +80,7 @@ def prepare(stack, binary, t1):
         assert int(value) == n * 5050, value
         return value, elapsed
 
-    for form in forms:
+    for form in definitions(typed):
         assert call(" ".join(form.split())).upper() == form.split()[1].upper()
     for _ in range(8):
         for key in names:
@@ -87,13 +101,14 @@ def main():
     parser.add_argument("--pairs", type=int, default=15)
     parser.add_argument("--iterations", type=int, default=1_600_000)
     parser.add_argument("--t1", action="store_true")
+    parser.add_argument("--typed", action="store_true", help="declare bounds on the input, index and accumulator")
     args = parser.parse_args()
     rng = random.Random(771)
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["pair", "version", "function", "iterations", "result", "wall_ns"])
     ratios = []
     with ExitStack() as stack:
-        runs = {key: prepare(stack, binary, args.t1)
+        runs = {key: prepare(stack, binary, args.t1, args.typed)
                 for key, binary in [("baseline", args.baseline), ("candidate", args.candidate)]}
         for i in range(args.pairs):
             jobs = [(key, fn) for key in runs for fn in names]

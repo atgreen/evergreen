@@ -1264,6 +1264,23 @@ slots. Assign each ID before following any edge, including backedges."
              ;; Only lexical reads and literals can bypass argument copies.
              (let ((x (expand-for-core test env)))
                (cond
+                 ;; Only tagged fixnums can use word equality here.
+                 ;; Save the operand once for the ordinary ZEROP call
+                 ;; on floats, bignums, ratios, complex values and errors.
+                 ((and (consp x) (eq (car x) (standard-name s "ZEROP"))
+                       (consp (cdr x)) (null (cddr x))
+                       (not (member (car x) (environment-shadowed env)))
+                       (not (member (car x) (environment-notinline env)))
+                       (world-number-package (session-world s)))
+                  (let ((value (expr (second x) vars))
+                        (yes (gensym)) (slow (gensym)))
+                    (destructuring-bind (low high) (target-fixnum-interval s 'fixnum)
+                      (emit :branch-nil (new :fixnum-test value (constant t) low high) slow))
+                    (emit :branch-eq value (constant 0) yes)
+                    (emit :jump else)
+                    (emit :label slow)
+                    (emit :branch-nil (new :call (cdr (slot-for x)) value) else)
+                    (emit :label yes)))
                  ;; Branch on the words directly. Materializing T or NIL
                  ;; for every CASE key consumes two extra frame homes.
                  ((and (consp x) (eq (car x) 'eq)

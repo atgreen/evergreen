@@ -248,7 +248,7 @@
       (let ((name (first def)) (args (second def)))
         (unless (and (symbolp name) name (not (keywordp name)) (not (eq name t))
                      (not (assoc name targets)) (not (member name (environment-notinline env)))
-                     (= (length def) 3) (listp args)
+                     (consp (cddr def)) (listp args)
                      (= (length args) (length (remove-duplicates args)))
                      (loop for arg in args always
                        (and (symbolp arg) arg (not (eq arg t)) (not (keywordp arg))
@@ -263,10 +263,24 @@
       (unless start (return-from local-tail-group nil))
       (dolist (def defs)
         (let* ((target (assoc (first def) targets))
-               (body (local-tail-transfer s env targets exit (third def))))
-          (unless body (return-from local-tail-group nil))
-          (push (second target) blocks)
-          (push (list 'let (mapcar #'list (second def) (cddr target)) body) blocks)))
+               (forms (cddr def))
+               (decls nil))
+          ;; Re-establish parameter types on every transfer, inside
+          ;; the destination LET. Other declarations can change binding
+          ;; or expansion semantics and still require the full closure.
+          (loop while (and (consp (car forms)) (eq (caar forms) 'declare)) do
+            (dolist (spec (cdar forms))
+              (unless (and (consp spec) (eq (car spec) 'type)
+                           (consp (cdr spec))
+                           (loop for var in (cddr spec) always (member var (second def))))
+                (return-from local-tail-group nil)))
+            (push (pop forms) decls))
+          (unless (and forms (null (cdr forms))) (return-from local-tail-group nil))
+          (let ((body (local-tail-transfer s env targets exit (car forms))))
+            (unless body (return-from local-tail-group nil))
+            (push (second target) blocks)
+            (push `(let ,(mapcar #'list (second def) (cddr target))
+                     ,@(nreverse decls) ,body) blocks))))
       `(,(standard-name s "BLOCK") ,exit
          (let ,slots
            (,(standard-name s "TAGBODY") ,start ,@(nreverse blocks)))))))
@@ -317,6 +331,14 @@
                       (member (car (second binding)) '(lambda function))
                       (direct-local-call s form env nil))
                  form)))
+          ;; Use the existing checked arithmetic and overflow paths.
+          ;; Leave locally bound operators to the closure lowering below.
+          ((and (or (eq op (standard-name s "1+")) (eq op (standard-name s "1-")))
+                (consp (cdr form)) (null (cddr form))
+                (not (member op (environment-notinline env)))
+                (not (member op (environment-shadowed env)))
+                (not (assoc op functions)))
+           (list (if (eq op (standard-name s "1+")) '+ '-) (second form) 1))
           ((null functions) form)
           ((eq op 'function)
            (or (second (assoc (second form) functions :test #'equal)) form))

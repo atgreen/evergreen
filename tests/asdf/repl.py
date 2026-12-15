@@ -147,6 +147,34 @@ with tempfile.TemporaryDirectory() as directory:
         "ESCAPES", "101", "EXPLICIT", "43", "NON-TAIL", "10", "SPECIAL-CHECK", "0",
     ], local
 
+    # Unit steps share checked binary arithmetic. ZEROP in branch
+    # position evaluates the operand once, including on the slow path.
+    steps = run("""(defun step-down (x) (1- x))
+(defun step-up (x) (1+ x))
+(step-up 4611686018427387903)
+(step-down -4611686018427387904)
+(step-up 2.5d0)
+(step-down 1/2)
+(let ((x 40)) (list (1+ (incf x)) x))
+(flet ((1- (x) (+ x 4))) (1- 38))
+(handler-case (step-down :bad) (type-error () :expected))
+(defun zero-status (x) (if (zerop x) :yes :no))
+(list (zero-status 0) (zero-status -0d0) (zero-status 1/2) (zero-status 4611686018427387904))
+(let ((x -1d0)) (list (if (zerop (incf x)) :yes :no) x))
+(handler-case (zero-status :bad) (type-error () :expected))
+(defun bounded-walk (n)
+  (labels ((walk (i acc)
+             (declare (type (integer 0 100000) i) (type fixnum acc))
+             (if (zerop i) acc (walk (1- i) (+ acc i)))))
+    (walk n 0)))
+(bounded-walk 100000)
+""")
+    assert steps == [
+        "STEP-DOWN", "STEP-UP", "4611686018427387904", "-4611686018427387905",
+        "3.5d0", "-1/2", "(42 41)", "42", ":EXPECTED", "ZERO-STATUS",
+        "(:YES :YES :NO :NO)", "(:YES 0.0d0)", ":EXPECTED", "BOUNDED-WALK", "5000050000",
+    ], steps
+
     # Compile-file snapshots must isolate parent, siblings and nested
     # writers across replacement, deletion, free-list reuse and growth.
     snapshot = run("""
