@@ -109,7 +109,10 @@
     (pushnew counter (session-special-names s))
     (setf (gethash counter (session-compile-values s)) 0
           (gethash (standard-name s "GENSYM") (session-helpers s))
-          (lambda (&optional (prefix "G"))
+          ;; On target these are the same special. A host-style binding
+          ;; would discard the increment when the helper returns.
+          #+egcl #'gensym
+          #-egcl (lambda (&optional (prefix "G"))
             (let ((*gensym-counter* (symbol-value counter)))
               (prog1 (gensym prefix) (setf (symbol-value counter) *gensym-counter*))))))
   (setf (gethash (standard-name s "GET-SETF-EXPANSION") (session-helpers s))
