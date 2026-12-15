@@ -180,6 +180,27 @@ required parameters, simple atomic arguments and no declaration other
 than optional `DYNAMIC-EXTENT`. Named functions keep their implicit block.
 General higher-order calls still use closures.
 
+A closed group of required-argument LABELS functions can share one
+continuation. The shared front end proves this directly on the source
+tree. The group body is one direct call and every local reference must
+be a direct call in tail position, including either arm of an IF. No
+jump crosses an intervening binding or cleanup. The outer block
+encloses all the generated entries and receives every normal return.
+
+For each local destination, assign private slots in argument evaluation
+order, then jump to its tag. Bind the original parameters from those
+slots in a fresh LET. Thus a swap reads both old arguments, functions
+can have different arities, and an assignment in one argument is visible
+to the next. RETURN-FROM the shared block preserves multiple values.
+Backedges use the ordinary TAGBODY poll and recovery machinery.
+
+The proof admits only known binding-free expressions and declines the
+whole group on an unrecognized form. It never invokes an expander to
+discover references. Optional arguments, declarations, special parameters,
+explicit returns from implicit function blocks, escaping functions and
+non-tail calls keep the ordinary closure path. See the
+[local recursion study](../bench/arithmetic/README.md#local-tail-calls).
+
 These rewrites precede both tiers' frame construction. GC, unwinding,
 deoptimization and OSR see ordinary tagged values. The INFERRED test in
 `tests/preview/extent.lisp` carries a projected pair through loop entry

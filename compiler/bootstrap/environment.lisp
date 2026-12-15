@@ -196,6 +196,81 @@
                    (if named (named-function-body name (cddr fn) (standard-name s "BLOCK"))
                        (definition-body (cddr fn))))))))))
 
+(defun local-tail-value-p (s env definitions x)
+  ;; Inspect only binding-free syntax. An unknown expander could capture
+  ;; a local function or its parameters, even without a visible reference.
+  (cond ((atom x) (not (eq :symbol-macro (second (variable-entry env x)))))
+        ((eq (car x) 'quote) t)
+        (t
+         (let ((op (car x)))
+           (and (symbolp op) (not (assoc op definitions))
+                (or (member op '(if progn setq))
+                    (and (member (symbol-name op)
+                                 '("+" "-" "*" "/" "1+" "1-" "ZEROP" "=" "<" ">" "<=" ">="
+                                   "EQ" "EQL" "NOT" "NULL" "ATOM" "CONS" "CAR" "CDR" "LIST"
+                                   "LOGAND" "LOGIOR" "LOGXOR" "ASH" "AREF" "LENGTH" "VALUES")
+                                 :test #'string=)
+                         (eq op (standard-name s (symbol-name op)))
+                         (not (assoc op (environment-macros env)))
+                         (not (gethash op (session-macros s)))
+                         (not (compiler-expander op env))))
+                (loop for arg in (cdr x) always (local-tail-value-p s env definitions arg)))))))
+
+(defun local-tail-transfer (s env targets exit form)
+  ;; Every branch either returns to the same block or transfers to a
+  ;; local entry. NIL declines the entire group, including dead branches.
+  (let ((target (and (consp form) (assoc (car form) targets))))
+    (cond (target
+           (let ((slots (cddr target)) (args (cdr form)))
+             (when (and (= (length args) (length slots))
+                        (loop for arg in args always (local-tail-value-p s env targets arg)))
+               `(progn
+                  ,@(loop for slot in slots for arg in args collect (list 'setq slot arg))
+                  (,(standard-name s "GO") ,(second target))))))
+          ((and (consp form) (eq (car form) 'if))
+           (when (and (member (length form) '(3 4))
+                      (local-tail-value-p s env targets (second form)))
+             (let ((yes (local-tail-transfer s env targets exit (third form)))
+                   (no (local-tail-transfer s env targets exit (fourth form))))
+               (when (and yes no) (list 'if (second form) yes no)))))
+          ((local-tail-value-p s env targets form)
+           (list (standard-name s "RETURN-FROM") exit form)))))
+
+(defun local-tail-group (s form env)
+  ;; One entry and one continuation for the entire LABELS group. Each
+  ;; transfer writes private slots in evaluation order. Rebind parameters
+  ;; only at the destination, so swaps and mutual calls see the old values.
+  (let ((defs (second form)) (entry (third form)) (exit (gensym)) (targets nil)
+        (slots nil) (blocks nil))
+    (unless (and (null (cdddr form)) (consp entry) (assoc (car entry) defs))
+      (return-from local-tail-group nil))
+    (dolist (def defs)
+      (let ((name (first def)) (args (second def)))
+        (unless (and (symbolp name) name (not (keywordp name)) (not (eq name t))
+                     (not (assoc name targets)) (not (member name (environment-notinline env)))
+                     (= (length def) 3) (listp args)
+                     (= (length args) (length (remove-duplicates args)))
+                     (loop for arg in args always
+                       (and (symbolp arg) arg (not (eq arg t)) (not (keywordp arg))
+                            (not (member arg lambda-list-keywords))
+                            (not (globally-special-p s arg))
+                            (not (eq :special (second (variable-entry env arg)))))))
+          (return-from local-tail-group nil))
+        (let ((homes (loop repeat (length args) collect (gensym))))
+          (push (list* name (gensym) homes) targets)
+          (setf slots (append homes slots)))))
+    (let ((start (local-tail-transfer s env targets exit entry)))
+      (unless start (return-from local-tail-group nil))
+      (dolist (def defs)
+        (let* ((target (assoc (first def) targets))
+               (body (local-tail-transfer s env targets exit (third def))))
+          (unless body (return-from local-tail-group nil))
+          (push (second target) blocks)
+          (push (list 'let (mapcar #'list (second def) (cddr target)) body) blocks)))
+      `(,(standard-name s "BLOCK") ,exit
+         (let ,slots
+           (,(standard-name s "TAGBODY") ,start ,@(nreverse blocks)))))))
+
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
     (cond ((and (eq op (standard-name s "DEFUN"))
@@ -211,6 +286,7 @@
                            ,@(named-function-body name body (standard-name s "BLOCK")))))))
           ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
            (or (and (eq op (standard-name s "FLET")) (direct-local-call s form env t))
+               (and (eq op (standard-name s "LABELS")) (local-tail-group s form env))
                (local-function-form s form)))
           ((eq op 'let)
            (let ((binding (car (second form))))

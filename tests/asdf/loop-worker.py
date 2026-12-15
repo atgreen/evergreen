@@ -70,7 +70,7 @@ def check_loop(body, work):
     print(len(body), "bytes, checked overflow, poll and register reuse")
 
 
-def exercise(work, miss, expected, leaf_input, leaf_result):
+def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     directory = str(work)
     env = dict(PATH="/nonexistent", HOME=directory, EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="profile.dump")
@@ -111,6 +111,18 @@ def exercise(work, miss, expected, leaf_input, leaf_result):
             # Recover the input from its register on either kind of miss.
             assert call(f"({target} {leaf_input})") == leaf_result
             assert call(f"(egcl-ext:function-tier '{target})") == "1"
+            # A tail-only local function must heat the enclosing
+            # definition by backedges, with no recursive call frames.
+            assert call("(defun local-sum (n start) "
+                        "(labels ((walk (i acc) (if (zerop i) acc "
+                        "(walk (1- i) (+ acc i))))) (walk n start)))") == "LOCAL-SUM"
+            assert call("(local-sum 100000 0)") == "5000050000"
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'local-sum)") != "2":
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            assert call("(local-sum 100000 0)") == "5000050000"
+            assert call(f"(local-sum 3 {leaf_input})") == local_result
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
@@ -121,6 +133,12 @@ def exercise(work, miss, expected, leaf_input, leaf_result):
     dump = (work / "profile.dump").read_bytes()
     [body] = installed(dump, name)
     [leaf] = installed(dump, target.upper())
+    [local] = installed(dump, "COMMON-LISP-USER::LOCAL-SUM")
+    rows = decode(local, work)
+    assert any((jump := re.fullmatch(r"jmp\s+0x([0-9a-f]+)", op))
+               and int(jump[1], 16) < pc
+               and any(addr == int(jump[1], 16) and ins.startswith("cmpb")
+                       for addr, ins in rows) for pc, op in rows), rows
     check_leaf(leaf, work)
     check_loop(body, work)
 
@@ -134,10 +152,10 @@ with tempfile.TemporaryDirectory() as directory:
                            text=True, capture_output=True, timeout=60, check=True)
     assert probe.stdout.splitlines() == ["CHECK-OSR", "(1 T T T)", "(1 T T T)"], (
         probe.stdout, probe.stderr[:500])
-    exercise(work, "10 1 1.5", "16.0", "1.5", "129.5")
+    exercise(work, "10 1 1.5", "16.0", "1.5", "129.5", "7.5")
     # The second add wraps in the accumulator register. T1 must resume
     # with the original sum, finish the third add and avoid replaying INCF.
     overflow = work / "overflow"
     overflow.mkdir()
     exercise(overflow, f"3 {(1 << 62) - 3} 2", str((1 << 62) + 3),
-             str((1 << 62) - 1), str((1 << 62) + 127))
+             str((1 << 62) - 1), str((1 << 62) + 127), str((1 << 62) + 5))

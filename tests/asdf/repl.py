@@ -89,6 +89,40 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Tail calls bind in parallel, can change arity and preserve values.
+    # Escaping functions, special bindings and non-tail uses keep closures.
+    local = run("""
+(defun swap (n a b)
+  (labels ((turn (i x y) (if (zerop i) (values x y) (turn (1- i) y x))))
+    (turn n a b)))
+(multiple-value-list (swap 100001 42 9))
+(defun mutual (n)
+  (labels ((left (i) (if (zerop i) :left (right (1- i) i)))
+           (right (i last) (if (zerop i) (values :right last) (left (1- i)))))
+    (left n)))
+(multiple-value-list (mutual 100001))
+(mutual 100000)
+(defun order-check (n)
+  (let ((j 0))
+    (labels ((again (i x y)
+               (if (zerop i) (list x y j)
+                   (again (1- i) (setq j (1+ j)) (setq j (1+ j))))))
+      (again n 0 0))))
+(order-check 5)
+(defun escapes (k) (labels ((inner (a) (if (zerop a) k (inner (1- a))))) #'inner))
+(funcall (escapes 101) 3)
+(defun explicit (x) (labels ((f (n) (return-from f (1+ n)))) (f x)))
+(explicit 42)
+(defun non-tail (n) (labels ((tr (i) (if (zerop i) 0 (+ 1 (tr (1- i)))))) (tr n)))
+(non-tail 10)
+(defun special-check (x) (labels ((f (y) (declare (special y)) (if (zerop y) y (f (1- y))))) (f x)))
+(special-check 10)
+""")
+    assert local == [
+        "SWAP", "(9 42)", "MUTUAL", "(:RIGHT 1)", ":LEFT", "ORDER-CHECK", "(9 10 10)",
+        "ESCAPES", "101", "EXPLICIT", "43", "NON-TAIL", "10", "SPECIAL-CHECK", "0",
+    ], local
+
     # Compile-file snapshots must isolate parent, siblings and nested
     # writers across replacement, deletion, free-list reuse and growth.
     snapshot = run("""
