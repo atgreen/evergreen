@@ -18,6 +18,16 @@ MEASURE = """(defun measure-file (n)
       (error "Compilation failed"))))"""
 
 
+def sample_text(case):
+    if isinstance(case, int):
+        return "".join(f"(defun probe-{i} (x) (+ x {i + 1}))\n" for i in range(case))
+    # Each comment line has 64 UTF-8 bytes, including its terminator.
+    if case == "empty":
+        return ""
+    payload = {"ascii": "a" * 62, "mixed": "abcéλ🌲" * 5 + "x" * 7}[case]
+    return (";" + payload + "\n") * 1024
+
+
 def measure(binary, order):
     cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"] if binary == "sbcl" else [
         Path(binary).resolve()]
@@ -30,10 +40,9 @@ def measure(binary, order):
                 source.write_text("(defun warmup (x) (+ x 1))\n")
                 request(p, "(measure-file 1)", "T")
                 for n in order:
-                    source.write_text("".join(
-                        f"(defun probe-{i} (x) (+ x {i + 1}))\n" for i in range(n)))
+                    source.write_bytes(sample_text(n).encode("utf-8"))
                     output.unlink()
-                    repeats = 10 if n <= 1 else 3
+                    repeats = 10 if n in (0, 1, "empty") else 3
                     ms = request(p, f"(measure-file {repeats})", "T")
                     yield n, repeats, round(ms / repeats, 4), output.stat().st_size
             finally:
@@ -47,12 +56,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="+", help="paths to EGCL binaries or sbcl")
     parser.add_argument("--pairs", type=int, default=21)
+    parser.add_argument("--source", action="store_true",
+                        help="compile empty and 64 KiB comment files to isolate source costs")
     args = parser.parse_args()
+    cases = ["empty", "ascii", "mixed"] if args.source else [0, 1, 20, 100]
     rng = random.Random(690)
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["sample", "binary", "definitions", "repeats", "ms_per_file", "bytes"])
+    writer.writerow(["sample", "binary", "source" if args.source else "definitions", "repeats", "ms_per_file", "bytes"])
     for sample in range(args.pairs):
-        order = rng.sample([0, 1, 20, 100], 4)
+        order = rng.sample(cases, len(cases))
         for i in rng.sample(range(len(args.binary)), len(args.binary)):
             for row in measure(args.binary[i], order):
                 writer.writerow([sample, i, *row])
