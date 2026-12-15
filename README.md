@@ -168,8 +168,11 @@ See the [compiler guide](docs/preview.md) for the differences.
 ### Try automatic promotion
 
 The [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
-counts calls and loop iterations. A background thread compiles hot functions
-while you work. The REPL installs the optimized code between inputs.
+counts calls and loop iterations. A background thread waits until work
+arrives before loading its own compiler image. The REPL installs optimized
+code between inputs in background mode. To prewarm the worker, set
+`EGCL_WORKER_START=eager`. See [worker startup](docs/tiering.md#worker-startup-on-linux-x86-64-eg2-xa8m)
+for the tradeoffs.
 
 ```sh
 make profile

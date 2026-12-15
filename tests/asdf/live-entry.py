@@ -13,13 +13,23 @@ version = "asdf:asdf-version"
 tiers = f"(list (egcl-ext:function-tier '{step}) (egcl-ext:function-tier '{version}))"
 
 
-def run(forms, mode="adaptive"):
+def run(forms, mode="adaptive", **options):
     with tempfile.TemporaryDirectory() as home:
         result = subprocess.run([binary], cwd=home, input=forms, text=True, capture_output=True,
-                                env=dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2=mode),
+                                env=dict(PATH="/nonexistent", HOME=home, EGCL_AUTO_T2=mode, **options),
                                 timeout=60)
     assert not result.returncode, result.stderr[:500]
     return result.stdout.splitlines(), result.stderr.splitlines()
+
+
+# A cold session must also be able to join a worker that never loaded
+# its compiler. Compare the same binary with the eager restore control.
+for policy in ("background", "adaptive"):
+    for options, expected in (({}, 0), ({"EGCL_WORKER_START": "eager"}, 1)):
+        out, log = run("(+ 3 4)\n", policy, EGCL_TRACE_ENTRY_COST="1", **options)
+        assert out == ["7"], out
+        assert sum(row.startswith("T2-cost\trestore-us\t") for row in log) == expected
+        assert not any("worker failed" in row or "worker panicked" in row for row in log)
 
 
 # Between-form promotion must not cancel active workers. After a

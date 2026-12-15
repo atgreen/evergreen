@@ -282,7 +282,11 @@
       ;; As SBCL does: the banner, then sysinit and userinit, then input.
       ;; Piped input stays quiet, like the prompts.
       (when (and interactive (not (startup-options))) (repl-banner))
-      (load-init-files reporter))
+      (load-init-files reporter)
+      ;; Return once after setup, before the first input. A team started
+      ;; by an init hook must stay live until the normal quiescent boundary.
+      (when (and (eql step 1) (not (egcl-prim::library-helper "%LIVE-TEAM-P")))
+        (return-from resident-repl 1)))
     (loop
       (when interactive
         (write-string (if pending "... "
