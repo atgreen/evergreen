@@ -2264,3 +2264,43 @@ taskset -c 3 python3 bench/fasl/request_samples.py . --cold --samples 3 >build/c
 taskset -c 3 python3 bench/fasl/babel.py --samples 1 target/release/egcl
 taskset -c 3 python3 bench/fasl/babel.py --samples 1 sbcl
 ```
+
+## Direct lexical exits
+
+Compare the default release at 42ea82d9e with the same build using
+[local jumps](../../docs/compiler.md#local-go-and-return-from). The
+[raw timings](babel-local-exits.csv) cover five randomized blocks on
+Linux x86-64, Core Ultra 7 255H, CPU 3. Each block runs the two EGCL
+binaries and SBCL 2.6.10 in the order selected by Python Random(690)
+sampling all three without replacement. Each invocation of
+`python3 bench/fasl/babel.py --samples 1 BINARY` uses a new home for
+one empty-cache build and one fresh-process cached load. Both requests
+verify Babel's UTF-8 round trip. All 51 files keep their sizes and
+timestamps during the cached load.
+
+| Median request | EGCL before | EGCL after | SBCL |
+|---|---:|---:|---:|
+| Build and load | 7,329 ms | 6,621 ms | 1,881 ms |
+| Cached load | 349 ms | 314 ms | 181 ms |
+
+Within each block the build time fell 8.9–10.3% (median 9.5%) and
+cached load time fell 8.7–11.9% (median 11.3%). The sample is small.
+The earlier empty-cache profile ran under different machine conditions.
+Use only these paired runs to estimate the change.
+
+Separate diagnostic builds at 6037c585f with and without the compiler
+change counted calls to the Rust control dispatcher by ABI operation
+in a thread-local array. For each version, subtract a process that
+only checks `(find-package :babel)` from one that also requests
+`(asdf:load-system :babel)` with an empty cache. Counters were disabled
+in the timing runs. These counts measure runtime transfers and record
+management, not the number of source-level exits.
+
+| Runtime operation | Before | After |
+|---|---:|---:|
+| Establish lexical target | 59,585,695 | 21,714 |
+| Pop target or catch | 37,953,999 | 2,190 |
+| Unwind | 33,785,525 | 10,961 |
+| GO | 19,007,751 | 0 |
+| RETURN-FROM | 14,776,203 | 9,712 |
+| All control operations including special bindings | 168,780,519 | 3,712,945 |
