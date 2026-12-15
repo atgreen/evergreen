@@ -20,6 +20,11 @@ pub trait LiveWorker {
     fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64);
 }
 
+pub(super) struct LiveTicket {
+    pub owner_epoch: u64,
+    pub guards: Vec<(u32, u64)>,
+}
+
 pub(super) struct Live<'a> {
     pub worker: &'a mut dyn LiveWorker,
     pub base: NonNull<u8>,
@@ -29,7 +34,7 @@ pub(super) struct Live<'a> {
     pub capacity: usize,
     pub literals: usize,
     pub seen_entries: std::collections::BTreeSet<usize>,
-    pub installed: Vec<(Body, u64)>,
+    pub installed: Vec<(Body, LiveTicket)>,
 }
 
 impl Live<'_> {
@@ -46,23 +51,23 @@ impl Live<'_> {
         })
     }
 
-    // OSR uses only ordinary T1 pool references. Never install a
-    // speculative dependency without the normal owner's ticket checks.
+    // The worker sees immutable linked Core. Only the window owner
+    // resolves its guards to pinned callable identities and epochs.
     fn link(
         &mut self,
         obj: Verified<'_>,
         bindings: &[AtomicUsize],
-        baseline: &Body,
+        bodies: &[Body],
+        epochs: &[std::cell::Cell<u64>],
         name: &str,
         epoch: u64,
     ) -> Result<(), LoadError> {
-        let id = baseline.metadata.definition as usize - 1;
+        let id = obj.metadata.definition as usize - 1;
+        let baseline = bodies.get(id).ok_or(LoadError::Stale)?;
         let start = self.start;
-        let size = obj.text.len().next_multiple_of(PAGE);
-        if size > WINDOW - start {
-            return Err(LoadError::Memory);
-        }
+        let mut guards = Vec::new();
         let mut text = obj.text.to_vec();
+        let code_len = text.len();
         let slots = bindings.len();
         for (pos, dest) in obj.patches {
             let target = match dest {
@@ -73,6 +78,31 @@ impl Live<'_> {
                         .is_some_and(|v| v.load(Ordering::Acquire) != 0) =>
                 {
                     n as usize * 8
+                }
+                Destination::Expected(def, slot) => {
+                    let index = slot as usize;
+                    let dep = bodies.get(index).ok_or(LoadError::Stale)?;
+                    let ptr = std::ptr::from_ref(&*dep.callable).addr() | CALLABLE_TAG as usize;
+                    let generation = epochs.get(index).ok_or(LoadError::Stale)?.get();
+                    if slot.checked_add(1) != Some(def)
+                        || dep.specialized
+                        || dep.metadata.definition != def
+                        || dep.metadata.revision != 1
+                        || generation == u64::MAX
+                        || bindings
+                            .get(index)
+                            .ok_or(LoadError::Stale)?
+                            .load(Ordering::Acquire)
+                            != ptr
+                    {
+                        return Err(LoadError::Stale);
+                    }
+                    guards.push((slot, generation));
+                    // Seal the identity with this body, outside its PC range.
+                    let offset = text.len().next_multiple_of(8);
+                    text.resize(offset, 0);
+                    text.extend_from_slice(&ptr.to_le_bytes());
+                    start + offset
                 }
                 Destination::Symbol(n) if (n as usize) < self.symbols => (slots + n as usize) * 8,
                 Destination::String(n) if (n as usize) < self.strings => {
@@ -96,8 +126,12 @@ impl Live<'_> {
                 _ => return Err(LoadError::Fixup),
             };
             let p = pos as usize;
-            let end = (p + 8).min(text.len());
+            let end = (p + 8).min(code_len);
             relative_field(start + p, target, &mut text[p..end])?;
+        }
+        let size = text.len().next_multiple_of(PAGE);
+        if size > WINDOW - start {
+            return Err(LoadError::Memory);
         }
         // SAFETY: this is the page-aligned unused suffix of the pinned
         // window. No other primary-window installation can run in enter.
@@ -126,8 +160,14 @@ impl Live<'_> {
                 name: Some(name.to_owned()),
                 counter: None,
                 start,
-                len: text.len(),
-                version: publication::Version::new(Some(id), Vec::new()),
+                len: code_len,
+                version: publication::Version::new(
+                    Some(id),
+                    guards
+                        .iter()
+                        .map(|&(slot, _)| (slot, Some(slot as usize)))
+                        .collect(),
+                ),
                 precompiled_t2: false,
                 specialized: true,
                 osr_baseline: Some(id),
@@ -140,13 +180,16 @@ impl Live<'_> {
                 }),
                 metadata: m,
             },
-            epoch,
+            LiveTicket {
+                owner_epoch: epoch,
+                guards,
+            },
         ));
         // Perf derives the PC range from the slice, so pass the sealed
         // mapping, never the temporary relocation buffer.
         // SAFETY: dest contains text.len() initialized, readable RX bytes.
         perf::publish(tier, name, unsafe {
-            std::slice::from_raw_parts(dest, text.len())
+            std::slice::from_raw_parts(dest, code_len)
         });
         Ok(())
     }
@@ -201,21 +244,17 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, counter: usize, definition: usize
             || m.arity != meta.arity
             || m.rest_start != meta.rest_start
             || !m.osr_entries.is_empty()
-            || obj
-                .patches
-                .iter()
-                .any(|(_, d)| matches!(d, Destination::Resume(..)))
         {
             return Err(LoadError::Resume);
         }
-        live.link(obj, ctx.bindings, body, name, epoch)
+        live.link(obj, ctx.bindings, ctx.bodies, ctx.epochs, name, epoch)
     });
     if let Err(error) = result {
         eprintln!("T2-declined\t{name:?}\t{error:?}");
         return None;
     }
-    // No dependency or speculative exit. The live range is already
-    // registered and remains visible until the adapter adopts it.
+    // The owner has validated every dependency and registered the range.
+    // Each speculative use still checks the binding in generated code.
     body.version.advance();
     body.callable.entry.store(entry, Ordering::Release);
     live.worker.admitted(request, name);
@@ -277,7 +316,14 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
         e.operation == source.operation && e.depth == source.depth && e.homes == source.homes
     })?;
     let landing = base + live.start + entry.pc as usize;
-    if let Err(error) = live.link(obj, ctx.bindings, body, name, request.epoch) {
+    if let Err(error) = live.link(
+        obj,
+        ctx.bindings,
+        ctx.bodies,
+        ctx.epochs,
+        name,
+        request.epoch,
+    ) {
         eprintln!("OSR-declined\t{name:?}\t{error:?}");
         return None;
     }
