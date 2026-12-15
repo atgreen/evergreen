@@ -199,7 +199,7 @@
           (when (and compiler-macros (consp form))
             (setf form (lower-local-call s form env)))
           (return (values form (nreverse origins))))
-        (literal-graph (session-world s) next)
+        (validate-expansion (session-world s) next)
         (push name origins)
         (setf form next))
       finally (error "Expansion cycle through ~S" origins))))

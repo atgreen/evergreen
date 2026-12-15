@@ -2645,3 +2645,83 @@ UTF-8 check. Load and load plus first use had paired ratios of 0.9997
 (0.9915–1.0102) and 0.9995 (0.9903–1.0110). Individual times shifted
 between two ranges during the run, so comparing unpaired medians alone
 would substantially overstate the effect.
+
+## Macro validation in the compiler
+
+SBCL's [IR1 conversion](https://github.com/sbcl/sbcl/blob/20b0efd7435de7768f3463786617cd56062ebf6c/src/compiler/ir1tran.lisp#L619-L635)
+separates atoms from calls. Its
+[call conversion](https://github.com/sbcl/sbcl/blob/20b0efd7435de7768f3463786617cd56062ebf6c/src/compiler/ir1tran.lisp#L807-L833)
+can revisit expanded syntax directly. EGCL also has to prevent foreign
+objects from crossing between bootstrap worlds. For every changed
+expansion, EGCL built the same graph it would use to serialize a literal,
+then discarded it. That overhead is easy to miss on simple arithmetic.
+
+Use a disposable archive of 8a2815f35 and a second one of this revision.
+From the updated checkout run the following once per archive with the
+pinned Babel ports in the checkout. TREE names an unpacked archive.
+
+```sh
+python3 bench/fasl/instrument.py "$TREE" --cpu --request --compiler --lower --allocations
+make -C "$TREE"
+taskset -c 3 python3 bench/fasl/lower_cost.py "$TREE/target/release/egcl"
+```
+
+Each file size runs in a fresh process with ten timed COMPILE-FILE calls
+and a subsequent load. The Babel row group measures a single empty-cache
+ASDF request in another process, with the UTF-8 check outside the timers.
+The REPL compiles the timed command itself, so 1,000 synthetic definitions
+give 1,001 calls into lowering. Timers count thread CPU in nanoseconds
+including callees except where a nested timer takes over. The per-call
+markers affect short operations. Cons bytes count published batches
+attributed to the active Lisp marker and exclude vectors and other heap
+objects. Use uninstrumented pairs to judge end-to-end time.
+
+The [baseline probe](lower-before.csv) saw no validation in the
+100-definition request. In Babel it measured 123,939 expansion calls at
+15 lowering sites. The 4,782 checks under those calls consumed 434 ms
+and 30.8 MB of conses. A further 361 checks elsewhere consumed 126 ms
+and 10.1 MB. Expansion excluding validation took 368 ms. The eight
+function slot lookup sites took 109 ms, three lexical association
+lookups took 76 ms, and pushing instructions onto the Core list took
+97 ms. These figures cover the indicated sites only.
+
+The validator now walks ordinary syntax once per distinct pair, testing
+symbol ownership as it goes. Shared tails and cycles use an EQ table.
+An unusual literal such as a vector selects the original encoder on the
+whole form, preserving checks on references back into the syntax.
+Actual serialization still uses the complete graph.
+
+[After the change](lower-after.csv), the same 4,782 validation calls
+used 299 ms and 2.37 MB of conses. The other 361 used 112 ms and
+1.27 MB. Combining both groups gives 40.91 MB before and 3.64 MB
+after, a 91% reduction attributable to validation. Collections outside
+loading went from 121 to 111. CPU rows prefixed with `inside_` separate
+work done while loading a FASL. Cons counts combine both contexts under
+the unprefixed name. Neither validation group ran inside a load.
+
+On Linux x86-64 (Core Ultra 7 255H), uninstrumented releases used the
+same direct binding timing procedure as above. Each pair starts two
+new temporary homes, one per binary. For each home use babel.trial
+first with an empty cache and again in another process, verifying the
+51 files retain sizes and timestamps. Keep both UTF-8 checks outside
+the timed requests. The seven-pair run uses Python Random(690) and the
+independent 21-pair run uses Random(713), sampling both names from
+[before, after] without replacement each pair. Report the median of
+the after/before ratios and a 95% bootstrap interval as for COMPILE-FILE.
+No timings use the modified encoding order. The separate controlled
+comparison with the preceding section's sorted macro produced 51
+identical payloads after excluding compiler IDs.
+
+[Seven initial pairs](babel-validation.csv) gave a clean ratio of
+0.9180 (0.9021–1.0144). [Separate cached pairs](babel-validation-cached.csv)
+using loader_pair.py --babel gave 0.9861 (0.8289–1.0045) for load and
+0.9865 (0.8356–1.0044) including first use. Neither result establishes
+a cached speedup.
+
+[The independent 21-pair run](babel-validation-confirm.csv) improved
+18 clean requests. Clean medians were 5,311 ms before and 5,163 ms
+after, with paired ratio 0.9710 (0.9571–0.9806). Cached requests in
+these same homes gave 1.0003 (0.9769–1.0104). This is a clean build
+improvement on this workstation. The validation allocation saving
+is a fraction of total request consing, which decreased from 476.89
+to 439.64 MB in the diagnostic builds.
