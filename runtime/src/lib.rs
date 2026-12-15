@@ -8,6 +8,7 @@ pub mod abi {
     any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
     any(target_os = "linux", target_os = "android")
 ))]
+pub mod bignum;
 pub mod code;
 pub mod data;
 pub mod heap;

@@ -122,7 +122,14 @@
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
-      ((and *select-leaves* (or analysis guard-fixnums) (leaf-operation-p op target))
+      ((and *select-leaves* (or analysis guard-fixnums) (leaf-operation-p op target)
+            ;; A bignum operand needs the resumable template helper.
+            ;; Leaf exits never rejoin, so require proven fixnum inputs.
+            (or (not (member op '(:logand :ash-right)))
+                (and analysis
+                     (let ((ranges (gethash inst (range-analysis-inputs analysis))))
+                       (and (= (length ranges) (length inputs))
+                            (every #'integer-fact-p ranges))))))
        ;; Read all inputs before committing the result. Error exits never
        ;; rejoin. Scratch registers are outside the managed register bank.
        (let* ((rhs (and analysis (eq op :logand)

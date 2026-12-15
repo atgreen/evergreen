@@ -6,7 +6,7 @@
 use crate::{
     abi::{
         ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT,
-        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT,
+        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, RATIO_LAYOUT, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT,
         SYMBOL_LAYOUT, TAG_MASK,
     },
     data::PackedString,
@@ -85,7 +85,7 @@ impl Object {
             Self::Slots(words) => {
                 words.as_ptr().expose_provenance()
                     + match words[0].0[0] as u32 {
-                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT | COMPLEX_LAYOUT => HEAP_TAG,
+                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT => HEAP_TAG,
                         CALLABLE_LAYOUT => CALLABLE_TAG,
                         _ => INSTANCE_TAG,
                     } as usize
@@ -219,6 +219,34 @@ impl Objects {
                 .into_boxed_slice()
                 .into(),
         ))
+    }
+
+    /// Both components are canonical integers and the pair is reduced.
+    pub(crate) fn ratio(&mut self, num: usize, den: usize) -> Option<usize> {
+        let h = header(RATIO_LAYOUT, 3).ok()? as usize;
+        self.insert(Object::Slots(
+            vec![Block([h, num]), Block([den, 0])]
+                .into_boxed_slice()
+                .into(),
+        ))
+    }
+
+    /// A pointer-free leaf: a tagged signed limb count, then the
+    /// magnitude. The caller has already ruled out the fixnum range.
+    pub(crate) fn bignum(&mut self, n: &crate::bignum::Int) -> Option<usize> {
+        let len = n.mag.len();
+        let count = u32::try_from(len).ok()?.checked_add(2)?;
+        let signed = isize::try_from(len).ok()?;
+        let mut words = Vec::new();
+        words.try_reserve_exact(len.div_ceil(2) + 1).ok()?;
+        words.push(Block([
+            header(crate::abi::BIGNUM_LAYOUT, count).ok()? as usize,
+            ((if n.neg { -signed } else { signed }) << 1) as usize,
+        ]));
+        for pair in n.mag.chunks(2) {
+            words.push(Block([pair[0] as usize, pair.get(1).copied().unwrap_or(0) as usize]));
+        }
+        self.insert(Object::PackedVector(words.into_boxed_slice().into()))
     }
 
     pub fn string(&mut self, text: &str) -> Option<usize> {
@@ -534,7 +562,7 @@ impl Objects {
 
     pub(super) fn read(&self, value: usize, index: usize) -> Option<usize> {
         let obj = self.get(value)?;
-        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT) {
+        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
             return None;
         }
         let word = index.checked_add(obj.bounds().start)?;
@@ -590,7 +618,7 @@ impl Objects {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
             (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
             (SYMBOL_LAYOUT, Field::SymbolPlist) => 3,
-            (SYMBOL_LAYOUT | COMPLEX_LAYOUT, _) => return None,
+            (SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT, _) => return None,
             (_, Field::Element(index)) => index,
             _ => return None,
         };
@@ -960,10 +988,38 @@ mod tests {
             }
             previous.copy_from_slice(&fields);
             assert!(fields.iter().all(|&v| heap.objects.get(v).is_some()));
-            assert!(unsafe { crate::data::complex_key(roots[0]) } == Some(expected));
+            assert!(unsafe { crate::data::complex_key(roots[0]) } == Some(expected.clone()));
             assert_eq!(heap.element(roots[0], 0), None);
             assert!(!heap.store_element(roots[0], 1, 0));
         }
+    }
+
+    /// A ratio traces its bignum components. The bignum payload is a
+    /// leaf, so limb words that look like tagged pointers are never roots.
+    #[test]
+    fn bignum_ratio_survives_moving_collections() {
+        use crate::bignum::{Int, Rat};
+        let mut heap = super::super::ConsSpace::new(0);
+        let num = Int::new(true, vec![0x7, 0x17, 1]);
+        let den = Int::new(false, vec![0x2_0000_0001, 0x5]);
+        let value = Rat::new(num, den).unwrap();
+        let mut numbers = crate::data::Numbers::default();
+        let ratio = crate::data::rational_value(&mut heap.objects, &mut numbers, &value);
+        let mut roots = [ratio.unwrap()];
+        for pass in 0..3 {
+            let prior = roots[0];
+            heap.collect(&mut roots, pass == 2).unwrap();
+            if pass < 2 {
+                assert_ne!(roots[0], prior);
+            }
+            assert_eq!(unsafe { crate::data::exact(roots[0]) }, Some(value.clone()));
+            assert!(unsafe { crate::data::boxed_exact(roots[0]) });
+            assert_eq!(heap.element(roots[0], 0), None);
+        }
+        let fixnum = crate::data::integer_value(&mut heap.objects, &Int::from_i128((1 << 62) - 1));
+        assert_eq!(fixnum, Some(((1usize << 62) - 1) << 1));
+        let big = crate::data::integer_value(&mut heap.objects, &Int::from_i128(1 << 62)).unwrap();
+        assert_eq!(unsafe { crate::data::integer(big) }, Some(Int::from_i128(1 << 62)));
     }
 
     #[test]

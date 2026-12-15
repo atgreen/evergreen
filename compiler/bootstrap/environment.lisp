@@ -406,6 +406,8 @@
                   (if host `(typep ,value 'single-float) (list *tag-test* value :single-float)))
                  ((eq type (named "RATIO"))
                   (if host `(typep ,value 'ratio) (list *tag-test* value :ratio)))
+                 ((eq type (named "BIGNUM"))
+                  (if host `(typep ,value 'bignum) (list *tag-test* value :bignum)))
                  ((eq type (named "KEYWORD")) `(,(named "KEYWORDP") ,value))
                  ((eq type (named "HASH-TABLE"))
                   (list (if host 'hash-table-p (named "HASH-TABLE-P")) value))

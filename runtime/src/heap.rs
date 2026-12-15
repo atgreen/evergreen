@@ -5,7 +5,7 @@
 //! as tagged words and pass writable roots at every collection.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) mod image;
-mod objects;
+pub(crate) mod objects;
 pub(crate) mod storage;
 use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
 use std::{
@@ -202,6 +202,14 @@ impl ConsSpace {
 
     pub fn double(&mut self, value: f64) -> Option<usize> {
         self.objects.double(value.to_bits())
+    }
+    /// The canonical Lisp value of an exact rational.
+    pub fn exact(
+        &mut self,
+        numbers: &mut crate::data::Numbers,
+        r: &crate::bignum::Rat,
+    ) -> Option<usize> {
+        crate::data::rational_value(&mut self.objects, numbers, r)
     }
     pub fn string(&mut self, text: &str) -> Option<usize> {
         self.objects.string(text)

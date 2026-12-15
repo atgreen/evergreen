@@ -120,23 +120,19 @@
                ((%double-p prototype) (%single-to-double x))
                (t (%double-to-single x))))
         ((integerp x) (%float-of-integer x (if prototype-p prototype 1.0)))
+        ;; The runtime rounds the exact ratio once in the target format.
         ((typep x 'ratio)
-         (let ((d (/ (* 1d0 (numerator x)) (* 1d0 (denominator x)))))
-           (if (and prototype-p (%double-p prototype)) d (%double-to-single d))))
+         (if (and prototype-p (%double-p prototype)) (* 1d0 x) (* 1.0 x)))
         (t (error 'type-error :datum x :expected-type 'real))))
 
 ;;; The exact rational value. Strip low zero bits first so the
-;;; denominator stays as small as possible within fixnum range.
+;;; denominator stays as small as possible.
 (defun %rational (x)
   (cond ((rationalp x) x)
         ((floatp x)
          (multiple-value-bind (mantissa exponent negative) (%float-parts x)
            (loop while (and (< exponent 0) (> mantissa 0) (evenp mantissa))
                  do (setf mantissa (ash mantissa -1) exponent (+ exponent 1)))
-           (when (> (+ exponent (integer-length mantissa)) 61)
-             (error "~S is too large for a fixnum rational" x))
-           (when (< exponent -61)
-             (error "~S needs a denominator beyond fixnum range" x))
            (let ((magnitude (if (>= exponent 0) (ash mantissa exponent)
                                 (/ mantissa (ash 1 (- exponent))))))
              (if negative (- magnitude) magnitude))))
@@ -161,11 +157,9 @@
                  (setf y (/ 1 fraction)))))))
         (t (error 'type-error :datum x :expected-type 'real))))
 
-;;; The integer part of a float, toward zero. It must fit a fixnum.
+;;; The integer part of a float, toward zero.
 (defun %float-truncate-integer (f)
   (multiple-value-bind (mantissa exponent negative) (%float-parts f)
-    (when (> (+ exponent (integer-length mantissa)) 61)
-      (error "~S is too large to truncate to a fixnum" f))
     (let ((magnitude (ash mantissa exponent)))
       (if negative (- magnitude) magnitude))))
 

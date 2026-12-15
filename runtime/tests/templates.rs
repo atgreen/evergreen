@@ -225,12 +225,13 @@ fn native_pipeline() {
             .install(verify(&files["GENERIC-LINKED"]).unwrap())
             .unwrap();
         assert_eq!(hit_counts(&numbers, id, 3), after);
-        for (inputs, operands) in [
-            ([max, 2, 0], [max, 2]),
-            ([min, 0, 2], [min, 2]),
-            ([nil, 6, 0], [nil, 6]),
-            ([4, 6, nil], [10, nil]),
-        ] {
+        // Overflow no longer reaches the handler. It resumes with a bignum.
+        for (inputs, sum) in [([max, 2, 0], 1i128 << 62), ([min, 0, 2], -(1i128 << 62) - 1)] {
+            let result = unsafe { numbers.invoke_values(id, &inputs, None) }.unwrap();
+            assert_eq!(integer_value(result[0]), Some(sum));
+            assert_eq!(&result[1..], &inputs[..2]);
+        }
+        for (inputs, operands) in [([nil, 6, 0], [nil, 6]), ([4, 6, nil], [10, nil])] {
             // Trusted fixture and tagged fixnums or NIL. The probe returns
             // one of the two original operands instead of signalling.
             let result = unsafe { numbers.invoke_values(id, &inputs, None) }.unwrap();
@@ -591,7 +592,9 @@ fn check_source(helper: &[u8], expander: &[u8], add: &[u8], example: &[u8], endp
         assert_eq!(w.invoke(example, &[68]).unwrap()[1], 84);
         assert_eq!(w.invoke(example, &[0]).unwrap()[1], 16);
         assert_eq!(w.invoke(example, &[nil]).unwrap()[1], (-14isize) as usize);
-        assert_eq!(w.invoke(example, &[i64::MAX as usize - 1]), Err(4));
+        // Overflow resumes with a bignum instead of failing.
+        let big = w.invoke(example, &[i64::MAX as usize - 1]).unwrap()[1];
+        assert_eq!(integer_value(big), Some((1 << 62) + 7));
         assert_eq!(w.invoke(endpoints, &[0]), Err(2));
         let pair = w.invoke(endpoints, &[nil]).unwrap()[1];
         let (head, tail) = w.conses.fields(pair).unwrap();
@@ -653,6 +656,12 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
 }
 
+/// The value of a tagged fixnum or bignum that fits i128.
+fn integer_value(v: usize) -> Option<i128> {
+    let r = unsafe { egcl_runtime::data::exact(v) }?;
+    if r.is_integer() { r.num.to_i128() } else { None }
+}
+
 fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: usize) {
     use iced_x86::{Decoder, DecoderOptions, Mnemonic, Register};
     let body = |name: &str| verify(&files[name]).unwrap();
@@ -688,7 +697,7 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         assert_eq!(w.last_deopts, 1);
         assert!(w.conses.store_element(root[0], i, 2));
         let seed = (isize::MAX as usize - 1) - i * 2;
-        assert_eq!(unsafe { w.invoke(hot, &[22, root[0], seed]) }, Err(4));
+        assert!(unsafe { w.invoke(hot, &[22, root[0], seed]) }.is_ok());
         assert_eq!(w.last_deopts, 1);
     }
     let sub = w.install(body("GROUP-NEW")).unwrap();
@@ -853,9 +862,13 @@ fn check_inline_recovery(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
             assert_eq!(values[2], 2);
         }
+        // MOST-POSITIVE-FIXNUM + 1 deopts and resumes with a bignum.
+        let result = unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) }.unwrap();
         assert_eq!(
-            unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) },
-            Err(4)
+            unsafe { egcl_runtime::data::exact(result[1]) },
+            Some(egcl_runtime::bignum::Rat::integer(
+                egcl_runtime::bignum::Int::from_i128(1 << 62)
+            ))
         );
         assert_eq!(w.last_deopts, 1);
         // A miss before entering either callee resumes its caller's
@@ -1676,10 +1689,8 @@ fn check_guard_chain(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(w.last_deopts, 0);
         assert_eq!(unsafe { w.invoke(hot, &[10, half]) }.unwrap()[1], 12);
         assert_eq!(w.last_deopts, 1);
-        assert_eq!(
-            unsafe { w.invoke(hot, &[isize::MAX as usize - 3, 2]) },
-            Err(4)
-        );
+        let big = unsafe { w.invoke(hot, &[isize::MAX as usize - 3, 2]) }.unwrap()[1];
+        assert_eq!(integer_value(big), Some(1 << 62));
         assert_eq!(w.last_deopts, 1);
     }
 }
@@ -1715,7 +1726,8 @@ fn check_assigned_guards(files: &HashMap<String, Vec<u8>>) {
             ([isize::MAX as usize - 1, 2, 0, 0], 1),
             ([isize::MIN as usize, 0, 2, 0], guarded_sub),
         ] {
-            assert_eq!(unsafe { w.invoke(hot, &args) }, Err(4));
+            // Fixnum overflow deopts, then resumes with a bignum.
+            assert!(unsafe { w.invoke(hot, &args) }.is_ok());
             assert_eq!(w.last_deopts, exits);
         }
     }
@@ -1953,13 +1965,22 @@ fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.metadata(body).unwrap().polls.len(), 1);
             body
         });
+    // Each tier allocates its own bignum, so compare numeric values.
+    let decode = |values: Vec<usize>| -> Vec<Result<egcl_runtime::bignum::Rat, usize>> {
+        values
+            .into_iter()
+            .map(|v| unsafe { egcl_runtime::data::exact(v) }.ok_or(v))
+            .collect()
+    };
     for x in [isize::MIN, -2, 0, 2, isize::MAX - 3, isize::MAX - 1] {
         // Each body takes one tagged fixnum and increments it after a poll.
+        // MOST-POSITIVE-FIXNUM + 1 resumes with a bignum.
         let args = [x as usize];
-        let expected = unsafe { w.invoke_values(base, &args, None) };
-        assert_eq!(expected.is_err(), x == isize::MAX - 1);
+        let expected = decode(unsafe { w.invoke_values(base, &args, None) }.unwrap());
+        let sum = egcl_runtime::bignum::Int::from_i128(((x >> 1) + 1) as i128);
+        assert!(expected.contains(&Ok(egcl_runtime::bignum::Rat::integer(sum))));
         for body in [off, on, folded] {
-            assert_eq!(unsafe { w.invoke_values(body, &args, None) }, expected);
+            assert_eq!(decode(unsafe { w.invoke_values(body, &args, None) }.unwrap()), expected);
         }
     }
     assert_eq!(files["SELECT-T1"], files["SELECT-OFF"]);
@@ -2033,7 +2054,8 @@ fn check_ssa(bytes: &[u8], add: &[u8]) {
                 ((x + 5) * 2) as usize
             );
         }
-        assert_eq!(w.invoke(id, &[i64::MAX as usize - 1]), Err(4));
+        let big = w.invoke(id, &[i64::MAX as usize - 1]).unwrap()[1];
+        assert_eq!(integer_value(big), Some((1 << 62) + 4));
     }
 }
 
@@ -2184,7 +2206,7 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             let result = w.invoke(arith, &[4, v, half]).unwrap()[1];
             assert_eq!(rational_parts(result), Some((3, 2)));
             // The counter increment is proven safe. The running sum is not.
-            assert_eq!(w.invoke(arith, &[4, v, isize::MAX as usize - 1]), Err(4));
+            assert!(w.invoke(arith, &[4, v, isize::MAX as usize - 1]).is_ok());
             if tier == "SPEC" {
                 assert_eq!(w.last_deopts, 1);
             }
@@ -2863,7 +2885,14 @@ fn check_loop_codegen(files: &HashMap<String, Vec<u8>>) {
     let hi = isize::MAX as usize - 1;
     let lo = isize::MIN as usize;
     let neg = (-2isize) as usize;
-    // Tagged fixnums. Every first case overflows, the second is in range.
+    // Separately allocated bignums compare by value.
+    let value = |out: Vec<usize>| -> Vec<_> {
+        out.into_iter()
+            .map(|v| unsafe { egcl_runtime::data::exact(v) }.ok_or(v))
+            .collect()
+    };
+    // Tagged fixnums. Every first case overflows into a bignum after a
+    // deopt, the second is in range.
     for (name, miss, hit) in [
         ("PLUS-TWO", vec![hi, 2], vec![hi, neg]),
         ("MINUS-TWO", vec![lo, 2], vec![lo, neg]),
@@ -2873,10 +2902,9 @@ fn check_loop_codegen(files: &HashMap<String, Vec<u8>>) {
     ] {
         let (base, hot) = install(&mut w, name);
         for (args, exits) in [(miss, 1), (hit, 0)] {
-            let expected = unsafe { w.invoke_values(base, &args, None) };
-            assert_eq!(expected.is_err(), exits == 1);
+            let expected = value(unsafe { w.invoke_values(base, &args, None) }.unwrap());
             assert_eq!(
-                unsafe { w.invoke_values(hot, &args, None) },
+                value(unsafe { w.invoke_values(hot, &args, None) }.unwrap()),
                 expected,
                 "{name}"
             );
@@ -2932,7 +2960,7 @@ fn check_unroll(files: &HashMap<String, Vec<u8>>) {
                 assert_eq!(w.last_deopts, 1);
                 assert!(w.conses.store_element(v, index, 2));
                 let seed = isize::MAX as usize - 1 - 2 * index;
-                assert_eq!(w.invoke(id, &[34, v, seed]), Err(4));
+                assert!(w.invoke(id, &[34, v, seed]).is_ok());
                 assert_eq!(w.last_deopts, 1);
             }
             let answer = w

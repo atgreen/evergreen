@@ -220,10 +220,8 @@
                              (loop for i below 7 always (zerop (aref bytes (+ at i)))))
                         (incf at 8)
                         -4611686018427387904)
-                       #+egcl
-                       ((or (not (typep width '(integer 0 8)))
-                            (and (eql width 8) (not (typep (aref bytes (+ at 7)) '(integer 0 63)))))
-                        (error "Metadata integer exceeds target range"))
+                       ;; Wider magnitudes are bignums. The truncation check
+                       ;; above bounds WIDTH by the bytes actually present.
                        (t (let ((n (magnitude width))) (if (eql sign 0) n (- n)))))))
              (table-node (narrow)
                (let ((test (octet)) (n (uint)))

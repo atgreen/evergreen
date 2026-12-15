@@ -40,7 +40,7 @@
  (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7) (octet-vector-layout 8)
- (adjustable-vector-layout 9) (double-layout 10) (complex-layout 11) (bit-vector-layout 12) (first-instance-layout 13)
+ (adjustable-vector-layout 9) (double-layout 10) (complex-layout 11) (bit-vector-layout 12) (bignum-layout 13) (first-instance-layout 14)
  (stack-argument-limit 256) (home-limit 1024) (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)
  (map-tagged 1) (map-scalar 2) (map-interior 3)

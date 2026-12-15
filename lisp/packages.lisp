@@ -840,6 +840,7 @@
         ((symbolp x) (if (keywordp x) 'keyword 'symbol))
         ((consp x) 'cons)
         ((typep x 'fixnum) 'fixnum)
+        ((typep x 'bignum) 'bignum)
         ((typep x 'ratio) 'ratio)
         ((typep x 'single-float) 'single-float)
         ((typep x 'double-float) 'double-float)

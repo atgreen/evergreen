@@ -252,7 +252,7 @@ impl ConsSpace {
                     STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
                         Object::String(PackedString(mapping.range(offset, n)?))
                     }
-                    OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT => {
+                    OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
                         Object::PackedVector(mapping.range(offset, n)?)
                     }
                     DOUBLE_LAYOUT if count == 2 => {

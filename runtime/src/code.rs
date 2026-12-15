@@ -24,7 +24,8 @@ pub mod recovery;
 mod specials;
 use crate::{
     abi::*,
-    data::{Numbers, PackedString, Real, complex_key, rational_parts},
+    bignum::{Int, Rat},
+    data::{Numbers, PackedString, Real, complex_key, exact, integer_value, rational_value},
     heap::ConsSpace,
     object::{Destination, LoadError, Metadata, Phase, Verified},
     verify::{Target, header},
@@ -351,8 +352,10 @@ unsafe extern "C" fn key_operation(
     match (mode, args) {
         (0, &[key]) => {
             let mut hash = DefaultHasher::new();
-            if let Some(pair) = unsafe { rational_parts(key) } {
-                pair.hash(&mut hash);
+            if key & 1 == 0 {
+                key.hash(&mut hash);
+            } else if let Some(value) = unsafe { exact(key) } {
+                value.hash(&mut hash);
             } else if let Some(bits) = unsafe { crate::data::double_bits(key) } {
                 bits.hash(&mut hash);
             } else if let Some(parts) = unsafe { complex_key(key) } {
@@ -379,7 +382,70 @@ unsafe extern "C" fn key_operation(
                 exec.nil
             }
         }
+        (2, &[op, x, ref rest @ ..]) => unsafe { integer_operation(exec, op, x, rest) },
+        // The printer's digits for a bignum in RADIX 2..36.
+        (3, &[x, radix]) => unsafe { integer_operation(exec, 20, x, &[radix]) },
         _ => {
+            exec.pending = exec.type_error;
+            0
+        }
+    }
+}
+
+/// Integer kernels for the Lisp numeric library. The library has already
+/// checked argument types and divisors, so a mismatch is a type error.
+/// Results are canonical: fixnums whenever they fit.
+///
+/// # Safety
+/// The words are live tagged values from a native frame.
+unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[usize]) -> usize {
+    use crate::bignum::Round;
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    let int = |v: usize| unsafe { crate::data::integer(v) };
+    let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
+    let result = (|| {
+        let a = int(x)?;
+        let b = || rest.first().copied();
+        Some(match op >> 1 {
+            // FLOOR, CEILING, TRUNCATE and ROUND return #(quotient remainder).
+            mode @ 0..=3 => {
+                let mode = [Round::Floor, Round::Ceiling, Round::Truncate, Round::Nearest][mode];
+                let (q, r) = a.divide(&int(b()?)?, mode)?;
+                let q = integer_value(objects, &q)?;
+                let r = integer_value(objects, &r)?;
+                objects.vector([q, r].into_iter())?
+            }
+            4 => integer_value(objects, &a.ash(small(b()?)?))?,
+            5 => integer_value(objects, &a.bitop(&int(b()?)?, |p, q| p & q))?,
+            6 => integer_value(objects, &a.bitop(&int(b()?)?, |p, q| p | q))?,
+            7 => integer_value(objects, &a.bitop(&int(b()?)?, |p, q| p ^ q))?,
+            8 => crate::data::fixnum(a.integer_length() as i128)?,
+            9 => crate::data::fixnum(a.logcount() as i128)?,
+            10 => {
+                let radix = u32::try_from(small(b()?)?).ok().filter(|r| (2..=36).contains(r))?;
+                objects.string(&a.to_radix(radix))?
+            }
+            11 => integer_value(objects, &a.gcd(&int(b()?)?))?,
+            // Exact integer square root by Newton iteration from above.
+            12 if !a.neg => {
+                if a.is_zero() {
+                    return Some(0);
+                }
+                let mut x = Int::from_i128(1).ash(a.integer_length().div_ceil(2) as i64);
+                loop {
+                    let y = x.add(&a.divrem(&x)?.0).ash(-1);
+                    if y.cmp_value(&x) != std::cmp::Ordering::Less {
+                        break integer_value(objects, &x)?;
+                    }
+                    x = y;
+                }
+            }
+            _ => return None,
+        })
+    })();
+    match result {
+        Some(word) => allocation_result(exec, Some(word), objects.due()),
+        None => {
             exec.pending = exec.type_error;
             0
         }
@@ -457,7 +523,7 @@ unsafe extern "C" fn store_slot(
 }
 
 // Noncollecting helper. The managed frame has spilled all live operands.
-// The bootstrap numerator and denominator widths bound products to i128.
+// Exact results may allocate bignums and ratios, which arms the next poll.
 unsafe extern "C" fn arithmetic(
     exec: *mut Execution,
     l: usize,
@@ -466,6 +532,37 @@ unsafe extern "C" fn arithmetic(
 ) -> usize {
     // All arguments come from the active trusted template invocation.
     let ctx = unsafe { &mut *exec };
+    let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+    // Fixnum overflow re-enters here. A 63-bit sum or product fits i128,
+    // so only a result outside the fixnum range allocates limbs.
+    if l & 1 == 0 && r & 1 == 0 && matches!(operation, 0 | 1 | 5) {
+        let (a, b) = ((l as i64 >> 1) as i128, (r as i64 >> 1) as i128);
+        let n = match operation {
+            0 => a + b,
+            1 => a - b,
+            _ => a * b,
+        };
+        let result = integer_value(objects, &Int::from_i128(n));
+        return allocation_result(ctx, result, objects.due());
+    }
+    // LOGAND and a right shift by a nonnegative fixnum count. Either
+    // operand may be a bignum. Anything else is a type error.
+    if matches!(operation, 7 | 8) {
+        let value = (|| {
+            let a = unsafe { crate::data::integer(l) }?;
+            if operation == 7 {
+                return Some(a.bitop(&unsafe { crate::data::integer(r) }?, |p, q| p & q));
+            }
+            let count = (r & 1 == 0).then_some(r as i64 >> 1).filter(|&c| c >= 0)?;
+            Some(a.ash(-count))
+        })();
+        let Some(value) = value else {
+            ctx.pending = ctx.type_error;
+            return 0;
+        };
+        let result = integer_value(objects, &value);
+        return allocation_result(ctx, result, objects.due());
+    }
     if matches!(operation, 0..=2 | 5 | 6) {
         let (Some(x), Some(y)) = (unsafe { Real::decode(l) }, unsafe { Real::decode(r) }) else {
             ctx.pending = if operation == 6 {
@@ -476,7 +573,7 @@ unsafe extern "C" fn arithmetic(
             return 0;
         };
         if operation == 6 {
-            return match x.compare(y) {
+            return match x.compare(&y) {
                 Some(order) => (order as isize * 2) as usize,
                 None => {
                     ctx.pending = ctx.number_error;
@@ -507,7 +604,6 @@ unsafe extern "C" fn arithmetic(
                 f64::from_bits(x.widened(true)),
                 f64::from_bits(y.widened(true))
             );
-            let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
             return allocation_result(ctx, objects.double(bits), objects.due());
         }
         if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
@@ -519,31 +615,34 @@ unsafe extern "C" fn arithmetic(
         }
     }
     let result = (|| {
-        let (a, b) = unsafe { rational_parts(l) }?;
-        // Components are signed 64-bit integers. Negate only widened
-        // products so that even the minimum numerator is safe.
-        let (n, den) = match operation {
-            3 => (a, 1),
-            4 => (b, 1),
+        let x = unsafe { exact(l) }?;
+        Some(match operation {
+            3 => Rat::integer(x.num),
+            4 => Rat::integer(x.den),
             _ => {
-                let (c, d) = unsafe { rational_parts(r) }?;
+                let y = unsafe { exact(r) }?;
                 match operation {
-                    0 => (a * d + c * b, b * d),
-                    1 => (a * d - c * b, b * d),
-                    2 if c < 0 => (-a * d, -b * c),
-                    2 if c > 0 => (a * d, b * c),
-                    5 => (a * c, b * d),
+                    0 => x.add(&y),
+                    1 => x.sub(&y),
+                    2 => x.div(&y)?,
+                    5 => x.mul(&y),
                     _ => return None,
                 }
             }
-        };
-        // The host entry retains exclusive ownership of this arena.
-        unsafe { &mut *ctx.numbers.cast::<Numbers>() }.rational(n, den)
+        })
     })();
-    result.unwrap_or_else(|| {
-        ctx.pending = ctx.number_error;
-        0
-    })
+    match result {
+        Some(value) => {
+            // The host entry retains exclusive ownership of this arena.
+            let numbers = unsafe { &mut *ctx.numbers.cast::<Numbers>() };
+            let word = rational_value(objects, numbers, &value);
+            allocation_result(ctx, word, objects.due())
+        }
+        None => {
+            ctx.pending = ctx.number_error;
+            0
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

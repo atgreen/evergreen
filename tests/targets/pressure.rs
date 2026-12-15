@@ -48,8 +48,15 @@ pub fn prefix(w: &mut Window, bodies: [usize; 2]) {
             assert_eq!(unsafe { rational_parts(out[1]) }, Some(difference));
         }
     }
+    // Overflow resumes with a bignum in each tier. Compare values, not
+    // the addresses of separately allocated results.
+    let value = |out: Vec<usize>| -> Vec<_> {
+        out.into_iter()
+            .map(|v| unsafe { egcl_runtime::data::exact(v) }.ok_or(v))
+            .collect()
+    };
     let args = [isize::MAX as usize - 1, 0, (-2isize) as usize];
-    let expected = unsafe { w.invoke_values(bodies[0], &args, None) };
-    assert_eq!(unsafe { w.invoke_values(bodies[1], &args, None) }, expected);
+    let expected = value(unsafe { w.invoke_values(bodies[0], &args, None) }.unwrap());
+    assert_eq!(value(unsafe { w.invoke_values(bodies[1], &args, None) }.unwrap()), expected);
     assert_eq!(w.last_deopts, 1);
 }

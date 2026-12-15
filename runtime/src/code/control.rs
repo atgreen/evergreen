@@ -7,7 +7,7 @@ use super::{
     Execution, Packets,
     specials::{Table, Undo},
 };
-use crate::{abi::*, data::rational_parts};
+use crate::{abi::*, data::exact};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CONTROL_ERROR: usize = 5;
@@ -247,7 +247,8 @@ impl<'a> Chain<'a> {
 }
 
 // Called only with valid tagged values owned by the active execution.
-// Bootstrap ratios are immutable and reduced to canonical numerator pairs.
+// Bignums and ratios are immutable and canonical, so equal values have
+// equal components even when separately allocated.
 pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
     if a == b {
         return true;
@@ -262,7 +263,9 @@ pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
     if let Some(parts) = unsafe { crate::data::complex_key(a) } {
         return unsafe { crate::data::complex_key(b) } == Some(parts);
     }
-    unsafe { rational_parts(a).is_some_and(|x| Some(x) == rational_parts(b)) }
+    unsafe {
+        crate::data::boxed_exact(a) && crate::data::boxed_exact(b) && exact(a) == exact(b)
+    }
 }
 
 // No poll or Lisp call. A read substitutes the caller's private sentinel

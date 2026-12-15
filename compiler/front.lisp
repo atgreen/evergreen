@@ -405,7 +405,13 @@ slots. Assign each ID before following any edge, including backedges."
                                    collect (intern name packages))
                              (list pinned-index (intern "%READ-FUNCTION" packages)
                                    (intern "%CLEAR-FUNCTION" packages) (intern "%RESTORE-FUNCTION" packages)))))
-         (key-ops (when hashes (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes))))
+         ;; Positions are runtime key-operation modes. Integer kernels
+         ;; for bignums share the same noncollecting buffer helper.
+         (key-ops (when hashes
+                    (let ((numbers (world-number-package world)))
+                      (list (intern "%KEY-HASH" hashes) (intern "%SAME-NUMBER-OR-OBJECT" hashes)
+                            (if numbers (intern "%INTEGER-OPERATION" numbers) (make-symbol "UNUSED"))
+                            (if streams (intern "%BIGNUM-TEXT" streams) (make-symbol "UNUSED"))))))
          (vector-functions (mapcar (lambda (name) (standard-name s name))
                                    '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                      "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
@@ -713,6 +719,12 @@ slots. Assign each ID before following any edge, including backedges."
                         (emit :poll)
                         (new :words-double a b))))
                    ((typep value '(signed-byte 63)) (new :constant value))
+                   ;; Rebuild a bignum from 31-bit digits. Overflowing
+                   ;; products and sums resume through the exact helper.
+                   ((integerp value)
+                    (new :add (new :rational-product (constant (ash value -31))
+                                   (constant 2147483648))
+                         (constant (ldb (byte 31 0) value))))
                    (t (error "Unsupported seed literal ~S" value))))
            (check-type-spec (spec)
              (setf spec (expand-derived-type s spec env))

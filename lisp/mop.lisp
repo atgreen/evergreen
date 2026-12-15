@@ -118,7 +118,7 @@
    (case type
      (null (null x)) (atom (atom x)) (cons (consp x)) (list (listp x)) (symbol (symbolp x))
      (keyword (keywordp x)) (boolean (or (eq x t) (eq x nil)))
-     ((integer fixnum) (typep x 'integer)) (bignum nil) (bit (typep x '(integer 0 1)))
+     (integer (typep x 'integer)) (fixnum (typep x 'fixnum)) (bignum (typep x 'bignum)) (bit (typep x '(integer 0 1)))
      (ratio (typep x 'ratio)) (rational (%rational-p x)) (real (%real-p x))
      (number (or (%real-p x) (complexp x))) (complex (complexp x)) (float (%float-p x))
      ((single-float short-float) (typep x 'single-float))
@@ -239,7 +239,7 @@
                       (if (simple-vector-p object) '(simple-vector vector)
                           (if (characterp object) '(character)
                               (if (functionp object) '(function)
-                                  (if (typep object 'fixnum) '(integer)
+                                  (if (typep object 'integer) '(integer)
                                       nil))))))))))
 
 (defun %matches (spec object)

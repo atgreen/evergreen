@@ -4,7 +4,7 @@
 use egcl_runtime::{
     abi::SINGLE_TAG,
     code::Window,
-    data::{character_text, rational_parts},
+    data::{character_text, exact},
     object::{LoadError, verify},
 };
 use std::{
@@ -529,11 +529,12 @@ fn number(w: &mut Window, s: &str) -> Result<usize, String> {
         }
         return Ok(((value.to_bits() as usize) << 32) | SINGLE_TAG as usize);
     }
+    use egcl_runtime::bignum::{Int, Rat};
     let (a, b) = s.split_once('/').unwrap_or((s, "1"));
-    a.parse()
-        .ok()
-        .zip(b.parse().ok())
-        .and_then(|(n, d)| w.numbers.rational(n, d))
+    Int::parse(a, 10)
+        .zip(Int::parse(b, 10))
+        .and_then(|(n, d)| Rat::new(n, d))
+        .and_then(|r| w.conses.exact(&mut w.numbers, &r))
         .ok_or_else(invalid)
 }
 
@@ -592,9 +593,9 @@ fn display(w: &Window, v: usize, depth: usize) -> Result<String, String> {
             format!("{value}d0")
         });
     }
-    match unsafe { rational_parts(v) } {
-        Some((n, 1)) => Ok(n.to_string()),
-        Some((n, d)) => Ok(format!("{n}/{d}")),
+    match unsafe { exact(v) } {
+        Some(r) if r.is_integer() => Ok(r.num.to_radix(10)),
+        Some(r) => Ok(format!("{}/{}", r.num.to_radix(10), r.den.to_radix(10))),
         None => Err("unsupported result type".into()),
     }
 }

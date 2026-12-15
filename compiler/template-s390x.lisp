@@ -289,6 +289,18 @@
   (s390-ril c #xc2f 8 3)                                 ; CLFI
   (s390-branch c 10 failure))                            ; not low
 
+(defun s390-integer-helper (c operation transfer)
+  ;; Noncollecting arithmetic(exec, R2, R3, OPERATION) with the original
+  ;; tagged operands. It returns the exact integer in R2 or leaves a
+  ;; pending type error.
+  (s390-lgr c 4 3)
+  (s390-lgr c 3 2)
+  (s390-lgr c 2 13)
+  (s390-lghi c 5 operation)
+  (s390-call-helper c +exec-arithmetic+)
+  (s390-sil c #xe558 +exec-pending+ 13 0)                ; CGHSI
+  (s390-branch c 7 transfer))
+
 (defun s390-fixnum-pair (c failure)
   ;; Both R2 and R3 are fixnums when neither low tag bit is set.
   (s390-lgr c 8 2)
@@ -474,8 +486,9 @@
     (s390-lgr c 2 13)
     (s390-call-helper c helper)
     (when (plusp reserve) (s390-aghi c +s390-sp+ reserve))
-    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+))
-        ;; Symbol cells, file offsets and bytes can return tagged zero.
+    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
+        ;; Symbol cells, file offsets, bytes and integer kernels can
+        ;; return tagged zero.
         (progn (s390-sil c #xe558 +exec-pending+ 13 0)  ; CGHSI
                (s390-branch c 7 transfer))
         (progn (s390-rre c #xb902 2 2)                   ; LTGR
@@ -733,7 +746,7 @@
         (:octet-vector (s390-check-octet-vector c miss))
         (:string (s390-unwrap-vector c) (s390-check-simple-string c miss))
         (:simple-string (s390-check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :double-float :complex :bit-vector :simple-bit-vector)
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
          (when (eq kind :bit-vector) (s390-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (s390-check-tag c +heap-tag+ miss)
@@ -744,6 +757,7 @@
                                (:complex +complex-layout+)
                                (:double-float +double-layout+)
                                (:ratio +ratio-layout+)
+                               (:bignum +bignum-layout+)
                                (:simple-vector +simple-vector-layout+)))
          (s390-branch c 7 miss))))
     (mark-label c hit)
@@ -1322,11 +1336,16 @@
              (decision (if (eq op :exit-ge) 10 4) done id)))
           (:logand
            (destructuring-bind (dst a b) operands
-             (load-home 2 a)
-             (load-home 3 b)
-             (s390-fixnum-pair c bad-number)
-             (s390-rre c #xb980 2 3)                      ; NGR
-             (store-home dst 2)))
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home 2 a)
+               (load-home 3 b)
+               (s390-fixnum-pair c slow)
+               (s390-rre c #xb980 2 3)                    ; NGR
+               (s390-branch c 15 done)
+               (mark-label c slow)
+               (s390-integer-helper c 7 transfer)
+               (mark-label c done)
+               (store-home dst 2))))
           (:character
            (destructuring-bind (dst code) operands
              (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
@@ -1388,7 +1407,7 @@
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
              (declare (ignore slot))
-             (let ((slow (gensym)) (done (gensym)))
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym)))
                (load-home 2 lhs)
                (load-home 3 rhs)
                (when (eq t *profile-t1*) (s390-profile c +profile-tags+ id))
@@ -1415,12 +1434,16 @@
                      (s390-rre c #xb909 0 2)                ; SGR R0,R2
                      (octets c #xeb #x81 0 63 0 #x0a)       ; SRAG R8,R1,63
                      (s390-rre c #xb920 0 8)                ; CGR R0,R8
-                     (s390-branch c 7 bad-number)
+                     (s390-branch c 7 overflow)
                      (s390-lgr c 2 1))
                    (progn
                      (s390-rre c (if (eq op :add) #xb908 #xb909) 2 3) ; AGR/SGR
-                     (s390-branch c 1 bad-number)))         ; overflow
+                     (s390-branch c 1 overflow)))           ; overflow
                (s390-branch c 15 done)
+               ;; R3 still holds RHS. Reload LHS, and the exact helper
+               ;; returns the bignum result so execution resumes.
+               (mark-label c overflow)
+               (load-home 2 lhs)
                (mark-label c slow)
                ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
                (s390-lgr c 4 3)
@@ -1434,17 +1457,23 @@
                (store-home dst 2))))
           (:ash-right
            (destructuring-bind (dst value count) operands
-             (load-home 2 value)
-             (load-home 3 count)
-             (s390-fixnum-pair c bad-number)
-             ;; Reject negative and oversized counts: tagged at most 124.
-             (s390-ril c #xc2e 3 124)                     ; CLGFI
-             (s390-branch c 2 bad-number)
-             ;; Shift the tagged dividend and clear the discarded bit.
-             (octets c #xeb #x33 0 1 0 #x0c)              ; SRLG R3,R3,1
-             (octets c #xeb #x22 #x30 0 0 #x0a)           ; SRAG R2,R2,0(R3)
-             (s390-ri c #xa57 2 -2)                       ; NILL R2,0xFFFE
-             (store-home dst 2)))
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home 2 value)
+               (load-home 3 count)
+               ;; A bignum dividend, or a negative or oversized count,
+               ;; takes the exact helper.
+               (s390-fixnum-pair c slow)
+               (s390-ril c #xc2e 3 124)                   ; CLGFI
+               (s390-branch c 2 slow)
+               ;; Shift the tagged dividend and clear the discarded bit.
+               (octets c #xeb #x33 0 1 0 #x0c)            ; SRLG R3,R3,1
+               (octets c #xeb #x22 #x30 0 0 #x0a)         ; SRAG R2,R2,0(R3)
+               (s390-ri c #xa57 2 -2)                     ; NILL R2,0xFFFE
+               (s390-branch c 15 done)
+               (mark-label c slow)
+               (s390-integer-helper c 8 transfer)
+               (mark-label c done)
+               (store-home dst 2))))
           (:u16le
            (destructuring-bind (dst array index) operands
              (let ((miss (gensym)) (done (gensym)))

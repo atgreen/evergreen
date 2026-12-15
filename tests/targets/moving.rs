@@ -686,10 +686,10 @@ fn inline_recovery() {
             assert_eq!(w.conses.fields(values[1]), Some((22, 44)));
             assert_eq!(values[2], 2);
         }
-        assert_eq!(
-            unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) },
-            Err(4)
-        );
+        // MOST-POSITIVE-FIXNUM + 1 deopts and resumes with a bignum.
+        let result = unsafe { w.invoke(hot, &[isize::MAX as usize - 1, 0]) }.unwrap();
+        let sum = unsafe { egcl_runtime::data::exact(result[1]) }.unwrap();
+        assert_eq!(sum.num.to_i128(), Some(1 << 62));
         assert_eq!(w.last_deopts, 1);
         // Rebind inside the recovered leaf. Suspended T1 callers must
         // keep their original continuations until this invocation returns.

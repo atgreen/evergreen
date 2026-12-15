@@ -34,6 +34,15 @@
     state))
 
 (defun %bounded-random (limit state)
+  #+egcl
+  (when (typep limit 'bignum)
+    (%require (%plusp limit))
+    ;; Draw 64 bits beyond the limit's width, so the residual bias of
+    ;; reducing modulo LIMIT is below 2^-64.
+    (let ((value 0) (bits 0) (width (+ (%integer-length limit) 64)))
+      (loop while (%less bits width) do
+        (setf value (+ (%ash value 62) (%draw state)) bits (+ bits 62)))
+      (return-from %bounded-random (%mod value limit))))
   (%require (and (typep limit 'fixnum) (%plusp limit)))
   ;; Reject the unused high end of the next power of two to avoid bias.
   (let ((mask 0) (top (- limit 1)) (value limit))
@@ -61,6 +70,9 @@
 ;;; Only subtract like-signed fixnums. Opposite signs determine the
 ;;; order even when the mathematical difference would require a bignum.
 (defun %less (x y)
+  #+egcl
+  (unless (and (typep x 'fixnum) (typep y 'fixnum))
+    (return-from %less (eq (%real-compare x y) -1)))
   (let ((negative-x (typep x '(integer -4611686018427387904 -1)))
         (negative-y (typep y '(integer -4611686018427387904 -1))))
     (if (eq negative-x negative-y) (%plusp (- y x)) negative-x)))
@@ -97,10 +109,10 @@
     (unless (%number-equal x y) (return-from %= nil))
     (setf x y)))
 
-;;; The preview's only integer representation is the tagged fixnum.
-;;; All unbounded interval tests enter here, including bare INTEGER.
+;;; Integers are tagged fixnums or heap bignums. All unbounded
+;;; interval tests enter here, including bare INTEGER.
 (defun %integer-range (value low low-open high high-open)
-  (and (typep value 'fixnum)
+  (and (or (typep value 'fixnum) (typep value 'bignum))
        (or (null low) (if low-open (%less low value) (not (%less value low))))
        (or (null high) (if high-open (%less value high) (not (%less high value))))))
 
@@ -144,6 +156,13 @@
           (%ash-right 4611686018427387903 (- 62 size))))
 
 (defun %ldb (spec number)
+  #+egcl
+  (unless (and (typep number 'fixnum)
+               (or (not (%less 62 (car spec))) (not (%less number 0))))
+    (%require (%integerp number))
+    ;; Bignums, and wide fields of negative fixnums, use exact shifts.
+    (return-from %ldb
+      (logand (%ash number (- 0 (cdr spec))) (- (%ash 1 (car spec)) 1))))
   (%require (typep number 'fixnum))
   (%extract-bits (car spec) (cdr spec) number))
 
@@ -181,6 +200,14 @@
   (eq 1 (%ldb (%byte 1 index) number)))
 
 (defun %ash (x count)
+  #+egcl
+  (progn
+    (%require (and (%integerp x) (typep count 'fixnum)))
+    (if (and (typep x 'fixnum) (%less count 1))
+        (return-from %ash
+          (cond ((%less count -61) (if (%less x 0) -1 0))
+                (t (%ash-right x (- 0 count)))))
+        (return-from %ash (%integer-operation 4 x count))))
   (%require (and (typep x 'fixnum) (typep count 'fixnum)))
   (cond ((eq x 0) 0)
         ((%less count -61) (if (%less x 0) -1 0))
@@ -272,7 +299,7 @@
 
 #+egcl
 (progn
-  (defun %integerp (x) (typep x 'fixnum))
+  (defun %integerp (x) (or (typep x 'fixnum) (typep x 'bignum)))
 
   (defun %minusp (x)
     (if (typep x 'fixnum) (typep x '(integer -4611686018427387904 -1))
@@ -297,14 +324,18 @@
     ;; occur even when the final positive answer fits in a fixnum.
     (let ((a 0))
       (dolist (b integers)
-        (%require (typep b 'fixnum))
-        (loop while (not (eq b 0)) do
-          (let ((r (%mod a b)))
-            (setf a b b r))))
+        (%require (%integerp b))
+        (if (and (typep a 'fixnum) (typep b 'fixnum))
+            (loop while (not (eq b 0)) do
+              (let ((r (%mod a b)))
+                (setf a b b r)))
+            (setf a (%integer-operation 11 a b))))
       (%abs a)))
 
   (defun %integer-length (x)
-    (%require (typep x 'fixnum))
+    (unless (typep x 'fixnum)
+      (%require (typep x 'bignum))
+      (return-from %integer-length (%integer-operation 8 x 0)))
     (let ((n (if (%minusp x) (%lognot x) x)) (bits 0))
       (dolist (shift '(32 16 8 4 2 1))
         (let ((upper (%ash n (- 0 shift))))
@@ -357,7 +388,7 @@
           (setf n (%ash n -1))
           (unless (eq n 0) (setf square (* square square))))
         (return-from %expt (if (%less power 0) (/ 1 result) result))))
-    (%require (and (typep power 'fixnum) (typep base '(or fixnum ratio))))
+    (%require (and (typep power 'fixnum) (typep base '(or fixnum bignum ratio))))
     (let* ((negative (%less power 0))
            (n (if negative power (- 0 power)))
            (top (%integer-power (%rational-numerator base) n))
@@ -372,17 +403,17 @@
   (defun %complex (real &optional (imag 0))
     ;; Only an exact rational zero collapses the pair. Floating zeros
     ;; keep both their format and their sign.
-    (if (and (eq imag 0) (typep real '(or fixnum ratio)))
+    (if (and (eq imag 0) (typep real '(or fixnum bignum ratio)))
         real
         (%make-complex real imag)))
 
   (defun %realpart (x)
-    (if (typep x '(or fixnum ratio single-float double-float))
+    (if (typep x '(or fixnum bignum ratio single-float double-float))
         x
         (%complex-real x)))
 
   (defun %imagpart (x)
-    (cond ((typep x '(or fixnum ratio)) 0)
+    (cond ((typep x '(or fixnum bignum ratio)) 0)
           ((typep x 'single-float) (egcl-prim:bits-single 0))
           ((typep x 'double-float) (egcl-prim:words-double 0 0))
           (t (%complex-imag x)))))
