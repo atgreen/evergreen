@@ -15,9 +15,12 @@ use std::{
     },
 };
 
+#[path = "entry_cost.rs"]
+mod entry_cost;
 #[path = "policy.rs"]
 mod policy;
 use policy::{Origin, Policy};
+use std::time::{Duration, Instant};
 
 const MAGIC: &[u8; 8] = b"EGUNIT02";
 
@@ -156,6 +159,9 @@ fn emit_helper(w: &mut Window, compiler: usize, bytes: Vec<u8>) -> Response {
 type Response = Result<Vec<u8>, String>;
 
 pub(super) struct Worker {
+    started: Instant,
+    trace: bool,
+    service: Arc<std::sync::atomic::AtomicU64>,
     restored: Arc<AtomicBool>,
     requests: std::sync::mpsc::Receiver<Request>,
     results: std::sync::mpsc::Sender<Response>,
@@ -168,8 +174,20 @@ impl Worker {
             .iter()
             .position(|n| n == "EGCL.XC::COMPILE-LINKED-OSR");
         let helper = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-T2");
+        if self.trace {
+            eprintln!(
+                "T2-cost\trestore-us\t{}",
+                self.started.elapsed().as_micros()
+            );
+        }
         self.restored.store(true, Ordering::Release);
         while let Ok(request) = self.requests.recv() {
+            let entry = match &request {
+                Request::Linked(id, _, samples) if samples.is_empty() => {
+                    Some((*id, Instant::now()))
+                }
+                _ => None,
+            };
             let result = match request {
                 Request::Osr(site) => osr
                     .ok_or_else(|| "missing OSR compiler".to_owned())
@@ -195,6 +213,13 @@ impl Worker {
                     .ok_or_else(|| "missing helper compiler".to_owned())
                     .and_then(|slot| emit_helper(w, slot, bytes)),
             };
+            if let Some((id, start)) = entry {
+                let us = start.elapsed().as_micros() as u64;
+                self.service.store(us, Ordering::Relaxed);
+                if self.trace {
+                    eprintln!("T2-cost\tcompile-us\t{us}\t{id}");
+                }
+            }
             if self.results.send(result).is_err() {
                 break;
             }
@@ -215,6 +240,7 @@ struct Pending {
 // Keep the ticket and all managed pointers on the application thread.
 // A single outstanding request bounds both queues, including on shutdown.
 struct Background {
+    service: Arc<std::sync::atomic::AtomicU64>,
     restored: Arc<AtomicBool>,
     sender: Option<std::sync::mpsc::Sender<Request>>,
     results: std::sync::mpsc::Receiver<Response>,
@@ -237,7 +263,11 @@ impl Background {
         let (sender, requests) = std::sync::mpsc::channel();
         let (results, receiver) = std::sync::mpsc::channel();
         let restored = Arc::new(AtomicBool::new(false));
+        let service = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let worker = Worker {
+            started: Instant::now(),
+            trace: std::env::var_os("EGCL_TRACE_ENTRY_COST").is_some(),
+            service: service.clone(),
             restored: restored.clone(),
             requests,
             results,
@@ -253,6 +283,7 @@ impl Background {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             restored,
+            service,
             sender: Some(sender),
             results: receiver,
             thread: Some(thread),
@@ -424,6 +455,7 @@ fn compiler_slot(names: &[String]) -> Result<usize, String> {
 pub(super) struct ResidentTiering {
     compiler: usize,
     adaptive: Option<Policy>,
+    entries: Option<entry_cost::Entries>,
     background: Option<Background>,
     attempted: std::collections::BTreeSet<u32>,
     helper_input: Option<usize>,
@@ -440,8 +472,10 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let restored = Arc::new(AtomicBool::new(false));
     let mut owner = ResidentTiering {
         compiler: 0,
+        entries: None,
         adaptive: Some(Policy::new(std::time::Instant::now())),
         background: Some(Background {
+            service: Default::default(),
             restored: restored.clone(),
             sender: Some(sender),
             results: std::sync::mpsc::channel().1,
@@ -508,16 +542,53 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     assert!(matches!(requests.try_recv(), Ok(Request::Osr(r)) if r == rebound));
     replies.send(Ok(vec![43])).unwrap();
     assert_eq!(owner.check(rebound, loop_name), Some(vec![43]));
+
+    // While restoring, remember both contenders without occupying the
+    // slot. A third, untrained entry may dispatch the most expensive one.
+    owner.entries = Some(
+        entry_cost::Entries::read(
+            "EGCL-ENTRY-1\n50\t1\t500000\t5\t100\tP::A\n51\t1\t150000\t70\t75\tP::B",
+        )
+        .unwrap(),
+    );
+    let a = LiveRequest {
+        definition: 50,
+        ..request
+    };
+    let b = LiveRequest {
+        definition: 51,
+        ..request
+    };
+    let c = LiveRequest {
+        definition: 52,
+        ..request
+    };
+    restored.store(false, Ordering::Release);
+    assert_eq!(owner.check_entry(a, "P::A", 32768), None);
+    assert_eq!(owner.check_entry(b, "P::B", 32768), None);
+    assert!(requests.try_recv().is_err());
+    restored.store(true, Ordering::Release);
+    assert_eq!(owner.check_entry(c, "P::C", 32768), None);
+    assert!(matches!(requests.try_recv(), Ok(Request::Linked(51, 1, _))));
+    replies.send(Ok(vec![51])).unwrap();
+    let osr = LiveRequest {
+        definition: 53,
+        ..next
+    };
+    assert_eq!(owner.check(osr, loop_name), None);
+    assert!(matches!(requests.try_recv(), Ok(Request::Osr(r)) if r == osr));
+    let changed = LiveRequest { epoch: 2, ..b };
+    assert_eq!(owner.check_entry(changed, "P::B", 49152), None);
+    assert_eq!(owner.check_entry(b, "P::B", 49152), Some(vec![51]));
 }
 
-impl LiveWorker for ResidentTiering {
-    fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
+impl ResidentTiering {
+    fn checkpoint(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
         let bg = self.background.as_mut()?;
         // Startup lookups can outlive the first input's entire heat
         // window. Keep the single queue slot free for a boundary job
         // while the worker is restoring its image.
-        if (request.operation.is_none() && !bg.restored.load(Ordering::Acquire))
-            || bg.pending.is_some()
+        if bg.pending.is_some()
             || !(eligible(name) || (request.operation.is_none() && name.starts_with("EGCL-")))
             || self.attempted.contains(&request.definition)
         {
@@ -528,6 +599,16 @@ impl LiveWorker for ResidentTiering {
         if let Some(i) = bg.completed.iter().position(|(key, _)| *key == request) {
             let (_, result) = bg.completed.remove(i);
             return self.take_live(request, name, result);
+        }
+        if request.operation.is_none() {
+            if let Some(entries) = &mut self.entries
+                && bg.live != Some(request)
+            {
+                entries.observe(request, name, heat, Instant::now());
+            }
+            if !bg.restored.load(Ordering::Acquire) {
+                return None;
+            }
         }
         if let Some(old) = bg.live {
             let result = match bg.results.try_recv() {
@@ -549,6 +630,15 @@ impl LiveWorker for ResidentTiering {
             }
             bg.completed.push((old, result));
         }
+        // Drain the previous reply before admission. An unprofitable
+        // checkpoint can still dispatch a hotter site. OSR always goes first.
+        let request = match (&mut self.entries, request.operation) {
+            (Some(entries), None) => entries.choose(
+                Instant::now(),
+                Duration::from_micros(bg.service.load(Ordering::Relaxed)),
+            )?,
+            _ => request,
+        };
         let job = if request.operation.is_some() {
             Request::Osr(request)
         } else {
@@ -557,6 +647,16 @@ impl LiveWorker for ResidentTiering {
         bg.sender.as_ref()?.send(job).ok()?;
         bg.live = Some(request);
         None
+    }
+}
+
+impl LiveWorker for ResidentTiering {
+    fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
+        self.checkpoint(request, name, 0)
+    }
+
+    fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
+        self.checkpoint(request, name, heat)
     }
 
     fn published(&mut self, candidate: usize, definition: u32, revision: u32, heat: u64) {
@@ -612,6 +712,13 @@ impl ResidentTiering {
         }
         Ok(Self {
             compiler: compiler_slot(names)?,
+            entries: if adaptive && let Some(path) = std::env::var_os("EGCL_ENTRY_PROFILE") {
+                let text =
+                    fs::read_to_string(path).map_err(|e| format!("EGCL_ENTRY_PROFILE: {e}"))?;
+                Some(entry_cost::Entries::read(&text)?)
+            } else {
+                None
+            },
             adaptive: adaptive.then(|| Policy::new(std::time::Instant::now())),
             background: background.then(Background::start).transpose()?,
             attempted: Default::default(),
@@ -621,6 +728,9 @@ impl ResidentTiering {
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        if let Some(entries) = &mut self.entries {
+            entries.clear();
+        }
         let busy = self.background.as_mut().is_some_and(|bg| bg.busy(w, names));
         if let (Some(policy), Some(bg)) = (&mut self.adaptive, &mut self.background) {
             let saved = w.tiering_counts().filter_map(|(site, heat)| {
