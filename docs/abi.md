@@ -142,6 +142,15 @@ published packet. The verifier recognizes the jump only with the exact
 helper displacement and count and result loads. The restored registers
 then flow through the same binding code as a normal return.
 
+Assigned T2 uses after-call kind 32 for live register results. Its PC
+immediately follows the carry check. There is no packet to restore.
+A revocable caller tests validity there and preserves the result
+registers and scratch on both edges. The exit uses RSI for the optional
+argument count and ESI for the frame extent. The loader checks the
+barrier and exit bytes and links to the matching T1 direct binder
+25 bytes past its verified restore entry. A packet-only destination
+cannot accept this exit. Kind 32 cannot serve as an inline parent.
+
 Inline reconstruction enters the parent's actual CALL instruction
 with the child still active. The high two bits of the x86-64 inline
 arity word encode the parent's convention. 00 means primary, 10 means

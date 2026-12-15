@@ -77,6 +77,7 @@ pub struct Resume {
     pub primary_register: Option<u8>,
     pub(crate) packet: bool,
     pub(crate) direct_bind: bool,
+    pub(crate) live_results: bool,
     #[cfg(target_arch = "aarch64")]
     pub(crate) slot: Option<u32>,
     pub(crate) direct_call: Option<(u32, u32)>,
@@ -344,9 +345,13 @@ fn inline_target(
 // Both OSR and recovery preserve the raw count at [rsp], even when
 // alignment leaves the frame size unchanged. Return the verified length.
 pub(super) fn frame_adjustment(code: &[u8], ranged: bool, homes: u32) -> Option<usize> {
+    check_adjustment(code, ranged, homes, 0x04)
+}
+
+fn check_adjustment(code: &[u8], ranged: bool, homes: u32, scratch: u8) -> Option<usize> {
     let (adj, len) = if ranged {
-        if code.get(..4)? != [0x48, 0x8b, 0x04, 0x24]
-            || code.get(11..15)? != [0x48, 0x89, 0x04, 0x24]
+        if code.get(..4)? != [0x48, 0x8b, scratch, 0x24]
+            || code.get(11..15)? != [0x48, 0x89, scratch, 0x24]
         {
             return None;
         }
@@ -364,6 +369,9 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
     let n = if ranged { 29 } else { 21 };
     let start = before.len().checked_sub(n).ok_or(LoadError::Resume)?;
     let code = &before[start..];
+    // MOV ESI,homes marks a register-preserving exit. The after-call
+    // record and barrier below must independently agree with it.
+    let live = code[n - 6] == 0xbe;
     let suffix = [
         0x49,
         0xff,
@@ -373,13 +381,15 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
         0x8d,
         0x5f,
         EXEC_DEOPTS as u8,
-        0xb8,
+        if live { 0xbe } else { 0xb8 },
     ];
     if code[n - 14..n - 5] != suffix || code[n - 1] != 0xe9 {
         return Err(LoadError::Resume);
     }
     let count = u32::from_le_bytes(code[n - 5..n - 1].try_into().unwrap());
-    if count > homes || frame_adjustment(code, ranged, count).is_none() {
+    if count > homes
+        || check_adjustment(code, ranged, count, if live { 0x34 } else { 0x04 }).is_none()
+    {
         return Err(LoadError::Resume);
     }
     Ok(count * WORD)
@@ -933,11 +943,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         let phase = match kind {
             0 => Phase::Before,
             1 => Phase::AfterCall,
+            32 if !sparse => Phase::AfterCall,
             2 => Phase::AfterPoll,
             17..=31 if sparse && X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
             _ => return Err(LoadError::Resume),
         };
-        let primary_register = kind.checked_sub(16).map(|reg| reg as u8);
+        let live_results = kind == 32;
+        let primary_register = (17..=31).contains(&kind).then(|| (kind - 16) as u8);
         if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert(operation, phase) {
             return Err(LoadError::Resume);
         }
@@ -978,6 +990,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             let result = text
                 .get(result_start(call as usize).ok_or(LoadError::Resume)?..pc as usize)
                 .ok_or(LoadError::Resume)?;
+            if live_results != result.is_empty() {
+                return Err(LoadError::Resume);
+            }
             let single = result.len() == 7 && result.starts_with(&[0x48, 0x89, 0x85]);
             let packet = result.len() == 13
                 && result.starts_with(&[0x48, 0x89, 0xc6, 0x4c, 0x89, 0xff, 0x41, 0xff, 0x97])
@@ -1007,7 +1022,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
             let published = match primary_register {
                 Some(reg) => result == [0x48 | (reg >> 3), 0x89, 0xc0 | (reg & 7)],
-                None => single || packet || direct_bind,
+                None => single || packet || direct_bind || live_results,
             };
             if prev.is_none_or(|(op, p)| op != operation || p >= call) || !published {
                 return Err(LoadError::Resume);
@@ -1018,6 +1033,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             phase,
             pc,
             primary_register,
+            live_results,
             direct_bind,
             direct_call,
             #[cfg(target_arch = "aarch64")]
@@ -1119,6 +1135,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
         }
         if let Destination::Resume(op, phase, Some(_)) = dest {
+            let live = text[*pos as usize - 6] == 0xbe;
+            if live && *phase != Phase::AfterCall {
+                return Err(LoadError::Resume);
+            }
             if overflow_exits.remove(&index) | tag_exits.remove(&index) {
                 continue;
             }
@@ -1127,6 +1147,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             if i == 0
                 || resumes[i - 1].operation != *op
                 || resumes[i - 1].phase != *phase
+                || resumes[i - 1].live_results != live
+                || (live
+                    && (resumes[i - 1].pc + 16 != pos - span
+                        || !barriers.contains(&(*op, *phase, resumes[i - 1].pc))))
                 || resumes[i - 1].pc > pos - span
                 || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
             {

@@ -1813,3 +1813,22 @@ Integer endpoints outside the immediate encoding range retain only the
 fixnum guard. Local declarations and single-value THE do not justify guard
 elimination on their own. General lexical type checking, safety policies
 and multiple-value THE remain open in eg2-mhi.
+
+## Binding multiple results in assigned x86-64 code
+
+Keep results in the return registers and scratch through an adjacent
+BIND-VALUES when neither side of the edge schedules moves. Exclude
+inline expansion, forced exits and bind sites with a separate exit.
+For a revocable call, every recovery value must already be in its T1
+home. This makes invalidation a frame adjustment and a jump directly
+to the T1 binder. See the kind 32 contract in [the ABI](abi.md).
+Other calls use the saved packet so reconstruction can use scratch.
+
+Run `cargo test --release --test templates bind_throughput -- --ignored --nocapture`
+on Linux x86-64. Both tiers call one T1 producer in a two-million-step
+loop and check all three results. A label separates call and bind for
+the packet control. On one CPU pinned with taskset, discarding round
+zero and rotating order for 16 rounds, median ns per iteration fell
+from 5.34 to 1.37 in T1 and 5.29 to 1.47 in T2. The paired T2 speedup
+ranged from 2.00x to 3.95x. This isolates the non-revocable loop at one
+code placement. It does not measure application speed or promotion.

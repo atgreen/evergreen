@@ -1482,6 +1482,7 @@ impl Window {
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     if label.primary_register.is_some()
+                        || label.live_results
                         || label.packet != t.packet
                         || label.direct_bind != t.direct_bind
                     {
@@ -1506,18 +1507,32 @@ impl Window {
                         .iter()
                         .find(|r| r.operation == op && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
-                    if phase == Phase::AfterCall
-                        && (label.primary_register.is_some()
-                            || !obj.metadata.resumes.iter().any(|r| {
-                                r.operation == op
-                                    && r.phase == phase
-                                    && r.packet == label.packet
-                                    && r.primary_register.is_none()
-                            }))
-                    {
-                        return Err(LoadError::Resume);
+                    let mut pc = label.pc;
+                    if phase == Phase::AfterCall {
+                        let source = obj
+                            .metadata
+                            .resumes
+                            .iter()
+                            .find(|r| r.operation == op && r.phase == phase)
+                            .ok_or(LoadError::Resume)?;
+                        if source.primary_register.is_some()
+                            || label.primary_register.is_some()
+                            || label.live_results
+                        {
+                            return Err(LoadError::Resume);
+                        }
+                        if source.live_results {
+                            // Raw ABI results are still live. Skip only
+                            // the verified T1 saved-packet recovery load.
+                            if !label.direct_bind {
+                                return Err(LoadError::Resume);
+                            }
+                            pc += 25;
+                        } else if source.packet != label.packet {
+                            return Err(LoadError::Resume);
+                        }
                     }
-                    body.start + label.pc as usize
+                    body.start + pc as usize
                 }
                 Destination::Expected(def, slot) => {
                     let i = observed

@@ -576,7 +576,20 @@
 (let ((ops '((1 :save-call nil 0 0) (2 :bind-values 1 2 3 4 5)
              (3 :return 1 2 3 4 5))))
   (egcl.abi::save-test "REBIND-DIRECT-T1" 404 1 1 6 ops)
+  ;; A label emits no instructions but forbids carrying raw values across it.
+  (let ((delayed (list* (first ops) '(4 :label boundary) (rest ops))))
+    (save-assigned "DIRECT-PACKET" (build-assigned-machine (test-core 1 6 delayed) 404 1) nil))
+  (save-assigned "DIRECT-PLAIN" (build-assigned-machine (test-core 1 6 ops) 404 1) nil)
+  (egcl.abi::save-test "DIRECT-DELAY" 404 1 1 6
+                       (list* (first ops) '(4 :poll) (rest ops)))
   (save-assigned "REBIND-DIRECT" (build-assigned-machine (test-core 1 6 ops) 404 1) nil t))
+(let* ((ops '((1 :save-call nil 0 0) (2 :bind-values 3 4 5 6 7)
+              (3 :return 3 4 5 6 7 1)))
+       (core (make-core-function :arity 3 :minimum 1 :homes 8 :operations ops)))
+  (with-open-file (out (merge-pathnames "REBIND-RANGE-T1" (pathname (second sb-ext:*posix-argv*)))
+                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+    (write-sequence (egcl.abi::emit-baseline 407 1 3 8 ops 1) out))
+  (save-assigned "REBIND-RANGE" (build-assigned-machine core 407 1) nil t))
 (egcl.abi::save-test "DIRECT-ZERO" 405 1 1 1 '((1 :return)))
 (egcl.abi::save-test "DIRECT-THREE" 406 1 1 3
                      '((1 :constant 1 2) (2 :constant 2 3) (3 :return 0 1 2)))
@@ -962,3 +975,17 @@
       (egcl.abi::save-test "GROUP-NEW" 473 1 2 2 '((1 :sub 0 0 1) (2 :return 0)))
       (save-body (pathname (second sb-ext:*posix-argv*)) "GROUP-INLINE" (emit-inline-job generic))
       (save-body (pathname (second sb-ext:*posix-argv*)) "GROUP-VECTOR" (emit-inline-job long)))))
+
+;; Matched consumers for the ignored multiple-value throughput probe.
+(egcl.abi::save-test "MV-STEP" 408 1 1 2
+                     '((1 :constant 1 1) (2 :add 1 0 1) (3 :return 1 0 1)))
+(loop for name in '("FAST" "PACKET") for id from 409
+      for ops = `((1 :constant 1 0) (2 :constant 2 0) (3 :constant 3 0)
+                  (4 :label head) (5 :exit-ge 1 0 done)
+                  (6 :save-call nil 0 1)
+                  ,@(when (= id 410) '((7 :label boundary)))
+                  (8 :bind-values 1 2 3) (9 :jump head)
+                  (10 :label done) (11 :return 1 2 3))
+      do (egcl.abi::save-test (format nil "MV-T1-~A" name) id 1 1 4 ops)
+         (save-assigned (format nil "MV-T2-~A" name)
+                        (build-assigned-machine (test-core 1 4 ops) id 1)))

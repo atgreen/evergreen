@@ -131,19 +131,19 @@
                  (egcl.abi::little c (* -8 (1+ (x64-assigned-slot rhs homes))) 4)))))
     (encode-assigned-move c homes load store dst result)))
 
-(defun resize-assigned-frame (c homes minimum)
+(defun resize-assigned-frame (c homes minimum &optional results)
   ;; OSR and recovery both move the raw count before any spill or
-  ;; safepoint can touch its former address. RAX is reserved scratch.
-  (when minimum (egcl.abi::octets c #x48 #x8b #x04 #x24))
+  ;; safepoint can touch its former address. Keep RAX intact for raw results.
+  (when minimum (egcl.abi::octets c #x48 #x8b (if results #x34 #x04) #x24))
   (egcl.abi::octets c #x48 #x8d #xa5)
   (egcl.abi::little c (- (egcl.abi::entry-frame-size homes minimum)) 4)
-  (when minimum (egcl.abi::octets c #x48 #x89 #x04 #x24)))
+  (when minimum (egcl.abi::octets c #x48 #x89 (if results #x34 #x04) #x24)))
 
-(defun emit-frame-exit (c homes minimum id phase)
-  (resize-assigned-frame c homes minimum)
+(defun emit-frame-exit (c homes minimum id phase &optional results)
+  (resize-assigned-frame c homes minimum results)
   ;; Preserve the exact tagged extent even when alignment hides a word.
   (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
-                      #x4d #x8d #x5f egcl.abi::+exec-deopts+ #xb8)
+                      #x4d #x8d #x5f egcl.abi::+exec-deopts+ (if results #xbe #xb8))
   (egcl.abi::little c homes 4)
   (egcl.abi::octets c #xe9)
   (egcl.abi::reference c (ecase phase
@@ -257,7 +257,7 @@
              (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
              (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id :before))))))
 
-(defun emit-return-barrier (c core recipe id phase load store)
+(defun emit-return-barrier (c core recipe id phase load store &optional results)
   ;; A successful poll or managed call may have invalidated this body.
   ;; Test only after GC has rewritten homes or results have committed.
   (let ((valid (gensym)))
@@ -265,7 +265,9 @@
     (egcl.abi::reference c egcl.abi::+return-barrier+ id)
     (egcl.abi::octets c #x4d #x85 #xdb #x0f #x84)
     (egcl.abi::reference c 0 valid)
-    (emit-recipe-exit c core recipe id phase load store)
+    (if results
+        (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase t)
+        (emit-recipe-exit c core recipe id phase load store))
     (egcl.abi::mark-label c valid)))
 
 (defun x64-entry-checks (c core checks load id inline-encoder)
@@ -604,7 +606,8 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine)) (numeric-stubs nil) (guard-stubs nil)
+         (schedule (schedule-assignment machine)) (register-call nil)
+         (numeric-stubs nil) (guard-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -676,7 +679,7 @@
                          (egcl.abi::mark-label c done))
                        (when stub (push stub guard-stubs))))
                  (encode-assigned-operation machine op c load store)))
-           (shuffle (phase id c load store &optional bad-number)
+           (shuffle (phase id c load store &optional detail)
              (flet ((moves (pairs)
                       (loop for (dst src) in pairs
                             do (encode-assigned-move c homes load store dst src))))
@@ -691,9 +694,9 @@
                (ecase phase
                  (:leaf
                   (encode-x64-leaf (gethash id (move-schedule-leaves schedule))
-                                   bad-number c homes load store))
+                                   detail c homes load store))
                  (:numeric
-                  (destructuring-bind (kind overflow transfer failure) bad-number
+                  (destructuring-bind (kind overflow transfer failure) detail
                     (let* ((leaf (gethash id (move-schedule-leaves schedule)))
                            (miss (gensym)) (done (gensym))
                            (undo (and failure (gensym))))
@@ -714,7 +717,22 @@
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
-                      (encode-assigned-single machine choice c homes load store bad-number))))
+                      (encode-assigned-single machine choice c homes load store detail))))
+                 (:bind-results
+                  ;; No intervening split, entry or exit may touch the
+                  ;; result registers before they reach the binder.
+                  (let* ((bind detail)
+                         (key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
+                         (after (gethash key (assignment-recipes plan))))
+                    (when (and (not force-exit) (not inline-encoder)
+                               (not (gethash id (move-schedule-after schedule)))
+                               (not (gethash bind (move-schedule-before schedule)))
+                               (not (gethash bind exits))
+                               (or (not return-barriers)
+                                   (and after
+                                        (loop for (home loc) in (frame-recipe-sources after)
+                                              always (equal loc (list :slot home))))))
+                      (setf register-call id))))
                  (:inline-guard (funcall inline-encoder :guard id c load store) t)
                  ((:prefix :result)
                   (let ((fixed (gethash id (assignment-fixed plan))))
@@ -759,12 +777,12 @@
                              (a (or (x64-assigned-register left) 11))
                              (b (or (and (eq phase :compare) (x64-assigned-register right)) 0)))
                         (moves (list (list (list :reg a) left) (list (list :reg b) right)))
-                        (when bad-number
+                        (when detail
                           (loop for r in (list a b) for bit from 0
                                 unless (logbitp bit (assigned-comparison-fixnum-mask test)) do
                                   (x64-test-fixnum c r)
                                   (egcl.abi::octets c #x0f #x85)
-                                  (egcl.abi::reference c 0 bad-number)))
+                                  (egcl.abi::reference c 0 detail)))
                         (if (eq phase :distance)
                             (progn (x64-rr c #x29 b a)
                                    (egcl.abi::octets c #x48 #x83 #xf8 8))
@@ -795,7 +813,8 @@
                   (when return-barriers
                     (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :after-call))
                            (after (gethash key (assignment-recipes plan))))
-                      (when after (emit-return-barrier c core after id :after-call load store))))
+                      (when after (emit-return-barrier c core after id :after-call load store
+                                                       (eql id register-call)))))
                   (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))

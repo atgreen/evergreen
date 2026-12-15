@@ -708,13 +708,27 @@
     (funcall store item 0)
     (funcall store present 2)))
 
-(defun emit-register-bind (c destinations store)
+(defun result-binding-mode (remaining shuffle selected id c load store)
+  (when (eq (second (car remaining)) :bind-values)
+    (cond (shuffle
+           (when (funcall shuffle :bind-results id c load store (caar remaining))
+             :registers))
+          ((not selected) :recover))))
+
+(defun emit-call-capture (c mode capture)
+  (case mode
+    (:recover (octets c #xeb 25))
+    (:registers nil)
+    (otherwise (funcall capture))))
+
+(defun emit-register-bind (c destinations store recover)
   ;; Normal returns jump over RESTORE. An after-call or before-bind
   ;; recovery arrives with the saved packet and reconstructs the same
   ;; ABI registers. No helper or poll until every home is initialized.
-  (let ((start (pc c)))
-    (emit-saved-results c)
-    (assert (= (- (pc c) start) 25)))
+  (when recover
+    (let ((start (pc c)))
+      (emit-saved-results c)
+      (assert (= (- (pc c) start) 25))))
   (when destinations
     ;; Zero values already return NIL in RAX.
     (funcall store (first destinations) +x64-results-0+)
@@ -1771,8 +1785,8 @@
              (destructuring-bind (dst slot &rest inputs) operands
                (when (member op '(:save-call :save-invoke))
                  (assert (null dst))
-                 (setf register-bind (and (not shuffle) (not selected)
-                                          (eq (second (car remaining)) :bind-values)))
+                 (setf register-bind (result-binding-mode remaining shuffle selected id c
+                                                          #'load-home #'store-home))
                  (unless register-bind (prepare 0)))
                (check-type slot (unsigned-byte 32))
                (emit-overflow c inputs #'load-home)
@@ -1789,7 +1803,7 @@
                (ecase op
                  (:forward-call (assert (null dst)) (epilogue #xf8))
                  ((:save-call :save-invoke)
-                  (if register-bind (octets c #xeb 25) (capture)))
+                  (emit-call-capture c register-bind #'capture))
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +x64-results-0+))))))
@@ -1859,7 +1873,7 @@
             (:pop-value (emit-pop-value c operands #'store-home))
             (:bind-values
              (if register-bind
-                 (progn (emit-register-bind c operands #'store-home)
+                 (progn (emit-register-bind c operands #'store-home (eq register-bind :recover))
                         (setf register-bind nil))
                  (emit-bind-values c operands #'store-home)))
             (:take-primary
@@ -1886,7 +1900,9 @@
              (epilogue #xf8)))
           (when (record-core-map c contract operands prior-maps op id return-roots)
             (let ((reg (and result-registers (gethash id result-registers))))
-              (resume id (if reg (+ 16 reg) 1))))
+              (resume id (cond (reg (+ 16 reg))
+                               ((eq register-bind :registers) 32)
+                               (t 1)))))
           (when shuffle (funcall shuffle :after id c #'load-home #'store-home))))
       (assert (member (second (car (last operations))) '(:return :return-saved :forward-call :numeric-failure)))
       (emit-numeric-failures c transfer return-roots #'load-home)

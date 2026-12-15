@@ -891,6 +891,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             pc,
             packet,
             direct_bind: false,
+            live_results: false,
             direct_call,
             #[cfg(target_arch = "aarch64")]
             slot: None,
