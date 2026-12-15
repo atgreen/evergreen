@@ -1,0 +1,20 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun map-call (op &rest args) (apply op args))
+(coerce (map-call #'map 'vector (lambda (x) (values (+ x 1) 999)) '(1 2 3)) 'list)
+(map-call #'map 'list (lambda (x) (declare (ignore x)) (values)) #(1 2 3))
+(map-call #'map 'string #'identity "aBc")
+(let ((seen nil)) (list (map-call #'map nil (lambda (x) (push x seen)) #(1 2 3)) seen))
+(let ((seen nil)) (list (map-call #'some (lambda (x) (push x seen) (values (and (evenp x) x) t)) '(1 2 3)) seen))
+(let ((seen nil)) (list (map-call #'every (lambda (x) (push x seen) (values (oddp x) t)) #(1 2 3)) seen))
+(list (map-call #'every #'identity nil) (map-call #'some #'identity #()) (map-call #'map 'list #'identity ""))
+(let ((xs (list 1 2 3))) (list (eq xs (map-call #'map-into xs #'1+ xs)) xs))
+(let ((xs (make-array 5 :initial-contents '(1 2 3 4 5) :fill-pointer 2))) (map-call #'map-into xs #'1+ xs) (list (fill-pointer xs) (aref xs 0) (aref xs 1) (aref xs 2)))
+(let ((xs (make-array 3 :fill-pointer 0))) (map-call #'map-into xs #'1+ '(7 8 9 10)) (list (fill-pointer xs) (coerce xs 'list)))
+(let ((i 0)) (map-call #'map-into (list nil nil nil) (lambda () (incf i))))
+(map-call #'map 'list (lambda (a b) (- a b)) '(9 8 7) #(2 3))
+(catch 'stop (map-call #'map 'vector (lambda (x) (if (= x 2) (throw 'stop (values x 42)) x)) #(1 2 3)))
+(map-call #'map 'list '1+ '(1 2 3))
+(map-call #'some 'oddp '(2 4 5))
+(map-call #'every 'evenp #(2 4 6))
