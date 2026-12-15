@@ -1342,6 +1342,20 @@ egcl-fiber:*pinned-blocking-action*
           (aref out 8200) (aref out 8201))))
 """)
     assert output == ["(8205 1 1 32 17 128 129 255 2)"], output
+    # Adjustable metadata has spare capacity. A displaced section has
+    # its own start, even when it shares the same backing buffer.
+    output = run("""(let* ((v (make-array 9000 :element-type '(unsigned-byte 8)
+                                      :adjustable t :fill-pointer 8193 :initial-element 11))
+       (view (make-array 3 :element-type '(unsigned-byte 8)
+                           :displaced-to v :displaced-index-offset 4095)))
+  (setf (aref v 4095) 128 (aref v 4096) 129 (aref v 8192) 255 (aref v 8193) 99)
+  (let ((out (egcl.xc::pack-fasl-sections (vector v view))))
+    (setf (aref v 4095) 0)
+    (list (length out) (aref out 0) (aref out 1)
+          (aref out 4099) (aref out 4100) (aref out 8196)
+          (aref out 8197) (aref out 8201) (aref out 8202) (aref out 8203))))
+""")
+    assert output == ["(8204 1 32 128 129 255 3 128 129 11)"], output
     # Exercise the wire codec independently of opcode arities. Check the
     # immediate cutoff, shared private labels and dictionary overflow.
     output = run("""(in-package :egcl.xc)

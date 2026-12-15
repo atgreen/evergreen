@@ -3425,3 +3425,50 @@ Cached medians were 247, 250 and 177 ms. The paired intervals
 include 1 for both clean (0.949, 0.907–1.014) and cached (0.996,
 0.672–1.038) requests. All cached loads reused 51 files and the
 UTF-8 checks passed. A Babel speedup remains unproven.
+
+### Copying adjustable FASL sections in blocks
+
+The earlier SBCL comparison motivated a trial sharing the literal
+graph walker and its EQ table across file actions. Clearing the table
+between actions preserved independent graph IDs. In 11 exploratory
+pairs of 100 simple definitions, the median time ratio was 0.990
+(95% interval 0.979–1.181). We dropped that change.
+
+Instead, PACK-FASL-SECTIONS can copy the owned backing store of an
+adjustable octet vector in blocks of at most 4096 bytes. Each section
+still contributes exactly LENGTH bytes, even with spare capacity.
+Displaced views retain the element-wise fallback. On Linux x86-64,
+build_pair.py BEFORE AFTER --pairs 1 with the controlled mapping order
+above matched all 51 files outside the compiler fingerprint.
+
+[packing.py BEFORE AFTER](packing.csv) on CPU 5 compared 342cf6780
+and the new writer. Each process first packed 200 simple test files
+to move the first large allocation burst outside the timed region.
+Each case warmed five times and then packed 200 files of 100 sections
+each. The same 512-byte payload was repeated in every section, with
+128 extra bytes of capacity in the adjustable case. This measures
+packing in memory, including allocation and result checks. It excludes
+graph construction, encoding, checksum and disk writes.
+
+| Section type | Before µs/file | After µs/file | Paired ratio (95% interval) |
+|---|---:|---:|---:|
+| Simple | 44 | 45 | 1.003 (0.978–1.019) |
+| Adjustable | 233 | 45 | 0.191 (0.184–0.193) |
+
+Use compiler_cost.py BEFORE AFTER sbcl for [simple functions](packing-compile.csv)
+on CPU 3 and add --loops for [extended LOOP](packing-loops.csv)
+on CPU 4. These runs and packing.py used 21 randomized blocks.
+Babel used babel_compare.py BEFORE AFTER on CPU 3 and the original
+ports in 11 randomized blocks. Some benchmarks and tests overlapped.
+Times are medians in ms. Intervals use 10,000 percentile bootstrap
+resamples of paired after/before ratios with seed 2026.
+
+| Request | Before | After | SBCL 2.6.10 | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 100 simple definitions | 20.18 | 18.23 | 17.26 | 0.967 (0.866–1.002) |
+| 100 LOOP definitions | 61.36 | 60.83 | 36.37 | 0.998 (0.968–1.053) |
+| [Clean Babel](babel-packing.csv) | 3450 | 3287 | 2091 | 0.977 (0.891–1.037) |
+| Cached Babel | 255 | 256 | 180 | 1.005 (0.805–1.129) |
+
+The large local gain only affects a small part of compilation. None
+of the four end-to-end intervals above resolves a change in time.

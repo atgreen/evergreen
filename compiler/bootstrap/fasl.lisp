@@ -141,12 +141,12 @@
             (setf (aref out at) (ldb (byte 8 (* 8 i)) n))
             (incf at))
           (unless countp
-            ;; T1 returns a simple octet vector. Metadata builders may
-            ;; still be adjustable, with unused space past their fill.
-            (let ((i 0))
+            ;; Copy metadata in the same blocks as T1 code. N is the
+            ;; logical length, excluding any unused builder capacity.
+            (let ((i 0) (source (funcall (egcl-prim::library-helper "%OWNED-STORAGE") item)))
               (loop until (eq i n) do
                 (let ((size (min 4096 (- n i))))
-                  (unless (egcl-prim:copy-octets out at item i size)
+                  (unless (egcl-prim:copy-octets out at source i size)
                     (dotimes (j size)
                       (setf (aref out (+ at j)) (aref item (+ i j)))))
                   (incf at size)

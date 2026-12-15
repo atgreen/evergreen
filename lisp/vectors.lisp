@@ -44,6 +44,11 @@
                (if adjustable t nil) size nil))
       storage))
 
+(defun %owned-storage (v)
+  ;; The caller must bound a bulk read by the original logical length.
+  ;; Displaced views need their offset, even when the storage is simple.
+  (if (and (%vector-p v) (null (%vector-offset v))) (%vector-storage v) v))
+
 (defun %vectorp (v)
   (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
       (simple-bit-vector-p v) (typep v '(vector (unsigned-byte 8)))))
