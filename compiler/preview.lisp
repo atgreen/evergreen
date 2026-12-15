@@ -540,7 +540,14 @@
                (when all-hot
                  (handler-case
                      (blob (if (aref machines (1- id))
-                               (funcall *graph-emitter* (aref machines (1- id)))
+                               (or (and (equal tier "T2-assigned")
+                                        (fboundp 'emit-assigned-x64)
+                                        (eq *graph-emitter* (symbol-function 'emit-assigned-x64))
+                                        (guarded-pair-reader core id
+                                          (lambda (def rev)
+                                            (declare (ignore rev))
+                                            (aref cores (1- def)))))
+                                   (funcall *graph-emitter* (aref machines (1- id))))
                                (funcall (or egcl.abi::*specializer* #'specialize)
                                         core id 1 (gethash core observations))))
                    (error (e)

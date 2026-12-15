@@ -135,11 +135,17 @@ impl Owner<'_> {
             // In paired mode only the first hot definition is promoted.
             // Compile both bodies from the same snapshot and alternate
             // installation order with the first invocation.
+            #[cfg(target_arch = "x86_64")]
+            let mut job = job;
             let mut bodies = [0; 2];
             let count = if self.pair.is_some() { 2 } else { 1 };
             for &i in &[index, 1 - index][..count] {
                 let started = std::time::Instant::now();
-                let defaults = if i == 0 { "" } else { " t" };
+                let defaults = match (self.pair.is_some(), i) {
+                    (true, 0) => " nil t",
+                    (true, _) => " t t",
+                    _ => "",
+                };
                 writeln!(self.input, "({} {batch}{defaults})", site.definition)
                     .and_then(|()| self.input.flush())
                     .map_err(|e| e.to_string())?;
@@ -156,6 +162,9 @@ impl Owner<'_> {
                 let bytes = frame(self.output, size)?;
                 let candidate = verify(&bytes).map_err(load_error)?;
                 let exits = candidate.frame_exits();
+                #[cfg(target_arch = "x86_64")]
+                w.capture_linked_guards(&mut job, &candidate)
+                    .map_err(load_error)?;
                 let id = w
                     .install_compilation_at_offset(&job, candidate, self.offset)
                     .map_err(load_error)?;

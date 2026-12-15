@@ -112,6 +112,7 @@ fn native_pipeline() {
     check_pruned_ssa(&files);
     check_assigned(&files);
     check_list_leaves(&files);
+    check_borrowed_pairs(&files);
     check_inline_recovery(&files);
     check_grouped_inline(&files, "GROUP-INLINE", 4);
     check_grouped_inline(&files, "GROUP-VECTOR", 2);
@@ -706,6 +707,40 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_borrowed_pairs(files: &HashMap<String, Vec<u8>>) {
+    for name in ["PAIR-VIRTUAL", "PAIR-BORROW"] {
+        let mut w = Window::reserve(2).unwrap();
+        let reader = w.install(verify(&files["PAIR-READ"]).unwrap()).unwrap();
+        w.bind(0, reader).unwrap();
+        let caller = w.install(verify(&files["PAIR-CALL"]).unwrap()).unwrap();
+        w.bind(1, caller).unwrap();
+        let escape = w.install(verify(&files["PAIR-ESCAPE"]).unwrap()).unwrap();
+        let obj = verify(&files[name]).unwrap();
+        let mut job = w.begin_compilation(1, caller, &[]).unwrap();
+        w.capture_linked_guards(&mut job, &obj).unwrap();
+        let hot = w.install_compilation(&job, obj).unwrap();
+        w.promote(job, hot).unwrap();
+        let code = w.text(hot).unwrap();
+        let stack = [0x56, 0x57, 0x48, 0x8d, 0x7c, 0x24, 1];
+        assert_eq!(
+            code.windows(stack.len()).any(|s| s == stack),
+            name == "PAIR-BORROW"
+        );
+        assert!(!code.windows(5).any(|s| s == [0x49, 0x83, 0x47, 0x28, 16]));
+        assert_eq!(unsafe { w.invoke(hot, &[42, 84]) }.unwrap()[1], 42);
+        assert_eq!(w.last_deopts, 0);
+        w.bind(0, escape).unwrap();
+        let result = unsafe { w.invoke(hot, &[42, 84]) }.unwrap()[1];
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(w.conses.fields(result), Some((42, 84)));
+        let mut stale = w.begin_compilation(1, caller, &[]).unwrap();
+        assert_eq!(
+            w.capture_linked_guards(&mut stale, &verify(&files[name]).unwrap()),
+            Err(LoadError::Stale)
+        );
     }
 }
 

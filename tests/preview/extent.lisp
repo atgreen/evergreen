@@ -73,3 +73,16 @@
     (pair 4 5) (local 4 5) (closed 4 5) (opaque 4) (replace-rest 1 2)
     (protected-pair 11) (captured 12 13) (wide)
     (join t 4 5) (join nil 4 5) (rotate 10)))
+
+(defun partial (n step expose)
+  (let* ((p (cons step n)) (alias p) (sum 0))
+    (dotimes (i n) (setq sum (+ sum (car p))))
+    (if (eq expose 1) (values p alias sum) (+ sum (cdr alias)))))
+
+(defun partial-call (x expose)
+  (let ((p (cons x nil)))
+    (if (eq expose 1) (observe p p) (car p))))
+
+(defun partial-identity (n step)
+  (multiple-value-bind (a b total) (partial n step 1)
+    (values (eq a b) (car a) (cdr b) total)))

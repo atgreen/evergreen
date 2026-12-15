@@ -466,7 +466,7 @@ slots. Assign each ID before following any edge, including backedges."
 ;; Copies link two homes even at joins. An unknown input or an observable
 ;; use disqualifies the whole connected group, including all predecessors.
 (defun pair-component (start reads writes seen)
-  (let ((pending (list start)) members car-p cdr-p (safe t))
+  (let ((pending (list start)) members car-p cdr-p escape (safe t))
     (loop while pending for home = (pop pending) do
       (unless (aref seen home)
         (setf (aref seen home) t)
@@ -481,15 +481,75 @@ slots. Assign each ID before following any edge, including backedges."
             (:copy (push (third op) pending))
             (:car (setf car-p t))
             (:cdr (setf cdr-p t))
+            ((:return :save-call :forward-call)
+             (when (and escape (not (eq escape op))) (setf safe nil))
+             (setf escape op))
             (otherwise (setf safe nil))))))
-    (when safe (values members car-p cdr-p))))
+    (when safe (values members car-p cdr-p escape))))
 
-(defun project-pairs (seeds reads writes edits homes id)
+(defun sink-terminal-pair (ops members reads writes escape edits homes id)
+  ;; One immutable origin gives every alias the same identity. Keep its
+  ;; fields in two traced slots across calls, polls and deoptimization.
+  ;; A terminal use cannot flow back to a scalar read after mutation.
+  (let (producer branch)
+    (dolist (home members)
+      (let ((defs (aref writes home)))
+        (unless (= 1 (length defs)) (return-from sink-terminal-pair homes))
+        (when (eq (second (car defs)) :cons)
+          (when producer (return-from sink-terminal-pair homes))
+          (setf producer (car defs)))))
+    (unless (and producer (< homes egcl.abi::+home-limit+))
+      (return-from sink-terminal-pair homes))
+    ;; A callee can transfer to a local landing pad and observe the
+    ;; same pair there after mutation. Keep its address in that case.
+    (when (and (member (second escape) '(:save-call :forward-call))
+               (some (lambda (op) (member (second op) '(:push-catch :push-tags :push-block :push-cleanup)))
+                     ops))
+      (return-from sink-terminal-pair homes))
+    (loop for (op next) on (member producer ops) do
+      (when (member (second op) '(:branch-nil :branch-eq :branch-real-ge :exit-ge))
+        (setf branch t))
+      (when (eq op escape)
+        (unless (and branch (or (member (second op) '(:return :forward-call)) (eq (second next) :return-saved)))
+          (return-from sink-terminal-pair homes))
+        (return))
+      finally (return-from sink-terminal-pair homes))
+    (let* ((head (third producer)) (tail homes)
+           (args (if (eq (second escape) :return) (cddr escape) (cddddr escape)))
+           (actuals (loop for home in members when (member home args) collect home))
+           (object (first actuals)))
+      (unless object (return-from sink-terminal-pair homes))
+      ;; Reuse the constructor's ID at its new site. Fresh IDs on the
+      ;; copies cannot collide with any other rewritten instruction.
+      (setf (gethash producer edits)
+            (list (list (incf id) :copy head (fourth producer))
+                  (list (incf id) :copy tail (fifth producer))))
+      (dolist (home members)
+        (dolist (op (aref reads home))
+          (case (second op)
+            (:copy (setf (gethash op edits) nil))
+            ((:car :cdr)
+             (setf (gethash op edits)
+                   (list (list (first op) :copy (third op)
+                               (if (eq :car (second op)) head tail))))))))
+      ;; Other independent objects may be exposed by the same operation.
+      (setf (gethash escape edits)
+            (cons (list (first producer) :cons object head tail)
+                  (append (loop for alias in (rest actuals)
+                                collect (list (incf id) :copy alias object))
+                          (or (gethash escape edits) (list escape)))))
+      (values (1+ homes) id))))
+
+(defun project-pairs (ops seeds reads writes edits homes id)
   (let ((seen (make-array (length reads) :initial-element nil))
         (tails (make-array (length reads) :initial-element nil)))
     (dolist (start seeds)
-      (multiple-value-bind (members car-p cdr-p) (pair-component start reads writes seen)
-        (when members
+      (multiple-value-bind (members car-p cdr-p escape) (pair-component start reads writes seen)
+        (when (and escape (or car-p cdr-p))
+          (multiple-value-bind (size last-id)
+              (sink-terminal-pair ops members reads writes escape edits homes id)
+            (setf homes size id (or last-id id))))
+        (when (and members (not escape))
           ;; Parallel data flow for the two fields. Each edge, including
           ;; a loop backedge, copies the fields at the original write.
           (let ((both (and car-p cdr-p)))
@@ -582,7 +642,7 @@ slots. Assign each ID before following any edge, including backedges."
       (unless (aref writes root)
         (setf homes (project-rest root packet (max 0 (- 6 (1- arity))) reads writes edits homes)))
       (push '(nil :rest) (aref writes root)))
-    (when pairs (setf homes (project-pairs pairs reads writes edits homes id)))
+    (when pairs (setf homes (project-pairs ops pairs reads writes edits homes id)))
     (values (if (zerop (hash-table-count edits)) ops
                 (loop for op in ops append
                       (multiple-value-bind (replacement present) (gethash op edits)
@@ -1551,11 +1611,11 @@ slots. Assign each ID before following any edge, including backedges."
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
            (result-slot (form)
-             ;; Direct arithmetic and array operations still produce one
+             ;; Direct arithmetic, array and list operations produce one
              ;; value when a function reference installs a callable body.
              ;; Keep their specialized lowering in result position too.
              (unless (and (consp form)
-                          (or (member (car form) '(+ -))
+                          (or (member (car form) '(+ - car cdr))
                               (member (car form) array-operators)
                               (and (eq (car form) (standard-name s "LOGAND"))
                                    (= (length form) 3)))
@@ -1990,11 +2050,13 @@ slots. Assign each ID before following any edge, including backedges."
         (if macro-p (macro-body) (function-body))
         (when lift (finish-lexicals))
         (setf ops (nreverse ops))
+        ;; Resolve implicit DEFUN blocks before classifying terminal
+        ;; uses. The resident compiler sees saved packets until this step.
+        (when targets (setf ops (lower-local-exits ops)))
         (when (or pairs rest-home)
           (multiple-value-bind (rewritten size)
               (eliminate-temporaries ops next id arity pairs rest-home rest-ops)
             (setf ops rewritten next size)))
-        (when targets (setf ops (lower-local-exits ops)))
         (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
                                     :operations ops :trip-tests trip-tests :types types :notinline notinline :recovery nil)
                 (mapcar #'car captures))))))

@@ -1314,9 +1314,64 @@
          (mark-label c done)
          (funcall store-home dst 0))))))
 
+(defun emit-list-access (c op operands bad-list bad-arity branch load-home store-home)
+  (ecase op
+    (:cons-ref
+     ;; Only materialize a derived address inside the final load.
+     ;; The byte offset is a tagged fixnum, either 0 or 8.
+     (destructuring-bind (dst owner offset) operands
+       (funcall load-home 0 owner)
+       (octets c #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
+       (funcall branch #x85 bad-list)
+       (funcall load-home 2 offset)
+       (octets c #x48 #xf7 #xc2)
+       (little c (lognot (* 2 +cdr-offset+)) 4)
+       (funcall branch #x85 bad-list)
+       (octets c #x48 #xd1 #xea #x48 #x8b #x44 #x10 (ldb (byte 8 0) (- +list-tag+)))
+       (funcall store-home dst 0)))
+    (:check-end
+     (destructuring-bind (src) operands
+       (funcall load-home 0 src)
+       (octets-4 c #x49 #x3b #x47 +exec-nil+)
+       (funcall branch #x85 bad-arity)))
+    ((:car :cdr :require-cons)
+     (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
+       (funcall load-home 0 src)
+       (octets c #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
+       (funcall branch #x85 (unary-failure-label c 0 failure bad-list))
+       (cond ((eq op :require-cons)
+              (octets-4 c #x49 #x3b #x47 +exec-nil+)
+              (funcall branch #x84 bad-arity))
+             (t
+              (octets c #x48 #x8b #x40
+                    (ldb (byte 8 0) (- (if (eq op :car) +car-offset+ +cdr-offset+)
+                                       +list-tag+)))
+              (funcall store-home dst 0)))))))
+
+(defun emit-heap-cons (c id operands exhausted branch poll load-home store-home)
+  (destructuring-bind (dst car cdr) operands
+    ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+    (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
+    (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
+    (let ((ready (fresh-label)))
+      (funcall branch #x85 ready)
+      (funcall poll exhausted id)
+      ;; Reload the new semispace and all operands after collection.
+      (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
+      (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
+      (funcall branch #x84 exhausted)
+      (mark-label c ready))
+    (funcall load-home 2 car)
+    (octets-3 c #x48 #x89 #x10)
+    (funcall load-home 2 cdr)
+    (octets-4 c #x48 #x89 #x50 +cdr-offset+)
+    (octets-5 c #x49 #x83 #x47 +exec-cons-next+ +alignment+)
+    (octets-4 c #x48 #x83 #xc0 +list-tag+)
+    (funcall store-home dst 0)))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
-                        self-dispatch return-roots result-registers)
+                        self-dispatch return-roots result-registers borrow-pair)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -1539,19 +1594,6 @@
              (let ((resume (fresh-label)))
                (poll resume id)
                (mark-label c resume)))
-            (:cons-ref
-             ;; Only materialize a derived address inside the final load.
-             ;; The byte offset is a tagged fixnum, either 0 or 8.
-             (destructuring-bind (dst owner offset) operands
-               (load-home 0 owner)
-               (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
-               (branch #x85 bad-list)
-               (load-home 2 offset)
-               (emit #x48 #xf7 #xc2)
-               (little c (lognot (* 2 +cdr-offset+)) 4)
-               (branch #x85 bad-list)
-               (emit #x48 #xd1 #xea #x48 #x8b #x44 #x10 (ldb (byte 8 0) (- +list-tag+)))
-               (store-home dst 0)))
             (:copy
              (destructuring-bind (dst src) operands
                (load-home 0 src)
@@ -1582,44 +1624,10 @@
                (load-home 0 src)
                (octets-4 c #x49 #x3b #x47 +exec-nil+)
                (decision #x84 target id)))
-            (:check-end
-             (destructuring-bind (src) operands
-               (load-home 0 src)
-               (octets-4 c #x49 #x3b #x47 +exec-nil+)
-               (branch #x85 bad-arity)))
-            ((:car :cdr :require-cons)
-             (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
-               (load-home 0 src)
-               (emit #x89 #xc2 #x83 #xe2 +tag-mask+ #x83 #xfa +list-tag+)
-               (branch #x85 (unary-failure-label c 0 failure bad-list))
-               (cond ((eq op :require-cons)
-                      (octets-4 c #x49 #x3b #x47 +exec-nil+)
-                      (branch #x84 bad-arity))
-                     (t
-                      (emit #x48 #x8b #x40
-                            (ldb (byte 8 0) (- (if (eq op :car) +car-offset+ +cdr-offset+)
-                                               +list-tag+)))
-                      (store-home dst 0)))))
+            ((:cons-ref :check-end :car :cdr :require-cons)
+             (emit-list-access c op operands bad-list bad-arity #'branch #'load-home #'store-home))
             (:cons
-             (destructuring-bind (dst car cdr) operands
-               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-               (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
-               (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
-               (let ((ready (fresh-label)))
-                 (branch #x85 ready)
-                 (poll exhausted id)
-                 ;; Reload the new semispace and all operands after collection.
-                 (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
-                 (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
-                 (branch #x84 exhausted)
-                 (mark-label c ready))
-               (load-home 2 car)
-               (octets-3 c #x48 #x89 #x10)
-               (load-home 2 cdr)
-               (octets-4 c #x48 #x89 #x50 +cdr-offset+)
-               (octets-5 c #x49 #x83 #x47 +exec-cons-next+ +alignment+)
-               (octets-4 c #x48 #x83 #xc0 +list-tag+)
-               (store-home dst 0)))
+             (emit-heap-cons c id operands exhausted #'branch #'poll #'load-home #'store-home))
             (:numeric-failure (branch nil bad-number))
             ((:real-compare :rational-divide :rational-numerator :rational-denominator)
              (let* ((dst (first operands)) (lhs (second operands))
@@ -1830,10 +1838,17 @@
                (emit-overflow c inputs #'load-home)
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
-               (emit #xb9)
-               (little c (length inputs) 4)
+               (unless borrow-pair
+                 (emit #xb9)
+                 (little c (length inputs) 4))
                (let ((cleanup (and (> (length inputs) 6) frame)))
-                 (cond ((member op '(:invoke :save-invoke)) (invoke slot cleanup))
+                 (cond (borrow-pair
+                        (assert (and (eq op :forward-call) (= 2 (length inputs))))
+                        ;; Push CDR then CAR and tag RSP. Use the normal
+                        ;; mapped indirect call, restoring RSP on both edges.
+                        (emit #x56 #x57 #x48 #x8d #x7c #x24 +list-tag+ #xb9 1 0 0 0)
+                        (invoke borrow-pair frame))
+                       ((member op '(:invoke :save-invoke)) (invoke slot cleanup))
                        ((and self-dispatch (eq op :call) (not cleanup)
                              (= arity (length inputs))
                              (funcall self-dispatch c id slot transfer prefix)))

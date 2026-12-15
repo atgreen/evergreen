@@ -355,6 +355,9 @@ and recovery uses for precisely the arithmetic guards we actually emit."
       (let* ((egcl.abi::*profile-t1* nil)
              (snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) resolve)))
         (assert (eq core (funcall resolve definition revision)))
+        (when (and (= revision 1) (eq egcl.abi::*machine-target* :x64))
+          (let ((pair (guarded-pair-reader core definition resolve)))
+            (when pair (return-from compile-hot-entry (values pair :pair-reader)))))
         (let* ((cfg (build-pruned-ssa core definition revision))
                (job (profiled-inline-job cfg snapshot resolve)))
           (if job
@@ -419,20 +422,23 @@ and recovery uses for precisely the arithmetic guards we actually emit."
     (flet ((resolve (def rev)
              (and (= rev 1) (<= 1 def (length cores)) (aref cores (1- def)))))
       (loop for request = (read *standard-input* nil) while request do
-        (destructuring-bind (id batch &optional defaults) request
+        (destructuring-bind (id batch &optional defaults paired) request
           (let* ((snapshot (merge-profile-epoch (make-profile-snapshot) (list batch) #'resolve))
                  (bytes (handler-case
                             ;; Only the driver can name switches. Both requests
                             ;; build fresh machines from the same retained Core.
                             (progv *profile-controls*
                                 (make-list (length *profile-controls*) :initial-element defaults)
-                              (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
-                                                                     :speculate speculate)))
-                                (if (and speculate *direct-self-calls*
-                                         (eq (machine-function-target machine) :x64))
-                                    (emit-assigned-x64 machine :self-sites
-                                                       (profiled-self-sites machine snapshot))
-                                    (emit-assigned-for machine))))
+                              ;; Paired trials republish using caller-only tickets.
+                              (or (and speculate (not paired) (eq egcl.abi::*machine-target* :x64)
+                                       (guarded-pair-reader (resolve id 1) id #'resolve))
+                                  (let ((machine (build-profiled-machine (resolve id 1) id 1 snapshot
+                                                                         :speculate speculate)))
+                                    (if (and speculate *direct-self-calls*
+                                             (eq (machine-function-target machine) :x64))
+                                        (emit-assigned-x64 machine :self-sites
+                                                           (profiled-self-sites machine snapshot))
+                                        (emit-assigned-for machine)))))
                           (t2-decline () nil))))
             (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) (length bytes)) out))
             (when bytes (write-sequence bytes out))

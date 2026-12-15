@@ -355,6 +355,48 @@ fn inferred_fields_survive_osr_and_deopt() {
 }
 
 #[test]
+#[cfg(target_arch = "x86_64")]
+fn materialize_on_escape() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/extent.lisp");
+    for tier in ["T1", "allocated"] {
+        for (entry, args, answer) in [
+            ("partial-identity", ["10", "1/2"], "T\n1/2\n10\n5\n"),
+            ("partial-call", ["4", "1"], "T\n4\n"),
+            ("partial-call", ["4", "0"], "4\n"),
+        ] {
+            let mut cmd = vec!["--tier", tier, "--entry", entry, "--script", file];
+            cmd.extend(args);
+            checked_with_gc(&cmd, Ok(answer), true);
+        }
+    }
+    let mut cmd = vec!["--tier", "osr", "--trace", "--entry", "partial", "--script"];
+    cmd.extend([file, "10", "1/2", "1"]);
+    let (_, trace) = checked_with_gc(&cmd, Ok("(1/2 . 10)\n(1/2 . 10)\n5\n"), true);
+    assert!(trace.contains("deoptimizations=8 "), "{trace}");
+    assert!(trace.contains("osr-entries=9 "), "{trace}");
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn automatic_borrowed_pair() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/borrow.lisp");
+    let output = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
+        .env("EGCL_DUMP_PROMOTIONS", "1")
+        .env("EGCL_GC_STRESS", "0")
+        .args([
+            "--tier", "auto", "--trace", "--entry", "heat", "--script", file, "3000", "--next",
+            "10",
+        ])
+        .output()
+        .unwrap();
+    let trace = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{trace}");
+    assert_eq!(output.stdout, b"4498500\n45\n");
+    assert!(trace.contains("promoted=BORROW "), "{trace}");
+    assert!(trace.contains("lea rdi,[rsp+1]"), "{trace}");
+}
+
+#[test]
 fn native_control_and_values() {
     run(
         &["--entry", "catch-wide", "--script", CONTROL],
