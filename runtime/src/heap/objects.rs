@@ -152,6 +152,7 @@ impl Object {
 struct Fresh {
     index: AddressMap<usize>,
     owners: Vec<Object>,
+    live: usize,
 }
 
 impl Fresh {
@@ -164,25 +165,27 @@ impl Fresh {
         let previous = self.index.insert(value, self.owners.len());
         debug_assert!(previous.is_none());
         self.owners.push(object);
+        self.live += 1;
     }
 
     fn get(&self, value: &usize) -> Option<&Object> {
-        self.owners.get(*self.index.get(value)?)
+        self.owners[..self.live].get(*self.index.get(value)?)
     }
 
     fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
-        self.owners.get_mut(*self.index.get(value)?)
+        self.owners[..self.live].get_mut(*self.index.get(value)?)
     }
 
     fn clear(&mut self) {
         self.index.clear();
         self.owners.clear();
+        self.live = 0;
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Objects {
-    fresh: Fresh,
+    fresh: Nursery,
     survivors: AddressMap<Object>,
     pub(super) old: AddressMap<Object>,
     pub(super) sizes: HashMap<u32, u32>,
@@ -194,12 +197,48 @@ pub(crate) struct Objects {
     pub string_moves: usize,
 }
 
+#[derive(Default)]
+struct Nursery {
+    ordinary: Fresh,
+    closures: Fresh,
+}
+
+impl Nursery {
+    fn get(&self, value: &usize) -> Option<&Object> {
+        if value & TAG_MASK as usize == CALLABLE_TAG as usize {
+            self.closures.get(value)
+        } else {
+            self.ordinary.get(value)
+        }
+    }
+
+    fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
+        if value & TAG_MASK as usize == CALLABLE_TAG as usize {
+            self.closures.get_mut(value)
+        } else {
+            self.ordinary.get_mut(value)
+        }
+    }
+
+    fn clear(&mut self) {
+        self.ordinary.clear();
+        // Only the live prefix is visible to lookup and the barrier.
+        // Release a burst's storage when demand falls below half.
+        let pool = &mut self.closures;
+        if pool.live < pool.owners.len().div_ceil(2) {
+            *pool = Fresh::default();
+        } else {
+            pool.live = 0;
+        }
+    }
+}
+
 impl Objects {
     fn insert(&mut self, object: Object) -> Option<usize> {
         let value = object.tagged();
-        self.fresh.reserve_one()?;
+        self.fresh.ordinary.reserve_one()?;
         self.allocated = self.allocated.checked_add(object.bytes())?;
-        self.fresh.insert(value, object);
+        self.fresh.ordinary.insert(value, object);
         Some(value)
     }
 
@@ -381,12 +420,35 @@ impl Objects {
         version: usize,
         body: usize,
     ) -> Option<usize> {
-        let mut words = Vec::new();
-        words.try_reserve_exact(3).ok()?;
-        words.push(Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]));
-        words.push(Block([env, version]));
-        words.push(Block([body, 0]));
-        self.insert(Object::Slots(words.into_boxed_slice().into()))
+        let data = [
+            Block([header(CALLABLE_LAYOUT, 5).ok()? as usize, entry]),
+            Block([env, version]),
+            Block([body, 0]),
+        ];
+        let allocated = self.allocated.checked_add(size_of_val(&data))?;
+        // Evacuation copies survivors into independent storage. Refill
+        // the same address and index only after all roots and identity
+        // hashes have been forwarded. Replace even the forwarding header.
+        let pool = &mut self.fresh.closures;
+        let value = if let Some(slot) = pool.owners.get_mut(pool.live) {
+            let Object::Slots(words) = slot else {
+                unreachable!()
+            };
+            words.copy_from_slice(&data);
+            pool.live += 1;
+            slot.tagged()
+        } else {
+            pool.reserve_one()?;
+            let mut words = Vec::new();
+            words.try_reserve_exact(3).ok()?;
+            words.extend_from_slice(&data);
+            let slot = Object::Slots(words.into_boxed_slice().into());
+            let value = slot.tagged();
+            pool.insert(value, slot);
+            value
+        };
+        self.allocated = allocated;
+        Some(value)
     }
 
     pub(crate) fn instance(&mut self, layout: u32, slots: &[usize]) -> Option<usize> {
@@ -439,6 +501,7 @@ impl Objects {
 
     pub(super) fn string_bytes(&self) -> usize {
         self.fresh
+            .ordinary
             .owners
             .iter()
             .chain(self.survivors.values())
@@ -585,18 +648,18 @@ impl Objects {
         // Initialization and mutation both come in runs. Predict only
         // which map to probe first. The hit determines the barrier even
         // if a collection has moved the owner since the previous write.
-        let fresh_index = if self.prefer_old_writes {
+        let fresh = if self.prefer_old_writes {
             None
         } else {
-            self.fresh.index.get(&value).copied()
+            self.fresh.get_mut(&value)
         };
-        let (obj, remember) = if let Some(index) = fresh_index {
-            (self.fresh.owners.get_mut(index)?, false)
+        let (obj, remember) = if let Some(obj) = fresh {
+            (obj, false)
         } else if let Some(obj) = self.old.get_mut(&value) {
             self.prefer_old_writes = true;
             let young = nursery_cons
                 || (Self::object_tag(new)
-                    && (self.fresh.index.contains_key(&new) || self.survivors.contains_key(&new)));
+                    && (self.fresh.get(&new).is_some() || self.survivors.contains_key(&new)));
             (obj, young)
         } else {
             let skipped_fresh = self.prefer_old_writes;
@@ -840,8 +903,8 @@ mod tests {
                 assert_eq!(heap.element(roots[0], 1), Some(roots[0]));
                 let child = heap.element(roots[0], 0).unwrap();
                 assert_eq!(heap.element(child, 0), Some(count * 2));
-                assert!(heap.objects.fresh.owners.is_empty());
-                assert!(heap.objects.fresh.index.is_empty());
+                assert!(heap.objects.fresh.ordinary.owners.is_empty());
+                assert!(heap.objects.fresh.ordinary.index.is_empty());
             }
         }
     }
@@ -940,6 +1003,45 @@ mod tests {
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.get(roots[0]).is_none());
         assert!(heap.fields(pair).is_none());
+    }
+
+    #[test]
+    fn closure_reuse_resets_forwarding_and_identity() {
+        let mut heap = ConsSpace::new(16);
+        let first = heap.objects.closure(1, 2, 3, 4).unwrap();
+        let dead = heap.objects.closure(5, 6, 7, 8).unwrap();
+        let hash = heap.identity_hash(first).unwrap();
+        let dead_hash = heap.identity_hash(dead).unwrap();
+        let mut roots = [first, first, heap.vector(1, 0).unwrap()];
+        heap.collect(&mut roots, false).unwrap();
+        assert_eq!(roots[0], roots[1]);
+        assert_ne!(roots[0], first);
+        assert_eq!(heap.identity_hash(roots[0]), Some(hash));
+        assert_eq!(heap.identity_hash(first), None);
+        assert_eq!(heap.identity_hash(dead), None);
+        let next = heap.objects.closure(9, 10, 11, 12).unwrap();
+        assert_eq!(next, first);
+        assert_ne!(heap.identity_hash(next), Some(hash));
+        assert!(heap.objects.get(dead).is_none());
+        let reused = heap.objects.closure(13, 14, 15, 16).unwrap();
+        assert_eq!(reused, dead);
+        assert_ne!(heap.identity_hash(reused), Some(dead_hash));
+        roots[1] = next;
+        heap.collect(&mut roots, false).unwrap();
+        assert_eq!(heap.objects.read(roots[0], 0), Some(2));
+        assert_eq!(heap.objects.read(roots[1], 0), Some(10));
+        let env = heap.cons(22, 24).unwrap();
+        let young = heap.objects.closure(17, env, 19, 20).unwrap();
+        assert!(heap.store_element(roots[2], 0, young));
+        for major in [false, false, true] {
+            heap.collect(&mut roots, major).unwrap();
+            let closure = heap.element(roots[2], 0).unwrap();
+            assert_eq!(
+                heap.fields(heap.objects.read(closure, 0).unwrap()),
+                Some((22, 24))
+            );
+        }
+        assert!(heap.objects.fresh.closures.owners.is_empty());
     }
 
     #[test]

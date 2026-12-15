@@ -3072,3 +3072,59 @@ The [babel_compare.py run](babel-numops.csv) used 11 triples.
 The empty-file case was slightly slower in this run, even though it
 builds no group. Other paired intervals include 1. This change saves
 allocation. The timing data do not establish a speedup.
+
+### Reusing nursery closure storage
+
+Compare 7e5c356b4 and the runtime change with the same Lisp closure
+representation. On evacuation, the collector still copies live objects
+and updates roots, cards and identity hashes. The nursery keeps the
+fixed-size allocations and address index for the next batch of closures.
+Only the active prefix is visible. The next collection releases the pool
+if fewer than half its slots were used.
+
+On Linux x86-64 (Core Ultra 7 255H), run from the checkout:
+
+```sh
+taskset -c 3 python3 bench/fasl/closures.py BEFORE AFTER
+taskset -c 3 python3 bench/fasl/closures.py BEFORE AFTER --record --pairs 11
+taskset -c 4 python3 bench/fasl/compiler_cost.py BEFORE AFTER sbcl
+taskset -c 3 python3 bench/fasl/babel_compare.py BEFORE AFTER
+```
+
+Each pair uses two fresh processes in randomized order. Each process
+defines a function returning a closure over its argument, then creates
+and immediately calls a fresh closure on every iteration of a loop.
+After 1,000 warmup calls the three requests below run in order. Timings
+include the REPL request and check the last result. Use the paired
+percentile bootstrap described above, resampling whole process pairs
+separately for each row.
+
+| [Unrecorded requests, 21 pairs](closures.csv) | Before ms | After ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|
+| First 100,000 | 14.98 | 17.32 | 1.165 (1.136–1.189) |
+| First million | 112.02 | 64.29 | 0.575 (0.569–0.585) |
+| Second million | 101.76 | 54.69 | 0.536 (0.529–0.541) |
+
+The initial burst pays to populate a separate index. In [11 recorded
+pairs](closures-events.csv), median collection counts were 1, 8 and 7
+in both builds. Summed gc-moved duration in the second million fell
+from a median 17.58 ms to 2.11 ms. This event excludes the outer stack
+walk. The separate timing runs cannot be subtracted for attribution.
+
+Replaying the same definitions and four loop calls via stdin under
+`/usr/bin/time -f %M` on CPU 4 gave median peak RSS of 94,528 KiB
+before and 100,648 KiB after over nine fresh processes each. This
+workload trades initial cost and memory for sustained throughput.
+
+The short compiler cases regressed slightly. The first run overlapped
+other tests on the host. The second used `--pairs 41` on the same CPU.
+The 11 Babel triples include fresh caches and separate cached requests,
+checking 51 files and a UTF-8 round trip each time. SBCL 2.6.10-1.fc44
+provides context for these comparisons. Neither Babel interval excludes 1.
+
+| Workload | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| [100 definitions, 21 triples](closures-compile.csv) | 22.96 | 23.50 | 18.43 | 1.022 (1.002–1.224) |
+| [100 definitions, 41 triples](closures-repeat.csv) | 22.30 | 23.28 | 18.06 | 1.014 (1.006–1.034) |
+| [Clean Babel](babel-closures.csv) | 3204 | 3376 | 1997 | 1.005 (0.935–1.041) |
+| [Cached Babel](babel-closures.csv) | 263 | 267 | 184 | 1.023 (0.990–1.124) |
