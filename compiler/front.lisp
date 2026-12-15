@@ -6,7 +6,7 @@
 
 (defvar *elide-snapshots* t)
 
-(defstruct core-function name arity minimum rest-p homes operations types notinline trip-tests (recovery :all))
+(defstruct core-function name arity minimum rest-p stack-rest-site homes operations types notinline trip-tests (recovery :all))
 
 (define-condition t2-decline (error)
   ((name :initarg :name :reader decline-name)
@@ -675,7 +675,30 @@ slots. Assign each ID before following any edge, including backedges."
     (dolist (edit replacements) (setf (gethash (car edit) edits) (list (cdr edit))))
     t))
 
-(defun eliminate-temporaries (ops homes id arity pairs root packet &optional (depth 0) vectors)
+(defun local-rest-site (root packet reads)
+  ;; Only the private entry builder is omitted from READS. Follow every
+  ;; possible copy of the spine, including DOLIST's loop-carried cursor.
+  ;; A CAR is an incoming argument, never one of our fresh pairs.
+  (let ((seen (make-array (length reads) :initial-element nil))
+        (pending (list root)))
+    (loop while pending for h = (pop pending) do
+      (unless (aref seen h)
+        (setf (aref seen h) t)
+        (dolist (op (aref reads h))
+          (case (second op)
+            ((:copy :cdr) (push (third op) pending))
+            ((:car :branch-nil))
+            (:tag-test
+             (unless (and (= (fourth op) h) (/= (fifth op) h))
+               (return-from local-rest-site nil)))
+            (:vector-call
+             ;; Alternate array arm of the built-in LENGTH lowering.
+             (unless (eq (fourth op) :length)
+               (return-from local-rest-site nil)))
+            (otherwise (return-from local-rest-site nil))))))
+    (first (find :cons packet :key #'second))))
+
+(defun eliminate-temporaries (ops homes id arity pairs root packet &optional (depth 0) vectors local-rest)
   (let ((reads (make-array homes :initial-element nil))
         (writes (make-array homes :initial-element nil))
         (edits (make-hash-table :test 'eq)))
@@ -725,7 +748,9 @@ slots. Assign each ID before following any edge, including backedges."
                 (loop for op in ops append
                       (multiple-value-bind (replacement present) (gethash op edits)
                         (if present replacement (list op)))))
-            homes)))
+            homes
+            (when (and local-rest root (not (gethash (car packet) edits)))
+              (local-rest-site root packet reads)))))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
@@ -746,7 +771,7 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
-           (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil)
+           (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil)
            (trip-tests nil) (active-counters nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -2132,11 +2157,15 @@ slots. Assign each ID before following any edge, including backedges."
         ;; uses. The resident compiler sees saved packets until this step.
         (when targets (setf ops (lower-local-exits ops)))
         (when (or pairs vectors rest-home)
-          (multiple-value-bind (rewritten size)
-              (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors)
-            (setf ops rewritten next size)))
+          (multiple-value-bind (rewritten size site)
+              (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors
+                (and rest-home
+                     (loop for decl in (declaration-specs body)
+                           thereis (and (eq (car decl) 'dynamic-extent)
+                                        (member (second rest-tail) (cdr decl))))))
+            (setf ops rewritten next size rest-site site)))
         (values (make-core-function :name name :arity arity :minimum minimum :rest-p (not (null (or keys rest-tail))) :homes next
-                                    :operations ops :trip-tests trip-tests :types types :notinline notinline :recovery nil)
+                                    :operations ops :stack-rest-site rest-site :trip-tests trip-tests :types types :notinline notinline :recovery nil)
                 (mapcar #'car captures))))))
 
 (defun primitive-adapter (s name)
@@ -2292,11 +2321,13 @@ slots. Assign each ID before following any edge, including backedges."
                             op)))
         ops)))
 
-(defun emit-core-t1 (core id revision)
+(defun emit-core-t1 (core id revision &optional local-rest)
   (let ((egcl.abi::*profile-trip-tests* (trip-profile-sites core)))
     (egcl.abi::emit-baseline id revision (core-function-arity core)
                             (core-function-homes core) (profiled-loop-headers core)
-                            (core-function-minimum core) (core-function-rest-p core))))
+                            (core-function-minimum core) (core-function-rest-p core)
+                            nil nil nil nil nil nil nil nil nil nil
+                            (and local-rest (core-function-stack-rest-site core)))))
 
 (defun pack-local-homes (core)
   ;; Labels delimit single-entry regions. Branches can leave a region
@@ -2352,7 +2383,7 @@ slots. Assign each ID before following any edge, including backedges."
   (forward-result-calls core)
   (when (> (core-function-homes core) egcl.abi::+home-limit+)
     (pack-local-homes core))
-  (emit-core-t1 core id revision))
+  (emit-core-t1 core id revision (not egcl.abi::*profile-t1*)))
 
 (defun compile-seed (s definition slots id revision)
   (let ((core (lower-seed s definition slots)))

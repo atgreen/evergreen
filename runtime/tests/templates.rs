@@ -114,6 +114,7 @@ fn native_pipeline() {
     check_list_leaves(&files);
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
+    check_rest_homes(&files);
     check_inline_recovery(&files);
     check_grouped_inline(&files, "GROUP-INLINE", 4);
     check_grouped_inline(&files, "GROUP-VECTOR", 2);
@@ -708,6 +709,28 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
+    for name in ["LOCAL-REST", "LOCAL-REST-T2"] {
+        let mut w = Window::with_symbols(1, 1).unwrap();
+        let body = w.install(verify(&files[name]).unwrap()).unwrap();
+        for n in [0, 1, 5, 6, 12, 13, 31] {
+            let args = (0..=n).map(|i| 2 * i).collect::<Vec<_>>();
+            let before = w.conses.cons(0, 0).unwrap();
+            let result = unsafe { w.invoke_values(body, &args, None) }.unwrap();
+            let after = w.conses.cons(0, 0).unwrap();
+            assert_eq!(result, [2 * n], "{name} length {n}");
+            let allocated = if n <= 12 { 0 } else { n };
+            assert_eq!(after - before, (allocated + 1) * 16, "{name} length {n}");
+        }
+        let args = (0..=12)
+            .map(|i| w.conses.cons(i * 2, 22).unwrap())
+            .collect::<Vec<_>>();
+        let got = unsafe { w.invoke_values(body, &args, Some(&mut [])) }.unwrap();
+        assert_ne!(got[0], args[12]);
+        assert_eq!(w.conses.fields(got[0]), Some((24, 22)));
     }
 }
 
