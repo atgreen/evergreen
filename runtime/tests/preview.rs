@@ -256,6 +256,8 @@ fn installed_code_listing() {
     // undecoded instruction differ by architecture.
     let (arch, first, unknown) = if cfg!(target_arch = "s390x") {
         ("s390x", "+0000:  aghi %r15,-16", ".insn ")
+    } else if cfg!(target_arch = "aarch64") {
+        ("arm64", "+0000:  stp x29, x30, [sp, #-16]!", ".inst ")
     } else {
         ("x86-64", "+0000:  push rbp", "  db ")
     };
@@ -287,6 +289,47 @@ fn installed_code_listing() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stdout.starts_with(b"; MAIN T1 "));
+}
+
+#[test]
+fn arm64_decoder() {
+    // The A64 decoder is plain Lisp, so it runs on every host. Each word
+    // decodes to one line with the byte offset a relative branch reaches.
+    let decoder = concat!(env!("CARGO_MANIFEST_DIR"), "/../lisp/disasm-arm64.lisp");
+    let words: Vec<String> = [
+        0xa9bf7bfd_u32, // stp x29, x30, [sp, #-16]!
+        0xcb3073ff,     // sub sp, sp, x16, uxtx #4
+        0x54000041,     // b.ne +0010
+        0x928020f1,     // movn x17, #0x107
+        0xf8316ba0,     // str x0, [x29, x17]
+        0x94000000,     // bl +0014
+        0x92400ce9,     // and x9, x7, #0xf
+        0xeb90fe3f,     // cmp x17, x16, asr #63
+        0xc8017c08,     // stxr w1, x8, [x0]
+        0x1e212800,     // fadd s0, s0, s1
+        0x00000000,     // not an emitted form
+    ]
+    .iter()
+    .map(u32::to_string)
+    .collect();
+    let mut args = vec!["--script", decoder];
+    args.extend(words.iter().map(String::as_str));
+    run(
+        &args,
+        Ok(concat!(
+            "stp x29, x30, [sp, #-16]!\t\n",
+            "sub sp, sp, x16, uxtx #4\t\n",
+            "b.ne +0010\t16\n",
+            "movn x17, #263\t\n",
+            "str x0, [x29, x17]\t\n",
+            "bl +0014\t20\n",
+            "and x9, x7, #15\t\n",
+            "cmp x17, x16, asr #63\t\n",
+            "stxr w1, x8, [x0]\t\n",
+            "fadd s0, s0, s1\t\n",
+            ".inst 0x00000000\t\n",
+        )),
+    );
 }
 
 #[test]
@@ -1479,7 +1522,7 @@ fn nested_source_location() {
     ] {
         let message = run(&args, Err("Duplicate parameter"));
         assert!(
-            message.contains("source-error.lisp:7: in PREVIEW-LOCATION DEFUN DUPLICATE"),
+            message.contains("source-error.lisp:10: in PREVIEW-LOCATION DEFUN DUPLICATE"),
             "{message}"
         );
     }

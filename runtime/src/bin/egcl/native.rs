@@ -692,9 +692,71 @@ fn disassemble(
     write().map_err(|e| e.to_string())
 }
 
-// AArch64 and ppc64le have no Rust decoder yet. List the raw words with
-// their maps.
-#[cfg(any(target_arch = "aarch64", target_arch = "powerpc64"))]
+// The same listing as on x86-64, from the A64 decoder in
+// lisp/disasm-arm64.lisp. This executable runs it as a T1 script with
+// the code words as arguments and returns one decoded line per word.
+#[cfg(target_arch = "aarch64")]
+fn disassemble(
+    w: &Window,
+    id: usize,
+    name: &str,
+    tier: &str,
+    mut output: impl Write,
+) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    let bytes = w.text(id).ok_or("missing installed text")?;
+    let meta = w.metadata(id).ok_or("missing installed metadata")?;
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for &pc in &meta.polls {
+        notes.entry(pc).or_default().push("poll".into());
+    }
+    for &pc in &meta.returns {
+        notes.entry(pc).or_default().push("return".into());
+    }
+    for point in &meta.resumes {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("resume {:?} {}", point.phase, point.operation));
+    }
+    for point in &meta.osr_entries {
+        notes
+            .entry(point.pc)
+            .or_default()
+            .push(format!("OSR {}", point.operation));
+    }
+    let words: Vec<String> = bytes
+        .chunks_exact(4)
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()).to_string())
+        .collect();
+    let lines = decode_arm64(&words)?;
+    if lines.len() != words.len() {
+        return Err("the A64 decoder returned a short listing".into());
+    }
+    let mut write = || -> std::io::Result<()> {
+        writeln!(output, "; {name} {tier} arm64 ({} bytes)", bytes.len())?;
+        for (i, line) in lines.iter().enumerate() {
+            let offset = 4 * i;
+            let mut tags = notes.remove(&(offset as u32)).unwrap_or_default();
+            let (text, target) = line.split_once('\t').unwrap_or((line, ""));
+            if let Ok(target) = target.parse::<i64>()
+                && (0..bytes.len() as i64).contains(&target)
+            {
+                tags.push(format!("-> +{target:04x}"));
+            }
+            write!(output, "  +{offset:04x}:  {text}")?;
+            if !tags.is_empty() {
+                write!(output, "    ; {}", tags.join(", "))?;
+            }
+            writeln!(output)?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| e.to_string())
+}
+
+// ppc64le has no decoder yet. List the raw words with their maps.
+#[cfg(target_arch = "powerpc64")]
 fn disassemble(
     w: &Window,
     id: usize,
@@ -719,12 +781,7 @@ fn disassemble(
             .push(format!("resume {:?} {}", point.phase, point.operation));
     }
     let mut write = || -> std::io::Result<()> {
-        let arch = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "ppc64le"
-        };
-        writeln!(output, "; {name} {tier} {arch} ({} bytes)", bytes.len())?;
+        writeln!(output, "; {name} {tier} ppc64le ({} bytes)", bytes.len())?;
         for (i, insn) in bytes.chunks_exact(4).enumerate() {
             let pc = 4 * i as u32;
             for note in notes.get(&pc).into_iter().flatten() {
@@ -736,6 +793,30 @@ fn disassemble(
         Ok(())
     };
     write().map_err(|e| e.to_string())
+}
+
+/// Decode A64 words with lisp/disasm-arm64.lisp in a child egcl.
+#[cfg(target_arch = "aarch64")]
+fn decode_arm64(words: &[String]) -> Result<Vec<String>, String> {
+    const DECODER: &str = include_str!("../../../../lisp/disasm-arm64.lisp");
+    let path = env::temp_dir().join(format!("egcl-disasm-arm64-{}.lisp", std::process::id()));
+    fs::write(&path, DECODER).map_err(|e| format!("cannot write the A64 decoder: {e}"))?;
+    let result = Command::new(env::current_exe().map_err(|e| e.to_string())?)
+        .args(["--tier", "T1", "--script"])
+        .arg(&path)
+        .args(words)
+        .stdin(Stdio::null())
+        .output();
+    let _ = fs::remove_file(&path);
+    let output = result.map_err(|e| format!("cannot run the A64 decoder: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "the A64 decoder failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let text = String::from_utf8(output.stdout).map_err(|e| e.to_string())?;
+    Ok(text.lines().map(str::to_string).collect())
 }
 
 // Adapted from Evergreen c0926876 format_native_listing. Use verified
