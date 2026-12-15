@@ -358,7 +358,7 @@ slots. Assign each ID before following any edge, including backedges."
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
 (defstruct operator-groups
-  pinned-index require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators)
+  pinned-index numeric-primitives require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators)
 
 (defun lowering-operators (s pinned-index)
   (let ((groups (session-operator-groups s)))
@@ -370,6 +370,26 @@ slots. Assign each ID before following any edge, including backedges."
          (streams (world-stream-package world))
          (sequences (world-sequence-package world))
          (packages (world-package-library world))
+         (numeric-primitives
+           (let ((pkg (lookup-package world "EGCL-PRIM"))
+                 (numbers (world-number-package world)))
+             (append (list (cons *ash-right* :ash-right))
+                     (when numbers
+                       (list (cons (intern "%ASH-RIGHT" numbers) :ash-right)
+                             (cons (intern "%PRODUCT" numbers) :rational-product)
+                             (cons (intern "%REAL-COMPARE" numbers) :real-compare)
+                             (cons (intern "%RATIONAL-DIVIDE" numbers) :rational-divide)
+                             (cons (intern "%RATIONAL-NUMERATOR" numbers) :rational-numerator)
+                             (cons (intern "%RATIONAL-DENOMINATOR" numbers) :rational-denominator)
+                             (cons (intern "%MAKE-COMPLEX" numbers) :make-complex)
+                             (cons (intern "%COMPLEX-REAL" numbers) :complex-real)
+                             (cons (intern "%COMPLEX-IMAG" numbers) :complex-imag)))
+                     (list (cons (find-symbol "U16LE" pkg) :u16le)
+                           (cons (find-symbol "SINGLE-BITS" pkg) :single-bits)
+                           (cons (find-symbol "BITS-SINGLE" pkg) :bits-single)
+                           (cons (find-symbol "WORDS-DOUBLE" pkg) :words-double)
+                           (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
+                           (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high)))))
          (require-ops
            (cons *require-result*
                  (loop for pkg in (list library hashes sequences streams
@@ -426,7 +446,7 @@ slots. Assign each ID before following any edge, including backedges."
                      "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
          (array-operators (mapcar (lambda (name) (standard-name s name))
                                   '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF"))))
-    (make-operator-groups :pinned-index pinned-index
+    (make-operator-groups :pinned-index pinned-index :numeric-primitives numeric-primitives
                           :require-ops require-ops :env-ops env-ops :cell-ops cell-ops
                           :key-ops key-ops :vector-functions vector-functions
                           :array-operators array-operators :control-operators control-operators)))
@@ -467,28 +487,9 @@ slots. Assign each ID before following any edge, including backedges."
            (run-worker (intern "%CALL-ON-WORKER" primitives))
            (adler (find-symbol "ADLER32-BLOCK" primitives))
            (installer (find-symbol "INSTALL-CODE" primitives))
-           (numeric-primitives
-             (let ((pkg primitives)
-                   (numbers (world-number-package (session-world s))))
-               (append (list (cons *ash-right* :ash-right))
-                       (when numbers
-                         (list (cons (intern "%ASH-RIGHT" numbers) :ash-right)
-                               (cons (intern "%PRODUCT" numbers) :rational-product)
-                               (cons (intern "%REAL-COMPARE" numbers) :real-compare)
-                               (cons (intern "%RATIONAL-DIVIDE" numbers) :rational-divide)
-                               (cons (intern "%RATIONAL-NUMERATOR" numbers) :rational-numerator)
-                               (cons (intern "%RATIONAL-DENOMINATOR" numbers) :rational-denominator)
-                               (cons (intern "%MAKE-COMPLEX" numbers) :make-complex)
-                               (cons (intern "%COMPLEX-REAL" numbers) :complex-real)
-                               (cons (intern "%COMPLEX-IMAG" numbers) :complex-imag)))
-                       (list (cons (find-symbol "U16LE" pkg) :u16le)
-                             (cons (find-symbol "SINGLE-BITS" pkg) :single-bits)
-                             (cons (find-symbol "BITS-SINGLE" pkg) :bits-single)
-                             (cons (find-symbol "WORDS-DOUBLE" pkg) :words-double)
-                             (cons (find-symbol "DOUBLE-LOW" pkg) :double-low)
-                             (cons (find-symbol "DOUBLE-HIGH" pkg) :double-high)))))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (groups (lowering-operators s pinned-index))
+           (numeric-primitives (operator-groups-numeric-primitives groups))
            (require-ops (operator-groups-require-ops groups))
            (env-ops (operator-groups-env-ops groups))
            (cell-ops (operator-groups-cell-ops groups))

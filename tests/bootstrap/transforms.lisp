@@ -13,6 +13,10 @@
                                '("BLOCK" "RETURN-FROM" "TAGBODY" "GO" "PROGV" "CATCH" "THROW"
                                  "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL"))))
     (assert (not (member (make-symbol "GO") ops))))
+  (let ((ops (operator-groups-numeric-primitives groups)))
+    (assert (eq :ash-right (cdr (assoc *ash-right* ops))))
+    (assert (eq :u16le (cdr (assoc (find-symbol "U16LE" prim) ops))))
+    (assert (not (assoc (make-symbol "U16LE") ops))))
   (setf (session-operator-groups s) groups)
   (assert (eq groups (lowering-operators (copy-session s) pin)))
   (assert (not (eq groups (lowering-operators s (make-symbol "OTHER-PIN")))))

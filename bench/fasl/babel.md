@@ -3033,3 +3033,42 @@ with Python Random(2026). Medians over 15 blocks, in microseconds:
 These probes overlap. The seven copies account for most of the change
 on empty input. Larger files still pay for lowering and emitting each
 function. Timing varied with concurrent builds on the shared machine.
+
+### Reusing the numeric primitive list
+
+LOWER-SEED assembled a list of 16 symbol/operation pairs on every
+definition with the number library present. Use the same read-only
+operator group as other private symbols. The file session owns the
+list. A body retains its own lexical environment, package-sensitive
+source expansion and link indices.
+
+To measure allocation on e33644a9e and the change, repeat the macro
+validation experiment above with instrument.py and lower_cost.py.
+Compare the sum of cons_bytes over all phases for each source, since
+the first construction shifts from lowering into action building.
+The [allocation counts](numops-cons.csv) are single diagnostic runs.
+For ten compilations of a one-definition file, both versions allocated
+321,040 bytes of conses. For ten compilations of 100 definitions, the
+total fell from 24,968,704 to 24,240,064 bytes. That saves 736 bytes
+for each of the 990 subsequent definitions. Babel's clean request
+fell from 222,382,848 to 221,275,648 bytes of conses.
+
+Uninstrumented x86-64 Linux releases on CPU 3, Core Ultra 7 255H,
+SBCL 2.6.10-1.fc44. Same paired bootstrap procedure as above.
+The [compiler_cost.py run](numops-compile.csv) used 21 randomized
+triples. Absolute values are separate medians. Ratios and intervals
+use paired samples, which matters under variable machine load.
+The [babel_compare.py run](babel-numops.csv) used 11 triples.
+
+| Workload | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Empty | 0.206 | 0.208 | 0.031 | 1.019 (1.010–1.036) |
+| 1 definition | 0.849 | 0.479 | 0.293 | 1.012 (0.988–1.026) |
+| 20 definitions | 6.100 | 6.137 | 3.457 | 0.987 (0.970–1.011) |
+| 100 definitions | 22.306 | 22.274 | 17.994 | 0.994 (0.943–1.020) |
+| Clean Babel | 3439 | 3494 | 2031 | 0.985 (0.972–1.095) |
+| Cached Babel | 260 | 258 | 180 | 0.992 (0.794–1.034) |
+
+The empty-file case was slightly slower in this run, even though it
+builds no group. Other paired intervals include 1. This change saves
+allocation. The timing data do not establish a speedup.
