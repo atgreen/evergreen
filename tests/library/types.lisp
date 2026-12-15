@@ -12,3 +12,5 @@
 (list (ty "abc" 'string) (ty "abc" '(string 3)) (ty "abc" '(simple-string 4)) (ty (vector 1) 'simple-vector) (ty (vector 1) '(vector t 1)) (ty "ab" '(vector character)))
 (list (ty (vector 1) 'sequence) (ty '(1) 'sequence) (ty 1 'sequence) (ty (make-hash-table) 'hash-table) (ty #'car 'function))
 (list (ty 1/2 '(rational 0 1)) (ty 3/2 '(rational 0 1)) (ty 1 'real) (ty 1/2 '(real 0 1)))
+(loop for x in '(a :b 42 #\Z nil 3/2 1.5d0 :other) collect (case x (a 1) (:b 2) (42 3) (#\Z 4) ((nil) 5) (3/2 6) (1.5d0 7) (otherwise 8)))
+(let ((x :old)) (list (if (eq x (setq x :new)) 1 2) x))

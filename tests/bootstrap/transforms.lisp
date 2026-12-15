@@ -16,6 +16,10 @@
       (let ((code (ops form)))
         (assert (member :jump code))
         (assert (not (intersection code '(:push-block :push-tags :pop-target :go :return-from))))))
+    (let ((code (ops "(defun f (x) (if (eql x (quote :key)) 1 2))")))
+      (assert (not (member :branch-nil code)))
+      (assert (= 1 (count :branch-eq code)))
+      (assert (not (member :call code))))
     (assert (member :poll (ops "(defun f () (tagbody start (go start)))")))
     (assert (member :go (ops "(defun f () (tagbody (unwind-protect (go end) nil) end))")))
     (assert (member :go (ops "(defun f () (tagbody (multiple-value-prog1 1 (go end)) end))")))
@@ -26,7 +30,9 @@
   (flet ((parse (text)
            (with-input-from-string (in text) (read-target (session-world s) in))))
     (dolist (text '("(eql n -4611686018427387904)" "(eql 4611686018427387903 n)"
-                    "(funcall #'eql n #\\A)" "(eql #\\A n)"))
+                    "(funcall #'eql n #\\A)" "(eql #\\A n)"
+                    "(eql n 'foo)" "(eql :key n)" "(eql n nil)" "(eql t n)"
+                    "(funcall #'eql n ':key)" "(eql '42 n)" "(eql n '#\\A)"))
       (let* ((form (parse text))
              (definition (list (parse "defun") (parse "probe") (list (parse "n")) form))
              (ops (core-function-operations (lower-seed s definition nil))))
@@ -37,7 +43,8 @@
         (assert (eq form (expand-for-core form (environment s :shadowed '(eq)))))
         (assert (eq form (expand-for-core form env :compiler-macros nil)))))
     (dolist (form '((eql x y) (eql x 1.0d0) (eql 1/2 x) (eql x 4611686018427387904)
-                    (eql -4611686018427387905 x) (eql 0) (eql 0 x y)))
+                    (eql x '1.0d0) (eql '1/2 x) (eql x '4611686018427387904)
+                    (eql (quote) x) (eql x (quote a b)) (eql -4611686018427387905 x) (eql 0) (eql 0 x y)))
       (assert (eq form (expansion-step form env t))))))
 
 (let* ((s (new-session)) (env (environment s))

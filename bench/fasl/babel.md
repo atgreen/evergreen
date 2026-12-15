@@ -2304,3 +2304,31 @@ management, not the number of source-level exits.
 | GO | 19,007,751 | 0 |
 | RETURN-FROM | 14,776,203 | 9,712 |
 | All control operations including special bindings | 168,780,519 | 3,712,945 |
+
+### Literal EQL and conditional EQ
+
+CASE quotes its keys. Compare literal symbols, characters and target
+fixnums by identity, and branch directly for conditional EQ. This
+avoids building a boolean only to branch on it. Expanding the literals
+alone required 1,118 homes in one compiler function. The combined
+change builds with the existing 1,024 limit.
+
+[Seven paired runs](babel-case.csv) compare f9ae6f7d3 with this change
+on the same shared Linux x86-64 machine and CPU 3 as the local exit
+experiment. Use the same procedure with only before and after in the
+random permutation, seed 690. Each clean build produced 51 files.
+The cached request left their sizes and timestamps unchanged. Both
+requests checked the UTF-8 round trip.
+
+| Request | Before median | After median | Median paired reduction |
+|---|---:|---:|---:|
+| Build and load | 6,455 ms | 6,268 ms | 3.48% |
+| Cached load | 305 ms | 301 ms | 2.75% |
+
+Build times fell in all seven pairs (0.27–4.09%). One cached load
+regressed by 1.14%. Treat these as small local effects. Separate
+profiles from two fresh requests per binary using
+`request_samples.py . --cold --samples 2` put T1 EGCL-HASH::%EQL at
+1,778/115,100 samples before and 712/111,483 after (1.54% to 0.64%).
+Rust control::eql fell from 0.85% to 0.35%. These are exclusive
+user-cycle shares, not invocation counts.

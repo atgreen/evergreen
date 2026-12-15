@@ -623,13 +623,21 @@
               (,setf ,i (+ ,i 1))))
            ,result)))))
 
+(defun identity-eql-literal-p (form)
+  ;; CASE quotes each key. Inspect only a well-formed QUOTE and use
+  ;; the target's immediate range even when running on the host.
+  (let* ((quoted (and (consp form) (eq (car form) 'quote)
+                      (consp (cdr form)) (null (cddr form))))
+         (value (if quoted (second form) form)))
+    (or (typep value '(signed-byte 63)) (characterp value)
+        (and (symbolp value)
+             (or quoted (null value) (eq value t) (keywordp value))))))
+
 (defun transform-eql (form env)
-  ;; An EQL match with either immediate must have the very same bits.
-  ;; Never infer the target's immediate range from the host's FIXNUM.
   (let ((args (if (eq (car form) 'eql) (cdr form) (cddr form))))
     (if (and (= 2 (length args))
-             (or (typep (first args) '(signed-byte 63)) (characterp (first args))
-                 (typep (second args) '(signed-byte 63)) (characterp (second args)))
+             (or (identity-eql-literal-p (first args))
+                 (identity-eql-literal-p (second args)))
              (not (member 'eq (environment-shadowed env)))
              (not (assoc 'eq (environment-macros env))))
         (cons 'eq args)

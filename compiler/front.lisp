@@ -830,7 +830,18 @@ slots. Assign each ID before following any edge, including backedges."
              ;; EXIT-GE checks both tags but cannot handle general reals.
              ;; Only lexical reads and literals can bypass argument copies.
              (let ((x (expand-for-core test env)))
-               (if (and (consp x) (eq (car x) '<)
+               (cond
+                 ;; Branch on the words directly. Materializing T or NIL
+                 ;; for every CASE key consumes two extra frame homes.
+                 ((and (consp x) (eq (car x) 'eq)
+                       (not (member 'eq (environment-shadowed env)))
+                       (not (member 'eq (environment-notinline env))))
+                  (destructuring-bind (a b) (inputs (cdr x) vars)
+                    (let ((yes (gensym)))
+                      (emit :branch-eq a b yes)
+                      (emit :jump else)
+                      (emit :label yes))))
+                 ((and (consp x) (eq (car x) '<)
                         (consp (cdr x)) (consp (cddr x)) (null (cdddr x))
                         (not (member '< (environment-shadowed env)))
                         (not (member '< (environment-notinline env))))
@@ -842,8 +853,8 @@ slots. Assign each ID before following any edge, including backedges."
                        (if (typep (third x) '(signed-byte 63))
                            (compare-branch (expr (second x) vars) (constant (third x)) else)
                            (destructuring-bind (a b) (inputs (cdr x) vars)
-                             (compare-branch a b else))))
-                   (emit :branch-nil (expanded-expr x vars) else))))
+                             (compare-branch a b else)))))
+                 (t (emit :branch-nil (expanded-expr x vars) else)))))
            (conditional (form vars)
              (destructuring-bind (op test yes &optional no) form
                (declare (ignore op))
