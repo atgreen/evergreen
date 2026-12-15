@@ -271,9 +271,24 @@
          (let ,slots
            (,(standard-name s "TAGBODY") ,start ,@(nreverse blocks)))))))
 
+(defun install-symbol-macro (s name expansion)
+  (unless (and (symbolp name) (not (known-constant-p s name))
+               (not (globally-special-p s name)))
+    (error 'program-error))
+  (setf (session-root s) (bind-variable (session-root s) name :symbol-macro expansion))
+  name)
+
+(defun symbol-macro-definition (s form)
+  (destructuring-bind (op name expansion) form
+    (declare (ignore op))
+    `(,(intern "%PUBLISH-SYMBOL-MACRO" (world-package-library (session-world s)))
+      ',name ',expansion)))
+
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
-    (cond ((and (eq op (standard-name s "DEFMACRO"))
+    (cond ((eq op (standard-name s "DEFINE-SYMBOL-MACRO"))
+           (symbol-macro-definition s form))
+          ((and (eq op (standard-name s "DEFMACRO"))
                 (world-package-library (session-world s)))
            ;; Capture the lexical environment, but publish the expander
            ;; only if control actually reaches this definition.
@@ -411,6 +426,8 @@
     ("NULL" "NULL" :null) ("SYMBOL" "SYMBOLP" :symbol)
     ("CHARACTER" "CHARACTERP" :character) ("STRING" "STRINGP" :string)
     ("SIMPLE-STRING" "SIMPLE-STRING-P" :simple-string)
+    ("BASE-STRING" "STRINGP" :string)
+    ("SIMPLE-BASE-STRING" "SIMPLE-STRING-P" :simple-string)
     ("BIT-VECTOR" "BIT-VECTOR-P" :bit-vector)
     ("SIMPLE-BIT-VECTOR" "SIMPLE-BIT-VECTOR-P" :simple-bit-vector)
     ("SIMPLE-VECTOR" "SIMPLE-VECTOR-P" :simple-vector)))
@@ -850,8 +867,14 @@
             ((eq name 'simple-vector) (result :simple options))
             ((eq name (standard-name s "BIT-VECTOR")) (result :bits options))
             ((eq name (standard-name s "SIMPLE-BIT-VECTOR")) (result :simple-bits options))
-            ((member name (list (standard-name s "STRING") (standard-name s "SIMPLE-STRING")))
+            ((member name (list (standard-name s "STRING") (standard-name s "SIMPLE-STRING")
+                                (standard-name s "BASE-STRING") (standard-name s "SIMPLE-BASE-STRING")))
              (result :string options))
+            ((and (eq name (standard-name s "SIMPLE-ARRAY"))
+                  (consp options) (consp (cdr options)) (null (cddr options))
+                  (consp (second options)) (null (cdr (second options)))
+                  (equal (expand-derived-type s (first options) env) '(unsigned-byte 8)))
+             (result :simple-octets (second options)))
             ((eq name (standard-name s "VECTOR"))
              (let ((element (if options (expand-derived-type s (first options) env) '*)))
                (result (cond ((eq element '*) :vector)
@@ -895,20 +918,24 @@
                      (:discard nil)
                      (:string (list (standard-name s "MAKE-STRING") size))
                      ((:bits :simple-bits) `(,make-array ,size :element-type ',(standard-name s "BIT")))
-                     (:octets `(,make-array ,size :element-type '(unsigned-byte 8)))
+                     ((:octets :simple-octets) `(,make-array ,size :element-type '(unsigned-byte 8)))
                      (t (list make-array size))))
                  (identity-test (seq listp)
                    (case kind
                      (:list listp)
                      (:vector `(not ,listp))
                      (:simple (list (standard-name s "SIMPLE-VECTOR-P") seq))
-                     (:string (if (eq (if (consp (second type)) (car (second type)) (second type))
-                                      (standard-name s "SIMPLE-STRING"))
+                     (:string (if (member (if (consp (second type)) (car (second type)) (second type))
+                                          (list (standard-name s "SIMPLE-STRING")
+                                                (standard-name s "SIMPLE-BASE-STRING")))
                                   (list (standard-name s "SIMPLE-STRING-P") seq)
                                   (identity-string seq)))
                      (:bits (list (standard-name s "BIT-VECTOR-P") seq))
                      (:simple-bits (list (standard-name s "SIMPLE-BIT-VECTOR-P") seq))
                      (:octets (identity-octets seq))
+                     (:simple-octets
+                      (list (standard-name s "TYPEP") seq
+                            `(quote (,(standard-name s "SIMPLE-ARRAY") (unsigned-byte 8) (*)))))
                      (:general `(if ,listp nil
                                     (if ,(identity-string seq) nil
                                         (if (,(standard-name s "BIT-VECTOR-P") ,seq) nil

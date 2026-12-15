@@ -1528,6 +1528,49 @@ egcl-fiber:*pinned-blocking-action*
     assert words == ["WORD-P", "SIGNED-WORD-P", "(T NIL NIL T NIL)", "(NIL T T NIL)",
                      "COUNTER-WORD", "COUNTER-ID", "18446744073709551615"], words
 
+    # global-vars uses a symbol macro to access a symbol's value cell.
+    (work / "global.lisp").write_text("""(define-symbol-macro glob (symbol-value 'glob))
+(unless (boundp 'glob)
+  (setf (symbol-value 'glob) 41)
+  (define-symbol-macro glob (symbol-value 'glob)))
+(defun global-read () glob)
+""")
+    globals_result = run("""(progn (compile-file "global.lisp") (macroexpand-1 'glob))
+(load "global.fasl")
+(global-read)
+(incf glob)
+(global-read)
+(let ((glob 88)) glob)
+(macroexpand-1 'glob)
+""")
+    assert globals_result == ["GLOB", "NIL", "T", "41", "42", "42", "88",
+                              "(SYMBOL-VALUE (QUOTE GLOB))", "T"], globals_result
+
+    assert run("""(let ((sum 0))
+  (dotimes (i 4 (values sum i))
+    (declare (type (integer 0 4) i))
+    (incf sum i)))""") == ["6", "4"]
+
+    assert run("""(defun free-decl (key)
+  (let ((x 1)) (declare (type fixnum key)) (+ x key)))
+(free-decl 41)""") == ["FREE-DECL", "42"]
+
+    strings = run(r"""(coerce "0123456789abcdef" 'simple-base-string)
+(defun as-string (s type) (coerce s type))
+(as-string '(#\a #\b) '(simple-base-string 2))
+(typep (coerce '(#\z) 'base-string) 'simple-base-string)
+""")
+    assert strings == ['"0123456789abcdef"', "AS-STRING", '"ab"', "T"], strings
+
+    octets = run("""(deftype octs (&optional length) `(simple-array (unsigned-byte 8) (,(or length '*))))
+(let ((v (coerce (map 'vector #'char-code "abc") 'octs)))
+  (list (typep v '(octs 3)) (coerce v 'list) (eq v (coerce v '(octs 3)))))
+""")
+    assert octets == ["OCTS", "(T (97 98 99) T)"], octets
+    assert run("""(let ((v (coerce '(97 98 99) '(simple-array (unsigned-byte 8) (*)))))
+  (eq v (eval v)))
+""") == ["T"]
+
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))

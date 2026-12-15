@@ -1110,12 +1110,12 @@ slots. Assign each ID before following any edge, including backedges."
                         (when (eq (car decl) 'type)
                           (destructuring-bind (spec &rest names) (cdr decl)
                             (let ((fact (check-type-spec spec)))
-                              ;; A symbol macro, such as a WITH-ACCESSORS name,
-                              ;; or a special variable gets a free declaration.
+                              ;; Free declarations may refer to enclosing bindings.
+                              ;; Only attach facts to homes introduced here.
                               (dolist (name names)
                                 (let ((var (assoc name bindings)))
                                   (unless (or var (globally-special-p s name)
-                                              (eq :symbol-macro (second (variable-entry env name))))
+                                              (variable-entry env name))
                                     (error "Unknown declared variable ~S" name))
                                   (when (and var (integerp (cdr var)) (consp spec)
                                              (eq (car spec) (standard-name s "SIMPLE-ARRAY"))
@@ -1305,6 +1305,8 @@ slots. Assign each ID before following any edge, including backedges."
              (let* ((limit (new :copy (expr count vars)))
                     (i (constant 0))
                     (bindings (acons var i vars))
+                    (scope (apply-declarations (bind-variable env var :lexical)
+                                               (declaration-specs body)))
                     (head (gensym)) (end (gensym)))
                (when lift (push (list nil :bind-cell i) ops))
                (emit :label head)
@@ -1314,7 +1316,7 @@ slots. Assign each ID before following any edge, including backedges."
                ;; unless the body writes it, including from a nested loop.
                (let ((counter (cons i id)))
                  (push counter active-counters)
-                 (in-scope (bind-variable env var :lexical) (lambda () (forms body bindings)))
+                 (in-scope scope (lambda () (forms (declarations body bindings) bindings)))
                  (pop active-counters)
                  (when (and (cdr counter) (not (assoc i cells)))
                    (push (cdr counter) trip-tests)))
@@ -1322,8 +1324,7 @@ slots. Assign each ID before following any edge, including backedges."
                (when lift (push (list nil :update-cell i) ops))
                (emit :jump head)
                (emit :label end)
-               (in-scope (bind-variable env var :lexical)
-                         (lambda () (in-context (list result) bindings context)))))
+               (in-scope scope (lambda () (in-context (list result) bindings context)))))
            (counted-p (op)
              ;; Minimal seed sessions lower WHILE and counted LOOP directly,
              ;; before the library macro environment has been installed.
@@ -1438,6 +1439,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (t (lexical-value place)))))
                ((and (symbolp x) (globally-special-p s x)) (special-read (symbol-index s x)))
                ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x)
+                    (and helper-slot (typep x '(vector (unsigned-byte 8))))
                     (simple-bit-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
