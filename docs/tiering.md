@@ -1615,7 +1615,7 @@ When the binding of DIG still matches its analyzed body, T2 can return
 X directly. Redefining DIG to return BOX makes all three objects visible.
 In particular, both halves of PAIR must be EQ to element zero of BOX.
 
-The compiler's version 1 materialization recipe records tagged input
+The compiler's version 2 materialization recipe records tagged input
 homes and a sequence of constructors and aliases in dependency order.
 Each constructor defines a fresh home. Every copy reuses the existing
 object. The compiler emits the recipe as native code on the failure
@@ -1627,7 +1627,8 @@ already rooted. The next step reloads any references updated by GC.
 The exit resumes T1 immediately before the original call to DIG.
 
 This optimization requires an acyclic sequence of conses, copies and
-simple vector literals ending in a single call. The reader must reduce
+simple vector literals or double-float construction ending in a proven
+projection. The reader must reduce
 to a tagged input through proven projections. Unknown effects, mutation,
 out-of-bounds accesses and NOTINLINE decline the optimization. Explicit
 OSR compilation can supply a resolver for the reader. The live worker
@@ -1637,6 +1638,22 @@ native text and tracks the binding epoch. A live OSR target becomes
 the entry for future calls only when the owner and dependency epochs
 still match and the invocation had no deoptimizations. Published code
 checks the current binding at each guarded use.
+
+### Virtual double floats on x86-64
+
+A WORDS-DOUBLE operation builds a boxed double from two unsigned
+32-bit words. When a local DOUBLE-LOW or DOUBLE-HIGH operation or a
+guarded reader extracts one of those words, T2 keeps the original
+tagged words in assigned registers or spill slots. It checks both
+words for a fixnum tag and range before returning the requested half.
+The fast path does no floating-point conversion or heap allocation.
+
+On a failed check the cold recipe uses the ordinary constructor and
+its error path. A changed reader can observe a real double with the
+original sign and NaN payload. Two references to one virtual double
+reuse one reconstructed object. This optimization covers binary64
+construction and projection. General arithmetic still uses its
+existing numeric paths.
 
 ### Sharing binding checks within a group on x86-64
 

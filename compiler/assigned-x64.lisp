@@ -1108,9 +1108,13 @@
             (emit-aggregate-reader core definition cell call nil t
                                    (list :capture body (1+ (core-function-homes core))))))))))
 
-;; V1 is a compiler-local, topologically ordered recipe. Native exits
+;; V2 is a compiler-local, topologically ordered recipe. Native exits
 ;; consume it at emission time. No raw pointers or new FASL records.
-(defstruct materialization (version 1) steps inputs)
+(defstruct materialization (version 2) steps inputs double-words)
+
+(defun projected-double-word (kind value)
+  (when (and (consp value) (eq (first value) :words-double))
+    (if (eq kind :double-low) (second value) (third value))))
 
 (defun graph-projection (reader root)
   ;; A virtual value is its constructor with the input homes replaced
@@ -1127,6 +1131,10 @@
            (let ((pair (aref values (fourth op))))
              (unless (and (consp pair) (eq (car pair) :cons)) (return nil))
              (setf (aref values dst) (if (eq (second op) :car) (second pair) (third pair)))))
+          ((:double-low :double-high)
+           (let ((word (projected-double-word (second op) (aref values (fourth op)))))
+             (unless word (return nil))
+             (setf (aref values dst) word)))
           (:svref
            (let ((vec (aref values (fourth op))) (index (aref values (fifth op))))
              (unless (and (consp vec) (eq (car vec) :elements)
@@ -1142,7 +1150,7 @@
 
 (defun plan-graph-exit (core suffix definition resolve)
   (let ((values (make-array (core-function-homes core) :initial-element nil))
-        (nodes 0) inputs steps)
+        (nodes 0) inputs steps words)
     (labels ((source (h)
                (or (aref values h) (progn (pushnew h inputs) h)))
              (bind (dst value)
@@ -1158,14 +1166,29 @@
            (incf nodes)
            (bind dst (list :cons (source (fourth op)) (source (fifth op)))))
           (:copy (bind dst (source (fourth op))))
-          (:poll (unless (eq :vector-call (second (first tail))) (return nil)))
+          (:poll (unless (member (second (first tail)) '(:vector-call :words-double)) (return nil)))
+          (:words-double
+           (unless (eq :poll (second (first steps))) (return nil))
+           (let ((lo (source (fourth op))) (hi (source (fifth op))))
+             (unless (and (integerp lo) (integerp hi)) (return nil))
+             (pushnew lo words)
+             (pushnew hi words)
+             (incf nodes)
+             (bind dst (list :words-double lo hi))))
+          ((:double-low :double-high)
+           (let ((leaf (projected-double-word (second op) (aref values (fourth op)))))
+             (when (and leaf (= 1 (length tail)) (equal (cdar tail) (list :return dst)))
+               (return-from plan-graph-exit
+                 (values (make-materialization :steps (nreverse steps) :inputs inputs
+                                              :double-words words) op leaf))))
+           (return nil))
           (:vector-call
            (unless (and (eq (fourth op) :elements) (eq :poll (second (first steps))))
              (return nil))
            (incf nodes)
            (bind dst (cons :elements (mapcar #'source (cddddr op)))))
           ((:call :save-call :forward-call)
-           (when (and (> nodes 1) (= (length op) 5)
+           (when (and (or words (> nodes 1)) (= (length op) 5)
                       (/= definition (1+ (fourth op)))
                       (not (member (first op) (core-function-notinline core)))
                       (case (second op)
@@ -1177,23 +1200,25 @@
                                (graph-projection (funcall resolve (1+ (fourth op)) 1) root))))
                (when leaf
                  (return-from plan-graph-exit
-                   (values (make-materialization :steps (nreverse steps) :inputs inputs) op leaf)))))
+                   (values (make-materialization :steps (nreverse steps) :inputs inputs
+                                                 :double-words words) op leaf)))))
            (return nil))
           (otherwise (return nil)))
         (push op steps)))))
 
 (defun emit-graph-exit (core definition suffix graph call leaf osr bank)
-  (assert (= 1 (materialization-version graph)))
+  (assert (= 2 (materialization-version graph)))
   (let* ((body (copy-core-function core))
          (ops (core-function-operations core))
          (site (let ((last-id 0))
                  (dolist (op ops (1+ last-id))
                    (when (> (first op) last-id) (setf last-id (first op))))))
-         (slot (fourth call)) (miss (gensym))
+         (slot (unless (member (second call) '(:double-low :double-high)) (fourth call)))
+         (miss (gensym))
          (inputs (materialization-inputs graph)))
     (setf (core-function-operations body)
           (append (ldiff ops suffix)
-                  (list (list* site :inline-guard slot inputs) (list (1+ site) :return leaf))))
+                  (list (list* site :inline-guard (or slot 0) inputs) (list (1+ site) :return leaf))))
     (let* ((machine (if osr
                         (build-osr-machine body definition 1 :x64 bank)
                         (build-assigned-machine body definition 1 :target :x64)))
@@ -1206,12 +1231,22 @@
                (ecase kind
                  (:guard
                   (assert (= id site))
-                  (egcl.abi::octets c #x4c #x8b #x1d)
-                  (egcl.abi::reference c 5 slot)
-                  (egcl.abi::octets c #x4c #x3b #x1d)
-                  (egcl.abi::reference c 6 (1+ slot))
-                  (egcl.abi::octets c #x0f #x85)
-                  (egcl.abi::reference c 0 miss))
+                  ;; Match the constructor's unsigned 32-bit checks, including
+                  ;; an unused half. Only R11 is scratch until all guards pass.
+                  (dolist (home (materialization-double-words graph))
+                    (encode-assigned-move c (core-function-homes core) load store '(:reg 11)
+                                          (second (assoc home (frame-recipe-sources recipe))))
+                    (egcl.abi::octets c #x41 #xf6 #xc3 1 #x0f #x85)
+                    (egcl.abi::reference c 0 miss)
+                    (egcl.abi::octets c #x49 #xc1 #xeb 33 #x0f #x85)
+                    (egcl.abi::reference c 0 miss))
+                  (when slot
+                    (egcl.abi::octets c #x4c #x8b #x1d)
+                    (egcl.abi::reference c 5 slot)
+                    (egcl.abi::octets c #x4c #x3b #x1d)
+                    (egcl.abi::reference c 6 (1+ slot))
+                    (egcl.abi::octets c #x0f #x85)
+                    (egcl.abi::reference c 0 miss)))
                  ;; Earlier OSR arithmetic can fail before any virtual object exists.
                  (:exit
                   (let ((state (gethash (list definition 1 id :before) (assignment-recipes plan))))
@@ -1233,10 +1268,11 @@
 (defun guarded-graph-reader (core definition resolve &key osr bank)
   (unless (or (core-function-minimum core) (core-function-rest-p core))
     (loop for suffix on (core-function-operations core) for op = (second (first suffix)) do
-      (cond ((and (or (eq op :cons)
-                      (and (eq op :poll) (eq (second (second suffix)) :vector-call)))
-                  (find-if (lambda (step) (member (second step) '(:cons :vector-call)))
-                           (if (eq op :cons) (cdr suffix) (cddr suffix))))
+      (cond ((or (and (eq op :poll) (eq (second (second suffix)) :words-double))
+                 (and (or (eq op :cons)
+                          (and (eq op :poll) (eq (second (second suffix)) :vector-call)))
+                      (find-if (lambda (step) (member (second step) '(:cons :vector-call :words-double)))
+                               (if (eq op :cons) (cdr suffix) (cddr suffix)))))
              (multiple-value-bind (graph call leaf) (plan-graph-exit core suffix definition resolve)
                (return (when graph (emit-graph-exit core definition suffix graph call leaf osr bank)))))
             ((member op '(:nil :constant :copy :character)))
