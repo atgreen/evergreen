@@ -59,3 +59,7 @@
 (let ((*print-case* :capitalize)) (prin1-to-string '(foo-bar baz :key)))
 (let ((*print-gensym* nil)) (prin1-to-string (make-symbol "G2")))
 (list (princ-to-string :key) (princ-to-string (make-symbol "G3")))
+(list (write-to-string 255 :base 16) (write-to-string 255 :base 16 :radix t) (write-to-string 10 :base 10 :radix t) (write-to-string -5 :base 2 :radix t) (write-to-string 255 :base 7 :radix t))
+(list (write-to-string 1/3 :base 16 :radix t) (write-to-string 1/3 :radix t) (write-to-string 255/2 :base 16) (write-to-string (list 10 1/2) :base 8 :radix t))
+(let ((*print-radix* t)) (list (prin1-to-string 10) (princ-to-string 10) (format nil "~D ~S ~A ~X" 10 10 10 10)))
+(let ((*print-base* 16) (*print-radix* t)) (list (prin1-to-string (expt 2 70)) (prin1-to-string 3/4) (format nil "~S" (complex 1 2))))
