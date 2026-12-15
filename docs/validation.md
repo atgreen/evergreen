@@ -47,6 +47,9 @@ and mixed-call gates still apply.
 The [first complete run](../bench/arithmetic/README.md#first-complete-automatic-promotion-comparison)
 passes the default SBCL threshold for both kernels at every offset.
 Only NAMED at offset 16 passes both preview thresholds. Keep SPEC runnable.
+The [Core Ultra 7 255H run](../bench/arithmetic/README.md#automatic-promotion-on-the-core-ultra-7-255h)
+passes seven of eight comparisons. ARITHMETIC at offset 16 remains
+inconclusive for both wall and CPU time.
 Automatic promotion in the shipping runtime retains its additional
 worker, migration, invalidation, loaded-code and OSR requirements.
 
