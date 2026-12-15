@@ -654,6 +654,19 @@
         (list *ash-right* (first args) (- (second args)))
         form)))
 
+(defun transform-binary-number (form env)
+  ;; Keep argument evaluation in the ordinary call path. Only the
+  ;; callee changes, so no temporary rest list is needed.
+  (let* ((s (environment-session env))
+         (numbers (world-number-package (session-world s)))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+    (if (and numbers (= 2 (length args)))
+        (cons (intern (if (eq (call-name s form) (standard-name s "="))
+                          "%NUMBER-EQUAL" "%BINARY-LOGIOR")
+                      numbers)
+              args)
+        form)))
+
 (defun transform-parity (form env)
   (let* ((s (environment-session env))
          (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
@@ -846,6 +859,8 @@
   (dolist (name '("MAP" "CONCATENATE" "COERCE"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
+  (dolist (name '("=" "LOGIOR"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-binary-number))
   (setf (gethash 'eql (session-compiler-macros s)) #'transform-eql)
   (dolist (name '("ODDP" "EVENP"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-parity))

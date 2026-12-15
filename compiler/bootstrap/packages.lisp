@@ -253,7 +253,7 @@
         (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
-        (cons (world-number-package w) '("%INTEGER-RANGE"))
+        (cons (world-number-package w) '("%INTEGER-RANGE" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
         (cons (world-sequence-package w) '("%SET-ELT"))
         (cons (world-hash-package w) '("%PUT" "%TABLE-VALUES"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
