@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // Single mutator on Linux. Clean writes to the point of unification,
 // then invalidate each instruction line and synchronize this thread.
-unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
+pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
     use std::arch::asm;
     let ctr: usize;
     unsafe {

@@ -57,23 +57,45 @@ core::arch::global_asm!(
 const WINDOW: usize = 7 << 28;
 const PAGE: usize = 4096;
 
-/// The 32-bit relative field at window offset FIELD that reaches TARGET.
-/// x86-64 counts bytes from the end of the field in little-endian order.
-/// s390x RIL immediates count halfwords from the instruction start, two
-/// bytes before the field, in big-endian order.
-fn relative_field(field: usize, target: usize) -> Result<[u8; 4], LoadError> {
+/// Write the relative reference at window offset FIELD that reaches
+/// TARGET into BYTES, the four bytes at FIELD. x86-64 counts bytes from
+/// the end of a little-endian field. s390x RIL immediates count
+/// halfwords from the instruction start, two bytes before the field, in
+/// big-endian order. AArch64 fills the zero immediate of the branch
+/// word at FIELD, counted in words from that instruction.
+fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), LoadError> {
     if cfg!(target_arch = "s390x") {
         let delta = target as i64 - (field as i64 - 2);
         if delta % 2 != 0 {
             return Err(LoadError::Fixup);
         }
         let halfwords = i32::try_from(delta / 2).map_err(|_| LoadError::Fixup)?;
-        Ok(halfwords.to_be_bytes())
+        bytes.copy_from_slice(&halfwords.to_be_bytes());
+    } else if cfg!(target_arch = "aarch64") {
+        let delta = target as i64 - field as i64;
+        let insn = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        if delta % 4 != 0 || !crate::object::arm64_branch(insn) {
+            return Err(LoadError::Fixup);
+        }
+        let words = delta / 4;
+        let field = if insn & 0x7c00_0000 == 0x1400_0000 {
+            if !(-(1 << 25)..1 << 25).contains(&words) {
+                return Err(LoadError::Fixup);
+            }
+            (words as u32) & 0x03ff_ffff
+        } else {
+            if !(-(1 << 18)..1 << 18).contains(&words) {
+                return Err(LoadError::Fixup);
+            }
+            ((words as u32) & 0x7ffff) << 5
+        };
+        bytes.copy_from_slice(&(insn | field).to_le_bytes());
     } else {
         let delta =
             i32::try_from(target as i64 - (field as i64 + 4)).map_err(|_| LoadError::Fixup)?;
-        Ok(delta.to_le_bytes())
+        bytes.copy_from_slice(&delta.to_le_bytes());
     }
+    Ok(())
 }
 
 fn protection_granule() -> usize {
@@ -1385,6 +1407,8 @@ impl Window {
             Some(Target::LinuxX64)
         } else if cfg!(target_arch = "s390x") {
             Some(Target::LinuxS390x)
+        } else if cfg!(target_arch = "aarch64") {
+            Some(Target::LinuxArm64)
         } else {
             None
         };
@@ -1572,7 +1596,7 @@ impl Window {
                 }
             };
             let p = pos as usize;
-            text[p..p + 4].copy_from_slice(&relative_field(start + p, target)?);
+            relative_field(start + p, target, &mut text[p..p + 4])?;
         }
         let data_size = (new_sites.len() * size_of::<profile::Counts>()).next_multiple_of(PAGE);
         if data_size > WINDOW - data_start {
@@ -1623,6 +1647,9 @@ impl Window {
         let entry = unsafe {
             let dest = self.base.as_ptr().add(start);
             dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            // No entry can be observed until after cache maintenance.
+            #[cfg(target_arch = "aarch64")]
+            arm64::sync_text(dest, dest.add(text.len()));
             dest
         };
         if !packed && let Err(e) = self.protect(page, n, RX) {

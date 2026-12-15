@@ -8,6 +8,8 @@ use crate::{
 };
 use std::collections::HashSet;
 
+mod arm64;
+pub(crate) use arm64::relative_branch as arm64_branch;
 mod s390x;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -437,6 +439,9 @@ fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
 pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if bytes.get(4..8) == Some(LINUX_S390X.to_le_bytes().as_slice()) {
         return s390x::verify(bytes);
+    }
+    if bytes.get(4..8) == Some(LINUX_ARM64.to_le_bytes().as_slice()) {
+        return arm64::verify(bytes);
     }
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {

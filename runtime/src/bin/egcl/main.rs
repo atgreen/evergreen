@@ -4,23 +4,23 @@
 //! Stage-zero native compiler preview. SBCL, or the bootstrap Lisp named by
 //! EGCL_HOST_LISP, hosts the embedded cross-compiler.
 #[cfg(all(
-    any(target_arch = "x86_64", target_arch = "s390x"),
+    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
     target_os = "linux"
 ))]
 mod native;
 
 fn main() -> std::process::ExitCode {
     #[cfg(all(
-        any(target_arch = "x86_64", target_arch = "s390x"),
+        any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
         target_os = "linux"
     ))]
     let result = native::run();
     #[cfg(not(all(
-        any(target_arch = "x86_64", target_arch = "s390x"),
+        any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
         target_os = "linux"
     )))]
     let result: Result<Option<u8>, String> =
-        Err("the preview requires Linux x86-64 or s390x".into());
+        Err("the preview requires Linux x86-64, AArch64 or s390x".into());
     match result {
         Ok(None) => std::process::ExitCode::SUCCESS,
         Ok(Some(status)) => std::process::ExitCode::from(status),
