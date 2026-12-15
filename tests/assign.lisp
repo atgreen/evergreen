@@ -989,3 +989,24 @@
       do (egcl.abi::save-test (format nil "MV-T1-~A" name) id 1 1 4 ops)
          (save-assigned (format nil "MV-T2-~A" name)
                         (build-assigned-machine (test-core 1 4 ops) id 1)))
+
+;; The helper can rejoin with a non-fixnum. Only the literal is known
+;; on either side of (- 7 x) followed by (+ result 7).
+(let* ((core (test-core 1 3 '((1 :constant 1 7) (2 :sub 2 1 0 0)
+                              (3 :add 2 2 1 0) (4 :return 2))))
+       (machine (build-assigned-machine core 955 1 :bank '(2 3 6 7 8))))
+  (assert (= 1 (machine-op-fixnum-mask (live-site machine 2))))
+  (assert (= 2 (machine-op-fixnum-mask (live-site machine 3))))
+  (save-assigned "GENERIC-SEVEN" machine)
+  ;; A rejoining helper cannot justify skipping the next test.
+  (setf (machine-op-fixnum-mask (live-site machine 3)) 3)
+  (assert (nth-value 1 (ignore-errors (verify-fixnum-guards machine)))))
+
+(let* ((core (test-core 3 5 '((1 :label head) (2 :poll) (3 :exit-ge 0 1 done)
+                              (4 :constant 3 7) (5 :sub 2 3 2 0)
+                              (6 :constant 4 1) (7 :add 0 0 4 0)
+                              (8 :jump head) (9 :label done) (10 :return 2))))
+       (m (build-assigned-machine core 956 1 :bank '(2 3 6 7 8))))
+  (save-assigned "SEVEN-PROVED" m)
+  (dolist (id '(5 7)) (setf (machine-op-fixnum-mask (live-site m id)) 0))
+  (save-assigned "SEVEN-CHECKED" m))

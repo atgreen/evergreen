@@ -39,7 +39,7 @@ def check_loop(body, work):
         jump = re.fullmatch(r"jmp\s+0x([0-9a-f]+)", text)
         if jump and (header := int(jump[1], 16)) < pc:
             loop = [op for addr, op in rows if header <= addr <= pc]
-            if (loop and loop[0].startswith("cmp") and "0x50(%r15)" in loop[0]
+            if (loop and re.fullmatch(r"cmpb\s+\$0x0,0x157\(%r15\)", loop[0])
                     and any(op.startswith("jge ") for op in loop)
                     and any(op.startswith("jo ") for op in loop)):
                 loops.append(loop)

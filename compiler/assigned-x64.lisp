@@ -906,10 +906,11 @@
                         (let ((b (or (x64-assigned-register rhs) 11)))
                           (moves (list (list '(:reg 0) lhs) (list (list :reg b) rhs)))
                           ;; Keep RHS in its register until the helper needs RDX.
-                          (dolist (r (list 0 b))
-                            (x64-test-fixnum c r)
-                            (egcl.abi::octets c #x0f #x85)
-                            (egcl.abi::reference c 0 miss))
+                          (loop for r in (list 0 b) for bit from 0
+                                unless (logbitp bit (assigned-leaf-fixnum-mask leaf)) do
+                                  (x64-test-fixnum c r)
+                                  (egcl.abi::octets c #x0f #x85)
+                                  (egcl.abi::reference c 0 miss))
                           (x64-rr c (if (eq kind :add) #x01 #x29) 0 b)
                           (egcl.abi::octets c #x0f #x80)
                           (egcl.abi::reference c 0 (or undo overflow))

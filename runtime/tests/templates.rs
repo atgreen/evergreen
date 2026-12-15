@@ -250,6 +250,7 @@ fn native_pipeline() {
             assert_eq!(result, [operands[side]]);
         }
     }
+    check_seven(&mut numbers, &files);
     let ratios = ["RATIONAL-T1", "RATIONAL-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::rationals(&mut floats, &ratios);
@@ -4306,5 +4307,51 @@ fn bind_throughput() {
             assert_eq!(values, [2 * N, 2 * N - 2, 2 * N]);
             println!("bind {round} {name} {ns}");
         }
+    }
+}
+
+fn check_seven(w: &mut Window, files: &HashMap<String, Vec<u8>>) {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let id = w.install(verify(&files["GENERIC-SEVEN"]).unwrap()).unwrap();
+    let code = w.text(id).unwrap();
+    let ops = Decoder::new(64, code, DecoderOptions::NONE)
+        .into_iter()
+        .take_while(|op| op.mnemonic() != Mnemonic::Ret)
+        .map(|op| op.mnemonic())
+        .collect::<Vec<_>>();
+    assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Test).count(), 2);
+    assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Jo).count(), 2);
+    let single = |f: f32| ((f.to_bits() as usize) << 32) | egcl_runtime::abi::SINGLE_TAG as usize;
+    let result = unsafe { w.invoke_values(id, &[single(0.5)], None) }.unwrap();
+    assert_eq!(result, [single(13.5)]);
+    for x in [3, -(1i128 << 62), -(1i128 << 62) + 10] {
+        // Trusted fixture. Exercise overflow in the subtraction and addition separately.
+        let result = unsafe { w.invoke_values(id, &[(x as usize) << 1], None) }.unwrap();
+        assert_eq!(integer_value(result[0]), Some(14 - x));
+    }
+}
+
+#[test]
+#[ignore = "manual matched generic arithmetic throughput measurement"]
+fn generic_throughput() {
+    let files = fixtures();
+    let mut names = ["SEVEN-CHECKED", "SEVEN-PROVED"];
+    const N: usize = 100_000_000;
+    for placement in 0..2 {
+        let mut w = Window::reserve(1).unwrap();
+        let handler = w.install(verify(&files["NUMERIC-LEFT"]).unwrap()).unwrap();
+        w.bind(0, handler).unwrap();
+        let mut cases = names.map(|name| (name, w.install(verify(&files[name]).unwrap()).unwrap()));
+        for round in 0..22 {
+            for (name, id) in cases {
+                let start = std::time::Instant::now();
+                let result = unsafe { w.invoke_values(id, &[0, 2 * N, 6], None) }.unwrap();
+                let ns = start.elapsed().as_nanos();
+                assert_eq!(result, [6]);
+                println!("generic {placement} {round} {name} {ns}");
+            }
+            cases.reverse();
+        }
+        names.reverse();
     }
 }

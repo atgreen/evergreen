@@ -319,12 +319,15 @@
       (let ((facts entry))
         (assert (not (eq facts :unseen)))
         (dolist (op ops)
-          (when (member (machine-op-opcode op) '(:guard-add :guard-sub))
+          (when (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic))
             (loop for arg in (machine-op-inputs op) for bit from 0
                   when (member arg facts) do
                     (setf (machine-op-fixnum-mask op)
                           (logior (ash 1 bit) (machine-op-fixnum-mask op))))
-            (when (and (eq (machine-function-target machine) :x64)
+            ;; Generic arithmetic rejoins after a helper call. Consume facts
+            ;; but never infer a fixnum result or remove its overflow path.
+            (when (and (not (eq (machine-op-opcode op) :generic-arithmetic))
+                       (eq (machine-function-target machine) :x64)
                        (not (cfg-origins (machine-function-cfg machine)))
                        (guarded-range-safe-p machine op block))
               (setf (machine-op-no-overflow op) t)))
@@ -334,7 +337,7 @@
   (when (loop for ops across (machine-function-blocks machine)
               thereis (loop for op in ops
                             thereis (or (plusp (machine-op-fixnum-mask op))
-                                        (member (machine-op-opcode op) '(:guard-add :guard-sub)))))
+                                        (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
     (discharge-fixnum-guards machine))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
