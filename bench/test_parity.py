@@ -47,12 +47,27 @@ class Parity(unittest.TestCase):
                     self.rows.append(row)
                     order += 1
 
-    def read(self):
+    def read(self, inline_study=False):
         with self.path.open("w") as file:
             out = csv.DictWriter(file, self.rows[0].keys())
             out.writeheader()
             out.writerows(self.rows)
-        return parity.read(self.path)
+        return parity.read(self.path, inline_study)
+
+    def test_inline_study(self):
+        self.rows = [r for r in self.rows if r["kernel"] == "NAMED"
+                     and r["tier"] in ("TYPED", "SPEED", "AUTO")]
+        for index, row in enumerate(self.rows):
+            row["order"] = index % 6
+            if row["tier"] == "SPEED":
+                row["tier"] = "INLINE"
+        groups = self.read(inline_study=True)["NAMED"]
+        self.assertEqual(len(groups["INLINE"]), 21)
+        with self.assertRaises(ValueError):
+            self.read()
+        next(r for r in self.rows if r["tier"] == "AUTO")["decision"] = "ASSIGNED"
+        with self.assertRaisesRegex(ValueError, "Expected guarded inlining"):
+            self.read(inline_study=True)
 
     def test_incomplete(self):
         for count in (1, 21):

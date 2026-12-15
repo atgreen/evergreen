@@ -9,13 +9,15 @@ from pathlib import Path
 from statistics import median
 import sys
 
-from adaptive import CONTROLS, KERNELS, OFFSETS, loop_pc
+from adaptive import CONTROLS, INLINE_CONTROLS, KERNELS, OFFSETS, loop_pc
 from pairs import EVENTS
 from report import BATCH, confidence, read_rows
 
 NATIVE = ("SPEC", "AUTO")
 PLACEMENTS = tuple((t, off) for t in NATIVE for off in OFFSETS)
 TIERS = {k: CONTROLS + PLACEMENTS for k in KERNELS}
+INLINE_TIERS = {"NAMED": INLINE_CONTROLS + tuple(("AUTO", off) for off in OFFSETS)}
+SBCL_TIERS = set(CONTROLS + INLINE_CONTROLS)
 PROMOTION = ("site", "heat", "t1_calls", "warm_ns", "publication_ns", "t2_compile_ns")
 EXECUTION = ("entry_pc", "loop_pc", "timed_calls", "steady_exits", "recovery_exits")
 
@@ -27,7 +29,7 @@ def normalize(row):
     decision = row.pop("decision")
     if tier != "AUTO" and (decision or any(row[k] for k in PROMOTION)):
         raise ValueError("Unexpected promotion")
-    if tier in CONTROLS:
+    if tier in SBCL_TIERS:
         if row["offset"] or any(row[k] for k in EXECUTION):
             raise ValueError("Unexpected native placement")
     elif tier in NATIVE:
@@ -42,7 +44,7 @@ def normalize(row):
 def validate(kernel, tier, r):
     if any(r[e] is None or r[e] < 0 for e in EVENTS) or not r["cycles"] or not r["instructions"]:
         raise ValueError("Incomplete PMU sample")
-    if tier in CONTROLS:
+    if tier in SBCL_TIERS:
         return
     name, offset = tier
     auto = name == "AUTO"
@@ -66,9 +68,14 @@ def validate(kernel, tier, r):
         r["first"] = r["compile"] + r["first_ns"]
 
 
-def read(path):
+def read(path, inline_study=False):
+    def sample(row):
+        if inline_study and row["tier"] == "AUTO" and row["decision"] != "INLINE":
+            raise ValueError("Expected guarded inlining")
+        return normalize(row)
+
     with path.open() as file:
-        data = read_rows(map(normalize, csv.DictReader(file)), TIERS)
+        data = read_rows(map(sample, csv.DictReader(file)), INLINE_TIERS if inline_study else TIERS)
     for kernel, groups in data.items():
         for tier, rows in groups.items():
             for r in rows:
@@ -89,6 +96,19 @@ def crossover(a, b):
 def interval(rows, other, field):
     return confidence([(a[field] / a["ops"]) / (b[field] / b["ops"])
                        for a, b in zip(rows, other, strict=True)])
+
+
+def summarize_inline(groups):
+    print("NAMED", len(groups["INLINE"]), "blocks, typed SBCL controls")
+    for tier, rows in groups.items():
+        insns = median(r["instructions"] / r["ops"] for r in rows)
+        print(f"  {tier} {insns:.3f} instructions/element")
+    for off in OFFSETS:
+        print(f"  entry +{off}")
+        for name in INLINE_CONTROLS:
+            for field in ("wall_ns", "cpu_ns", "cycles"):
+                mid, lo, hi = interval(groups["AUTO", off], groups[name], field)
+                print(f"    AUTO/{name} {field} {mid:.5f} [{lo:.5f}, {hi:.5f}]")
 
 
 def summarize(data):
@@ -128,7 +148,7 @@ def archive(path, data, output):
     code, profiles, listings = {}, {}, {}
     for kernel, groups in data.items():
         for tier, rows in groups.items():
-            if tier in CONTROLS:
+            if tier in SBCL_TIERS:
                 continue
             name, offset = tier
             for r in rows:
@@ -165,8 +185,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--inline-study", action="store_true",
+                        help="report typed SBCL controls separately from the retirement gate")
     args = parser.parse_args()
-    samples = read(args.samples)
+    samples = read(args.samples, args.inline_study)
     if args.archive:
         archive(args.samples, samples, args.archive)
-    sys.exit(0 if summarize(samples) else 1)
+    if args.inline_study:
+        summarize_inline(samples["NAMED"])
+    else:
+        sys.exit(0 if summarize(samples) else 1)

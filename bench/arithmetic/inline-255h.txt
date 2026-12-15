@@ -1,0 +1,437 @@
+Installed text SHA-256 by kernel, tier and entry offset
+NAMED AUTO 0 bffdf76b7370857b067a4b30941e0c39dd6d10a7c1074498b90c36ef70119411
+NAMED AUTO 16 654c4ae872c64bbacf3c617aa0ffee2afa4a940aedb6aa9e881dd3915d44da11
+NAMED AUTO 32 b7b59641ac2a4719de7b8219debc26f449741bd00fb6395c08d5945c1768f786
+NAMED AUTO 48 f9c0a4510a36e5a7282e2b327cb9453d5036ec04e6aa31b4e9f0ecf1e49abe7b
+
+T1 batches shared by all AUTO placements and blocks
+(NAMED (:egcl-profile 1 (100 1 0 11 16384 0) (100 1 1 15 16384 0 (1 516)) (101 1 0 11 2 0) (101 1 7 14 16386 0 (1 1438)) (101 1 7 25 2 0 (4 1)) (101 1 11 24 16384 0 (4 513)) (101 1 12 13 16384 0 (429496729601 525)) (101 1 15 15 16384 0 (1 517)) (101 1 16 12 16384 0)))
+
+Block 0 at entry offset 0
+BENCH-NAMED-AUTO.bin:     file format binary
+
+
+Disassembly of section .data:
+
+00007f8b8f005000 <.data>:
+    7f8b8f005000:	push   %rbp
+    7f8b8f005001:	mov    %rsp,%rbp
+    7f8b8f005004:	sub    $0xa0,%rsp
+    7f8b8f00500b:	cmp    $0x2,%rcx
+    7f8b8f00500f:	jne    0x7f8b8f005277
+    7f8b8f005015:	mov    %rdi,-0x8(%rbp)
+    7f8b8f00501c:	mov    %rsi,-0x10(%rbp)
+    7f8b8f005023:	xor    %eax,%eax
+    7f8b8f005025:	xorps  %xmm0,%xmm0
+    7f8b8f005028:	movups %xmm0,-0x20(%rbp)
+    7f8b8f00502c:	movups %xmm0,-0x30(%rbp)
+    7f8b8f005030:	movups %xmm0,-0x40(%rbp)
+    7f8b8f005034:	movups %xmm0,-0x50(%rbp)
+    7f8b8f005038:	movups %xmm0,-0x60(%rbp)
+    7f8b8f00503c:	movups %xmm0,-0x70(%rbp)
+    7f8b8f005040:	movups %xmm0,-0x80(%rbp)
+    7f8b8f005044:	movups %xmm0,-0x90(%rbp)
+    7f8b8f00504b:	movups %xmm0,-0xa0(%rbp)
+    7f8b8f005052:	mov    -0x8(%rbp),%rax
+    7f8b8f005059:	test   $0x1,%al
+    7f8b8f00505b:	jne    0x7f8b8f005096
+    7f8b8f005061:	mov    -0x10(%rbp),%rax
+    7f8b8f005068:	mov    %eax,%r11d
+    7f8b8f00506b:	and    $0xf,%r11d
+    7f8b8f00506f:	cmp    $0x7,%r11d
+    7f8b8f005073:	jne    0x7f8b8f005096
+    7f8b8f005079:	cmpl   $0x3,-0x7(%rax)
+    7f8b8f00507d:	jne    0x7f8b8f005096
+    7f8b8f005083:	cmpq   $0x4000,0x1(%rax)
+    7f8b8f00508b:	jb     0x7f8b8f005096
+    7f8b8f005091:	jmp    0x7f8b8f0050d4
+    7f8b8f005096:	incq   0x68(%r15)
+    7f8b8f00509a:	mov    0x120(%r15),%rdi
+    7f8b8f0050a1:	lea    -0xa0(%rbp),%rsi
+    7f8b8f0050a8:	mov    $0x14,%ecx
+    7f8b8f0050ad:	rep movsq (%rsi),(%rdi)
+    7f8b8f0050b0:	lea    -0x60(%rbp),%rsp
+    7f8b8f0050b7:	jmp    0x7f8b8f00307b
+    7f8b8f0050bc:	add    %al,%gs:(%rax)
+    7f8b8f0050bf:	add    %al,(%rcx)
+    7f8b8f0050c1:	add    %al,(%rax)
+    7f8b8f0050c3:	add    %cl,(%rax,%rax,1)
+    7f8b8f0050c6:	add    %al,(%rax)
+    7f8b8f0050c8:	add    (%rax),%al
+    7f8b8f0050ca:	add    %al,(%rax)
+    7f8b8f0050cc:	add    %al,(%rax)
+    7f8b8f0050ce:	add    %al,(%rax)
+    7f8b8f0050d0:	adc    $0x0,%al
+    7f8b8f0050d2:	add    %al,(%rax)
+    7f8b8f0050d4:	mov    -0x8(%rbp),%rsi
+    7f8b8f0050db:	mov    -0x10(%rbp),%rdi
+    7f8b8f0050e2:	movabs $0x0,%rdx
+    7f8b8f0050ec:	movabs $0x0,%rbx
+    7f8b8f0050f6:	jmp    0x7f8b8f0051e8
+    7f8b8f0050fb:	nop
+    7f8b8f0050fc:	nop
+    7f8b8f0050fd:	nop
+    7f8b8f0050fe:	nop
+    7f8b8f0050ff:	nop
+    7f8b8f005100:	mov    %rbx,%r8
+    7f8b8f005103:	and    $0x3ffe,%r8
+    7f8b8f00510a:	mov    0x9(%rdi,%r8,4),%r8
+    7f8b8f00510f:	mov    -0x5116(%rip),%r11        # 0x7f8b8f000000
+    7f8b8f005116:	cmp    0xee3(%rip),%r11        # 0x7f8b8f006000
+    7f8b8f00511d:	jne    0x7f8b8f00557e
+    7f8b8f005123:	test   $0x1,%r8b
+    7f8b8f005127:	jne    0x7f8b8f005289
+    7f8b8f00512d:	add    %r8,%rdx
+    7f8b8f005130:	jo     0x7f8b8f005286
+    7f8b8f005136:	add    $0x2,%rbx
+    7f8b8f00513a:	mov    %rbx,%r8
+    7f8b8f00513d:	and    $0x3ffe,%r8
+    7f8b8f005144:	mov    0x9(%rdi,%r8,4),%r8
+    7f8b8f005149:	mov    -0x5150(%rip),%r11        # 0x7f8b8f000000
+    7f8b8f005150:	cmp    0xea9(%rip),%r11        # 0x7f8b8f006000
+    7f8b8f005157:	jne    0x7f8b8f0055df
+    7f8b8f00515d:	test   $0x1,%r8b
+    7f8b8f005161:	jne    0x7f8b8f005347
+    7f8b8f005167:	add    %r8,%rdx
+    7f8b8f00516a:	jo     0x7f8b8f005344
+    7f8b8f005170:	add    $0x2,%rbx
+    7f8b8f005174:	mov    %rbx,%r8
+    7f8b8f005177:	and    $0x3ffe,%r8
+    7f8b8f00517e:	mov    0x9(%rdi,%r8,4),%r8
+    7f8b8f005183:	mov    -0x518a(%rip),%r11        # 0x7f8b8f000000
+    7f8b8f00518a:	cmp    0xe6f(%rip),%r11        # 0x7f8b8f006000
+    7f8b8f005191:	jne    0x7f8b8f005640
+    7f8b8f005197:	test   $0x1,%r8b
+    7f8b8f00519b:	jne    0x7f8b8f005405
+    7f8b8f0051a1:	add    %r8,%rdx
+    7f8b8f0051a4:	jo     0x7f8b8f005402
+    7f8b8f0051aa:	add    $0x2,%rbx
+    7f8b8f0051ae:	mov    %rbx,%r8
+    7f8b8f0051b1:	and    $0x3ffe,%r8
+    7f8b8f0051b8:	mov    0x9(%rdi,%r8,4),%r8
+    7f8b8f0051bd:	mov    -0x51c4(%rip),%r11        # 0x7f8b8f000000
+    7f8b8f0051c4:	cmp    0xe35(%rip),%r11        # 0x7f8b8f006000
+    7f8b8f0051cb:	jne    0x7f8b8f0056a1
+    7f8b8f0051d1:	test   $0x1,%r8b
+    7f8b8f0051d5:	jne    0x7f8b8f0054c3
+    7f8b8f0051db:	add    %r8,%rdx
+    7f8b8f0051de:	jo     0x7f8b8f0054c0
+    7f8b8f0051e4:	add    $0x2,%rbx
+    7f8b8f0051e8:	cmpq   $0x0,0x50(%r15)
+    7f8b8f0051ed:	je     0x7f8b8f005246
+    7f8b8f0051f3:	mov    0x50(%r15),%rax
+    7f8b8f0051f7:	mov    %rdi,-0x10(%rbp)
+    7f8b8f0051fe:	mov    %rdx,-0x20(%rbp)
+    7f8b8f005205:	mov    %rsi,-0x28(%rbp)
+    7f8b8f00520c:	mov    %rbx,-0x30(%rbp)
+    7f8b8f005213:	mov    %r15,%rdi
+    7f8b8f005216:	mov    %rbp,%rsi
+    7f8b8f005219:	lea    0x2(%rip),%rdx        # 0x7f8b8f005222
+    7f8b8f005220:	call   *%rax
+    7f8b8f005222:	test   %eax,%eax
+    7f8b8f005224:	jne    0x7f8b8f00527f
+    7f8b8f00522a:	mov    -0x10(%rbp),%rdi
+    7f8b8f005231:	mov    -0x20(%rbp),%rdx
+    7f8b8f005238:	mov    -0x28(%rbp),%rsi
+    7f8b8f00523f:	mov    -0x30(%rbp),%rbx
+    7f8b8f005246:	cmp    %rsi,%rbx
+    7f8b8f005249:	jge    0x7f8b8f005702
+    7f8b8f00524f:	mov    %rsi,%rax
+    7f8b8f005252:	sub    %rbx,%rax
+    7f8b8f005255:	cmp    $0x8,%rax
+    7f8b8f005259:	jae    0x7f8b8f005100
+    7f8b8f00525f:	jmp    0x7f8b8f0051ae
+    7f8b8f005264:	mov    -0x20(%rbp),%rax
+    7f8b8f00526b:	mov    $0x1,%ecx
+    7f8b8f005270:	clc
+    7f8b8f005271:	lea    0x0(%rbp),%rsp
+    7f8b8f005275:	pop    %rbp
+    7f8b8f005276:	ret
+    7f8b8f005277:	mov    0x18(%r15),%rax
+    7f8b8f00527b:	mov    %rax,0x10(%r15)
+    7f8b8f00527f:	stc
+    7f8b8f005280:	lea    0x0(%rbp),%rsp
+    7f8b8f005284:	pop    %rbp
+    7f8b8f005285:	ret
+    7f8b8f005286:	sub    %r8,%rdx
+    7f8b8f005289:	mov    %rdi,-0x10(%rbp)
+    7f8b8f005290:	mov    %rsi,-0x28(%rbp)
+    7f8b8f005297:	mov    %rbx,-0x30(%rbp)
+    7f8b8f00529e:	mov    %rdx,-0x78(%rbp)
+    7f8b8f0052a5:	mov    %r8,-0x80(%rbp)
+    7f8b8f0052ac:	incq   0x68(%r15)
+    7f8b8f0052b0:	mov    0x120(%r15),%rdi
+    7f8b8f0052b7:	lea    -0xa0(%rbp),%rsi
+    7f8b8f0052be:	mov    $0x14,%ecx
+    7f8b8f0052c3:	rep movsq (%rsi),(%rdi)
+    7f8b8f0052c6:	lea    -0x60(%rbp),%rsp
+    7f8b8f0052cd:	lea    0x2b(%rip),%r11        # 0x7f8b8f0052ff
+    7f8b8f0052d4:	mov    %r11,0x118(%r15)
+    7f8b8f0052db:	lea    0x113(%r15),%rax
+    7f8b8f0052e2:	jmp    0x7f8b8f00334a
+    7f8b8f0052e7:	add    %al,%gs:(%rax)
+    7f8b8f0052ea:	add    %al,(%rcx)
+    7f8b8f0052ec:	add    %al,(%rax)
+    7f8b8f0052ee:	add    %cl,(%rax,%rax,1)
+    7f8b8f0052f1:	add    %al,(%rax)
+    7f8b8f0052f3:	add    (%rax),%al
+    7f8b8f0052f5:	add    %al,(%rax)
+    7f8b8f0052f7:	add    %al,(%rax)
+    7f8b8f0052f9:	add    %al,(%rax)
+    7f8b8f0052fb:	adc    $0x0,%al
+    7f8b8f0052fd:	add    %al,(%rax)
+    7f8b8f0052ff:	push   %rbp
+    7f8b8f005300:	mov    %rsp,%rbp
+    7f8b8f005303:	sub    $0x20,%rsp
+    7f8b8f00530a:	mov    0x120(%r15),%rsi
+    7f8b8f005311:	add    $0x18,%rsi
+    7f8b8f005318:	lea    -0x18(%rbp),%rdi
+    7f8b8f00531f:	mov    $0x3,%ecx
+    7f8b8f005324:	rep movsq (%rsi),(%rdi)
+    7f8b8f005327:	jmp    0x7f8b8f00106b
+    7f8b8f00532c:	add    %al,%fs:(%rax)
+    7f8b8f00532f:	add    %al,(%rcx)
+    7f8b8f005331:	add    %al,(%rax)
+    7f8b8f005333:	add    %al,(%rbx)
+    7f8b8f005335:	add    %al,(%rax)
+    7f8b8f005337:	add    %al,(%rdx)
+    7f8b8f005339:	add    %al,(%rax)
+    7f8b8f00533b:	add    %cl,(%rsi)
+    7f8b8f00533d:	add    %al,(%rax)
+    7f8b8f00533f:	add    %dl,(%rax,%rax,1)
+    7f8b8f005342:	add    %al,(%rax)
+    7f8b8f005344:	sub    %r8,%rdx
+    7f8b8f005347:	mov    %rdi,-0x10(%rbp)
+    7f8b8f00534e:	mov    %rsi,-0x28(%rbp)
+    7f8b8f005355:	mov    %rbx,-0x30(%rbp)
+    7f8b8f00535c:	mov    %rdx,-0x78(%rbp)
+    7f8b8f005363:	mov    %r8,-0x80(%rbp)
+    7f8b8f00536a:	incq   0x68(%r15)
+    7f8b8f00536e:	mov    0x120(%r15),%rdi
+    7f8b8f005375:	lea    -0xa0(%rbp),%rsi
+    7f8b8f00537c:	mov    $0x14,%ecx
+    7f8b8f005381:	rep movsq (%rsi),(%rdi)
+    7f8b8f005384:	lea    -0x60(%rbp),%rsp
+    7f8b8f00538b:	lea    0x2b(%rip),%r11        # 0x7f8b8f0053bd
+    7f8b8f005392:	mov    %r11,0x118(%r15)
+    7f8b8f005399:	lea    0x113(%r15),%rax
+    7f8b8f0053a0:	jmp    0x7f8b8f00334a
+    7f8b8f0053a5:	add    %al,%gs:(%rax)
+    7f8b8f0053a8:	add    %al,(%rcx)
+    7f8b8f0053aa:	add    %al,(%rax)
+    7f8b8f0053ac:	add    %cl,(%rax,%rax,1)
+    7f8b8f0053af:	add    %al,(%rax)
+    7f8b8f0053b1:	add    (%rax),%al
+    7f8b8f0053b3:	add    %al,(%rax)
+    7f8b8f0053b5:	add    %al,(%rax)
+    7f8b8f0053b7:	add    %al,(%rax)
+    7f8b8f0053b9:	adc    $0x0,%al
+    7f8b8f0053bb:	add    %al,(%rax)
+    7f8b8f0053bd:	push   %rbp
+    7f8b8f0053be:	mov    %rsp,%rbp
+    7f8b8f0053c1:	sub    $0x20,%rsp
+    7f8b8f0053c8:	mov    0x120(%r15),%rsi
+    7f8b8f0053cf:	add    $0x18,%rsi
+    7f8b8f0053d6:	lea    -0x18(%rbp),%rdi
+    7f8b8f0053dd:	mov    $0x3,%ecx
+    7f8b8f0053e2:	rep movsq (%rsi),(%rdi)
+    7f8b8f0053e5:	jmp    0x7f8b8f00106b
+    7f8b8f0053ea:	add    %al,%fs:(%rax)
+    7f8b8f0053ed:	add    %al,(%rcx)
+    7f8b8f0053ef:	add    %al,(%rax)
+    7f8b8f0053f1:	add    %al,(%rbx)
+    7f8b8f0053f3:	add    %al,(%rax)
+    7f8b8f0053f5:	add    %al,(%rdx)
+    7f8b8f0053f7:	add    %al,(%rax)
+    7f8b8f0053f9:	add    %cl,(%rsi)
+    7f8b8f0053fb:	add    %al,(%rax)
+    7f8b8f0053fd:	add    %dl,(%rax,%rax,1)
+    7f8b8f005400:	add    %al,(%rax)
+    7f8b8f005402:	sub    %r8,%rdx
+    7f8b8f005405:	mov    %rdi,-0x10(%rbp)
+    7f8b8f00540c:	mov    %rsi,-0x28(%rbp)
+    7f8b8f005413:	mov    %rbx,-0x30(%rbp)
+    7f8b8f00541a:	mov    %rdx,-0x78(%rbp)
+    7f8b8f005421:	mov    %r8,-0x80(%rbp)
+    7f8b8f005428:	incq   0x68(%r15)
+    7f8b8f00542c:	mov    0x120(%r15),%rdi
+    7f8b8f005433:	lea    -0xa0(%rbp),%rsi
+    7f8b8f00543a:	mov    $0x14,%ecx
+    7f8b8f00543f:	rep movsq (%rsi),(%rdi)
+    7f8b8f005442:	lea    -0x60(%rbp),%rsp
+    7f8b8f005449:	lea    0x2b(%rip),%r11        # 0x7f8b8f00547b
+    7f8b8f005450:	mov    %r11,0x118(%r15)
+    7f8b8f005457:	lea    0x113(%r15),%rax
+    7f8b8f00545e:	jmp    0x7f8b8f00334a
+    7f8b8f005463:	add    %al,%gs:(%rax)
+    7f8b8f005466:	add    %al,(%rcx)
+    7f8b8f005468:	add    %al,(%rax)
+    7f8b8f00546a:	add    %cl,(%rax,%rax,1)
+    7f8b8f00546d:	add    %al,(%rax)
+    7f8b8f00546f:	add    (%rax),%al
+    7f8b8f005471:	add    %al,(%rax)
+    7f8b8f005473:	add    %al,(%rax)
+    7f8b8f005475:	add    %al,(%rax)
+    7f8b8f005477:	adc    $0x0,%al
+    7f8b8f005479:	add    %al,(%rax)
+    7f8b8f00547b:	push   %rbp
+    7f8b8f00547c:	mov    %rsp,%rbp
+    7f8b8f00547f:	sub    $0x20,%rsp
+    7f8b8f005486:	mov    0x120(%r15),%rsi
+    7f8b8f00548d:	add    $0x18,%rsi
+    7f8b8f005494:	lea    -0x18(%rbp),%rdi
+    7f8b8f00549b:	mov    $0x3,%ecx
+    7f8b8f0054a0:	rep movsq (%rsi),(%rdi)
+    7f8b8f0054a3:	jmp    0x7f8b8f00106b
+    7f8b8f0054a8:	add    %al,%fs:(%rax)
+    7f8b8f0054ab:	add    %al,(%rcx)
+    7f8b8f0054ad:	add    %al,(%rax)
+    7f8b8f0054af:	add    %al,(%rbx)
+    7f8b8f0054b1:	add    %al,(%rax)
+    7f8b8f0054b3:	add    %al,(%rdx)
+    7f8b8f0054b5:	add    %al,(%rax)
+    7f8b8f0054b7:	add    %cl,(%rsi)
+    7f8b8f0054b9:	add    %al,(%rax)
+    7f8b8f0054bb:	add    %dl,(%rax,%rax,1)
+    7f8b8f0054be:	add    %al,(%rax)
+    7f8b8f0054c0:	sub    %r8,%rdx
+    7f8b8f0054c3:	mov    %rdi,-0x10(%rbp)
+    7f8b8f0054ca:	mov    %rsi,-0x28(%rbp)
+    7f8b8f0054d1:	mov    %rbx,-0x30(%rbp)
+    7f8b8f0054d8:	mov    %rdx,-0x78(%rbp)
+    7f8b8f0054df:	mov    %r8,-0x80(%rbp)
+    7f8b8f0054e6:	incq   0x68(%r15)
+    7f8b8f0054ea:	mov    0x120(%r15),%rdi
+    7f8b8f0054f1:	lea    -0xa0(%rbp),%rsi
+    7f8b8f0054f8:	mov    $0x14,%ecx
+    7f8b8f0054fd:	rep movsq (%rsi),(%rdi)
+    7f8b8f005500:	lea    -0x60(%rbp),%rsp
+    7f8b8f005507:	lea    0x2b(%rip),%r11        # 0x7f8b8f005539
+    7f8b8f00550e:	mov    %r11,0x118(%r15)
+    7f8b8f005515:	lea    0x113(%r15),%rax
+    7f8b8f00551c:	jmp    0x7f8b8f00334a
+    7f8b8f005521:	add    %al,%gs:(%rax)
+    7f8b8f005524:	add    %al,(%rcx)
+    7f8b8f005526:	add    %al,(%rax)
+    7f8b8f005528:	add    %cl,(%rax,%rax,1)
+    7f8b8f00552b:	add    %al,(%rax)
+    7f8b8f00552d:	add    (%rax),%al
+    7f8b8f00552f:	add    %al,(%rax)
+    7f8b8f005531:	add    %al,(%rax)
+    7f8b8f005533:	add    %al,(%rax)
+    7f8b8f005535:	adc    $0x0,%al
+    7f8b8f005537:	add    %al,(%rax)
+    7f8b8f005539:	push   %rbp
+    7f8b8f00553a:	mov    %rsp,%rbp
+    7f8b8f00553d:	sub    $0x20,%rsp
+    7f8b8f005544:	mov    0x120(%r15),%rsi
+    7f8b8f00554b:	add    $0x18,%rsi
+    7f8b8f005552:	lea    -0x18(%rbp),%rdi
+    7f8b8f005559:	mov    $0x3,%ecx
+    7f8b8f00555e:	rep movsq (%rsi),(%rdi)
+    7f8b8f005561:	jmp    0x7f8b8f00106b
+    7f8b8f005566:	add    %al,%fs:(%rax)
+    7f8b8f005569:	add    %al,(%rcx)
+    7f8b8f00556b:	add    %al,(%rax)
+    7f8b8f00556d:	add    %al,(%rbx)
+    7f8b8f00556f:	add    %al,(%rax)
+    7f8b8f005571:	add    %al,(%rdx)
+    7f8b8f005573:	add    %al,(%rax)
+    7f8b8f005575:	add    %cl,(%rsi)
+    7f8b8f005577:	add    %al,(%rax)
+    7f8b8f005579:	add    %dl,(%rax,%rax,1)
+    7f8b8f00557c:	add    %al,(%rax)
+    7f8b8f00557e:	mov    %rdi,-0x10(%rbp)
+    7f8b8f005585:	mov    %rsi,-0x28(%rbp)
+    7f8b8f00558c:	mov    %rbx,-0x30(%rbp)
+    7f8b8f005593:	mov    %rdx,-0x38(%rbp)
+    7f8b8f00559a:	mov    %r8,-0x50(%rbp)
+    7f8b8f0055a1:	incq   0x68(%r15)
+    7f8b8f0055a5:	mov    0x120(%r15),%rdi
+    7f8b8f0055ac:	lea    -0xa0(%rbp),%rsi
+    7f8b8f0055b3:	mov    $0x14,%ecx
+    7f8b8f0055b8:	rep movsq (%rsi),(%rdi)
+    7f8b8f0055bb:	lea    -0x60(%rbp),%rsp
+    7f8b8f0055c2:	jmp    0x7f8b8f003310
+    7f8b8f0055c7:	add    %al,%gs:(%rax)
+    7f8b8f0055ca:	add    %al,(%rcx)
+    7f8b8f0055cc:	add    %al,(%rax)
+    7f8b8f0055ce:	add    %cl,(%rax,%rax,1)
+    7f8b8f0055d1:	add    %al,(%rax)
+    7f8b8f0055d3:	add    (%rax),%al
+    7f8b8f0055d5:	add    %al,(%rax)
+    7f8b8f0055d7:	add    %al,(%rax)
+    7f8b8f0055d9:	add    %al,(%rax)
+    7f8b8f0055db:	adc    $0x0,%al
+    7f8b8f0055dd:	add    %al,(%rax)
+    7f8b8f0055df:	mov    %rdi,-0x10(%rbp)
+    7f8b8f0055e6:	mov    %rsi,-0x28(%rbp)
+    7f8b8f0055ed:	mov    %rbx,-0x30(%rbp)
+    7f8b8f0055f4:	mov    %rdx,-0x38(%rbp)
+    7f8b8f0055fb:	mov    %r8,-0x50(%rbp)
+    7f8b8f005602:	incq   0x68(%r15)
+    7f8b8f005606:	mov    0x120(%r15),%rdi
+    7f8b8f00560d:	lea    -0xa0(%rbp),%rsi
+    7f8b8f005614:	mov    $0x14,%ecx
+    7f8b8f005619:	rep movsq (%rsi),(%rdi)
+    7f8b8f00561c:	lea    -0x60(%rbp),%rsp
+    7f8b8f005623:	jmp    0x7f8b8f003310
+    7f8b8f005628:	add    %al,%gs:(%rax)
+    7f8b8f00562b:	add    %al,(%rcx)
+    7f8b8f00562d:	add    %al,(%rax)
+    7f8b8f00562f:	add    %cl,(%rax,%rax,1)
+    7f8b8f005632:	add    %al,(%rax)
+    7f8b8f005634:	add    (%rax),%al
+    7f8b8f005636:	add    %al,(%rax)
+    7f8b8f005638:	add    %al,(%rax)
+    7f8b8f00563a:	add    %al,(%rax)
+    7f8b8f00563c:	adc    $0x0,%al
+    7f8b8f00563e:	add    %al,(%rax)
+    7f8b8f005640:	mov    %rdi,-0x10(%rbp)
+    7f8b8f005647:	mov    %rsi,-0x28(%rbp)
+    7f8b8f00564e:	mov    %rbx,-0x30(%rbp)
+    7f8b8f005655:	mov    %rdx,-0x38(%rbp)
+    7f8b8f00565c:	mov    %r8,-0x50(%rbp)
+    7f8b8f005663:	incq   0x68(%r15)
+    7f8b8f005667:	mov    0x120(%r15),%rdi
+    7f8b8f00566e:	lea    -0xa0(%rbp),%rsi
+    7f8b8f005675:	mov    $0x14,%ecx
+    7f8b8f00567a:	rep movsq (%rsi),(%rdi)
+    7f8b8f00567d:	lea    -0x60(%rbp),%rsp
+    7f8b8f005684:	jmp    0x7f8b8f003310
+    7f8b8f005689:	add    %al,%gs:(%rax)
+    7f8b8f00568c:	add    %al,(%rcx)
+    7f8b8f00568e:	add    %al,(%rax)
+    7f8b8f005690:	add    %cl,(%rax,%rax,1)
+    7f8b8f005693:	add    %al,(%rax)
+    7f8b8f005695:	add    (%rax),%al
+    7f8b8f005697:	add    %al,(%rax)
+    7f8b8f005699:	add    %al,(%rax)
+    7f8b8f00569b:	add    %al,(%rax)
+    7f8b8f00569d:	adc    $0x0,%al
+    7f8b8f00569f:	add    %al,(%rax)
+    7f8b8f0056a1:	mov    %rdi,-0x10(%rbp)
+    7f8b8f0056a8:	mov    %rsi,-0x28(%rbp)
+    7f8b8f0056af:	mov    %rbx,-0x30(%rbp)
+    7f8b8f0056b6:	mov    %rdx,-0x38(%rbp)
+    7f8b8f0056bd:	mov    %r8,-0x50(%rbp)
+    7f8b8f0056c4:	incq   0x68(%r15)
+    7f8b8f0056c8:	mov    0x120(%r15),%rdi
+    7f8b8f0056cf:	lea    -0xa0(%rbp),%rsi
+    7f8b8f0056d6:	mov    $0x14,%ecx
+    7f8b8f0056db:	rep movsq (%rsi),(%rdi)
+    7f8b8f0056de:	lea    -0x60(%rbp),%rsp
+    7f8b8f0056e5:	jmp    0x7f8b8f003310
+    7f8b8f0056ea:	add    %al,%gs:(%rax)
+    7f8b8f0056ed:	add    %al,(%rcx)
+    7f8b8f0056ef:	add    %al,(%rax)
+    7f8b8f0056f1:	add    %cl,(%rax,%rax,1)
+    7f8b8f0056f4:	add    %al,(%rax)
+    7f8b8f0056f6:	add    (%rax),%al
+    7f8b8f0056f8:	add    %al,(%rax)
+    7f8b8f0056fa:	add    %al,(%rax)
+    7f8b8f0056fc:	add    %al,(%rax)
+    7f8b8f0056fe:	adc    $0x0,%al
+    7f8b8f005700:	add    %al,(%rax)
+    7f8b8f005702:	mov    %rdx,-0x20(%rbp)
+    7f8b8f005709:	jmp    0x7f8b8f005264
