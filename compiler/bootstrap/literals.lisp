@@ -127,18 +127,30 @@ Edges are indices. Assign an index before traversing any children."
 
 (defun validate-expansion (world form)
   ;; Expansion needs the literal checks, but no wire IDs or snapshot.
-  ;; Remember pairs before descending so cycles and shared tails are
-  ;; visited once. Leave unusual literals to the full graph encoder,
-  ;; starting at the root in case they point back into the form.
-  (let ((seen (make-hash-table :test #'eq)))
+  ;; Spend a bounded number of pair visits without allocating a table.
+  ;; The budget is shared by both branches. Once exhausted, register
+  ;; every pair before descending, including any revisited prefix.
+  ;; Unusual literals still use the full graph encoder from the root.
+  (let ((remaining 128) (seen nil))
     (labels ((walk (x)
                (loop
                  (cond ((consp x)
-                        (when (gethash x seen) (return t))
-                        (setf (gethash x seen) t)
+                        (if (zerop remaining)
+                            (progn
+                              (unless seen (setq seen (make-hash-table :test #'eq)))
+                              (when (gethash x seen) (return t))
+                              (setf (gethash x seen) t))
+                            (decf remaining))
                         (unless (walk (car x)) (return nil))
                         (setf x (cdr x)))
-                       ((symbolp x) (symbol-home world x) (return t))
+                       ((symbolp x)
+                        ;; Validation needs membership, not the wire spelling.
+                        ;; Check the package first. Shared host syntax can
+                        ;; also be admitted one symbol at a time.
+                        (let ((pkg (symbol-package x)))
+                          (when (and pkg (not (gethash pkg (world-names world))))
+                            (symbol-home world x)))
+                        (return t))
                        (t (return (or (integerp x) (characterp x)
                                       (typep x 'simple-string))))))))
       (unless (walk form) (literal-graph world form))))

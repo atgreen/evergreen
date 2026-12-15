@@ -42,6 +42,33 @@
     (flet ((reject (value)
              (assert (handler-case (progn (validate-expansion w value) nil)
                        (error () t)))))
+      ;; Shared CL syntax is admitted by symbol, not by host package.
+      (validate-expansion w 'quote)
+      (reject 'cl:most-positive-fixnum)
+      ;; Recheck the live package mapping on every expansion.
+      (let* ((symbol (standard-name s "TYPEP"))
+             (package (symbol-package symbol))
+             (name (gethash package (world-names w))))
+        (unwind-protect
+             (progn
+               (setf (gethash package (world-names w)) nil)
+               (reject symbol))
+          (setf (gethash package (world-names w)) name))
+        (validate-expansion w symbol))
+      ;; A shared subtree can account for many more visits than pairs.
+      ;; The unchecked suffix still needs validation after a revisit.
+      (let ((tree shared))
+        (dotimes (i 32) (setf tree (cons tree tree)))
+        (validate-expansion w tree)
+        (reject (cons tree foreign))
+        (reject (cons tree (vector foreign))))
+      (dolist (n '(127 128 129 4096))
+        (let* ((tail (list 1)) (prefix (make-list n :initial-element 7))
+               (form (nconc prefix tail)))
+          (setf (cdr tail) form)
+          (validate-expansion w form)
+          (setf (car tail) foreign)
+          (reject form)))
       (reject (cons shared foreign))
       (reject (vector foreign))
       (reject (list (make-hash-table)))

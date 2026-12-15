@@ -841,6 +841,19 @@ egcl-fiber:*pinned-blocking-action*
 """)
     assert output[-1] == "(T 0 NIL 270 NIL T 299 2401)", output
 
+    # Exercise both the recursive CAR and iterative CDR paths in the
+    # resident compiler, then share that cycle across a deep graph.
+    output = run("""(in-package :egcl.xc)
+(let* ((w (session-world (resident-session))) (pair (cons 7 8)) (tree pair))
+  (setf (car pair) pair)
+  (validate-expansion w pair)
+  (setf (cdr pair) pair)
+  (dotimes (i 32) (setq tree (cons tree tree)))
+  (validate-expansion w tree)
+  (and (eq (car pair) pair) (eq (cdr pair) pair) (eq (car tree) (cdr tree))))
+""")
+    assert output[-1] == "T", output
+
     # Check the exact EMG1 payload across the inline cutoff and copy
     # boundaries, including the prefix already written before growth.
     output = run("""(in-package :egcl.xc)

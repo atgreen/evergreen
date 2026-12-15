@@ -3530,3 +3530,61 @@ branches of the encoder. Building the graphs took another 165 ms.
 The largest measured phase was LOWER-SEED at 1039 ms, followed by
 the rest of PROCESS-SOURCE at 552 ms and T1 emission at 518 ms plus
 108 ms finishing objects. These diagnostic runs include timer overhead.
+
+### Checking expanded syntax before Core lowering
+
+SBCL [dispatches variable references and combinations separately](https://github.com/sbcl/sbcl/blob/sbcl-2.6.10/src/compiler/ir1tran.lisp#L630-L645).
+EGCL additionally validates each changed expansion against the target
+environment. At 01ef62175, even a small expansion created a hash
+table and registered every pair. The revised checker spends its first
+128 pair visits without hashing. All branches share this counter, so
+a cycle or a tree with shared branches can cause at most 128 visits
+before the ordinary EQ check starts. Unusual literals still take the
+full graph path from the root.
+
+During validation, a registered home package suffices. Otherwise
+SYMBOL-HOME still checks individual exceptions such as shared host
+syntax. Each visit uses the current package mapping. Serialization
+continues to resolve individual spelling overrides first.
+
+The prefix-only experiment kept the old symbol branch. On CPU 3
+[11 triples](expansion-prefix.csv) with babel_compare.py BEFORE PREFIX
+gave a clean ratio of 1.068 (1.030–1.113) during concurrent builds.
+[A repeat](expansion-prefix-repeat.csv) without competing builds used
+21 pairs in Python Random(2026) order, sampling before and after
+without replacement for each pair. It gave 0.998 (0.925–1.030) clean
+and 1.018 (1.0002–1.295) cached. The prefix alone did not establish
+a Babel improvement.
+
+For the combined change, [five diagnostic pairs](expansion-phases.csv)
+used the disposable instrument.py --cpu --request --compiler --lower
+procedure on CPU 5 with Random(2026) ordering and a fresh home per
+request. Median exclusive CPU for 4,824 validations under expansion
+fell from 289 to 200 ms. Another 361 checks fell from 120 to 89 ms.
+GC outside loading increased from 49 to 50 collections in every pair
+and from 269 to 307 ms at the median. The cause remains open in
+eg2-7zbt. Instrumentation changes code layout and timing.
+
+For uninstrumented releases, run compiler_cost.py BEFORE AFTER sbcl
+--loops on CPU 4 with 21 randomized triples. [LOOP compilation](expansion-checks.csv)
+includes writing the file. [Replacing BEFORE with PREFIX](expansion-packages.csv)
+gave a 100-definition paired ratio of 0.995 (0.928–1.008), so this
+workload alone cannot distinguish the incremental package check.
+The compilation and diagnostic runs overlapped other tests.
+
+[Babel](babel-expansion-checks.csv) used babel_compare.py BEFORE AFTER
+--samples 21 on CPU 3 after the other builds finished. Original ports,
+Linux x86-64, medians in ms. All intervals in this section use 10,000
+percentile bootstrap resamples of paired ratios with seed 2026.
+
+| Request | Before | After | SBCL 2.6.10 | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 20 LOOP definitions | 13.50 | 12.64 | 8.00 | 0.923 (0.894–0.943) |
+| 100 LOOP definitions | 60.52 | 54.78 | 36.04 | 0.917 (0.894–0.934) |
+| Clean Babel | 3148 | 3217 | 2149 | 1.000 (0.973–1.063) |
+| Cached Babel | 247 | 246 | 176 | 1.005 (0.970–1.029) |
+
+The paired ratios show a reduction for LOOP compilation. Both Babel
+intervals include 1. All cached requests reused 51 files and the UTF-8
+checks passed. A separate controlled build with sorted mappings matched
+all 51 files outside the build fingerprint.
