@@ -57,3 +57,6 @@
 (get-properties '(a 1 b 2 c 3) '(c b))
 (fill (list 1 2 3) 0)
 (coerce (fill (vector 1 2 3 4) 'x :start 1 :end 3) 'list)
+(macrolet ((literal () '(+ 20 22))) (literal))
+(loop for i from 1 to 4 collect (loop for j from 1 to 4 when (> j i) do (loop-finish) collect j))
+(loop for i from 1 to 5 when (= i 3) do (loop-finish) finally (return i))

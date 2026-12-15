@@ -18,7 +18,9 @@ MEASURE = """(defun measure-file (n)
       (error "Compilation failed"))))"""
 
 
-def sample_text(case, constants=False):
+def sample_text(case, constants=False, loops=False):
+    if loops:
+        return "".join(f"(defun probe-{i} (n) (loop for i below n sum i))\n" for i in range(case))
     if constants:
         return "".join(f"(defconstant +probe-{i}+ {i})\n" for i in range(case))
     if isinstance(case, int):
@@ -30,7 +32,7 @@ def sample_text(case, constants=False):
     return (";" + payload + "\n") * 1024
 
 
-def measure(binary, order, constants=False):
+def measure(binary, order, constants=False, loops=False):
     cmd = [*SBCL, "--eval", "(require :asdf)", "--eval", DRIVER, "--quit"] if binary == "sbcl" else [
         Path(binary).resolve()]
     with tempfile.TemporaryDirectory() as tmp:
@@ -42,7 +44,7 @@ def measure(binary, order, constants=False):
                 source.write_text("(defun warmup (x) (+ x 1))\n")
                 request(p, "(measure-file 1)", "T")
                 for n in order:
-                    source.write_bytes(sample_text(n, constants).encode("utf-8"))
+                    source.write_bytes(sample_text(n, constants, loops).encode("utf-8"))
                     output.unlink()
                     repeats = 10 if n in (0, 1, "empty") else 3
                     ms = request(p, f"(measure-file {repeats})", "T")
@@ -59,6 +61,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", nargs="+", help="paths to EGCL binaries or sbcl")
     parser.add_argument("--pairs", type=int, default=21)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--loops", action="store_true", help="compile extended LOOP forms")
     mode.add_argument("--constants", action="store_true", help="compile integer DEFCONSTANT forms")
     mode.add_argument("--source", action="store_true",
                       help="compile empty and 64 KiB comment files to isolate source costs")
@@ -70,6 +73,6 @@ if __name__ == "__main__":
     for sample in range(args.pairs):
         order = rng.sample(cases, len(cases))
         for i in rng.sample(range(len(args.binary)), len(args.binary)):
-            for row in measure(args.binary[i], order, args.constants):
+            for row in measure(args.binary[i], order, args.constants, args.loops):
                 writer.writerow([sample, i, *row])
             sys.stdout.flush()

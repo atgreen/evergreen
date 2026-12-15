@@ -448,8 +448,19 @@
            ,@(definition-body body))))))
 
 (defun build-expander (s lambda-list body compiler-p &optional env)
-  (let ((form (expander-lambda s lambda-list body compiler-p)))
-    (compile-helper s (second form) (cddr form) env)))
+  ;; Extended LOOP binds LOOP-FINISH to a quoted jump to its own
+  ;; exit tag. A nullary local macro with exactly one quoted form
+  ;; needs only the literal and the usual argument check.
+  (if (and env (not compiler-p) (null lambda-list)
+           (consp body) (null (cdr body))
+           (consp (car body)) (eq (caar body) 'quote)
+           (consp (cdar body)) (null (cddar body)))
+      (let ((value (second (car body))))
+        (lambda (whole environment)
+          (declare (ignore environment))
+          (destructuring-bind () (cdr whole) value)))
+      (let ((form (expander-lambda s lambda-list body compiler-p)))
+        (compile-helper s (second form) (cddr form) env))))
 
 (defun call-name (s form)
   (cond ((not (consp form)) nil)

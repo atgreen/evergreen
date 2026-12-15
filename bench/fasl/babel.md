@@ -3320,3 +3320,50 @@ SBCL. The ABI prefix alone contains 188 integer constants. Three pairs
 in each tier with randomized order (seed 2026) gave median wall times
 of 19.09 to 8.10 seconds in T1 and 21.50 to 9.79 seconds in allocated
 T2. These include starting SBCL and compiling the libraries.
+
+### Local macros returning a quoted form
+
+Extended LOOP introduces a separate LOOP-FINISH binding with a private
+exit tag. When a local macro takes no arguments and its entire body is
+one quoted form, its expander can capture that form and check arity.
+Each binding keeps its own literal. Other macros still use the compiler.
+
+On Linux x86-64 compare a3e9025c1 and the direct expander using
+[compiler_cost.py --loops BEFORE AFTER sbcl](loop-macro-compile.csv)
+on CPU 4. Each definition sums the integers below a supplied limit.
+Binary IDs follow the command line. The table shows medians from 21
+randomized triples, with 10,000 percentile bootstrap resamples of
+paired ratios (seed 2026). Builds and tests overlapped these runs.
+
+| Functions | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| 0 | 0.222 | 0.225 | 0.032 | 1.020 (1.001–1.049) |
+| 1 | 1.311 | 0.993 | 0.576 | 0.787 (0.576–0.811) |
+| 20 | 20.81 | 16.06 | 8.06 | 0.756 (0.744–0.786) |
+| 100 | 98.98 | 72.58 | 37.08 | 0.733 (0.720–0.883) |
+
+In a separate 100-function compile, every native object matched byte
+for byte. The metadata differed. Skipping expander compilation changes
+generated symbol names. Removing numeric suffixes and the corresponding
+name lengths from uninterned symbol records eliminated the differences.
+Fresh processes loaded the files and returned (0 3 4950) from PROBE-0,
+PROBE-45 and PROBE-99 with arguments 0, 3 and 100 respectively.
+
+[Five bootstrap pairs per tier](loop-macro-bootstrap.csv) on CPU 3
+used the same generated ABI prefix and bits.lisp procedure as above.
+Median elapsed time fell from 7.49 to 2.58 seconds in T1 and 9.74 to
+4.71 in allocated T2. In a separate SBCL cross-driver probe, log each
+host COMPILE-HELPER call to stderr while compiling that input for T1.
+Calls fell from 83 to 1. The full 4,614,897-byte native stream matched.
+
+[Babel](babel-loop-macro.csv) used babel_compare.py BEFORE AFTER with
+11 randomized triples on CPU 5 and the original ports. Each request
+checked a UTF-8 round trip and each cached request reused all 51 files.
+
+| Request | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Clean Babel | 3309 | 3488 | 2126 | 1.003 (0.943–1.130) |
+| Cached Babel | 261 | 257 | 181 | 1.002 (0.723–1.021) |
+
+Neither interval establishes a change in Babel time. The effect on
+extended LOOP compilation is much clearer than on these requests.
