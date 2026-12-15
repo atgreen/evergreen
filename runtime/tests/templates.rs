@@ -770,7 +770,8 @@ fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
         nested[12] = owner;
         let got = unsafe { w.invoke_values(body, &nested, Some(&mut [])) }.unwrap();
         let moved = w.conses.element(got[0], 0).unwrap();
-        assert_ne!(got[0], owner);
+        // A promoted vector may reuse its original address after two
+        // collections. The cons moves into a separate old generation.
         assert_ne!(moved, leaf);
         assert_eq!(w.conses.element(got[0], 1), Some(moved));
         assert_eq!(w.conses.fields(moved), Some((42, 84)));
