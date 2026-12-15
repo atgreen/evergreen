@@ -233,4 +233,78 @@ egcl_sync_text:
     blr
     .cfi_endproc
 .size egcl_sync_text,.-egcl_sync_text
+
+// egcl_ffi_call(function, frame): a scalar ELFv2 C call for EGCL-FFI.
+// The frame layout is Frame in code/ffi.rs. The outgoing frame always
+// reserves 32 bytes of linkage, the eight-doubleword register save area
+// the callee may use, and the stack words copied from the frame.
+.p2align 4
+.global egcl_ffi_call
+.type egcl_ffi_call,@function
+egcl_ffi_call:
+    .cfi_startproc
+    mflr 0
+    std 0, 16(1)
+    std 31, -8(1)
+    std 30, -16(1)
+    std 2, 24(1)
+    mr 31, 1
+    .cfi_def_cfa_register 31
+    .cfi_offset 65, 16
+    .cfi_offset 31, -8
+    .cfi_offset 30, -16
+    mr 30, 4
+    mr 12, 3
+    ld 9, 176(30)
+    sldi 10, 9, 3
+    addi 10, 10, 32 + 64 + 16 + 15
+    rldicr 10, 10, 0, 59
+    neg 10, 10
+    stdux 31, 1, 10
+    ld 11, 168(30)
+    li 8, 0
+.Lffi_copy:
+    cmpld 8,9
+    bge 0,.Lffi_ready
+    sldi 7, 8, 3
+    ldx 6, 11, 7
+    addi 7, 7, 96
+    stdx 6, 1, 7
+    addi 8, 8, 1
+    b .Lffi_copy
+.Lffi_ready:
+    lfd 1, 64(30)
+    lfd 2, 72(30)
+    lfd 3, 80(30)
+    lfd 4, 88(30)
+    lfd 5, 96(30)
+    lfd 6, 104(30)
+    lfd 7, 112(30)
+    lfd 8, 120(30)
+    lfd 9, 128(30)
+    lfd 10, 136(30)
+    lfd 11, 144(30)
+    lfd 12, 152(30)
+    lfd 13, 160(30)
+    ld 3, 0(30)
+    ld 4, 8(30)
+    ld 5, 16(30)
+    ld 6, 24(30)
+    ld 7, 32(30)
+    ld 8, 40(30)
+    ld 9, 48(30)
+    ld 10, 56(30)
+    mtctr 12
+    bctrl
+    ld 2, 24(31)
+    std 3, 192(30)
+    stfd 1, 200(30)
+    mr 1, 31
+    ld 30, -16(1)
+    ld 31, -8(1)
+    ld 0, 16(1)
+    mtlr 0
+    blr
+    .cfi_endproc
+.size egcl_ffi_call,.-egcl_ffi_call
 .section .note.GNU-stack,"",@progbits

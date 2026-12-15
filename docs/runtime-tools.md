@@ -229,10 +229,10 @@ extracted file, C compiler or original build directory is required.
 
 Only load trusted code. Library constructors execute with process
 permissions. Environment writes are disabled after native loading begins.
-The current call interface accepts only an exported C function with
-signature `int answer(void)`. The caller must supply the correct ABI.
-The symbol designator is opaque and cannot be used for pointer arithmetic.
-General CFFI calls and unloading are outside this first implementation.
+`FOREIGN-SYMBOL-POINTER` returns an ordinary foreign pointer, and
+`FOREIGN-CALL` takes any scalar signature, as described in
+[the foreign interface](ffi.md). The caller must supply the correct
+signature. Embedded libraries stay loaded for the life of the process.
 
 Run `python3 tests/ffi/embedded.py` for a two-library build, image save,
 input removal and two independent launches.

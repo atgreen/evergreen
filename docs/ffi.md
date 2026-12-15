@@ -2,6 +2,28 @@
 
 Provide the EGCL-FFI package before loading CFFI. Preserve source-level lambda lists and conditions from Evergreen c0926876, lib/boot.lisp lines 5184–5231 and 5417–5446. Reuse the [pinned CFFI backend](https://github.com/atgreen/cffi/tree/ee7e4ea5238efce6ce4be7d6f0f29699884ad791) including src/cffi-egcl.lisp and src/cffi-egcl-fsbv.lisp. Both files exist in the local sibling cffi checkout at the recorded revision. Keep :eg2 as the implementation feature. Extend the fork's unsupported-implementation guard and both ASDF module selectors to recognize :eg2, and exclude cffi-libffi on eg2 in cffi-tests.asd. Avoid globally advertising :egcl, which would select unrelated ports.
 
+## Status
+
+`lisp/ffi.lisp` defines the package in the bundled REPL. The runtime half
+is `runtime/src/code/ffi.rs`, reached through `EGCL-PRIM:FOREIGN-OPERATION`.
+Lisp converts every value to raw bits, so no Lisp object is live during a
+C call.
+
+| Area | State |
+|---|---|
+| Pointers, memory, type sizes | Done. `FOREIGN-ALLOC` blocks carry an identity that is never reused. Accesses through them are range-checked, and use after free or a double free signals `FFI-ERROR`. Pointers read from foreign memory keep only their address. `FOREIGN-FREE` still accepts one when it is the start of a live `FOREIGN-ALLOC` block. It refuses memory that C allocated, as Evergreen does. |
+| Libraries | Done. `dlopen` uses `RTLD_NOW` and `RTLD_GLOBAL`, so default lookups see loaded libraries. Embedded libraries are found first. Handles are reference counted, and the runtime rejects stale ones. |
+| Scalar calls | Done for x86-64 System V, AAPCS64 (Linux and Android), ELFv2 and s390x. Each target has one fixed trampoline that loads registers from a frame and copies stack words, with no JIT. Variadic tails promote float to double. |
+| `WITH-POINTER-TO-VECTOR-DATA` | The body works on a foreign copy that is written back on every exit. Pinned storage is eg2-6i0.3. |
+| `FOREIGN-CALL-BUFFERED`, aggregates | Signals `FFI-ERROR` (eg2-6i0.2). |
+| Callbacks | Signals `FFI-ERROR` (eg2-6i0.4). |
+
+A foreign call runs on the calling thread inside a runtime helper, like a
+blocking read. Run `make test-ffi` for the C fixtures. Set `EGCL`, `CC`
+and `QEMU_LD_PREFIX` to run `tests/ffi/scalars.py` against a cross build.
+Fedora's cross compilers need `-nostdlib` in `CC`, since the fixture
+calls no C library functions and they cannot find libatomic.
+
 ## Required public surface
 
 | Group | Contract |

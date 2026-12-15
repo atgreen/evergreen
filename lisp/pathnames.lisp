@@ -458,19 +458,14 @@
     (%library-reply (%embedded-library (fourth row) name))
     (copy-seq name)))
 
-(defun %load-foreign-library (name)
+(defun %embedded-foreign-library-p (name)
+  (if (%find-library name) t nil))
+
+;; EGCL-FFI:LOAD-FOREIGN-LIBRARY tries the image first. Return the name
+;; the runtime knows the loaded library by, or NIL when none is embedded.
+(defun %load-embedded-library (name)
   (let ((row (%find-library name)))
-    (unless row (error "No embedded library named ~A" name))
-    (%load-library-row row nil)))
-
-(defun %foreign-symbol-pointer (name library)
-  (%library-reply (%embedded-library library name nil))
-  (cons library name))
-
-(defun %foreign-call (pointer result types arguments)
-  (unless (and (consp pointer) (eq result :int) (null types) (null arguments))
-    (error "Embedded call requires an int(void) function"))
-  (values (parse-integer (%library-reply (%embedded-library (car pointer) (cdr pointer) t)))))
+    (when row (%load-library-row row nil))))
 
 #+egcl
 (defun %delete-file (designator)

@@ -153,6 +153,9 @@ pub(super) unsafe extern "C" fn access(
             }
         };
     }
+    if mode == 35 {
+        return unsafe { super::ffi::operation(exec, args) };
+    }
     if mode == 33 {
         return unsafe { super::team::operation(exec, args) };
     }
@@ -228,9 +231,6 @@ pub(super) unsafe extern "C" fn access(
                 .octet_slice(*data)
                 .zip(text(*key))
                 .map(|(bytes, name)| super::embedded::load(&name, bytes).map(|_| String::new())),
-            [key, symbol, invoke] => text(*key).zip(text(*symbol)).map(|(name, symbol)| {
-                super::embedded::symbol(&name, &symbol, *invoke != exec.nil).map(|n| n.to_string())
-            }),
             _ => None,
         };
         let reply = match result {

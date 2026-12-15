@@ -279,21 +279,12 @@ pub(super) fn load(name: &str, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-// The CLI trusts the application and the declared C signature. Retain
-// library and symbol names on the Lisp side, never raw pointers in images.
-pub(super) fn symbol(name: &str, symbol: &str, invoke: bool) -> Result<i32, String> {
-    let key = CString::new(symbol).map_err(|_| "NUL in symbol name")?;
+/// The address of SYMBOL in the embedded library loaded as NAME, for
+/// EGCL-FFI:FOREIGN-SYMBOL-POINTER.
+pub(super) fn address(name: &str, symbol: &str) -> Option<usize> {
+    let key = CString::new(symbol).ok()?;
     LIBRARIES.with_borrow(|libs| {
-        let library = libs.get(name).ok_or("Library is not loaded")?;
-        let ptr = unsafe { dlsym(library.handle, key.as_ptr()) };
-        if ptr.is_null() {
-            return Err(error());
-        }
-        if !invoke {
-            return Ok(0);
-        }
-        let function =
-            unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> i32>(ptr) };
-        Ok(unsafe { function() })
+        let library = libs.get(name)?;
+        Some(unsafe { dlsym(library.handle, key.as_ptr()) } as usize).filter(|&p| p != 0)
     })
 }

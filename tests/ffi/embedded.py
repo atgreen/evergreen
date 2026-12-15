@@ -58,6 +58,11 @@ int answer(void) {
         assert result.returncode == 0 and not result.stderr, result
         return result.stdout
 
+    # The cold image lacks the bundled EGCL-FFI definitions, so compile
+    # them with the fixture. The bundled REPL cannot save yet (eg2-tn4n).
+    (work / "fixture.lisp").write_text((root / "lisp/ffi.lisp").read_text()
+                                       + "\n(in-package :cl-user)\n"
+                                       + (work / "fixture.lisp").read_text())
     run(root / "target/release/egcl", "--cold-file", root / "build/compiler.cold", "fixture.lisp")
     for name in ["fixture.lisp", "libegclmain.so", "libegcldep.so"]:
         (work / name).unlink()

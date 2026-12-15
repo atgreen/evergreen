@@ -54,6 +54,8 @@ jobs:
           python3 tests/asdf/repl.py
           python3 tests/asdf/arrays.py
           python3 tests/asdf/diagnostics.py
+          python3 tests/ffi/scalars.py
+          python3 tests/ffi/embedded.py
 
       - name: Exercise live promotion, OSR and deoptimization
         run: |

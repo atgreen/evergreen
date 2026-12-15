@@ -5,6 +5,7 @@
 mod bridge;
 mod control;
 mod embedded;
+mod ffi;
 mod environment;
 mod events;
 mod files;
