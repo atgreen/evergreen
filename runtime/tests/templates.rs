@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_borrowed_buffers(&files);
     check_inline_recovery(&files);
     check_grouped_inline(&files, "GROUP-INLINE", 4);
     check_grouped_inline(&files, "GROUP-VECTOR", 2);
@@ -712,6 +713,35 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
     }
 }
 
+fn check_borrowed_buffers(files: &HashMap<String, Vec<u8>>) {
+    for (name, expected) in [("WIDE", (0x1f332 << 4) | 9), ("BYTES", 510), ("BITS", 2)] {
+        let mut w = Window::reserve(2).unwrap();
+        let reader = w
+            .install(verify(&files[&format!("{name}-READ")]).unwrap())
+            .unwrap();
+        w.bind(0, reader).unwrap();
+        let caller = w
+            .install(verify(&files[&format!("{name}-CALL")]).unwrap())
+            .unwrap();
+        w.bind(1, caller).unwrap();
+        let obj = verify(&files[name]).unwrap();
+        let mut job = w.begin_compilation(1, caller, &[]).unwrap();
+        w.capture_linked_guards(&mut job, &obj).unwrap();
+        let hot = w.install_compilation(&job, obj).unwrap();
+        w.promote(job, hot).unwrap();
+        let got = unsafe { w.invoke_values(hot, &[], Some(&mut [])) }.unwrap();
+        assert_eq!(got, [expected, expected], "{name}");
+        assert_eq!(w.last_deopts, 0);
+        let escape = w.install(verify(&files["PAIR-ESCAPE"]).unwrap()).unwrap();
+        w.bind(0, escape).unwrap();
+        let result = unsafe { w.invoke_values(hot, &[], Some(&mut [])) }.unwrap();
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(result.len(), 1);
+        let again = unsafe { w.invoke_values(reader, &result, None) }.unwrap();
+        assert_eq!(again, got);
+    }
+}
+
 fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
     for name in ["LOCAL-REST", "LOCAL-REST-T2"] {
         let mut w = Window::with_symbols(1, 1).unwrap();
@@ -731,6 +761,19 @@ fn check_rest_homes(files: &HashMap<String, Vec<u8>>) {
         let got = unsafe { w.invoke_values(body, &args, Some(&mut [])) }.unwrap();
         assert_ne!(got[0], args[12]);
         assert_eq!(w.conses.fields(got[0]), Some((24, 22)));
+
+        // The last argument is the first cell built. Its nested references
+        // must survive every subsequent poll without any external roots.
+        let leaf = w.conses.cons(42, 84).unwrap();
+        let owner = w.conses.vector(2, leaf).unwrap();
+        let mut nested = [0; 13];
+        nested[12] = owner;
+        let got = unsafe { w.invoke_values(body, &nested, Some(&mut [])) }.unwrap();
+        let moved = w.conses.element(got[0], 0).unwrap();
+        assert_ne!(got[0], owner);
+        assert_ne!(moved, leaf);
+        assert_eq!(w.conses.element(got[0], 1), Some(moved));
+        assert_eq!(w.conses.fields(moved), Some((42, 84)));
     }
 }
 

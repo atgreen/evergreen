@@ -313,7 +313,13 @@ reader. A single result can use a field directly. For multiple results
 or NOTINLINE, push the elements in reverse order, the tagged length
 and the normal header. Pad odd lengths before pushing any elements.
 The tagged address remains valid only through the proven leaf call.
-Strings and specialized vectors have no stack representation here.
+For constant valid initializers, this path can also lend up to 32 bytes
+of raw payload, enough for eight 32-bit characters, 32 octets or 256
+bits. AREF works for all three and CHAR or SCHAR for strings. The leaf
+must prove each index valid and cannot poll. Padding and the raw payload
+stay outside the tagged homes. A single projected element can reuse the
+initial value directly. If the reader changes, resume T1 at the original
+constructor, including its normal allocator and checks.
 
 The x86-64 assigned body of NESTED-FIELDS shrank from 993 to 203 bytes
 relative to 924c8b657. A disposable instrumented release counted vector

@@ -347,6 +347,29 @@
       (save-body (pathname (second sb-ext:*posix-argv*)) "LOCAL-REST-T2"
                  (emit-assigned-x64 (build-assigned-machine core 1 1) :stack-rest-site site)))))
 
+(loop for (name mode width fill access) in '(("WIDE" :string 7 #x1f332 :schar)
+                                              ("BYTES" :octets 27 255 :aref)
+                                              ("BITS" :bits 129 1 :aref))
+      for read = (test-core 1 5
+                   `((1 :constant 1 0) (2 ,access 2 0 1)
+                     (3 :constant 3 ,(1- width)) (4 ,access 4 0 3) (5 :return 2 4)))
+      for wrapper = (test-core 0 4
+                      `((1 :constant 0 ,width) (2 :copy 1 0)
+                        (3 ,(if (eq mode :string) :character :constant) 2 ,fill)
+                        (4 :poll) (5 :vector-call 3 ,mode 1 2) (6 :forward-call nil 0 3)))
+      do (egcl.abi::save-test (concatenate 'string name "-READ") 1 1 1 5
+                             (core-function-operations read))
+         (egcl.abi::save-test (concatenate 'string name "-CALL") 2 1 0 4
+                             (core-function-operations wrapper))
+         (save-body (pathname (second sb-ext:*posix-argv*)) name
+                    (guarded-aggregate-reader wrapper 2
+                      (lambda (id rev) (assert (= id rev 1)) read))))
+(dolist (spec '((:octets 4 256) (:octets 33 0) (:string 2 42) (:bits 1 2)))
+  (destructuring-bind (kind n value) spec
+    (let* ((op (list 3 :vector-call 2 kind 0 1))
+           (ops (list (list 1 :constant 0 n) (list 2 :constant 1 value) op)))
+      (assert (null (packed-reader-shape ops op 3))))))
+
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)

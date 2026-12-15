@@ -891,7 +891,28 @@
                         (mapcar (lambda (i) (cdr (assoc i fields))) (cddr op)))))
           (otherwise (return nil)))))))
 
-(defun vector-reader-summary (core width)
+(defun packed-reader-shape (ops allocation homes)
+  ;; Only literal sizes and validated literal fills can bypass all
+  ;; constructor errors. Track copies at the point they occur.
+  (let ((facts (make-array homes :initial-element nil))
+        (mode (fourth allocation)))
+    (dolist (op ops)
+      (when (eq op allocation) (return))
+      (case (second op)
+        (:copy (setf (aref facts (third op)) (aref facts (fourth op))))
+        (:nil (setf (aref facts (third op)) nil))
+        ((:constant :character) (setf (aref facts (third op)) op))))
+    (let* ((size (aref facts (fifth allocation)))
+           (fill (aref facts (sixth allocation)))
+           (n (fourth size)) (value (fourth fill)))
+      (when (and (eq :constant (second size)) (plusp n)
+                 (case mode
+                   (:string (and (<= n 8) (eq :character (second fill))))
+                   (:octets (and (<= n 32) (eq :constant (second fill)) (<= 0 value 255)))
+                   (:bits (and (<= n 256) (eq :constant (second fill)) (<= 0 value 1)))))
+        (list mode n value)))))
+
+(defun vector-reader-summary (core width &optional shape)
   ;; Each home denotes the borrowed owner, a constant subscript or a
   ;; projected field number. Only the last may leave the function.
   (when (and core (eql 1 (core-function-arity core))
@@ -902,19 +923,24 @@
         (case (second op)
           (:copy (setf (aref facts (third op)) (aref facts (fourth op))))
           (:constant (setf (aref facts (third op)) (list (fourth op))))
-          (:svref
+          ((:svref :aref :char :schar)
+           (unless (case (second op)
+                     (:svref (null shape))
+                     ((:char :schar) (eq (first shape) :string))
+                     (:aref t))
+             (return nil))
            (let ((index (aref facts (fifth op))))
              (unless (and (eq :owner (aref facts (fourth op))) (consp index)
                           (<= 0 (car index)) (< (car index) width))
                (return nil))
-             (setf (aref facts (third op)) (car index))))
+             (setf (aref facts (third op)) (if shape 1 (car index)))))
           (:return
            (let ((results (mapcar (lambda (h) (aref facts h)) (cddr op))))
              (return (and (null more) (<= 1 (length results) 3)
                           (every #'integerp results) results))))
           (otherwise (return nil)))))))
 
-(defun emit-aggregate-reader (core definition allocation call fields collecting)
+(defun emit-aggregate-reader (core definition allocation call fields collecting shape)
   (let* ((site (first allocation)) (slot (fourth call))
          (borrow (or collecting (cdr fields) (member (first call) (core-function-notinline core))))
          (inputs (if (eq :cons (second allocation)) (cdddr allocation) (cddddr allocation)))
@@ -966,26 +992,31 @@
         (emit-assigned-x64 machine :inline-encoder #'guard
                            :borrow-aggregate (when borrow
                                                (cons (core-function-homes core)
-                                                     (if collecting :rooted-cons (second allocation)))))))))
+                                                     (or shape (if collecting :rooted-cons (second allocation))))))))))
 
 (defun guarded-aggregate-reader (core definition resolve)
   ;; Only fixed-arity wrappers ending in a single global call. Prove
   ;; that all intervening copies transfer the same fresh object.
   (unless (or (core-function-minimum core) (core-function-rest-p core))
-    (let (allocation aliases)
+    (let (allocation aliases shape)
       (loop for (op . more) on (core-function-operations core) do
         (case (second op)
           ((:cons :vector-call)
-           (when (or allocation
-                     (and (eq (second op) :vector-call)
-                          (not (and (eq (fourth op) :elements) (<= 1 (length (cddddr op)) 6)))))
-             (return nil))
+           (when allocation (return nil))
+           (when (eq (second op) :vector-call)
+             (case (fourth op)
+               (:elements (unless (<= 1 (length (cddddr op)) 6) (return nil)))
+               ((:string :octets :bits)
+                (setf shape (packed-reader-shape (core-function-operations core) op
+                                                 (core-function-homes core)))
+                (unless shape (return nil)))
+               (otherwise (return nil))))
            (setf allocation op aliases (list (third op))))
           (:copy
            (when allocation
              (unless (member (fourth op) aliases) (return nil))
              (push (third op) aliases)))
-          ((:poll :nil :constant) (when allocation (return nil)))
+          ((:poll :nil :constant :character) (when allocation (return nil)))
           ((:call :save-call :forward-call)
            (return
              (when (and allocation (= (length (cddddr op)) 1)
@@ -999,10 +1030,10 @@
                       (fields (if (eq :cons (second allocation))
                                   (mapcar (lambda (field) (if (eq :car field) 0 1))
                                           (pair-reader-summary reader))
-                                  (vector-reader-summary reader (length (cddddr allocation))))))
+                                  (vector-reader-summary reader (or (second shape) (length (cddddr allocation))) shape))))
                  (when (and fields (or (not (eq :call (second op))) (null (cdr fields))))
                    (emit-aggregate-reader core definition allocation op fields
-                                          (find :poll (core-function-operations reader) :key #'second)))))))
+                                          (find :poll (core-function-operations reader) :key #'second) shape))))))
           (otherwise (return nil)))))))
 
 #+egcl

@@ -1399,10 +1399,30 @@
       (emit-heap-cons c id operands exhausted branch poll load store)
       (mark-label c done))))
 
+(defun emit-borrowed-buffer (c shape)
+  ;; As in the heap constructors, simple mutable strings have 32-bit
+  ;; lanes. Round physical storage up to a pair of words. The checked
+  ;; reader cannot poll, so raw payload words never enter a root map.
+  (destructuring-bind (mode n value) shape
+    (let* ((lanes (ecase mode (:string 2) (:octets 8) (:bits 64)))
+           (layout (ecase mode (:string +string-layout+) (:octets +octet-vector-layout+)
+                               (:bits +bit-vector-layout+)))
+           (words (ceiling n lanes)))
+      (octets c #x48 #xb8)
+      (ecase mode
+        (:string (little c value 4) (little c value 4))
+        (:octets (dotimes (i 8) (octets c value)))
+        (:bits (little c (- value) 8)))
+      (dotimes (i (+ words (mod words 2))) (octets c #x50))
+      (octets c #x57 #x48 #xb8) ; tagged length in RDI
+      (little c (logior layout (ash (+ words 2) +size-shift+)) 8)
+      (octets c #x50 #x48 #x8d #x7c #x24 +heap-tag+))))
+
 (defun emit-borrowed-argument (c kind width args)
   ;; The checked reader cannot mutate or retain its argument. RSP is
   ;; restored by the mapped call. Keep 16-byte alignment for odd lengths.
-  (ecase kind
+  (ecase (if (consp kind) :packed kind)
+    (:packed (emit-borrowed-buffer c kind))
     (:rooted-cons
      ;; RSP is the aligned bottom of the fixed frame. The walker updates
      ;; the fields in place even while the callee holds the tagged address.
