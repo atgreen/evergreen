@@ -1651,9 +1651,41 @@ The fast path does no floating-point conversion or heap allocation.
 On a failed check the cold recipe uses the ordinary constructor and
 its error path. A changed reader can observe a real double with the
 original sign and NaN payload. Two references to one virtual double
-reuse one reconstructed object. This optimization covers binary64
-construction and projection. General arithmetic still uses its
-existing numeric paths.
+reuse one reconstructed object.
+
+### Double arithmetic and multiple values on x86-64
+
+For a fixed-arity function, T2 can lower a pure prefix of up to seven
+Core additions, subtractions, rational products or rational divisions
+to scalar SSE2. Named calls such as a redefinable `*` stay calls.
+For example, in
+
+```lisp
+(defun combine (x y)
+  (let ((z (+ x y)))
+    (values (+ z x) z z)))
+```
+
+the second addition reads the first result directly from an XMM
+register. Each operation rounds separately and checks for a nonfinite
+result. A failed type or result check runs the original prefix with
+its original failure handlers. This is a local branch before any
+visible effect. Neither calls nor packet operations are replayed.
+
+A short straight-line suffix (up to 16 operations) can keep an
+unobserved double live as two tagged fixnums across a call, a GC poll
+or a multiple-value bind. Word projections read those fixnums directly.
+An ordinary Lisp argument or return value still needs a box. The first
+such use creates it and later aliases copy it. COMBINE returns three
+values in two boxes. No raw bits appear in a GC map or change the ABI.
+
+A counted DOTIMES loop with one argument accumulator, an invariant
+argument operand and a single arithmetic update can also carry two
+tagged words across its backedge poll. A NIL high word means the
+original home holds the current object. A zero-trip loop returns that
+object unchanged. A failed update boxes the previous total if needed
+and runs the generic operation for that iteration only. This entry
+optimization does not add OSR entries or handle arbitrary loop bodies.
 
 ### Sharing binding checks within a group on x86-64
 

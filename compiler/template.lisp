@@ -1461,6 +1461,32 @@
        (octets c #x50 #x48 #x8d #x7c #x24 (if instance +instance-tag+ +heap-tag+)))))
   (octets c #xb9 1 0 0 0))
 
+(defun emit-x64-checkpoint (c op id operands transfer branch resume)
+  ;; A probe can request an in-frame transition at a canonical
+  ;; loop header or just after packet publication. No active
+  ;; scratch values or register-only roots may cross this call.
+  (let ((phase (if (eq op :osr-header) :before (first operands))))
+    (when (eq op :osr-header)
+      (mark-label c (first operands))
+      (funcall resume id 3))
+    (let ((done (fresh-label)) (return (fresh-label)))
+      (octets c #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
+      (octets c #x48 #x85 #xc0)
+      (funcall branch #x84 done)
+      (octets c #x4c #x89 #xff #x48 #x89 #xee #x48 #x8d #x15)
+      (reference c (ecase phase (:before 7) (:after-call 8)) return)
+      (octets-2 c #xff #xd0)
+      (mark-label c return)
+      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      (octets c #x48 #x83 #xf8 1)
+      (funcall branch #x84 transfer)
+      (funcall branch #x82 done)
+      (octets c #xff #xe0)
+      (mark-label c done)
+      (when (eq op :osr-header)
+        (octets c #x41 #xbb) (little c (second operands) 4)
+        (when (third operands) (mark-label c (third operands)))))))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery)
@@ -1634,6 +1660,7 @@
                  (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer (numeric-error-label c (fourth operands))))
                  (funcall shuffle :leaf id c #'load-home #'store-home
                           (list op operands bad-list bad-arity bad-number))))
+            (:double-run (funcall shuffle :double-run id c #'load-home #'store-home operands))
             (:inline-keep (assert shuffle))
             (:inline-guard
              (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
@@ -1662,30 +1689,7 @@
                (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
                (store-home dst 0)))
             ((:checkpoint :osr-header)
-             ;; A probe can request an in-frame transition at a canonical
-             ;; loop header or just after packet publication. No active
-             ;; scratch values or register-only roots may cross this call.
-             (let ((phase (if (eq op :osr-header) :before (first operands))))
-               (when (eq op :osr-header)
-                 (mark-label c (first operands))
-                 (resume id 3))
-               (let ((done (fresh-label)) (return (fresh-label)))
-                 (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
-                 (emit #x48 #x85 #xc0)
-                 (branch #x84 done)
-                 (emit #x4c #x89 #xff #x48 #x89 #xee #x48 #x8d #x15)
-                 (reference c (ecase phase (:before 7) (:after-call 8)) return)
-                 (octets-2 c #xff #xd0)
-                 (mark-label c return)
-                 (push (logior #x80000000 (pc c)) (body-code-calls c))
-                 (emit #x48 #x83 #xf8 1)
-                 (branch #x84 transfer)
-                 (branch #x82 done)
-                 (emit #xff #xe0)
-                 (mark-label c done)
-                 (when (eq op :osr-header)
-                   (emit #x41 #xbb) (little c (second operands) 4)
-                   (when (third operands) (mark-label c (third operands)))))))
+             (emit-x64-checkpoint c op id operands transfer #'branch #'resume))
             (:poll
              (let ((resume (fresh-label)))
                (poll resume id)

@@ -115,6 +115,7 @@ fn native_pipeline() {
     check_borrowed_aggregates(&files);
     check_rooted_pair(&files);
     check_rest_homes(&files);
+    check_double_arithmetic(&files);
     check_double_recovery(&files);
     check_live_graph(&files);
     check_graph_exit(&files);
@@ -715,6 +716,135 @@ fn check_grouped_inline(files: &HashMap<String, Vec<u8>>, name: &str, guards: us
         let got = unsafe { w.invoke_values(hot, &[2 * n, root[0], 30], None) }.unwrap();
         assert_eq!(got, [30 - 2 * n, 2 * n, root[0]]);
         assert_eq!(w.last_deopts, 1);
+    }
+}
+
+fn check_double_arithmetic(files: &HashMap<String, Vec<u8>>) {
+    use egcl_runtime::data::double_bits;
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic};
+    let mut w = Window::reserve(1).unwrap();
+    let object = |name: &str| verify(&files[name]).unwrap();
+    let base = w.install(object("F64-CHAIN")).unwrap();
+    let hot = w.install_specialized(object("F64-HOT"), base, &[]).unwrap();
+    let ops = Decoder::new(64, w.text(hot).unwrap(), DecoderOptions::NONE)
+        .into_iter()
+        .map(|i| i.mnemonic())
+        .collect::<Vec<_>>();
+    assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Addsd).count(), 2);
+    for (x, y) in [
+        (1.5, 2.25),
+        (-0.0, -0.0),
+        (f64::from_bits(1), f64::from_bits(2)),
+        (f64::MAX, f64::MAX),
+        (f64::NAN, 1.),
+    ] {
+        let mut run = |id| {
+            let args = [w.conses.double(x).unwrap(), w.conses.double(y).unwrap()];
+            unsafe { w.invoke_values(id, &args, Some(&mut [])) }.map(|values| {
+                assert_eq!(values.len(), 3);
+                assert_eq!(values[1], values[2]);
+                values
+                    .into_iter()
+                    .map(|v| unsafe { double_bits(v) }.unwrap())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(run(hot), run(base));
+    }
+    assert_eq!(
+        unsafe { w.invoke_values(hot, &[4, 6], None) }.unwrap(),
+        [14, 10, 10]
+    );
+    let mut w = Window::reserve(2).unwrap();
+    let poll = w.install(object("F64-POLL")).unwrap();
+    w.bind(0, poll).unwrap();
+    let base = w.install(object("F64-SUM")).unwrap();
+    let hot = w
+        .install_specialized(object("F64-SUM-HOT"), base, &[])
+        .unwrap();
+    for id in [base, hot] {
+        let x = w.conses.double(-0.).unwrap();
+        let y = w.conses.double(0.25).unwrap();
+        let before = w.conses.object_bytes_since_gc();
+        let result = unsafe { w.invoke_values(id, &[64, x, y], None) }.unwrap();
+        assert_eq!(unsafe { double_bits(result[0]) }, Some(8_f64.to_bits()));
+        let bytes = w.conses.object_bytes_since_gc() - before;
+        assert_eq!(bytes, if id == hot { 16 } else { 32 * 16 });
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[0, x, 2], None) }.unwrap(),
+            [x]
+        );
+        assert_eq!(
+            unsafe { w.invoke_values(id, &[10, 4, 6], None) }.unwrap(),
+            [34]
+        );
+        for (n, x, y) in [(32, 1.125, -0.1), (3, -0., -0.), (7, 0., f64::from_bits(1))] {
+            let args = [
+                n * 2,
+                w.conses.double(x).unwrap(),
+                w.conses.double(y).unwrap(),
+            ];
+            let got = unsafe { w.invoke_values(id, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(
+                unsafe { double_bits(got[0]) },
+                Some((0..n).fold(x, |v, _| v + y).to_bits())
+            );
+        }
+    }
+    // The second update overflows after the first one succeeded.
+    let mut overflow = |id| {
+        let y = w.conses.double(f64::MAX).unwrap();
+        let x = w.conses.double(0.).unwrap();
+        unsafe { w.invoke_values(id, &[4, x, y], Some(&mut [])) }.unwrap_err()
+    };
+    assert_eq!(overflow(hot), overflow(base));
+    let base = w.install(object("F64-ACROSS")).unwrap();
+    let hot = w
+        .install_specialized(object("F64-ACROSS-HOT"), base, &[])
+        .unwrap();
+    for id in [base, hot] {
+        for mixed in [false, true] {
+            let x = w.conses.double(1.125).unwrap();
+            let y = if mixed {
+                4
+            } else {
+                w.conses.double(2.).unwrap()
+            };
+            let before = w.conses.object_bytes_since_gc();
+            let got = unsafe { w.invoke_values(id, &[x, y], None) }.unwrap();
+            if !mixed {
+                assert_eq!(
+                    w.conses.object_bytes_since_gc() - before,
+                    if id == hot { 0 } else { 16 }
+                );
+            }
+            let moved = unsafe { w.invoke_values(id, &[x, y], Some(&mut [])) }.unwrap();
+            assert_eq!(moved[..2], got[..2]);
+            let got = moved;
+            let bits = 3.125_f64.to_bits();
+            assert_eq!(
+                got[..2],
+                [(bits as u32 as usize) << 1, (bits as usize >> 32) << 1]
+            );
+            assert_eq!(got[2], got[3]);
+            assert_eq!(unsafe { double_bits(got[2]) }, Some(1.125_f64.to_bits()));
+        }
+    }
+    let base = w.install(object("F64-ESCAPE")).unwrap();
+    let hot = w
+        .install_specialized(object("F64-ESCAPE-HOT"), base, &[])
+        .unwrap();
+    let delta = 2_f64.powi(-27);
+    for id in [base, hot] {
+        for (x, y, z) in [(1. + delta, 1. - delta, 1.), (3., 4., 2.)] {
+            let args = [x, y, z].map(|v| w.conses.double(v).unwrap());
+            let got = unsafe { w.invoke_values(id, &args, Some(&mut [])) }.unwrap();
+            assert_eq!(got, [got[0]; 3]);
+            assert_eq!(
+                unsafe { double_bits(got[0]) },
+                Some(((x * y - z) / z).to_bits())
+            );
+        }
     }
 }
 

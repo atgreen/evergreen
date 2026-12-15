@@ -212,7 +212,7 @@ pub(crate) struct Objects {
     pub(super) dirty: HashSet<(usize, usize)>,
     prefer_old_writes: bool,
     compiler_promotion_budget: Option<usize>,
-    allocated: usize,
+    pub(super) allocated: usize,
     promoted: usize,
     pub string_moves: usize,
 }

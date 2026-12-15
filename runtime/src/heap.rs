@@ -149,6 +149,11 @@ impl ConsSpace {
         i
     }
 
+    /// Managed object allocation since the last collection, excluding conses.
+    pub fn object_bytes_since_gc(&self) -> usize {
+        self.objects.allocated
+    }
+
     pub fn nursery_bytes(&self) -> usize {
         self.next * STRIDE
     }
