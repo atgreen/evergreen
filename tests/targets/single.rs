@@ -67,7 +67,7 @@ pub fn products(w: &mut Window, bodies: &[usize]) {
                     assert_eq!(got, [3, ((x * y) as usize) << 1, args[0], args[1]], "{x} * {y}");
                 } else {
                     // An overflowing product resumes with a bignum.
-                    assert_eq!(value(got[1]), Rat::integer(Int::from_i128(x as i128 * y as i128)));
+                    assert_eq!(value(got[1]), Rat::integer(Int::from_i128(x * y)));
                     assert_eq!(&got[2..], &args[..], "{x} * {y}");
                 }
             }
