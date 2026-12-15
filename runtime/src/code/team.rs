@@ -241,11 +241,24 @@ fn micros() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_micros() as u64
 }
 
+#[inline]
 pub(super) unsafe fn schedule(exec: &mut Execution, fp: usize, pc: usize) -> usize {
-    let team = unsafe { &*exec.team.cast::<Team>() };
+    let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        return 0;
+    };
     if !team.busy() {
         return 0;
     }
+    unsafe { schedule_busy(exec, fp, pc, team) }
+}
+
+#[inline(never)]
+unsafe extern "C" fn schedule_busy(
+    exec: &mut Execution,
+    fp: usize,
+    pc: usize,
+    team: &Team,
+) -> usize {
     exec.poll_requested = true;
     exec.poll = Some(super::poll);
     let now = micros();

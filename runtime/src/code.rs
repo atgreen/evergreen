@@ -537,29 +537,41 @@ struct PollContext<'a> {
 }
 
 unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
-    let status = unsafe { collect_at_poll(exec, fp, pc) };
-    if status == 0 && !unsafe { (*exec).team.is_null() } {
-        return unsafe { team::schedule(&mut *exec, fp, pc) };
+    // Keep the walker and scheduler stack frames off the idle path.
+    // The compiler arms this callback even when only a future inline
+    // allocation might need service.
+    let exec = unsafe { &mut *exec };
+    let context = unsafe { &*exec.context.cast::<PollContext>() };
+    let dispatch = matches!(context.handoff, Some(threads::Handoff::Queued(_)));
+    if dispatch
+        || !context.keep_armed
+        || context.force
+        || context.route.is_some()
+        || exec.cons_next >= exec.cons_end
+        || unsafe { &*exec.heap.cast::<ConsSpace>() }.objects.due()
+    {
+        return unsafe { service_poll(exec, fp, pc, dispatch) };
+    }
+    unsafe { team::schedule(exec, fp, pc) }
+}
+
+#[inline(never)]
+unsafe extern "C" fn service_poll(
+    exec: &mut Execution,
+    fp: usize,
+    pc: usize,
+    dispatch: bool,
+) -> usize {
+    // A handoff or collection can change whether scheduling is needed.
+    let status = unsafe { collect_at_poll(exec, fp, pc, dispatch) };
+    if status == 0 {
+        return unsafe { team::schedule(exec, fp, pc) };
     }
     status
 }
 
-unsafe fn collect_at_poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
-    // Called synchronously from a mapped poll with the adapter's execution.
-    let exec = unsafe { &mut *exec };
+unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: bool) -> usize {
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
-    // The compiler and interactive windows keep the callback armed for inline cons exhaustion.
-    // Ordinary loop polls can return before enumerating frames and roots.
-    let dispatch = matches!(context.handoff, Some(threads::Handoff::Queued(_)));
-    if !dispatch
-        && context.keep_armed
-        && !context.force
-        && context.route.is_none()
-        && exec.cons_next < exec.cons_end
-        && !unsafe { &*exec.heap.cast::<ConsSpace>() }.objects.due()
-    {
-        return 0;
-    }
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let registry = context
             .registry
