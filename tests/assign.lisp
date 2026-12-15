@@ -67,6 +67,27 @@
          (assert (equalp bytes (emit-assigned-x64 machine))))
     (sb-int:unencapsulate 'index-fragments 'linear-control)))
 
+(flet ((branches (high result)
+         (let* ((core (test-core 1 3
+                                 `((1 :symbol 1 0)
+                                   (2 :fixnum-test 2 0 1 -4611686018427387904 ,high)
+                                   (3 :branch-nil 2 miss)
+                                   (4 :return ,result)
+                                   (5 :label miss) (6 :return 0))))
+                (machine (build-assigned-machine core 938 1 :target :x64)))
+           (x64-fixnum-branches (machine-function-cfg machine)
+                                 (schedule-assignment machine)))))
+  ;; A bounded interval still needs a range comparison. Returning the
+  ;; predicate or its truth input keeps the corresponding value live.
+  (assert (null (branches 42 0)))
+  (assert (null (branches 4611686018427387903 2)))
+  (let ((both (branches 4611686018427387903 0))
+        (keep-truth (branches 4611686018427387903 1)))
+    (assert (eq :omit (gethash 1 both)))
+    (assert (eq :omit (gethash 2 both)))
+    (assert (gethash 3 both))
+    (assert (not (and keep-truth (gethash 1 keep-truth))))))
+
 (defun allocation-must-fail (machine plan)
   (assert (handler-case (progn (verify-assignment machine plan) nil) (error () t))))
 

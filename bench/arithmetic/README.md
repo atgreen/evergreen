@@ -1065,3 +1065,20 @@ ordinary runs recorded before the declaration fix. SBCL shrinks
 SUM-DOWN from 115 to 59 bytes, replacing its two generic arithmetic
 calls with LEA instructions and a range check. Propagating the bounds
 in EGCL and removing redundant tag tests remain open.
+
+### Branch directly on the fixnum tag
+
+On top of f705f19e3, the positive SUM-DOWN iteration previously loaded
+T, tested the tag, chose T or NIL and compared that value against the
+NIL slot. The assigned x86-64 code now emits `test bl,1` and `jne`
+to the generic predicate path. The Boolean is dead after the branch.
+A bounded test, live predicate or intervening register shuffle keeps
+the general sequence.
+
+With the same setup and `--iterations 4000000`, SUM-DOWN shrank
+from 990 to 957 bytes. T1 stayed at 1138 bytes. Across 15 paired
+rounds, offset 0 went from 450.3 to 400.3 ms (median paired ratio
+0.890, bootstrap 95% interval [0.793, 0.897]). At offset 16 the
+medians were 447.4 and 393.3 ms (0.879 [0.801, 0.891]). SUM-JUMP
+shrank from 923 to 890 bytes with ratios 0.893 and 0.902. All
+four million sums returned a total of 20200000000 per sample.

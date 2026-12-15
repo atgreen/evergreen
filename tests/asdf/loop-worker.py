@@ -154,6 +154,9 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         if i == header:
             break
     assert i == header and not any(op.startswith("call") for op in hot), hot
+    # A full-width FIXNUM test branches on its tag. A materialized
+    # predicate would compare against the NIL slot in the execution.
+    assert not any("0x20(%r15)" in op for op in hot), hot
     assert any(op.startswith("sub ") for op in hot), hot
     assert any(op.startswith("add ") for op in hot), hot
     check_leaf(leaf, work)
