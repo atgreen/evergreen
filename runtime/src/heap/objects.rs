@@ -218,20 +218,49 @@ impl Owners {
     }
 }
 
-// Native code marks by physical slot address. Owned and mapped objects
-// need not be contiguous. Collisions cause extra scans, never lost edges.
-// Only old owners need a reverse index. Each entry identifies an existing
-// logical card, so the normal scanner still excludes headers and raw tails.
+// Native marks wrap every GiB. Group the reverse index into sparse MiB
+// ranges of the *masked* address space. Multiple real ranges may alias.
+const REGION_CARDS: usize = 1024;
+const CARD_WORDS: usize = (1 << crate::abi::SLOT_CARD_SHIFT) / size_of::<usize>();
+const _: () = assert!(CARD_WORDS == 2 * WORDS_PER_CARD);
+
+// One physical card intersects at most three object-relative cards.
+// The size field limits each object to u32::MAX words, so its first
+// logical card number and two bits of span length fit together in u32.
+struct CardSpan {
+    owner: u32,
+    span: u32,
+    next: u32,
+}
+
+struct CardRegion {
+    heads: [u32; REGION_CARDS],
+    entries: Vec<CardSpan>,
+}
+
+impl CardRegion {
+    fn new() -> Self {
+        Self {
+            heads: [0; REGION_CARDS],
+            entries: Vec::new(),
+        }
+    }
+}
+
 pub(crate) struct SlotCards {
     marks: Vec<u8>,
-    owners: AddressMap<Vec<(usize, usize)>>,
+    regions: Vec<Option<Box<CardRegion>>>,
+    // Keep indexing lossless even if an ordinal or link exceeds 32 bits.
+    wide: Vec<(usize, usize, usize)>,
 }
 
 impl Default for SlotCards {
     fn default() -> Self {
+        let count = crate::abi::SLOT_CARD_MASK as usize + 1;
         Self {
-            marks: vec![0; crate::abi::SLOT_CARD_MASK as usize + 1],
-            owners: AddressMap::default(),
+            marks: vec![0; count],
+            regions: (0..count.div_ceil(REGION_CARDS)).map(|_| None).collect(),
+            wide: Vec::new(),
         }
     }
 }
@@ -241,6 +270,32 @@ impl SlotCards {
     // share it under the same single-mutator handoff as the object payload.
     pub(crate) fn base(&mut self) -> *mut u8 {
         self.marks.as_mut_ptr()
+    }
+
+    fn reset_index(&mut self) {
+        // Preserve pending marks. Sweeping may have renumbered every owner.
+        self.regions.fill_with(|| None);
+        self.wide.clear();
+    }
+
+    fn add(&mut self, page: usize, ordinal: usize, first: usize, last: usize) {
+        let region =
+            self.regions[page / REGION_CARDS].get_or_insert_with(|| Box::new(CardRegion::new()));
+        let head = &mut region.heads[page % REGION_CARDS];
+        let (Ok(owner), Ok(link)) = (
+            u32::try_from(ordinal),
+            u32::try_from(region.entries.len() + 1),
+        ) else {
+            self.wide.extend((first..=last).map(|c| (page, ordinal, c)));
+            return;
+        };
+        debug_assert!(last - first <= 2 && first <= (u32::MAX >> 2) as usize);
+        region.entries.push(CardSpan {
+            owner,
+            span: ((first as u32) << 2) | (last - first) as u32,
+            next: *head,
+        });
+        *head = link;
     }
 
     pub(super) fn register(&mut self, ordinal: usize, obj: &Object) {
@@ -253,19 +308,19 @@ impl SlotCards {
         {
             return;
         }
-        let owner = obj.tagged();
-        let base = owner & !(TAG_MASK as usize);
+        let base = obj.tagged() & !(TAG_MASK as usize);
         let mut range = obj.bounds();
         while range.start < range.end {
-            let card = range.start / WORDS_PER_CARD;
-            let end = range.end.min((card + 1) * WORDS_PER_CARD);
-            let physical = |i: usize| (base + i * size_of::<usize>()) >> SLOT_CARD_SHIFT;
-            for page in physical(range.start)..=physical(end - 1) {
-                self.owners
-                    .entry(page & SLOT_CARD_MASK as usize)
-                    .or_default()
-                    .push((ordinal, card));
-            }
+            let addr = base + range.start * size_of::<usize>();
+            let page = (addr >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
+            let remaining = CARD_WORDS - (addr / size_of::<usize>()) % CARD_WORDS;
+            let end = range.end.min(range.start + remaining);
+            self.add(
+                page,
+                ordinal,
+                range.start / WORDS_PER_CARD,
+                (end - 1) / WORDS_PER_CARD,
+            );
             range.start = end;
         }
     }
@@ -273,6 +328,11 @@ impl SlotCards {
     pub(super) fn drain(&mut self, dirty: &mut Vec<(usize, usize)>) {
         // Test eight bytes at once. A logical card can overlap two physical
         // cards or already be remembered by a Rust store or an earlier GC.
+        for &(page, owner, card) in &self.wide {
+            if self.marks[page] != 0 {
+                dirty.push((owner, card));
+            }
+        }
         for (i, chunk) in self.marks.as_chunks_mut::<8>().0.iter_mut().enumerate() {
             let mut bits = u64::from_le_bytes(*chunk);
             if bits == 0 {
@@ -281,8 +341,16 @@ impl SlotCards {
             *chunk = [0; 8];
             while bits != 0 {
                 let byte = bits.trailing_zeros() as usize / 8;
-                if let Some(owners) = self.owners.get(&(i * 8 + byte)) {
-                    dirty.extend(owners.iter().copied());
+                let page = i * 8 + byte;
+                if let Some(region) = &self.regions[page / REGION_CARDS] {
+                    let mut link = region.heads[page % REGION_CARDS];
+                    while link != 0 {
+                        let entry = &region.entries[link as usize - 1];
+                        let first = (entry.span >> 2) as usize;
+                        let last = first + (entry.span & 3) as usize;
+                        dirty.extend((first..=last).map(|card| (entry.owner as usize, card)));
+                        link = entry.next;
+                    }
                 }
                 bits &= bits - 1;
             }
@@ -942,7 +1010,7 @@ impl Objects {
         // Compaction changes owner ordinals. Rebuild both indexes before
         // resolving pending physical marks against the remaining objects.
         self.old.index.clear();
-        self.slot_cards.owners.clear();
+        self.slot_cards.reset_index();
         for (i, obj) in self.old.owners.iter().enumerate() {
             self.old.index.insert(obj.tagged(), i);
             self.slot_cards.register(i, obj);
@@ -1084,6 +1152,114 @@ mod tests {
     use super::{super::ConsSpace, Object};
 
     #[test]
+    #[ignore = "manual old-generation card coverage and pause measurement"]
+    fn measure_old_card_pauses() {
+        use crate::abi::{SLOT_CARD_MASK, SLOT_CARD_SHIFT};
+        use std::time::Instant;
+
+        let mut heap = ConsSpace::new(1024);
+        heap.objects.configure_compiler();
+        let mut roots = Vec::new();
+        // 196608 vectors with 512 bytes each, including their headers.
+        for _ in 0..196608 {
+            roots.push(heap.vector(62, 0).unwrap());
+        }
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        let start = Instant::now();
+        heap.collect(&mut roots, true).unwrap();
+        let sweep = start.elapsed();
+        let mut pauses = Vec::new();
+        let mut scans = 0;
+        for i in 0..101 {
+            let child = heap.vector(1, 84).unwrap();
+            for &owner in roots.iter().skip(i).step_by(257) {
+                let Object::Slots(words) = heap.objects.old.get_mut(&owner).unwrap() else {
+                    unreachable!()
+                };
+                let slot = &mut words[1].0[0];
+                let addr = std::ptr::from_mut(slot).addr();
+                let card = (addr >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
+                heap.objects.slot_cards.marks[card] = 1;
+                *slot = child;
+            }
+            let start = Instant::now();
+            let report = heap.collect(&mut roots, false).unwrap();
+            pauses.push(start.elapsed());
+            scans += report.scanned_cards;
+            let moved = heap.element(roots[i], 0).unwrap();
+            assert_ne!(moved, child);
+            assert_eq!(heap.element(moved, 0), Some(84));
+        }
+        pauses.sort_unstable();
+        eprintln!(
+            "96 MiB sweep {sweep:?} p50 {:?} p95 {:?} p99 {:?} scans {scans}",
+            pauses[50], pauses[95], pauses[99]
+        );
+    }
+
+    #[test]
+    fn reverse_index_matches_slot_addresses_across_regions() {
+        use crate::abi::{SLOT_CARD_MASK, SLOT_CARD_SHIFT};
+        let mut heap = ConsSpace::new(32);
+        let owner = heap.vector(140_000, 0).unwrap();
+        let Object::Slots(words) = heap.objects.fresh.get(&owner).unwrap() else {
+            unreachable!()
+        };
+        // Independently enumerate each payload word, including partial
+        // cards at the ends of an allocation spanning more than one MiB.
+        let mut expected = std::collections::BTreeMap::new();
+        for i in 2..140_002 {
+            let addr = std::ptr::from_ref(&words[i / 2].0[i % 2]).addr();
+            let page = (addr >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
+            let cards = expected
+                .entry(page)
+                .or_insert_with(std::collections::BTreeSet::new);
+            cards.insert(i / super::WORDS_PER_CARD);
+        }
+        let mut table = super::SlotCards::default();
+        table.register(7, heap.objects.fresh.get(&owner).unwrap());
+        for (page, cards) in expected {
+            table.marks[page] = 1;
+            let mut dirty = Vec::new();
+            table.drain(&mut dirty);
+            assert_eq!(dirty, cards.into_iter().map(|c| (7, c)).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn wide_owner_and_compact_links_share_a_mark() {
+        let mut table = super::SlotCards::default();
+        let wide = u32::MAX as usize + 1;
+        table.add(1023, wide, 2, 4);
+        table.add(1023, 1, 5, 7);
+        table.add(1023, 2, 0, 0);
+        table.add(1024, 3, 1, 1);
+        table.marks[1023] = 1;
+        let mut dirty = Vec::new();
+        table.drain(&mut dirty);
+        dirty.sort_unstable();
+        assert_eq!(
+            dirty,
+            [
+                (1, 5),
+                (1, 6),
+                (1, 7),
+                (2, 0),
+                (wide, 2),
+                (wide, 3),
+                (wide, 4)
+            ]
+        );
+        table.reset_index();
+        table.marks[1023] = 1;
+        dirty.clear();
+        table.drain(&mut dirty);
+        assert!(dirty.is_empty());
+    }
+
+    #[test]
     fn native_marks_cover_physical_boundaries_and_survive_collisions() {
         use crate::abi::{SLOT_CARD_MASK, SLOT_CARD_SHIFT, TAG_MASK};
         let mut heap = ConsSpace::new(32);
@@ -1098,11 +1274,7 @@ mod tests {
         let boundary = (3..400).find(|&w| card(w) != card(w - 1)).unwrap();
         // Force a second old owner into the same masked address bucket.
         let cards = &mut heap.objects.slot_cards;
-        cards
-            .owners
-            .entry(card(boundary))
-            .or_default()
-            .push((heap.objects.old.index[&alias], 0));
+        cards.add(card(boundary), heap.objects.old.index[&alias], 0, 0);
         cards.marks[card(boundary)] = 1;
         cards.marks[card(boundary - 1)] = 1;
         let Object::Slots(words) = heap.objects.old.get_mut(&owner).unwrap() else {
@@ -1130,7 +1302,7 @@ mod tests {
         assert!(heap.objects.dirty.is_empty());
         heap.objects.slot_cards.marks[card(boundary)] = 1;
         heap.collect(&mut [], true).unwrap();
-        assert!(heap.objects.slot_cards.owners.is_empty());
+        assert!(heap.objects.slot_cards.regions.iter().all(Option::is_none));
     }
 
     #[test]

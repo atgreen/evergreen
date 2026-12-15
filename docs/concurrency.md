@@ -1,5 +1,9 @@
 # Native workers, fibers and GC safepoints
 
+The current collector pauses Lisp execution. See the
+[concurrent old-generation marking proposal](concurrent-gc.md)
+for the safety requirements and rollout gates.
+
 ## Evergreen native thread contract
 
 The public target is the 19 exports in Evergreen's `lib/boot.lisp` at
