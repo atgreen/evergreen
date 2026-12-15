@@ -8,6 +8,11 @@
        (prim (lookup-package (session-world s) "EGCL-PRIM"))
        (pin (find-symbol "PINNED-SYMBOL-INDEX" prim))
        (groups (lowering-operators s pin)))
+  (let ((ops (operator-groups-control-operators groups)))
+    (assert (equal ops (mapcar (lambda (name) (standard-name s name))
+                               '("BLOCK" "RETURN-FROM" "TAGBODY" "GO" "PROGV" "CATCH" "THROW"
+                                 "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL"))))
+    (assert (not (member (make-symbol "GO") ops))))
   (setf (session-operator-groups s) groups)
   (assert (eq groups (lowering-operators (copy-session s) pin)))
   (assert (not (eq groups (lowering-operators s (make-symbol "OTHER-PIN")))))

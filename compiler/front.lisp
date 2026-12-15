@@ -353,7 +353,7 @@ slots. Assign each ID before following any edge, including backedges."
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
 (defstruct operator-groups
-  pinned-index require-ops env-ops cell-ops key-ops vector-functions array-operators)
+  pinned-index require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators)
 
 (defun lowering-operators (s pinned-index)
   (let ((groups (session-operator-groups s)))
@@ -415,12 +415,16 @@ slots. Assign each ID before following any edge, including backedges."
          (vector-functions (mapcar (lambda (name) (standard-name s name))
                                    '("VECTORP" "ARRAY-ELEMENT-TYPE" "BIT" "SBIT" "ADJUSTABLE-ARRAY-P" "ARRAY-HAS-FILL-POINTER-P"
                                      "ARRAY-DIMENSIONS" "ARRAY-DISPLACEMENT" "FILL-POINTER" "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTOR-POP")))
+         (control-operators
+           (mapcar (lambda (name) (standard-name s name))
+                   '("BLOCK" "RETURN-FROM" "TAGBODY" "GO" "PROGV" "CATCH" "THROW"
+                     "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
          (array-operators (mapcar (lambda (name) (standard-name s name))
                                   '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF"))))
     (make-operator-groups :pinned-index pinned-index
                           :require-ops require-ops :env-ops env-ops :cell-ops cell-ops
                           :key-ops key-ops :vector-functions vector-functions
-                          :array-operators array-operators)))
+                          :array-operators array-operators :control-operators control-operators)))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
                                       outer-vars outer-blocks outer-tags local-name)
@@ -486,6 +490,7 @@ slots. Assign each ID before following any edge, including backedges."
            (key-ops (operator-groups-key-ops groups))
            (vector-functions (operator-groups-vector-functions groups))
            (array-operators (operator-groups-array-operators groups))
+           (control-operators (operator-groups-control-operators groups))
            (notinline nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
@@ -1124,7 +1129,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (save-expanded (expand-for-core producer env) vars)
                     (new :nth-value saved))))
                ((eq (car x) (standard-name s "MULTIPLE-VALUE-BIND")) (value-binding x vars nil))
-               ((or (control-form-p (car x)) (spread-call-p x))
+               ((or (member (car x) control-operators) (spread-call-p x))
                 (save-expanded x vars)
                 (let ((home (prog1 next (incf next))))
                   (bind-fresh-results (list home))
@@ -1490,10 +1495,6 @@ slots. Assign each ID before following any edge, including backedges."
                      ((and identity (= groups 1)))
                      ((or slot target) (dispatch-packets groups (cdr slot) target))
                      (t (emit :combine-values groups nil)))))
-           (control-form-p (op)
-             (some (lambda (name) (eq op (standard-name s name)))
-                   '("BLOCK" "RETURN-FROM" "TAGBODY" "GO"
-                     "PROGV" "CATCH" "THROW" "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
            (save-tagbody (xs vars)
              (let* ((names (remove-if #'consp xs))
                     (labels (loop repeat (length names) collect (gensym)))
@@ -1769,7 +1770,7 @@ slots. Assign each ID before following any edge, including backedges."
                       (finish-forms (list yes) vars)
                       (emit :label else)
                       (finish-forms (list no) vars))))
-                 ((or (control-form-p op) (spread-call-p form)
+                 ((or (member op control-operators) (spread-call-p form)
                       (computed-call-p form) (result-slot form)
                       (and (member op '(let let*)) (binding-specials (cddr form) (second form))))
                   (save-expanded form vars)
