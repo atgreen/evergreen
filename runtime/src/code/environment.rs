@@ -289,9 +289,9 @@ pub(super) unsafe extern "C" fn access(
                 }
             }
             // Single mutator. The aligned counter is pinned outside GC space.
-            2 => owner
-                .counter
-                .map_or(exec.nil, |p| unsafe { ((*p.as_ptr()).heat as usize) << 1 }),
+            2 => owner.counter.map_or(exec.nil, |p| unsafe {
+                ((*p.as_ptr()).cumulative_heat() as usize) << 1
+            }),
             4 => current.len << 1,
             6 => {
                 if owner.version.baseline.is_none()

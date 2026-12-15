@@ -22,6 +22,20 @@ def run(forms, mode="adaptive", **options):
     return result.stdout.splitlines(), result.stderr.splitlines()
 
 
+# The training input excludes earlier forms and startup. Both public
+# diagnostics and the final log retain all calls across both resets.
+out, log = run("""
+(dotimes (i 8) (asdf:asdf-version))
+(dotimes (i 11) (asdf:asdf-version))
+(egcl-ext:function-invoke-count 'asdf:asdf-version)
+""".lstrip(), mode="", EGCL_PROFILE_WORKLOAD="2")
+rows = [row.split("\t") for row in log if row.endswith('"ASDF/UPGRADE::ASDF-VERSION"')]
+assert [int(r[3]) for r in rows if r[0] == "T1-work"] == [11], rows
+assert [int(r[5]) for r in rows if r[0] == "T1" and r[4] == "entry"] == [int(out[-1])]
+assert int(out[-1]) >= 19
+assert not any(row.startswith(("T2\t", "OSR\t")) for row in log)
+
+
 # A cold session must also be able to join a worker that never loaded
 # its compiler. Compare the same binary with the eager restore control.
 for policy in ("background", "adaptive"):

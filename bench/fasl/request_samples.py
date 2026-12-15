@@ -28,7 +28,9 @@ def record(binary, home, event, adaptive=False, cold=False, training=None, profi
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
 
     if training is not None:
-        cmd[2:2] = ["-g", "--user-callchains"]
+        # Input one checks readiness, two loads Babel, three tests UTF-8.
+        env["EGCL_PROFILE_WORKLOAD"] = "2"
+        cmd[2:2] = ["--quiet", "-g", "--user-callchains"]
     if adaptive or cold or training is not None:
         mapping = home / "live.map"
         mapping.unlink(missing_ok=True)

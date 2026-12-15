@@ -22,7 +22,9 @@ pub struct Site {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Counts {
     pub heat: u32,
-    next: u32,
+    // Entry/backedge templates touch only heat. Their unused sampling
+    // cursor holds retired heat so diagnostics still span all epochs.
+    next_or_prior: u32,
     pub keys: [u64; 4],
     pub hits: [u32; 4],
     pub other: u32,
@@ -32,6 +34,7 @@ pub struct Counts {
 const _: () = {
     assert!(offset_of!(Callable, version) == CALLABLE_VERSION_OFFSET as usize);
     assert!(size_of::<Counts>() == PROFILE_STRIDE as usize);
+    assert!(offset_of!(Counts, next_or_prior) == 4);
     assert!(offset_of!(Counts, keys) == PROFILE_KEYS as usize);
     assert!(offset_of!(Counts, hits) == PROFILE_COUNTS as usize);
     assert!(offset_of!(Counts, other) == PROFILE_OTHER as usize);
@@ -41,7 +44,7 @@ const _: () = {
 impl Site {
     pub(super) fn initial(self) -> Counts {
         Counts {
-            next: 1,
+            next_or_prior: u32::from(hot_threshold(self.kind).is_none()),
             seed: self.definition.rotate_left(5) ^ self.operation ^ self.revision.rotate_left(17),
             ..Counts::default()
         }
@@ -56,7 +59,37 @@ fn hot_threshold(kind: u32) -> Option<u32> {
     }
 }
 
+impl Counts {
+    // Only for unsampled entry and backedge sites.
+    pub(super) fn cumulative_heat(&self) -> u32 {
+        self.next_or_prior.saturating_add(self.heat)
+    }
+
+    fn retire_heat(&mut self) {
+        self.next_or_prior = self.cumulative_heat();
+        self.heat = 0;
+    }
+}
+
 impl Window {
+    /// Quiescent input boundary. Restart both promotion thresholds and
+    /// the generated low-bit checkpoint cadence. Preserve tag feedback.
+    pub fn begin_workload(&mut self) {
+        for (site, &offset) in &self.profiles {
+            if hot_threshold(site.kind).is_some() {
+                // SAFETY: exclusive owner access to a pinned, aligned RW
+                // counter. No references cross a managed invocation.
+                let counts = unsafe { &mut *self.base.as_ptr().add(offset).cast::<Counts>() };
+                if counts.heat != 0 {
+                    counts.retire_heat();
+                }
+            }
+        }
+        if let Some(arena) = &mut self.helpers {
+            arena.code.begin_workload();
+        }
+    }
+
     /// Iterate active counters in definition/revision order. Multiple
     /// loops in one function contribute to the same backedge total.
     pub fn tiering_counts(&self) -> impl Iterator<Item = (Site, u32)> + '_ {
@@ -293,8 +326,36 @@ impl Window {
                 let live = unsafe { &mut *self.base.as_ptr().add(offset).cast::<Counts>() };
                 let mut empty = site.initial();
                 empty.seed = live.seed;
-                (site, std::mem::replace(live, empty))
+                let mut counts = std::mem::replace(live, empty);
+                if hot_threshold(site.kind).is_some() {
+                    counts.heat = counts.cumulative_heat();
+                    counts.next_or_prior = 0;
+                }
+                (site, counts)
             })
             .collect()
     }
+}
+
+#[test]
+fn retiring_workload_heat_preserves_diagnostics_and_sampling_cursor() {
+    let mut site = Site {
+        definition: 1,
+        revision: 1,
+        operation: 0,
+        kind: PROFILE_ENTRY,
+    };
+    for kind in [PROFILE_ENTRY, PROFILE_BACKEDGE] {
+        site.kind = kind;
+        let mut counts = site.initial();
+        counts.heat = u32::MAX - 1;
+        counts.retire_heat();
+        assert_eq!(counts.heat, 0);
+        assert_eq!(counts.cumulative_heat(), u32::MAX - 1);
+        counts.heat = 10;
+        counts.retire_heat();
+        assert_eq!(counts.cumulative_heat(), u32::MAX);
+    }
+    site.kind = PROFILE_TAGS;
+    assert_eq!(site.initial().next_or_prior, 1);
 }

@@ -1042,10 +1042,28 @@ fn execute(
         w.enable_compiler().map_err(load_error)?;
     }
     let mut resident_tiering = None;
+    let mut training_input = None;
     let entry = if let Some(app) = &mut application {
         let start = app.restore(w, count)?;
         if let Some(worker) = app.worker.take() {
             return worker.run(w, &names);
+        }
+        if app.repl
+            && let Ok(value) = env::var("EGCL_PROFILE_WORKLOAD")
+        {
+            if !w.has_profiles()
+                || background
+                || mode.as_deref() == Some("1")
+                || env::var_os("EGCL_FORCE_T2").is_some()
+            {
+                return Err("EGCL_PROFILE_WORKLOAD requires a T1-only profiled REPL".into());
+            }
+            training_input = Some(
+                value
+                    .parse::<std::num::NonZeroUsize>()
+                    .map_err(|_| "EGCL_PROFILE_WORKLOAD needs a positive input number")?
+                    .get(),
+            );
         }
         if app.repl && (background || mode.as_deref() == Some("1")) {
             if env::var_os("EGCL_FORCE_T2").is_some() {
@@ -1106,7 +1124,9 @@ fn execute(
         return Ok(None);
     }
     let mut current = args;
+    let stepped = resident_tiering.is_some() || training_input.is_some();
     let mut repl_step = 1;
+    let mut input_number = 0usize;
     let values = loop {
         let args = current;
         let argv = if cold {
@@ -1125,7 +1145,7 @@ fn execute(
                 }
             }
             input
-        } else if resident_tiering.is_some() {
+        } else if stepped {
             vec![repl_step << 1]
         } else {
             args.iter()
@@ -1198,13 +1218,28 @@ fn execute(
                 w.conses.string_bytes()
             );
         }
-        if let Some(owner) = &mut resident_tiering
-            && matches!(&result, Ok(v) if v.as_slice() == [1 << 1])
-        {
-            // Compiler setup is a one-time burst of internal lookups.
-            // Start live admission with the first user input.
-            if repl_step != 1 {
+        if stepped && matches!(&result, Ok(v) if v.as_slice() == [1 << 1]) {
+            // Setup yields before the first input. Training isolates a
+            // selected complete input without starting a compiler worker.
+            if repl_step == 1 {
+                w.begin_workload();
+            } else if let Some(owner) = &mut resident_tiering {
                 owner.promote(w, &names);
+            } else if let Some(target) = training_input {
+                input_number += 1;
+                if input_number == target {
+                    for (site, heat) in w.tiering_counts() {
+                        if site.kind == egcl_runtime::abi::PROFILE_ENTRY {
+                            let name = &names[site.definition as usize - 1];
+                            eprintln!(
+                                "T1-work\t{}\t{}\t{heat}\t{name:?}",
+                                site.definition, site.revision
+                            );
+                        }
+                    }
+                } else if input_number == target - 1 {
+                    w.begin_workload();
+                }
             }
             repl_step = 2;
             continue;

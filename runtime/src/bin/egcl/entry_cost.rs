@@ -35,8 +35,8 @@ pub(super) struct Entries {
 impl Entries {
     pub(super) fn read(text: &str) -> Result<Self, String> {
         let mut rows = text.lines();
-        if rows.next() != Some("EGCL-ENTRY-1") {
-            return Err("expected EGCL-ENTRY-1 profile".into());
+        if rows.next() != Some("EGCL-ENTRY-2") {
+            return Err("expected EGCL-ENTRY-2 profile, retrain with train_entries.py".into());
         }
         let mut costs = BTreeMap::new();
         for (i, row) in rows.enumerate() {
@@ -145,7 +145,7 @@ impl Entries {
 #[test]
 fn remaining_exclusive_cost_and_worker_delay() {
     let mut queue =
-        Entries::read("EGCL-ENTRY-1\n1\t1\t200000\t5\t500\tA\n2\t1\t100000\t60\t70\tB").unwrap();
+        Entries::read("EGCL-ENTRY-2\n1\t1\t200000\t5\t500\tA\n2\t1\t100000\t60\t70\tB").unwrap();
     let a = LiveRequest {
         definition: 1,
         revision: 1,
@@ -164,5 +164,5 @@ fn remaining_exclusive_cost_and_worker_delay() {
     queue.observe(a, "wrong", 32768, now);
     queue.observe(LiveRequest { revision: 2, ..b }, "B", 32768, now);
     assert_eq!(queue.choose(now, ms), None);
-    assert!(Entries::read("EGCL-ENTRY-1\n1\t1\t50000\t5\t2\tA").is_err());
+    assert!(Entries::read("EGCL-ENTRY-2\n1\t1\t50000\t5\t2\tA").is_err());
 }

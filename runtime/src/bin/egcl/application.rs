@@ -598,7 +598,7 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     // slot. A third, untrained entry may dispatch the most expensive one.
     owner.entries = Some(
         entry_cost::Entries::read(
-            "EGCL-ENTRY-1\n50\t1\t500000\t5\t100\tP::A\n51\t1\t150000\t70\t75\tP::B",
+            "EGCL-ENTRY-2\n50\t1\t500000\t5\t100\tP::A\n51\t1\t150000\t70\t75\tP::B",
         )
         .unwrap(),
     );
