@@ -63,6 +63,7 @@ impl<T> DerefMut for Storage<T> {
 pub(crate) struct Mapping {
     base: usize,
     len: usize,
+    region: bool,
 }
 #[cfg(any(target_os = "linux", target_os = "android"))]
 impl Mapping {
@@ -73,21 +74,32 @@ impl Mapping {
 
     fn map(file: &std::fs::File, prot: i32) -> Result<Arc<Self>, String> {
         use std::os::fd::AsRawFd;
+        let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
+        Self::map_fd(file.as_raw_fd(), len, prot, 2)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn region(len: usize) -> Option<Arc<Self>> {
+        // MAP_PRIVATE | MAP_ANONYMOUS, read/write, never executable.
+        Self::map_fd(-1, len, 3, 0x22).ok()
+    }
+
+    fn map_fd(fd: i32, len: usize, prot: i32, flags: i32) -> Result<Arc<Self>, String> {
         unsafe extern "C" {
             fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64)
             -> *mut u8;
         }
-        let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
         if len == 0 || len > isize::MAX as usize {
             return Err("invalid core size".into());
         }
-        let p = unsafe { mmap(std::ptr::null_mut(), len, prot, 2, file.as_raw_fd(), 0) };
+        let p = unsafe { mmap(std::ptr::null_mut(), len, prot, flags, fd, 0) };
         if p.addr() == usize::MAX || p.is_null() {
             return Err("core mmap failed".into());
         }
         Ok(Arc::new(Self {
             base: p.expose_provenance(),
             len,
+            region: fd == -1,
         }))
     }
     // Safety: every bit pattern is valid for T, ranges are disjoint, and
@@ -139,6 +151,16 @@ impl Drop for Mapping {
         }
         unsafe {
             munmap(self.base as *mut u8, self.len);
+        }
+    }
+}
+
+impl<T> Storage<T> {
+    pub(super) fn region_base(&self) -> Option<usize> {
+        match &self.0 {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            Backing::Mapped { owner, .. } if owner.region => Some(owner.base),
+            _ => None,
         }
     }
 }

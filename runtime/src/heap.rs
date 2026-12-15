@@ -3,6 +3,7 @@
 
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
+mod g1;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) mod image;
 pub(crate) mod objects;
@@ -61,6 +62,7 @@ pub struct PromotionFailure;
 
 pub struct ConsSpace {
     pub(crate) objects: objects::Objects,
+    g1: Option<g1::Collector>,
     nil: Box<Pair>,
     young: Box<[Pair]>,
     spare: Box<[Pair]>,
@@ -86,7 +88,9 @@ pub struct ConsSpace {
 
 impl ConsSpace {
     pub(crate) fn program(cells: usize) -> Self {
-        Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells))
+        let mut heap = Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells));
+        heap.g1 = g1::Collector::configured();
+        heap
     }
 
     pub(crate) fn compiler(minimum: usize) -> Self {
@@ -106,6 +110,7 @@ impl ConsSpace {
         *nil = Pair(address, address);
         Self {
             objects: objects::Objects::default(),
+            g1: None,
             nil,
             young: semispace(capacity),
             spare: semispace(capacity),
@@ -316,7 +321,7 @@ impl ConsSpace {
     /// Both words of an aligned pair lie on the same logical 512-byte card.
     pub fn store(&mut self, v: usize, cdr: bool, new: usize) -> bool {
         let old = self.tenured(v);
-        let young = old.is_some() && self.young_reference(new);
+        let young = old.is_some() && (self.objects.marking || self.young_reference(new));
         let pair = if let Some(i) = old {
             self.old_pair_mut(i)
         } else if let Some(i) = self.nursery(v) {
@@ -339,9 +344,8 @@ impl ConsSpace {
 
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
-    fn sweep(&mut self, roots: &[usize]) -> usize {
-        let mut objects = objects::AddressSet::default();
-        let mut marked = vec![false; self.occupied.len()];
+    fn trace(&self, roots: &[usize], marks: &mut g1::Marks) -> usize {
+        let g1::Marks { objects, marked } = marks;
         let mut seen = vec![false; self.next];
         let mut work = roots.to_vec();
         while let Some(v) = work.pop() {
@@ -365,6 +369,11 @@ impl ConsSpace {
             };
             work.extend([a, d]);
         }
+        seen[..self.survivors].iter().filter(|&&x| x).count()
+    }
+
+    fn reclaim(&mut self, marks: g1::Marks) {
+        let g1::Marks { objects, marked } = marks;
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
         }
@@ -383,7 +392,13 @@ impl ConsSpace {
         let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
         self.objects
             .sweep(&objects, &mut self.hashes, live_cons_bytes);
-        seen[..self.survivors].iter().filter(|&&x| x).count()
+    }
+
+    fn sweep(&mut self, roots: &[usize]) -> usize {
+        let mut marks = g1::Marks::new(self.occupied.len());
+        let needed = self.trace(roots, &mut marks);
+        self.reclaim(marks);
+        needed
     }
 
     pub fn collect(
@@ -391,8 +406,14 @@ impl ConsSpace {
         roots: &mut [usize],
         major: bool,
     ) -> Result<Collection, PromotionFailure> {
+        static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let pause = TRACE
+            .get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some())
+            .then(std::time::Instant::now);
         // No forwarding or root mutation until every possible promotion fits.
-        if major || self.objects.major_due() || self.available() < self.survivors {
+        let forced = major || self.available() < self.survivors;
+        let cycle = self.finish_mark(roots, forced);
+        if forced || (self.g1.is_none() && self.objects.major_due()) {
             let needed = self.sweep(roots);
             if needed > self.available() {
                 return Err(PromotionFailure);
@@ -414,12 +435,15 @@ impl ConsSpace {
                 symbol_moves: 0,
             },
         };
-        for slot in roots {
+        for slot in roots.iter_mut() {
             evacuation.forward_slot(self, slot);
         }
         for i in 0..self.cards.len() {
             if self.cards[i].swap(0, Ordering::Relaxed) == 0 {
                 continue;
+            }
+            if self.objects.marking {
+                self.g1.as_mut().unwrap().cons_cards.insert(i);
             }
             evacuation.stats.scanned_cards += 1;
             for j in i * PER_CARD..((i + 1) * PER_CARD).min(self.occupied.len()) {
@@ -440,6 +464,13 @@ impl ConsSpace {
         self.objects.slot_cards.drain(&mut cards);
         cards.sort_unstable();
         cards.dedup();
+        if self.objects.marking {
+            self.g1
+                .as_mut()
+                .unwrap()
+                .object_cards
+                .extend(cards.iter().copied());
+        }
         for (index, card) in cards {
             evacuation.stats.scanned_cards += 1;
             evacuation.trace_slots(self, &mut old.owners[index], true, Some(card));
@@ -481,7 +512,7 @@ impl ConsSpace {
         });
         evacuation.stats.vector_moves += evacuation.objects.packed_moves;
         self.objects
-            .account_promoted_conses(evacuation.stats.promoted);
+            .account_promoted_conses(evacuation.stats.promoted, self.g1.is_some());
         evacuation.objects.finish(&mut self.objects);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
@@ -489,6 +520,10 @@ impl ConsSpace {
         self.survivors = evacuation.stats.copied;
         self.next = self.survivors;
         evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
+        self.after_minor(roots, cycle, &mut evacuation.stats);
+        if let Some(start) = pause {
+            eprintln!("gc pause_us={}", start.elapsed().as_micros());
+        }
         Ok(evacuation.stats)
     }
 
@@ -525,9 +560,12 @@ impl Evacuation {
     // worklist. That second scan never clears the first scan's mark.
     fn forward_slot(&mut self, h: &mut ConsSpace, slot: &mut usize) -> bool {
         let Some(i) = h.nursery(*slot) else {
-            return self
-                .objects
-                .forward_slot(&mut h.objects, slot, &mut self.work);
+            return self.objects.forward_slot(
+                &mut h.objects,
+                h.g1.as_mut().map(|g| &mut g.arena),
+                slot,
+                &mut self.work,
+            );
         };
         if self.forward[i] != 0 {
             *slot = self.forward[i];
@@ -535,6 +573,10 @@ impl Evacuation {
         }
         let target = if i < h.survivors {
             let j = h.promote(h.young[i]);
+            if h.objects.marking {
+                let key = word(h.old_pair(j));
+                h.g1.as_mut().unwrap().promotions.push(key);
+            }
             self.stats.promoted += 1;
             self.work.push(Destination::Old(j));
             word(h.old_pair(j))
