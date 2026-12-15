@@ -81,7 +81,10 @@ the least significant bits of the first payload word. Round the logical
 size up to words and the allocation stride up to 16 bytes. Empty strings
 occupy two words. Internal EGC1 relocation 9 loads the corresponding root
 from the RW table after the symbol roots. The literal pool lives as long
-as the code window. Generated strings retain layout 5 in the moving
+as the code window. For strings, bit 31 of the size field marks a
+read-only pool literal. The low 31 bits count logical words, including
+the header and length. The loader rebuilds this flag when it packs the
+pool. Generated strings retain layout 5 with the flag clear in the moving
 heap. ARRAY-ELEMENT-TYPE reports CHARACTER regardless of physical
 width. MAKE-STRING accepts computed CHARACTER, BASE-CHAR, STANDARD-CHAR
 and EXTENDED-CHAR designators and upgrades them to CHARACTER.

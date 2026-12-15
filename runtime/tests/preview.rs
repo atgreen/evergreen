@@ -1806,6 +1806,8 @@ fn mutable_strings() {
             "bad-target",
             "bad-index",
             "literal",
+            "latin-literal",
+            "bmp-literal",
         ] {
             call(entry, Err("type error"));
         }

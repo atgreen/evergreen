@@ -851,6 +851,14 @@
   (reference c 0 failure)
   (octets c #x48 #x8b #x52 (- 8 +heap-tag+)))
 
+(defun check-writable-string (c failure)
+  ;; Only layout 5 has 32-bit lanes. Wide literals share that layout
+  ;; but carry the pool flag in the top byte of the size field.
+  (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +string-layout+ #x0f #x85)
+  (reference c 0 failure)
+  (octets c #xf6 #x40 (- 7 +heap-tag+) (ash +literal-string-size+ -24) #x0f #x85)
+  (reference c 0 failure))
+
 (defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical
                                                         svref-slot transfer)
   ;; Both vector layouts have a tagged length. No interior address survives
@@ -873,7 +881,7 @@
         ((:svref :svstore :schar-store) (check-rax-tag c +heap-tag+ failure) (funcall load-index))
         (otherwise (resolve-array-index c load-index failure)))
       (when (member op '(:char-store :schar-store))
-        (check-string-layout c failure)
+        (check-writable-string c failure)
         (index)
         (funcall store-character)
         (return-from emit-vector-access nil))
@@ -892,7 +900,7 @@
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
                  (store-character
-                  (check-string-layout c failure)
+                  (check-writable-string c failure)
                   (index)
                   (funcall store-character)
                   (jump done))
@@ -1118,13 +1126,13 @@
          (emit-vector-access c mode (lambda () (load-input 11 index)) failure
                              :store-character
                              (lambda ()
-                               ;; Preserve the resolved owner and index.
+                               ;; R11 is twice the physical index after displacement.
                                (load-input 2 value)
-                               (octets c #x83 #xe2 +tag-mask+
-                                         #x83 #xfa +character-tag+ #x0f #x85)
+                               (octets c #x89 #xd1 #x83 #xe1 +tag-mask+
+                                       #x83 #xf9 +character-tag+ #x0f #x85)
                                (reference c 0 failure)
-                               (emit-buffer-call c +exec-store-slot+ 1 inputs homes transfer
-                                                 :owner-in-rax t))
+                               ;; Characters have no GC edges. Store one Unicode scalar.
+                               (octets c #xc1 #xea 4 #x42 #x89 #x54 #x58 (- 16 +heap-tag+)))
                              :load-byte (lambda () (load-input 2 value))
                              :store-word
                              (lambda ()

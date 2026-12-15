@@ -302,6 +302,9 @@ impl PackedString {
 
     pub fn filled(len: usize, ch: char) -> Option<Self> {
         let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
+        if logical & LITERAL_STRING_SIZE != 0 {
+            return None;
+        }
         let lane = ch as usize;
         let pair = lane | (lane << 32);
         let blocks = (logical as usize).div_ceil(2);
@@ -316,7 +319,11 @@ impl PackedString {
     }
 
     pub fn set(&mut self, index: usize, ch: char) -> Option<()> {
-        if self.0[0].0[0] as u32 != STRING_LAYOUT || index >= self.0[0].0[1] >> 1 {
+        let h = self.0[0].0[0];
+        if h as u32 != STRING_LAYOUT
+            || (h >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0
+            || index >= self.0[0].0[1] >> 1
+        {
             return None;
         }
         let shift = lane_shift::<32>(index);
@@ -328,17 +335,24 @@ impl PackedString {
     /// Compiled constants cannot be mutated. Pick the smallest width
     /// covering every scalar without introducing surrogate pairs.
     pub fn literal(s: &str) -> Option<Self> {
-        match s.chars().max().unwrap_or_default() as u32 {
+        let mut text = match s.chars().max().unwrap_or_default() as u32 {
             0..=0xff => Self::pack::<8>(s, LATIN1_STRING_LAYOUT),
             0x100..=0xffff => Self::pack::<16>(s, BMP_STRING_LAYOUT),
             _ => Self::new(s),
-        }
+        }?;
+        // Pool strings never enter the moving heap. Mark even wide literals
+        // so native stores can reject them without consulting the owner map.
+        text.0[0].0[0] |= (LITERAL_STRING_SIZE as usize) << SIZE_SHIFT;
+        Some(text)
     }
 
     fn pack<const BITS: usize>(s: &str, layout: u32) -> Option<Self> {
         let len = s.chars().count();
         let per_word = 64 / BITS;
         let logical = u32::try_from(2 + len.div_ceil(per_word)).ok()?;
+        if logical & LITERAL_STRING_SIZE != 0 {
+            return None;
+        }
         let mut storage = vec![Words::default(); (logical as usize).div_ceil(2)].into_boxed_slice();
         storage[0] = Words([header(layout, logical).ok()? as usize, len << 1]);
         for (i, ch) in s.chars().enumerate() {
@@ -441,10 +455,14 @@ mod tests {
         ] {
             for n in 1..=64 {
                 let text = unit.repeat(n);
-                let s = PackedString::literal(&text).unwrap();
+                let mut s = PackedString::literal(&text).unwrap();
+                assert_eq!(s.set(0, 'x'), None);
                 assert_eq!(s.bytes(), 16 + (n * width).next_multiple_of(16));
                 assert_eq!(s.0[0].0[0] as u32, layout);
-                assert_eq!(s.0[0].0[0] >> 32, 2 + (n * width).div_ceil(8));
+                assert_eq!(
+                    s.0[0].0[0] >> 32,
+                    LITERAL_STRING_SIZE as usize | (2 + (n * width).div_ceil(8))
+                );
                 assert_eq!(s.0[0].0[1], n << 1);
                 assert_eq!(s.text(), text);
             }
