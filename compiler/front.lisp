@@ -1115,7 +1115,7 @@ slots. Assign each ID before following any edge, including backedges."
                               (dolist (name names)
                                 (let ((var (assoc name bindings)))
                                   (unless (or var (globally-special-p s name)
-                                              (variable-entry env name))
+                                              (second (variable-entry env name)))
                                     (error "Unknown declared variable ~S" name))
                                   (when (and var (integerp (cdr var)) (consp spec)
                                              (eq (car spec) (standard-name s "SIMPLE-ARRAY"))
