@@ -29,10 +29,14 @@
                    (and (plusp (length target)) (not (eql (char target (1- (length target))) #\Newline)))
                    (%output-mid-line stream))))
             ((%input-p stream) (%input-mid-line stream))
+            ((%gray-stream-p stream) (not (%gray :start-line-p stream)))
             (t (some #'%mid-line (broadcast-stream-streams stream)))))))
 
 (defun %fresh-line (&optional stream)
   (let ((out (if (eq stream t) *terminal-io* (or stream *standard-output*))))
+    (let ((end (%stream-endpoint out nil)))
+      (when (%gray-stream-p end)
+        (return-from %fresh-line (if (%gray :fresh-line end) t nil))))
     (when (%mid-line out) (%terpri out) t)))
 
 (defun %send (destination text)
@@ -42,6 +46,9 @@
     (setf destination (%stream-endpoint destination nil)))
   (when (%input-p destination)
     (%send-file destination text nil)
+    (return-from %send nil))
+  (when (%gray-stream-p destination)
+    (%gray :write-string destination text)
     (return-from %send nil))
   (unless (%output-p destination)
     (dolist (stream (broadcast-stream-streams destination)) (%send stream text))
@@ -101,6 +108,10 @@
   nil)
 
 (defun %write-sequence (seq stream &key (start 0) end)
+  (let ((target (if (%output-p stream) stream (%stream-endpoint stream nil))))
+    (when (%gray-stream-p target)
+      (%gray :write-sequence target seq start (or end (length seq)))
+      (return-from %write-sequence seq)))
   (let ((limit (or end (length seq))))
     (%require (and (integerp start) (integerp limit) (<= 0 start)
                    (<= start limit) (<= limit (length seq))))
@@ -169,7 +180,10 @@
     (%format nil (if (or escape readably) "~S" "~A") object)))
 
 ;;; Output is unbuffered, so there is nothing to discard.
-(defun %clear-output (&optional stream) (declare (ignore stream)) nil)
+(defun %clear-output (&optional stream)
+  (let ((out (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-output*)) nil)))
+    (when (%gray-stream-p out) (%gray :clear-output out)))
+  nil)
 
 ;;; Minimal environment inspection. There is no inspector or editor.
 (defun %describe (object &optional stream)

@@ -303,8 +303,15 @@
                           (package-session nil) (package-target nil))
                       (unwind-protect
                           (progn
+                           ;; A later library can need an earlier one, as
+                           ;; the vector library needs MIN. Repeat until no
+                           ;; further library is needed.
+                           (loop with loaded = nil
+                                 for progress = nil do
                            (dolist (library libraries)
-                             (when (needed (car library))
+                             (when (and (not (member (car library) loaded)) (needed (car library)))
+                               (push (car library) loaded)
+                               (setf progress t)
                                (setf s (cold-library-session source)
                                      (session-on-action s) #'accept
                                      (world-current world) (car library))
@@ -335,6 +342,7 @@
                                           (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
                                             (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
                                    (setf entry run)))))
+                                 until (not progress))
                            ;; Later libraries can introduce &KEY names.
                            ;; Publish their exact identities in KEYWORD.
                            (when package-session

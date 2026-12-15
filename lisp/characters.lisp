@@ -17,6 +17,7 @@
 
 (defun %subtypep (left right &optional environment)
   (%require (null environment))
+  #+egcl (setf left (%expand-type left) right (%expand-type right))
   (let ((a (%character-type-mask left)) (b (%character-type-mask right)))
     (if (and a b)
         (values (eq (logand a b) a) t)

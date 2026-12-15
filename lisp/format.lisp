@@ -310,6 +310,10 @@
         ((complexp value)
          (concatenate 'string "#C(" (%atom-text (realpart value) escape base control radix) " "
                       (%atom-text (imagpart value) escape base control radix) ")"))
+        ((%array-p value)
+         ;; #nA followed by the nested rows.
+         (concatenate 'string "#" (%integer-text (array-rank value) 10) "A"
+                      (%object-text (%md-rows value) escape base control radix)))
         ((bit-vector-p value)
          (let ((out (%open)))
            (%send out "#*")

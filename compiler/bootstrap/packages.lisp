@@ -251,7 +251,7 @@
   (list (cons (world-package-library w) '("%PUBLISH-FUNCTION" "%PROGV-BINDINGS" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS"))
-        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
+        (cons (world-mop-package w) '("%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%DISPATCH" "%CALL-NEXT"))
         (cons (world-input-package w) '("%CLOSE-INPUT"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING"))
         (cons (world-number-package w) '("%INTEGER-RANGE" "%NUMBER-EQUAL" "%BINARY-LOGIOR"))
@@ -260,7 +260,9 @@
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%CHECK-STRING-TYPE"
                                         "%ARRAY-DIMENSIONS" "%ARRAY-DISPLACEMENT" "%DISPLACED" "%ADJUSTABLE-ARRAY-P" "%FILL-POINTER"
                                         "%VECTOR-PUSH" "%VECTOR-PUSH-EXTEND" "%VECTOR-POP" "%BIT" "%SBIT" "%SET-BIT" "%SET-SBIT"
-                                        "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"))
+                                        "%SET-FILL" "%WRAP" "%ARRAY-HAS-FILL-POINTER-P"
+                                        "%MAKE-MD-ARRAY" "%MD-AREF" "%MD-SET-AREF"
+                                        "%MD-TOTAL-SIZE" "%MD-ROW-MAJOR-AREF" "%MD-SET-ROW-MAJOR-AREF"))
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR"
                 "%CHARACTER-TYPE-ERROR" "%CODE-TYPE-ERROR" "%SVREF-ERROR" "%AREF-ERROR" "%CHAR-ERROR" "%SCHAR-ERROR"

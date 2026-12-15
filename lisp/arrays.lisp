@@ -9,22 +9,139 @@
 (defun %below (a b)
   (typep (- b a) '(integer 1 4611686018427387903)))
 
-(defun %arrayp (x) (%vectorp x))
-(defun %array-rank (array) (%require (%vectorp array)) 1)
+(defun %arrayp (x) (or (%vectorp x) (%array-p x)))
+(defun %array-rank (array)
+  (if (%array-p array) (length (%md-dimensions array)) (progn (%require (%vectorp array)) 1)))
 
 (defun %array-dimension (array axis)
-  (%require (eq axis 0))
-  (array-total-size array))
+  (if (%array-p array)
+      (let ((dimensions (%md-dimensions array)))
+        (%require (and (typep axis '(integer 0 4294967293)) (%below axis (length dimensions))))
+        (dotimes (i axis) (setf dimensions (cdr dimensions)))
+        (car dimensions))
+      (progn (%require (eq axis 0)) (array-total-size array))))
 
 (defun %array-in-bounds-p (array &rest subscripts)
-  (%require (%vectorp array))
-  (%require (eq (length subscripts) 1))
-  (let ((i (car subscripts)))
-    (if (and (typep i '(integer 0 4294967293)) (%below i (array-total-size array))) t nil)))
+  (if (%array-p array)
+      (let ((dimensions (%md-dimensions array)))
+        (%require (eq (length subscripts) (length dimensions)))
+        (loop for i in subscripts for n in dimensions
+              always (and (typep i '(integer 0 4294967293)) (%below i n))))
+      (progn
+        (%require (%vectorp array))
+        (%require (eq (length subscripts) 1))
+        (let ((i (car subscripts)))
+          (if (and (typep i '(integer 0 4294967293)) (%below i (array-total-size array))) t nil)))))
 
 (defun %array-row-major-index (array &rest subscripts)
   (%require (apply #'%array-in-bounds-p array subscripts))
-  (car subscripts))
+  (if (%array-p array)
+      (let ((index 0))
+        (loop for i in subscripts for n in (%md-dimensions array)
+              do (setf index (+ (* index n) i)))
+        index)
+      (car subscripts)))
+
+;;; Arrays of rank other than one. The compiler sends MAKE-ARRAY with
+;;; such dimensions, and AREF with other than one subscript, here.
+(defun %make-md-array (dimensions &key (element-type t) (initial-element nil initial-p)
+                                       (initial-contents nil contents-p) adjustable
+                                       fill-pointer displaced-to displaced-index-offset)
+  (declare (ignore adjustable displaced-index-offset))
+  (%require (listp dimensions))
+  (when fill-pointer (error "An array of rank ~D cannot have a fill pointer" (length dimensions)))
+  (when displaced-to (error "Displaced arrays of rank ~D are not supported" (length dimensions)))
+  (%require (not (and initial-p contents-p)))
+  (let ((total 1))
+    (dolist (n dimensions)
+      (%require (typep n '(integer 0 4294967293)))
+      (setf total (* total n)))
+    (%require (typep total '(integer 0 4294967293)))
+    (let ((storage (%typed-storage total element-type initial-element initial-p)) (i 0))
+      (when contents-p
+        (labels ((walk (x dims)
+                   (if (null dims)
+                       (progn (setf (aref storage i) x) (setf i (+ i 1)))
+                       (progn
+                         (%require (eq (length x) (car dims)))
+                         (if (listp x)
+                             (loop while x do (walk (car x) (cdr dims)) (setf x (cdr x)))
+                             (dotimes (k (car dims)) (walk (aref x k) (cdr dims))))))))
+          (walk initial-contents dimensions)))
+      (%new-md-array (%copy-dimensions dimensions) storage))))
+
+(defun %md-index (array subscripts)
+  (if (%array-p array)
+      (apply #'%array-row-major-index array subscripts)
+      (error 'type-error :datum array
+                         :expected-type (list 'array '* (length subscripts)))))
+
+(defun %md-aref (array &rest subscripts)
+  (let ((index (%md-index array subscripts)))
+    (aref (%md-storage array) index)))
+
+(defun %md-set-aref (array value &rest subscripts)
+  (let ((index (%md-index array subscripts)))
+    (setf (aref (%md-storage array) index) value)))
+
+(defun %md-total-size (array)
+  (if (%array-p array) (length (%md-storage array)) (array-total-size array)))
+
+(defun %md-row-major-aref (array index)
+  (if (%array-p array) (aref (%md-storage array) index) (row-major-aref array index)))
+
+(defun %md-set-row-major-aref (array index value)
+  (if (%array-p array)
+      (setf (aref (%md-storage array) index) value)
+      (setf (row-major-aref array index) value)))
+
+(defun %md-same-shape (a b)
+  (let ((x (%md-dimensions a)) (y (%md-dimensions b)))
+    (loop while (and x y (eql (car x) (car y))) do (setf x (cdr x) y (cdr y)))
+    (and (null x) (null y))))
+
+;;; TYPEP for an array of rank other than one: (VALUES HIT KNOWN). The
+;;; element type matches when it upgrades to the array's element type.
+(defun %md-element-matches (array element)
+  (or (eq element '*)
+      (let ((want (%upgraded-array-element-type element)) (have (array-element-type array)))
+        (if (consp want) (consp have) (eq want have)))))
+
+(defun %md-dimensions-match (array dims)
+  (let ((have (%md-dimensions array)))
+    (cond ((eq dims '*) t)
+          ((integerp dims) (eql dims (length have)))
+          ((listp dims)
+           (loop while (and dims have (or (eq (car dims) '*) (eql (car dims) (car have))))
+                 do (setf dims (cdr dims) have (cdr have)))
+           (and (null dims) (null have)))
+          (t nil))))
+
+(defun %md-typep (object type)
+  (let ((head (if (consp type) (car type) type)) (args (if (consp type) (cdr type) nil)))
+    (cond ((or (eq head 'array) (eq head 'simple-array))
+           (values (and (%md-element-matches object (if args (car args) '*))
+                        (%md-dimensions-match object (if (and args (cdr args)) (car (cdr args)) '*)))
+                   t))
+          ((or (eq head 'vector) (eq head 'simple-vector) (eq head 'string)
+               (eq head 'simple-string) (eq head 'bit-vector) (eq head 'simple-bit-vector)
+               (eq head 'sequence) (eq head 'list) (eq head 'cons) (eq head 'null)
+               (eq head 'atom) (eq head 'number) (eq head 'symbol) (eq head 'character))
+           (values (eq head 'atom) t))
+          (t (values nil nil)))))
+
+;;; Rows for the printer: nested lists in row-major order.
+(defun %md-rows (array)
+  (let ((storage (%md-storage array)) (i 0))
+    (labels ((build (dims)
+               (if (null dims)
+                   (prog1 (aref storage i) (setf i (+ i 1)))
+                   (let* ((head (cons nil nil)) (last head))
+                     (dotimes (k (car dims))
+                       (let ((cell (cons (build (cdr dims)) nil)))
+                         (setf (cdr last) cell last cell)))
+                     (cdr head)))))
+      (build (%md-dimensions array)))))
 
 ;;; Bit-array operations. TABLE lists the result bit for the operand
 ;;; pairs 00, 01, 10 and 11. A RESULT of T reuses BIT-ARRAY-1.

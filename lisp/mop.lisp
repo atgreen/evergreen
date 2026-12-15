@@ -1,7 +1,30 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-(declaim (special *class-table* *generic-states* *structure-classes*))
+(declaim (special *class-table* *generic-states* *structure-classes* *derived-types*))
+
+;;; DEFTYPE in a running image registers an expander for run-time TYPEP
+;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
+;;; whole specifier.
+(defun %register-type (name expander)
+  (let ((rows (%read-cell '*derived-types* nil)) (kept nil))
+    (loop while rows do
+      (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
+      (setf rows (cdr rows)))
+    (setf *derived-types* (cons (cons name expander) kept)))
+  name)
+
+(defun %expand-type (spec)
+  (let ((rows (%read-cell '*derived-types* nil)))
+    (when rows
+      (dotimes (i 128)
+        (let ((head (if (consp spec) (car spec) spec)) (row nil) (tail rows))
+          (loop while (and tail (not row)) do
+            (when (eq (car (car tail)) head) (setf row (car tail)))
+            (setf tail (cdr tail)))
+          (unless row (return))
+          (setf spec (funcall (cdr row) spec)))))
+    spec))
 
 ;;; Structures defined in a resident session register their name, their
 ;;; :INCLUDE chain (most specific first) and a compiled type test. Method
@@ -32,6 +55,18 @@
         (loop while best do (setf names (cons (car best) names) best (cdr best)))
         (loop while names do (setf out (cons (car names) out) names (cdr names)))
         out))))
+
+(defun %class-direct-names (name)
+  ;; The direct superclass names of a class defined in the running image,
+  ;; so code compiled later can subclass it.
+  (let ((class (find-class name nil)) (names nil))
+    (when (and class (%meta-p class))
+      (let ((parents (%meta-parents class)))
+        (loop while parents do
+          (setf names (cons (%meta-name (car parents)) names) parents (cdr parents))))
+      (let ((ordered nil))
+        (loop while names do (setf ordered (cons (car names) ordered) names (cdr names)))
+        (or ordered (list t))))))
 
 (defun %structure-class-test (name)
   (let ((rows (%read-cell '*structure-classes* nil)))
@@ -130,6 +165,10 @@
   (%change-instance-class object (if (%meta-p class) class (find-class class)) args))
 
 (defun %typep (object type &optional environment)
+  (setf type (%expand-type type))
+  (when (%array-p object)
+    (multiple-value-bind (hit known) (%md-typep object type)
+      (when known (return-from %typep hit))))
   (cond ((eq type t) t)
         ((%meta-p type) (%subclass-p (class-of object) type))
         ((and (symbolp type) (find-class type nil)

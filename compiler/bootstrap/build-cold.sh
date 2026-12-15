@@ -71,7 +71,7 @@ if [[ $# == 0 || $bundle == 1 ]]; then
     work=$(mktemp -d "$root/target/release/.asdf-repl.XXXXXXXX")
     trap 'rm -rf -- "$out" "$work"' EXIT
     {
-        cat lisp/asdf.lisp
+        cat lisp/asdf.lisp lisp/gray-streams.lisp
         if (( ${#preload[@]} )); then
             printf '\n(in-package :cl-user)\n'
             cat -- "${preload[0]}"

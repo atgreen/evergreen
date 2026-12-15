@@ -338,6 +338,14 @@
                     (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "SLOT-UNBOUND")))
       (emit-generic-entry s plan))))
 
+(defun image-class-plan (s name)
+  ;; A class defined in the running image but unknown to this session,
+  ;; such as one from the saved REPL unit, as (NAME . DIRECT-SUPERS).
+  (let ((fn (gethash (mop-symbol s "%CLASS-DIRECT-NAMES") (session-helpers s))))
+    (when fn
+      (let ((bases (funcall fn name)))
+        (when bases (cons name bases))))))
+
 (defun register-class (s form now loadp env)
   (destructuring-bind (op name parents slots &rest options) form
     (declare (ignore op))
@@ -383,8 +391,11 @@
       (let* ((order (class-precedence name bases
                       (lambda (base)
                         (cond ((eq base root) (list t))
+                              ;; Gray stream classes are streams.
+                              ((eq base (standard-name s "STREAM")) (list t))
                               ((eq base t) nil)
                               (t (cdr (or (assoc base (world-class-plans w))
+                                          (image-class-plan s base)
                                           (error "Unknown superclass ~S" base))))))))
              (install `(,(mop-symbol s "%DEFINE-CLASS") ',name ',bases ',order
                         (list ,@(nreverse rows)))))

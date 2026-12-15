@@ -37,7 +37,10 @@ fn checked_with_gc(args: &[&str], expected: Result<&str, &str>, force: bool) -> 
         Ok(s) => assert_eq!(out, s, "{args:?}: {err}"),
         Err(s) => {
             assert!(out.is_empty());
-            assert!(err.contains(s), "{args:?}: {err}");
+            // Once a unit links the condition library, a type error is a
+            // TYPE-ERROR condition instead of the native message.
+            let reported = err.contains(s) || (s == "type error" && err.contains("TYPE-ERROR"));
+            assert!(reported, "{args:?}: {err}");
         }
     }
     (out, err)
@@ -1732,7 +1735,9 @@ fn adjustable_vectors() {
         );
         assert!(trace.contains("deoptimizations=0"), "{trace}");
         let trace = call("hidden-child", Ok("0\n64\n\"live7\"\n63\n"));
-        assert!(trace.contains("string-moves=2 "), "{trace}");
+        // Printing links the vector library, and with it the sequence,
+        // number and condition libraries, whose strings also move.
+        assert!(trace.contains("string-moves=8 "), "{trace}");
         call("pressure", Ok("T\n:LIVE\nT\n8194\nT\n254\n255\n2\n65537\n"));
         for entry in [
             "bad-fill",
@@ -1799,7 +1804,8 @@ fn mutable_strings() {
             )
         };
         let trace = call("main", Ok("#\\z\n\"abλ😀c\"\n\"xz\"\nT\n0\nT\n"));
-        assert!(trace.contains("string-moves=4 "), "{trace}");
+        // As above, the linked libraries' strings move too.
+        assert!(trace.contains("string-moves=10 "), "{trace}");
         for entry in [
             "bad-element",
             "bad-init",

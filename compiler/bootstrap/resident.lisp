@@ -203,6 +203,7 @@
                  (setf v (cdr v)))
                (when v (write-string " . ") (write-resident-value v (1- depth)))
                (write-char #\)))))
+        ((arrayp v) (format t "~S" v))
         (t (format t "#<~A>" (handler-case (class-name (class-of v)) (error () 'object))))))
 
 (declaim (special * ** ***))

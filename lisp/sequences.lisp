@@ -796,6 +796,8 @@
   (cond ((eql a b) t)
         ((characterp a) (and (characterp b) (eq (char-upcase a) (char-upcase b))))
         ((consp a) (and (consp b) (%equalp (car a) (car b)) (%equalp (cdr a) (cdr b))))
+        ((%array-p a)
+         (and (%array-p b) (%md-same-shape a b) (%equalp (%md-storage a) (%md-storage b))))
         ((and (vectorp a) (vectorp b) (eq (length a) (length b)))
          (let ((i (length a)))
            (loop while (not (eq i 0)) do

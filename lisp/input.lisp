@@ -26,7 +26,25 @@
 (defun %check-open (stream)
   (when (%input-closed stream) (error 'stream-error :stream stream)))
 
+(defun %gray-element (stream x errorp value)
+  ;; Gray input generics report end of file as :EOF.
+  (if (eq x :eof) (%eof stream errorp value) x))
+
+(defun %gray-peek (stream kind errorp value)
+  (if (null kind)
+      (%gray-element stream (%gray :peek-char stream) errorp value)
+      (loop
+        (let ((ch (%gray :read-char stream)))
+          (when (eq ch :eof) (return (%eof stream errorp value)))
+          (when (or (eq kind ch)
+                    (and (eq kind t) (not (member ch '(#\Space #\Tab #\Newline #\Return #\Page)))))
+            (%gray :unread-char stream ch)
+            (return ch))))))
+
 (defun %file-position (stream &optional position)
+  (when (%gray-stream-p stream)
+    (return-from %file-position
+      (if position (%gray :file-position stream position) (%gray :file-position stream))))
   ;; Composite streams have no position of their own.
   (when (and (not (%input-p stream))
              (let ((type (type-of stream)))
@@ -114,6 +132,8 @@
   (declare (ignore recursive))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+  (when (%gray-stream-p stream)
+    (return-from %read-char (%gray-element stream (%gray :read-char stream) errorp value)))
   (unless (%input-p stream)
     (return-from %read-char (%joined-element stream :char nil errorp value)))
   (%check-character-input stream)
@@ -128,6 +148,8 @@
   (declare (ignore recursive))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+  (when (%gray-stream-p stream)
+    (return-from %peek-char (%gray-peek stream kind errorp value)))
   (unless (%input-p stream)
     (return-from %peek-char (%joined-element stream :peek kind errorp value)))
   (%check-character-input stream)
@@ -152,6 +174,12 @@
   (declare (ignore recursive))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t)))
+  (when (%gray-stream-p stream)
+    (return-from %read-line
+      (multiple-value-bind (line missing) (%gray :read-line stream)
+        (if (and missing (eql (length line) 0))
+            (values (%eof stream errorp value) t)
+            (values line missing)))))
   (unless (%input-p stream)
     (return-from %read-line (%joined-line stream errorp value)))
   (%check-character-input stream)
@@ -208,8 +236,12 @@
     (setf (%input-mid-line stream) (not (eql (char data (1- (length data))) #\Newline)))))
 
 (defun %write-byte (byte stream)
-  (%require (typep byte '(integer 0 255)))
-  (%send-file (%stream-endpoint stream nil) byte t)
+  (let ((out (%stream-endpoint stream nil)))
+    (when (%gray-stream-p out)
+      (%gray :write-byte out byte)
+      (return-from %write-byte byte))
+    (%require (typep byte '(integer 0 255)))
+    (%send-file out byte t))
   byte)
 
 (defun %close (stream &key abort)
@@ -224,6 +256,8 @@
 
 (defun %read-byte (stream &optional (errorp t) value)
   (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
+  (when (%gray-stream-p stream)
+    (return-from %read-byte (%gray-element stream (%gray :read-byte stream) errorp value)))
   (unless (%input-p stream)
     (return-from %read-byte (%joined-element stream :byte nil errorp value)))
   (%check-open stream)
@@ -235,6 +269,9 @@
 
 (defun %read-sequence (seq stream &key (start 0) end)
   (unless (%input-p stream) (setf stream (%stream-endpoint stream t)))
+  (when (%gray-stream-p stream)
+    (return-from %read-sequence
+      (%gray :read-sequence stream seq start (or end (length seq)))))
   (when (%input-p stream) (%check-open stream))
   (let* ((n (length seq)) (limit (or end n)) (i start)
          (octets (and (%input-p stream) (%input-binary stream)))
@@ -279,6 +316,9 @@
 
 (defun %unread-char (ch &optional stream)
   (let ((in (%input-endpoint stream)))
+    (when (%gray-stream-p in)
+      (%gray :unread-char in ch)
+      (return-from %unread-char nil))
     (if (not (%input-p in))
         (%unread-char ch (if (%echo-p in) (echo-stream-input-stream in)
                              (car (concatenated-stream-streams in))))
@@ -294,7 +334,8 @@
 ;;; Only buffered standard input is known to be ready without blocking.
 (defun %listen (&optional stream)
   (let ((in (%input-endpoint stream)))
-    (cond ((and (not (%input-p in)) (%echo-p in)) (%listen (echo-stream-input-stream in)))
+    (cond ((%gray-stream-p in) (if (%gray :listen in) t nil))
+          ((and (not (%input-p in)) (%echo-p in)) (%listen (echo-stream-input-stream in)))
           ((not (%input-p in))
            (let ((inputs (concatenated-stream-streams in)))
              (and inputs (%listen (car inputs)))))
@@ -306,12 +347,16 @@
 (defun %read-char-no-hang (&optional stream (errorp t) value recursive)
   (declare (ignore recursive))
   (let ((in (%input-endpoint stream)))
+    (when (%gray-stream-p in)
+      (return-from %read-char-no-hang
+        (%gray-element in (%gray :read-char-no-hang in) errorp value)))
     (if (and (%input-p in) (%input-standard in) (not (%listen in)))
         nil
         (%read-char in errorp value))))
 
 (defun %clear-input (&optional stream)
   (let ((in (%input-endpoint stream)))
+    (when (%gray-stream-p in) (%gray :clear-input in))
     (when (and (%input-p in) (%input-standard in))
       (setf (%input-cursor in) (%input-end in)))
     nil))
@@ -325,6 +370,8 @@
       end)))
 
 (defun %stream-element-type (stream)
+  (when (%gray-stream-p stream)
+    (return-from %stream-element-type (%gray :element-type stream)))
   (let ((in (if (%input-p stream) stream nil)))
     (if (and (%input-p in) (%input-binary in)) '(unsigned-byte 8) 'character)))
 
