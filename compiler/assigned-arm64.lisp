@@ -532,7 +532,7 @@
                (when (and profiling (member kind '(:add :sub))) (sample id :tags))
                (let ((done (when (eq kind :rational-product) (label (gensym)))))
                  (when done
-                   (let ((slow (label (gensym))))
+                   (let ((slow (label (gensym))) (overflow (label (gensym))))
                      (line "tbnz x1,#0,~A" slow)
                      (line "tbnz x2,#0,~A" slow)
                      ;; The high half must sign-extend the tagged low half.
@@ -541,8 +541,12 @@
                      (line "smulh x9,x1,x2")
                      (line "asr x1,x0,#63")
                      (line "cmp x9,x1")
-                     (line "b.ne ~A" (label number-error))
+                     (line "b.ne ~A" overflow)
                      (line "b ~A" done)
+                     ;; X2 still holds RHS. Reload LHS so the exact helper
+                     ;; returns the bignum product.
+                     (line "~A:" overflow)
+                     (load-into 1 (list :slot a))
                      (line "~A:" slow)))
                  (line "mov x0,x28")
                  (line "mov x3,#~D" (ecase kind (:add 0) (:sub 1) (:real-compare 6) (:rational-divide 2)
@@ -807,17 +811,20 @@
                   ((:add :sub :rational-product :rational-divide :real-compare
                     :rational-numerator :rational-denominator)
                    (if leaf
-                       (let ((miss (label (gensym))) (done (label (gensym))))
+                       (let ((miss (label (gensym))) (done (label (gensym)))
+                             (undo (label (gensym))))
                          (assert (member kind '(:add :sub)))
                          (load-into 0 (first sources))
                          (load-into 9 (second sources))
                          (line "tbnz x0,#0,~A" miss)
                          (line "tbnz x9,#0,~A" miss)
                          (line "~A x0,x0,x9" (if (eq kind :add) "adds" "subs"))
-                         (line "b.vs ~A" (label number-error))
+                         ;; Overflow recovers LHS and joins the helper,
+                         ;; which returns a bignum instead of failing.
+                         (line "b.vs ~A" undo)
                          (line "~A:" done)
                          (move result '(:reg 0))
-                         (push (list miss done id kind) numeric-stubs))
+                         (push (list miss done id kind undo) numeric-stubs))
                        (generic-arithmetic id kind args)))
                   (:u16le
                    (let ((miss (label (gensym))) (done (label (gensym))))
@@ -1040,18 +1047,36 @@
                        (line "orr x0,x9,x0,lsl #32")
                        (move dst '(:reg 0)))))
                   ((:logand :ash-right)
-                   (load-into 0 (or (first sources) (list :slot (second args))))
-                   (load-into 9 (or (second sources) (list :slot (third args))))
-                   (line "tbnz x0,#0,~A" (label number-error))
-                   (line "tbnz x9,#0,~A" (label number-error))
-                   (if (eq kind :logand)
-                       (line "and x0,x0,x9")
-                       (progn
-                         (line "cmp x9,#124")
-                         (line "b.hi ~A" (label number-error))
-                         (line "lsr x9,x9,#1")
-                         (line "asrv x0,x0,x9")
-                         (line "and x0,x0,#-2")))
+                   ;; T2 selects these as noncalling leaves only with proven
+                   ;; fixnum inputs, so a leaf miss stays an error exit.
+                   ;; Elsewhere a bignum operand, or a count beyond the
+                   ;; word, takes the exact helper.
+                   (let ((slow (if leaf (label number-error) (label (gensym))))
+                         (done (label (gensym))))
+                     (load-into 0 (or (first sources) (list :slot (second args))))
+                     (load-into 9 (or (second sources) (list :slot (third args))))
+                     (line "tbnz x0,#0,~A" slow)
+                     (line "tbnz x9,#0,~A" slow)
+                     (if (eq kind :logand)
+                         (line "and x0,x0,x9")
+                         (progn
+                           (line "cmp x9,#124")
+                           (line "b.hi ~A" slow)
+                           (line "lsr x9,x9,#1")
+                           (line "asrv x0,x0,x9")
+                           (line "and x0,x0,#-2")))
+                     (unless leaf
+                       (line "b ~A" done)
+                       (line "~A:" slow)
+                       (line "mov x1,x0")
+                       (line "mov x2,x9")
+                       (line "mov x0,x28")
+                       (line "mov x3,#~D" (if (eq kind :logand) 7 8))
+                       (line "ldr x9,[x28,#~D]" egcl.abi::+exec-arithmetic+)
+                       (line "blr x9")
+                       (line "ldr x9,[x28,#~D]" egcl.abi::+exec-pending+)
+                       (line "cbnz x9,~A" (label transfer)))
+                     (line "~A:" done))
                    (move (or result (list :slot (first args))) '(:reg 0)))
                   ((:bind-special :write-special :read-special)
                    (destructuring-bind (home index) args
@@ -1208,8 +1233,11 @@
           (line "ldr x7,[x7]")
           (line "cbz x7,~A" (label unbound-call))
           (line "b ~A" entry))
-        (loop for (miss done site kind) in numeric-stubs
+        (loop for (miss done site kind undo) in numeric-stubs
               for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+          ;; Invert the wrapped add/sub modulo 2^64. X9 still holds RHS.
+          (line "~A:" undo)
+          (line "~A x0,x0,x9" (if (eq kind :add) "sub" "add"))
           (line "~A:" miss)
           (moves saves)
           (line "mov x1,x0")

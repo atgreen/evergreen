@@ -14,6 +14,9 @@ _start:
     str x9,[x28,#EGCL_EXEC_NUMBER_ERROR]
     mov x9,#14
     str x9,[x28,#EGCL_EXEC_ARITY_ERROR]
+    // Template LOGAND and ASH-RIGHT reach the helper on a tag miss.
+    adr x9,arithmetic
+    str x9,[x28,#EGCL_EXEC_ARITHMETIC]
 
     // Two list cells, with NIL or a non-NIL tail. Test both edges
     // while keeping X1's incoming value live across all four reads.
@@ -200,6 +203,14 @@ revoke:
 arithmetic:
     cmp x0,x28
     b.ne fail
+    // Integer kernels (LOGAND, ASH-RIGHT) reject these marker words, as
+    // the runtime rejects a non-integer, before the SP check below.
+    cmp x3,#7
+    b.lo arithmetic_sum
+    mov x9,#42
+    str x9,[x28,#EGCL_EXEC_PENDING]
+    ret
+arithmetic_sum:
     sub x9,x29,#32
     cmp sp,x9
     b.ne fail

@@ -287,6 +287,17 @@
   (a64-cmp-w-imm c 9 3)
   (a64-branch c :hs failure))
 
+(defun a64-integer-helper (c operation transfer)
+  ;; Noncollecting arithmetic(exec, X0, X1, OPERATION) with the original
+  ;; tagged operands. It returns the exact integer in X0 or leaves a
+  ;; pending type error.
+  (a64-mov c 2 1)
+  (a64-mov c 1 0)
+  (a64-mov c 0 +a64-exec+)
+  (a64-movz c 3 operation)
+  (a64-call-helper c +exec-arithmetic+)
+  (a64-pending c transfer))
+
 (defun a64-fixnum-pair (c failure)
   ;; Both X0 and X1 are fixnums when neither low tag bit is set.
   (a64-orr c 9 0 1)
@@ -460,8 +471,9 @@
     (a64-mov c 0 +a64-exec+)
     (a64-call-helper c helper)
     (a64-sp-adjust c reserve)
-    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+))
-        ;; Symbol cells, file offsets and bytes can return tagged zero.
+    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
+        ;; Symbol cells, file offsets, bytes and integer kernels can
+        ;; return tagged zero.
         (a64-pending c transfer)
         (a64-cbz c 0 transfer))))                         ; zero means transfer
 
@@ -706,7 +718,7 @@
         (:octet-vector (a64-check-octet-vector c miss))
         (:string (a64-unwrap-vector c) (a64-check-simple-string c miss))
         (:simple-string (a64-check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :double-float :complex :bit-vector :simple-bit-vector)
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
          (when (eq kind :bit-vector) (a64-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (a64-check-tag c +heap-tag+ miss)
@@ -717,6 +729,7 @@
                               (:complex +complex-layout+)
                               (:double-float +double-layout+)
                               (:ratio +ratio-layout+)
+                              (:bignum +bignum-layout+)
                               (:simple-vector +simple-vector-layout+)))
          (a64-branch c :ne miss))))
     (mark-label c hit)
@@ -1185,11 +1198,16 @@
              (a64-branch c (if (eq op :exit-ge) :ge :lt) done)))
           (:logand
            (destructuring-bind (dst a b) operands
-             (load-home 0 a)
-             (load-home 1 b)
-             (a64-fixnum-pair c bad-number)
-             (a64-and c 0 0 1)
-             (store-home dst 0)))
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home 0 a)
+               (load-home 1 b)
+               (a64-fixnum-pair c slow)
+               (a64-and c 0 0 1)
+               (a64-branch c :al done)
+               (mark-label c slow)
+               (a64-integer-helper c 7 transfer)
+               (mark-label c done)
+               (store-home dst 0))))
           (:character
            (destructuring-bind (dst code) operands
              (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
@@ -1255,7 +1273,7 @@
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
              (declare (ignore slot))
-             (let ((slow (gensym)) (done (gensym)))
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym)))
                (load-home 0 lhs)
                (load-home 1 rhs)
                ;; Both tags clear in the low bit means two fixnums.
@@ -1268,12 +1286,16 @@
                      (a64 c #x9b017c10)                     ; MUL X16,X0,X1
                      (a64 c #x9b417c11)                     ; SMULH X17,X0,X1
                      (a64 c #xeb90fe3f)                     ; CMP X17,X16,ASR #63
-                     (a64-branch c :ne bad-number)
+                     (a64-branch c :ne overflow)
                      (a64-mov c 0 16))
                    (progn
                      (if (eq op :add) (a64-adds c 0 0 1) (a64-subs c 0 0 1))
-                     (a64-branch c :vs bad-number)))
+                     (a64-branch c :vs overflow)))
                (a64-branch c :al done)
+               ;; X1 still holds RHS. Reload LHS, and the exact helper
+               ;; returns the bignum result so execution resumes.
+               (mark-label c overflow)
+               (load-home 0 lhs)
                (mark-label c slow)
                ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
                (a64-mov c 2 1)
@@ -1286,17 +1308,23 @@
                (store-home dst 0))))
           (:ash-right
            (destructuring-bind (dst value count) operands
-             (load-home 0 value)
-             (load-home 1 count)
-             (a64-fixnum-pair c bad-number)
-             ;; Reject negative and oversized counts: tagged at most 124.
-             (a64-cmp-imm c 1 124)
-             (a64-branch c :hi bad-number)
-             ;; Shift the tagged dividend and clear the discarded bit.
-             (a64-lsr c 1 1 1)
-             (a64-asrv c 0 0 1)
-             (a64-and-imm c 0 0 :not-1)
-             (store-home dst 0)))
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home 0 value)
+               (load-home 1 count)
+               ;; A bignum dividend, or a negative or oversized count,
+               ;; takes the exact helper.
+               (a64-fixnum-pair c slow)
+               (a64-cmp-imm c 1 124)
+               (a64-branch c :hi slow)
+               ;; Shift the tagged dividend and clear the discarded bit.
+               (a64-lsr c 1 1 1)
+               (a64-asrv c 0 0 1)
+               (a64-and-imm c 0 0 :not-1)
+               (a64-branch c :al done)
+               (mark-label c slow)
+               (a64-integer-helper c 8 transfer)
+               (mark-label c done)
+               (store-home dst 0))))
           (:u16le
            (destructuring-bind (dst array index) operands
              (let ((miss (gensym)) (done (gensym)))

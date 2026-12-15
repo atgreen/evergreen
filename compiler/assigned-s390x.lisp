@@ -342,17 +342,20 @@
                                    bad-number c homes load store))
                  (:numeric
                   (destructuring-bind (kind overflow transfer) bad-number
+                    (declare (ignore overflow))
                     (let ((leaf (gethash id (move-schedule-leaves schedule))))
-                      (let ((miss (gensym)) (done (gensym)))
+                      ;; Overflow recovers LHS and joins the helper,
+                      ;; which returns a bignum instead of failing.
+                      (let ((miss (gensym)) (done (gensym)) (undo (gensym)))
                         (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                           (moves (list (list '(:reg 2) lhs) (list '(:reg 8) rhs))))
                         (s390x-test-fixnum c 2 miss)
                         (s390x-test-fixnum c 8 miss)
                         (egcl.abi::s390-rre c (if (eq kind :add) #xb908 #xb909) 2 8)
-                        (egcl.abi::s390-branch c 1 overflow)
+                        (egcl.abi::s390-branch c 1 undo)
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 2))))
-                        (push (list miss done id kind transfer) numeric-stubs)))))
+                        (push (list miss done id kind transfer undo) numeric-stubs)))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -405,8 +408,12 @@
                         do (encode-assigned-move-s390x c homes load store reg slot)))
                  (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
-                  (loop for (miss done site kind transfer) in numeric-stubs
+                  (loop for (miss done site kind transfer undo) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                    ;; Invert the wrapped add/sub modulo 2^64. R8 still
+                    ;; holds RHS, so the tag-miss path sees both originals.
+                    (egcl.abi::mark-label c undo)
+                    (egcl.abi::s390-rre c (if (eq kind :add) #xb909 #xb908) 2 8)
                     (egcl.abi::mark-label c miss)
                     (moves saves)
                     (egcl.abi::s390-lgr c 4 8)
