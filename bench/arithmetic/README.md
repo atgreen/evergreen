@@ -635,6 +635,9 @@ loading the compiler. Each process makes one untimed full invocation
 before counting steady T2 calls. Recovery counts cover the separate
 ratio and, for NAMED, redefinition probes plus AUTO's short vector.
 
+The [typed SBCL inlining comparison](inline-control.md) isolates the
+effect of permitting SBCL to inline the named call.
+
 ## First complete automatic promotion comparison
 
 At `96cf06f`, 21 blocks on Linux x86-64
