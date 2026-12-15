@@ -150,9 +150,54 @@
           (setf body (store-form s names source body) source reader))
         `(let* ,bindings ,body)))))
 
+;;; PSETF and PSETQ evaluate each place's subforms and then its value,
+;;; left to right, before any store. Nest one binding per pair so the
+;;; evaluation order follows the source exactly.
+(defun expand-psetf (s form env)
+  (let ((args (cdr form)))
+    (when (oddp (length args)) (error "Unpaired ~S place ~S" (car form) form))
+    (let ((pairs (loop for (place value) on args by #'cddr
+                       collect (multiple-value-list (target-place s place env))
+                       collect value))
+          (writers nil))
+      (loop for (parts value) on pairs by #'cddr
+            do (push (fourth parts) writers))
+      (let ((body `(progn ,@(nreverse writers) nil)))
+        (loop for (value parts) on (reverse pairs) by #'cddr
+              do (destructuring-bind (vars forms news put get) parts
+                   (declare (ignore put get))
+                   (setf body `(let* ,(mapcar #'list vars forms)
+                                 ,(store-form s news value body)))))
+        body))))
+
+;;; SHIFTF reads every place left to right, then NEWVALUE, stores each
+;;; successor's old value and returns the first place's old value.
+(defun expand-shiftf (s form env)
+  (let ((args (cdr form)))
+    (when (< (length args) 2) (error "SHIFTF needs a place and a new value: ~S" form))
+    (let ((bindings nil) (stores nil) (writers nil) (readers nil)
+          (result (gensym "OLD")))
+      (dolist (place (butlast args))
+        (multiple-value-bind (vars forms news put get) (target-place s place env)
+          (setf bindings (append bindings (mapcar #'list vars forms)))
+          (push news stores)
+          (push put writers)
+          (push get readers)))
+      (setf stores (nreverse stores) readers (nreverse readers))
+      (let ((body `(progn ,@(nreverse writers) ,result))
+            (sources (append (rest readers) (last args))))
+        (loop for names in (reverse stores) for source in (reverse sources)
+              do (setf body (store-form s names source body)))
+        `(let* (,@bindings (,result ,(first readers))) ,body)))))
+
 (defun install-place-macros (s)
   (setf (gethash (standard-name s "ROTATEF") (session-macros s))
         (lambda (form env) (expand-rotatef s (cdr form) env)))
+  (dolist (name '("PSETF" "PSETQ"))
+    (setf (gethash (standard-name s name) (session-macros s))
+          (lambda (form env) (expand-psetf s form env))))
+  (setf (gethash (standard-name s "SHIFTF") (session-macros s))
+        (lambda (form env) (expand-shiftf s form env)))
   (let ((pkg (world-package-library (session-world s))))
     (when pkg
       (let ((setter (intern "%SET-READTABLE-CASE" pkg)))

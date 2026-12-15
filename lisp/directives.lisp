@@ -438,7 +438,7 @@
        (let* ((arg (%fmt-next args control))
               (escape (not (eql c #\A)))
               (text (if (and (null arg) (%fd-colon fd) (eql c #\A)) "()"
-                        (%object-text arg escape *print-base* control))))
+                        (%object-text arg escape *print-base* control *print-radix*))))
          (if (eql c #\W)
              (%fmt-write out text)
              (%fmt-pad out text (%fmt-param fd 0 0 args control) (%fmt-param fd 1 1 args control)

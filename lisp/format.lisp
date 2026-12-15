@@ -198,7 +198,7 @@
 ;;; Symbol printing. With escapes, a name is barred when it would not
 ;;; read back as the same symbol, and a package prefix is added when the
 ;;; symbol is not accessible in *PACKAGE*.
-(declaim (special *print-case* *print-gensym* *print-base*))
+(declaim (special *print-case* *print-gensym* *print-base* *print-radix*))
 
 (defun %plain-constituent-p (c)
   (not (or (eql c #\Space) (eql c #\Tab) (eql c #\Newline) (eql c #\Return) (eql c #\Page)
@@ -272,10 +272,22 @@
                           (if (eq (nth-value 1 (find-symbol name home)) :external) ":" "::")
                           text)))))
 
-(defun %atom-text (value escape base control)
+;;; *PRINT-RADIX* marks a decimal integer with a trailing point and
+;;; every other rational with its #B, #O, #X or #nR prefix.
+(defun %radix-text (text base ratio)
+  (cond ((and (eql base 10) (not ratio)) (concatenate 'string text "."))
+        (t (concatenate 'string
+                        (case base (2 "#b") (8 "#o") (16 "#x")
+                          (otherwise (concatenate 'string "#" (%integer-text base 10) "r")))
+                        text))))
+
+(defun %atom-text (value escape base control &optional radix)
   (cond ((symbolp value) (%symbol-text value escape base))
         ((stringp value) (if escape (%quoted-text value) value))
-        ((integerp value) (%integer-text value base))
+        ((integerp value)
+         (if radix
+             (%radix-text (%integer-text value base) base nil)
+             (%integer-text value base)))
         ((pathnamep value)
          (let ((text (namestring value)))
            (when (and escape *print-readably* (not (%reparses-p text value)))
@@ -292,17 +304,18 @@
         ((typep value 'single-float) (%float-text value nil control))
         ((typep value 'double-float) (%float-text value t control))
         ((typep value 'ratio)
-         (concatenate 'string (%integer-text (numerator value) 10) "/"
-                      (%integer-text (denominator value) 10)))
+         (let ((text (concatenate 'string (%integer-text (numerator value) base) "/"
+                                  (%integer-text (denominator value) base))))
+           (if radix (%radix-text text base t) text)))
         ((complexp value)
-         (concatenate 'string "#C(" (%atom-text (realpart value) escape base control) " "
-                      (%atom-text (imagpart value) escape base control) ")"))
+         (concatenate 'string "#C(" (%atom-text (realpart value) escape base control radix) " "
+                      (%atom-text (imagpart value) escape base control radix) ")"))
         ((bit-vector-p value)
          (let ((out (%open)))
            (%send out "#*")
            (dotimes (i (length value)) (%send out (if (eql (aref value i) 1) "1" "0")))
            (%get-output-stream-string out)))
-        ((vectorp value) (%object-text value escape base control))
+        ((vectorp value) (%object-text value escape base control radix))
         ((hash-table-p value)
          (concatenate 'string "#<HASH-TABLE :TEST " (%text-op 1 (hash-table-test value) nil)
                       " :COUNT " (%integer-text (hash-table-count value) 10) ">"))
@@ -344,7 +357,7 @@
 ;;; reached twice prints as #n= the first time and #n# afterwards.
 ;;; Otherwise ancestors stay active until both edges are visited:
 ;;; shared structure is legal, but a back edge is an unprintable cycle.
-(defun %object-text (value escape base control)
+(defun %object-text (value escape base control &optional radix)
   (let* ((counts (and *print-circle* (%reference-counts value)))
          (assigned (make-hash-table :test 'eq)) (next 0)
          (active (make-hash-table :test 'eq))
@@ -397,7 +410,7 @@
                          (enter v)
                          (%send out "#(")
                          (push (cons :element (cons v 0)) stack))
-                        (t (%send out (%atom-text v escape base control))))))))))))
+                        (t (%send out (%atom-text v escape base control radix))))))))))))
     (%get-output-stream-string out)))
 
 (defun %render-plan (dest plan args control)
@@ -449,9 +462,11 @@
             (otherwise
              (if (stringp op) (emit op)
                  (let ((v (take)))
+                   ;; ~D and explicit radices never print a radix marker.
                    (emit (%object-text v (eq op :s)
                                        (cond ((typep op 'fixnum) op) ((eq op :d) 10) (t *print-base*))
-                                       control))))))))
+                                       control
+                                       (and *print-radix* (member op '(:s :a)) t)))))))))
       (%send dest (%get-output-stream-string out)))))
 
 (defun %run-plan (destination plan &rest args)
