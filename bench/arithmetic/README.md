@@ -921,3 +921,38 @@ debug 0) took 684.40 ms versus 303.53 ms for EGCL, a paired ratio of
 0.4445 [0.4016, 0.4823]. Both used undeclared source. SBCL times
 varied substantially from the previous study. Use the paired EGCL
 rows above to assess this change.
+
+### Frameless offsets
+
+The same undeclared UIOP loop and CPU 3 controls against 8d94b2e6d,
+with 21 fresh-process pairs of 300 million calls at each placement,
+returned 38400000007 throughout. The promoted caller remains 326 bytes.
+The leaf grows from 124 to 149 bytes by keeping its full framed fallback.
+On a fixnum hit it executes nine instructions instead of sixteen.
+
+```asm
+cmp  $1,%rcx
+jne  framed
+test $1,%dil
+jne  framed
+mov  %rdi,%rax
+add  $0x100,%rax
+jo   framed
+clc
+ret
+```
+
+| Entry mod 64 | Baseline ms | Candidate ms | Paired wall ratio (95% interval) |
+| --- | ---: | ---: | ---: |
+| [0](linked-return-0.csv) | 305.76 | 273.19 | 0.9022 [0.8817, 0.9297] |
+| [16](linked-return-16.csv) | 294.60 | 268.53 | 0.9143 [0.9067, 0.9247] |
+
+These timings include dispatch and the caller's loop. The [T1 control](linked-poll-t1.csv)
+above exercises the unchanged T1 path. No allocation or hardware counters
+were collected. The tradeoff favors frequent fixnum hits. A miss repeats
+checks in the framed body.
+
+In [21 more pairs](linked-return-sbcl.csv) at offset zero, optimized
+SBCL 2.6.10 took 570.64 ms versus 271.88 ms for EGCL, a paired ratio
+of 0.4743 [0.4713, 0.4785]. Both used the same undeclared ASDF 3.3.7
+source and the SBCL settings from the preceding study.

@@ -1728,13 +1728,14 @@
         (when prefix
           ;; All three short branches land on the unchanged prologue.
           ;; There are no fixups, safepoints or stack writes in this span.
-          (let ((end (+ (pc c) (if (= arity 1) 23 28))))
+          (let ((end (+ (pc c) (car early-return))))
             (flet ((miss (cc ignored)
                      (declare (ignore ignored))
                      (emit (- cc 16) (- end (pc c) 2))))
               (emit-arity-check c arity)
               (miss #x85 nil)
-              (let ((proof (funcall early-return c args #'miss (lambda (flag) (emit flag #xc3)))))
+              (let ((proof (funcall (cdr early-return) c args #'miss
+                                    (lambda (flag) (emit flag #xc3)))))
                 (when *reuse-entry-test*
                   (setf entry-test (car proof)
                         deferred-literal (and *defer-entry-literal* (cdr proof)))))
@@ -1747,7 +1748,7 @@
               (emit-arity-check c arity)
               (branch #x85 bad-arity)
               (when (and early-return (not prefix))
-                (funcall early-return c args #'branch #'epilogue))
+                (funcall (cdr early-return) c args #'branch #'epilogue))
               (spill-environment c environment #'store-home)
               (unless (and return-roots (funcall shuffle :register-entry nil c nil nil))
                 (dotimes (i (min 6 arity)) (store-home i (aref args i))))

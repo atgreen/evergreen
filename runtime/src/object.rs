@@ -399,11 +399,27 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
 }
 
 /// Accept exactly the no-frame single-value path. No memory operand
-/// except RET, no stack adjustment and no mutation on a miss.
+/// except RET, no stack adjustment and no argument mutation on a miss.
 fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
     let [0x48, 0x83, 0xf9, arity @ 1..=6, ..] = text else {
         return Ok(0);
     };
+    // Unary tagged offset. Each miss must preserve RDI and RCX and
+    // branch to the ordinary frame. Only RAX and flags may change.
+    if *arity == 1 && text.get(5) == Some(&19) {
+        let code = text.get(..25).ok_or(LoadError::Format)?;
+        if code[4..16]
+            != [
+                0x75, 19, 0x40, 0xf6, 0xc7, 1, 0x75, 13, 0x48, 0x89, 0xf8, 0x48,
+            ]
+            || !matches!(code[16], 0x05 | 0x2d)
+            || code[17] & 1 != 0
+            || code[21..] != [0x70, 2, 0xf8, 0xc3]
+        {
+            return Err(LoadError::Format);
+        }
+        return Ok(25);
+    }
     let end = if *arity == 1 { 23 } else { 28 };
     let code = text.get(..end).ok_or(LoadError::Format)?;
     let regs = [
