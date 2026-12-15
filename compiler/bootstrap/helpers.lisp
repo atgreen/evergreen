@@ -204,6 +204,7 @@
                   (case egcl.abi::*target-architecture*
                     (:s390x '(:s390x :64-bit :big-endian))
                     (:aarch64 '(:arm64 :64-bit :little-endian))
+                    (:ppc64le '(:ppc64 :ppc64le :64-bit :little-endian))
                     (t '(:x86-64 :64-bit :little-endian))))
           (world-cl-package world) cl
           (world-keyword-package world) keywords

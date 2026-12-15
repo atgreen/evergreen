@@ -26,6 +26,7 @@ pub enum Target {
     LinuxArm64 = LINUX_ARM64,
     WindowsX64 = WINDOWS_X64,
     LinuxS390x = LINUX_S390X,
+    LinuxPpc64le = LINUX_PPC64LE,
 }
 
 impl Target {
@@ -34,6 +35,7 @@ impl Target {
             Self::LinuxArm64 => ARM64_ROOT_MASK,
             Self::LinuxX64 | Self::WindowsX64 => X64_ROOT_MASK,
             Self::LinuxS390x => S390X_ROOT_MASK,
+            Self::LinuxPpc64le => PPC64LE_ROOT_MASK,
         }
     }
 
@@ -167,7 +169,8 @@ pub fn maps(
             || (pc == 0 && site == Site::Return)
             || previous.is_some_and(|p| p >= pc)
             || (pc, site) != (map.pc, map.site)
-            || (target == Target::LinuxArm64 && !pc.is_multiple_of(4))
+            || (matches!(target, Target::LinuxArm64 | Target::LinuxPpc64le)
+                && !pc.is_multiple_of(4))
             || (target == Target::LinuxS390x && !pc.is_multiple_of(2))
         {
             return Err(Error::Site);

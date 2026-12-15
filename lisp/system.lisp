@@ -67,6 +67,7 @@
   (cond ((member :x86-64 *features*) "X86-64")
         ((member :arm64 *features*) "ARM64")
         ((member :s390x *features*) "S390X")
+        ((member :ppc64le *features*) "PPC64LE")
         (t nil)))
 (defun %long-site-name () nil)
 (defun %short-site-name () nil)

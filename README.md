@@ -184,8 +184,9 @@ for broader performance and FASL loading goals.
 
 ## Platform support
 
-Linux x86-64 is the development and self-hosting target. AArch64 and s390x
-have separate backends and tests. Cross-build and emulation results do not
+Linux x86-64 is the development and self-hosting target. AArch64, s390x
+and ppc64le have separate backends and tests. AArch64 and ppc64le have
+the baseline tier only. Cross-build and emulation results do not
 establish hardware performance or feature parity. See the
 [target guide](docs/targets.md) and [release milestones](docs/compiler.md#milestones-and-exit-criteria).
 

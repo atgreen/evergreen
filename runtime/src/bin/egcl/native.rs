@@ -137,6 +137,10 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(include_bytes!("../../../../compiler/aarch64.lisp"));
         program.push(b'\n');
     }
+    if cfg!(target_arch = "powerpc64") {
+        program.extend_from_slice(include_bytes!("../../../../compiler/template-ppc64le.lisp"));
+        program.push(b'\n');
+    }
     if cfg!(target_os = "android") {
         program.extend_from_slice(b"(setf egcl.abi::*target-os* :android)\n");
     }
@@ -412,6 +416,9 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
+    if cfg!(target_arch = "powerpc64") && (args[3] != "T1" || profile) {
+        return Err("only tier T1 without profiling is available on ppc64le".into());
+    }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
     // In profile mode the compiler closes its output after the unit and
@@ -685,8 +692,9 @@ fn disassemble(
     write().map_err(|e| e.to_string())
 }
 
-// AArch64 has no Rust decoder yet. List the raw words with their maps.
-#[cfg(target_arch = "aarch64")]
+// AArch64 and ppc64le have no Rust decoder yet. List the raw words with
+// their maps.
+#[cfg(any(target_arch = "aarch64", target_arch = "powerpc64"))]
 fn disassemble(
     w: &Window,
     id: usize,
@@ -711,7 +719,12 @@ fn disassemble(
             .push(format!("resume {:?} {}", point.phase, point.operation));
     }
     let mut write = || -> std::io::Result<()> {
-        writeln!(output, "; {name} {tier} arm64 ({} bytes)", bytes.len())?;
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "ppc64le"
+        };
+        writeln!(output, "; {name} {tier} {arch} ({} bytes)", bytes.len())?;
         for (i, insn) in bytes.chunks_exact(4).enumerate() {
             let pc = 4 * i as u32;
             for note in notes.get(&pc).into_iter().flatten() {

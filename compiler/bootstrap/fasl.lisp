@@ -80,9 +80,9 @@
 (defun compile-helper-t2 (bytes)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
-  ;; AArch64 has no optimizing tier yet.
+  ;; AArch64 and ppc64le have no optimizing tier yet.
   (handler-case
-      (let* ((world (if (eq egcl.abi::*target-architecture* :aarch64)
+      (let* ((world (if (member egcl.abi::*target-architecture* '(:aarch64 :ppc64le))
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
              (fields (decode-metadata world bytes))
@@ -97,6 +97,7 @@
   (list 0 69 71 70 4 (case egcl.abi::*target-architecture*
                        (:s390x egcl.abi::+linux-s390x+)
                        (:aarch64 egcl.abi::+linux-arm64+)
+                       (:ppc64le egcl.abi::+linux-ppc64le+)
                        (t egcl.abi::+linux-x64+))
         egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+

@@ -197,6 +197,8 @@ fn checked(bytes: &[u8]) -> Result<ElfDynamic, String> {
         62
     } else if cfg!(target_arch = "aarch64") {
         183
+    } else if cfg!(target_arch = "powerpc64") {
+        21
     } else {
         22
     };

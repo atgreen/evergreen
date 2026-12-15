@@ -4,7 +4,7 @@
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 4) (call-version 5) (map-version 1)
  (primitive-version 50) (primitive-invalid 0)
- (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4)
+ (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
  (character-tag 9) (single-tag 11) (marker-tag 13) (reserved-tag 15)
@@ -63,4 +63,14 @@
   (args r2 r3 r4 r5 r6 r7) (results r2 r3 r4)
   (count r0) (callable r1) (execution r13) (transition r8)
   (frame r11) (stack r15) (status r9)
-  (temps r10 r12)))
+  (temps r10 r12))
+ ;; ELFv2: r1 is the stack, r2 the TOC and r13 the thread pointer, none
+ ;; of which Lisp code changes. r0 reads as zero in address bases.
+ ;; Helpers are entered through r12, as their global entry requires.
+ (ppc64le
+  (registers r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15
+             r16 r17 r18 r19 r20 r21 r22 r23 r24 r25 r26 r27 r28 r29 r30 r31)
+  (args r3 r4 r5 r6 r7 r8) (results r3 r4 r5)
+  (count r9) (callable r10) (execution r30) (transition r12)
+  (frame r31) (stack r1) (status r11)
+  (temps r16 r17 r18 r19 r20 r21 r22 r23 r24 r25 r26 r27 r28 r29)))

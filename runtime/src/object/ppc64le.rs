@@ -1,0 +1,675 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+//! Linux ppc64le (ELFv2) template subset in the EGC1 envelope. The text
+//! holds little-endian Power words. A fixup names a whole word whose
+//! immediate field is still zero: a B for a local label, the ADDI of a
+//! BCL/MFLR/ADDI return address, or the ADDIS of a BCL/MFLR/ADDIS/LD
+//! root load. Conditional branches are an inverted BC over such a B.
+//! Anything outside the accepted subset is rejected, never guessed.
+use super::{Destination, LoadError, Metadata, Phase, Reader, Resume, Verified};
+use crate::{
+    abi::*,
+    verify::{self, Frame, Location, Map, Site, Target},
+};
+use std::collections::HashSet;
+
+/// Every frame ends with the ELFv2 link area, where C helpers save LR
+/// and CR.
+const LINK_AREA: u32 = 32;
+/// MFLR r0; STD r31,-16(r1); STD r0,-8(r1); ADDI r31,r1,-16.
+const LINK: [u32; 4] = [0x7c0802a6, 0xfbe1fff0, 0xf801fff8, 0x3be1fff0];
+const B: u32 = 0x48000000;
+const BCL_NEXT: u32 = 0x429f0005;
+const MTCTR_R12: u32 = 0x7d8903a6;
+const BCTRL: u32 = 0x4e800421;
+/// The BC that skips the following B unless the condition holds.
+const UNLESS_EQ: u32 = 0x40820008;
+const UNLESS_NE: u32 = 0x41820008;
+const UNLESS_LO: u32 = 0x40800008;
+const UNLESS_HI: u32 = 0x40810008;
+/// STD r9,0(r1): the raw count of a ranged entry.
+const SAVE_COUNT: u32 = 0xf9210000;
+/// CMPLD r9,r14.
+const COUNT_WIDE: u32 = 0x7c297040;
+/// The normal epilogue, which a forwarding call reaches with the
+/// callee's results and count untouched.
+const RETURN: [u32; 6] = [
+    0x39600000, // LI r11,0
+    0xe81f0008, // LD r0,8(r31)
+    0x7c0803a6, // MTLR r0
+    0x383f0010, // ADDI r1,r31,16
+    0xebff0000, // LD r31,0(r31)
+    0x4e800020, // BLR
+];
+
+const fn d_form(op: u32, rt: u32, ra: u32, imm: u32) -> u32 {
+    (op << 26) | (rt << 21) | (ra << 16) | (imm & 0xffff)
+}
+
+/// MR RA,RS.
+const fn mr(ra: u32, rs: u32) -> u32 {
+    0x7c000378 | (rs << 21) | (ra << 16) | (rs << 11)
+}
+
+/// LD RT,OFFSET(RA) for a multiple of four.
+const fn ld(rt: u32, ra: u32, offset: u32) -> u32 {
+    d_form(58, rt, ra, offset)
+}
+
+/// CMPDI RA,IMM.
+const fn cmpdi(ra: u32, imm: u32) -> u32 {
+    d_form(11, 1, ra, imm)
+}
+
+/// ADDI r1,r31,-SIZE.
+const fn reserve(size: u32) -> u32 {
+    d_form(14, 1, 31, size.wrapping_neg())
+}
+
+/// The words of a tagged load: ADDI then LD unless the displacement is
+/// a multiple of four.
+fn tagged_load(rt: u32, ra: u32, offset: i32) -> Vec<u32> {
+    if offset % 4 == 0 {
+        vec![ld(rt, ra, offset as u32)]
+    } else {
+        vec![d_form(14, rt, ra, offset as u32), ld(rt, rt, 0)]
+    }
+}
+
+/// ADDI r12,r10,ENTRY-CALLABLE; LD r12,0(r12); MTCTR r12; BCTRL. The
+/// mapped return follows.
+fn call() -> Vec<u32> {
+    let mut words = tagged_load(12, 10, (ENTRY_OFFSET - CALLABLE_TAG) as i32);
+    words.extend([MTCTR_R12, BCTRL]);
+    words
+}
+
+/// capture(exec, a, b, n, c): MR r7,r5; MR r6,r9; MR r5,r4; MR r4,r3;
+/// MR r3,r30; then the helper call through r12.
+const CAPTURE: [u32; 8] = [
+    mr(7, 5),
+    mr(6, 9),
+    mr(5, 4),
+    mr(4, 3),
+    mr(3, 30),
+    ld(12, 30, EXEC_CAPTURE),
+    MTCTR_R12,
+    BCTRL,
+];
+
+fn words(text: &[u8]) -> Vec<u32> {
+    text.chunks_exact(4)
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .collect()
+}
+
+/// BCL 20,31,.+4; MFLR r; ADDIS r,r,0; LD r,0(r) with the fixup at the
+/// ADDIS.
+fn root_load(code: &[u32], at: usize, reg: u32) -> bool {
+    at >= 2
+        && code[at - 2] == BCL_NEXT
+        && code[at - 1] == 0x7c0802a6 | (reg << 21)
+        && code.get(at) == Some(&d_form(15, reg, reg, 0))
+        && code.get(at + 1) == Some(&ld(reg, reg, 0))
+}
+
+/// A store of r3 to a home: STD r3,-8(H+1)(r31).
+fn home_store(code: &[u32], homes: u32) -> Option<usize> {
+    home_access(code, homes, false, 3).map(|_| 1)
+}
+
+/// The home index of a load or store of REG on FP.
+fn home_access(code: &[u32], homes: u32, load: bool, reg: u32) -> Option<u32> {
+    let first = *code.first()?;
+    let op = if load { 58 } else { 62 };
+    if first >> 16 != d_form(op, reg, 31, 0) >> 16 || first & 3 != 0 {
+        return None;
+    }
+    let disp = i32::from(first as u16 as i16);
+    if disp >= 0 || disp % WORD as i32 != 0 {
+        return None;
+    }
+    let home = (disp.unsigned_abs() / WORD).checked_sub(1)?;
+    (home < homes).then_some(home)
+}
+
+/// The value LI or LIS, an optional ORI, and an optional SLDI 32 with
+/// ORIS and ORI leave in REG, and the number of words.
+fn constant(code: &[u32], reg: u32) -> Option<(u64, usize)> {
+    let first = *code.first()?;
+    let imm = u64::from(first & 0xffff);
+    let mut value = if first & !0xffff == d_form(14, reg, 0, 0) {
+        imm as i16 as i64 as u64
+    } else if first & !0xffff == d_form(15, reg, 0, 0) {
+        ((imm << 16) as u32 as i32) as i64 as u64
+    } else {
+        return None;
+    };
+    let mut n = 1;
+    let take = |n: &mut usize, op: u32, shift: u32, value: &mut u64| {
+        if let Some(&k) = code.get(*n)
+            && k & !0xffff == d_form(op, reg, reg, 0)
+        {
+            *value |= u64::from(k & 0xffff) << shift;
+            *n += 1;
+        }
+    };
+    take(&mut n, 24, 0, &mut value);
+    // SLDI r,r,32 is RLDICR r,r,32,31.
+    let sldi = 0x78000000 | (reg << 21) | (reg << 16) | (31 << 6) | (1 << 2) | (1 << 1);
+    if code.get(n) == Some(&sldi) {
+        value <<= 32;
+        n += 1;
+        take(&mut n, 25, 16, &mut value);
+        take(&mut n, 24, 0, &mut value);
+    }
+    Some((value, n))
+}
+
+/// CMPLDI r9 with an immediate, or with a constant in r14. Returns the
+/// value and the number of words.
+fn count_compare(code: &[u32]) -> Option<(u64, usize)> {
+    let first = *code.first()?;
+    if first & !0xffff == d_form(10, 1, 9, 0) {
+        return Some((u64::from(first & 0xffff), 1));
+    }
+    let (value, n) = constant(code, 14)?;
+    (code.get(n) == Some(&COUNT_WIDE)).then_some((value, n + 1))
+}
+
+/// Follow the local relocations in the symbol fallback. r10 holds the
+/// designator and r12 its low tag. A successful lookup rejoins the
+/// original call with r9 and r3-r8 intact.
+fn symbol_dispatch(
+    code: &[u32],
+    patches: &[(u32, Destination)],
+    start: u32,
+    call: u32,
+    size: u32,
+) -> Option<()> {
+    let mut pc = start as usize / 4;
+    let local = |at: usize| -> Option<u32> {
+        let i = patches
+            .binary_search_by_key(&(at as u32 * 4), |(p, _)| *p)
+            .ok()?;
+        match patches[i].1 {
+            Destination::Local(target) => Some(target),
+            _ => None,
+        }
+    };
+    fn expect(code: &[u32], pc: &mut usize, seq: &[u32]) -> Option<()> {
+        (code.get(*pc..*pc + seq.len())? == seq).then(|| *pc += seq.len())
+    }
+    // A conditional branch: the skip word, then a local B.
+    let branch = |pc: &mut usize, skip: u32| -> Option<u32> {
+        expect(code, pc, &[skip])?;
+        let target = local(*pc).filter(|_| code[*pc] == B)?;
+        *pc += 1;
+        Some(target)
+    };
+    expect(code, &mut pc, &[ld(14, 30, EXEC_NIL), 0x7c2a7000])?; // CMPD r10,r14
+    let undefined = branch(&mut pc, UNLESS_EQ)?;
+    expect(code, &mut pc, &[cmpdi(12, HEAP_TAG)])?;
+    let invalid = branch(&mut pc, UNLESS_NE)?;
+    expect(
+        code,
+        &mut pc,
+        &[
+            d_form(32, 12, 10, HEAP_TAG.wrapping_neg()), // LWZ r12,-tag(r10)
+            d_form(10, 0, 12, SYMBOL_LAYOUT),            // CMPLWI r12,symbol
+        ],
+    )?;
+    if branch(&mut pc, UNLESS_NE)? != invalid {
+        return None;
+    }
+    expect(
+        code,
+        &mut pc,
+        &tagged_load(10, 10, (SYMBOL_LINK_OFFSET - HEAP_TAG) as i32),
+    )?;
+    expect(code, &mut pc, &[cmpdi(10, 0)])?;
+    if branch(&mut pc, UNLESS_EQ)? != undefined {
+        return None;
+    }
+    expect(code, &mut pc, &[ld(10, 10, 0), cmpdi(10, 0)])?;
+    if branch(&mut pc, UNLESS_EQ)? != undefined {
+        return None;
+    }
+    if local(pc).filter(|_| code[pc] == B)? != call {
+        return None;
+    }
+    for target in [undefined, invalid] {
+        let cold = code.get(target as usize / 4..)?.strip_prefix(&[reserve(size)])?;
+        if target == undefined {
+            cold.strip_prefix(&[ld(3, 30, EXEC_UNDEFINED_FUNCTION)])?;
+        } else {
+            cold.strip_prefix(&[B])?;
+        }
+    }
+    (undefined != invalid).then_some(())
+}
+
+pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
+    let mut r = Reader(bytes);
+    if r.word()? != OBJECT_MAGIC {
+        return Err(LoadError::Format);
+    }
+    let target = r.word()?;
+    let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
+    Target::LinuxPpc64le
+        .check_versions(target, versions)
+        .map_err(LoadError::Abi)?;
+    let definition = r.word()?;
+    let revision = r.word()?;
+    let size = r.word()?;
+    let layout = r.word()?;
+    let homes = layout & 0xffff;
+    let ranged = layout & 0x8000_0000 != 0;
+    let width = (layout >> 16) & 0x7fff;
+    let incoming_words = if ranged { 0 } else { width };
+    let rest_start = if ranged { width.checked_sub(1) } else { None };
+    let storage = (homes + u32::from(ranged)) * WORD;
+    let len = r.word()?;
+    let fixes = r.word()?;
+    let calls = r.word()?;
+    let states = r.word()?;
+    // Compact records and dense return masks are x86-64 only.
+    if definition == 0
+        || revision == 0
+        || homes > HOME_LIMIT
+        || incoming_words > STACK_ARGUMENT_LIMIT - 6
+        || (incoming_words != 0 && incoming_words + 6 > homes)
+        || states == 0
+        || size != storage.next_multiple_of(ALIGNMENT) + LINK_AREA
+        || size >= 0x8000
+        || !len.is_multiple_of(4)
+        || fixes >> 31 != 0
+        || calls >> 31 != 0
+    {
+        return Err(LoadError::Format);
+    }
+    let required =
+        12 * u64::from(fixes) + 4 * u64::from(calls) + 12 * u64::from(states) + u64::from(len);
+    if required != r.0.len() as u64 {
+        return Err(LoadError::Bounds);
+    }
+    let text = &bytes[bytes.len() - len as usize..];
+    let code = words(text);
+    // The walker relies on the exact link sequence and frame size. Both
+    // precede the full count check and any access to incoming words.
+    let mut prologue = LINK.to_vec();
+    prologue.push(reserve(size));
+    if code.get(..5) != Some(&prologue[..]) {
+        return Err(LoadError::Format);
+    }
+    let (arity, arity_branches) = if ranged {
+        // CMPLD r9,MIN, then B unless LO; CMPLD r9,MAX, then B unless
+        // HI; then STD r9,0(r1) spills the raw count at the frame bottom.
+        let (min, a) = count_compare(&code[5..]).ok_or(LoadError::Format)?;
+        let low = 5 + a;
+        let (max, b) = count_compare(&code[low + 2..]).ok_or(LoadError::Format)?;
+        let high = low + 2 + b;
+        if code.get(low) != Some(&UNLESS_LO)
+            || code.get(high) != Some(&UNLESS_HI)
+            || code.get(high + 2) != Some(&SAVE_COUNT)
+        {
+            return Err(LoadError::Format);
+        }
+        let (min, max) = (
+            u32::try_from(min).map_err(|_| LoadError::Format)?,
+            u32::try_from(max).map_err(|_| LoadError::Format)?,
+        );
+        if let Some(start) = rest_start {
+            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
+                return Err(LoadError::Format);
+            }
+        } else if min >= max || max >= homes {
+            return Err(LoadError::Format);
+        }
+        (min..=max, vec![low + 1, high + 1])
+    } else {
+        let (arity, n) = count_compare(&code[5..]).ok_or(LoadError::Format)?;
+        let arity = u32::try_from(arity).map_err(|_| LoadError::Format)?;
+        // Beyond the stack argument limit one word holds the packed vector.
+        let expected = if arity > STACK_ARGUMENT_LIMIT {
+            1
+        } else {
+            arity.saturating_sub(6)
+        };
+        if code.get(5 + n) != Some(&UNLESS_NE) || arity > homes || expected != incoming_words {
+            return Err(LoadError::Format);
+        }
+        (arity..=arity, vec![6 + n])
+    };
+    let call = call();
+    // After a call the status test may follow a stack restore: CMPDI
+    // r11,0 and a B unless EQ.
+    let result_start = |at: usize| -> Option<usize> {
+        let cleanup = usize::from(code.get(at) == Some(&reserve(size)));
+        let at = at + cleanup;
+        (code.get(at..at + 3)? == [cmpdi(11, 0), UNLESS_NE, B]).then_some(at + 3)
+    };
+    let mut patches = Vec::new();
+    let mut sites = Vec::new();
+    let mut symbol_calls = Vec::new();
+    let mut end = 0;
+    for _ in 0..fixes {
+        let pos = r.word()?;
+        let kind = r.word()?;
+        let value = r.word()?;
+        if pos < end || !pos.is_multiple_of(4) || pos.checked_add(4).is_none_or(|p| p > len) {
+            return Err(LoadError::Fixup);
+        }
+        end = pos + 4;
+        let at = pos as usize / 4;
+        let insn = code[at];
+        let local = value < len && value.is_multiple_of(4);
+        let destination = match kind {
+            0 if local && insn == B => Destination::Local(value),
+            // Roots load into r3 and go straight to a home.
+            2 | 9 | 10 | FUNCTION_SLOT
+                if root_load(&code, at, 3) && home_store(&code[at + 2..], homes).is_some() =>
+            {
+                match kind {
+                    2 => Destination::Symbol(value),
+                    9 => Destination::String(value),
+                    10 => Destination::Literal(value),
+                    _ => Destination::Slot(value),
+                }
+            }
+            // A named call loads the callable from its slot into r10 and
+            // calls the entry it holds.
+            1 if root_load(&code, at, 10)
+                && code.get(at + 2..at + 2 + call.len()) == Some(&call[..])
+                && result_start(at + 2 + call.len()).is_some() =>
+            {
+                sites.push((pos + 4 * (2 + call.len() as u32), Site::Return));
+                Destination::Slot(value)
+            }
+            // A computed call tests the callable it loaded into r10. A
+            // miss resolves a symbol designator in the fallback stub.
+            INVOKE_GUARD
+                if local
+                    && insn == B
+                    && at >= 4
+                    && home_access(&code[at - 4..at - 3], homes, true, 10).is_some()
+                    && code[at - 3..at]
+                        == [
+                            d_form(28, 10, 12, 15), // ANDI. r12,r10,15
+                            cmpdi(12, CALLABLE_TAG),
+                            UNLESS_NE,
+                        ]
+                    && code.get(at + 1..at + 1 + call.len()) == Some(&call[..])
+                    && result_start(at + 1 + call.len()).is_some() =>
+            {
+                sites.push((pos + 4 * (1 + call.len() as u32), Site::Return));
+                symbol_calls.push((value, pos + 4));
+                Destination::Local(value)
+            }
+            // poll(exec, fp, pc) receives the exact mapped return address.
+            3 if insn == d_form(14, 5, 5, 0)
+                && value == pos + 12
+                && at >= 8
+                && code[at - 8..at - 5] == [ld(12, 30, EXEC_POLL), cmpdi(12, 0), UNLESS_EQ]
+                && code[at - 5] == B
+                && code[at - 4..at] == [mr(3, 30), mr(4, 31), BCL_NEXT, 0x7ca802a6]
+                && code.get(at + 1..at + 6)
+                    == Some(&[MTCTR_R12, BCTRL, cmpdi(3, 0), UNLESS_NE, B]) =>
+            {
+                sites.push((value, Site::Poll));
+                Destination::Local(value)
+            }
+            _ => return Err(LoadError::Fixup),
+        };
+        patches.push((pos, destination));
+    }
+    let is_local = |at: usize| {
+        matches!(
+            patches.binary_search_by_key(&(4 * at as u32), |(p, _)| *p),
+            Ok(i) if matches!(patches[i].1, Destination::Local(_))
+        )
+    };
+    // Every arity branch is local.
+    if !arity_branches.iter().all(|&at| is_local(at)) {
+        return Err(LoadError::Fixup);
+    }
+    // The poll's disabled branch and every status branch are local.
+    for &(pc, site) in &sites {
+        let at = pc as usize / 4;
+        let needed = match site {
+            Site::Poll => [at - 8, at + 2],
+            Site::Return => {
+                let s = result_start(at).ok_or(LoadError::Fixup)?;
+                [s - 1, s - 1]
+            }
+        };
+        if !needed.iter().all(|&n| is_local(n)) {
+            return Err(LoadError::Fixup);
+        }
+    }
+    for (start, call) in symbol_calls {
+        symbol_dispatch(&code, &patches, start, call, size).ok_or(LoadError::Fixup)?;
+    }
+    let frame = Frame {
+        tagged_end: homes * WORD,
+        scalar_end: if ranged { size } else { storage },
+        control_end: if ranged { size } else { storage },
+        size,
+        outgoing_bytes: 0,
+        incoming_words,
+    };
+    // Every home is tagged at every safepoint.
+    let live: Vec<_> = (1..=homes)
+        .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
+        .collect();
+    let mut returns = Vec::new();
+    let mut polls = Vec::new();
+    let mut maps = Vec::new();
+    for _ in 0..calls {
+        let word = r.word()?;
+        let pc = word & 0x7fff_ffff;
+        let site = if word == pc {
+            returns.push(pc);
+            Site::Return
+        } else {
+            polls.push(pc);
+            Site::Poll
+        };
+        maps.push(Map {
+            pc,
+            site,
+            live: &live,
+        });
+    }
+    sites.sort_by_key(|&(pc, _)| pc);
+    verify::maps(Target::LinuxPpc64le, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
+    // A forwarding call falls from its status test into the normal
+    // epilogue with the callee's results. It has no after-call point.
+    let mut pending = returns.iter().filter(|&&pc| {
+        result_start(pc as usize / 4)
+            .is_none_or(|start| code.get(start..start + RETURN.len()) != Some(&RETURN))
+    });
+    let mut resumes = Vec::new();
+    let mut keys = HashSet::new();
+    let mut prev: Option<(u32, u32)> = None;
+    for _ in 0..states {
+        let operation = r.word()?;
+        let kind = r.word()?;
+        let pc = r.word()?;
+        let phase = match kind {
+            0 => Phase::Before,
+            1 => Phase::AfterCall,
+            2 => Phase::AfterPoll,
+            _ => return Err(LoadError::Resume),
+        };
+        if pc >= len
+            || !pc.is_multiple_of(4)
+            || prev.is_some_and(|(_, p)| pc < p)
+            || !keys.insert((operation, phase))
+        {
+            return Err(LoadError::Resume);
+        }
+        if phase == Phase::AfterPoll {
+            // The landing follows the three-word status test of a
+            // mapped poll in the same operation.
+            let ret = pc.checked_sub(12).ok_or(LoadError::Resume)?;
+            if prev.is_none_or(|(op, start)| op != operation || start >= ret)
+                || polls.binary_search(&ret).is_err()
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        let mut packet = false;
+        if phase == Phase::AfterCall {
+            // After the status branch the primary result store or the
+            // packet capture completes before the landing.
+            let call = *pending.next().ok_or(LoadError::Resume)?;
+            let start = result_start(call as usize / 4).ok_or(LoadError::Resume)?;
+            let result = code.get(start..pc as usize / 4).ok_or(LoadError::Resume)?;
+            packet = result == CAPTURE;
+            if prev.is_none_or(|(op, p)| op != operation || p >= call)
+                || !(packet || home_store(result, homes) == Some(result.len()))
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+        resumes.push(Resume {
+            operation,
+            primary_register: None,
+            phase,
+            pc,
+            packet,
+            direct_bind: false,
+            live_results: false,
+            direct_call: None,
+            #[cfg(target_arch = "aarch64")]
+            slot: None,
+        });
+        prev = Some((operation, pc));
+    }
+    if pending.next().is_some() {
+        return Err(LoadError::Resume);
+    }
+    Ok(Verified {
+        target: Target::LinuxPpc64le,
+        metadata: Metadata {
+            osr_sources: Vec::new(),
+            osr_entries: Vec::new(),
+            checkpoints: Vec::new(),
+            definition,
+            revision,
+            arity,
+            rest_start,
+            frame,
+            returns,
+            return_masks: vec![],
+            polls,
+            resumes,
+        },
+        text,
+        patches,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(text: &[u32], fixups: &[[u32; 3]], states: &[[u32; 3]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let header = [
+            OBJECT_MAGIC,
+            LINUX_PPC64LE,
+            ABI_VERSION,
+            TAG_VERSION,
+            CALL_VERSION,
+            MAP_VERSION,
+            PRIMITIVE_VERSION,
+            1,
+            1,
+            64,
+            3,
+            4 * text.len() as u32,
+            fixups.len() as u32,
+            0,
+            states.len() as u32,
+        ];
+        for w in header
+            .iter()
+            .chain(fixups.iter().flatten())
+            .chain(states.iter().flatten())
+            .chain(text)
+        {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        out
+    }
+
+    /// A zero-argument body with three homes that returns one value.
+    fn body() -> Vec<u32> {
+        let mut text = LINK.to_vec();
+        text.extend([
+            reserve(64),
+            d_form(10, 1, 9, 0), // CMPLDI r9,0
+            UNLESS_NE,
+            B, // to the arity tail
+            d_form(14, 9, 0, 1),
+        ]);
+        text.extend(RETURN);
+        text
+    }
+
+    #[test]
+    fn accepts_the_skeleton_subset() {
+        let bytes = object(&body(), &[[28, 0, 32]], &[[1, 0, 32]]);
+        let v = verify(&bytes).unwrap();
+        assert_eq!(v.target, Target::LinuxPpc64le);
+        assert_eq!(v.metadata.arity, 0..=0);
+        assert_eq!(v.metadata.frame.size, 64);
+        assert!(matches!(v.patches[..], [(28, Destination::Local(32))]));
+    }
+
+    #[test]
+    fn rejects_shapes_outside_the_subset() {
+        let text = body();
+        // Misaligned target, a non-branch site and an unknown kind.
+        for fix in [[28, 0, 30], [24, 0, 32], [28, 2, 32]] {
+            assert!(verify(&object(&text, &[fix], &[[1, 0, 32]])).is_err());
+        }
+        // A wrong frame size, a changed link and a filled branch field.
+        for (at, insn) in [(4, reserve(48)), (3, 0x3be1ffe0), (7, B | 8)] {
+            let mut bad = text.clone();
+            bad[at] = insn;
+            assert!(verify(&object(&bad, &[[28, 0, 32]], &[[1, 0, 32]])).is_err());
+        }
+        // Only known phases, at aligned and ordered PCs.
+        assert!(verify(&object(&text, &[[28, 0, 32]], &[[1, 5, 32]])).is_err());
+        assert!(verify(&object(&text, &[[28, 0, 32]], &[[1, 0, 30]])).is_err());
+    }
+
+    #[test]
+    fn decodes_constants_and_home_accesses() {
+        assert_eq!(constant(&[d_form(14, 14, 0, 5)], 14), Some((5, 1)));
+        // LIS r14,0x3fff; ORI r14,r14,0xffff.
+        assert_eq!(
+            constant(&[0x3dc03fff, 0x61ceffff], 14),
+            Some((0x3fff_ffff, 2))
+        );
+        // LIS, ORI, SLDI 32, ORIS, ORI.
+        assert_eq!(
+            constant(
+                &[0x3c601234, 0x60635678, 0x786307c6, 0x64639abc, 0x6063def0],
+                3
+            ),
+            Some((0x1234_5678_9abc_def0, 5))
+        );
+        // LI r3,-2.
+        assert_eq!(constant(&[0x3860fffe], 3), Some((u64::MAX - 1, 1)));
+        // STD r3,-8(r31) is home 0; STD r3,-264(r31) is home 32.
+        assert_eq!(home_store(&[0xf87ffff8], 3), Some(1));
+        assert_eq!(home_access(&[0xf87ffef8], 40, false, 3), Some(32));
+        assert_eq!(home_store(&[0xf87ffff8], 0), None);
+        assert_eq!(home_access(&[0xe95ffff8], 1, true, 10), Some(0));
+    }
+}

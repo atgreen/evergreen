@@ -1,0 +1,236 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+// SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+// ELFv2 counterpart of entry-x86_64.S, same preconditions. build.rs
+// assembles this file after abi.inc, since stable Rust has no PowerPC
+// global_asm!. Nothing here reads the TOC, so each global entry is also
+// the local entry.
+//
+// The frame keeps the ELFv2 link area at 0-31, then r14-r31 at 32,
+// f14-f31 at 176, the results pointer at 320, FPSCR at 328, r2 at 336
+// and CR at 344. Lisp frames start below it: r31 holds this frame's SP
+// as the host FP, so the first Lisp frame saves it at 0(FP).
+.set FRAME, 352
+.abiversion 2
+.text
+.global egcl_enter
+.type egcl_enter,@function
+.p2align 4
+egcl_enter:
+    .cfi_startproc
+    mflr 0
+    std 0,16(1)
+    stdu 1,-FRAME(1)
+    .cfi_def_cfa_offset FRAME
+    .cfi_offset lr,16
+    std 14,32(1)
+    std 15,40(1)
+    std 16,48(1)
+    std 17,56(1)
+    std 18,64(1)
+    std 19,72(1)
+    std 20,80(1)
+    std 21,88(1)
+    std 22,96(1)
+    std 23,104(1)
+    std 24,112(1)
+    std 25,120(1)
+    std 26,128(1)
+    std 27,136(1)
+    std 28,144(1)
+    std 29,152(1)
+    std 30,160(1)
+    std 31,168(1)
+    stfd 14,176(1)
+    stfd 15,184(1)
+    stfd 16,192(1)
+    stfd 17,200(1)
+    stfd 18,208(1)
+    stfd 19,216(1)
+    stfd 20,224(1)
+    stfd 21,232(1)
+    stfd 22,240(1)
+    stfd 23,248(1)
+    stfd 24,256(1)
+    stfd 25,264(1)
+    stfd 26,272(1)
+    stfd 27,280(1)
+    stfd 28,288(1)
+    stfd 29,296(1)
+    stfd 30,304(1)
+    stfd 31,312(1)
+    .cfi_offset r14,-320
+    .cfi_offset r15,-312
+    .cfi_offset r16,-304
+    .cfi_offset r17,-296
+    .cfi_offset r18,-288
+    .cfi_offset r19,-280
+    .cfi_offset r20,-272
+    .cfi_offset r21,-264
+    .cfi_offset r22,-256
+    .cfi_offset r23,-248
+    .cfi_offset r24,-240
+    .cfi_offset r25,-232
+    .cfi_offset r26,-224
+    .cfi_offset r27,-216
+    .cfi_offset r28,-208
+    .cfi_offset r29,-200
+    .cfi_offset r30,-192
+    .cfi_offset r31,-184
+    std 7,320(1)
+    std 2,336(1)
+    mfcr 0
+    std 0,344(1)
+    // Use nearest-even, masked exceptions and fresh sticky flags.
+    mffs 0
+    stfd 0,328(1)
+    li 0,0
+    std 0,-8(1)
+    lfd 0,-8(1)
+    mtfsf 0xff,0
+    mr 30,3
+    mr 31,1
+    std 31,EGCL_EXEC_HOST_FP(30)
+    mr 10,4
+    mr 9,5
+    mr 12,6
+    cmpldi 9,6
+    ble 0,.Lregisters
+    cmpldi 9,EGCL_STACK_ARGUMENT_LIMIT
+    ble 0,.Lstack
+    ld 11,48(12)
+    stdu 11,-16(1)
+    b .Lregisters
+.Lstack:
+    // Reserve COUNT-6 words rounded up to 16 bytes and copy them in
+    // order from the lowest address.
+    addi 11,9,-6
+    addi 0,11,1
+    rldicr 0,0,3,59
+    neg 0,0
+    stdux 1,1,0
+    mtctr 11
+    addi 6,12,40
+    addi 5,1,-8
+.Lcopy:
+    ldu 0,8(6)
+    stdu 0,8(5)
+    bdnz .Lcopy
+.Lregisters:
+    ld 3,0(12)
+    ld 4,8(12)
+    ld 5,16(12)
+    ld 6,24(12)
+    ld 7,32(12)
+    ld 8,40(12)
+    addi 12,10,(EGCL_ENTRY_OFFSET-EGCL_CALLABLE_TAG)
+    ld 12,0(12)
+    mtctr 12
+    bctrl
+    cmpdi 11,0
+    bne 0,.Lrestore
+    ld 12,320(31)
+    std 9,0(12)
+    std 3,8(12)
+    std 4,16(12)
+    std 5,24(12)
+.Lrestore:
+    mr 3,11
+    mr 1,31
+    lfd 0,328(1)
+    mtfsf 0xff,0
+    ld 0,344(1)
+    mtcrf 0xff,0
+    ld 2,336(1)
+    lfd 14,176(1)
+    lfd 15,184(1)
+    lfd 16,192(1)
+    lfd 17,200(1)
+    lfd 18,208(1)
+    lfd 19,216(1)
+    lfd 20,224(1)
+    lfd 21,232(1)
+    lfd 22,240(1)
+    lfd 23,248(1)
+    lfd 24,256(1)
+    lfd 25,264(1)
+    lfd 26,272(1)
+    lfd 27,280(1)
+    lfd 28,288(1)
+    lfd 29,296(1)
+    lfd 30,304(1)
+    lfd 31,312(1)
+    ld 14,32(1)
+    ld 15,40(1)
+    ld 16,48(1)
+    ld 17,56(1)
+    ld 18,64(1)
+    ld 19,72(1)
+    ld 20,80(1)
+    ld 21,88(1)
+    ld 22,96(1)
+    ld 23,104(1)
+    ld 24,112(1)
+    ld 25,120(1)
+    ld 26,128(1)
+    ld 27,136(1)
+    ld 28,144(1)
+    ld 29,152(1)
+    ld 30,160(1)
+    ld 31,168(1)
+    addi 1,1,FRAME
+    .cfi_def_cfa_offset 0
+    ld 0,16(1)
+    mtlr 0
+    blr
+    .cfi_endproc
+.size egcl_enter,.-egcl_enter
+
+// Preserve the closure and every argument. Follow the pinned body's
+// current entry without introducing a frame or a second return PC.
+.global egcl_closure_entry
+.type egcl_closure_entry,@function
+.p2align 4
+egcl_closure_entry:
+    .cfi_startproc
+    // Tagged displacements are not multiples of four, which LD needs.
+    addi 12,10,(EGCL_CLOSURE_BODY_OFFSET-EGCL_CALLABLE_TAG)
+    ld 12,0(12)
+    addi 12,12,(EGCL_ENTRY_OFFSET-EGCL_CALLABLE_TAG)
+    ld 12,0(12)
+    mtctr 12
+    bctr
+    .cfi_endproc
+.size egcl_closure_entry,.-egcl_closure_entry
+
+// Make freshly written text visible to instruction fetch: flush each
+// data block, then invalidate each instruction block. 32 bytes is the
+// smallest block size, so the loops never skip a line.
+.global egcl_sync_text
+.type egcl_sync_text,@function
+.p2align 4
+egcl_sync_text:
+    .cfi_startproc
+    rldicr 5,3,0,58
+.Lflush:
+    cmpld 5,4
+    bge 0,.Lflushed
+    dcbst 0,5
+    addi 5,5,32
+    b .Lflush
+.Lflushed:
+    sync
+    rldicr 5,3,0,58
+.Linvalidate:
+    cmpld 5,4
+    bge 0,.Linvalidated
+    icbi 0,5
+    addi 5,5,32
+    b .Linvalidate
+.Linvalidated:
+    sync
+    isync
+    blr
+    .cfi_endproc
+.size egcl_sync_text,.-egcl_sync_text
+.section .note.GNU-stack,"",@progbits

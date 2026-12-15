@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 mod arm64;
 pub(crate) use arm64::relative_branch as arm64_branch;
+mod ppc64le;
 mod s390x;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -442,6 +443,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     if bytes.get(4..8) == Some(LINUX_ARM64.to_le_bytes().as_slice()) {
         return arm64::verify(bytes);
+    }
+    if bytes.get(4..8) == Some(LINUX_PPC64LE.to_le_bytes().as_slice()) {
+        return ppc64le::verify(bytes);
     }
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {

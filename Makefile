@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-all lint packages s390x packages-s390x aarch64 packages-aarch64 android packages-android clean help
+        test-preview test-asdf test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -68,6 +68,12 @@ aarch64: ## Cross-build target/aarch64-unknown-linux-gnu/release/egcl (needs QEM
 
 packages-aarch64: ## Package the aarch64 build, and egcl-target-aarch64-linux for x86-64
 	packaging/linux/build-cross.sh aarch64
+
+ppc64le: ## Cross-build target/powerpc64le-unknown-linux-gnu/release/egcl (needs QEMU)
+	compiler/bootstrap/build-cross.sh ppc64le
+
+packages-ppc64le: ## Package the ppc64le build, and egcl-target-ppc64le-linux for x86-64
+	packaging/linux/build-cross.sh ppc64le
 
 android: ## Cross-build static target/aarch64-linux-android/release/egcl (needs ANDROID_NDK_HOME, QEMU)
 	compiler/bootstrap/build-cross.sh android

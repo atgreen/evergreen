@@ -79,3 +79,21 @@ make s390x packages-s390x
 The runtime is cross-compiled. Its cold image, core and bundled ASDF
 REPL are built by running it under QEMU, so the build takes several
 times longer than a native one.
+
+## Cross-build the ppc64le packages
+
+The **egcl-linux-ppc64le** artifact holds `egcl_*_ppc64el.deb`,
+`egcl-*.ppc64le.rpm` and `egcl-target-ppc64le-linux` for x86-64 hosts,
+which provides the `egcl-ppc64le-linux` command. To build them, install
+SBCL, `qemu-user-static` with binfmt for ppc64le, the Rust target
+(`rustup target add powerpc64le-unknown-linux-gnu`) and a cross
+toolchain: `gcc-powerpc64le-linux-gnu`, `libc6-dev-ppc64el-cross` and
+`libgcc-s1-ppc64el-cross` on Ubuntu, or `gcc-powerpc64le-linux-gnu` and
+`sysroot-ppc64le-fc44-glibc` on Fedora. Then run the following.
+
+```sh
+make ppc64le packages-ppc64le
+```
+
+Stable Rust has no PowerPC `global_asm!`, so `runtime/build.rs`
+assembles the entry stubs with the same cross compiler.
