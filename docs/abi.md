@@ -422,8 +422,9 @@ linker's existing writable-to-executable transition. References preserve
 Lisp identity. On failure the published slot count stays unchanged.
 The helper arena shares the parent execution, stack and heap. Every
 collection enumerates its slots and looks up helper PCs alongside
-the original compiler's stack maps. The initial arena has 65,536 pool
-slots. Its code and roots live until the compiler window is dropped.
+the original compiler's stack maps. The [helper pool](fasl.md) starts with one
+writable page and grows in place. Its code and roots live until the
+compiler window is dropped.
 
 The compiler keeps the poll callback armed so an exhausted cons
 span can always request evacuation. In pressure mode, polls return
@@ -640,11 +641,14 @@ index against the view capacity before adding its offset. The store
 barrier receives the final backing object and physical index. No
 interior address survives a poll.
 
-At execution offset 343 a byte records a poll request for the preview
-x86-64 T2 exit check. Allocation pressure, a forced collection or an
-active recovery route sets it. The callback at offset 80 can remain
-armed for cons exhaustion even when this byte is clear. The preview
-cons fast path checks exhaustion separately and exits before storing.
+At execution offset 343 a byte records a poll request. On x86-64,
+ordinary T1 and assigned T2 polls test this byte before saving roots
+and calling the runtime. Allocation pressure, forced collection, an
+active recovery route, snapshot capture and scheduler work can request
+service. The callback at offset 80 stays armed for cons exhaustion even
+when this byte is clear. Inline cons allocation checks the callback
+directly after exhausting its span. The preview T2 exit check also uses
+the request byte and checks exhaustion separately before storing.
 
 ## Packed bit vectors, boxed binary64 and complex numbers
 

@@ -1697,6 +1697,17 @@ fn check_active_poll(files: &HashMap<String, Vec<u8>>) {
         bad[at] = v;
         assert!(verify(&bad).is_err());
     }
+    // A callback can be armed for allocation while ordinary polls are idle.
+    let mut requested = vec![0x41, 0x80, 0xbf];
+    requested.extend(egcl_runtime::abi::EXEC_POLL_REQUESTED.to_le_bytes());
+    requested.push(0);
+    let callback = [0x49, 0x83, 0x7f, egcl_runtime::abi::EXEC_POLL as u8, 0];
+    for suffix in ["", "-T1"] {
+        for (kind, test) in [("POLL", &requested[..]), ("CONS", &callback[..])] {
+            let bytes = &files[&format!("ACTIVE-{kind}{suffix}")];
+            assert!(bytes.windows(test.len()).any(|w| w == test), "{kind}{suffix}");
+        }
+    }
     for name in ["POLL", "CONS"] {
         let mut w = Window::reserve(1).unwrap();
         let old = w.install(body("add1")).unwrap();
