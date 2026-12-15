@@ -520,6 +520,8 @@
         (extension 'egcl-ext:events-report #'egcl-ext:events-report)
         (extension 'egcl-ext:events-json #'egcl-ext:events-json)
         (extension 'egcl-ext:events-summary #'egcl-ext:events-summary)
+        (extension 'egcl-ext:float-traps #'egcl-ext:float-traps)
+        (extension 'egcl-ext:set-float-traps #'egcl-ext:set-float-traps)
         (extension 'egcl-ext:function-tier #'egcl-ext:function-tier)
         (extension 'egcl-ext:function-invoke-count #'egcl-ext:function-invoke-count)
         (extension 'egcl-ext:explain-optimization #'egcl-ext:explain-optimization)

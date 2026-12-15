@@ -735,7 +735,8 @@ fn check_double_arrays(files: &HashMap<String, Vec<u8>>) {
         .into_iter()
         .map(|i| i.mnemonic())
         .collect::<Vec<_>>();
-    assert!(ops.contains(&Mnemonic::Mulsd) && ops.contains(&Mnemonic::Addsd));
+    use Mnemonic::{Add, Addsd, Cmp, Jb, Movsd, Mulsd};
+    assert!(ops.windows(6).any(|seq| seq == [Movsd, Mulsd, Addsd, Add, Cmp, Jb]));
     for id in [base, hot] {
         for n in [0, 1, 32, 255, 256, 257, 513] {
             let x = w.conses.double(1.5).unwrap();
@@ -797,7 +798,11 @@ fn check_double_arithmetic(files: &HashMap<String, Vec<u8>>) {
                     .collect::<Vec<_>>()
             })
         };
-        assert_eq!(run(hot), run(base));
+        let result = run(hot);
+        assert_eq!(result, run(base));
+        if x.is_nan() {
+            assert!(result.unwrap().into_iter().all(|b| f64::from_bits(b).is_nan()));
+        }
     }
     assert_eq!(
         unsafe { w.invoke_values(hot, &[4, 6], None) }.unwrap(),

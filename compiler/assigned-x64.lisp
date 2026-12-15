@@ -599,6 +599,23 @@
                  (= (hash-table-count roots) (count :call ops :key #'second)))
         roots))))
 
+(defun x64-enter-fp-region (c slow)
+  ;; All live Lisp operands are still in homes. Reserve R10 for the
+  ;; thread-local recovery record until the common exit. No calls or
+  ;; safepoints between the MXCSR load and restore.
+  (let ((start (gensym)))
+    (egcl.abi::octets c #x4c #x89 #xff #x41 #xff #x97)
+    (egcl.abi::little c egcl.abi::+exec-fp-region+ 4)
+    (egcl.abi::octets c #x49 #x89 #xc2 #x4c #x8d #x1d)
+    (egcl.abi::reference c 0 slow)
+    (egcl.abi::octets c #x4d #x89 #x5a 8 #x4c #x8d #x1d)
+    (egcl.abi::reference c 0 start)
+    (egcl.abi::octets c #x4d #x89 #x1a #x41 #x0f #xae #x5a 20 #x41 #x0f #xae #x52 16)
+    (egcl.abi::mark-label c start)))
+
+(defun x64-leave-fp-region (c)
+  (egcl.abi::octets c #x41 #x0f #xae #x52 20 #x49 #xc7 #x02 0 0 0 0))
+
 (defun x64-double-run (c operands load store)
   ;; XMM0..6 hold immutable intermediate results. XMM7 is the RHS
   ;; scratch register. No raw value is live across a call or a poll.
@@ -635,17 +652,15 @@
                           (emit #xf2 #x0f #x10 (+ #x40 (* 8 reg)) (- 8 egcl.abi::+heap-tag+))))))
                (bits (reg) (emit #x66 #x48 #x0f #x7e (+ #xc0 (* reg 8)))))
         (assert (and (<= 1 (length steps) 7) (= (length words) (* 2 (length results)))))
+        (x64-enter-fp-region c slow)
+        (emit #x41 #x83 #x7a 28 0 #x0f #x84)
+        (egcl.abi::reference c 0 slow)
         (loop for (kind lhs rhs) in steps for reg from 0 do
           (input lhs reg)
           (unless (integerp rhs) (input rhs 7))
           (emit #xf2 #x0f (ecase kind (:add #x58) (:sub #x5c)
                             (:rational-product #x59) (:rational-divide #x5e))
-                (+ #xc0 (* 8 reg) (if (integerp rhs) rhs 7)))
-          ;; Match the generic helper's finite check after EACH operation.
-          ;; Discard the sign, then isolate the eleven exponent bits.
-          (bits reg)
-          (emit #x48 #x01 #xc0 #x48 #xc1 #xe8 53 #x3d #xff 7 0 0 #x0f #x84)
-          (egcl.abi::reference c 0 slow))
+                (+ #xc0 (* 8 reg) (if (integerp rhs) rhs 7))))
         (dolist (reg results)
           (bits reg)
           (emit #x89 #xc2 #x48 #xd1 #xe2 #x48 #xc1 #xe8 32 #x48 #xd1 #xe0)
@@ -658,21 +673,25 @@
         (dolist (home (cdr (second operands))) (funcall store home 0))
         (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
         (egcl.abi::mark-label c done)
+        (x64-leave-fp-region c)
         (funcall store flag 0)))))
 
 (defun emit-double-reduction (c operands load store)
   ;; Bounded chunk between polls. RDI/RSI are guarded vector bases,
   ;; RDX the tagged index, RCX the tagged limit, XMM0 the running sum.
   (destructuring-bind (kind (flag out-i out-lo out-hi) a b i limit lo hi) operands
-    (let ((slow (gensym)) (restore (gensym)) (step (gensym)) (done (gensym)) (save (gensym)))
+    (let ((slow (gensym)) (step (gensym)) (done (gensym)) (save (gensym)))
       (flet ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
              (branch (cc label)
                (egcl.abi::octets c #x0f cc)
                (egcl.abi::reference c 0 label)))
+        (x64-enter-fp-region c slow)
         (funcall load 0 hi)
         (funcall load 2 lo)
         (emit #x48 #xc1 #xe0 31 #x48 #xd1 #xea #x48 #x09 #xd0 #x66 #x48 #x0f #x6e #xc0)
         (funcall load 2 i)
+        (emit #x41 #x83 #x7a 28 0)
+        (branch #x84 slow)
         (funcall load 1 limit)
         (dolist (source (list a b))
           (funcall load 0 source)
@@ -683,29 +702,24 @@
           (branch #x82 slow))
         (funcall load 7 a)
         (funcall load 6 b)
-        ;; RCX = min(limit, tagged index + 256 elements). R8 is the
-        ;; smallest nonfinite magnitude shifted past the sign bit.
+        ;; A fault preserves both the old sum and the failing index.
+        ;; RCX = min(limit, tagged index + 256 elements).
         (emit #x48 #x8d #x82 0 2 0 0 #x48 #x39 #xc1 #x48 #x0f #x47 #xc8)
-        (emit #x49 #xb8 0 0 0 0 0 0 #xe0 #xff #x48 #x39 #xca)
+        (emit #x48 #x39 #xca)
         (branch #x83 done)
         (egcl.abi::mark-label c step)
         (emit #xf2 #x0f #x10 #x4c #x97 (- 16 egcl.abi::+heap-tag+)
               #xf2 #x0f #x59 #x4c #x96 (- 16 egcl.abi::+heap-tag+)
-              #x66 #x0f #x28 #xd0 #xf2 #x0f (ecase kind (:add #x58) (:sub #x5c)) #xc1)
-        ;; A nonfinite product also makes the sum nonfinite. Leave the
-        ;; old sum and index intact for the original checked operations.
-        (emit #x66 #x48 #x0f #x7e #xc0 #x48 #x01 #xc0 #x4c #x39 #xc0)
-        (branch #x83 restore)
+              #xf2 #x0f (ecase kind (:add #x58) (:sub #x5c)) #xc1)
         (emit #x48 #x83 #xc2 2 #x48 #x39 #xca)
         (branch #x82 step)
         (egcl.abi::mark-label c done)
         (emit #x31 #xc0 #xe9)
         (egcl.abi::reference c 0 save)
-        (egcl.abi::mark-label c restore)
-        (emit #x66 #x0f #x28 #xc2)
         (egcl.abi::mark-label c slow)
         (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
         (egcl.abi::mark-label c save)
+        (x64-leave-fp-region c)
         (funcall store flag 0)
         (funcall store out-i 2)
         (emit #x66 #x48 #x0f #x7e #xc0 #x89 #xc2 #x48 #xd1 #xe2 #x48 #xc1 #xe8 32 #x48 #xd1 #xe0)

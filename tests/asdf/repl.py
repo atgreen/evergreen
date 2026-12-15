@@ -571,6 +571,52 @@ with tempfile.TemporaryDirectory() as directory:
     # returning failures after draining the group, and explicit bindings.
     if os.uname().machine == "x86_64":
         assert run("""
+(defun fp-add (x y) (+ x y))
+(defun fp-mul (x y) (* x y))
+(defun fp-div (x y) (/ x y))
+(defun fp-probe (f x y)
+  (handler-case (egcl-prim:double-high (funcall f x y))
+    (floating-point-overflow (c) (list :overflow (arithmetic-error-operation c)))
+    (floating-point-invalid-operation (c) (list :invalid (arithmetic-error-operation c)))
+    (division-by-zero (c) (list :zero (arithmetic-error-operation c)))))
+(defparameter *inf* (egcl-prim:words-double 0 #x7ff00000))
+(fp-probe #'fp-mul *inf* 0d0)
+(fp-probe #'fp-mul *inf* 1d0)
+(fp-probe #'fp-add 1d308 1d308)
+(fp-probe #'fp-div 1d0 -0d0)
+(fp-probe #'fp-div 0d0 0d0)
+(egcl-prim:double-low (+ (egcl-prim:words-double 123 #x7ff80000) 1d0))
+(egcl-ext:float-traps)
+(egcl-ext:set-float-traps nil)
+(fp-probe #'fp-add 1d308 1d308)
+(fp-probe #'fp-div 1d0 0d0)
+(egcl-ext:set-float-traps '(:invalid))
+(fp-probe #'fp-mul *inf* 0d0)
+(fp-probe #'fp-add 1d308 1d308)
+(egcl-ext:set-float-traps '(:invalid :divide-by-zero :overflow))
+(fp-probe #'fp-add 1d308 1d308)
+(+ 1d0 2d0)
+(let ((x (egcl-thread:make-thread (lambda () (egcl-ext:set-float-traps nil) (fp-probe #'fp-div 1d0 0d0)))))
+  (list (egcl-thread:join-thread x) (fp-probe #'fp-div 1d0 0d0)))
+(let* ((a (egcl-fiber:make-fiber (lambda () (egcl-ext:set-float-traps nil) (egcl-fiber:fiber-yield) (fp-probe #'fp-div 1d0 0d0))))
+       (b (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-yield) (fp-probe #'fp-div 1d0 0d0))))
+       (g (egcl-fiber:start-fibers (list a b) :carrier-count 1)))
+  (egcl-fiber:finish-fibers g)
+  (list (egcl-fiber:fiber-join a) (egcl-fiber:fiber-join b)))
+(let ((old (egcl-ext:float-traps)))
+  (unwind-protect
+      (progn (egcl-ext:set-float-traps nil)
+             (handler-case (/ 12 0) (division-by-zero () :exact)))
+    (egcl-ext:set-float-traps old)))
+(handler-case (fp-div 1.0 0.0) (division-by-zero () :single))
+""") == ["FP-ADD", "FP-MUL", "FP-DIV", "FP-PROBE", "*INF*", "(:INVALID *)",
+         "2146435072", "(:OVERFLOW +)", "(:ZERO /)", "(:INVALID /)", "123",
+         "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)", "NIL", "2146435072", "2146435072",
+         "(:INVALID)", "(:INVALID *)", "2146435072", "(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)",
+         "(:OVERFLOW +)", "3.0d0", "(2146435072 (:ZERO /))", "(2146435072 (:ZERO /))",
+         ":EXACT", ":SINGLE"]
+
+        assert run("""
 (egcl-fiber:current-fiber)
 (defparameter *a* (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-yield) (values 41 :extra)) :name "first"))
 (defparameter *b* (egcl-fiber:make-fiber (lambda () 42)))
@@ -833,7 +879,7 @@ egcl-fiber:*pinned-blocking-action*
 (handler-case (divide-two 1.0d300 1.0d-300)
   (floating-point-overflow (c)
     (list (arithmetic-error-operation c) (typep c 'arithmetic-error))))
-(handler-case (add-two (egcl-prim:bits-single #x7f800000) 1)
+(handler-case (egcl-prim:single-bits (add-two (egcl-prim:bits-single #x7f800000) 1))
   (floating-point-overflow () :wrong)
   (arithmetic-error () :nonfinite))
 (handler-case (add-two 1 :bad)
@@ -853,7 +899,7 @@ egcl-fiber:*pinned-blocking-action*
 (handler-case (set-letter "abc" 0 0) (type-error (c) (type-error-expected-type c)))
 (let ((v (make-array 2 :element-type '(unsigned-byte 8) :initial-element 7)))
   (handler-case (set-byte v 0 256) (type-error (c) (list (type-error-datum c) (aref v 0)))))
-""") == ["T", "(:BAD REAL)", "1/2", "(/ T)", ":NONFINITE", "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
+""") == ["T", "(:BAD REAL)", "1/2", "(/ T)", ("2139095040" if os.uname().machine == "x86_64" else ":NONFINITE"), "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
          "CHARACTER", "(256 7)"]
 
     fixed = work / "fixed.lisp"

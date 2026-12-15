@@ -680,7 +680,12 @@ The Lisp library implements argument traversal and relation selection.
 
 With a floating operand, modes 0, 1, 2 and 5 convert both operands
 to the wider floating precision and perform a single operation.
-Nonfinite results use the numeric error path. Singles return as
+On Linux x86-64, enabled [FP traps](conditions.md#floating-point-traps-on-linux-x86-64)
+use the numeric error path. Primitive version 51 adds the region accessor
+at execution offset 416. It returns a per-thread record containing the
+start and recovery PCs at 0 and 8, desired and saved MXCSR at 16 and 20,
+scalar status at 24 and hardware availability at 28. No calls, yields
+or polls are allowed while the record is active. Singles return as
 immediates. Double allocation can request collection at the next
 poll. No helper collects inside the operation. Modes 3 and 4 remain
 rational-only. Regenerate cold images and FASLs after this change.

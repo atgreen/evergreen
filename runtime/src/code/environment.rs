@@ -139,6 +139,20 @@ pub(super) unsafe extern "C" fn access(
 ) -> usize {
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if mode == 34 {
+        return match args {
+            [] => (exec.fp_traps as usize) << 1,
+            [2] => (exec.fp_fault as usize) << 1,
+            [0, mask] if mask & !0x1a == 0 => {
+                exec.fp_traps = (mask >> 1) as u32;
+                *mask
+            }
+            _ => {
+                exec.pending = exec.type_error;
+                0
+            }
+        };
+    }
     if mode == 33 {
         return unsafe { super::team::operation(exec, args) };
     }

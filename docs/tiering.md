@@ -1667,8 +1667,8 @@ For example, in
 ```
 
 the second addition reads the first result directly from an XMM
-register. Each operation rounds separately and checks for a nonfinite
-result. A failed type or result check runs the original prefix with
+register. Each operation rounds separately. A failed type check or
+enabled floating-point trap runs the original prefix with
 its original failure handlers. This is a local branch before any
 visible effect. Neither calls nor packet operations are replayed.
 
@@ -1942,9 +1942,12 @@ reads with + or -. For example,
 ```
 
 Each chunk checks both simple storage layouts and lengths, then runs
-up to 256 elements between polls. XMM0 holds the sum, XMM1 the product
-and XMM2 the previous sum. MULSD and ADDSD round separately. A nonfinite
-product necessarily gives a nonfinite sum. On such a result T2 restores
-the previous sum and executes the original checked loop starting at
-the current index. GC sees tagged halves and the index at chunk boundaries.
+up to 256 elements between polls. T2 sets the execution's trap mask
+once per chunk. The inner loop is MOVSD, MULSD, ADDSD, ADD, CMP, JB.
+MULSD and ADDSD round separately. A fault leaves the destination
+unchanged, so XMM0 still holds the previous sum and RDX the failing
+index for either instruction. The recovery exit restores MXCSR and
+runs the original checked loop from that index. It takes the same exit
+before the first step when hardware traps are unavailable. GC sees
+tagged halves and the index at chunk boundaries.
 The successful path allocates only the boxed return value.
