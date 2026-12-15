@@ -18,7 +18,9 @@ permissions:
 
 # Each architecture builds in its own job, so the jobs run in parallel.
 jobs:
-  linux:
+  # The .deb packages the executable built here. The RPM rebuilds egcl
+  # from the SRPM in Fedora, so the two builds run in parallel.
+  deb:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -27,13 +29,40 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Build the DEB and self-contained SRPM
+      - name: Build egcl and the DEB
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends sbcl rpm
+          sudo apt-get install -y --no-install-recommends sbcl
           cargo fetch --locked
           compiler/bootstrap/build-cold.sh --bundle
-          packaging/linux/build.sh
+          packaging/linux/build.sh deb
+
+      - name: Install and test on Ubuntu
+        run: packaging/linux/check.sh deb
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb-x86_64
+          path: target/packages/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  rpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Build the self-contained SRPM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          cargo fetch --locked
+          packaging/linux/build.sh srpm
 
       - name: Rebuild from only the SRPM on Fedora without network access
         run: |
@@ -41,15 +70,35 @@ jobs:
           docker run --rm --network=none \
             -v "$(realpath target/packages/*.src.rpm):/input.src.rpm:ro" \
             -v "$PWD/target/packages:/output" egcl-rpmbuild
-          (cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
 
-      - name: Install and test on Ubuntu and Fedora
-        run: packaging/linux/check.sh
+      - name: Install and test on Fedora
+        run: packaging/linux/check.sh rpm
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rpm-x86_64
+          path: target/packages/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # One download for testers, as before: both packages and their checksums.
+  linux:
+    needs: [deb, rpm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-x86_64'
+          path: packages
+          merge-multiple: true
+      - run: cd packages && sha256sum -- *.deb *.rpm >SHA256SUMS && cat SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: egcl-linux-x86_64
-          path: target/packages/
+          path: packages/
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
