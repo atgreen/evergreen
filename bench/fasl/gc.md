@@ -469,3 +469,61 @@ SCHEDULE on CPU 3 gave a clean request ratio of 0.923 (0.868–0.998)
 and cached ratio of 0.712 (0.635–1.095). Runs overlapped builds and
 other benchmarks. Ratios are medians of after/before pairs with 95%
 percentile intervals from 10,000 bootstrap resamples, seed 2026.
+
+## Address hashing during a full trace
+
+The mark set contains only tagged addresses resolved by the heap.
+It can use the same address mixer as the collector's other maps.
+The keys and equality remain unchanged. User hash tables and the
+identity hashes observed by Lisp are independent of the mark set.
+
+[Full trace benchmark](mark.rs) compares the scheduling change alone
+with scheduling and the address mixer. Build both releases with make.
+Compile the same driver against each release from its checkout, using
+the release rlib in the dependency directory D.
+
+```sh
+D=target/release/deps
+rustc --edition=2024 -O -L dependency="$D" \
+  --extern egcl_runtime="$(ls "$D"/libegcl_runtime-*.rlib)" \
+  bench/fasl/mark.rs -o build/mark
+```
+
+With Python Random(2026), sample the two executables without
+replacement for each of [15 pairs](mark.csv) on CPU 3. The graph
+contains a rooted vector and 65,536 instances that each point back
+to it. After promotion and a warm full collection, each run reports
+mean ns over ten full collections and verifies every back edge.
+Median time fell from 5.56 to 3.77 ms, paired ratio 0.686
+(0.681–0.698). This isolates a densely connected graph.
+
+[Incremental Babel test](mark-incremental.csv) used promotion_debt.py
+SCHEDULE COMBINED --pairs 9 on CPU 5 with concurrent builds. With
+continued allocation, the paired longest pause ratio was 0.912
+(0.638–1.324), total GC ratio 1.033 (0.999–1.074) and elapsed
+ratio 1.091 (1.012–1.158). The elapsed slowdown exceeded the
+observed GC change.
+
+An [independent repeat](mark-repeat.csv) used the same trial function
+with continued allocation only, 15 pairs on CPU 5, Random(713) and
+no concurrent builds or tests from this experiment. SCHEDULE was
+rebuilt in a separate directory and COMBINED in the working tree.
+Object move totals varied slightly across builds. The paired longest
+pause ratio was 0.907 (0.663–0.937), total GC 0.987 (0.922–1.032)
+and elapsed 0.983 (0.877–1.084). The earlier elapsed slowdown did
+not reproduce. The variation cautions against claiming an overall
+speedup from GC time alone.
+
+[Both changes against 32f9eee9f](mark-continued.csv) used nine pairs
+on CPU 5, with other builds and tests running. Median longest pause
+during Babel fell from 58.8 to 14.4 ms. With continued allocation it
+fell from 47.4 to 39.3 ms, paired ratio 0.828 (0.551–0.860). Total
+GC time in that longer case was 329 versus 315 ms, ratio 0.957
+(0.831–1.024). Collection counts were 55 versus 54.
+
+[Unrecorded Babel](babel-mark.csv) used babel_compare.py BEFORE COMBINED
+on CPU 3, again with concurrent activity. The 11 triples gave medians
+of 3459, 3415 and 2300 ms for a clean request on BEFORE, COMBINED and
+SBCL respectively. Cached medians were 298, 306 and 179 ms. Both
+paired intervals include 1, clean 0.938 (0.907–1.013) and cached
+0.946 (0.803–1.261). The interval method is unchanged.

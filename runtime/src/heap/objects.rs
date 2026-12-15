@@ -41,6 +41,7 @@ impl Hasher for AddressHasher {
 }
 
 pub(super) type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHasher>>;
+pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
 const COMPILER_NURSERY: usize = 8 << 20;
@@ -795,7 +796,7 @@ impl Objects {
 
     pub(super) fn sweep(
         &mut self,
-        marked: &HashSet<usize>,
+        marked: &AddressSet,
         hashes: &mut AddressMap<u32>,
         live_cons_bytes: usize,
     ) {

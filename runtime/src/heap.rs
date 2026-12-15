@@ -8,10 +8,7 @@ pub(crate) mod image;
 pub(crate) mod objects;
 pub(crate) mod storage;
 use crate::abi::{ALIGNMENT, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
-use std::{
-    collections::HashSet,
-    sync::atomic::{AtomicU8, Ordering},
-};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
@@ -338,7 +335,7 @@ impl ConsSpace {
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn sweep(&mut self, roots: &[usize]) -> usize {
-        let mut objects = HashSet::new();
+        let mut objects = objects::AddressSet::default();
         let mut marked = vec![false; self.occupied.len()];
         let mut seen = vec![false; self.next];
         let mut work = roots.to_vec();

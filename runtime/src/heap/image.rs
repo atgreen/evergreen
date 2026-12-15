@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{abi::*, data::PackedString};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     hash::{DefaultHasher, Hasher},
     io::{Seek, SeekFrom, Write},
