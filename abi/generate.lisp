@@ -52,7 +52,10 @@
       (with-open-file (out (format nil "~A/~A" dir file)
                            :direction :output :if-exists :supersede)
         (when (string= file "abi.lisp")
-          (format out "(defpackage #:egcl.abi (:use #:cl))~%(in-package #:egcl.abi)~%"))
+          (format out "(defpackage #:egcl.abi (:use #:cl))~%(in-package #:egcl.abi)~%")
+          ;; The architecture a cold image's resident compiler targets.
+          ;; A cross build sets it after loading this file.
+          (format out "(defvar *target-architecture* :x86-64)~%"))
         (loop for (name . value) in items
               for id = (substitute #\_ #\- name)
               do (cond ((string= file "abi.lisp")

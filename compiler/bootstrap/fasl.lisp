@@ -84,11 +84,16 @@
       (let* ((world (session-world (resident-session)))
              (fields (decode-metadata world bytes))
              (core (unpack-core-fields 'helper fields)))
-        (coerce (emit-assigned-x64 (build-assigned-machine core 1 1)) 'simple-vector))
+        (coerce (funcall (if (eq egcl.abi::*target-architecture* :s390x)
+                             'emit-assigned-s390x 'emit-assigned-x64)
+                         (build-assigned-machine core 1 1))
+                'simple-vector))
     (error () nil)))
 
 (defun fasl-header ()
-  (list 0 69 71 70 4 egcl.abi::+linux-x64+ egcl.abi::+abi-version+
+  (list 0 69 71 70 4 (if (eq egcl.abi::*target-architecture* :s390x)
+                         egcl.abi::+linux-s390x+ egcl.abi::+linux-x64+)
+        egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 11)) ; Core schema
 
