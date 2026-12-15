@@ -458,6 +458,104 @@ This measures exclusive sampled execution after publication. It excludes
 callees and cannot estimate time saved. Frequent tiny accessors account
 for very little CPU even when they cross the threshold many times.
 
+### Ranking live entries by remaining work (eg2-u2y2)
+
+A single worker can spend the entire useful part of a short request
+compiling a function that has already cooled. These policies informed
+the experiment.
+
+* [HotSpot](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/compiler/compilationPolicy.cpp)
+  weights queued methods by recent event rate, invocations and loop trips,
+  checks for stale work, and relates queue length to compiler capacity.
+  EGCL can retain several observations while its sole worker is busy.
+* [V8](https://github.com/v8/v8/blob/main/src/execution/tiering-manager.cc)
+  scales interrupt budgets by bytecode length and adjusts tiering after
+  inline cache changes. EGCL uses a native T1 and can sample its own
+  instruction addresses directly. The live entry path has no equivalent
+  stability evidence for arbitrary calls.
+* [JavaScriptCore](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/bytecode/CodeBlock.cpp)
+  scales its optimization threshold with code cost. [CoreCLR](https://github.com/dotnet/runtime/blob/main/src/coreclr/vm/tieredcompilation.cpp)
+  can delay call counting during startup. Here the owner can observe
+  candidates during worker restore, but keeps admission closed until
+  the worker is ready.
+
+The experiment targets repeated runs of the same workload and profiled
+image. Generate a profile with Linux perf. Use an event appropriate for
+the pinned CPUs. On this host the Atom pair is 6 and 7.
+
+```sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+taskset -c 6,7 python3 bench/fasl/train_entries.py target/release/egcl \
+  --event cpu_atom/cycles/u --samples 4 >build/entries.tsv
+taskset -c 6,7 python3 bench/fasl/promotion.py target/release/egcl \
+  --entry-profile build/entries.tsv --samples 12
+EGCL_AUTO_T2=adaptive EGCL_ENTRY_PROFILE=build/entries.tsv target/release/egcl
+```
+
+Only adaptive live entries consult this file. Omit it for ordinary
+first-eligible admission. Fixed background scheduling, boundary
+promotions and OSR keep their existing rules. This is a closed set of
+candidates for a particular workload. A missing name, mismatched
+definition or revision, or exhausted call forecast gives no live entry
+job. Retrain after changing the image or workload.
+
+The EGCL-ENTRY-1 header precedes tab-separated definition, revision,
+mean T1 entries, summed exclusive samples, summed inclusive samples and
+qualified name. The training process records user cycles over LOAD only.
+Entry totals cover the process, including startup and a UTF-8 check.
+Exclusive samples charge the interrupted PC. Inclusive samples also
+count each named caller at most once per stack, limited by frame-pointer
+coverage. Ambiguous names are skipped. Only exclusive samples drive
+ranking, as callees may stay in T1.
+
+After the second 16,384-call notification, keep the latest observation
+per candidate for up to 50 ms within this invocation. Forecast calls
+spent in the queue and compiler from the last checkpoint interval and
+the latest empty-feedback entry compilation's elapsed time. Round up to
+the next checkpoint, the earliest opportunity to install. With only one
+observation assume one more interval. Rank by the fraction of calls left
+after publication times exclusive samples. This estimates available work,
+not the speedup of T2 or the cost of this particular compilation.
+
+An unrelated entry can submit the winner when a job finishes. A loop
+checkpoint still submits its own OSR job first. Only a later matching
+checkpoint can publish a completed entry, subject to the normal live
+identity, epoch, binding and verifier checks. No profile data supplies
+code, addresses or binding authority. Set EGCL_TRACE_ENTRY_COST=1 to
+log worker restore and entry compilation wall times in microseconds.
+
+#### Cached Babel experiment on Linux x86-64
+
+Four profiled T1 training processes on CPUs 6 and 7 used a period of
+500,003 cycles and frame-pointer call chains. The same saved definitions
+were used in the instrumented build. Across training runs, %FIND-ENTRY
+had 478 exclusive and 739 inclusive samples at 251,669 calls per process.
+%EQL had 88 of each at 804,289 calls. A call threshold alone favored
+the cheaper function.
+
+[Measured runs](../bench/fasl/entry-cost.csv) used 12 new processes per
+mode, rotating adaptive, ranked and profiled T1 on the same warmed
+51-file cache. Each checked the Babel UTF-8 round trip. Values below are
+medians in ms. Restore spans worker spawn through readiness and overlaps
+the owner. The last column sums timed empty-feedback compilations per
+process. Neither duration should be added to LOAD.
+
+| Policy | LOAD | Process elapsed | Owner CPU in LOAD | Other CPU in LOAD | Restore | Compile |
+|---|---:|---:|---:|---:|---:|---:|
+| Profiled T1 | 1044 | 1873 | 925 | 0 | — | — |
+| Adaptive | 1371 | 2300 | 968 | 600 | 812 | 365 |
+| Ranked | 1389 | 2344 | 963 | 631 | 868 | 435 |
+
+Both worker modes published eight live entries per load at the median.
+%FIND-ENTRY (7806) appeared in 3 of 12 adaptive and 11 of 12 ranked
+loads. In four separate perf runs per mode, newly installed code accounted
+for 143/12,553 (1.14%) owner samples under adaptive admission and
+487/12,640 (3.85%) with ranking. More time in T2 can also reflect slower
+T2 code. The median paired ranked/adaptive LOAD ratio was 1.002 with
+a 95% percentile bootstrap interval of [0.903, 1.086] (10,000 paired
+resamples). There is no demonstrated elapsed-time gain. Leave this
+experiment opt-in. Worker startup is tracked separately in eg2-xa8m.
+
 ### Resident OSR target generation
 
 The saved compiler includes `compile-linked-osr`. It reconstructs the

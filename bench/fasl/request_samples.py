@@ -16,7 +16,7 @@ import tempfile
 from phases import CHECK, ROOT, cache, request, trial
 
 
-def record(binary, home, event, adaptive=False, cold=False):
+def record(binary, home, event, adaptive=False, cold=False, training=None, profile=None):
     data = home / "cycles.data"
     control, send = os.pipe()
     receive, ack = os.pipe()
@@ -27,12 +27,16 @@ def record(binary, home, event, adaptive=False, cold=False):
     env = dict(PATH=os.environ["PATH"], HOME=str(home), LANG="C.UTF-8",
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{registry}/") :ignore-inherited-configuration)')
 
-    if adaptive or cold:
+    if training is not None:
+        cmd[2:2] = ["-g", "--user-callchains"]
+    if adaptive or cold or training is not None:
         mapping = home / "live.map"
         mapping.unlink(missing_ok=True)
         env.update(EGCL_PERF_MAP=str(mapping))
         if adaptive:
             env.update(EGCL_AUTO_T2="adaptive")
+            if profile:
+                env.update(EGCL_ENTRY_PROFILE=str(profile.resolve()))
 
     def mark(action):
         os.write(send, action + b"\n")
@@ -40,12 +44,12 @@ def record(binary, home, event, adaptive=False, cold=False):
             raise RuntimeError(action)
 
     with subprocess.Popen(cmd, cwd=home, env=env, pass_fds=(control, ack),
-                          stdin=-1, stdout=-1, bufsize=0) as p:
+                          stdin=-1, stdout=-1, stderr=training, bufsize=0) as p:
         os.close(control)
         os.close(ack)
         try:
             request(p, "(find-package :babel)", "NIL")
-            if adaptive or cold:
+            if adaptive or cold or training is not None:
                 start = mapping.stat().st_size if mapping.exists() else 0
             mark(b"enable")
             request(p, "(asdf:load-system :babel)", "T")
@@ -60,6 +64,8 @@ def record(binary, home, event, adaptive=False, cold=False):
             os.close(receive)
     if p.returncode:
         raise RuntimeError(p.returncode)
+    if training is not None:
+        return mapping.read_bytes()[:start].decode(), data
     if adaptive:
         # Keep compiler samples separate. Sealed saved T2 ranges are
         # never reclaimed or recycled during the managed invocation.
@@ -117,9 +123,12 @@ def main():
                       help="profile empty-cache builds using the release binary in TREE")
     mode.add_argument("--adaptive", action="store_true",
                         help="attribute samples to freshly installed T2 code in a profiled bundle")
+    parser.add_argument("--entry-profile", type=Path)
     parser.add_argument("--event", default="cpu_core/cycles/u")
     parser.add_argument("--samples", type=int, default=5)
     args = parser.parse_args()
+    if args.entry_profile and not args.adaptive:
+        parser.error("--entry-profile requires --adaptive")
     tree = args.tree.resolve()
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["sample", "image", "symbol", "count"])
@@ -144,7 +153,8 @@ def main():
         files = cache(home)
         assert len(files) == 51
         for i in range(args.samples):
-            counts = record(tree / "native/target/release/egcl", home, args.event, args.adaptive)
+            counts = record(tree / "native/target/release/egcl", home, args.event, args.adaptive,
+                            profile=args.entry_profile)
             assert cache(home) == files
             for (image, symbol), n in counts.most_common():
                 out.writerow([i, image, symbol, n])
