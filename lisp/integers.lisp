@@ -5,14 +5,22 @@
 ;;; Fixnum arguments are complete. A ratio argument is reduced to an
 ;;; integer division of cross products. Floats wait for float lowering.
 
-(defun %numberp (x) (typep x '(or fixnum ratio single-float double-float complex)))
-(defun %realp (x) (typep x '(or fixnum ratio single-float double-float)))
-(defun %rationalp (x) (typep x '(or fixnum ratio)))
+(defun %numberp (x) (typep x '(or fixnum bignum ratio single-float double-float complex)))
+(defun %realp (x) (typep x '(or fixnum bignum ratio single-float double-float)))
+(defun %rationalp (x) (typep x '(or fixnum bignum ratio)))
+
+;;; Exact integer division in the runtime. MODE 0 floors, 1 takes the
+;;; ceiling, 2 truncates and 3 rounds to even. The divisor is nonzero.
+(defun %integer-divide (mode x y)
+  (let ((pair (%integer-operation mode x y)))
+    (values (svref pair 0) (svref pair 1))))
 (defun %floatp (x) (typep x '(or single-float double-float)))
 
 ;;; Truncating division of fixnums. %DIVISION keeps the quotient
 ;;; magnitude negative and the remainder nonpositive.
 (defun %truncate-integers (x y)
+  (unless (and (typep x 'fixnum) (typep y 'fixnum))
+    (return-from %truncate-integers (%integer-divide 2 x y)))
   (multiple-value-bind (q r) (%division x y)
     (values (if (eq (%less x 0) (%less y 0)) (- 0 q) q)
             (if (%plusp x) (- 0 r) r))))
@@ -67,6 +75,9 @@
 
 
 (defun %isqrt (n)
+  (when (typep n 'bignum)
+    (%require (%plusp n))
+    (return-from %isqrt (%integer-operation 12 n 0)))
   (%require (and (typep n 'fixnum) (not (%less n 0))))
   (if (%less n 2)
       n
@@ -80,14 +91,16 @@
 (defun %lcm (&rest integers)
   (let ((result 1))
     (dolist (n integers)
-      (%require (typep n 'fixnum))
+      (%require (%integerp n))
       (setf result (if (or (eq n 0) (eq result 0))
                        0
                        (%abs (* (%truncate-integers result (%gcd result n)) n)))))
     result))
 
 (defun %logcount (n)
-  (%require (typep n 'fixnum))
+  (unless (typep n 'fixnum)
+    (%require (typep n 'bignum))
+    (return-from %logcount (%integer-operation 9 n 0)))
   (let ((x (if (%less n 0) (%lognot n) n)) (count 0))
     (loop while (not (eq x 0)) do
       (setf count (+ count (logand x 1)))

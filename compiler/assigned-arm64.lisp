@@ -1094,12 +1094,12 @@
                      (let ((bits (ecase tag
                                    (:function egcl.abi::+callable-tag+)
                                    (:list egcl.abi::+list-tag+)
-                                   ((:double-float :ratio :complex :simple-bit-vector) egcl.abi::+heap-tag+)
+                                   ((:double-float :ratio :bignum :complex :simple-bit-vector) egcl.abi::+heap-tag+)
                                    (:single-float egcl.abi::+single-tag+)
                                    (:character egcl.abi::+character-tag+))))
                        (load-into 0 (or (first sources) (list :slot value)))
                        (cond ((eq tag :single-float) (line "cmp w0,#~D" bits))
-                             ((member tag '(:ratio :double-float :complex :simple-bit-vector))
+                             ((member tag '(:ratio :bignum :double-float :complex :simple-bit-vector))
                               (let ((done (gensym)))
                                 (line "and x9,x0,#~D" egcl.abi::+tag-mask+)
                                 (line "cmp x9,#~D" bits)
@@ -1107,6 +1107,7 @@
                                 (line "ldur w9,[x0,#~D]" (- egcl.abi::+heap-tag+))
                                 (line "cmp w9,#~D" (ecase tag
                                                      (:ratio egcl.abi::+ratio-layout+)
+                                                     (:bignum egcl.abi::+bignum-layout+)
                                                      (:complex egcl.abi::+complex-layout+)
                                                      (:simple-bit-vector egcl.abi::+bit-vector-layout+)
                                                      (:double-float egcl.abi::+double-layout+)))

@@ -3,7 +3,12 @@
 
 //! Pinned bootstrap storage for argument packets and immutable ratios.
 //! The handle owner must outlive every native use of its words.
-use crate::{abi::*, verify::header};
+use crate::{
+    abi::*,
+    bignum::{Int, Rat},
+    heap::objects::Objects,
+    verify::header,
+};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
@@ -74,14 +79,118 @@ impl ArgumentVector {
     }
 }
 
+/// Fixnums hold signed 63-bit values shifted left one.
+pub const FIXNUM_MIN: i128 = -(1 << 62);
+pub const FIXNUM_MAX: i128 = (1 << 62) - 1;
+
+pub fn fixnum(n: i128) -> Option<usize> {
+    (FIXNUM_MIN..=FIXNUM_MAX)
+        .contains(&n)
+        .then_some(((n as i64) << 1) as usize)
+}
+
+/// # Safety
+/// A heap-tagged word must reference a live object with a valid header.
+unsafe fn heap_words(v: usize, layout: u32) -> Option<*const usize> {
+    if v & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let p = std::ptr::with_exposed_provenance::<usize>(v - HEAP_TAG as usize);
+    (unsafe { p.read() } as u32 == layout).then_some(p)
+}
+
+/// Decode a fixnum or bignum. A bignum stores its header, a tagged signed
+/// limb count and then the magnitude, least significant limb first.
+///
+/// # Safety
+/// Heap-tagged inputs must reference live managed or pinned objects.
+pub unsafe fn integer(v: usize) -> Option<Int> {
+    if v & 1 == 0 {
+        return Some(Int::from_i128((v as i64 >> 1) as i128));
+    }
+    let p = unsafe { heap_words(v, BIGNUM_LAYOUT) }?;
+    let count = unsafe { p.read() } >> SIZE_SHIFT;
+    let signed = unsafe { p.add(1).read() } as isize >> 1;
+    let n = signed.unsigned_abs();
+    if count != n + 2 || n == 0 {
+        return None;
+    }
+    let mag = (0..n)
+        .map(|i| unsafe { p.add(2 + i).read() } as u64)
+        .collect();
+    Some(Int::new(signed < 0, mag))
+}
+
+/// Decode any exact rational: fixnum, bignum or ratio.
+///
+/// # Safety
+/// Heap-tagged inputs and their fields must be live tagged objects.
+pub unsafe fn exact(v: usize) -> Option<Rat> {
+    if let Some(n) = unsafe { integer(v) } {
+        return Some(Rat::integer(n));
+    }
+    let p = unsafe { heap_words(v, RATIO_LAYOUT) }?;
+    if unsafe { p.read() } != header(RATIO_LAYOUT, 3).ok()? as usize {
+        return None;
+    }
+    let (num, den) = unsafe { (integer(p.add(1).read())?, integer(p.add(2).read())?) };
+    Some(Rat { num, den })
+}
+
+/// Numerator and denominator of an exact rational whose components fit
+/// i128. Larger values are reported as None, as are non-rationals.
+///
+/// # Safety
+/// Heap-tagged inputs and their fields must be live tagged objects.
+pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
+    let r = unsafe { exact(v) }?;
+    Some((r.num.to_i128()?, r.den.to_i128()?))
+}
+
+/// True for a heap bignum or ratio, whose identity is never its value.
+///
+/// # Safety
+/// Heap-tagged inputs must reference live objects.
+pub unsafe fn boxed_exact(v: usize) -> bool {
+    unsafe { heap_words(v, BIGNUM_LAYOUT).is_some() || heap_words(v, RATIO_LAYOUT).is_some() }
+}
+
+/// Canonical integer: a fixnum when it fits, otherwise a fresh bignum.
+pub(crate) fn integer_value(objects: &mut Objects, n: &Int) -> Option<usize> {
+    if let Some(word) = n.to_i128().and_then(fixnum) {
+        return Some(word);
+    }
+    objects.bignum(n)
+}
+
+/// Canonical rational: an integer when the denominator is one. Ratios
+/// of fixnums stay in the pinned arena. Wider components need managed
+/// bignums. The helpers never collect, so fresh components stay valid.
+pub(crate) fn rational_value(objects: &mut Objects, numbers: &mut Numbers, r: &Rat) -> Option<usize> {
+    if r.is_integer() {
+        return integer_value(objects, &r.num);
+    }
+    let pair = r.num.to_i128().and_then(fixnum).zip(r.den.to_i128().and_then(fixnum));
+    if let Some((num, den)) = pair {
+        return numbers.pinned(num, den);
+    }
+    let num = integer_value(objects, &r.num)?;
+    let den = integer_value(objects, &r.den)?;
+    objects.ratio(num, den)
+}
+
+/// The managed and pinned ratio layouts share this shape. Both
+/// components are tagged canonical integers, fixnums in the arena.
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(16))]
 struct Ratio {
     header: u64,
-    numerator: i64,
-    denominator: i64,
+    numerator: usize,
+    denominator: usize,
 }
 
+/// Pinned, immortal storage for ratios of fixnums. The collector never
+/// moves these, so native code may hold them across any poll.
 #[derive(Default)]
 pub struct Numbers {
     blocks: Vec<Box<[Ratio]>>,
@@ -93,21 +202,18 @@ impl Numbers {
         (self.blocks.len().saturating_sub(1) * 4096 + self.used) * size_of::<Ratio>()
     }
 
-    /// Canonicalize over the bootstrap range. A larger number requires
-    /// general bignum support and leaves through the numeric failure path.
+    /// The canonical value of N/D when it is an integer or a ratio of
+    /// fixnums. Other values need managed bignums and return None.
     pub fn rational(&mut self, n: i128, d: i128) -> Option<usize> {
-        if d <= 0 {
-            return None;
+        let r = Rat::new(Int::from_i128(n), Int::from_i128(d))?;
+        let num = fixnum(r.num.to_i128()?)?;
+        if r.is_integer() {
+            return Some(num);
         }
-        let (mut a, mut b) = (n.unsigned_abs(), d as u128);
-        while b != 0 {
-            (a, b) = (b, a % b);
-        }
-        let n = i64::try_from(n / (a as i128)).ok()?;
-        let d = i64::try_from(d / (a as i128)).ok()?;
-        if d == 1 {
-            return Some(n.checked_mul(2)? as usize);
-        }
+        self.pinned(num, fixnum(r.den.to_i128()?)?)
+    }
+
+    fn pinned(&mut self, num: usize, den: usize) -> Option<usize> {
         if self
             .blocks
             .last()
@@ -121,30 +227,11 @@ impl Numbers {
         self.used += 1;
         *slot = Ratio {
             header: header(RATIO_LAYOUT, 3).ok()?,
-            numerator: n,
-            denominator: d,
+            numerator: num,
+            denominator: den,
         };
         Some(std::ptr::from_mut(slot).expose_provenance() + HEAP_TAG as usize)
     }
-}
-
-/// # Safety
-/// Every heap word must refer to a live, aligned EGCL object with a valid
-/// header. A ratio object must retain its complete immutable payload.
-pub unsafe fn rational_parts(v: usize) -> Option<(i128, i128)> {
-    if v & 1 == 0 {
-        return Some(((v as i64 >> 1) as i128, 1));
-    }
-    if v & TAG_MASK as usize != HEAP_TAG as usize {
-        return None;
-    }
-    let p = std::ptr::with_exposed_provenance::<Ratio>(v - HEAP_TAG as usize);
-    // Read only the header until the layout proves the payload size.
-    if unsafe { p.cast::<u64>().read() } != header(RATIO_LAYOUT, 3).ok()? {
-        return None;
-    }
-    let ratio = unsafe { p.read() };
-    Some((ratio.numerator as i128, ratio.denominator as i128))
 }
 
 /// # Safety
@@ -300,8 +387,12 @@ mod tests {
 
     #[test]
     fn real_order_preserves_exact_boundaries() {
-        use Real::{Double, Rational, Single};
+        use Real::{Double, Single};
         use std::cmp::Ordering::{Equal, Greater, Less};
+        #[allow(non_snake_case)]
+        let Rational = |n: i128, d: i128| {
+            Real::Rational(Rat::new(Int::from_i128(n), Int::from_i128(d)).unwrap())
+        };
         for (lhs, rhs, expected) in [
             (
                 Rational(16_777_217, 1),
@@ -321,10 +412,23 @@ mod tests {
             (Rational(-1, 3), Rational(-1, 2), Greater),
             (Double(1), Single(1), Less),
         ] {
-            assert_eq!(lhs.compare(rhs), Some(expected));
-            assert_eq!(rhs.compare(lhs), Some(expected.reverse()));
+            assert_eq!(lhs.compare(&rhs), Some(expected));
+            assert_eq!(rhs.compare(&lhs), Some(expected.reverse()));
         }
-        assert_eq!(Double(f64::NAN.to_bits()).compare(Rational(0, 1)), None);
+        assert_eq!(Double(f64::NAN.to_bits()).compare(&Rational(0, 1)), None);
+    }
+
+    #[test]
+    fn pinned_ratios_share_the_managed_layout() {
+        let mut numbers = Numbers::default();
+        let third = numbers.rational(-2, 6).unwrap();
+        let r = unsafe { exact(third) }.unwrap();
+        assert_eq!((r.num.to_i128(), r.den.to_i128()), (Some(-1), Some(3)));
+        assert!(unsafe { boxed_exact(third) });
+        assert_eq!(numbers.rational(8, 4), fixnum(2));
+        // Components beyond the fixnum range need managed bignums.
+        assert_eq!(numbers.rational(FIXNUM_MAX + 1, 3), None);
+        assert_eq!(numbers.rational(1, 0), None);
     }
 
     #[test]
@@ -389,40 +493,32 @@ mod tests {
 }
 
 /// Numeric value keys must not retain addresses of movable components.
-#[derive(Clone, Copy, Hash, Eq, PartialEq)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 pub(crate) enum Real {
-    Rational(i128, i128),
+    Rational(Rat),
     Single(u32),
     Double(u64),
 }
 
 impl Real {
-    pub(crate) fn compare(self, other: Self) -> Option<std::cmp::Ordering> {
+    pub(crate) fn compare(&self, other: &Self) -> Option<std::cmp::Ordering> {
         use std::cmp::Ordering;
-        // Compare n/d with a binary significand times 2^e. The product
-        // fits 116 bits. Align only when the leading bits coincide.
-        fn mixed(n: i128, d: i128, f: f64) -> Option<Ordering> {
-            let sign = f.partial_cmp(&0.0)?;
-            if sign != n.cmp(&0) || n == 0 || f.is_infinite() {
-                return (n.signum() as f64).partial_cmp(&f);
+        // A finite float is an exact dyadic rational. Compare exactly so
+        // that no rounding of a large integer or ratio can affect order.
+        fn mixed(r: &Rat, f: f64) -> Option<Ordering> {
+            if f.is_nan() {
+                return None;
             }
-            let raw = f.abs().to_bits();
-            let exp = (raw >> 52) as i32;
-            let frac = raw & ((1 << 52) - 1);
-            let mantissa = if exp == 0 { frac } else { frac | (1 << 52) };
-            let shift = exp.max(1) - 1075;
-            let a = n.unsigned_abs();
-            let b = d as u128 * mantissa as u128;
-            let order = (a.ilog2() as i32)
-                .cmp(&(b.ilog2() as i32 + shift))
-                .then_with(|| (a << (-shift).max(0)).cmp(&(b << shift.max(0))));
-            Some(if n < 0 { order.reverse() } else { order })
+            if f.is_infinite() {
+                return Some(if f > 0.0 { Ordering::Less } else { Ordering::Greater });
+            }
+            Some(r.cmp_value(&Rat::from_float_bits(f.to_bits(), true)?))
         }
-        let float = |v: Self| f64::from_bits(v.widened(true));
+        let float = |v: &Self| f64::from_bits(v.widened(true));
         match (self, other) {
-            (Self::Rational(a, b), Self::Rational(c, d)) => Some((a * d).cmp(&(b * c))),
-            (Self::Rational(n, d), f) => mixed(n, d, float(f)),
-            (f, Self::Rational(n, d)) => mixed(n, d, float(f)).map(Ordering::reverse),
+            (Self::Rational(a), Self::Rational(b)) => Some(a.cmp_value(b)),
+            (Self::Rational(r), f) => mixed(r, float(f)),
+            (f, Self::Rational(r)) => mixed(r, float(f)).map(Ordering::reverse),
             (a, b) => float(a).partial_cmp(&float(b)),
         }
     }
@@ -432,59 +528,30 @@ impl Real {
     pub(crate) unsafe fn decode(v: usize) -> Option<Self> {
         if v as u32 == SINGLE_TAG {
             Some(Self::Single((v >> 32) as u32))
-        } else if let Some((n, d)) = unsafe { rational_parts(v) } {
-            Some(Self::Rational(n, d))
+        } else if let Some(r) = unsafe { exact(v) } {
+            Some(Self::Rational(r))
         } else {
             unsafe { double_bits(v) }.map(Self::Double)
         }
     }
 
     /// Same-width values are never converted through FP registers.
-    pub(crate) fn widened(self, double: bool) -> u64 {
+    /// Exact values round once and may overflow to an infinity.
+    pub(crate) fn widened(&self, double: bool) -> u64 {
         match self {
-            Self::Double(bits) => bits,
-            Self::Single(bits) if !double => bits as u64,
+            Self::Double(bits) => *bits,
+            Self::Single(bits) if !double => *bits as u64,
             Self::Single(bits) => {
-                let f = f32::from_bits(bits);
+                let f = f32::from_bits(*bits);
                 if f.is_nan() {
-                    ((bits as u64 >> 31) << 63) | (0x7ff << 52) | ((bits as u64 & 0x7fffff) << 29)
+                    ((*bits as u64 >> 31) << 63) | (0x7ff << 52) | ((*bits as u64 & 0x7fffff) << 29)
                 } else {
                     (f as f64).to_bits()
                 }
             }
-            Self::Rational(n, d) => ratio_bits(n, d, double),
+            Self::Rational(r) => r.to_float_bits(double),
         }
     }
-}
-
-// The current exact components fit signed 64-bit numerator/denominator
-// pairs. Every nonzero magnitude is normal in either float format. Scale
-// the fraction to one significand and round only once, ties to even.
-fn ratio_bits(n: i128, d: i128, double: bool) -> u64 {
-    if n == 0 {
-        return 0;
-    }
-    let (fraction, bias, sign) = if double {
-        (52, 1023, 63)
-    } else {
-        (23, 127, 31)
-    };
-    let a = n.unsigned_abs();
-    let b = d as u128;
-    let mut exp = b.leading_zeros() as i32 - a.leading_zeros() as i32;
-    if (a << (-exp).max(0)) < (b << exp.max(0)) {
-        exp -= 1;
-    }
-    let shift = fraction - exp;
-    let dividend = a << shift.max(0);
-    let divisor = b << (-shift).max(0);
-    let q = dividend / divisor;
-    let twice = 2 * (dividend % divisor);
-    let round = twice > divisor || (twice == divisor && q & 1 != 0);
-    // The leading one supplies the last unit of exponent. A carry out
-    // of the significand consequently increments the exponent too.
-    let magnitude = (((exp + bias - 1) as u64) << fraction) + q as u64 + u64::from(round);
-    ((n < 0) as u64) << sign | magnitude
 }
 
 /// # Safety

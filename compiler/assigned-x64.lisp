@@ -697,9 +697,12 @@
                                    detail c homes load store))
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) detail
+                    (declare (ignore overflow))
                     (let* ((leaf (gethash id (move-schedule-leaves schedule)))
                            (miss (gensym)) (done (gensym))
-                           (undo (and failure (gensym))))
+                           ;; Overflow recovers LHS and joins the helper,
+                           ;; which returns a bignum instead of failing.
+                           (undo (gensym)))
                       (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                         (let ((b (or (x64-assigned-register rhs) 11)))
                           (moves (list (list '(:reg 0) lhs) (list (list :reg b) rhs)))
@@ -821,15 +824,10 @@
                     (emit-guard-exit stub cfg c load store inline-encoder exits return-roots))
                   (loop for (miss done site kind transfer b undo failure) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
-                    (when undo
-                      ;; Invert the wrapped add/sub modulo 2^64. RHS is
-                      ;; untouched, even when it occupies RDI.
-                      (egcl.abi::mark-label c undo)
-                      (x64-rr c (if (eq kind :add) #x29 #x01) 0 b)
-                      (unless (= b 6) (x64-rr c #x89 6 b))
-                      (x64-rr c #x89 7 0)
-                      (egcl.abi::octets c #xe9)
-                      (egcl.abi::reference c 0 failure))
+                    ;; Invert the wrapped add/sub modulo 2^64. RHS is
+                    ;; untouched, so the tag-miss path sees both originals.
+                    (egcl.abi::mark-label c undo)
+                    (x64-rr c (if (eq kind :add) #x29 #x01) 0 b)
                     (egcl.abi::mark-label c miss)
                     (moves saves)
                     (unless (= b 2) (x64-rr c #x89 2 b))

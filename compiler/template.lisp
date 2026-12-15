@@ -366,7 +366,7 @@
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
         (:simple-string (check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :double-float :complex :bit-vector :simple-bit-vector)
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
          (when (eq kind :bit-vector) (unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (check-rax-tag c +heap-tag+ miss)
@@ -377,6 +377,7 @@
                      (:complex +complex-layout+)
                      (:double-float +double-layout+)
                      (:ratio +ratio-layout+)
+                     (:bignum +bignum-layout+)
                      (:simple-vector +simple-vector-layout+))
                    #x0f #x85)
          (reference c 0 miss))))
@@ -810,8 +811,9 @@
     (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
     (octets c #x41 #xff #x97) (little c helper 4)
     (octets c #x48 #x81 #xc4) (little c (* 16 (ceiling n 2)) 4)
-    ;; Symbol cells, file offsets and bytes can return tagged zero.
-    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+))
+    ;; Symbol cells, file offsets, bytes and integer kernels can return
+    ;; tagged zero, so they report failure through the pending word.
+    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
         (octets c #x49 #x83 #x7f +exec-pending+ 0 #x0f #x85)
         (octets c #x48 #x85 #xc0 #x0f #x84))
     (reference c 0 transfer)))
@@ -973,6 +975,16 @@
         (octets c #x48 #x39 #xd6)
         (mark-label c decide))
       (funcall decision #x8d done id))))
+
+(defun emit-integer-helper (c operation lhs rhs load-home branch transfer)
+  ;; Noncollecting Rust helper with the System V host ABI. It returns
+  ;; the exact integer result in RAX or leaves a pending type error.
+  (funcall load-home 6 lhs)
+  (funcall load-home 2 rhs)
+  (octets c #x4c #x89 #xff #xb9)
+  (little c operation 4)
+  (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
+  (funcall branch #x85 transfer))
 
 (defun emit-numeric-failures (c transfer return-roots load-home)
   ;; The helper can overwrite both argument registers, and IMUL
@@ -1602,7 +1614,9 @@
                  (if (eq op :rational-product)
                      (emit #x48 #xd1 #xf8 #x48 #x0f #xaf #xc2)
                      (emit #x48 (if (eq op :add) #x01 #x29) #xd0))
-                 (branch #x80 (or miss bad-number))
+                 ;; Overflow keeps RDX and reloads LHS, so the helper
+                 ;; can return the bignum result and execution resumes.
+                 (branch #x80 slow)
                  (branch nil done)
                  (mark-label c slow)
                  ;; Noncollecting Rust helper uses the System V host ABI.
@@ -1637,24 +1651,37 @@
                (decision (if (eq op :exit-ge) #x8d #x8c) done id)))
             (:ash-right
              (destructuring-bind (dst value count) operands
-               (load-home 0 value)
-               (load-home 1 count)
-               (emit #x89 #xc2 #x09 #xca #xf6 #xc2 +fixnum-mask+)
-               (branch #x85 bad-number)
-               ;; Reject negative and oversized counts before SAR masks CL.
-               (emit #x48 #x83 #xf9 124)
-               (branch #x87 bad-number)
-               ;; Shift the tagged dividend and clear the discarded bit.
-               (emit #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe)
-               (store-home dst 0)))
+               (let ((slow (gensym)) (done (gensym)))
+                 (load-home 0 value)
+                 (load-home 1 count)
+                 (emit #xf6 #xc1 +fixnum-mask+)
+                 (branch #x85 bad-number)
+                 ;; A bignum dividend, or a negative or oversized count
+                 ;; that SAR would mask, takes the exact helper.
+                 (emit #xa8 +fixnum-mask+)
+                 (branch #x85 slow)
+                 (emit #x48 #x83 #xf9 124)
+                 (branch #x87 slow)
+                 ;; Shift the tagged dividend and clear the discarded bit.
+                 (emit #x48 #xd1 #xe9 #x48 #xd3 #xf8 #x48 #x83 #xe0 #xfe)
+                 (branch nil done)
+                 (mark-label c slow)
+                 (emit-integer-helper c 8 value count #'load-home #'branch transfer)
+                 (mark-label c done)
+                 (store-home dst 0))))
             (:logand
              (destructuring-bind (dst a b) operands
-               (load-home 0 a)
-               (load-home 2 b)
-               (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
-               (branch #x85 bad-number)
-               (emit #x48 #x21 #xd0)
-               (store-home dst 0)))
+               (let ((slow (gensym)) (done (gensym)))
+                 (load-home 0 a)
+                 (load-home 2 b)
+                 (emit #x89 #xc1 #x09 #xd1 #xf6 #xc1 +fixnum-mask+)
+                 (branch #x85 slow)
+                 (emit #x48 #x21 #xd0)
+                 (branch nil done)
+                 (mark-label c slow)
+                 (emit-integer-helper c 7 a b #'load-home #'branch transfer)
+                 (mark-label c done)
+                 (store-home dst 0))))
             (:character
              (destructuring-bind (dst code) operands
                (emit-character c code)

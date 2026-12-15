@@ -38,7 +38,8 @@ pub fn grouped(w: &mut Window, bodies: [usize; 2], profiled: bool) {
         for position in 0..4 {
             let owner = w.conses.vector(4, 2).unwrap();
             let seed = isize::MAX as usize - 1 - 2 * position;
-            assert_eq!(unsafe { w.invoke(body, &[0, 8, 10, owner, seed]) }, Err(4));
+            // The overflowing sum resumes with a bignum.
+            assert!(unsafe { w.invoke(body, &[0, 8, 10, owner, seed]) }.is_ok());
             assert_eq!(w.last_deopts, tier);
 
             let short = w.conses.vector(position, 2).unwrap();
@@ -131,7 +132,7 @@ pub fn entry_guards(w: &mut Window, bodies: [usize; 3]) {
         let max = isize::MAX as usize - 1;
         for position in 0..4 {
             let seed = max - 2 * position;
-            assert_eq!(unsafe { w.invoke(body, &[8, owner, seed, 10]) }, Err(4));
+            assert!(unsafe { w.invoke(body, &[8, owner, seed, 10]) }.is_ok());
             assert_eq!(w.last_deopts, usize::from(tier != 0));
         }
     }

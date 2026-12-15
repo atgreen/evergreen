@@ -184,9 +184,11 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         invalid.extend(tag + word(2) + bytes(2) + last
                        for last in (bytes(1), bytes([255, 255])))
         invalid.append(tag + word(0xfffffffe))
-    invalid += [integer(1, 0, 0), integer(2, 1, 1), integer(0, 2, 1),
-                integer(0, 8, 1 << 62), integer(1, 8, (1 << 62) + 1),
-                integer(0, 9, 1 << 64)]
+    invalid += [integer(1, 0, 0), integer(2, 1, 1), integer(0, 2, 1)]
+    # Magnitudes beyond the fixnum range are canonical bignums.
+    wide = [integer(0, 8, 1 << 62), integer(1, 8, (1 << 62) + 1), integer(0, 9, 1 << 64)]
+    for i, record in enumerate(wide):
+        (consumer / f"wide{i}").write_bytes(extra_node(record))
     for i, record in enumerate(invalid):
         (consumer / f"bad{i}").write_bytes(extra_node(record))
     (consumer / "boundary").write_bytes(extra_node(integer(1, 8, 1 << 62)))
@@ -200,9 +202,14 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     (assert (handler-case (progn (load file) nil) (error () t)))
     (assert (null (find-package :egcl-asdf-probe))))
   (load "boundary")
+  (load "wide0")
+  (load "wide1")
+  (load "wide2")
   (load "other.fasl")
   (funcall (find-symbol "ANSWER" :egcl-asdf-probe)))
 """.replace("BAD-NODES", " ".join(f'"bad{i}"' for i in range(len(invalid)))))
     assert not (consumer / "compiled.log").exists()
-    assert "helpers=2 " in trace.split("tier=T1")[-1], trace
+    # One helper per successful LOAD after the rejected files: boundary,
+    # three wide integers and other.fasl.
+    assert "helpers=5 " in trace.split("tier=T1")[-1], trace
 print("Native FASL macro, consumer, source-free load and corruption checks passed.")

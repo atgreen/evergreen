@@ -48,19 +48,28 @@ pub fn products(w: &mut Window, bodies: &[usize]) {
         max / 2,
         max,
     ];
-    let half = w.numbers.rational(1, 2).unwrap();
-    let huge = w.numbers.rational(i64::MAX as i128, 3).unwrap();
-    let reciprocal = w.numbers.rational(3, i64::MAX as i128).unwrap();
+    use egcl_runtime::bignum::{Int, Rat};
+    let mut exact = |n: i128, d: i128| {
+        let r = Rat::new(Int::from_i128(n), Int::from_i128(d)).unwrap();
+        w.conses.exact(&mut w.numbers, &r).unwrap()
+    };
+    let half = exact(1, 2);
+    // Components wider than a fixnum are managed bignums.
+    let huge = exact(i64::MAX as i128, 3);
+    let reciprocal = exact(3, i64::MAX as i128);
+    let value = |v: usize| unsafe { egcl_runtime::data::exact(v) }.unwrap();
     for &id in bodies {
         for x in cases {
             for y in cases {
                 let args = [(x as usize) << 1, (y as usize) << 1];
-                let expected = if (min..=max).contains(&(x * y)) {
-                    Ok([3, ((x * y) as usize) << 1, args[0], args[1]])
+                let got = unsafe { w.invoke(id, &args) }.unwrap();
+                if (min..=max).contains(&(x * y)) {
+                    assert_eq!(got, [3, ((x * y) as usize) << 1, args[0], args[1]], "{x} * {y}");
                 } else {
-                    Err(4)
-                };
-                assert_eq!(unsafe { w.invoke(id, &args) }, expected, "{x} * {y}");
+                    // An overflowing product resumes with a bignum.
+                    assert_eq!(value(got[1]), Rat::integer(Int::from_i128(x as i128 * y as i128)));
+                    assert_eq!(&got[2..], &args[..], "{x} * {y}");
+                }
             }
         }
         for (x, y, product) in [
@@ -73,9 +82,12 @@ pub fn products(w: &mut Window, bodies: &[usize]) {
         ] {
             assert_eq!(unsafe { w.invoke(id, &[x, y]) }, Ok([3, product, x, y]));
         }
-        for args in [[w.conses.nil(), 0], [0, single(1.0) | 0x100], [huge, huge]] {
+        for args in [[w.conses.nil(), 0], [0, single(1.0) | 0x100]] {
             assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
         }
+        let square = unsafe { w.invoke(id, &[huge, huge]) }.unwrap()[1];
+        let third = Int::from_i128(i64::MAX as i128);
+        assert_eq!(value(square), Rat::new(third.mul(&third), Int::from_i128(9)).unwrap());
     }
 }
 
@@ -89,8 +101,13 @@ pub fn right_shifts(w: &mut Window, bodies: &[usize]) {
                 assert_eq!(result, [3, expected, args[0], args[1]]);
             }
         }
+        // Counts beyond the word width shift out every bit exactly.
+        for args in [[2, 126], [2, 128], [(-2isize) as usize, 128]] {
+            let expected = if args[0] == 2 { 0 } else { (-2isize) as usize };
+            assert_eq!(unsafe { w.invoke(id, &args) }, Ok([3, expected, args[0], args[1]]));
+        }
         let nil = w.conses.nil();
-        for args in [[nil, 2], [2, nil], [2, 126], [2, 128], [2, usize::MAX - 1]] {
+        for args in [[nil, 2], [2, nil], [2, usize::MAX - 1]] {
             assert!(unsafe { w.invoke(id, &args) }.is_err());
         }
     }
@@ -291,12 +308,16 @@ pub fn generic_sum(w: &mut Window, bodies: &[usize]) {
         ] {
             assert_eq!(unsafe { w.invoke(id, &[x, y, z]) }, Ok([3, answer, x, y]));
         }
-        for args in [
-            [isize::MAX as usize - 1, 2, 0],
-            [1usize << 63, 0, 2],
-            [single(1.0) | 0x100, 2, 0],
-            [2, 0, single(1.0) | 0x100],
+        // X + Y - Z past either fixnum limit resumes with a bignum.
+        for (args, sum) in [
+            ([isize::MAX as usize - 1, 2, 0], 1i128 << 62),
+            ([1usize << 63, 0, 2], -(1i128 << 62) - 1),
         ] {
+            let result = unsafe { w.invoke(id, &args) }.unwrap()[1];
+            let value = unsafe { egcl_runtime::data::exact(result) }.unwrap();
+            assert_eq!(value.num.to_i128(), Some(sum));
+        }
+        for args in [[single(1.0) | 0x100, 2, 0], [2, 0, single(1.0) | 0x100]] {
             assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
         }
     }
@@ -305,7 +326,13 @@ pub fn generic_sum(w: &mut Window, bodies: &[usize]) {
 pub fn rationals(w: &mut Window, bodies: &[usize]) {
     let two_thirds = w.numbers.rational(2, 3).unwrap();
     let negative = w.numbers.rational(-4, 9).unwrap();
-    let huge = w.numbers.rational(i64::MIN as i128, 3).unwrap();
+    // A numerator wider than a fixnum is a managed bignum.
+    let wide = egcl_runtime::bignum::Rat::new(
+        egcl_runtime::bignum::Int::from_i128(i64::MIN as i128),
+        egcl_runtime::bignum::Int::from_i128(3),
+    )
+    .unwrap();
+    let huge = w.conses.exact(&mut w.numbers, &wide).unwrap();
     let min = 1usize << 63;
     let neg = |x: usize| x.wrapping_neg();
     for &id in bodies {
@@ -319,7 +346,16 @@ pub fn rationals(w: &mut Window, bodies: &[usize]) {
             let actual = unsafe { w.invoke_values(id, &[x, y], Some(&mut [])) }.unwrap();
             assert_eq!(actual, [n, d]);
         }
-        for args in [[2, 0], [min, neg(2)], [huge, 2], [single(1.0), 2]] {
+        // MIN / -1 and a wide numerator need bignums, not failures.
+        for (args, numerator, d) in [
+            ([min, neg(2)], 1i128 << 62, 2),
+            ([huge, 2], i64::MIN as i128, 6),
+        ] {
+            let actual = unsafe { w.invoke_values(id, &args, Some(&mut [])) }.unwrap();
+            let n = unsafe { egcl_runtime::data::exact(actual[0]) }.unwrap();
+            assert_eq!((n.num.to_i128(), actual[1]), (Some(numerator), d));
+        }
+        for args in [[2, 0], [single(1.0), 2]] {
             assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
         }
     }

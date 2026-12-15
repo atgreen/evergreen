@@ -63,6 +63,9 @@
       (nreverse ops))))
 
 (defun %integer-text (value base)
+  ;; The runtime converts bignums directly, using uppercase digits.
+  (when (typep value 'bignum)
+    (return-from %integer-text (%bignum-text value base)))
   ;; CEILING of a nonpositive numerator never needs the positive magnitude
   ;; of MOST-NEGATIVE-FIXNUM. Its remainder supplies the next digit.
   (let* ((negative (minusp value)) (x (if negative value (- 0 value)))
@@ -272,7 +275,7 @@
 (defun %atom-text (value escape base control)
   (cond ((symbolp value) (%symbol-text value escape base))
         ((stringp value) (if escape (%quoted-text value) value))
-        ((typep value 'fixnum) (%integer-text value base))
+        ((integerp value) (%integer-text value base))
         ((pathnamep value)
          (let ((text (namestring value)))
            (when (and escape *print-readably* (not (%reparses-p text value)))

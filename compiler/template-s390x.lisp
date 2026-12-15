@@ -474,8 +474,9 @@
     (s390-lgr c 2 13)
     (s390-call-helper c helper)
     (when (plusp reserve) (s390-aghi c +s390-sp+ reserve))
-    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+))
-        ;; Symbol cells, file offsets and bytes can return tagged zero.
+    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
+        ;; Symbol cells, file offsets, bytes and integer kernels can
+        ;; return tagged zero.
         (progn (s390-sil c #xe558 +exec-pending+ 13 0)  ; CGHSI
                (s390-branch c 7 transfer))
         (progn (s390-rre c #xb902 2 2)                   ; LTGR
@@ -733,7 +734,7 @@
         (:octet-vector (s390-check-octet-vector c miss))
         (:string (s390-unwrap-vector c) (s390-check-simple-string c miss))
         (:simple-string (s390-check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :double-float :complex :bit-vector :simple-bit-vector)
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
          (when (eq kind :bit-vector) (s390-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (s390-check-tag c +heap-tag+ miss)
@@ -744,6 +745,7 @@
                                (:complex +complex-layout+)
                                (:double-float +double-layout+)
                                (:ratio +ratio-layout+)
+                               (:bignum +bignum-layout+)
                                (:simple-vector +simple-vector-layout+)))
          (s390-branch c 7 miss))))
     (mark-label c hit)

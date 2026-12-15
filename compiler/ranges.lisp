@@ -28,8 +28,8 @@
         (values ranges reached))))
 
 (defun arithmetic-proof (op left right)
-  ;; Generic +/- can succeed through a non-fixnum helper. LOGAND
-  ;; requires two fixnums on every normal continuation.
+  ;; Generic +/- and LOGAND can succeed through the exact integer
+  ;; helper, so only proven inputs give a fixnum result.
   (let ((both (and left right)))
     (when (or both (eq op :logand))
       (multiple-value-bind (range safe) (numeric-range op left right)
@@ -37,6 +37,11 @@
                    (= (car left) (cdr left)) (= (car right) (cdr right)))
           (let ((value (logand (car left) (car right))))
             (setf range (cons value value))))
+        ;; LOGAND of bignums can produce a bignum. Without two proven
+        ;; fixnum inputs, only a nonnegative fixnum input bounds the result.
+        (when (and (eq op :logand) (not both)
+                   (not (or (and left (>= (car left) 0)) (and right (>= (car right) 0)))))
+          (setf range nil))
         ;; A generic addition or subtraction can produce a non-fixnum
         ;; on overflow. No later operation may assume the result tag.
         (values (and safe range) (and both safe))))))
