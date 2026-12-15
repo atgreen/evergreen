@@ -798,6 +798,9 @@
       result)))
 
 (defun %gensym-name (prefix number)
+  ;; The general decimal printer handles suffixes wider than a fixnum.
+  (when (typep number 'bignum)
+    (return-from %gensym-name (format nil "~A~D" prefix number)))
   ;; Every nonnegative target fixnum has at most 19 decimal digits.
   ;; Walk from the highest required place to the units, including zeros.
   (let* ((powers #(1 10 100 1000 10000 100000 1000000 10000000 100000000
@@ -820,7 +823,7 @@
         (incf at)))))
 
 (defun %gensym (&optional (prefix "G"))
-  (let* ((explicit (typep prefix '(integer 0 4611686018427387903)))
+  (let* ((explicit (typep prefix '(integer 0 *)))
          (number (if explicit prefix *gensym-counter*)))
     (%require (or explicit (stringp prefix)))
     (unless explicit (incf *gensym-counter*))

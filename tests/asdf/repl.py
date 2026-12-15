@@ -53,12 +53,24 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Exercise every change of decimal width and the final fixnum.
     suffixes = [10**k + delta for k in range(19) for delta in (-1, 0, 1)]
-    suffixes.append(2**62 - 1)
+    suffixes.extend([2**62 - 1, 2**62, 10**19, 10**60 + 1])
     names = subprocess.run(
         [standalone], cwd=work, env=env, text=True, capture_output=True,
         input="".join(f"(symbol-name (gensym {n}))\n" for n in suffixes),
         check=True, timeout=10)
     assert names.stdout.splitlines() == [f'"G{n}"' for n in suffixes], names
+
+    large_counter = subprocess.run(
+        [standalone], cwd=work, env=env, text=True, capture_output=True,
+        input='(let ((*gensym-counter* 4611686018427387903)) '
+              '(list (symbol-name (gensym)) (symbol-name (gensym "λ")) '
+              '(symbol-name (gensym 10000000000000000000)) *gensym-counter*))\n'
+              '(let ((*gensym-counter* 10000000000000000000)) '
+              '(symbol-name (gensym "X")))\n',
+        check=True, timeout=10)
+    assert large_counter.stdout.splitlines() == [
+        '("G4611686018427387903" "λ4611686018427387904" "G10000000000000000000" 4611686018427387905)',
+        '"X10000000000000000000"'], large_counter
 
     # Alternate register-only results with a scratch tail. Grow the
     # scratch vector while both kinds of saved results are suspended.
