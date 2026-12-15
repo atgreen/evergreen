@@ -284,6 +284,9 @@
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
+                ((member arg '("%ARRAY-ELEMENT-TYPE" "%MD-TOTAL-SIZE" "%MD-ROW-MAJOR-AREF"
+                               "%MD-SET-ROW-MAJOR-AREF") :test #'equal)
+                 (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
                 ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)

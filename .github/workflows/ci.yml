@@ -52,6 +52,7 @@ jobs:
         run: |
           compiler/bootstrap/build-cold.sh --bundle
           python3 tests/asdf/repl.py
+          python3 tests/asdf/arrays.py
           python3 tests/asdf/diagnostics.py
 
       - name: Exercise live promotion, OSR and deoptimization

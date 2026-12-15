@@ -494,8 +494,39 @@
         (progn (s390-rre c #xb902 2 2)                   ; LTGR
                (s390-branch c 8 transfer)))))            ; zero means transfer
 
+(defun s390-check-double (c reg failure)
+  ;; REG holds a boxed double-float, or branch to FAILURE. R1 is scratch.
+  (s390-lghi c 1 +tag-mask+)
+  (s390-rre c #xb980 1 reg)                              ; NGR R1,REG
+  (s390-ri c #xa7f 1 +heap-tag+)                         ; CGHI
+  (s390-branch c 7 failure)
+  (s390-rxy c #xe316 1 (- 4 +heap-tag+) reg)             ; LLGF R1: layout
+  (s390-ril c #xc2f 1 +double-layout+)                   ; CLFI
+  (s390-branch c 7 failure))
+
+(defun s390-box-raw-double (c transfer)
+  ;; R0 holds the raw binary64 payload. Pass its two halves as tagged
+  ;; words to the noncollecting constructor. No interior pointer
+  ;; survives the call.
+  (s390-aghi c +s390-sp+ -16)
+  (s390-rre c #xb916 4 0)                                ; LLGFR R4,R0 (low half)
+  (octets c #xeb #x44 0 1 0 #x0d)                        ; SLLG R4,R4,1
+  (s390-stg c 4 0 +s390-sp+)
+  (octets c #xeb #x40 0 #x20 0 #x0c)                     ; SRLG R4,R0,32
+  (octets c #xeb #x44 0 1 0 #x0d)                        ; SLLG R4,R4,1
+  (s390-stg c 4 +word+ +s390-sp+)
+  ;; instance(exec, layout, words, count)
+  (s390-lghi c 3 +double-layout+)
+  (s390-lgr c 4 +s390-sp+)
+  (s390-lghi c 5 2)
+  (s390-lgr c 2 13)
+  (s390-call-helper c +exec-instance+)
+  (s390-aghi c +s390-sp+ 16)
+  (s390-rre c #xb902 2 2)                                ; LTGR
+  (s390-branch c 8 transfer))                            ; zero means transfer
+
 (defun s390-vector-access (c op load-index failure
-                           &key strings store-word store-character load-byte logical)
+                           &key strings store-word store-character load-byte logical transfer)
   ;; Both vector layouts have a tagged length. No interior address
   ;; survives a poll. Only tagged writes need the remembered-set helper.
   (let ((words (gensym)) (done (gensym)))
@@ -515,10 +546,12 @@
         (:array-size
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
+         (if-layout +double-vector-layout+ words)
          (s390-check-simple-string c failure))
         ((:svref :svstore) (s390-branch c 15 failure))
         (otherwise
-         (let ((octets (gensym)) (bits (gensym)))
+         (let ((octets (gensym)) (bits (gensym)) (doubles (gensym)))
+           (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (s390-string-ref c load-index failure t) (s390-branch c 15 done))
@@ -573,6 +606,23 @@
                (progn
                  (s390-array-payload c +octet-vector-layout+)
                  (s390-array-tag c +octet-vector-layout+)))
+           (s390-branch c 15 done)
+           ;; Packed binary64 elements, eight bytes each, stored as
+           ;; native big-endian words. R8 is the tagged index 2I, so the
+           ;; byte offset is R8*4.
+           (mark-label c doubles)
+           (index)
+           (if load-byte
+               (progn
+                 (funcall load-byte)                      ; R3 = boxed double
+                 (s390-check-double c 3 failure)
+                 (s390-lg c 3 (- 8 +heap-tag+) 3)
+                 (octets c #xeb #x18 0 2 0 #x0d)          ; SLLG R1,R8,2
+                 (s390-rxy c #xe324 3 (- 16 +heap-tag+) 2 1)) ; STG R3
+               (progn
+                 (octets c #xeb #x18 0 2 0 #x0d)          ; SLLG R1,R8,2
+                 (s390-rxy c #xe304 0 (- 16 +heap-tag+) 2 1) ; LG R0
+                 (if transfer (s390-box-raw-double c transfer) (s390-branch c 15 failure))))
            (s390-branch c 15 done))))
       (mark-label c words)
       (if (eq op :array-size)
@@ -595,17 +645,20 @@
        (s390-compare-nil c 2)
        (s390-branch c 8 failure))
       (:elements (s390-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :bits :string)
+      ((:fill :octets :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 2 (first inputs))
        (s390-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (when (eq mode :doubles)
+         (load-input 3 (second inputs))
+         (s390-check-double c 3 failure))
        (when (member mode '(:octets :bits))
          (load-input 2 (second inputs))
          (s390-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
        (when (eq mode :string)
          (load-input 2 (second inputs))
          (s390-check-tag c +character-tag+ failure))
-       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
+       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5))
                          inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -1623,7 +1676,8 @@
              (declare (ignore failure))
              (load-home 2 array)
              (when (eq t *profile-t1*) (s390-profile c +profile-layout+ id))
-             (s390-vector-access c :aref (lambda () (load-home 8 index)) bad-list :strings t)
+             (s390-vector-access c :aref (lambda () (load-home 8 index)) bad-list :strings t
+                                 :transfer transfer)
              (store-home dst 2)))
           ((:char :schar)
            (destructuring-bind (dst owner index &optional failure) operands

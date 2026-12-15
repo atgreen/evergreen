@@ -384,6 +384,22 @@
                       ((#\c #\C) (complex-token n))
                       (#\* (bit-token n))
                       ((#\r #\R) (read-token nil n))
+                      ((#\a #\A)
+                       ;; Nested sequences give the dimensions: the first
+                       ;; element at each of N levels has the next length.
+                       (let ((contents (required)))
+                         (unless *suppress*
+                           (let ((dimensions nil) (x contents))
+                             (dotimes (i n)
+                               (unless (typep x 'sequence) (error 'reader-error :stream stream))
+                               (push (length x) dimensions)
+                               (setf x (if (plusp (length x)) (elt x 0) nil)))
+                             (if (= n 1)
+                                 (coerce contents 'simple-vector)
+                                 ;; Compiled library code allocates only
+                                 ;; vectors inline, so call the function.
+                                 (funcall 'make-array (nreverse dimensions)
+                                          :initial-contents contents))))))
                       (#\= (cond (*suppress* (required))
                                  (t (when (nth-value 1 (gethash n *labels*))
                                       (error "Duplicate label ~D" n))

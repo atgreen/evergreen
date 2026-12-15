@@ -39,6 +39,37 @@
         (gethash (symbol-package symbol) (world-names w))
         (error "Symbol ~S is outside this bootstrap world" symbol))))
 
+;;; Literal arrays of rank other than one carry one of these element
+;;; types, by position, and their elements in row-major order. In egcl
+;;; they live in the vector library, which compiler code reaches through
+;;; its helpers.
+(defparameter *md-literal-element-types*
+  '(t character bit double-float (unsigned-byte 8)))
+
+(defun md-array-literal-p (x)
+  (and (arrayp x) (not (vectorp x))))
+
+(defun md-literal-total-size (x)
+  #+egcl (funcall (egcl-prim::library-helper "%MD-TOTAL-SIZE") x)
+  #-egcl (array-total-size x))
+
+(defun md-literal-element (x i)
+  #+egcl (funcall (egcl-prim::library-helper "%MD-ROW-MAJOR-AREF") x i)
+  #-egcl (row-major-aref x i))
+
+(defun md-literal-node (x visit)
+  ;; (:MD-ARRAY (CODE . DIMENSIONS) ELEMENTS), ELEMENTS an edge to a
+  ;; simple vector in row-major order.
+  (let* ((type #+egcl (funcall (egcl-prim::library-helper "%ARRAY-ELEMENT-TYPE") x)
+               #-egcl (array-element-type x))
+         (code (position (if (eq type 'base-char) 'character type)
+                         *md-literal-element-types* :test #'equal))
+         (n (md-literal-total-size x))
+         (elements (make-array n)))
+    (unless code (error "Unsupported literal array element type ~S" type))
+    (dotimes (i n) (setf (aref elements i) (md-literal-element x i)))
+    (list :md-array (cons code (copy-list (array-dimensions x))) (funcall visit elements))))
+
 (defun literal-graph (w object &optional metadata)
   "Encode a target literal as a vector of nodes, rooted at index zero.
 Edges are indices. Assign an index before traversing any children."
@@ -67,6 +98,8 @@ Edges are indices. Assign an index before traversing any children."
                            (aref nodes index) (pair head next)
                            cell tail index next)))))
              (describe-node (x)
+               (when (md-array-literal-p x)
+                 (return-from describe-node (md-literal-node x #'visit)))
                (typecase x
                  (symbol (list :symbol (symbol-home w x) (symbol-name x)))
                  (integer (if metadata x (list :integer x)))
@@ -167,7 +200,7 @@ Edges are indices. Assign an index before traversing any children."
 (defun materialize-literal (w nodes &optional consume)
   "Rebuild a trusted graph. CONSUME transfers ownership of the EMG1 node
 vector and its private pairs and edge vectors to this function."
-  (let ((objects (if consume nodes (copy-seq nodes))) (complexes nil) (tables nil))
+  (let ((objects (if consume nodes (copy-seq nodes))) (complexes nil) (tables nil) (arrays nil))
     ;; Decoded strings, bit vectors and simple vectors need no descriptor.
     ;; Only the last kind carries unresolved edges. Octets keep their tag
     ;; for packed Core validation. The encoder still uses tagged records.
@@ -203,6 +236,11 @@ vector and its private pairs and edge vectors to this function."
                      (:table (push (cons i b) tables)
                              (make-hash-table :test (nth a '(eq eql equal equalp))
                                               :size (ash (length b) -1)))
+                     (:md-array
+                      ;; Fill once every simple vector holds objects.
+                      (push (cons i b) arrays)
+                      (funcall 'make-array (cdr a)
+                               :element-type (nth (car a) *md-literal-element-types*)))
                      (:complex (push i complexes) node))))))))
     ;; Resolve numeric components before filling any container.
     (dolist (i complexes)
@@ -231,4 +269,13 @@ vector and its private pairs and edge vectors to this function."
               ((simple-vector-p obj)
                (dotimes (j (length obj))
                  (setf (aref obj j) (aref objects (aref obj j))))))))
+    (dolist (entry arrays)
+      (let ((array (aref objects (car entry))) (elements (aref objects (cdr entry))))
+        (unless (and (simple-vector-p elements)
+                     (eql (length elements) (md-literal-total-size array)))
+          (error "Invalid literal array contents"))
+        (dotimes (k (length elements))
+          #+egcl (funcall (egcl-prim::library-helper "%MD-SET-ROW-MAJOR-AREF")
+                          array k (aref elements k))
+          #-egcl (setf (row-major-aref array k) (aref elements k)))))
     (aref objects 0)))

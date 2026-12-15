@@ -1029,7 +1029,9 @@ slots. Assign each ID before following any edge, including backedges."
                    ((stringp value) (new :string (string-index s value)))
                    ((or (consp value) (simple-vector-p value) (simple-bit-vector-p value)
                         (and helper-slot (or (hash-table-p value)
-                                             (typep value '(vector (unsigned-byte 8)))))
+                                             (typep value '(vector (unsigned-byte 8)))
+                                             ;; The FASL graph rebuilds these.
+                                             (md-array-literal-p value)))
                         (pathname-literal (session-world s) value))
                     ;; Native expanders keep the original objects in this heap.
                     (let* ((plan (unless helper-slot (cold-literal-plan s value #'patch-number)))
@@ -1443,6 +1445,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (typep x 'single-float) (typep x 'double-float))
                 (constant x))
                ((and (atom x) (pathname-literal (session-world s) x)) (constant x))
+               ((md-array-literal-p x) (constant x))
                ((free-variable-p x) (special-read (symbol-index s x)))
                ((atom x) (error "Unknown seed expression ~S" x))
                ((eq (car x) *local-lambda*) (lift-lambda (cdr x) vars (second x)))
