@@ -53,25 +53,27 @@
     (or (gethash value indices)
         (setf (gethash value indices) (vector-push-extend value (session-literal-roots s))))))
 
-(defun pathname-plan (s value)
-  ;; Pathnames are private Lisp structures. Record just their incoming
-  ;; edges, so the object loader need not know a particular layout ID.
-  (let ((paths (world-pathname-literals (session-world s))))
-    (unless (zerop (hash-table-count paths))
-      (let ((plan (list value)) (seen (make-hash-table :test #'eq)) (pending nil))
-        (labels ((visit (parent key x)
-                   (cond ((or (consp x) (simple-vector-p x))
-                          (unless (gethash x seen)
-                            (setf (gethash x seen) t)
-                            (push x pending)))
-                         ((gethash x paths)
-                          (push (cons parent key) (cdr plan))))))
-          (visit plan :car value)
-          (loop while pending for node = (pop pending) do
-            (if (consp node)
-                (progn (visit node :car (car node)) (visit node :cdr (cdr node)))
-                (dotimes (i (length node)) (visit node i (aref node i))))))
-        (when (cdr plan) plan)))))
+(defun cold-literal-plan (s value patch-number)
+  ;; The cold graph carries pairs, vectors and immediate edges. Record
+  ;; incoming edges to pathnames and boxed numbers without copying the
+  ;; source graph, which can be shared or cyclic.
+  (let ((paths (world-pathname-literals (session-world s)))
+        (plan (list value)) (seen (make-hash-table :test #'eq)) (pending nil))
+    (labels ((visit (parent key x)
+               (cond ((or (consp x) (simple-vector-p x))
+                      (unless (gethash x seen)
+                        (setf (gethash x seen) t)
+                        (push x pending)))
+                     ((and (numberp x) (not (typep x '(signed-byte 63))))
+                      (funcall patch-number parent key x))
+                     ((gethash x paths)
+                      (push (cons parent key) (cdr plan))))))
+      (visit plan :car value)
+      (loop while pending for node = (pop pending) do
+        (if (consp node)
+            (progn (visit node :car (car node)) (visit node :cdr (cdr node)))
+            (dotimes (i (length node)) (visit node i (aref node i))))))
+    (when (cdr plan) plan)))
 
 (defun encode-literal-graph (s &optional (start 0))
   "All directly loaded nodes come first. Interior nodes need no root
@@ -112,6 +114,8 @@ slots. Assign each ID before following any edge, including backedges."
                  (character (reference egcl.abi::+character-tag+ (char-code item)))
                  ((signed-byte 63)
                   (put (ash (ldb (byte 31 0) item) 1) (ldb (byte 32 31) item)))
+                 ;; PATCH-NUMBER fills this edge before exposing its owner.
+                 (number (put egcl.abi::+edge-nil+ 0))
                  (t (let ((cell (gethash item (world-pathname-literals (session-world s)))))
                       (unless cell (error "Unsupported literal graph element ~S" item))
                       (edge cell))))))
@@ -698,6 +702,20 @@ slots. Assign each ID before following any edge, including backedges."
                           (not (member var lambda-list-keywords)))
                (error "Invalid fixed argument or binding ~S" var))
              var)
+           (patch-number (parent key value)
+             ;; Load the owner through a traced root. A second path to the
+             ;; same owner sees the completed edge and skips construction.
+             (let* ((owner (new :literal (literal-root s parent)))
+                    (index (when (integerp key) (constant key)))
+                    (old (if index (new :svref owner index) (new key owner)))
+                    (done (gensym)))
+               (emit :branch-nil (new :tag-test old (constant t) :null) done)
+               (let ((part (constant value)))
+                 (if index
+                     (new :svstore owner index part)
+                     (let ((writer (if (eq key :car) "%WRITE-CAR" "%WRITE-CDR")))
+                       (new :symbol-cell (position (intern writer packages) cell-ops) owner part))))
+               (emit :label done)))
            (constant (value)
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
@@ -707,12 +725,21 @@ slots. Assign each ID before following any edge, including backedges."
                                              (typep value '(vector (unsigned-byte 8)))))
                         (gethash value (world-pathname-literals (session-world s))))
                     ;; Native expanders keep the original objects in this heap.
-                    (let* ((plan (unless helper-slot (pathname-plan s value)))
+                    (let* ((plan (unless helper-slot (cold-literal-plan s value #'patch-number)))
                            (home (new :literal (literal-root s (or plan value)))))
                       (if plan
                           (new :call (cdr (slot-for (list (intern "%REALIZE-PATHS" packages)))) home)
                           home)))
                    ((symbolp value) (new :symbol (symbol-index s value)))
+                   ((typep value 'complex)
+                    ;; The resident heap and FASL metadata can hold the
+                    ;; box directly. Only cold code builds it from parts.
+                    (if (and helper-slot (world-resident (session-world s)))
+                        (new :literal (literal-root s value))
+                        (let ((real (constant (realpart value)))
+                              (imag (constant (imagpart value))))
+                          (emit :poll)
+                          (new :make-complex real imag))))
                    ((typep value 'ratio)
                     (new :rational-divide (constant (numerator value))
                          (constant (denominator value))))
@@ -1019,7 +1046,7 @@ slots. Assign each ID before following any edge, including backedges."
                ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (constant (gethash x (session-constants s))))
-               ((or (integerp x) (null x) (typep x 'ratio)
+               ((or (integerp x) (null x) (typep x 'ratio) (typep x 'complex)
                     (typep x 'single-float) (typep x 'double-float))
                 (constant x))
                ((and (atom x) (gethash x (world-pathname-literals (session-world s)))) (constant x))

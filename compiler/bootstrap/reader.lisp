@@ -302,12 +302,24 @@
                                         (read-char stream)
                                         (return (nreconc elements tail))))
                                      (t (push x elements))))))))
+         (complex-token (prefix)
+           ;; Consume one object even in a skipped conditional. Inspect
+           ;; the spine directly so dotted and cyclic lists cannot hang.
+           (let ((parts (required)))
+             (when consume-space (setf boundary (file-position stream)))
+             (unless *suppress*
+               (unless (and (null prefix) (consp parts) (consp (cdr parts))
+                            (null (cddr parts)) (typep (car parts) 'real)
+                            (typep (second parts) 'real))
+                 (error 'reader-error :stream stream))
+               (complex (car parts) (second parts)))))
          (dispatch ()
            (let* ((ch (read-char stream))
                   (user (and (not (digit-char-p ch)) (reader-macro w #\# ch))))
              (when user (return-from dispatch (macro-result user stream ch nil)))
              (case ch
                (#\| (skip-block-comment stream) +skip+)
+               ((#\c #\C) (complex-token nil))
                ((#\x #\X) (read-token nil 16))
                ((#\o #\O) (read-token nil 8))
                ((#\b #\B) (read-token nil 2))
@@ -345,6 +357,7 @@
                          (user (reader-macro w #\# sub)))
                     (when user (return-from dispatch (macro-result user stream sub n)))
                     (case sub
+                      ((#\c #\C) (complex-token n))
                       ((#\r #\R) (read-token nil n))
                       (#\= (cond (*suppress* (required))
                                  (t (when (nth-value 1 (gethash n *labels*))

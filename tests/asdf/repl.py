@@ -185,6 +185,20 @@ with tempfile.TemporaryDirectory() as directory:
 (list (cl-user::standard-length #(1 2)) (operator-test::custom-length #(1 2)))
 """) == ["T", "(2 12)"]
 
+    # Exercise both immediate Core operands and quoted metadata without
+    # the source file or any objects from the compiling process.
+    numbers = work / "complex.lisp"
+    numbers.write_text("""
+(defun complex-literals ()
+  (list #c(1/2 -3) #C(2 0) '#(#C(3 4) #C(4611686018427387904 5))))
+""")
+    run('(compile-file "complex.lisp")')
+    numbers.unlink()
+    assert run("""
+(load "complex.fasl")
+(let ((z (complex-literals))) (values (first z) (second z) (svref (third z) 0) (svref (third z) 1)))
+""") == ["T", "#C(1/2 -3)", "2", "#C(3 4)", "#C(4611686018427387904 5)"]
+
     # Each new block completes a scalar begun at the end of the last
     # one. Compare source load and FASL load in separate processes.
     block = 16384

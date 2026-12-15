@@ -141,4 +141,13 @@
                          until (eq form :eof) collect form)))
         (assert (eq (cadar (last forms)) (parse "eg2.bootstrap.corpus:run")))
         (assert (find (parse "defmacro") forms :key #'car))))))
+
+(let ((w (make-world)))
+  (flet ((parse (source)
+           (with-input-from-string (in source) (read-target w in))))
+    (assert (eql #C(1 2) (parse "#c(1 2)")))
+    (assert (eql 1 (parse "#C(1 0)")))
+    (assert (eql 7 (parse "#+no-such-feature #c(a b c) 7")))
+    (dolist (bad '("#c1" "#c(1)" "#c(1 . 2)" "#c(1 2 3)" "#c(nil 2)" "#1c(1 2)"))
+      (assert (handler-case (progn (parse bad) nil) (reader-error () t))))))
 (format t "Target reader passed.~%")

@@ -15,6 +15,10 @@
   (let ((x (complex 3 4)))
     (list 'quote (list (typep x 'complex) (realpart x) (imagpart x)))))
 
+(defun complex-graph ()
+  '#1=(#2=#(#C(3 4) #C(1/2 0) #C(9 0.25d0) #C(100000000000000000000 -5))
+       #2# (#C(1 2) . #C(4 5)) . #1#))
+
 (defun main ()
   (let* ((h (make-hash-table :test 'eql))
          (s (egcl.xc::binary32-value #x80000000))
@@ -25,6 +29,11 @@
     (setf (gethash z h) :hit)
     (dotimes (i 4) (make-array 8192))
     (values (folded-complex)
+            #c(1/2 -3)
+            (let* ((x (complex-graph)) (v (car x)) (p (third x)))
+              (list (eq x (complex-graph)) (eq v (second x)) (eq x (cdddr x))
+                    (svref v 0) (svref v 1) (imagpart (svref v 2))
+                    (realpart (svref v 3)) (car p) (cdr p)))
             (list (complex 0) (complex -3 0) (realpart 7) (imagpart 7)
                   (typep (complex 4 2) 'complex) (complexp 4) (complexp (list 1 2)))
             (double-words (realpart z)) (double-words (imagpart z))
