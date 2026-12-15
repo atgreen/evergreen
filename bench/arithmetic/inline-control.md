@@ -60,6 +60,28 @@ even though T2 processes four elements per loop.
 
 Replay with `python3 bench/parity.py bench/arithmetic/inline-255h.csv --inline-study`.
 
+## Sharing binding checks
+
+With the x86-64 change at `977b10f2e` (#1068), three cloned iterations
+share one binding check. The scalar entry retains its own. The
+[installed code](shared-255h.txt) still tests each addition. In a
+[second 21-block run](shared-255h.csv) on CPU 3, AUTO retired 11.5
+instructions per element at every offset, down from 13. Both SBCL
+counts stayed the same. There were 4,689 timed T2 calls without exits
+and 252 recovery exits outside timing.
+
+| EGCL entry offset | AUTO / SBCL INLINE wall time, median and 95% interval |
+|---:|---:|
+| 0  | 1.089 [1.082, 1.097] |
+| 16 | 1.122 [1.107, 1.141] |
+| 32 | 1.088 [1.080, 1.117] |
+| 48 | 1.090 [1.068, 1.098] |
+
+The gap to SBCL INLINE was 9–12% in this run. Compare ratios within
+each run. The two EGCL revisions ran separately on a shared host, so
+the change in ratios is not a paired estimate of compiler speedup.
+Replay with `python3 bench/parity.py bench/arithmetic/shared-255h.csv --inline-study`.
+
 ## Reproduction
 
 Run from the repository root with Linux perf access. Choose an available
