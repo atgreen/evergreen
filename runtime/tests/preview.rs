@@ -1897,7 +1897,15 @@ fn native_profile_feedback() {
     assert!(folded.contains(":ARITHMETIC ((3 :CONSTANT 3))"), "{folded}");
     let log = run(&["--profile", "--script", SUM, "20000"], Ok("199990000\n"));
     assert!(log.contains("(:egcl-profile 1 "), "{log}");
-    assert!(log.contains(":INLINE-PATH (1 2) :INLINE-BYTES "), "{log}");
+    // AArch64 does not verify inline exits yet, so it plans no inlining.
+    let inline = |path: &str| {
+        if cfg!(target_arch = "aarch64") {
+            ":INLINE-PATH NIL :INLINE-BYTES NIL".to_string()
+        } else {
+            format!(":INLINE-PATH {path} :INLINE-BYTES ")
+        }
+    };
+    assert!(log.contains(&inline("(1 2)")), "{log}");
     assert!(log.contains(" 13 20000 0 (8589934593 "), "{log}");
     assert!(log.contains(" 12 20000 0)"), "{log}");
     assert!(log.contains(" 14 20001 0 "), "{log}");
@@ -1923,7 +1931,7 @@ fn native_profile_feedback() {
         &["--profile", "--script", chain, "20000"],
         Ok("200010000\n"),
     );
-    assert!(hot.contains(":INLINE-PATH (2 3) :INLINE-BYTES "), "{hot}");
+    assert!(hot.contains(&inline("(2 3)")), "{hot}");
     let cold = run(&["--profile", "--script", chain, "3"], Ok("6\n"));
     assert!(!cold.contains(":INLINE-PATH ("), "{cold}");
     let array = concat!(
