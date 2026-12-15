@@ -46,18 +46,15 @@ def check_loop(body, work):
     [loop] = loops
     assert not any("test" in op and "$0x1," in op for op in loop), loop
     assert any(op.startswith("add ") for op in loop), loop
-    print(len(body), "bytes, checked overflow, poll and no repeated tag tests")
+    # Only the poll's cold save/restore sequence needs moves. Once the
+    # signed loop test succeeds the accumulator should stay in place.
+    test = next(i for i, op in enumerate(loop) if op.startswith("jge "))
+    assert not any(op.startswith("mov") for op in loop[test:]), loop
+    print(len(body), "bytes, checked overflow, poll and register reuse")
 
 
-with tempfile.TemporaryDirectory() as directory:
-    work = Path(directory)
-    # Compile the alternate entry independently after restoring the image.
-    # The paired emitter supplies the byte-level reference and T1 maps.
-    probe = subprocess.run([binary], cwd=work, env=dict(PATH="/nonexistent", HOME=directory),
-                           input=Path(__file__).with_name("linked-osr.lisp").read_text(),
-                           text=True, capture_output=True, timeout=60, check=True)
-    assert probe.stdout.splitlines() == ["CHECK-OSR", "(1 T T T)", "(1 T T T)"], (
-        probe.stdout, probe.stderr[:500])
+def exercise(work, miss, expected):
+    directory = str(work)
     env = dict(PATH="/nonexistent", HOME=directory, EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="profile.dump")
     with subprocess.Popen([binary], cwd=work, env=env, stdin=subprocess.PIPE,
@@ -77,7 +74,7 @@ with tempfile.TemporaryDirectory() as directory:
                 time.sleep(0.01)
             assert call(f"({name} 10 1 2)") == "21"
             assert call(f"(egcl-ext:function-tier '{name})") == "2"
-            assert call(f"({name} 10 1 1.5)") == "16.0"
+            assert call(f"({name} {miss})") == expected
             assert call("loop-worker::*calls*") == "3"
             assert call("(let ((loop-worker::*calls* 40)) "
                         "(loop-worker::accumulate-step 0 7 9) loop-worker::*calls*)") == "41"
@@ -103,3 +100,20 @@ with tempfile.TemporaryDirectory() as directory:
                 proc.kill()
     [body] = installed((work / "profile.dump").read_bytes())
     check_loop(body, work)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    # Compile the alternate entry independently after restoring the image.
+    # The paired emitter supplies the byte-level reference and T1 maps.
+    probe = subprocess.run([binary], cwd=work, env=dict(PATH="/nonexistent", HOME=directory),
+                           input=Path(__file__).with_name("linked-osr.lisp").read_text(),
+                           text=True, capture_output=True, timeout=60, check=True)
+    assert probe.stdout.splitlines() == ["CHECK-OSR", "(1 T T T)", "(1 T T T)"], (
+        probe.stdout, probe.stderr[:500])
+    exercise(work, "10 1 1.5", "16.0")
+    # The second add wraps in the accumulator register. T1 must resume
+    # with the original sum, finish the third add and avoid replaying INCF.
+    overflow = work / "overflow"
+    overflow.mkdir()
+    exercise(overflow, f"3 {(1 << 62) - 3} 2", str((1 << 62) + 3))

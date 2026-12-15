@@ -1707,5 +1707,6 @@
             ;; Check loop-invariant argument tags once before the first
             ;; effect. Liveness accounts for the new recovery edges.
             (when sites (hoist-loop-guards machine analysis sites))
-            (attach-assignment (attach-liveness machine) (register-bank :x64))
+            (let ((*prefer-ties* t))
+              (attach-assignment (attach-liveness machine) (register-bank :x64)))
             (coerce (emit-assigned-x64 machine) 'simple-vector)))))))

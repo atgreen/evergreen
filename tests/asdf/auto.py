@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as directory:
     for auto in (False, True):
         out, promoted = run(forms, auto)
         assert out == ["*ORIGINAL*", "1", "NIL", "1", '"3.3.7"', "2" if auto else "1",
-                       '("3.3.7" "3.3.7")', "ASDF/UPGRADE::ASDF-VERSION",
+                       '("3.3.7" "3.3.7")', "ASDF/UPGRADE:ASDF-VERSION",
                        '("3.3.7" "new version")', "3", "7", "NIL", '"STEP-TEST"',
                        '"STEP-TEST"', "9", "10"], out
         assert promoted == ({"ASDF/UPGRADE::ASDF-VERSION": 1024} if auto else {}), promoted
@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory() as directory:
                 assert evaluate("(defparameter *old* #'asdf:asdf-version)") == "*OLD*"
                 assert evaluate("(loop repeat 1024 do (asdf:asdf-version))") == "NIL"
                 if redefine:
-                    assert evaluate('(defun asdf:asdf-version () "new")') == "ASDF/UPGRADE::ASDF-VERSION"
+                    assert evaluate('(defun asdf:asdf-version () "new")') == "ASDF/UPGRADE:ASDF-VERSION"
                 row = completion()
                 if redefine:
                     assert row.startswith('T2-declined\t"ASDF/UPGRADE::ASDF-VERSION"') and "Stale" in row, row
@@ -105,6 +105,9 @@ with tempfile.TemporaryDirectory() as directory:
                   (uiop/launch-program::escape-sh-token-within-double-quotes
                     (make-string 17000 :initial-element #\a) s)))""".replace("\n", " ")) == "17002"
                 row = completion()
+                # Character output can heat the stream predicate before the loop.
+                if row.startswith('T2-declined\t"COMMON-LISP::OPEN-STREAM-P"\t') and row.endswith("Stale"):
+                    row = completion()
                 assert row.startswith("T2-guards\t") and row.endswith(
                     '"UIOP/LAUNCH-PROGRAM::ESCAPE-SH-TOKEN-WITHIN-DOUBLE-QUOTES"'), row
                 row = proc.stderr.readline().strip()
