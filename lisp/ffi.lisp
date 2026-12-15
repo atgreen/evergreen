@@ -1,0 +1,309 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; EGCL-FFI, the foreign interface Evergreen c0926876 lib/boot.lisp
+;;; provides and the pinned CFFI backend uses (docs/ffi.md). Lisp
+;;; marshals every value to raw bits here; EGCL-PRIM:FOREIGN-OPERATION
+;;; moves bits between Lisp integers, C memory and C registers. Its
+;;; operation codes are documented in runtime/src/code/ffi.rs.
+;;;
+;;; Not yet supported: aggregate calls (FOREIGN-CALL-BUFFERED,
+;;; eg2-6i0.2) and callbacks (eg2-6i0.4). Both signal FFI-ERROR.
+
+(in-package :egcl-ffi)
+
+(define-condition ffi-error (simple-error) ())
+
+(defun %ffi-error (control &rest arguments)
+  (error 'ffi-error :format-control control :format-arguments arguments))
+
+;;; Types
+
+;;; A type code is a byte: the size in bytes, plus 16 for a signed
+;;; integer and 32 for a float or double. The second value says how
+;;; Lisp converts the bits.
+(defun %type-code (type)
+  (case (if (keywordp type) type
+            (and (symbolp type) (intern (symbol-name type) :keyword)))
+    (:void (values 0 :void))
+    ((:char :int8 :signed-char) (values 17 :integer))
+    ((:uchar :uint8 :unsigned-char) (values 1 :integer))
+    ((:short :int16) (values 18 :integer))
+    ((:ushort :uint16 :unsigned-short) (values 2 :integer))
+    ((:int :int32) (values 20 :integer))
+    ((:uint :uint32 :unsigned-int) (values 4 :integer))
+    ;; C long is 64 bits on every EGCL target.
+    ((:long :long-long :int64) (values 24 :integer))
+    ((:ulong :unsigned-long :unsigned-long-long :uint64 :size-t) (values 8 :integer))
+    (:float (values 36 :float))
+    (:double (values 40 :double))
+    ((:pointer :string) (values 8 :pointer))
+    (t (%ffi-error "Unknown foreign type ~S" type))))
+
+(defun foreign-type-size (type)
+  (logand (%type-code type) 15))
+
+;; Every scalar is aligned to its size on the supported ABIs.
+(defun foreign-type-alignment (type)
+  (max 1 (foreign-type-size type)))
+
+;;; Pointers
+
+;;; OWNER is the identity of the FOREIGN-ALLOC block the pointer came
+;;; from, which bounds its accesses and detects use after free. Pointers
+;;; from MAKE-POINTER, foreign memory or C calls have none: their caller
+;;; vouches for the address.
+(defstruct (foreign-pointer (:constructor %make-pointer (address owner))
+                            (:predicate pointerp) (:copier nil))
+  (address 0 :read-only t)
+  (owner nil :read-only t))
+
+(defmethod print-object ((pointer foreign-pointer) stream)
+  (print-unreadable-object (pointer stream :type t)
+    (format stream "#X~8,'0X" (foreign-pointer-address pointer))))
+
+(defun %address (value)
+  (unless (typep value '(integer 0 18446744073709551615))
+    (error 'type-error :datum value :expected-type '(unsigned-byte 64)))
+  value)
+
+(defun %pointer (value)
+  (unless (pointerp value)
+    (error 'type-error :datum value :expected-type 'foreign-pointer))
+  value)
+
+(defun make-pointer (address) (%make-pointer (%address address) nil))
+(defun pointer-address (pointer) (foreign-pointer-address (%pointer pointer)))
+(defun pointer-eq (a b) (= (pointer-address a) (pointer-address b)))
+(defun null-pointer () (%make-pointer 0 nil))
+(defun null-pointer-p (pointer) (zerop (pointer-address pointer)))
+
+(defun inc-pointer (pointer bytes)
+  (unless (integerp bytes) (error 'type-error :datum bytes :expected-type 'integer))
+  (%make-pointer (ldb (byte 64 0) (+ (pointer-address pointer) bytes))
+                 (foreign-pointer-owner pointer)))
+
+;;; Memory
+
+(defun foreign-alloc (bytes)
+  (unless (typep bytes '(integer 0 #.most-positive-fixnum))
+    (error 'type-error :datum bytes :expected-type 'unsigned-byte))
+  (let ((owner (egcl-prim:foreign-operation 0 bytes)))
+    (unless owner (%ffi-error "Cannot allocate ~D bytes of foreign memory" bytes))
+    (%make-pointer (egcl-prim:foreign-operation 1 owner) owner)))
+
+(defun foreign-free (pointer)
+  (let ((address (pointer-address pointer))
+        (owner (foreign-pointer-owner pointer)))
+    (cond ((zerop address) nil)
+          (owner
+           (let ((base (egcl-prim:foreign-operation 1 owner)))
+             (unless base (%ffi-error "Foreign memory at #x~X is already freed" address))
+             (unless (eql address base)
+               (%ffi-error "#x~X is not the start of a foreign allocation" address)))
+           (egcl-prim:foreign-operation 2 owner)
+           nil)
+          ((egcl-prim:foreign-operation 10 address) nil)
+          (t (%ffi-error "#x~X was not allocated by FOREIGN-ALLOC or is already freed" address)))))
+
+;;; The address of BYTES at OFFSET from POINTER, checked against its
+;;; allocation when it has one.
+(defun %access (pointer offset bytes)
+  (unless (integerp offset) (error 'type-error :datum offset :expected-type 'integer))
+  (let* ((owner (foreign-pointer-owner (%pointer pointer)))
+         (address (+ (foreign-pointer-address pointer) offset)))
+    (cond (owner
+           (unless (egcl-prim:foreign-operation 3 owner address bytes)
+             (%ffi-error "Access of ~D bytes at #x~X is outside a live foreign allocation"
+                         bytes address)))
+          ((< address 4096)
+           (%ffi-error "Access of ~D bytes at invalid address #x~X" bytes address)))
+    address))
+
+(defun %bits-value (kind bits)
+  (case kind
+    (:float (egcl-prim:bits-single bits))
+    (:double (egcl-prim:words-double (ldb (byte 32 0) bits) (ash bits -32)))
+    (:pointer (%make-pointer bits nil))
+    (:void nil)
+    (t bits)))
+
+(defun %value-bits (kind code value)
+  (case kind
+    (:integer
+     (let ((bits (* 8 (logand code 15))))
+       (unless (if (logbitp 4 code)
+                   (typep value `(signed-byte ,bits))
+                   (typep value `(unsigned-byte ,bits)))
+         (error 'type-error :datum value
+                            :expected-type (list (if (logbitp 4 code) 'signed-byte 'unsigned-byte) bits)))
+       value))
+    (:float
+     (unless (realp value) (error 'type-error :datum value :expected-type 'real))
+     (egcl-prim:single-bits (coerce value 'single-float)))
+    (:double
+     (unless (realp value) (error 'type-error :datum value :expected-type 'real))
+     (let ((x (coerce value 'double-float)))
+       (logior (ash (egcl-prim:double-high x) 32) (egcl-prim:double-low x))))
+    (:pointer
+     (cond ((null value) 0)
+           ((pointerp value) (foreign-pointer-address value))
+           (t (%address value))))
+    (t (%ffi-error "VOID has no value"))))
+
+(defun mem-ref (pointer type &optional (offset 0))
+  (multiple-value-bind (code kind) (%type-code type)
+    (when (eq kind :void) (%ffi-error "Cannot read a VOID"))
+    (%bits-value kind (egcl-prim:foreign-operation
+                       4 (%access pointer offset (logand code 15)) code))))
+
+(defun mem-set (value pointer type &optional (offset 0))
+  (multiple-value-bind (code kind) (%type-code type)
+    (when (eq kind :void) (%ffi-error "Cannot write a VOID"))
+    (let ((bits (%value-bits kind code value)))
+      (egcl-prim:foreign-operation 5 (%access pointer offset (logand code 15)) code bits))
+    value))
+
+(defun (setf mem-ref) (value pointer type &optional (offset 0))
+  (mem-set value pointer type offset))
+
+;;; Shareable vectors
+
+(defun make-shareable-byte-vector (size)
+  (make-array size :element-type '(unsigned-byte 8) :initial-element 0))
+
+;;; Lisp storage can move and need not have C layout, so the body sees a
+;;; foreign copy, written back on every exit. The pointer is valid only
+;;; inside this scope.
+(defun %call-with-vector-copy (vector type function)
+  (let* ((size (foreign-type-size type))
+         (n (length vector))
+         (pointer (foreign-alloc (* n size)))
+         (ready nil))
+    (unwind-protect
+         (progn
+           (dotimes (i n) (mem-set (aref vector i) pointer type (* i size)))
+           (setf ready t)
+           (funcall function pointer))
+      (unwind-protect
+           (when ready
+             (dotimes (i n) (setf (aref vector i) (mem-ref pointer type (* i size)))))
+        (foreign-free pointer)))))
+
+(defmacro with-pointer-to-vector-data ((pointer vector &optional (type :unsigned-char)) &body body)
+  `(%call-with-vector-copy ,vector ,type (lambda (,pointer) ,@body)))
+
+;;; Libraries
+
+;;; HANDLE is the loader's handle, or NIL for a library embedded in the
+;;; image, which the runtime knows by NAME. A saved image keeps the
+;;; record but not the library: load it again in the new process.
+(defstruct (foreign-library (:constructor %make-library (name handle)) (:copier nil))
+  name handle (open t))
+
+(defmethod print-object ((library foreign-library) stream)
+  (print-unreadable-object (library stream :type t)
+    (format stream "~S~:[ closed~;~]" (foreign-library-name library)
+            (foreign-library-open library))))
+
+(defun load-foreign-library (path)
+  (let* ((name (if (pathnamep path) (namestring path) path))
+         (embedded (progn (unless (stringp name)
+                            (error 'type-error :datum path :expected-type '(or string pathname)))
+                          (when (embedded-foreign-library-p name)
+                            (load-embedded-library name)))))
+    (if embedded
+        (%make-library embedded nil)
+        (let ((handle (egcl-prim:foreign-operation 6 name)))
+          (when (stringp handle) (%ffi-error "Cannot load ~A: ~A" name handle))
+          (%make-library name handle)))))
+
+(defun %open-library (library)
+  (unless (foreign-library-p library)
+    (error 'type-error :datum library :expected-type 'foreign-library))
+  (unless (foreign-library-open library)
+    (%ffi-error "Foreign library ~A is closed" (foreign-library-name library)))
+  library)
+
+(defun close-foreign-library (library)
+  (%open-library library)
+  (let ((handle (foreign-library-handle library)))
+    (when handle
+      (let ((reply (egcl-prim:foreign-operation 7 handle)))
+        (when (stringp reply)
+          (%ffi-error "Cannot close ~A: ~A" (foreign-library-name library) reply)))))
+  (setf (foreign-library-open library) nil)
+  t)
+
+(defun foreign-symbol-pointer (name &optional library)
+  (unless (stringp name) (error 'type-error :datum name :expected-type 'string))
+  (let ((address
+          (cond ((null library) (egcl-prim:foreign-operation 8 0 name))
+                ((foreign-library-handle (%open-library library))
+                 (egcl-prim:foreign-operation 8 (foreign-library-handle library) name))
+                (t (egcl-prim:foreign-operation 11 (foreign-library-name library) name)))))
+    (unless address
+      (if library
+          (%ffi-error "Foreign symbol ~A not found in ~A" name (foreign-library-name library))
+          (%ffi-error "Foreign symbol ~A not found" name)))
+    (%make-pointer address nil)))
+
+;;; Calls
+
+;;; The descriptor runtime/src/code/ffi.rs decodes: result code, 16-bit
+;;; fixed count or #xFFFF, a reserved byte, then each argument's code and
+;;; its 64 little-endian bits.
+(defun %descriptor (result-code argument-types arguments fixed-count)
+  (let* ((n (length argument-types))
+         (octets (make-array (+ 4 (* 9 n)) :element-type '(unsigned-byte 8)))
+         (fixed (if fixed-count fixed-count #xffff)))
+    (setf (aref octets 0) result-code
+          (aref octets 1) (ldb (byte 8 0) fixed)
+          (aref octets 2) (ldb (byte 8 8) fixed))
+    (let ((at 4))
+      (loop for type in argument-types
+            for value in arguments
+            do (multiple-value-bind (code kind) (%type-code type)
+                 (when (eq kind :void) (%ffi-error "VOID is not an argument type"))
+                 (let ((bits (%value-bits kind code value)))
+                   (setf (aref octets at) code)
+                   (dotimes (k 8)
+                     (setf (aref octets (+ at 1 k)) (ldb (byte 8 (* 8 k)) bits)))
+                   (incf at 9)))))
+    octets))
+
+(defun foreign-call (pointer return-type argument-types arguments &optional fixed-count)
+  (unless (and (listp argument-types) (listp arguments)
+               (list-length argument-types)
+               (eql (list-length argument-types) (list-length arguments)))
+    (%ffi-error "Foreign call argument types and arguments must be proper lists of the same length"))
+  (unless (or (null fixed-count) (typep fixed-count `(integer 0 ,(length argument-types))))
+    (%ffi-error "Fixed argument count ~S does not fit ~S" fixed-count argument-types))
+  (let ((function (pointer-address pointer)))
+    (when (zerop function) (%ffi-error "Foreign call through a null pointer"))
+    (multiple-value-bind (code kind) (%type-code return-type)
+      (%bits-value kind (egcl-prim:foreign-operation
+                         9 function (%descriptor code argument-types arguments fixed-count))))))
+
+(defun foreign-call-buffered (pointer return-type argument-types argument-buffers result-buffer
+                              &optional fixed-count)
+  (declare (ignore pointer return-type argument-types argument-buffers result-buffer fixed-count))
+  (%ffi-error "Aggregate foreign calls are not supported yet"))
+
+;;; Callbacks
+
+(defstruct (foreign-callback (:constructor nil) (:copier nil)))
+
+(defun make-callback (function return-type argument-types)
+  (declare (ignore return-type argument-types))
+  (check-type function function)
+  (%ffi-error "Foreign callbacks are not supported yet"))
+
+(defun callback-pointer (callback)
+  (error 'type-error :datum callback :expected-type 'foreign-callback))
+
+(defun free-callback (callback)
+  (error 'type-error :datum callback :expected-type 'foreign-callback))
+
+(defun callback-error (callback)
+  (error 'type-error :datum callback :expected-type 'foreign-callback))

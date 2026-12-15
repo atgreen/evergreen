@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
+        test-preview test-asdf test-ffi test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -49,7 +49,11 @@ test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/repl.py
 	python3 tests/asdf/arrays.py
 
-test-all: test test-selfhost test-preview test-asdf ## Every suite above
+test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded libraries
+	python3 tests/ffi/scalars.py
+	python3 tests/ffi/embedded.py
+
+test-all: test test-selfhost test-preview test-asdf test-ffi ## Every suite above
 
 lint: ## Run Clippy and check the generated library helper table
 	cargo clippy --release --locked --offline
