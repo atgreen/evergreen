@@ -1118,6 +1118,9 @@ slots. Assign each ID before following any edge, including backedges."
                    (emit :label miss)
                    (new :call (cdr (slot-for (list (condition-symbol s "%DECLARED-TYPE-ERROR"))))
                         value (constant spec))
+                   ;; ERROR never resumes here. Fail closed even if the
+                   ;; private helper is replaced with a returning function.
+                   (emit :numeric-failure)
                    (emit :label done)))))
            (type-declarations (body)
              (loop for decl in (declaration-specs body)

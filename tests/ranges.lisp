@@ -6,6 +6,37 @@
 (defun range-site (cfg id)
   (find id (bb-instructions (at-site cfg id)) :key #'instruction-id))
 
+;; The same operand reaches both arms. Only the non-NIL successor
+;; establishes its interval, and an OSR import can bypass that test.
+(let* ((core (test-core 1 4 '((1 :symbol 1 0)
+                              (2 :fixnum-test 2 0 1 0 100)
+                              (3 :branch-nil 2 miss)
+                              (4 :constant 3 1) (5 :add 0 0 3) (6 :return 0)
+                              (7 :label miss) (8 :constant 3 1)
+                              (9 :add 0 0 3) (10 :return 0))))
+       (cfg (build-loop-ssa core 11 1))
+       (analysis (analyze-ranges cfg))
+       (hit (range-site cfg 5))
+       (miss (range-site cfg 9))
+       (imported (analyze-ranges cfg :unknown-entries (list (at-site cfg 4)))))
+  (assert (equal '(0 . 100) (first (gethash hit (range-analysis-inputs analysis)))))
+  (assert (gethash hit (range-analysis-safe analysis)))
+  (assert (not (gethash miss (range-analysis-safe analysis))))
+  (assert (not (gethash hit (range-analysis-safe imported)))))
+
+;; A returning fallback must rejoin without the proof. Checking a
+;; different predicate or overwriting the input also invalidates it.
+(dolist (body '(((3 :branch-nil 1 miss) (4 :jump join) (5 :label miss) (6 :return 1) (7 :label join))
+                ((3 :branch-nil 3 miss) (4 :jump join) (5 :label miss) (6 :label join))
+                ((3 :branch-nil 3 miss) (4 :copy 0 1) (5 :jump join) (6 :label miss)
+                 (7 :return 1) (8 :label join))))
+  (let* ((cfg (build-loop-ssa
+               (test-core 2 5 `((1 :symbol 2 0) (2 :fixnum-test 3 0 2 0 100)
+                                  ,@body (9 :constant 4 1)
+                                  (10 :sub 0 0 4) (11 :return 0))) 11 1)))
+    (assert (not (gethash (range-site cfg 10)
+                          (range-analysis-safe (analyze-ranges cfg)))))))
+
 ;; The entry value is exact only until the backedge becomes executable.
 ;; Widening must forget that singleton and narrowing must recover 0..10.
 (multiple-value-bind (cfg loops analysis)

@@ -125,6 +125,21 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             assert call("(local-sum 3d0 0)") == "6.0d0"
             assert call("(local-sum -0d0 10)") == "10"
             assert call(f"(local-sum 3 {leaf_input})") == local_result
+            # Both arithmetic operations are safe. The next iteration's
+            # accumulator declaration can still fail without overflowing.
+            assert call("(defun checked-sum (n start) "
+                        "(labels ((walk (i acc) (declare (type (integer 0 100) i) "
+                        "(type (integer 0 5050) acc)) (if (zerop i) acc "
+                        "(walk (1- i) (+ acc i))))) (walk n start)))") == "CHECKED-SUM"
+            deadline = time.monotonic() + 30
+            while call("(egcl-ext:function-tier 'checked-sum)") != "2":
+                assert time.monotonic() < deadline
+                assert call("(dotimes (i 1000) (checked-sum 100 0))") == "NIL"
+                time.sleep(.01)
+            assert call("(checked-sum 100 0)") == "5050"
+            assert call("(handler-case (checked-sum 100 1) "
+                        "(type-error (c) (type-error-datum c)))") == "5051"
+            assert call("(egcl-ext:function-tier 'checked-sum)") == "2"
             # Cover signed imm8, imm32 and scratch-register comparisons.
             for lo, hi in ((0, 63), (0, 100), (0, 1073741823), (-7, 1073741824)):
                 spec = f"(integer {lo} {hi})"
@@ -153,6 +168,9 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     dump = (work / "profile.dump").read_bytes()
     [body] = installed(dump, name)
     [leaf] = installed(dump, target.upper())
+    [checked] = installed(dump, "COMMON-LISP-USER::CHECKED-SUM")
+    checked_ops = [op.split()[0] for _, op in decode(checked, work)]
+    assert "add" in checked_ops and "jo" not in checked_ops, checked_ops
     [local] = installed(dump, "COMMON-LISP-USER::LOCAL-SUM")
     rows = decode(local, work)
     # Follow a positive fixnum iteration. The poll takes its clear
