@@ -178,8 +178,17 @@
     (when (eq (%real-compare x y) -1) (setf x y)))
   x)
 
-(defun %lognot (x) (- -1 x))
-(defun %logandc2 (x y) (logand x (%lognot y)))
+(defun %bit-operand (x)
+  (unless (%integerp x) (error 'type-error :datum x :expected-type 'integer))
+  x)
+
+(defun %logand (&rest numbers)
+  (let ((result -1))
+    (dolist (x numbers) (setf result (logand result (%bit-operand x))))
+    result))
+
+(defun %lognot (x) (- -1 (%bit-operand x)))
+(defun %logandc2 (x y) (logand (%bit-operand x) (%lognot y)))
 
 (defun %logxor (&rest numbers)
   (let ((result 0))
@@ -189,7 +198,7 @@
     result))
 
 (defun %binary-logior (x y)
-  (%lognot (logand (%lognot x) (%lognot y))))
+  (- -1 (logand (%lognot x) (%lognot y))))
 
 (defun %logior (&rest numbers)
   (let ((inverse -1))

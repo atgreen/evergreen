@@ -1335,7 +1335,8 @@
                (s390-rre c #xb920 2 3))                   ; CGR
              (decision (if (eq op :exit-ge) 10 4) done id)))
           (:logand
-           (destructuring-bind (dst a b) operands
+           (destructuring-bind (dst a b &optional slot) operands
+             (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 2 a)
                (load-home 3 b)

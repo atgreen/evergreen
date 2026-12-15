@@ -54,3 +54,8 @@
 (list (zerop (complex 0.0 0.0)) (zerop (complex 0 1)) (zerop (complex 2 0)))
 (list (eql (abs -0.0) 0.0) (eql (abs -0.0d0) 0.0d0) (eql (abs -1.25) 1.25) (eql (abs -1.0000000000000002d0) 1.0000000000000002d0))
 (list (eql (signum -0.0) -0.0) (eql (signum -0.0d0) -0.0d0) (eql (signum -2.5) -1.0) (eql (signum 2.5d0) 1.0d0))
+(list (logand) (logand 4) (logand 7 6 5) (apply #'logand '(3 5)) (logand -1 1180591620717411303424))
+(defun check-bit-operand (x) (list (handler-case (logand x 1) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (logand 1 x) (type-error (c) (type-error-datum c))) (handler-case (logior 1 x) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) (handler-case (lognot x) (type-error (c) (type-error-datum c))) (handler-case (logxor 1 x) (type-error (c) (type-error-datum c))) (handler-case (apply #'logand (list x)) (type-error (c) (type-error-datum c)))))
+(check-bit-operand 1.5)
+(check-bit-operand :bad)
+(check-bit-operand 7)

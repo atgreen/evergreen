@@ -212,7 +212,7 @@ slots. Assign each ID before following any edge, including backedges."
                                     "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
                                     "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
                        (world-package-library w))
-                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
+                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
                       ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "FIND-METHOD" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
                                     "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
                        (world-mop-package w))
@@ -254,6 +254,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (:rational-divide "%DIVIDE-ERROR")
                         (:rational-numerator "%NUMERATOR-ERROR")
                         (:rational-denominator "%DENOMINATOR-ERROR")
+                        (:logand "%LOGAND-ERROR")
                         (:add "%ADD-ERROR") (:sub "%SUB-ERROR") (:rational-product "%PRODUCT-ERROR")
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
@@ -1355,6 +1356,8 @@ slots. Assign each ID before following any edge, including backedges."
                ((eq (car x) (standard-name s "CHAR-CODE"))
                 (destructuring-bind (arg) (cdr x)
                   (checked-access :char-code (expr arg vars))))
+               ((and (eq (car x) (standard-name s "LOGAND")) (/= (length x) 3))
+                (named-call x vars nil))
                ((and (member (car x) '(+ -)) (/= (length x) 3))
                 ;; Evaluate every argument before arithmetic, preserving
                 ;; earlier reads when a later argument writes their homes.
@@ -1385,7 +1388,7 @@ slots. Assign each ID before following any edge, including backedges."
                     (let ((left (or save lhs)))
                       (cond ((eq (car x) '+) (checked-access :add left rhs))
                             ((eq (car x) '-) (checked-access :sub left rhs))
-                            ((eq (car x) (standard-name s "LOGAND")) (new :logand left rhs))
+                            ((eq (car x) (standard-name s "LOGAND")) (checked-access :logand left rhs))
                             ((eq (car x) (standard-name s "AREF")) (checked-access :aref left rhs))
                             ((eq (car x) (standard-name s "SCHAR")) (checked-access :schar left rhs))
                             (t (checked-access :char left rhs)))))))
@@ -1406,9 +1409,12 @@ slots. Assign each ID before following any edge, including backedges."
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
            (result-slot (form)
-             ;; Taking #'+ or #'- installs a variadic adapter. A later
-             ;; direct sum or difference still produces exactly one value.
-             (unless (and (consp form) (member (car form) '(+ -))
+             ;; Direct arithmetic still produces one value when an
+             ;; indirect call has installed the variadic adapter.
+             (unless (and (consp form)
+                          (or (member (car form) '(+ -))
+                              (and (eq (car form) (standard-name s "LOGAND"))
+                                   (= (length form) 3)))
                           (not (member (car form) (environment-notinline env))))
                (slot-for form)))
            (slot-for (x)

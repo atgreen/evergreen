@@ -206,6 +206,7 @@
   (funcall register "MINUSP" #'minusp)
   (funcall register "ZEROP" #'zerop)
   (funcall register "BYTE" #'byte)
+  (funcall register "LOGAND" #'logand)
   (funcall register "LOGIOR" #'logior)
   (funcall register "LOGXOR" #'logxor)
   (funcall register "LOGANDC2" #'logandc2)
@@ -263,7 +264,7 @@
         (cons (world-condition-package w)
               '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR"
                 "%CHARACTER-TYPE-ERROR" "%CODE-TYPE-ERROR" "%SVREF-ERROR" "%AREF-ERROR" "%CHAR-ERROR" "%SCHAR-ERROR"
-                "%REAL-ERROR" "%ADD-ERROR" "%SUB-ERROR" "%PRODUCT-ERROR" "%DIVIDE-ERROR" "%NUMERATOR-ERROR" "%DENOMINATOR-ERROR"
+                "%REAL-ERROR" "%LOGAND-ERROR" "%ADD-ERROR" "%SUB-ERROR" "%PRODUCT-ERROR" "%DIVIDE-ERROR" "%NUMERATOR-ERROR" "%DENOMINATOR-ERROR"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"
                 "%NEW-RESTART" "%COERCE-CONDITION"))))
 

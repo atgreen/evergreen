@@ -1670,7 +1670,7 @@
                  (mark-label c done)
                  (store-home dst 0))))
             (:logand
-             (destructuring-bind (dst a b) operands
+             (destructuring-bind (dst a b &optional slot) operands
                (let ((slow (gensym)) (done (gensym)))
                  (load-home 0 a)
                  (load-home 2 b)
@@ -1679,7 +1679,8 @@
                  (emit #x48 #x21 #xd0)
                  (branch nil done)
                  (mark-label c slow)
-                 (emit-integer-helper c 7 a b #'load-home #'branch transfer)
+                 (emit-integer-helper c 7 a b #'load-home #'branch
+                                      (numeric-miss c transfer slot a b +exec-type-error+))
                  (mark-label c done)
                  (store-home dst 0))))
             (:character
