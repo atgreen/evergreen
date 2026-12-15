@@ -96,7 +96,7 @@ impl Live<'_> {
                 _ => return Err(LoadError::Fixup),
             };
             let p = pos as usize;
-            text[p..p + 4].copy_from_slice(&relative_field(start + p, target)?);
+            relative_field(start + p, target, &mut text[p..p + 4])?;
         }
         // SAFETY: this is the page-aligned unused suffix of the pinned
         // window. No other primary-window installation can run in enter.
@@ -106,6 +106,8 @@ impl Live<'_> {
                 return Err(LoadError::Memory);
             }
             dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            #[cfg(target_arch = "aarch64")]
+            super::arm64::sync_text(dest, dest.add(text.len()));
             if mprotect(dest.cast(), size, RX) != 0 {
                 mprotect(dest.cast(), size, NONE);
                 return Err(LoadError::Memory);
