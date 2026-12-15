@@ -130,8 +130,8 @@
   (%require (and (symbolp name) (null environment)))
   (%lookup-class (%classes-table) name errorp))
 
-(defun %define-class (name bases order slots)
-  (%install-class (%classes-table) 'standard-class name bases order slots))
+(defun %define-class (name bases order slots &optional defaults)
+  (%install-class (%classes-table) 'standard-class name bases order slots defaults))
 
 (defun %standard-initialize (next object &rest args)
   (declare (ignore next))
@@ -152,6 +152,7 @@
   ;; Validate before any user methods or instance initforms run. Use the
   ;; same applicable methods for validation and standard combination.
   (let* ((meta (if (%meta-p class) class (find-class class)))
+         (args (%defaulted-initargs (%classes-table) meta args))
          (object (%new-instance meta (%initialize-fields meta nil nil t)))
          (state (%initialization-state))
          (actual (cons object args))

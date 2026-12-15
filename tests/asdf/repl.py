@@ -1466,6 +1466,35 @@ egcl-fiber:*pinned-blocking-action*
 (error-reason (make-condition 'child-error :reason 17))
 """)
     assert output == ["T", "T", "42", "17"], output
+    # Defaults are computed at construction, including after a FASL
+    # round trip. The subclass wins and explicit NIL suppresses a thunk.
+    defaults = work / "defaults.lisp"
+    defaults.write_text("""(defparameter *count-default* 0)
+(defclass base-default ()
+  ((x :initarg :x :reader read-x) (y :initarg :y :reader read-y))
+  (:default-initargs :x (incf *count-default*) :y 'base))
+(defclass child-default (base-default) () (:default-initargs :y 'child))
+(defparameter *seen-default* nil)
+(defmethod initialize-instance :after ((object child-default) &key y)
+  (setq *seen-default* y))
+""")
+    assert run('(progn (compile-file "defaults.lisp") :compiled)') == [":COMPILED"]
+    defaults.unlink()
+    result = run("""(load "defaults.fasl")
+*count-default*
+(let ((v (make-instance 'child-default))) (list (read-x v) (read-y v) *seen-default*))
+(list (read-x (make-instance 'child-default :x nil)) *count-default*)
+(read-x (make-instance 'base-default))
+(defclass base-default ()
+  ((x :initarg :x :reader read-x) (y :initarg :y :reader read-y))
+  (:default-initargs :x 88 :y 'base))
+(read-x (make-instance 'child-default))
+""")
+    assert result == ["T", "0", "(1 CHILD CHILD)", "(NIL 1)", "2", "NIL", "88"], result
+    for options in [":x 1 :x 2", ":x", "42 1"]:
+        invalid = cli("--eval", f"(defclass invalid () () (:default-initargs {options}))")
+        assert invalid.returncode == 1 and "PROGRAM-ERROR" in invalid.stderr, invalid
+
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))
