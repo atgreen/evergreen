@@ -958,6 +958,12 @@ egcl-fiber:*pinned-blocking-action*
 (mapcar (lambda (fn) (funcall fn #(11 42) 1)) (list #'aref #'row-major-aref #'svref))
 (mapcar (lambda (fn) (char-code (funcall fn "ab" 1))) (list #'char #'schar))
 """) == ["(T T T T T)", "MY-AREF", "42", ":BOUNDS", "42", "42", "(42 42 42)", "(98 98)"]
+    assert run("""
+(defun indirect (fn a &rest axes) (apply fn a axes))
+(indirect #'aref (make-array '(2 2) :initial-contents '((0 1) (2 3))) 1 0)
+(indirect 'aref (make-array nil :initial-element 7))
+(indirect #'aref #(10 20) 1)
+""") == ["INDIRECT", "2", "7", "20"]
     access = work / "access.lisp"
     access.write_text("(defun access (a &rest args) (apply #'aref a args))")
     run('(compile-file "access.lisp")')

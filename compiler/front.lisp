@@ -2375,7 +2375,7 @@ slots. Assign each ID before following any edge, including backedges."
               (pack-local-homes core internal)))
           (values core (mapcar #'car captures)))))))
 
-(defun primitive-adapter (s name)
+(defun primitive-adapter (s name &optional slots)
   ;; Only address-taken primitives need callable bodies. Keep the same
   ;; lambda binding, error edges and multiple-value ABI as user DEFUNs.
   (unless (standard-function-name-p s name)
@@ -2408,7 +2408,17 @@ slots. Assign each ID before following any edge, including backedges."
                  (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR"
                                               "LENGTH" "ARRAY-TOTAL-SIZE") :test #'equal))
              (body (list x) (list name x)))
-            ;; Array access currently supports one subscript. Use the
+            ((and slots (eq name (standard-name s "AREF"))
+                  (world-vector-package (session-world s)))
+             ;; Keep rank one on the direct operation used by the compiler.
+             (let ((md (intern "%MD-AREF" (world-vector-package (session-world s)))))
+               (lower-seed s
+                 `(,(standard-name s "DEFUN") ,name (,x &rest ,y)
+                    (if (and ,y (not (cdr ,y)))
+                        (,name ,x (car ,y))
+                        (,(standard-name s "APPLY") (function ,md) ,x ,y)))
+                 slots)))
+            ;; Fixed-arity adapters use one subscript. Use the
             ;; direct operator in each adapter to preserve its checks.
             ((or (member name '(cons eq))
                  (member (symbol-name name)

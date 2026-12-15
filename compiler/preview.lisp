@@ -273,7 +273,7 @@
                  index))
              (primitive-slot (name)
                (or (gethash name slots)
-                   (let ((body (primitive-adapter s name)))
+                   (let ((body (primitive-adapter s name #'slot)))
                      (when body
                        (setf (gethash name definitions) body)
                        (allocate-slot name)))))
