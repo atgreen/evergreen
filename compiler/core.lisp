@@ -51,6 +51,7 @@
       (define '(:branch-eq) '(:src :src :imm) :pure :none :control :eq)
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil)
       (define '(:poll) nil :poll :none :safepoint :poll)
+      (define '(:double-run) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)
@@ -153,6 +154,9 @@ With COLLECT false, validate only. Keep output and packet checks in both modes."
            (check-core-home src homes)
            (when collect (push src reads)))
          (setf args nil))
+        (:out-list
+         (unless (and args (consp (car args))) (error "Missing result homes"))
+         (dolist (out (pop args)) (push (check-core-home out homes) outputs)))
         (:outputs (dolist (out args) (push (check-core-home out homes) outputs)) (setf args nil))
         (:parameters (setf imm args args nil))
         (:failure-slot
@@ -187,7 +191,7 @@ With COLLECT false, validate only. Keep output and packet checks in both modes."
 (defun encode-operands (contract reads dst outputs immediate &optional failure)
   (loop for role in (core-contract-roles contract)
         append (ecase role
-                 (:inputs reads) (:outputs outputs) (:parameters immediate)
+                 (:inputs reads) (:out-list (list outputs)) (:outputs outputs) (:parameters immediate)
                  (:failure-slot (let ((slot (if (eq (core-contract-control contract) :exit)
                                                  failure immediate)))
                                   (when slot (list slot))))

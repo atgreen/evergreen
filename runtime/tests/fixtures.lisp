@@ -463,6 +463,26 @@
                (guarded-aggregate-reader caller 2 #'resolve))
     (save-body (pathname (second sb-ext:*posix-argv*)) "D-LOCAL-HOT"
                (guarded-aggregate-reader local 3 #'resolve))))
+(let ((core (test-core 2 7 '((1 :add 2 0 1) (2 :copy 3 2) (3 :add 4 3 0)
+                             (4 :copy 5 4) (5 :copy 6 3) (6 :return 5 6 3)))))
+  (egcl.abi::save-test "F64-CHAIN" 1 1 2 7 (core-function-operations core))
+  (save-body (pathname (second sb-ext:*posix-argv*)) "F64-HOT"
+             (guarded-aggregate-reader core 1 nil)))
+(egcl.abi::save-test "F64-POLL" 1 1 1 1 '((1 :poll) (2 :return 0 0)))
+(flet ((pair (name arity homes ops)
+         (egcl.abi::save-test name 2 1 arity homes ops)
+         (save-body (pathname (second sb-ext:*posix-argv*)) (concatenate 'string name "-HOT")
+                    (guarded-aggregate-reader (test-core arity homes ops) 2 nil))))
+  (pair "F64-SUM" 3 7
+        '((1 :copy 3 0) (2 :constant 4 0) (3 :label head) (4 :poll)
+          (5 :exit-ge 4 3 done) (6 :add 5 1 2) (7 :copy 1 5) (8 :constant 6 1)
+          (9 :add 4 4 6) (10 :jump head) (11 :label done) (12 :return 1)))
+  (pair "F64-ACROSS" 2 7
+        '((1 :add 2 0 1) (2 :save-call nil 0 0) (3 :bind-values 3 4)
+          (4 :double-low 5 2) (5 :double-high 6 2) (6 :return 5 6 3 4)))
+  (pair "F64-ESCAPE" 3 8
+        '((1 :rational-product 3 0 1) (2 :sub 4 3 2) (3 :rational-divide 5 4 2)
+          (4 :save-call nil 0 5) (5 :bind-values 6 7) (6 :return 5 6 7))))
 ;; The resident DEFUN exit follows RETURN even in straight-line bodies.
 ;; Peeling the vector exposes both pair projections to the existing pass.
 (let* ((ops '((1 :cons 2 0 1) (2 :cons 3 1 0) (3 :poll)
