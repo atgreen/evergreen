@@ -279,6 +279,13 @@
   (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-SLOT-T2"
              (specialize core 303 1 nil)))
 
+(let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ nil))) 0 1)
+              (2 :return 2)))
+       (core (test-core 2 3 ops)))
+  (egcl.abi::save-test "STORE-REF" 303 1 2 3 ops)
+  (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-REF-T2"
+             (specialize core 303 1 nil)))
+
 ;; A parent emitted while reading its definition would miss the child.
 (let ((s (new-session)))
   (with-input-from-string (in "(defstruct parent x) (defstruct (child (:include parent) (:constructor make-child (x y))) y)")

@@ -270,6 +270,7 @@ struct Execution {
     fiber: *mut (),
     yield_now: bool,
     slice_end: u64,
+    slot_cards: *mut u8,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
     fp_traps: u32,
@@ -280,6 +281,7 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
+    assert!(offset_of!(Execution, slot_cards) == EXEC_SLOT_CARDS as usize);
     assert!(offset_of!(Execution, process_env) == EXEC_PROCESS_ENV as usize);
     assert!(offset_of!(Execution, install_code) == EXEC_INSTALL_CODE as usize);
     assert!(offset_of!(Execution, symbol_cell) == EXEC_SYMBOL_CELL as usize);
@@ -2235,6 +2237,7 @@ impl Window {
             fiber: std::ptr::null_mut(),
             yield_now: false,
             slice_end: 0,
+            slot_cards: self.conses.objects.slot_cards.base(),
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             fp_region: float::region,
             fp_traps: 0x0d,

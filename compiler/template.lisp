@@ -808,12 +808,12 @@
         (assert (and (<= 1 raw count) (< raw #x8000) (< count +mixed-word-mask+)))
         (logior +mixed-size+ (ash raw +raw-count-shift+) count))))
 
-(defun emit-buffer-call (c helper plan inputs homes transfer &key owner-in-rax (raw 0))
+(defun emit-buffer-call (c helper plan inputs homes transfer &key (raw 0))
   ;; Noncollecting SysV helper. Both allocators have spilled live words.
   ;; Stack arguments are a temporary contiguous slice in source order.
   (let ((n (length inputs)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
-    (loop for h in (reverse (if owner-in-rax (cddr inputs) inputs)) for i from 0 do
+    (loop for h in (reverse inputs) for i from 0 do
       (assert (<= 0 h (1- homes)))
       (if (< i raw)
           (progn
@@ -821,7 +821,6 @@
             (octets c #x48 #x8b #x85) (little c (* -8 (1+ h)) 4)
             (octets c #xff #x70 (- 8 +heap-tag+)))
           (progn (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))))
-    (when owner-in-rax (octets c #x41 #x53 #x50)) ; resolved R11 index, RAX owner
     (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
     (octets c #x48 #x89 #xe2 #xb9) (little c (instance-payload-size n raw) 4)
     (octets c #x41 #xff #x97) (little c helper 4)
@@ -1091,6 +1090,25 @@
               (emit-named-dispatch c slot transfer)
               (octets c #xf8 #x48 #x8d #x65 0 #x5d #xc3)))))))
 
+(defun emit-tagged-store (c displacement indexed)
+  ;; RAX is the resolved owner, RDX the value, R11 the tagged vector
+  ;; subscript. All live inputs have homes. No poll can split mark/store.
+  (let ((store (fresh-label)))
+    (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x84)
+    (reference c 0 store)
+    ;; LEA RCX, [slot]. Only the low address bits select a card.
+    (if indexed
+        (octets c #x4a #x8d #x4c #x98 displacement)
+        (progn (octets c #x48 #x8d #x88) (little c displacement 4)))
+    (octets c #x49 #x8b #xb7) (little c +exec-slot-cards+ 4) ; RSI = table
+    (octets c #xc1 #xe9 +slot-card-shift+ #x81 #xe1)
+    (little c +slot-card-mask+ 4)
+    (octets c #xc6 #x04 #x0e 1) ; MOV byte [RSI+RCX], 1
+    (mark-label c store)
+    (if indexed
+        (octets c #x4a #x89 #x54 #x98 displacement)
+        (progn (octets c #x48 #x89 #x90) (little c displacement 4)))))
+
 (defun emit-vector-call (c mode inputs homes failure transfer)
   (flet ((load-input (reg h)
            (assert (<= 0 h (1- homes)))
@@ -1136,19 +1154,8 @@
                              :load-byte (lambda () (load-input 2 value))
                              :store-word
                              (lambda ()
-                               ;; RAX and R11 are the checked physical vector
-                               ;; and tagged index. A fixnum cannot introduce
-                               ;; a young edge. Leave any dirty card intact.
-                               (let ((barrier (fresh-label)) (done (fresh-label)))
-                                 (load-input 2 value)
-                                 (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x85)
-                                 (reference c 0 barrier)
-                                 (octets c #x4a #x89 #x54 #x98 (- 16 +heap-tag+) #xe9)
-                                 (reference c 0 done)
-                                 (mark-label c barrier)
-                                 (emit-buffer-call c +exec-store-slot+ 0 inputs homes transfer
-                                                   :owner-in-rax t)
-                                 (mark-label c done))))
+                               (load-input 2 value)
+                               (emit-tagged-store c (- 16 +heap-tag+) t)))
          (load-input 0 value))))))
 
 (defvar *structure-error-link* nil)
@@ -1181,6 +1188,25 @@
                         (octets c #x83 #x78 (- 256 +heap-tag+) +double-layout+ #x0f #x85)
                         (reference c 0 bad))
                        (otherwise (emit-fixnum-guard c (first bounds) (second bounds) bad))))))
+               (store-field (index fixnum)
+                 (let ((slow (fresh-label)) (stored (fresh-label))
+                       (offset (- (* 8 (1+ index)) +instance-tag+)))
+                   (load-argument (first inputs))
+                   ;; A signed size check also sends mixed layouts to the
+                   ;; helper that knows their raw suffix.
+                   (octets c #x81 #x78 (ldb (byte 8 0) (- 4 +instance-tag+)))
+                   (little c (+ 2 index) 4)
+                   (octets c #x0f #x8c) (reference c 0 slow)
+                   (octets c #x48 #x8b #x95)
+                   (little c (* -8 (1+ (second inputs))) 4)
+                   ;; CHECK-FIELD has already proved a bounded integer is immediate.
+                   (if fixnum
+                       (progn (octets c #x48 #x89 #x90) (little c offset 4))
+                       (emit-tagged-store c offset nil))
+                   (octets c #xe9) (reference c 0 stored)
+                   (mark-label c slow)
+                   (emit-buffer-call c +exec-store-slot+ index inputs homes transfer)
+                   (mark-label c stored)))
                (dispatch (miss)
                  (load-argument (first inputs))
                  (check-rax-tag c +instance-tag+ miss)
@@ -1234,7 +1260,7 @@
                                       (load-argument (first inputs))
                                       (octets c #x48 #x89 #x90)
                                       (little c (- (* 8 (1+ index)) +instance-tag+) 4))
-                                    (emit-buffer-call c +exec-store-slot+ index inputs homes transfer))
+                                    (store-field index (consp type)))
                                 (load-argument (second inputs)))))))
                      (octets c #xe9) (reference c 0 done)))))
         (if (eq kind :allocate)

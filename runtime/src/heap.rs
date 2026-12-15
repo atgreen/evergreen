@@ -428,11 +428,27 @@ impl ConsSpace {
                 }
             }
         }
-        for (value, card) in std::mem::take(&mut self.objects.dirty) {
+        // Forwarding probes only young sources. Borrow the old owners
+        // separately to visit marked slots in allocation order, once each.
+        let mut old = std::mem::take(&mut self.objects.old);
+        let mut cards: Vec<_> = self
+            .objects
+            .dirty
+            .drain()
+            .map(|(value, card)| (old.index[&value], card))
+            .collect();
+        self.objects.slot_cards.drain(&mut cards);
+        cards.sort_unstable();
+        cards.dedup();
+        for (index, card) in cards {
             evacuation.stats.scanned_cards += 1;
-            let obj = self.objects.old.remove(&value).unwrap();
-            evacuation.scan_slots(self, obj, true, Some(card));
+            evacuation.trace_slots(self, &mut old.owners[index], true, Some(card));
         }
+        // Leaf promotions during this pass landed in the temporary table.
+        for obj in std::mem::take(&mut self.objects.old).owners {
+            old.insert(obj.tagged(), obj);
+        }
+        self.objects.old = old;
         while let Some(dest) = evacuation.work.pop() {
             match dest {
                 Destination::Young(i) => {
@@ -442,7 +458,7 @@ impl ConsSpace {
                 }
                 Destination::Old(i) => evacuation.scan_old(self, i),
                 Destination::Slots { obj, old } => {
-                    evacuation.scan_slots(self, obj, old, None);
+                    evacuation.scan_slots(self, obj, old);
                 }
             }
         }
