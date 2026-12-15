@@ -222,13 +222,29 @@ Other named calls use the same entry checks as direct calls.
 Primitive version 8 adds allocation at execution offset 256 and a
 barriered slot store at 264. Both use the Linux x86-64 C convention.
 RDI carries the execution record, ESI the layout ID or slot index,
-RDX a stack slice of tagged words and RCX the count. Allocation takes
+RDX a stack slice of fields and RCX the encoded count. Allocation takes
 all slots in layout order and returns a tagged instance. A store takes
 the object and new value, publishes the cons allocation cursor and
 returns a nonzero success flag. Generated code returns the assigned
 value, including tagged zero. A zero helper result signals a pending
 transfer. Neither helper can collect or call Lisp. Allocation pressure
 arms the next mapped poll.
+
+With tag version 6, x86-64 DEFSTRUCT layouts put tagged fields first
+and raw DOUBLE-FLOAT fields last, preserving order within each group.
+Both constructor arguments and inherited accessors use the actual
+layout to translate logical indexes. A child with more tagged fields
+can move the raw fields of its parent.
+
+For a mixed instance the high bit of the 32-bit size field is set.
+Bits 16 through 30 give the raw field count. Bits 0 through 15 give
+the total word count including the header. The instance helper uses
+the same encoding in ECX with the header excluded. Other instance
+sizes are plain counts with the high bit clear. A given layout ID has
+exactly one encoded size. GC and image relocation visit only the
+tagged prefix. Writing a raw field checks the input before storing
+eight bytes and needs no write barrier. An ordinary reader boxes the
+bits for Lisp. Copying a structure copies the entire physical payload.
 
 Primitive version 9 adds simple-vector allocation at offset 272. ESI
 selects a slice of elements (0) or a tagged length and fill value (1).

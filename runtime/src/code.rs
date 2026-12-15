@@ -312,7 +312,7 @@ const _: () = {
     assert!(offset_of!(Execution, number_error) == EXEC_NUMBER_ERROR as usize);
 };
 
-// Native callers supply a stack slice of tagged words. Allocation may
+// Native callers supply tagged words followed by any raw suffix. Allocation may
 // arm the next mapped poll, but neither helper can collect or enter Lisp.
 unsafe extern "C" fn instance(
     exec: *mut Execution,
@@ -321,6 +321,13 @@ unsafe extern "C" fn instance(
     len: usize,
 ) -> usize {
     let exec = unsafe { &mut *exec };
+    // Mixed constructors and copiers encode the trailing raw count
+    // alongside the payload length. Decode before borrowing the slice.
+    let (len, raw) = if layout >= FIRST_INSTANCE_LAYOUT && len & MIXED_SIZE as usize != 0 {
+        (len & MIXED_WORD_MASK as usize, (len as u32 ^ MIXED_SIZE) >> RAW_COUNT_SHIFT)
+    } else {
+        (len, 0)
+    };
     let slots = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
     let result = if layout == DOUBLE_LAYOUT {
@@ -381,7 +388,7 @@ unsafe extern "C" fn instance(
             body,
         )
     } else {
-        objects.instance(layout, slots)
+        objects.instance_with_raw(layout, slots, raw)
     };
     allocation_result(exec, result, objects.due())
 }

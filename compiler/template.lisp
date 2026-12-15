@@ -802,17 +802,28 @@
     (octets c #x49 #x8b #x47 +exec-nil+)
     (mark-label c done)))
 
-(defun emit-buffer-call (c helper plan inputs homes transfer &key owner-in-rax)
+(defun instance-payload-size (count raw)
+  (if (zerop raw) count
+      (progn
+        (assert (and (<= 1 raw count) (< raw #x8000) (< count +mixed-word-mask+)))
+        (logior +mixed-size+ (ash raw +raw-count-shift+) count))))
+
+(defun emit-buffer-call (c helper plan inputs homes transfer &key owner-in-rax (raw 0))
   ;; Noncollecting SysV helper. Both allocators have spilled live words.
   ;; Stack arguments are a temporary contiguous slice in source order.
   (let ((n (length inputs)))
     (when (oddp n) (octets c #x48 #x83 #xec 8))
-    (dolist (h (reverse (if owner-in-rax (cddr inputs) inputs)))
+    (loop for h in (reverse (if owner-in-rax (cddr inputs) inputs)) for i from 0 do
       (assert (<= 0 h (1- homes)))
-      (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))
+      (if (< i raw)
+          (progn
+            ;; All source boxes have been validated before the first push.
+            (octets c #x48 #x8b #x85) (little c (* -8 (1+ h)) 4)
+            (octets c #xff #x70 (- 8 +heap-tag+)))
+          (progn (octets c #xff #xb5) (little c (* -8 (1+ h)) 4))))
     (when owner-in-rax (octets c #x41 #x53 #x50)) ; resolved R11 index, RAX owner
     (octets c #x4c #x89 #xff #xbe) (little c plan 4) ; rdi=exec, esi=plan
-    (octets c #x48 #x89 #xe2 #xb9) (little c n 4)    ; rdx=rsp, ecx=count
+    (octets c #x48 #x89 #xe2 #xb9) (little c (instance-payload-size n raw) 4)
     (octets c #x41 #xff #x97) (little c helper 4)
     (octets c #x48 #x81 #xc4) (little c (* 16 (ceiling n 2)) 4)
     ;; Symbol cells, file offsets, bytes and integer kernels can return
@@ -1155,9 +1166,13 @@
                  (when bounds
                    (let ((bad (guard-error home id index)))
                      (load-argument home)
-                     (if (eq bounds :octet-vector)
-                         (check-octet-vector c bad)
-                         (emit-fixnum-guard c (first bounds) (second bounds) bad)))))
+                     (case bounds
+                       (:octet-vector (check-octet-vector c bad))
+                       (:double
+                        (check-rax-tag c +heap-tag+ bad)
+                        (octets c #x83 #x78 (- 256 +heap-tag+) +double-layout+ #x0f #x85)
+                        (reference c 0 bad))
+                       (otherwise (emit-fixnum-guard c (first bounds) (second bounds) bad))))))
                (dispatch (miss)
                  (load-argument (first inputs))
                  (check-rax-tag c +instance-tag+ miss)
@@ -1171,42 +1186,62 @@
                    (octets c #xe9) (reference c 0 miss)
                    (loop for (payload . label) in handlers do
                      (mark-label c label)
-                     (ecase kind
-                       (:test (load-argument (second inputs)))
-                       (:read
-                        (octets c #x48 #x8b #x80)
-                        (little c (- (* 8 (1+ operand)) +instance-tag+) 4))
-                       (:copy
-                        ;; Copy the entire actual layout into an aligned
-                        ;; stack slice before borrowing the heap for allocation.
-                        (let ((bytes (* 16 (ceiling payload 2))))
-                          (octets c #x48 #x81 #xec) (little c bytes 4)
-                          (octets c #x48 #x8d #x70 (- 8 +instance-tag+)
-                                  #x48 #x89 #xe7 #xb9)
-                          (little c payload 4)
-                          (octets c #xf3 #x48 #xa5 #x4c #x89 #xff #x44 #x89 #xde
-                                  #x48 #x89 #xe2 #xb9)
-                          (little c payload 4)
-                          (octets c #x41 #xff #x97) (little c +exec-instance+ 4)
-                          (octets c #x48 #x81 #xc4) (little c bytes 4))
-                        (octets c #x48 #x85 #xc0 #x0f #x84) (reference c 0 transfer))
-                       (:write
-                        (if (eq payload :read-only)
-                            (progn (octets c #xe9)
-                                   (reference c 0 (guard-error (second inputs) nil nil)))
-                            (progn
-                              (check-field (second inputs) payload
-                                           (first (find payload variants :key #'second :test #'equal))
-                                           operand)
-                              (emit-buffer-call c +exec-store-slot+ operand inputs homes transfer)
-                              (load-argument (second inputs))))))
+                     (let* ((mixed (and (consp payload) (eq (first payload) :field)))
+                            (index (if mixed (second payload) operand))
+                            (type (if mixed (third payload) payload)))
+                       (ecase kind
+                         (:test (load-argument (second inputs)))
+                         (:read
+                          (octets c #x48 #x8b #x80)
+                          (little c (- (* 8 (1+ index)) +instance-tag+) 4)
+                          (when (eq type :double) (box-raw-double c transfer)))
+                         (:copy
+                          ;; Copy the entire actual layout into an aligned
+                          ;; stack slice before borrowing the heap for allocation.
+                          (let* ((n (if (consp payload) (first payload) payload))
+                                 (raw (if (consp payload) (second payload) 0))
+                                 (bytes (* 16 (ceiling n 2))))
+                            (octets c #x48 #x81 #xec) (little c bytes 4)
+                            (octets c #x48 #x8d #x70 (- 8 +instance-tag+)
+                                    #x48 #x89 #xe7 #xb9)
+                            (little c n 4)
+                            (octets c #xf3 #x48 #xa5 #x4c #x89 #xff #x44 #x89 #xde
+                                    #x48 #x89 #xe2 #xb9)
+                            (little c (instance-payload-size n raw) 4)
+                            (octets c #x41 #xff #x97) (little c +exec-instance+ 4)
+                            (octets c #x48 #x81 #xc4) (little c bytes 4))
+                          (octets c #x48 #x85 #xc0 #x0f #x84) (reference c 0 transfer))
+                         (:write
+                          (if (eq payload :read-only)
+                              (progn (octets c #xe9)
+                                     (reference c 0 (guard-error (second inputs) nil nil)))
+                              (progn
+                                (check-field (second inputs) type
+                                             (first (find payload variants :key #'second :test #'equal))
+                                             operand)
+                                (if (eq type :double)
+                                    (progn
+                                      ;; CHECK-FIELD left the checked box in RAX.
+                                      (octets c #x48 #x8b #x50 (- 8 +heap-tag+))
+                                      (load-argument (first inputs))
+                                      (octets c #x48 #x89 #x90)
+                                      (little c (- (* 8 (1+ index)) +instance-tag+) 4))
+                                    (emit-buffer-call c +exec-store-slot+ index inputs homes transfer))
+                                (load-argument (second inputs)))))))
                      (octets c #xe9) (reference c 0 done)))))
         (if (eq kind :allocate)
             (progn
               (assert (= (length inputs) (length variants)))
               (loop for home in inputs for bounds in variants for index from 0
                     do (check-field home bounds operand index))
-              (emit-buffer-call c +exec-instance+ operand inputs homes transfer))
+              (if (member :double variants)
+                  (let (tagged raw)
+                    (loop for home in inputs for type in variants do
+                      (if (eq type :double) (push home raw) (push home tagged)))
+                    (emit-buffer-call c +exec-instance+ operand
+                                      (append (reverse tagged) (reverse raw)) homes transfer
+                                      :raw (length raw)))
+                  (emit-buffer-call c +exec-instance+ operand inputs homes transfer)))
             (if (eq kind :test)
                 (let ((miss (fresh-label)))
                   (dispatch miss)

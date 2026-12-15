@@ -242,7 +242,12 @@ impl ConsSpace {
             let header = unsafe { mapping.range::<usize>(offset, 1)? }[0];
             let layout = header as u32;
             let count = header >> SIZE_SHIFT;
-            let n = count.div_ceil(2);
+            let words = if layout >= FIRST_INSTANCE_LAYOUT {
+                Object::instance_words(count as u32).ok_or("bad instance size")?.0
+            } else {
+                count
+            };
+            let n = words.div_ceil(2);
             if n == 0 {
                 return Err("empty core object".into());
             }
@@ -264,8 +269,11 @@ impl ConsSpace {
                         return Err("bad vector descriptor".into());
                     }
                     _ => {
-                        if layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT {
-                            heap.objects.sizes.insert(layout, count as u32);
+                        if (layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT)
+                            && heap.objects.sizes.insert(layout, count as u32)
+                                .is_some_and(|previous| previous != count as u32)
+                        {
+                            return Err("inconsistent instance layout".into());
                         }
                         Object::Slots(mapping.range(offset, n)?)
                     }
@@ -359,7 +367,8 @@ mod tests {
         let closure = h.objects.closure(1234, cell, 42, 0x2003).unwrap();
         let octets = h.objects.octets(16, 0x17).unwrap();
         let doubles = h.objects.doubles(3, cell as u64).unwrap();
-        let roots = [cell, vector, object, closure, octets, pinned, h.nil(), doubles];
+        let mixed = h.objects.instance_with_raw(FIRST_INSTANCE_LAYOUT + 1, &[cell, cell], 1).unwrap();
+        let roots = [cell, vector, object, closure, octets, pinned, h.nil(), doubles, mixed];
         h.dump(
             &mut file,
             "same",
@@ -440,6 +449,12 @@ mod tests {
         // Raw payloads that look exactly like old cons pointers must not relocate.
         assert_eq!(d[1].0, [cell; 2]);
         assert_eq!(d[2].0, [cell, 0]);
+        let Object::Slots(s) = first.objects.get(a[8]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(s[0].0[1], a[0]);
+        assert_eq!(s[1].0[0], cell);
+        assert!(first.instance(FIRST_INSTANCE_LAYOUT + 1, &[0, 0]).is_none());
         let young = first.cons(84, first.nil()).unwrap();
         assert!(first.store(a[0], false, young));
         assert!(first.store_element(a[1], 0, young));
