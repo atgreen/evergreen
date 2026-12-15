@@ -4,7 +4,7 @@
 ;;; Bootstrap class identities. The host supplies the translation from
 ;;; syntax names to target symbols. Native calls use identity translation.
 (defstruct (%meta (:constructor %new-meta (name)) (:copier nil))
-  name metaclass parents precedence direct-slots slots shared (field-count 0))
+  name metaclass parents precedence direct-slots slots shared (field-count 0) defaults)
 
 (defstruct (%instance (:constructor %new-instance (class fields)) (:copier nil))
   class fields)
@@ -85,7 +85,7 @@
 ;;; Direct slot rows contain the name, initarg aliases and an optional
 ;;; zero-argument initializer and a shared flag. The most specific
 ;;; direct slot selects storage. Only its defining class owns the cell.
-(defun %install-class (table metaclass name bases order slots)
+(defun %install-class (table metaclass name bases order slots &optional defaults)
   (let ((old (gethash name table)) (class (%new-meta name)) (effective nil))
     ;; Reload a compatible definition without invalidating instances,
     ;; specializers or shared cells. Bootstrap classes have no precedence.
@@ -104,7 +104,8 @@
     (setf (%meta-metaclass class) (%lookup-class table metaclass t)
           (%meta-parents class) (mapcar (lambda (base) (%lookup-class table base t)) bases)
           (%meta-precedence class) order
-          (%meta-direct-slots class) slots)
+          (%meta-direct-slots class) slots
+          (%meta-defaults class) defaults)
     (dolist (base order)
       (dolist (slot (if (eq base name) slots
                         (%meta-direct-slots (%lookup-class table base t))))
@@ -122,7 +123,8 @@
           (setf (car (cdr row)) (append (second row) (second slot)))
           (unless (third row) (setf (car (cddr row)) (third slot))))))
     (when old
-      (setf (%meta-direct-slots old) slots)
+      (setf (%meta-direct-slots old) slots
+            (%meta-defaults old) defaults)
       (dolist (row effective)
         (setf (car (cddr (assoc (car row) (%meta-slots old)))) (third row)))
       (return-from %install-class old))
@@ -213,8 +215,22 @@
               (incf i 2)))))
     fields))
 
-(defun %instantiate (class args)
-  (%new-instance class (%initialize-fields class args nil)))
+(defun %defaulted-initargs (table class args)
+  ;; Walk the current definitions in precedence order, so redefining
+  ;; a superclass also updates defaults for existing subclasses.
+  (let ((missing nil))
+    (dolist (name (%meta-precedence class))
+      (dolist (row (%meta-defaults (%lookup-class table name t)))
+        (unless (or (assoc (car row) missing)
+                    (loop for tail on args by #'cddr thereis (eq (car tail) (car row))))
+          (push row missing))))
+    (if missing
+        (append args (loop for row in (nreverse missing)
+                           append (list (car row) (funcall (cdr row)))))
+        args)))
+
+(defun %instantiate (table class args)
+  (%new-instance class (%initialize-fields class (%defaulted-initargs table class args) nil)))
 
 (defun %change-instance-class (object class args)
   (unless (%instance-p object) (error "Expected a standard instance"))

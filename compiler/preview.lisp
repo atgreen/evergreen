@@ -59,15 +59,15 @@
   (setf (world-pathname-reader (session-world s)) #'%pathname)
   (let ((table (%make-class-table (lambda (x) (standard-name s (symbol-name x))))))
     (setf (gethash (mop-symbol s "%DEFINE-CLASS") (session-helpers s))
-          (lambda (name bases order slots)
-            (%install-class table (standard-name s "STANDARD-CLASS") name bases order slots))
+          (lambda (name bases order slots &optional defaults)
+            (%install-class table (standard-name s "STANDARD-CLASS") name bases order slots defaults))
           (gethash (standard-name s "CHANGE-CLASS") (session-helpers s))
           (lambda (object class &rest args)
             (%change-instance-class object (if (%meta-p class) class (%lookup-class table class t)) args))
           (gethash (standard-name s "REINITIALIZE-INSTANCE") (session-helpers s)) #'%reinitialize-instance
           (gethash (standard-name s "MAKE-INSTANCE") (session-helpers s))
           (lambda (class &rest args)
-            (%instantiate (if (%meta-p class) class (%lookup-class table class t)) args))
+            (%instantiate table (if (%meta-p class) class (%lookup-class table class t)) args))
           (gethash (standard-name s "SLOT-VALUE") (session-helpers s)) #'%slot-value
           (gethash (standard-name s "SLOT-BOUNDP") (session-helpers s)) #'%slot-boundp
           (gethash (standard-name s "SLOT-EXISTS-P") (session-helpers s)) #'%slot-exists-p
