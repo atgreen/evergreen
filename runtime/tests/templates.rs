@@ -1230,8 +1230,15 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     assert_eq!(w.conses.fields(values[0]), Some((14, 22)));
     assert_eq!(w.last_deopts, 1);
 
-    // T1 receives registers on a normal edge and a packet after T2
-    // invalidation. Both paths must bind the same relocated tail.
+    // A live register exit cannot enter a packet-only continuation.
+    let mut other = Window::reserve(1).unwrap();
+    let target = other.install(body("add2")).unwrap();
+    other.bind(0, target).unwrap();
+    let delayed = other.install(body("DIRECT-DELAY")).unwrap();
+    assert_eq!(
+        other.install_specialized(body("REBIND-DIRECT"), delayed, &[]),
+        Err(LoadError::Resume)
+    );
     w.bind(0, producer).unwrap();
     let (direct, hot) = install(&mut w, "DIRECT");
     let obj = &files["REBIND-DIRECT-T1"];
@@ -1250,6 +1257,31 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
         bad[offset] ^= 1;
         assert!(verify(&bad).is_err());
     }
+    let check_exit = |w: &Window, id: usize, name: &str, span: usize| {
+        let obj = &files[name];
+        let pc = w
+            .metadata(id)
+            .unwrap()
+            .resumes
+            .iter()
+            .find(|r| r.phase == Phase::AfterCall)
+            .unwrap()
+            .pc as usize;
+        let pos = obj.len() - u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize + pc;
+        assert_eq!(obj[pos - 6..pos - 4], [0x0f, 0x82]);
+        assert_eq!(obj[pos..pos + 3], [0x4c, 0x8b, 0x1d]);
+        let mut bad = obj.clone();
+        let extent = pos + 16 + span - 6;
+        assert_eq!(bad[extent], 0xbe);
+        bad[extent] = 0xb8; // MOV EAX would destroy the primary.
+        assert!(verify(&bad).is_err());
+        if span == 29 {
+            let mut bad = obj.clone();
+            bad[pos + 18] = 0x04; // Loading the count into RAX is also unsafe.
+            assert!(verify(&bad).is_err());
+        }
+    };
+    check_exit(&w, hot, "REBIND-DIRECT", 21);
     let root = w.conses.cons(30, 32).unwrap();
     let (result, changed) =
         unsafe { w.invoke_rebinding(hot, &[root], &mut [], producer, 0, new) }.unwrap();
@@ -1264,7 +1296,40 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
         unsafe { w.invoke_values(direct, &[8], None) },
         Ok(vec![8; 5])
     );
+    let (_, ranged) = install(&mut w, "RANGE");
+    check_exit(&w, ranged, "REBIND-RANGE", 29);
+    let (result, changed) =
+        unsafe { w.invoke_rebinding(ranged, &[8, 42], &mut [], producer, 0, new) }.unwrap();
+    assert!(changed);
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(result.unwrap(), vec![8, 8, 8, 8, 8, 42]);
+    w.bind(0, producer).unwrap();
     let nil = w.conses.nil();
+    use egcl_runtime::abi::{EXEC_CAPTURE, EXEC_PREPARE, EXEC_RESTORE};
+    let code = |name: &str| {
+        let obj = &files[name];
+        let len = u32::from_le_bytes(obj[44..48].try_into().unwrap()) as usize;
+        &obj[obj.len() - len..]
+    };
+    let fast = code("DIRECT-PLAIN");
+    let packet = code("DIRECT-PACKET");
+    for helper in [EXEC_PREPARE, EXEC_CAPTURE, EXEC_RESTORE] {
+        let calls = |text: &[u8]| {
+            text.windows(7)
+                .filter(|&w| w[..3] == [0x41, 0xff, 0x97] && w[3..] == helper.to_le_bytes())
+                .count()
+        };
+        // Both callers retain the cold growth check for their own result tail.
+        assert_eq!(calls(packet), calls(fast) + 1);
+        assert_eq!(calls(fast), usize::from(helper == EXEC_PREPARE));
+    }
+    println!(
+        "T2 five-value bind bytes {} -> {}",
+        packet.len(),
+        fast.len()
+    );
+    let control = w.install(body("DIRECT-PACKET")).unwrap();
+    let plain = w.install(body("DIRECT-PLAIN")).unwrap();
     for (name, expected) in [
         ("DIRECT-ZERO", vec![nil; 5]),
         ("add2", vec![12, nil, nil, nil, nil]),
@@ -1272,7 +1337,12 @@ fn check_suspended_callers(files: &HashMap<String, Vec<u8>>) {
     ] {
         let callee = w.install(body(name)).unwrap();
         w.bind(0, callee).unwrap();
-        assert_eq!(unsafe { w.invoke_values(direct, &[8], None) }, Ok(expected));
+        for id in [direct, plain, control] {
+            assert_eq!(
+                unsafe { w.invoke_values(id, &[8], None) }.unwrap(),
+                expected
+            );
+        }
     }
 
     let fail = w.install(body("REBIND-FAIL")).unwrap();
@@ -3424,5 +3494,32 @@ fn check_osr(files: &HashMap<String, Vec<u8>>) {
         let (result, stats) = unsafe { w.invoke_osr(base, &[0, 6, 22], hot, header, 4) }.unwrap();
         assert_eq!(stats.entries, 0);
         assert_eq!(result.unwrap(), [0, 22]);
+    }
+}
+
+#[test]
+#[ignore = "manual matched multiple-value throughput measurement"]
+fn bind_throughput() {
+    let files = fixtures();
+    let mut w = Window::reserve(1).unwrap();
+    let producer = w.install(verify(&files["MV-STEP"]).unwrap()).unwrap();
+    w.bind(0, producer).unwrap();
+    let cases = ["MV-T1-PACKET", "MV-T1-FAST", "MV-T2-PACKET", "MV-T2-FAST"].map(|name| {
+        let obj = &files[name];
+        let len = u32::from_le_bytes(obj[44..48].try_into().unwrap());
+        let id = w.install(verify(obj).unwrap()).unwrap();
+        println!("{name} {len} bytes");
+        (name, id)
+    });
+    const N: usize = 2_000_000;
+    for round in 0..=16 {
+        for i in 0..4 {
+            let (name, id) = cases[(round + i) % 4];
+            let start = std::time::Instant::now();
+            let values = unsafe { w.invoke_values(id, &[2 * N], None) }.unwrap();
+            let ns = start.elapsed().as_nanos();
+            assert_eq!(values, [2 * N, 2 * N - 2, 2 * N]);
+            println!("bind {round} {name} {ns}");
+        }
     }
 }
