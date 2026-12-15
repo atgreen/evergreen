@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - packaging/linux/**
+      - compiler/bootstrap/build-cross.sh
       - .github/workflows/packages.yml
   push:
     branches: [main]
@@ -15,6 +16,7 @@ on:
 permissions:
   contents: read
 
+# Each architecture builds in its own job, so the jobs run in parallel.
 jobs:
   linux:
     runs-on: ubuntu-24.04
@@ -47,6 +49,51 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: egcl-linux-x86_64
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  linux-s390x:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Install the s390x cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl rpm \
+            gcc-s390x-linux-gnu libc6-dev-s390x-cross libgcc-s1-s390x-cross \
+            qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-s390x || true
+          test -e /proc/sys/fs/binfmt_misc/qemu-s390x
+          rustup target add s390x-unknown-linux-gnu
+
+      # The cold image, core and ASDF bundle build under QEMU.
+      - name: Cross-build s390x egcl and package it
+        run: |
+          cargo fetch --locked
+          make s390x packages-s390x
+          (cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
+
+      - name: Run the packaged s390x egcl under QEMU
+        run: |
+          dpkg-deb --info target/packages/egcl_*_s390x.deb
+          rpm -qpi target/packages/egcl-*.s390x.rpm
+          mkdir -p target/s390x-check
+          dpkg-deb -x target/packages/egcl_*_s390x.deb target/s390x-check
+          echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
+            env QEMU_LD_PREFIX=/usr/s390x-linux-gnu PATH=/nonexistent \
+              target/s390x-check/usr/bin/egcl --no-userinit >result
+          grep -Fx '(42 "S390X" T)' result
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-linux-s390x
           path: target/packages/
           if-no-files-found: error
           compression-level: 0
