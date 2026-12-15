@@ -1,20 +1,37 @@
-# Experimental G1-style collection on Linux x86-64
+# Timber and Grove garbage collection
 
-The default collector still pauses Lisp for old-generation tracing.
+Timber is the default. It pauses Lisp for old-generation tracing.
+Grove is experimental on Linux x86-64.
 Build with `make release` and select a mode at process startup.
 
 ```sh
-EGCL_GC=g1 target/release/egcl
-EGCL_GC=g1-verify EGCL_GC_TRACE=1 target/release/egcl
+EGCL_GC=timber target/release/egcl
+EGCL_GC=grove target/release/egcl
+EGCL_GC=grove-verify EGCL_GC_TRACE=1 target/release/egcl
 python3 bench/g1.py
 ```
 
-Both experimental modes run an old-generation marker on a separate OS
+The legacy selectors `g1` and `g1-verify` remain aliases for `grove` and
+`grove-verify`. Concurrent trace lines now start with `grove`.
+
+Both Grove modes run an old-generation marker on a separate OS
 thread while Lisp executes. The verify mode also traces the current roots
 with the paused collector and asserts that no reachable old object is missing
 before sweeping. It also checks every live slot for stale forwarding keys
 before releasing an evacuated region. Expect extra pauses in this mode.
-Other platforms use the default collector. The modes share the native ABI and saved image format.
+Other platforms use Timber.
+
+### How one image supports both collectors
+
+The runtime selects a collector when creating or restoring a heap.
+Changing the environment later does not convert an active heap. T1 and
+T2 use the same tagged stores for either collector. On x86-64 they load
+the deletion log through `[R15 + 424]` and skip logging when its cursor is
+zero. Timber always pays for this check but leaves the cursor at zero.
+Grove enables logging during incremental snapshot capture. Both collectors
+still mark cards for new old-to-young references. The execution context
+supplies the log address, so native FASLs and saved images do not need
+collector-specific machine code.
 
 Like [HotSpot G1](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html),
 EGCL uses snapshot-at-the-beginning marking and moves selected old objects
@@ -140,7 +157,7 @@ at epoch end. Saved images contain no region addresses from the index.
 
 Defining `EGCL_GC_TRACE` prints collector pause durations in microseconds
 to stderr in every mode. These exclude entry to the safepoint and root
-marshalling. G1 also reports graph capacity, worker elapsed time, join
+marshalling. Grove also reports graph capacity, worker elapsed time, join
 wait, remark, verifier, sweep, owner and card reindexing, candidate
 ranking and evacuation. The `incoming_cards` count includes exact cons
 sources and logical slot cards visited during repair.
@@ -161,12 +178,12 @@ nearest-rank p99 is also the maximum.
 
 | Mode | Seconds | Peak MiB | p50 ms | p95 ms | Max ms |
 |---|---:|---:|---:|---:|---:|
-| Default | 1.170 | 212.8 | 5.77 | 69.57 | 72.38 |
-| G1 | 1.106 | 248.7 | 8.12 | 48.08 | 50.07 |
-| Default repeat | 1.165 | 212.9 | 5.54 | 69.19 | 71.15 |
-| G1 repeat | 1.109 | 248.9 | 8.17 | 48.02 | 49.18 |
+| Timber | 1.170 | 212.8 | 5.77 | 69.57 | 72.38 |
+| Grove | 1.106 | 248.7 | 8.12 | 48.08 | 50.07 |
+| Timber repeat | 1.165 | 212.9 | 5.54 | 69.19 | 71.15 |
+| Grove repeat | 1.109 | 248.9 | 8.17 | 48.02 | 49.18 |
 
-G1 completed seven epochs and moved 999 old objects per process. The
+Grove completed seven epochs and moved 999 old objects per process. The
 largest snapshot graph used 5.16 MiB excluding worker tables. Limiting
 forwarding lookups to addresses inside the selected region matters for
 this fixnum-heavy payload. This is a narrow workload. Both runs show
@@ -188,7 +205,7 @@ Use a baseline built with the same phase probes. The benchmark alternates
 execution order across pairs and reports the median per-process sum for
 each phase. The verification run is separate from timed comparisons.
 The aliases variant uses 6,144 vectors of 4,096 elements and checks
-the contents and cycles of all 512 retained vectors. Only G1 emits the
+the contents and cycles of all 512 retained vectors. Only Grove emits the
 phase counters. Missing counters contribute zero to the report.
 
 ```sh

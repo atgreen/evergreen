@@ -396,7 +396,7 @@ pub(crate) struct Objects {
     pub(super) dirty: HashSet<(usize, usize)>,
     pub(crate) slot_cards: SlotCards,
     pub(super) marking: bool,
-    pub(super) satb: super::g1::Deletions,
+    pub(super) satb: super::grove::Deletions,
     prefer_old_writes: bool,
     compiler_promotion_budget: Option<usize>,
     pub(super) allocated: usize,
@@ -492,7 +492,7 @@ impl Source<'_> {
         }
     }
 
-    fn copy(&self, arena: Option<&mut super::g1::Arena>) -> Object {
+    fn copy(&self, arena: Option<&mut super::grove::Arena>) -> Object {
         if let (Some(arena), Self::Object(obj)) = (arena, self)
             && let Some(copy) = arena.copy(obj)
         {
@@ -1092,7 +1092,7 @@ impl Copies {
     pub fn forward_slot(
         &mut self,
         space: &mut Objects,
-        arena: Option<&mut super::g1::Arena>,
+        arena: Option<&mut super::grove::Arena>,
         slot: &mut usize,
         work: &mut Vec<super::Destination>,
     ) -> bool {
@@ -1197,7 +1197,7 @@ impl super::Evacuation {
                 if *slot & 1 != 0 {
                     remember |= self.forward_slot(heap, slot);
                     if old
-                        && let Some(index) = heap.g1.as_mut().and_then(|gc| gc.incoming.as_mut())
+                        && let Some(index) = heap.grove.as_mut().and_then(|gc| gc.incoming.as_mut())
                     {
                         index.record(value, c, *slot);
                     }

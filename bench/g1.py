@@ -58,7 +58,7 @@ def run(binary, mode, aliases=False):
         return [int(x) for x in re.findall(rf"\b{name}=([0-9]+)", result.stderr)]
 
     pauses = sorted(samples("pause_us"))
-    if not pauses or (mode != "default" and not sum(samples("moved"))):
+    if not pauses or (mode != "timber" and not sum(samples("moved"))):
         raise RuntimeError("missing pause or evacuation evidence")
     percentiles = [pauses[math.ceil(p * len(pauses)) - 1] / 1000
                    for p in (0.50, 0.95, 0.99, 1.00)]
@@ -81,7 +81,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", default="target/release/egcl")
     parser.add_argument("--aliases", action="store_true", help="fill vectors with repeated references")
-    parser.add_argument("--baseline", help="compare G1 against another executable running G1")
+    parser.add_argument("--baseline", help="compare Grove against a baseline using the legacy g1 selector")
     parser.add_argument("--runs", type=int, default=4)
     args = parser.parse_args()
     if args.runs < 1:
@@ -90,9 +90,9 @@ if __name__ == "__main__":
           "moved wait_total_ms peak_graph_MiB",
           *(name + "_total_ms" for name in PHASES),
           "slices max_slice_ms ordinary_p99_ms total_pause_ms deletions cancelled")
-    print("g1-verify", *run(args.binary, "g1-verify", args.aliases), flush=True)
-    control = ("baseline", args.baseline, "g1") if args.baseline else ("default", args.binary, "default")
-    configs = [control, ("g1", args.binary, "g1")]
+    print("grove-verify", *run(args.binary, "grove-verify", args.aliases), flush=True)
+    control = ("baseline", args.baseline, "g1") if args.baseline else ("timber", args.binary, "timber")
+    configs = [control, ("grove", args.binary, "grove")]
     trials = {name: [] for name, _, _ in configs}
     for i in range(args.runs):
         for name, binary, mode in configs[::(-1)**i]:

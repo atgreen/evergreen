@@ -85,7 +85,7 @@ pub(super) struct Incoming {
 
 impl Incoming {
     fn build(h: &ConsSpace) -> Option<Self> {
-        let active = h.g1.as_ref()?.arena.active;
+        let active = h.grove.as_ref()?.arena.active;
         let mut index = Self {
             remaining: (32 << 20) / size_of::<(usize, usize)>(),
             ..Self::default()
@@ -479,8 +479,9 @@ impl Collector {
             return None;
         }
         let verify = match std::env::var("EGCL_GC").as_deref() {
-            Ok("g1") => false,
-            Ok("g1-verify") => true,
+            Ok("grove" | "g1") => false,
+            Ok("grove-verify" | "g1-verify") => true,
+            Ok("timber") => return None,
             _ => return None,
         };
         Some(Self::new(
@@ -526,7 +527,7 @@ impl ConsSpace {
     // helpers dirty logical ones. Keep both sets for the following minor.
     fn remark(&mut self, roots: &[usize], marks: &mut Marks) {
         let mut work = roots.to_vec();
-        let gc = self.g1.as_mut().unwrap();
+        let gc = self.grove.as_mut().unwrap();
         marks.marked.resize(self.occupied.len(), false);
         work.append(&mut gc.promotions);
         work.extend(
@@ -563,7 +564,7 @@ impl ConsSpace {
                 let key = word(pair);
                 let Pair(a, d) = *pair;
                 // Sweep clears cons cards before the closing minor.
-                if let Some(index) = self.g1.as_mut().unwrap().incoming.as_mut() {
+                if let Some(index) = self.grove.as_mut().unwrap().incoming.as_mut() {
                     index.record(key, 0, a);
                     index.record(key, 0, d);
                 }
@@ -576,21 +577,21 @@ impl ConsSpace {
     }
 
     pub(crate) fn satb_buffer(&mut self) -> *mut usize {
-        if self.g1.is_some() {
+        if self.grove.is_some() {
             self.objects.satb.prepare();
         }
         self.objects.satb.0.as_mut_ptr()
     }
 
     pub(crate) fn capture_pending(&self) -> bool {
-        self.g1.as_ref().is_some_and(|gc| gc.capture.is_some())
+        self.grove.as_ref().is_some_and(|gc| gc.capture.is_some())
     }
 
     // This runs only on the heap owner. The worker receives immutable
     // words once deletions have been appended and the barrier disarmed.
     pub(crate) fn capture_step(&mut self) {
         let start = Instant::now();
-        let gc = self.g1.as_mut().unwrap();
+        let gc = self.grove.as_mut().unwrap();
         let mut capture = gc.capture.take().unwrap();
         let mut incoming = gc.incoming.take();
         let complete = if self.objects.satb.overflowed() {
@@ -598,7 +599,7 @@ impl ConsSpace {
         } else {
             capture.step(self, incoming.as_mut(), SLICE_WORDS)
         };
-        let gc = self.g1.as_mut().unwrap();
+        let gc = self.grove.as_mut().unwrap();
         gc.incoming = incoming;
         capture.elapsed += start.elapsed();
         if complete == Some(false) {
@@ -613,7 +614,7 @@ impl ConsSpace {
             let snapshot = capture.publish(log)?;
             if gc.trace {
                 eprintln!(
-                    "g1 snapshot_us={} slices={slices} deletions={} graph_bytes={} nodes={}",
+                    "grove snapshot_us={} slices={slices} deletions={} graph_bytes={} nodes={}",
                     elapsed.as_micros(),
                     log.len(),
                     snapshot.nodes.capacity() * size_of::<Node>()
@@ -622,7 +623,7 @@ impl ConsSpace {
                 );
             }
             std::thread::Builder::new()
-                .name("egcl-g1-mark".into())
+                .name("egcl-grove-mark".into())
                 .spawn(move || snapshot.mark())
                 .ok()
         });
@@ -635,7 +636,7 @@ impl ConsSpace {
     }
 
     pub(crate) fn capture_poll(&mut self) {
-        let trace = self.g1.as_ref().unwrap().trace;
+        let trace = self.grove.as_ref().unwrap().trace;
         let start = Instant::now();
         self.capture_step();
         if trace {
@@ -644,7 +645,7 @@ impl ConsSpace {
     }
 
     pub(super) fn finish_mark(&mut self, roots: &[usize], forced: bool) -> Option<usize> {
-        let gc = self.g1.as_mut()?;
+        let gc = self.grove.as_mut()?;
         if gc.capture.is_some() || gc.failed {
             if !forced && !gc.failed && !self.objects.satb.overflowed() && gc.intervals < 4 {
                 gc.intervals += 1;
@@ -661,7 +662,7 @@ impl ConsSpace {
             gc.object_cards.clear();
             gc.cons_cards.clear();
             if gc.trace {
-                eprintln!("g1 snapshot_cancelled=1");
+                eprintln!("grove snapshot_cancelled=1");
             }
             if !forced {
                 self.sweep(roots);
@@ -732,7 +733,7 @@ impl ConsSpace {
         let sweep = start.elapsed();
         let reindex = self.reclaim(marks, trace);
         let rank = start.elapsed();
-        let incoming = self.g1.as_ref()?.incoming.as_ref();
+        let incoming = self.grove.as_ref()?.incoming.as_ref();
         let mut live = AddressMap::<usize>::default();
         for obj in &self.objects.old.owners {
             if let Some(base) = region(obj)
@@ -750,7 +751,7 @@ impl ConsSpace {
         if trace {
             let total = start.elapsed();
             eprintln!(
-                "g1 mark_us={elapsed} wait_us={} remark_sweep_us={} remark_us={} verify_us={} sweep_us={} reindex_us={reindex} rank_us={} sealed={sealed}",
+                "grove mark_us={elapsed} wait_us={} remark_sweep_us={} remark_us={} verify_us={} sweep_us={} reindex_us={reindex} rank_us={} sealed={sealed}",
                 wait.as_micros(),
                 (total - wait).as_micros(),
                 (remark - wait).as_micros(),
@@ -768,7 +769,7 @@ impl ConsSpace {
         base: usize,
         stats: &mut Collection,
     ) -> Option<usize> {
-        let gc = self.g1.as_mut()?;
+        let gc = self.grove.as_mut()?;
         let verify = gc.verify;
         let trace = gc.trace;
         let arena = &mut gc.arena;
@@ -842,7 +843,7 @@ impl ConsSpace {
             repaired += 1;
         }
         if trace {
-            eprintln!("g1 incoming_cards={repaired}");
+            eprintln!("grove incoming_cards={repaired}");
         }
         if verify {
             // Full independent scan while all from-space mappings are
@@ -850,7 +851,7 @@ impl ConsSpace {
             let check = |v: usize| {
                 assert!(
                     !forwarding.contains_key(&v),
-                    "unrepaired G1 reference {v:#x}"
+                    "unrepaired Grove reference {v:#x}"
                 )
             };
             for &v in roots.iter() {
@@ -906,7 +907,7 @@ impl ConsSpace {
         cycle: Option<usize>,
         stats: &mut Collection,
     ) {
-        let Some(gc) = self.g1.as_ref() else {
+        let Some(gc) = self.grove.as_ref() else {
             return;
         };
         let trace = gc.trace;
@@ -915,20 +916,20 @@ impl ConsSpace {
             let moved = self.evacuate_region(roots, base, stats);
             if trace {
                 eprintln!(
-                    "g1 moved={} evacuation_us={}",
+                    "grove moved={} evacuation_us={}",
                     moved.unwrap_or(0),
                     start.elapsed().as_micros()
                 );
             }
         }
         if !self.objects.marking {
-            self.g1.as_mut().unwrap().incoming = None;
+            self.grove.as_mut().unwrap().incoming = None;
         }
         if self.capture_pending() {
             self.capture_step();
             return;
         }
-        let gc = self.g1.as_ref().unwrap();
+        let gc = self.grove.as_ref().unwrap();
         let budget = self.objects.promotion_budget();
         let lead = if self.objects.compiler_heap() {
             gc.lead.min(budget / 2)
@@ -945,7 +946,7 @@ impl ConsSpace {
         };
         let incoming = Incoming::build(self);
         capture.elapsed = start.elapsed();
-        let gc = self.g1.as_mut().unwrap();
+        let gc = self.grove.as_mut().unwrap();
         gc.capture = Some(capture);
         gc.incoming = incoming;
         gc.first_new = self.objects.old.owners.len();
@@ -962,7 +963,7 @@ mod tests {
 
     fn heap() -> ConsSpace {
         let mut h = ConsSpace::new(64);
-        h.g1 = Some(Collector::new(true, false));
+        h.grove = Some(Collector::new(true, false));
         h
     }
 
@@ -1066,13 +1067,13 @@ mod tests {
         let b = roots[1];
         let snapshot = Snapshot::capture(&h, &roots[..1], None).unwrap();
         let (send, recv) = std::sync::mpsc::channel();
-        h.g1.as_mut().unwrap().worker = Some(std::thread::spawn(move || {
+        h.grove.as_mut().unwrap().worker = Some(std::thread::spawn(move || {
             recv.recv().unwrap();
             let result = snapshot.mark().unwrap();
             assert_eq!(result.0.marked.iter().filter(|&&m| m).count(), 1);
             Some(result)
         }));
-        h.g1.as_mut().unwrap().first_new = h.objects.old.owners.len();
+        h.grove.as_mut().unwrap().first_new = h.objects.old.owners.len();
         h.objects.marking = true;
         assert!(h.store_element(roots[0], 0, 42));
         assert!(h.store_element(roots[0], 0, b));
@@ -1127,7 +1128,7 @@ mod tests {
         }
         .unwrap();
         image.install(&mut h);
-        h.g1 = Some(Collector::new(true, false));
+        h.grove = Some(Collector::new(true, false));
         roots.extend((0..10).map(|_| h.vector(16382, 0).unwrap()));
         for _ in 0..2 {
             h.collect(&mut roots, false).unwrap();
@@ -1141,7 +1142,7 @@ mod tests {
         h.objects.configure_compiler();
         // Hold back worker completion while a nursery pause consumes both
         // kinds of cards. Neither source will be dirty at the closing pause.
-        let gc = h.g1.as_mut().unwrap();
+        let gc = h.grove.as_mut().unwrap();
         let marker = gc.worker.take().unwrap();
         let (send, recv) = std::sync::mpsc::channel();
         gc.worker = Some(std::thread::spawn(move || {
@@ -1155,7 +1156,7 @@ mod tests {
         assert!(h.objects.dirty.is_empty());
         assert_eq!(h.cards[0].load(Ordering::Relaxed), 0);
         send.send(()).unwrap();
-        h.g1.as_mut().unwrap().intervals = 4;
+        h.grove.as_mut().unwrap().intervals = 4;
         h.collect(&mut keep, false).unwrap();
         assert_ne!(keep[2], old);
         assert_eq!(h.element(keep[1], 170), Some(keep[2]));
@@ -1163,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "unrepaired G1 reference")]
+    #[should_panic(expected = "unrepaired Grove reference")]
     fn verification_detects_a_missing_incoming_card() {
         let mut h = heap();
         let mut roots: Vec<_> = (0..10).map(|_| h.vector(16382, 0).unwrap()).collect();
@@ -1177,7 +1178,7 @@ mod tests {
         }
         // Simulate an omitted barrier. The verifier must detect the stale
         // source before the from-space mapping can be released.
-        let index = h.g1.as_mut().unwrap().incoming.as_mut().unwrap();
+        let index = h.grove.as_mut().unwrap().incoming.as_mut().unwrap();
         let base = index.targets[&keep[0]];
         index.regions.get_mut(&base).unwrap().cards.clear();
         h.collect(&mut keep, false).unwrap();
@@ -1195,14 +1196,14 @@ mod tests {
         for _ in 0..2 {
             h.collect(&mut keep, false).unwrap();
         }
-        let gc = h.g1.as_mut().unwrap();
+        let gc = h.grove.as_mut().unwrap();
         gc.incoming.as_mut().unwrap().remaining = 0;
         native_store(&mut h, keep[1], 130, old);
         let report = h.collect(&mut keep, false).unwrap();
         assert_eq!(report.vector_moves, 0);
         assert_eq!(keep[0], old);
         assert_eq!(h.element(keep[1], 130), Some(old));
-        assert!(h.g1.as_ref().unwrap().incoming.is_none());
+        assert!(h.grove.as_ref().unwrap().incoming.is_none());
         assert!(h.objects.view(roots[1]).is_none());
     }
 
@@ -1216,7 +1217,7 @@ mod tests {
         assert!(h.objects.marking);
         let old = roots[0];
         let base = region(&h.objects.old.owners[h.objects.old.index[&old]]).unwrap();
-        assert_ne!(Some(base), h.g1.as_ref().unwrap().arena.active);
+        assert_ne!(Some(base), h.grove.as_ref().unwrap().arena.active);
         let hash = h.identity_hash(old).unwrap();
         let parent = roots[9];
         assert!(h.store_element(parent, 0, old));
@@ -1303,7 +1304,7 @@ mod tests {
         }
         let snapshot = Snapshot::capture(&h, &roots[..2], None).unwrap();
         let (send, recv) = std::sync::mpsc::channel();
-        let gc = h.g1.as_mut().unwrap();
+        let gc = h.grove.as_mut().unwrap();
         gc.first_new = h.objects.old.owners.len();
         gc.worker = Some(std::thread::spawn(move || {
             recv.recv().unwrap();
@@ -1323,7 +1324,7 @@ mod tests {
             assert!(h.objects.marking);
         }
         send.send(()).unwrap();
-        h.g1.as_mut().unwrap().intervals = 4;
+        h.grove.as_mut().unwrap().intervals = 4;
         h.collect(&mut keep, false).unwrap();
         assert!(!h.objects.marking);
         assert!(h.tenured(roots[2]).is_some());
@@ -1342,7 +1343,7 @@ mod tests {
             }
             assert!(h.objects.marking);
             if !forced {
-                let gc = h.g1.as_mut().unwrap();
+                let gc = h.grove.as_mut().unwrap();
                 gc.worker.take().unwrap().join().unwrap();
                 gc.worker = Some(std::thread::spawn(|| None));
             }
