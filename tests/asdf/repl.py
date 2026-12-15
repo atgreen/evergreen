@@ -89,6 +89,45 @@ with tempfile.TemporaryDirectory() as directory:
         assert p.returncode == 0 and not p.stderr, p
         return p.stdout.splitlines()
 
+    # Compile-file snapshots must isolate parent, siblings and nested
+    # writers across replacement, deletion, free-list reuse and growth.
+    snapshot = run("""
+(let ((a (make-hash-table :size 512)))
+  (dotimes (i 512) (setf (gethash i a) i))
+  (remhash 500 a)
+  (let* ((b (egcl.xc::fasl-table a))
+         (c (egcl.xc::fasl-table b))
+         (d (egcl.xc::fasl-table a)))
+    (setf (gethash 300 a) :parent)
+    (remhash 300 b)
+    (setf (gethash 512 b) :new)
+    (clrhash d)
+    (setf (gethash 1 d) :fresh)
+    (setf (gethash 500 c) :nested)
+    (let ((e (egcl.xc::fasl-table c)))
+      (setf (gethash 513 c) :grew)
+      (list (gethash 300 a) (gethash 300 b) (gethash 300 c) (gethash 300 d)
+            (gethash 500 a) (gethash 500 b) (gethash 500 e)
+            (gethash 512 a) (gethash 512 b) (gethash 512 c)
+            (gethash 513 c) (gethash 513 e)
+            (gethash 1 c) (gethash 1 d)
+            (hash-table-count a) (hash-table-count b) (hash-table-count c)
+            (hash-table-count d) (hash-table-count e)))))
+(let ((a (make-hash-table :size 512)))
+  (dotimes (i 512) (setf (gethash i a) i))
+  (let ((b (egcl.xc::fasl-table a)))
+    (setf (gethash 300 b) :first)
+    (let ((c (egcl.xc::fasl-table b)))
+      (setf (gethash 1 b) :second (gethash 300 b) :third)
+      (setf (gethash 1 c) :child)
+      (remhash 300 c)
+      (list (gethash 300 a) (gethash 300 b) (gethash 300 c)
+            (gethash 1 a) (gethash 1 b) (gethash 1 c)))))
+""")
+    assert snapshot == ["(:PARENT NIL 300 NIL NIL NIL :NESTED NIL :NEW NIL "
+                        ":GREW NIL 1 :FRESH 511 511 513 1 512)",
+                        "(300 :THIRD NIL 1 :SECOND :CHILD)"], snapshot
+
     # Direct jumps preserve the surrounding packet. A closure, cleanup
     # or special binding still requires a live target and unwinding.
     exits = run("""

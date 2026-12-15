@@ -3588,3 +3588,37 @@ The paired ratios show a reduction for LOOP compilation. Both Babel
 intervals include 1. All cached requests reused 51 files and the UTF-8
 checks passed. A separate controlled build with sorted mappings matched
 all 51 files outside the build fingerprint.
+
+### Copy-on-write compiler snapshots
+
+On Linux x86-64, compare 5f2995431, snapshots and SBCL 2.6.10 in that
+order. Each COMPILE-FILE inherits seven tables. Sharing both directories
+until a write still copied the largest table for every file because
+INSTALL-CONSTANT-QUERY replaces CONSTANTP. The first replacement now
+copies the entry directory and the affected page. Other pages and all
+bucket chains stay shared. A second write copies the remaining state
+along with the private page. Adding or removing a key requires private
+chains. Clearing a shared table starts with fresh directories.
+
+[Compilation samples](compiler-snapshots.csv) use compiler_cost.py
+BEFORE AFTER sbcl --pairs 31 on CPU 4. Each definition adds a constant
+to its argument. Times include writing the file. [Babel samples](babel-snapshots.csv)
+use babel_compare.py BEFORE AFTER --samples 15 on CPU 3 with the
+original ports. A separate GC stress test ran concurrently and the
+first compilation samples overlapped a hash table test. Times are
+medians in ms. Ratios use paired after/before medians with 10,000
+percentile bootstrap resamples per row using seed 2026.
+
+| Request | Before | After | SBCL | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Empty file | 0.223 | 0.135 | 0.033 | 0.597 (0.576–0.613) |
+| 1 definition | 0.468 | 0.374 | 0.318 | 0.789 (0.774–0.814) |
+| 20 definitions | 6.248 | 5.984 | 3.503 | 0.952 (0.940–0.969) |
+| 100 definitions | 20.892 | 20.765 | 17.954 | 0.980 (0.970–0.992) |
+| Clean Babel | 3234 | 3277 | 2049 | 1.017 (0.966–1.072) |
+| Cached Babel | 251 | 250 | 178 | 1.004 (0.883–1.305) |
+
+The reduction is clearest for small files. Both Babel intervals include
+1. All requests passed the UTF-8 check. In a separate build_pair.py
+comparison with the sorted mapping control above, all 51 FASLs matched
+apart from the compiler fingerprint.

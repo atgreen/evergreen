@@ -6,27 +6,36 @@
 ;;; pages contain 1024 heads. Both pages and directories are simple
 ;;; vectors of T. Growth reuses full entry pages and rebuilds bucket pages.
 (defstruct (%table (:constructor %new-table (test capacity buckets entries)) (:copier nil))
-  test capacity buckets entries (count 0) free)
+  test capacity buckets entries (count 0) free shared)
+
+(defun %copy-slots (slots)
+  (let ((out (make-array (length slots))))
+    (dotimes (i (length slots) out)
+      (setf (svref out i) (svref slots i)))))
 
 (defun %copy-table-directory (pages)
   (let ((out (make-array (length pages) :initial-element nil)))
     (dotimes (i (length pages) out)
       (let ((page (svref pages i)))
-        (when page
-          (let ((copy (make-array (length page))))
-            (dotimes (j (length page))
-              (setf (svref copy j) (svref page j)))
-            (setf (svref out i) copy)))))))
+        (when page (setf (svref out i) (%copy-slots page)))))))
 
 (defun %copy-compiler-table (table)
-  ;; Keys and values are shared. Bucket heads, chains and the free list
-  ;; use slot offsets, so they remain valid in independent page copies.
+  ;; Both sides may keep writing, including during nested COMPILE-FILE.
+  ;; A stale shared flag costs one copy when the last owner writes.
   (let ((copy (%new-table (%table-test table) (%table-capacity table)
-                          (%copy-table-directory (%table-buckets table))
-                          (%copy-table-directory (%table-entries table)))))
+                          (%table-buckets table) (%table-entries table))))
     (setf (%table-count copy) (%table-count table)
-          (%table-free copy) (%table-free table))
+          (%table-free copy) (%table-free table)
+          (%table-shared table) t (%table-shared copy) t)
     copy))
+
+(defun %detach-table (table)
+  ;; Preserve slot offsets, including bucket chains and the free list.
+  ;; Allocate both copies before publishing either one.
+  (let ((buckets (%copy-table-directory (%table-buckets table)))
+        (entries (%copy-table-directory (%table-entries table))))
+    (setf (%table-buckets table) buckets (%table-entries table) entries
+          (%table-shared table) nil)))
 
 (defun %directory (words)
   (make-array (ash (+ words 1023) -10) :initial-element nil))
@@ -170,6 +179,21 @@
   (declare (ignore default))
   (let ((hash (%hash table key)))
     (multiple-value-bind (current entry) (%find-entry table key hash)
+      ;; COMPILE-FILE replaces CONSTANTP in every helper snapshot.
+      ;; The first replacement changes just one page and no chains.
+      ;; On another write detach fully to avoid repeated page copies.
+      (when (%table-shared table)
+        (if (and current (eq (%table-shared table) t))
+            (let* ((pages (%copy-slots (%table-entries table)))
+                   (page (%copy-slots current)))
+              (setf (svref pages (ash entry -10)) page
+                    (%table-entries table) pages
+                    (%table-shared table) :partial
+                    current page))
+            (progn
+              (%detach-table table)
+              (when current
+                (setf current (svref (%table-entries table) (ash entry -10)))))))
       (if current
         (setf (svref current (+ (logand entry 1023) 2)) value)
         (let* ((count (%table-count table)) (old (%table-capacity table))
@@ -194,6 +218,7 @@
   ;; allocated all shells and checked the edge indices. Keys
   ;; must be strictly increasing fixnums, so every insertion is new
   ;; and all four tests use %KEY-HASH. Values may point back to TABLE.
+  (when (%table-shared table) (%detach-table table))
   (let* ((size (%table-capacity table)) (mask (- size 1))
          (buckets (%table-buckets table)) (entries (%table-entries table))
          (words (+ size size)) (limit (length edges)) (previous nil)
@@ -218,6 +243,7 @@
     (setf (%table-count table) (ash limit -1))))
 
 (defun %remhash (key table)
+  (when (%table-shared table) (%detach-table table))
   (let ((hash (%hash table key)) (entries (%table-entries table)))
     (multiple-value-bind (page entry previous) (%find-entry table key hash)
       (if page
@@ -257,8 +283,14 @@
 (defun %hash-table-p (obj) (%table-p obj))
 (defun %clrhash (table)
   (let ((buckets (%table-buckets table)) (entries (%table-entries table)))
-    (dotimes (i (length buckets)) (setf (svref buckets i) nil))
-    (dotimes (i (length entries)) (setf (svref entries i) nil))
+    (if (%table-shared table)
+        (let ((size (%table-capacity table)))
+          (setf (%table-buckets table) (%directory size)
+                (%table-entries table) (%entry-directory size)
+                (%table-shared table) nil))
+        (progn
+          (dotimes (i (length buckets)) (setf (svref buckets i) nil))
+          (dotimes (i (length entries)) (setf (svref entries i) nil))))
     (setf (%table-free table) nil (%table-count table) 0)
     table))
 
