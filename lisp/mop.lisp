@@ -234,8 +234,9 @@
         ((member element '(character base-char standard-char)) (stringp x))
         ((eq element 'bit) (bit-vector-p x))
         ((equal element '(unsigned-byte 8)) (typep x '(vector (unsigned-byte 8))))
-        ((eq element t) (and (vectorp x) (not (stringp x)) (not (bit-vector-p x))
-                             (not (typep x '(vector (unsigned-byte 8))))))
+        ((or (eq element t)
+             (and (consp element) (member (car element) '(unsigned-byte signed-byte integer mod))))
+         (equal (array-element-type x) (upgraded-array-element-type element)))
         (t (equal (array-element-type x) element))))
 
 (defun %size-p (x size)

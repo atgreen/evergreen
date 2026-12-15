@@ -422,6 +422,27 @@ with tempfile.TemporaryDirectory() as directory:
 (call-primitives "xYz" 9 5)
 """) == ["T", '(4 "XYZ")']
 
+    registers = work / "registers.lisp"
+    registers.write_text("""
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defstruct (regs (:type (vector (unsigned-byte 32)))
+                   (:constructor start-regs ()) (:copier dup-regs))
+    (a #x67452301) (b #xefcdab89))
+  (deftype regs () '(simple-array (unsigned-byte 32) (2))))
+(defstruct (octets (:type (vector (unsigned-byte 8))) (:constructor octets (a)))
+  a (b 255 :read-only t))
+(defun try-regs ()
+  (let* ((x (start-regs)) (y (dup-regs x)) (z (copy-octets (octets 42))))
+    (setf (regs-a y) 99)
+    (list (regs-a x) (regs-a y) (regs-b y) (typep x 'regs)
+          (array-element-type z) (octets-a z) (octets-b z) (fboundp 'regs-p))))
+""")
+    expected_regs = ["T", "(1732584193 99 4023233417 T (UNSIGNED-BYTE 8) 42 255 NIL)"]
+    assert run('(load "registers.lisp")\n(try-regs)') == expected_regs
+    run('(compile-file "registers.lisp")')
+    registers.unlink()
+    assert run('(load "registers.fasl")\n(try-regs)') == expected_regs
+
     literals = work / "bits.lisp"
     literals.write_text("""
 (defun bit-literals ()
