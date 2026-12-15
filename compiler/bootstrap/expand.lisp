@@ -763,6 +763,9 @@
        (when loadp (record-action s form)))
       ((eq op (standard-name s "IN-PACKAGE"))
        (select-package w (string (second form)))
+       ;; The native expander's INTERN and the reader must agree.
+       ;; COMPILE-FILE and LOAD dynamically bind the caller's package.
+       (when (world-resident w) (setf *package* (world-current w)))
        (when loadp (record-action s form)))
       ((eq op (standard-name s "DEFTYPE"))
        (install-definition s form mode loadp)

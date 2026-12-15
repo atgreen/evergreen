@@ -1571,6 +1571,19 @@ egcl-fiber:*pinned-blocking-action*
   (eq v (eval v)))
 """) == ["T"]
 
+    # Generated function names and RETURN-FROM must use the same package.
+    (work / "pkg-test.lisp").write_text("""(defpackage :expansion-home (:use :cl))
+(in-package :expansion-home)
+(defmacro build-exit (&body body)
+  `(defun ,(intern "EARLY-EXIT") () ,@body))
+(build-exit (return-from early-exit 42))
+""")
+    package_result = run("""(let ((before *package*)) (compile-file "pkg-test.lisp") (eq *package* before))
+(load "pkg-test.fasl")
+(expansion-home::early-exit)
+""")
+    assert package_result == ["T", "T", "42"], package_result
+
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))
