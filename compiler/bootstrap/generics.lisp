@@ -281,14 +281,15 @@
           ((:documentation :argument-precedence-order declare))
           (otherwise (error "Unsupported generic option ~S" option)))))))
 
-(defun initialization-plan (s)
+(defun initialization-plan (s &optional reinitialize)
   ;; The standard primary accepts the complete argument list. Its &REST
   ;; parameter does not make arbitrary keywords valid for MAKE-INSTANCE.
-  (let* ((name (standard-name s "INITIALIZE-INSTANCE"))
+  (let* ((name (standard-name s (if reinitialize "REINITIALIZE-INSTANCE" "INITIALIZE-INSTANCE")))
          (plan (ensure-generic-plan s name '(object) '(0 :allow nil) t nil)))
     (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) '(t))))
                   (generic-plan-methods plan))
-      (install-method-row s plan :primary (mop-symbol s "%STANDARD-INITIALIZE")
+      (install-method-row s plan :primary
+                          (mop-symbol s (if reinitialize "%STANDARD-REINITIALIZE" "%STANDARD-INITIALIZE"))
                           '(t) '(0 :rest nil) nil))
     plan))
 
@@ -324,6 +325,9 @@
     nil t)
   (emit-generic-entry s (slot-unbound-plan s))
   (install-definition s
+    `(,(standard-name s "DEFUN") ,(mop-symbol s "%REINITIALIZATION-STATE") ()
+      ',(generic-plan-state (initialization-plan s t))) nil t)
+  (install-definition s
     `(,(standard-name s "DEFUN") ,(mop-symbol s "%INITIALIZATION-STATE") ()
       ',(generic-plan-state (initialization-plan s))) nil t))
 
@@ -331,11 +335,13 @@
   ;; Register before the cold image enumerates generic functions. The
   ;; MOP unit emits the entry even for the incremental compiler.
   (slot-unbound-plan s)
+  (initialization-plan s t)
   ;; The MOP library supplies the initialization entry and shares its
   ;; method set with MAKE-INSTANCE for applicable keyword validation.
   (dolist (plan (reverse (world-generics (session-world s))))
     (unless (member (generic-plan-name plan)
-                    (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "SLOT-UNBOUND")))
+                    (list (standard-name s "INITIALIZE-INSTANCE") (standard-name s "REINITIALIZE-INSTANCE")
+                          (standard-name s "SLOT-UNBOUND")))
       (emit-generic-entry s plan))))
 
 (defun image-class-plan (s name)
