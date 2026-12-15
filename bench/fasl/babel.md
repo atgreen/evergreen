@@ -3622,3 +3622,42 @@ The reduction is clearest for small files. Both Babel intervals include
 1. All requests passed the UTF-8 check. In a separate build_pair.py
 comparison with the sorted mapping control above, all 51 FASLs matched
 apart from the compiler fingerprint.
+
+## Idle safepoint checks (eg2-gzik)
+
+On Linux x86-64, the runtime keeps an allocation callback installed even
+when there is no work. In a release build of dd4de18a2, the poll routine
+accounted for 6.8% of user cycle samples in a fresh build and 7.1% over
+five cached loads. Ordinary polls now check the request byte before
+saving registers or calling the runtime. Cons exhaustion still checks
+the callback. A follow-up fresh build had no samples in the poll routine.
+
+Six paired runs on a Core Ultra 7 255H, pinned to CPUs 6 and 7, used
+the default collector and the pinned ports with both release builds.
+Alternate which executable runs first. For each executable and pair,
+use a new home and run the Babel driver once from source, then twice
+in fresh processes with the same cache. Time ASDF after REPL readiness,
+check UTF-8 and require unchanged timestamps on all 51 cached files.
+The cached observation is the mean of its two requests. Intervals are
+percentile bootstrap estimates for the median paired ratio with 10,000
+resamples and seed 2026. These are local timings on one CPU placement.
+
+| Request | Before median | After median | Paired after/before (95% interval) |
+|---|---:|---:|---:|
+| Source build and load | 3500 ms | 3190 ms | 0.914 (0.894–0.945) |
+| Cached load | 316 ms | 285 ms | 0.902 (0.894–0.913) |
+
+[Raw paired timings](babel-idle-polls.csv) include cache sizes. The
+longer instruction encoding added 3,924 bytes across the 51 files.
+
+A separate [six-pair comparison with SBCL](babel-idle-sbcl.csv)
+(`egcl=0` denotes SBCL 2.6.10-1.fc44) used the same procedure.
+SBCL ran without user or site initialization, with its bundled ASDF
+and the ported sources' own optimization settings. Each implementation
+used its own reader conditionals. SBCL emitted style warnings. Cache
+sizes were 1,883,146 bytes for SBCL and 11,346,574 bytes for EGCL.
+
+| Request | SBCL median | EGCL median | Paired EGCL/SBCL (95% interval) |
+|---|---:|---:|---:|
+| Source build and load | 2538 ms | 3195 ms | 1.266 (1.219–1.295) |
+| Cached load | 240 ms | 285 ms | 1.193 (1.162–1.203) |

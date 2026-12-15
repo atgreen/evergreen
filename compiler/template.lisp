@@ -1679,12 +1679,17 @@
                    (branch cc target)))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
-             (poll (disabled id &optional restored)
+             (poll (disabled id &optional restored requested-only)
                ;; Assigned T2 publishes register roots only on the slow edge.
                (let ((return (fresh-label)))
-                 ;; The execution owns this helper slot. Load the call
-                 ;; address only when the poll requests service.
-                 (octets-5 c #x49 #x83 #x7f +exec-poll+ 0)
+                 ;; The allocator keeps a callback armed even when idle.
+                 ;; Ordinary polls need only the request byte. Exhausted
+                 ;; inline cons allocation must still test the callback.
+                 (if requested-only
+                     (progn (octets-3 c #x41 #x80 #xbf)
+                            (little c +exec-poll-requested+ 4)
+                            (little c 0 1))
+                     (octets-5 c #x49 #x83 #x7f +exec-poll+ 0))
                  (branch #x84 disabled)
                  (octets-4 c #x49 #x8b #x47 +exec-poll+)
                  (when (and shuffle (not restored)) (funcall shuffle :save-poll id c #'load-home #'store-home))
@@ -1820,7 +1825,7 @@
              (emit-x64-checkpoint c op id operands transfer #'branch #'resume))
             (:poll
              (let ((resume (fresh-label)))
-               (poll resume id)
+               (poll resume id nil t)
                (mark-label c resume)))
             (:copy
              (destructuring-bind (dst src) operands
@@ -2233,7 +2238,7 @@
                                                #'load-home #'store-home))
                          (:copy (load-home 0 (second operands)) (store-home (first operands) 0))
                          (:poll (let ((done (fresh-label)))
-                                  (cold-poll done id)
+                                  (poll done id t t)
                                   (mark-label c done)))
                          (:words-double
                           (emit-buffer-call c +exec-instance+ +double-layout+ (cdr operands) homes transfer)
