@@ -88,7 +88,8 @@ Edges are indices. Assign an index before traversing any children."
                   (when (or (adjustable-array-p x) (array-has-fill-pointer-p x)
                             (array-displacement x))
                     (error "Unsupported octet vector layout"))
-                  (list :octets (copy-seq x)))
+                  ;; The FASL writer consumes the bytes synchronously.
+                  (list :octets (if (eq metadata :fasl) x (copy-seq x))))
                  (hash-table
                   #+sbcl (unless metadata (error "Host hash table in target source"))
                   ;; Assign graph IDs only after sorting, including IDs of
@@ -112,7 +113,12 @@ Edges are indices. Assign an index before traversing any children."
                         (setf (aref edges (* 2 j)) (if packed key (visit key))
                               (aref edges (1+ (* 2 j))) (if packed value (visit value)))))
                     (list (if packed :table16 :table) test edges)))
-                 (simple-vector (list :vector (map 'vector #'visit x)))
+                 (simple-vector
+                  ;; Walk fixed records in wire order without a MAP callback
+                  ;; for each edge. VISIT already registered the parent.
+                  (let* ((n (length x)) (edges (make-array n)))
+                    (dotimes (i n) (setf (aref edges i) (visit (aref x i))))
+                    (list :vector edges)))
                  (t (let ((cell (gethash x (world-pathname-literals w))))
                       (unless cell (error "Unsupported bootstrap literal type ~S" (type-of x)))
                       (list :pathname (map 'vector #'char-code (car cell))))))))

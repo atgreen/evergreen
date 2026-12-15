@@ -214,6 +214,22 @@
   (replace bytes #(0 216 0 0) :start1 13)
   (assert (handler-case (progn (decode-metadata nil bytes) nil) (error () t))))
 
+;; FASL record edges can refer back to their parent or share a packed
+;; leaf. Neither the completed file nor detached graphs borrow its bytes.
+(let* ((w (make-world))
+       (bytes (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(255 0 128)))
+       (root (vector bytes nil bytes #())))
+  (setf (aref root 1) root)
+  (let ((wire (encode-metadata w root (make-hash-table :test #'equal)))
+        (snapshot (literal-graph w root t)))
+    (assert (equalp wire (encode-metadata w root)))
+    (setf (aref bytes 0) 1)
+    (dolist (copy (list (decode-metadata w wire) (materialize-literal w snapshot)))
+      (assert (eq (aref copy 1) copy))
+      (assert (eq (aref copy 0) (aref copy 2)))
+      (assert (equalp (aref copy 0) #(255 0 128)))
+      (assert (zerop (length (aref copy 3)))))))
+
 ;; Packed leaves are values, even when their contents would be invalid
 ;; graph indices. Only the consuming caller may take their storage.
 (let* ((w (make-world))

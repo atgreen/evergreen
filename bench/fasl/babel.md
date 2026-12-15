@@ -3191,3 +3191,57 @@ on CPU 3 for 11 triples with 51 files and a UTF-8 check.
 The 100-definition compile improved modestly. Both Babel intervals
 include 1. Clean requests include ASDF planning and loading the new
 files, so they cannot measure compiler throughput in isolation.
+
+### Direct iteration over metadata records
+
+Compare d2b49d040 with indexed traversal of simple vectors, indexed
+emission of their edges and packed octets, and synchronous use of the
+octets during FASL encoding. The writer still assigns graph IDs before
+visiting the children. The same reader, validation, Core records and
+native code apply. The 100-definition file matched byte for byte except
+for the build fingerprint at offsets 12–43. So did all 51 Babel files
+under build_pair.py --pairs 1 using the sorted mapping control above.
+
+Use compiler_cost.py BEFORE AFTER sbcl on Linux x86-64 with binary
+IDs in command line order and SBCL 2.6.10-1.fc44. CPU 4 ran [21
+triples](record-compile.csv) and CPU 3 ran [31](record-repeat.csv).
+The first run overlapped bootstrap tests. Times are medians. Ratios
+are medians of paired after/before times and use percentile intervals
+from 10,000 resamples with seed 2026. A ratio of medians can differ
+considerably from a median of ratios, especially for 20 definitions.
+
+| Request | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| CPU 4, 100 definitions | 21.32 | 20.01 | 17.37 | 0.939 (0.906–0.951) |
+| CPU 3, empty file | 0.204 | 0.199 | 0.029 | 0.982 (0.968–1.005) |
+| CPU 3, 1 definition | 0.455 | 0.440 | 0.300 | 0.973 (0.961–0.987) |
+| CPU 3, 20 definitions | 6.18 | 3.86 | 3.42 | 0.933 (0.919–0.951) |
+| CPU 3, 100 definitions | 21.34 | 18.47 | 17.53 | 0.934 (0.912–0.948) |
+
+[Phase control](record-phases.csv) on CPU 4 used five fresh processes
+each, candidate (pr-record) then baseline (pr-indexpool) in each pair.
+Use instrument.py --cpu --request --compiler --lower --allocations
+--collections --census in disposable trees. For sample_text(100)
+from compiler_cost.py, send MEASURE as the first form, (measure-file 20)
+as the second and four integers as the remaining forms. The exclusive
+request timers cover 2,000 definitions per process. Median graph time
+fell from 57.44 to 46.70 ms and encoding from 47.34 to 35.95 ms. Cons
+bytes attributed to these two phases fell from 7,168,000 to 3,168,000.
+This excludes other heap objects. Use the uninstrumented comparisons
+above for end-to-end performance.
+
+The [Babel comparison](babel-record.csv) used the original ports,
+babel_compare.py BEFORE AFTER on CPU 3, 11 randomized triples with
+a UTF-8 round trip and unchanged caches on reload. Other builds and
+tests ran concurrently.
+
+| Request | Before ms | After ms | SBCL ms | Paired ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| Clean Babel | 3475 | 3211 | 2156 | 0.955 (0.946–0.957) |
+| Cached Babel | 256 | 272 | 264 | 1.121 (0.996–1.335) |
+
+The cached ratio was noisy. An isolated repeat using loader_pair.py
+--babel --pairs 31 on CPU 3 and loader_report.py gave [250.86 to
+249.07 ms](record-cached.csv), ratio 0.998 (0.948–1.093). Neither
+experiment established a cached change. The clean improvement includes
+compilation, planning and loading.
