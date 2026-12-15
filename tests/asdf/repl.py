@@ -173,6 +173,12 @@ with tempfile.TemporaryDirectory() as directory:
     operators = work / "operators.lisp"
     operators.write_text("""
 (defun standard-length (v) (length v))
+(defun call-array-fn (op &rest args) (apply op args))
+(defun indirect-array-test ()
+  (let ((v (call-array-fn #'make-array 3 :fill-pointer 1 :initial-element 7)))
+    (list (call-array-fn #'length v) (call-array-fn #'array-total-size v)
+          (call-array-fn #'array-dimensions v) (call-array-fn #'fill-pointer v)
+          (call-array-fn #'vectorp (call-array-fn #'vector 9)))))
 (defpackage #:operator-test (:use #:cl) (:shadow #:length))
 (in-package #:operator-test)
 (defun length (v) (+ 10 (cl:length v)))
@@ -183,7 +189,8 @@ with tempfile.TemporaryDirectory() as directory:
     assert run("""
 (load "operators.fasl")
 (list (cl-user::standard-length #(1 2)) (operator-test::custom-length #(1 2)))
-""") == ["T", "(2 12)"]
+(cl-user::indirect-array-test)
+""") == ["T", "(2 12)", "(1 3 (3) 1 T)"]
 
     # Resolve function objects again in a fresh process with no source.
     callbacks = work / "callbacks.lisp"

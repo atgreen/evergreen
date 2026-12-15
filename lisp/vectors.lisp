@@ -158,3 +158,21 @@
                            (eq type 'extended-char))))))
   (%make base (when fill (if (eq fill t) size (%checked-fill size fill)))
          (if adjustable t nil) size offset))
+
+;; Indirect calls receive their arguments at runtime. Share storage,
+;; displacement, contents and fill checks with compiled MAKE-ARRAY.
+(defun %make-array (dimensions &key (element-type t)
+                                    (initial-element nil initial-p)
+                                    (initial-contents nil contents-p)
+                                    adjustable fill-pointer displaced-to
+                                    (displaced-index-offset 0))
+  (%require (not (and initial-p contents-p)))
+  (let ((size (if (consp dimensions)
+                  (progn (%require (null (cdr dimensions))) (car dimensions))
+                  dimensions)))
+    (%displaced size element-type displaced-to displaced-index-offset
+                fill-pointer adjustable initial-element initial-p
+                initial-contents contents-p)))
+
+(defun %vector-from-args (&rest elements)
+  (%initialize (make-array (length elements)) elements))
