@@ -21,3 +21,5 @@
 (defun bad-target () (setf (char (vector #\x) 0) #\y))
 (defun bad-index () (setf (schar (make-string 2) 2) #\z))
 (defun literal () (setf (char "😀" 0) #\z))
+(defun latin-literal () (setf (schar "a" 0) #\z))
+(defun bmp-literal () (setf (aref "λ" 0) #\z))

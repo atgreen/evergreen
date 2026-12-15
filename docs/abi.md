@@ -275,6 +275,13 @@ writes and 0 for general vectors. The helper checks managed ownership
 before modifying character data. This also rejects a literal containing
 wide characters, which shares its physical layout with a mutable string.
 
+Primitive version 52 lets x86-64 T1 and T2 store a character directly
+after resolving displacement, checking layout 5 and the literal flag,
+checking the index and checking the character tag. A 32-bit scalar
+store cannot introduce a reference. The return value stays tagged.
+The primitive version prevents mixing code and runtimes that disagree
+on the literal flag.
+
 Primitive version 13 adds the undefined-function transfer at execution
 offset 304. The bootstrap symbol's second word at offset 8 holds the
 address of its canonical linkage slot or zero. This address is raw,
