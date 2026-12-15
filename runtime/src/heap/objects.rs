@@ -41,6 +41,7 @@ impl Hasher for AddressHasher {
 }
 
 pub(super) type AddressMap<T> = HashMap<usize, T, BuildHasherDefault<AddressHasher>>;
+pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
 const COMPILER_NURSERY: usize = 8 << 20;
@@ -552,12 +553,14 @@ impl Objects {
     }
 
     pub fn due(&self) -> bool {
-        let nursery = if self.compiler_heap() {
-            COMPILER_NURSERY
+        if self.compiler_heap() {
+            // Only evacuation adds promotion debt. Let collect() check
+            // that debt at the next collection instead of immediately
+            // promoting the survivors we just copied.
+            self.allocated >= COMPILER_NURSERY
         } else {
-            BUDGET
-        };
-        self.allocated >= nursery || self.major_due()
+            self.allocated >= BUDGET || self.major_due()
+        }
     }
 
     pub(super) fn major_due(&self) -> bool {
@@ -793,7 +796,7 @@ impl Objects {
 
     pub(super) fn sweep(
         &mut self,
-        marked: &HashSet<usize>,
+        marked: &AddressSet,
         hashes: &mut AddressMap<u32>,
         live_cons_bytes: usize,
     ) {
@@ -1046,6 +1049,32 @@ mod tests {
             objects.account_promoted_conses(1);
             assert!(objects.major_due());
         }
+    }
+
+    #[test]
+    fn compiler_sweeps_at_next_collection_without_aging_new_survivors_twice() {
+        let mut heap = ConsSpace::new(16);
+        heap.objects.configure_compiler();
+        let mut roots = [heap.cons(2, 4).unwrap(), heap.nil()];
+        heap.collect(&mut roots, false).unwrap();
+        heap.objects.compiler_promotion_budget = Some(super::super::STRIDE);
+        roots[1] = heap.cons(6, 8).unwrap();
+        let report = heap.collect(&mut roots, false).unwrap();
+        assert_eq!((report.promoted, report.copied), (1, 1));
+        assert!(heap.objects.major_due());
+        assert!(!heap.objects.due());
+
+        // The transient pair dies between polls. Only the old pair is
+        // rooted when fresh variable-sized allocations fill the nursery.
+        let transient = roots[1];
+        roots[1] = heap.nil();
+        heap.objects.allocated = super::COMPILER_NURSERY;
+        assert!(heap.objects.due());
+        let report = heap.collect(&mut roots, false).unwrap();
+        assert!(!heap.objects.major_due());
+        assert_eq!(report.promoted, 0);
+        assert_eq!(heap.fields(roots[0]), Some((2, 4)));
+        assert_eq!(heap.fields(transient), None);
     }
 
     #[test]

@@ -313,8 +313,10 @@ can survive until that home is overwritten or the frame returns.
 
 Compiler windows, including restored ASDF executables, have a separate
 policy. Each cons semispace holds at least 4 MiB. The fresh object
-threshold is 8 MiB. The first full trace is requested after 32 MiB of
-promotions across both allocation paths. Subsequent promotion budgets
+threshold is 8 MiB. After 32 MiB of promotions across both allocation
+paths, the next collection includes a full trace. Crossing this budget
+during evacuation does not arm another immediate poll. New survivors
+can die before the next nursery fill. Subsequent promotion budgets
 equal live old payload bytes at the last sweep, clamped to 32–128 MiB.
 These thresholds control scheduling only. Explicit full collections
 and the capacity check before evacuation take precedence. The
