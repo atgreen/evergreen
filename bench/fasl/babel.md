@@ -2497,3 +2497,38 @@ in aggregate while total user-cycle samples fell only 0.74%.
 | 2 | After | 48,978 | 48,872 | 4,049 | 3,196 |
 | 3 | Before | 48,706 | 47,897 | 4,017 | 3,239 |
 | 4 | After | 49,551 | 48,724 | 4,052 | 3,155 |
+
+### Bind known values directly in shared Core
+
+Compare 6d8196937 with the adjacent SAVE-VALUES rewrite on Linux
+x86-64. The earlier direct-bind diagnostic showed 7,335,847 captures
+at T1 %ASSOC+0x86d. Its jitdump showed a NIL load, packet reservation,
+capture and immediate restore. With the rewrite, %ASSOC fell from
+2,914 to 2,758 bytes and from three static capture calls to one.
+
+Using the same instrumented bootstrap executable for both cold images,
+count capture calls for a fresh process through a successful empty-cache
+Babel load as in the local forwarding experiment. There is one diagnostic
+run per version. The counter also includes argument packets.
+
+| Values | Before | After |
+|---|---:|---:|
+| 0 | 2,843,399 | 2,841,929 |
+| 1 | 23,204,613 | 9,313,290 |
+| 2 | 333,997 | 332,869 |
+| 3 | 1,625 | 1,625 |
+| 4 or more | 380 | 380 |
+| Total | 26,384,014 | 12,490,093 |
+
+[Seven clean pairs](babel-known-values.csv) used uninstrumented
+release builds and the direct-bind procedure on CPU 3. Four improved.
+Build medians were 6,093 and 5,916 ms. The paired median reduction
+was 0.90%, with changes from a 4.68% improvement to a 7.93% slowdown.
+These timings do not establish a clean build win.
+
+[Separate cached runs](babel-known-values-cached.csv) used
+`loader_pair.py --babel` on the same CPU with 21 pairs. All 51
+files retained their timestamps. The median load ratio was 0.9778
+(95% bootstrap interval 0.7330–0.9982). Including the UTF-8 check,
+the ratio was 0.9773 (0.7343–0.9978). The wide intervals warrant
+caution about the size of the effect.
