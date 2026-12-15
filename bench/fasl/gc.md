@@ -423,3 +423,49 @@ This measures where cycles were spent, independently of wall time.
 | 2 | After | 46,756 | 46,606 | 1,266 | 1,122 |
 | 3 | Before | 47,305 | 46,376 | 1,248 | 1,130 |
 | 4 | After | 46,675 | 47,043 | 1,206 | 1,186 |
+
+## Scheduling a full trace after promotion
+
+A diagnostic clean Babel load [before](gc-before-validation.csv) and
+[after](gc-after-validation.csv) the macro validator change in 32f9eee9f
+explains the extra collection. Linux x86-64, CPU 3, original ports,
+fresh homes. The temporary probe recorded the cons frontier, survivor
+count, fresh variable-sized bytes, cumulative promotions and major
+request on entry to ConsSpace::collect. Times in ns split sweeping,
+setup and roots, cards, evacuation, hash relocation and cleanup.
+Instrumentation can change allocation and timing.
+
+Before the change, 40 cons and 10 object nursery fills triggered
+collections. Afterwards, 41 cons and nine object fills did so. The
+last minor crossed the 32 MiB promotion threshold. A further poll
+saw 34,358,432 promoted bytes, zero new object bytes and a cons
+frontier equal to the 38,544 survivors. It swept for 39 ms and
+promoted all 38,544 conses without any intervening allocation.
+
+The compiler now checks that budget at the next collection. This
+can retain dead old objects longer if allocation stops. Explicit
+requests, capacity preflight and noncompiler heaps are unchanged.
+
+[Seven randomized pairs](promotion-debt.csv) per case used
+promotion_debt.py BEFORE SCHEDULE on CPU 5. BEFORE is 32f9eee9f.
+SCHEDULE changes only when the compiler requests a sweep. Each
+process used a fresh cache, checked all 51 files and verified UTF-8.
+The second case keeps recording through a million additional cons
+allocations so the postponed sweep is included. The movement count
+sums gc-moved event values, including objects moved more than once.
+
+| Workload | Collections | Object moves | Median GC ms | Median longest pause ms |
+|---|---:|---:|---:|---:|
+| Babel before | 51 | 1,236,971 | 322.0 | 46.7 |
+| Babel scheduled | 50 | 1,197,413 | 267.7 | 14.5 |
+| Continued before | 55 | 1,291,549 | 334.3 | 45.8 |
+| Continued scheduled | 54 | 1,241,801 | 337.4 | 54.0 |
+
+For Babel alone the paired GC time ratio was 0.865 (0.651–0.904).
+Including later allocation it was 1.017 (0.939–1.071). One traversal
+is avoided, but the full trace still costs time. [11 unrecorded
+triples](babel-promotion-debt.csv) using babel_compare.py BEFORE
+SCHEDULE on CPU 3 gave a clean request ratio of 0.923 (0.868–0.998)
+and cached ratio of 0.712 (0.635–1.095). Runs overlapped builds and
+other benchmarks. Ratios are medians of after/before pairs with 95%
+percentile intervals from 10,000 bootstrap resamples, seed 2026.
