@@ -16,7 +16,6 @@ Release: 1
 Summary: Evergreen Common Lisp development preview
 License: GPL-3.0-or-later WITH Classpath-exception-2.0
 URL: https://github.com/atgreen/evergreen
-BuildArch: @ARCH@
 Source0: egcl
 Source1: LICENSE
 Source2: LICENSE.classpath-exception
