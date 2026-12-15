@@ -273,7 +273,15 @@
 
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
-    (cond ((and (eq op (standard-name s "DEFUN"))
+    (cond ((and (eq op (standard-name s "DEFMACRO"))
+                (world-package-library (session-world s)))
+           ;; Capture the lexical environment, but publish the expander
+           ;; only if control actually reaches this definition.
+           (destructuring-bind (operator name parameters &rest body) form
+             (declare (ignore operator))
+             `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
+               ',name (function ,(expander-lambda s parameters body nil)))))
+          ((and (eq op (standard-name s "DEFUN"))
                 (world-package-library (session-world s)))
            ;; Top-level definitions have their own compile/load protocol.
            ;; Here only executing this expression installs the global binding.
@@ -614,6 +622,17 @@
                  ((or (eq type 'signed-byte) (equal type '(signed-byte))
                       (equal type '(signed-byte *)))
                   (test 'integer value))
+                 ;; Wider than the fixnum interval. Check the required
+                 ;; bits without constructing a potentially huge bound.
+                 ((and (consp type) (member (car type) '(signed-byte unsigned-byte))
+                       (consp (cdr type)) (null (cddr type))
+                       (integerp (second type))
+                       (>= (second type) (if (eq (car type) 'signed-byte) 1 0)))
+                  (cond (host `(typep ,value ',type))
+                        ((world-number-package (session-world s))
+                         `(,(intern "%BYTE-WIDTH-P" (world-number-package (session-world s)))
+                           ,value ,(second type) ,(eq (car type) 'signed-byte)))
+                        (t (decline))))
                  ((integer-range-form s type value host))
                  (kind
                   (if host

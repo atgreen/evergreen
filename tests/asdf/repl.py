@@ -1495,6 +1495,39 @@ egcl-fiber:*pinned-blocking-action*
         invalid = cli("--eval", f"(defclass invalid () () (:default-initargs {options}))")
         assert invalid.returncode == 1 and "PROGRAM-ERROR" in invalid.stderr, invalid
 
+    # Bordeaux Threads supplies macros only when the platform lacks them.
+    conditional = work / "conditional.lisp"
+    conditional.write_text("""(defmacro fallback (name value)
+  `(eval-when (:compile-toplevel :load-toplevel :execute)
+     (unless (fboundp ',name)
+       (defmacro ,name (x) (list '+ x ,value)))))
+(fallback a-default 2)
+(fallback a-default 9)
+(defun use-default () (a-default 40))
+""")
+    assert run("""(progn (compile-file "conditional.lisp") (fboundp 'a-default))
+(load "conditional.fasl")
+(use-default)
+(a-default 1)
+(let ((v 42)) (defmacro capture () v))
+(capture)
+""") == ["NIL", "T", "42", "3", "CAPTURE", "42"]
+    assert run("""(defmacro a-default (x) 17)
+(load "conditional.fasl")
+(a-default 1)
+""") == ["A-DEFAULT", "T", "17"]
+
+    words = run("""(defun word-p (x) (typep x '(unsigned-byte 64)))
+(defun signed-word-p (x) (typep x '(signed-byte 64)))
+(mapcar #'word-p '(0 -1 nil 18446744073709551615 18446744073709551616))
+(mapcar #'signed-word-p '(-9223372036854775809 -9223372036854775808 9223372036854775807 9223372036854775808))
+(deftype counter-word () '(unsigned-byte 64))
+(defun counter-id (x) (declare (type counter-word x)) x)
+(counter-id 18446744073709551615)
+""")
+    assert words == ["WORD-P", "SIGNED-WORD-P", "(T NIL NIL T NIL)", "(NIL T T NIL)",
+                     "COUNTER-WORD", "COUNTER-ID", "18446744073709551615"], words
+
     methods = work / "methods.lisp"
     methods.write_text("""(defclass panel () ((x :initarg :x :accessor panel-x)))
 (defgeneric inspect-panel (p))
