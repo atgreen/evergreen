@@ -22,7 +22,7 @@ lets the overflow edge invert an in-place operation modulo word size."
         ((equal dst lhs) (values (second dst) :left))
         ((equal dst rhs)
          ;; Two-operand SUB cannot reuse its right input as the result.
-         (if (and (member target '(:x64 :s390x)) (eq kind :guard-sub)) 0
+         (if (and (member target '(:x64 :s390x :aarch64)) (eq kind :guard-sub)) 0
              (values (second dst) :right)))
         ((find dst (frame-recipe-sources recipe) :key #'second :test #'equal) 0)
         (t (second dst))))
@@ -85,7 +85,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defstruct single-placement op inputs loads result)
 
 (defun single-register-count (target)
-  (ecase target (:x64 16) (:arm64 32) (:s390x 16)))
+  (ecase target (:x64 16) ((:arm64 :aarch64) 32) (:s390x 16)))
 
 (defun single-register-bank (target)
   ;; Reserve registers 0 and 1 for checked inputs. Each scalar occupies
@@ -351,7 +351,7 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defun result-registers (target)
   (ecase target
     (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
-    (:arm64 (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))
+    ((:arm64 :aarch64) (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))
     (:s390x (list egcl.abi::+s390x-results-0+ egcl.abi::+s390x-results-1+ egcl.abi::+s390x-results-2+))))
 
 (defun higher-priority-p (a b)
@@ -470,7 +470,7 @@ lets the overflow edge invert an in-place operation modulo word size."
     allocation))
 
 (defun count-register (target)
-  (ecase target (:x64 egcl.abi::+x64-count+) (:arm64 egcl.abi::+arm64-count+)
+  (ecase target (:x64 egcl.abi::+x64-count+) ((:arm64 :aarch64) egcl.abi::+arm64-count+)
     (:s390x egcl.abi::+s390x-count+)))
 
 (defstruct fixed-transfer prefix tail count-register count result)

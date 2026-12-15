@@ -134,6 +134,8 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         // Replaces the x86-64 T1 templates and object target.
         program.extend_from_slice(include_bytes!("../../../../compiler/template-arm64.lisp"));
         program.push(b'\n');
+        program.extend_from_slice(include_bytes!("../../../../compiler/aarch64.lisp"));
+        program.push(b'\n');
     }
     if cfg!(target_os = "android") {
         program.extend_from_slice(b"(setf egcl.abi::*target-os* :android)\n");
@@ -143,12 +145,18 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         if cfg!(target_arch = "s390x") {
             program.extend_from_slice(include_bytes!("../../../../compiler/select-s390x.lisp"));
             program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-s390x)\n");
+        } else if cfg!(target_arch = "aarch64") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/select-aarch64.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-aarch64)\n");
         }
     }
     if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
         if cfg!(target_arch = "s390x") {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
             program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-s390x)\n");
+        } else if cfg!(target_arch = "aarch64") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-aarch64.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-aarch64)\n");
         } else {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
             program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
@@ -399,8 +407,8 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "aarch64") && (args[3] != "T1" || profile) {
-        return Err("only tier T1 without profiling is available on AArch64".into());
+    if cfg!(target_arch = "aarch64") && (args[3] == "T2-osr" || profile || adaptive(args[3])) {
+        return Err("on-stack replacement and profiling are not available on AArch64 yet".into());
     }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;

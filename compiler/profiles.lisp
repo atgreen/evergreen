@@ -228,7 +228,7 @@ An unobserved edge remains possible even when its sample count is zero."
 (defun grouping-policy (snapshot target)
   ;; Charge every extra Core operation, including the new test and label.
   ;; Keep these experimental budgets local to a single compilation.
-  (let ((budget (ecase target (:x64 50) (:arm64 38) (:s390x 50))))
+  (let ((budget (ecase target (:x64 50) (:arm64 38) ((:s390x :aarch64) 50))))
     (lambda (cfg test body cost)
       (let* ((site (site-for snapshot cfg (instruction-id test) egcl.abi::+profile-branch+))
              (samples (profile-samples site))
@@ -334,19 +334,19 @@ and recovery uses for precisely the arithmetic guards we actually emit."
         (def (cfg-definition cfg)))
     (when path
       ;; Two-operand targets keep loop-carried values in place.
-      (let* ((*prefer-ties* (member target '(:x64 :s390x)))
+      (let* ((*prefer-ties* (member target '(:x64 :s390x :aarch64)))
              (job (prepare-inline-job
                    path target (register-bank target)
                    (lambda (core sites)
                      (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
                                              :target target
-                                             :rotate (member target '(:x64 :s390x))
-                                             :group (member target '(:x64 :s390x))
-                                             :hoist (member target '(:x64 :s390x))))))
+                                             :rotate (member target '(:x64 :s390x :aarch64))
+                                             :group (member target '(:x64 :s390x :aarch64))
+                                             :hoist (member target '(:x64 :s390x :aarch64))))))
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
              (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))
-        (when (<= total (ecase target (:arm64 32) ((:x64 :s390x) egcl.abi::+home-limit+)))
+        (when (<= total (ecase target (:arm64 32) ((:x64 :s390x :aarch64) egcl.abi::+home-limit+)))
           job)))))
 
 (defun compile-hot-entry (core definition revision batch resolve)
