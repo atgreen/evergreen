@@ -42,6 +42,16 @@ or an explicit THREAD-YIELD transfers ownership in round-robin order.
 A blocking host call can therefore delay every worker. This stage does
 not provide parallel Lisp execution, and workers skip live compilation.
 
+An armed callback does not imply that a stack walk is due. Compiler
+loops keep the callback armed for allocation. At each mapped poll,
+check for a queued handoff, a one-shot or forced poll, a pending
+transition, an exhausted cons nursery or a collection due on the
+object heap. Any of these enters the full poll handler with the
+original frame pointer and return PC. Check for workers only after
+successful service, or directly if the poll needed no service.
+With no workers, return without entering the scheduler. A worker
+still checks its slice and explicit yield requests at every poll.
+
 Before giving up the heap, the current worker flushes its allocation
 cursor and publishes its tagged stack slots and dynamic roots. GC traces
 these alongside queued closures, names and unconsumed results. The

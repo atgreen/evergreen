@@ -2373,3 +2373,48 @@ EQL experiment's protocol. The clean build medians were 6,289 and
 only 0.35%. Cached medians were 302 and 294 ms with a 2.96% median
 paired reduction. Two baseline cached requests were outliers.
 These shared-host timings do not establish a clean build speedup.
+
+### Armed idle polls
+
+The compiler keeps the allocation callback armed. On be4aea3a5 the
+release x86-64 poll pushed six registers and subtracted 536 from RSP
+before checking for work. Its scheduler pushed another six and
+subtracted 296 before testing the worker count. Inspect the ranges
+from `nm -CS target/release/egcl` with `objdump -d`. With separate
+service and busy-worker functions the 140-byte poll has no pushes,
+stack adjustment or calls. It jumps to the relevant helper or returns
+zero. The poll locations and root maps are unchanged.
+
+Repeat the preceding CPU 3 experiment on the same shared Linux
+machine. Count samples in code::poll and team::schedule before,
+and code::poll, code::service_poll and team::schedule_busy after.
+These are exclusive samples in those symbols, including any actual
+service they perform. They exclude work in separate callees.
+
+| Pair | First | Total before | Total after | Polls before | Polls after |
+|---|---|---:|---:|---:|---:|
+| 1 | Before | 56,078 | 53,439 | 3,664 | 1,704 |
+| 2 | After | 56,316 | 53,939 | 3,698 | 1,768 |
+| 3 | Before | 56,708 | 53,407 | 3,685 | 1,702 |
+| 4 | After | 57,726 | 53,163 | 3,649 | 1,740 |
+
+The four fresh requests per build used 52.95% fewer samples in
+these functions and 5.68% fewer user-cycle samples overall. This
+measures single-threaded compilation with no active worker. It
+does not measure scheduling throughput under contention.
+
+[Seven unprofiled pairs](babel-idle-poll.csv) repeated the literal
+EQL timing procedure. All seven clean requests improved, with a
+5.44% median paired reduction (range 2.88–9.44%). The build medians
+were 6,850 and 6,394 ms. Compare only within this experiment since
+even the unchanged binary varied substantially across experiments.
+Cached time in this run ranged from a 41% improvement to a 69%
+regression, so we repeated that measurement separately.
+
+[The cached rerun](babel-idle-poll-cached.csv) used CPU 3 and
+`loader_pair.py --babel BEFORE AFTER` with 21 fresh-process pairs
+after priming separate caches. All requests verified 51 FASLs and
+the UTF-8 round trip. No cached file timestamp changed.
+`loader_report.py` produced a median paired load ratio of 0.9442
+(95% bootstrap interval 0.9142–0.9665), with medians of 311.845
+and 291.102 ms. Including first use gave 0.9443 (0.9143–0.9667).
