@@ -627,8 +627,37 @@
         (a64-pending c transfer)
         (a64-cbz c 0 transfer))))                         ; zero means transfer
 
+(defun a64-box-raw-double (c transfer)
+  ;; X0 holds the raw binary64 payload. Pass its two halves as tagged
+  ;; words to the noncollecting constructor. No interior pointer
+  ;; survives the call.
+  (a64-sp-adjust c -16)
+  (a64 c #xd3407c10)                                     ; UBFX X16,X0,#0,#32 (low half)
+  (a64-lsl c 16 16 1)
+  (a64-str c 16 +a64-sp+ 0)
+  (a64-lsr c 16 0 32)
+  (a64-lsl c 16 16 1)
+  (a64-str c 16 +a64-sp+ +word+)
+  (a64-mov c 2 +a64-sp+)
+  (a64-load-constant c 1 +double-layout+)
+  (a64-movz c 3 2)
+  (a64-mov c 0 +a64-exec+)
+  (a64-call-helper c +exec-instance+)
+  (a64-sp-adjust c 16)
+  (a64-cbz c 0 transfer))
+
+(defun a64-check-double (c reg failure)
+  ;; REG holds a boxed double-float, or branch to FAILURE. X16 is scratch.
+  (a64-and-imm c 16 reg 15)
+  (a64-cmp-imm c 16 +heap-tag+)
+  (a64-branch c :ne failure)
+  (a64-layout c reg +heap-tag+ 16)
+  (a64-cmp-w-imm c 16 +double-layout+)
+  (a64-branch c :ne failure))
+
 (defun a64-vector-access (c op load-index failure
-                          &key strings store-word store-character load-byte logical svref-slot)
+                          &key strings store-word store-character load-byte logical svref-slot
+                            transfer)
   ;; Both vector layouts have a tagged length. No interior address
   ;; survives a poll. Only tagged writes need the remembered-set helper.
   (let ((words (gensym)) (done (gensym)) (index-failure failure))
@@ -656,10 +685,12 @@
         (:array-size
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
+         (if-layout +double-vector-layout+ words)
          (a64-check-simple-string c failure))
         ((:svref :svstore) (a64-branch c :al failure))
         (otherwise
-         (let ((octets (gensym)) (bits (gensym)))
+         (let ((octets (gensym)) (bits (gensym)) (doubles (gensym)))
+           (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (a64-string-ref c load-index failure t) (a64-branch c :al done))
@@ -712,6 +743,22 @@
                (progn
                  (a64-array-payload c +octet-vector-layout+)
                  (a64-array-tag c +octet-vector-layout+)))
+           (a64-branch c :al done)
+           ;; Packed binary64 elements, eight bytes each. X9 is the
+           ;; tagged index 2I, so the byte offset is X9*4.
+           (mark-label c doubles)
+           (index)
+           (a64 c (logior #x8b090810))                   ; ADD X16,X0,X9,LSL #2
+           (if load-byte
+               (progn
+                 (funcall load-byte)                      ; X1 = boxed double
+                 (a64 c (logior #x8b090811))              ; ADD X17,X0,X9,LSL #2
+                 (a64-check-double c 1 failure)
+                 (a64-ldr c 1 1 (- 8 +heap-tag+))
+                 (a64-str c 1 17 (- 16 +heap-tag+)))
+               (progn
+                 (a64-ldr c 0 16 (- 16 +heap-tag+))
+                 (if transfer (a64-box-raw-double c transfer) (a64-branch c :al failure))))
            (a64-branch c :al done))))
       (mark-label c words)
       (if (eq op :array-size)
@@ -734,17 +781,20 @@
        (a64-compare-nil c 0)
        (a64-branch c :eq failure))
       (:elements (a64-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :bits :string)
+      ((:fill :octets :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (a64-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (when (eq mode :doubles)
+         (load-input 1 (second inputs))
+         (a64-check-double c 1 failure))
        (when (member mode '(:octets :bits))
          (load-input 0 (second inputs))
          (a64-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
        (when (eq mode :string)
          (load-input 0 (second inputs))
          (a64-check-tag c +character-tag+ failure))
-       (a64-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4))
+       (a64-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5))
                         inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -876,8 +926,9 @@
         (:octet-vector (a64-check-octet-vector c miss))
         (:string (a64-unwrap-vector c) (a64-check-simple-string c miss))
         (:simple-string (a64-check-simple-string c miss))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector)
-         (when (eq kind :bit-vector) (a64-unwrap-vector c))
+        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
+          :double-vector)
+         (when (member kind '(:bit-vector :double-vector)) (a64-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (a64-check-tag c +heap-tag+ miss)
          (a64-layout c 0 +heap-tag+)
@@ -886,6 +937,7 @@
                               ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
                               (:complex +complex-layout+)
                               (:double-float +double-layout+)
+                              (:double-vector +double-vector-layout+)
                               (:ratio +ratio-layout+)
                               (:bignum +bignum-layout+)
                               (:simple-vector +simple-vector-layout+)))
@@ -1773,7 +1825,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (load-home 0 array)
              (when (eq t *profile-t1*) (a64-profile c +profile-layout+ id))
              (a64-vector-access c :aref (lambda () (load-home 9 index))
-                                (indexed-miss c bad-list slot array index) :strings t)
+                                (indexed-miss c bad-list slot array index) :strings t
+                                :transfer transfer)
              (store-home dst 0)))
           ((:char :schar)
            (destructuring-bind (dst owner index &optional slot) operands

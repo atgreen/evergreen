@@ -120,7 +120,7 @@ cat >dynamic.lisp <<'LISP'
   (defun advance () (incf *counter*)))
 (defmacro sample ()
   (let ((*counter* 100))
-    (dotimes (i 300000) (cons i nil))
+    (dotimes (i 300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil))))
     (unless (= (advance) 101) (error "Lost inner binding")))
   (advance))
 (defun main () (values (sample) (sample)))
@@ -138,12 +138,14 @@ file dynamic.lisp >actual
 diff -u <(printf '41\n42\n') actual
 cat >nested.lisp <<'LISP'
 (eval-when (:compile-toplevel) (defvar *offset* 40))
+;; Keep each cons live, or the optimizer removes the allocation.
+(defvar *sink*)
 (defmacro make-answer ()
   (let ((n 0) (*offset* 39))
     (labels ((step-it () (incf n) (+ n *offset*))
              (again () (step-it)))
       (again)
-      (dotimes (i 300000) (cons i nil))
+      (dotimes (i 300000) (setq *sink* (cons i nil)))
       (again)
       (funcall (lambda () (again))))))
 (defun main () (make-answer))
@@ -377,7 +379,7 @@ check '"n=3"' '(lambda (x) (format nil "n=~D" x))' 3
 check '"42"' '(lambda (x) (format nil (if x "~D" "~A") x))' 42
 # Exhaust the nursery from a helper. Read a quoted form after moving
 # collection, then call a second helper with its own relocation table.
-check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 300000) (cons i nil)) '(+ x 1))
+check $'4\n5' "(lambda (x) (macrolet ((a () (dotimes (i 300000) (locally (declare (special *sink*)) (setq *sink* (cons i nil)))) '(+ x 1))
                                    (b () '(+ x 2))) (values (a) (b))))" 3
 grep -Eq 'helpers=2 helper-collections=[1-9]' trace || { cat trace >&2; exit 1; }
 check $'-4611686018427387904\n4611686018427387903' \

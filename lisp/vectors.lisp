@@ -54,7 +54,8 @@
 (defun %copy-packed-octets (out at source n)
   (let ((i 0))
     (loop until (eq i n) do
-      (let ((size (min 4096 (- n i))))
+      ;; %BELOW, not MIN: the number library loads before this one.
+      (let ((size (if (%below (- n i) 4096) (- n i) 4096)))
         (%require (egcl-prim:copy-octets out (+ at i) source i size))
         (incf i size)))))
 
@@ -62,15 +63,18 @@
   (let* ((at (%vector-fill builder)) (n (length source))
          (end (+ at n)) (capacity (%vector-capacity builder))
          (storage (%vector-storage builder)))
-    (when (> end capacity)
+    (when (%below capacity end)
       ;; Keep space for records following a large payload.
       (%require (typep end '(integer 0 4294967293)))
-      (let* ((size (min 4294967293 (max (+ capacity capacity) (+ end 64))))
+      (let* ((wanted (if (%below (+ end 64) (+ capacity capacity))
+                         (+ capacity capacity)
+                         (+ end 64)))
+             (size (if (%below wanted 4294967293) wanted 4294967293))
              (next (make-array size :element-type '(unsigned-byte 8))))
         (%copy-packed-octets next 0 storage at)
         (setq storage next)))
     (%copy-packed-octets storage at source n)
-    (when (> end capacity)
+    (when (%below capacity end)
       (setf (%vector-storage builder) storage
             (%vector-capacity builder) (length storage)))
     (setf (%vector-fill builder) end)))
@@ -92,23 +96,30 @@
 (defun %storage-width (type)
   ;; The bit width of an unsigned integer element type with a specialized
   ;; store, or NIL. Wider or signed types upgrade to T.
+  ;; TYPEP ranges, not INTEGERP or <=: the number library loads first.
   (cond ((eq type 'bit) 1)
         ((not (consp type)) nil)
         ((and (eq (car type) 'unsigned-byte) (consp (cdr type)) (null (cddr type))
-              (integerp (second type)) (<= 1 (second type) 8))
-         (if (= (second type) 1) 1 8))
+              (typep (second type) '(integer 1 8)))
+         (if (eql (second type) 1) 1 8))
         ((and (eq (car type) 'mod) (consp (cdr type)) (null (cddr type))
-              (integerp (second type)) (<= 1 (second type) 256))
-         (if (<= (second type) 2) 1 8))
+              (typep (second type) '(integer 1 256)))
+         (if (typep (second type) '(integer 1 2)) 1 8))
         ((and (eq (car type) 'integer) (consp (cdr type)) (consp (cddr type))
-              (null (cdddr type)) (integerp (second type)) (integerp (third type))
-              (<= 0 (second type)) (<= (third type) 255))
-         (if (<= (third type) 1) 1 8))))
+              (null (cdddr type))
+              (typep (second type) '(integer 0 4611686018427387903))
+              (typep (third type) '(integer -4611686018427387904 255)))
+         (if (typep (third type) '(integer -4611686018427387904 1)) 1 8))))
+
+(defun %character-type-p (type)
+  ;; EQ tests, not MEMBER: the sequence library loads before this one.
+  (or (eq type 'character) (eq type 'base-char)
+      (eq type 'standard-char) (eq type 'extended-char)))
 
 (defun %upgraded-array-element-type (type &optional environment)
   (declare (ignore environment))
   (cond ((eq type 'double-float) 'double-float)
-        ((member type '(character base-char standard-char extended-char)) 'character)
+        ((%character-type-p type) 'character)
         ((eql (%storage-width type) 1) 'bit)
         ((eql (%storage-width type) 8) '(unsigned-byte 8))
         (t t)))
@@ -124,13 +135,12 @@
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
           ((eql width 8)
            (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
-          ((member type '(character base-char standard-char extended-char))
+          ((%character-type-p type)
            (make-string size :initial-element (if supplied initial (code-char 0))))
           (t (make-array size :initial-element initial)))))
 
 (defun %check-string-type (type)
-  (%require (or (eq type 'character) (eq type 'base-char)
-                (eq type 'standard-char) (eq type 'extended-char))))
+  (%require (%character-type-p type)))
 
 (defun %adjustable-array-p (v)
   (if (%vector-p v) (%vector-adjustable v) (progn (array-total-size v) nil)))
