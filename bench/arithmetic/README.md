@@ -956,3 +956,63 @@ In [21 more pairs](linked-return-sbcl.csv) at offset zero, optimized
 SBCL 2.6.10 took 570.64 ms versus 271.88 ms for EGCL, a paired ratio
 of 0.4743 [0.4713, 0.4785]. Both used the same undeclared ASDF 3.3.7
 source and the SBCL settings from the preceding study.
+
+### Local tail calls
+
+[local.py](local.py) compares a recursive sum with a hand-written
+TAGBODY loop using parallel assignment. Each driver calls its function
+with 100 and adds the result to an accumulator. All sources are
+undeclared. Compare 698c8fc9b with the shared LABELS conversion on the
+same Linux x86-64 host and CPU 3 as the linked loop studies.
+
+```lisp
+(defun sum-down (n)
+  (labels ((walk (i acc)
+             (if (zerop i) acc (walk (1- i) (+ acc i)))))
+    (walk n 0)))
+```
+
+Build a profile bundle at each revision. Save the resulting executable
+as BEFORE or AFTER. The four definitions are compiled from source in
+the REPL, so no benchmark definitions need preloading.
+
+```sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+taskset -c 3 python3 bench/arithmetic/local.py BEFORE AFTER
+taskset -c 3 python3 bench/arithmetic/local.py --t1 --iterations 500000 BEFORE AFTER
+taskset -c 3 python3 bench/arithmetic/local.py sbcl AFTER
+```
+
+One process per build, eight untimed batches of 3,000 calls per
+function, then 15 rounds with all four measurements shuffled in each.
+Verify the tiers of both named functions and both drivers before and
+after each measurement. The old local closure has no separate tier
+assertion. Each T2 sample runs 1.6 million calls and returns 8080000000.
+The T1 control runs 500,000 and returns 2525000000. Times include the
+driver, any collection and one REPL round trip. The last column is the
+median paired candidate/baseline ratio for SUM-DOWN with a bootstrap
+95% interval. These intervals describe variation within a process.
+
+| Comparison | Recursive before → after (ms) | Explicit loop before → after (ms) | Recursive ratio |
+| --- | ---: | ---: | ---: |
+| [T2 at 0](local-0.csv) | 2641.65 → 929.11 | 961.63 → 963.19 | 0.3523 [0.3400, 0.3549] |
+| [T2 at 16](local-16.csv) | 2696.85 → 930.31 | 971.86 → 976.43 | 0.3488 [0.3387, 0.3621] |
+| [T1 only](local-t1.csv) | 831.05 → 333.21 | 343.14 → 343.23 | 0.4021 [0.4012, 0.4044] |
+| [SBCL → EGCL T2](local-sbcl.csv) | 254.26 → 927.42 | 254.08 → 964.45 | 3.6542 [3.6296, 3.6623] |
+
+For the alternate placement change only the last argument of
+`install_body` in `Arena::link_body` in runtime/src/code/helpers.rs
+to `if baseline.is_some() { 16 } else { 0 }` in both builds. Confirm
+the T2 addresses modulo 64 in separate JIT dumps. The default is zero.
+The host also ran some builds and checks on other cores during sampling.
+
+The outer T2 SUM-DOWN shrinks from 865 to 759 bytes and now jumps
+back from +0x1dd to the poll at +0xa8. Promotion moves from function
+entry heat to loop backedges. The old size excludes the separate local
+function. The explicit loop remains 672 bytes. Both still issue named
+calls in the loop. No allocation or hardware counters were collected.
+
+Optimized SBCL 2.6.10 (speed 3, safety 1, debug 0) emits 115 bytes
+for SUM-DOWN, with a backward JNE and generic arithmetic calls.
+Converting the local call closes the gap with EGCL's explicit loop.
+The gap between implementations remains.

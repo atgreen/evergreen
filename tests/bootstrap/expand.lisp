@@ -319,3 +319,22 @@
                      "(defpackage :short)" "(defpackage :third (:nicknames :short))"))
         (assert (handler-case (progn (define bad) nil) (error () t))))
       (assert (eq pkg (lookup-package w "SHORT"))))))
+
+;; Only direct, tail-only uses of the entire local group may become GO.
+(let* ((s (new-session)) (w (session-world s)) (env (environment s)))
+  (flet ((converted (text)
+           (let ((form (with-input-from-string (in text) (read-target w in))))
+             (eq (car (lower-local-call s form env)) (standard-name s "BLOCK")))))
+    (assert (converted "(labels ((walk (i x) (if (zerop i) x (walk (1- i) (+ x i))))) (walk n 0))"))
+    (assert (converted "(labels ((a (x) (if (zerop x) t (b (1- x)))) (b (x) (a x))) (a n))"))
+    (dolist (text '("(labels ((f (x) (if x #'f nil))) (f t))"
+                    "(labels ((f (x) (+ x (f (1- x))))) (f n))"
+                    "(labels ((f (x) (return-from f x))) (f n))"
+                    "(labels ((f (x) (unwind-protect (f x) (clean)))) (f n))"
+                    "(labels ((f (x) (unknown-macro x))) (f n))"
+                    "(labels ((f (&optional x) x)) (f 1))"
+                    "(labels ((f (*package*) *package*)) (f p))"
+                    "(labels ((f (x) x)) (f n m))"
+                    "(labels ((f (x) x)) (declare (notinline f)) (f n))"
+                    "(labels ((f (x) x)) (f (function f)))"))
+      (assert (not (converted text))))))
