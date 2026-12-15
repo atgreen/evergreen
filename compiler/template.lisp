@@ -111,6 +111,11 @@
     (little code (+ lo lo) 4)
     (little code hi 4)))
 
+(defun fresh-label ()
+  ;; The label table compares identity. A printed serial number would
+  ;; only spend time formatting and advance the user's GENSYM counter.
+  (make-symbol "L"))
+
 (defun mark-label (code label)
   ;; An offset of zero is a binding. Only NIL denotes an unseen label.
   (let ((labels (body-code-labels code)))
@@ -131,7 +136,7 @@
             #x83 #xc3 1 #x41 #x89 #x1b)
     (when sample
       (let ((stub (or (assoc kind (body-code-profile-stubs c))
-                      (first (push (cons kind (gensym)) (body-code-profile-stubs c))))))
+                      (first (push (cons kind (fresh-label)) (body-code-profile-stubs c))))))
         (octets c #x41 #x3b #x5b 4 #x72 5 #xe8)
         (reference c +profile-sample+ (cdr stub))))))
 
@@ -139,7 +144,7 @@
   ;; Private, non-collecting leaf entries. Preserve RAX, the argument
   ;; registers and count. No pointer escapes into the profile page.
   (when (body-code-profile-stubs c)
-    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
+    (let ((record (fresh-label)) (histogram (fresh-label)) (done (fresh-label)) (hits nil))
       (flet ((jump (cc label)
                (if cc (octets c #x0f cc) (octets c #xe9))
                (reference c 0 label))
@@ -192,7 +197,7 @@
         (mark-label c histogram)
         (octets c #x49 #x89 #xc6) ; save RAX in R14
         (dotimes (i 4)
-          (let ((hit (gensym)) (next (gensym)) (key (+ +profile-keys+ (* i 8))))
+          (let ((hit (fresh-label)) (next (fresh-label)) (key (+ +profile-keys+ (* i 8))))
             (push (cons hit (+ +profile-counts+ (* i 4))) hits)
             (octets c #x49 #x8b #x43 key #x4c #x39 #xe0)
             (jump #x84 hit)
@@ -263,7 +268,7 @@
 ;; RAX holds a tagged fixnum. Leave its character, or NIL for a
 ;; surrogate, in RAX. R11 is scratch.
 (defun emit-code-char (c failure)
-  (let ((scalar (gensym)) (done (gensym)))
+  (let ((scalar (fresh-label)) (done (fresh-label)))
     (emit-fixnum-guard c 0 #x10ffff failure)
     ;; All surrogate code points share the same high bits.
     (octets c #x41 #x89 #xc3 #x41 #xc1 #xeb 12 #x41 #x83 #xfb 27 #x0f #x85)
@@ -285,7 +290,7 @@
 (defun unwrap-vector (c &optional size-done logical)
   ;; Type predicates follow the entire chain. Size queries stop at the
   ;; first descriptor, regardless of any fill pointer on its parent.
-  (let ((again (gensym)) (plain (gensym)) (capacity (gensym)))
+  (let ((again (fresh-label)) (plain (fresh-label)) (capacity (fresh-label)))
     (mark-label c again)
     (check-rax-tag c +instance-tag+ plain)
     (octets c #x83 #x78 (ldb (byte 8 0) (- +instance-tag+)) +adjustable-vector-layout+ #x0f #x85)
@@ -307,7 +312,7 @@
   ;; Keep the physical owner in RAX and a tagged index in R11. No
   ;; interior pointer crosses a call. The private storage link is always
   ;; either another descriptor or a heap payload, even after growth.
-  (let ((wrapper (gensym)) (again (gensym)) (owned (gensym)) (done (gensym)))
+  (let ((wrapper (fresh-label)) (again (fresh-label)) (owned (fresh-label)) (done (fresh-label)))
     (check-rax-tag c +heap-tag+ wrapper)
     (funcall load-index)
     (octets c #xe9)
@@ -344,7 +349,7 @@
   (reference c 0 failure))
 
 (defun emit-tag-test (c kind load-truth)
-  (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
+  (let ((hit (fresh-label)) (miss (fresh-label)) (done (fresh-label)))
     (flet ((if-nil (label)
              (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
              (reference c 0 label)))
@@ -411,7 +416,7 @@
 
 (defun emit-string-ref (c load-index failure &optional unwrapped)
   (unless unwrapped (resolve-array-index c load-index failure))
-  (let ((narrow (gensym)) (medium (gensym)) (tag (gensym)))
+  (let ((narrow (fresh-label)) (medium (fresh-label)) (tag (fresh-label)))
     (flet ((branch (cc label)
              (if cc (octets c #x0f cc) (octets c #xe9))
              (reference c 0 label))
@@ -506,7 +511,7 @@
     (octets c #x31 #xc0)
     (loop for i from minimum below maximum do (funcall store i 0))
     (clear-local-homes c (+ maximum (if environment 2 1)) homes store t)
-    (let ((done (gensym)))
+    (let ((done (fresh-label)))
       (dotimes (i maximum)
         ;; An omitted register may contain arbitrary bits. No unprovided
         ;; argument, including a stack word, may be read as a Lisp value.
@@ -516,7 +521,7 @@
                (when (= i 6)
                  (octets c #x4c #x8d #x5d +incoming+) ; lea r11, [rbp+16]
                  (when (or rest-p (> maximum +stack-argument-limit+))
-                   (let ((ready (gensym)))
+                   (let ((ready (fresh-label)))
                      (compare-count +stack-argument-limit+ #x86 ready)
                      (octets c #x4d #x8b #x1b #x49 #x83 #xc3 (- (* 2 +word+) +heap-tag+))
                      (mark-label c ready))))
@@ -571,7 +576,7 @@
   (if slot
       (let ((key (cons source slot)))
         (or (cdr (assoc key (body-code-unary-failures c) :test #'equal))
-            (let ((label (gensym)))
+            (let ((label (fresh-label)))
               (push (cons key label) (body-code-unary-failures c))
               label)))
       fallback))
@@ -641,7 +646,7 @@
   (reference c 0 transfer)
   (when (or slot invoke)
     ;; No poll until the callee has taken ownership of the arguments.
-    (let ((ready (gensym)) (stack (gensym)))
+    (let ((ready (fresh-label)) (stack (fresh-label)))
       (octets c #x48 #x8b #x08 #x48 #x83 #xf9 7 #x0f #x82)
       (reference c 0 ready)
       (octets c #x48 #x81 #xf9) (little c (1+ +stack-argument-limit+) 4)
@@ -674,7 +679,7 @@
 (defun emit-nth-value (c load-index invalid)
   ;; Guard before consuming the packet so T2 can resume in T1.
   ;; LOAD-INDEX reloads RCX from a tagged home across RESTORE.
-  (let ((prefix (gensym)) (missing (gensym)) (done (gensym)))
+  (let ((prefix (fresh-label)) (missing (fresh-label)) (done (fresh-label)))
     (funcall load-index)
     (octets c #x48 #x85 #xc9 #x0f #x8c) ; negative
     (reference c 0 invalid)
@@ -740,7 +745,7 @@
       (funcall store (third destinations) +x64-results-2+))
     (when (cdddr destinations)
       (octets c #x4d #x8b #x1f)
-      (loop for dst in (cdddr destinations) for i from 0 for ready = (gensym)
+      (loop for dst in (cdddr destinations) for i from 0 for ready = (fresh-label)
             do (octets c #x49 #x8b #x57 +exec-nil+ #x48 #x81 #xf9)
                (little c (+ i 4) 4)
                (octets c #x0f #x82)
@@ -753,7 +758,7 @@
   ;; The restored tail is untraced until all tagged homes are filled.
   (emit-helper c +exec-restore+)
   (octets c #x48 #x8b #x08 #x4d #x8b #x1f)
-  (loop for dst in destinations for i from 0 for ready = (gensym)
+  (loop for dst in destinations for i from 0 for ready = (fresh-label)
         do (octets c #x49 #x8b #x57 +exec-nil+ #x48 #x81 #xf9)
            (little c (1+ i) 4)
            (octets c #x0f #x82)
@@ -768,7 +773,7 @@
   ;; GROW may call out while all operands are still rooted. Once the
   ;; first tail word is written there must be no poll before return.
   (when sources
-    (let ((ready (gensym)) (tail (length sources)))
+    (let ((ready (fresh-label)) (tail (length sources)))
       (assert (< (+ 3 tail) +count-limit+))
       (octets c #x49 #x81 #x7f +exec-capacity+)
       (little c tail 4)
@@ -783,7 +788,7 @@
                (little c offset 4)))))
 
 (defun emit-fixnum-test (c low high load-truth)
-  (let ((miss (gensym)) (done (gensym)))
+  (let ((miss (fresh-label)) (done (fresh-label)))
     (emit-fixnum-guard c low high miss)
     (funcall load-truth)
     (octets c #xe9)
@@ -815,11 +820,11 @@
                                                         svref-slot)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
-  (let ((words (gensym)) (done (gensym)) (index-failure failure))
+  (let ((words (fresh-label)) (done (fresh-label)) (index-failure failure))
     (when svref-slot
       (assert (eq op :svref))
       (let ((labels (or (assoc svref-slot (body-code-svref-failures c))
-                        (let ((entry (list svref-slot (gensym) (gensym))))
+                        (let ((entry (list svref-slot (fresh-label) (fresh-label))))
                           (push entry (body-code-svref-failures c))
                           entry))))
         (setf failure (second labels) index-failure (third labels))))
@@ -845,7 +850,7 @@
          (check-simple-string c failure))
         ((:svref :svstore) (jump failure))
         (otherwise
-         (let ((octets (gensym)) (bits (gensym)))
+         (let ((octets (fresh-label)) (bits (fresh-label)))
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
@@ -858,7 +863,7 @@
            (mark-label c bits)
            (index)
            (if load-byte
-               (let ((clear (gensym)))
+               (let ((clear (fresh-label)))
                  (octets c #x49 #xd1 #xeb)
                  (funcall load-byte)
                  (octets c #x48 #x85 #xd2 #x0f #x84)
@@ -900,7 +905,7 @@
 
 (defun indexed-miss (c fallback slot owner index &optional value)
   (if slot
-      (let ((miss (gensym)))
+      (let ((miss (fresh-label)))
         (push (list miss slot owner index value) (body-code-indexed-failures c))
         miss)
       fallback))
@@ -926,13 +931,13 @@
 (defun numeric-error-label (c slot &optional (sentinel +exec-number-error+) (count 2))
   (when slot
     (or (second (assoc slot (body-code-numeric-errors c)))
-        (let ((label (gensym)))
+        (let ((label (fresh-label)))
           (push (list slot label sentinel count) (body-code-numeric-errors c))
           label))))
 
 (defun numeric-miss (c transfer slot a b sentinel &optional literal)
   (if slot
-      (let ((miss (gensym)))
+      (let ((miss (fresh-label)))
         (push (list miss a b (numeric-error-label c slot sentinel (if b 2 1)) literal)
               (body-code-numeric-inputs c))
         miss)
@@ -940,7 +945,7 @@
 
 (defun emit-real-branch (c id operands entry-test deferred-literal transfer load-home branch decision)
   (destructuring-bind (a b done &optional slot) operands
-    (let ((fast (gensym)) (decide (gensym))
+    (let ((fast (fresh-label)) (decide (fresh-label))
           (tested (eql id entry-test)))
       (funcall load-home 6 a)
       ;; The prefix returned every fixnum below the literal.
@@ -984,7 +989,7 @@
     (mark-label c label)
     ;; Overflow comes here directly. Consume only the numeric
     ;; sentinel from the host helper, never an allocation failure.
-    (let ((invoke (gensym)))
+    (let ((invoke (fresh-label)))
       (octets c #x49 #x8b #x47 +exec-pending+ #x48 #x85 #xc0)
       (octets c #x0f #x84) (reference c 0 invoke)
       (octets c #x49 #x3b #x47 sentinel)
@@ -1013,7 +1018,7 @@
              (target (assoc key targets :test #'equal)))
         (if target
             (progn (octets c #xe9) (reference c 0 (cdr target)))
-            (let ((call (gensym)))
+            (let ((call (fresh-label)))
               (push (cons key call) targets)
               (mark-label c call)
               (octets-5 c #xb9 count 0 0 0)
@@ -1065,7 +1070,7 @@
                                ;; RAX and R11 are the checked physical vector
                                ;; and tagged index. A fixnum cannot introduce
                                ;; a young edge. Leave any dirty card intact.
-                               (let ((barrier (gensym)) (done (gensym)))
+                               (let ((barrier (fresh-label)) (done (fresh-label)))
                                  (load-input 2 value)
                                  (octets c #xf6 #xc2 +fixnum-mask+ #x0f #x85)
                                  (reference c 0 barrier)
@@ -1083,12 +1088,12 @@
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants) descriptor
-    (let ((done (gensym)) (errors nil))
+    (let ((done (fresh-label)) (errors nil))
       (labels ((guard-error (home id index)
                  ;; A range check may have subtracted its lower bound.
                  ;; Recover the original value on the cold edge only.
                  (if *structure-error-link*
-                     (let ((label (gensym)))
+                     (let ((label (fresh-label)))
                        (push (list label home (funcall *structure-error-link* id index)) errors)
                        label)
                      failure))
@@ -1110,7 +1115,7 @@
                  (let ((handlers nil))
                    (loop for (id payload) in variants
                          for label = (or (cdr (assoc payload handlers :test #'equal))
-                                         (cdar (push (cons payload (gensym)) handlers)))
+                                         (cdar (push (cons payload (fresh-label)) handlers)))
                          do (octets c #x41 #x81 #xfb) (little c id 4)
                             (octets c #x0f #x84) (reference c 0 label))
                    (octets c #xe9) (reference c 0 miss)
@@ -1153,7 +1158,7 @@
                     do (check-field home bounds operand index))
               (emit-buffer-call c +exec-instance+ operand inputs homes transfer))
             (if (eq kind :test)
-                (let ((miss (gensym)))
+                (let ((miss (fresh-label)))
                   (dispatch miss)
                   (mark-label c miss)
                   (octets c #x49 #x8b #x47 +exec-nil+))
@@ -1275,9 +1280,9 @@
   (let ((c (make-body-code))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
-        (bad-arity (gensym)) (transfer (gensym)) (bad-call (gensym))
-        (unbound-call (gensym)) (symbol-calls nil)
-        (bad-list (gensym)) (exhausted (gensym)) (bad-number (gensym))
+        (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-call (fresh-label))
+        (unbound-call (fresh-label)) (symbol-calls nil)
+        (bad-list (fresh-label)) (exhausted (fresh-label)) (bad-number (fresh-label))
         (landings nil) (seen (make-hash-table)) (fast-headers nil) (register-bind nil))
     (labels ((emit (&rest bytes)
                (declare (dynamic-extent bytes))
@@ -1298,7 +1303,7 @@
              (invoke (target cleanup)
                ;; R11 is scratch even with all six argument registers live.
                (load-home 0 target)
-               (let ((miss (gensym)) (entry (gensym)))
+               (let ((miss (fresh-label)) (entry (fresh-label)))
                  (check-rax-tag c +callable-tag+ miss +invoke-guard+)
                  (push (cons miss entry) symbol-calls)
                  (mark-label c entry)
@@ -1311,7 +1316,7 @@
                      (emit-profile c +profile-branch+ id)
                      (emit #x41 #x83 #xfc 2)
                      (if (and *profile-trip-tests* (gethash id *profile-trip-tests*))
-                         (let ((body (gensym)))
+                         (let ((body (fresh-label)))
                            (branch #x85 body)
                            (emit-profile c +profile-trips+ id)
                            (branch nil target)
@@ -1322,7 +1327,7 @@
                (push (list id phase (pc c)) (body-code-resumes c)))
              (poll (disabled id)
                ;; Assigned T2 publishes register roots only on the slow edge.
-               (let ((return (gensym)))
+               (let ((return (fresh-label)))
                  ;; The execution owns this helper slot. Load the call
                  ;; address only when the poll requests service.
                  (octets-5 c #x49 #x83 #x7f +exec-poll+ 0)
@@ -1397,7 +1402,7 @@
           ;; R11 points at the counter. Mark it odd to distinguish it from
           ;; an aligned frame pointer at a collecting checkpoint.
           (unless (or minimum selected shuffle)
-            (let ((done (gensym)))
+            (let ((done (fresh-label)))
               (emit #xf7 #xc3) (little c #x3fff 4)
               (branch #x85 done)
               (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
@@ -1464,7 +1469,7 @@
                (when (eq op :osr-header)
                  (mark-label c (first operands))
                  (resume id 3))
-               (let ((done (gensym)) (return (gensym)))
+               (let ((done (fresh-label)) (return (fresh-label)))
                  (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
                  (emit #x48 #x85 #xc0)
                  (branch #x84 done)
@@ -1482,7 +1487,7 @@
                    (emit #x41 #xbb) (little c (second operands) 4)
                    (when (third operands) (mark-label c (third operands)))))))
             (:poll
-             (let ((resume (gensym)))
+             (let ((resume (fresh-label)))
                (poll resume id)
                (mark-label c resume)))
             (:cons-ref
@@ -1551,7 +1556,7 @@
                ;; Bump a 16-byte cons span. The cursor and limit are aligned.
                (octets-4 c #x49 #x8b #x47 +exec-cons-next+)
                (octets-4 c #x49 #x3b #x47 +exec-cons-end+)
-               (let ((ready (gensym)))
+               (let ((ready (fresh-label)))
                  (branch #x85 ready)
                  (poll exhausted id)
                  ;; Reload the new semispace and all operands after collection.
@@ -1584,7 +1589,7 @@
                (store-home dst 0)))
             ((:add :sub :rational-product)
              (destructuring-bind (dst lhs rhs &optional slot) operands
-               (let ((slow (gensym)) (done (gensym))
+               (let ((slow (fresh-label)) (done (fresh-label))
                      (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
                  (load-home 0 lhs)
                  (load-home 2 rhs)
@@ -1693,7 +1698,7 @@
              (emit-indexed-read c op id operands #'load-home #'store-home bad-list))
             (:u16le
              (destructuring-bind (dst array index) operands
-               (let ((miss (gensym)) (done (gensym)))
+               (let ((miss (fresh-label)) (done (fresh-label)))
                  (load-home 0 array)
                  (check-rax-tag c +heap-tag+ miss)
                  (emit #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+)

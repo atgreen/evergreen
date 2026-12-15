@@ -154,10 +154,20 @@ if request:
 if "--emitter" in sys.argv[2:]:
     # Mark the whole finalization pass and its inner byte loop separately.
     # OCTETS has already bound its &rest list on entry to the marker.
-    measure("finish", "(finish-object c definition revision frame homes arity minimum rest-p)",
-            "../template")
-    # Use the same boundaries for both revisions of these two loops.
     template = (lab / "compiler/template.lisp").read_text()
+    if "--compiler" not in sys.argv:
+        measure("finish", "(finish-object c definition revision frame homes arity minimum rest-p)",
+                "../template")
+    else:
+        # --compiler already marks FINISH. Time the producers of the two
+        # record lists and the private label allocations on both revisions.
+        measure("reference", "(push (list (pc code) kind target) (body-code-fixups code))",
+                "../template")
+        measure("resume", "(push (list id phase (pc c)) (body-code-resumes c))",
+                "../template")
+        label = "(fresh-label)" if "(defun fresh-label " in template else "(gensym)"
+        measure("fresh_label", label, "../template", count=74)
+    # Use the same boundaries for both revisions of these two loops.
     for name, start, stop in (("word32", "(labels ((word32 (x)", "             (triple (a kind b)"),
                               ("little", "(defun little (code value width)", "    (setf (body-code-cursor")):
         begin = template.index("(dotimes", template.index(start))
