@@ -264,7 +264,7 @@
                                         "%MAKE-MD-ARRAY" "%MD-AREF" "%MD-SET-AREF"
                                         "%MD-TOTAL-SIZE" "%MD-ROW-MAJOR-AREF" "%MD-SET-ROW-MAJOR-AREF"))
         (cons (world-condition-package w)
-              '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR"
+              '("%NEW" "%ARGUMENT" "%MATCH" "%SET-SLOT" "%SLOT-VALUE" "%LIST-TYPE-ERROR" "%DECLARED-TYPE-ERROR"
                 "%CHARACTER-TYPE-ERROR" "%CODE-TYPE-ERROR" "%SVREF-ERROR" "%AREF-ERROR" "%CHAR-ERROR" "%SCHAR-ERROR"
                 "%REAL-ERROR" "%LOGAND-ERROR" "%ADD-ERROR" "%SUB-ERROR" "%PRODUCT-ERROR" "%DIVIDE-ERROR" "%NUMERATOR-ERROR" "%DENOMINATOR-ERROR"
                 "%CHECK-TYPE-ERROR" "%HANDLERS" "%RESTARTS" "%ASSOCIATIONS"

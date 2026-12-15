@@ -142,6 +142,9 @@
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))
 
+(defun %declared-type-error (datum expected)
+  (error 'type-error :datum datum :expected-type expected))
+
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 

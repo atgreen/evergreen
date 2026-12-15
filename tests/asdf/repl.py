@@ -168,12 +168,42 @@ with tempfile.TemporaryDirectory() as directory:
              (if (zerop i) acc (walk (1- i) (+ acc i)))))
     (walk n 0)))
 (bounded-walk 100000)
+(handler-case (bounded-walk 100001) (type-error (c) (type-error-datum c)))
 """)
     assert steps == [
         "STEP-DOWN", "STEP-UP", "4611686018427387904", "-4611686018427387905",
         "3.5d0", "-1/2", "(42 41)", "42", ":EXPECTED", "ZERO-STATUS",
-        "(:YES :YES :NO :NO)", "(:YES 0.0d0)", ":EXPECTED", "BOUNDED-WALK", "5000050000",
+        "(:YES :YES :NO :NO)", "(:YES 0.0d0)", ":EXPECTED", "BOUNDED-WALK", "5000050000", "100001",
     ], steps
+
+    intervals = run("""(defun unchecked (n)
+  (declare (optimize (safety 0)) (type (integer 0 100) n)) n)
+(unchecked 101)
+(handler-case (let* ((n 101) (y (error "too late")))
+                (declare (type (integer 0 100) n)) y)
+  (type-error () :early))
+(handler-case (dotimes (i 3 i) (declare (type (integer 0 2) i))) (type-error () :final))
+(handler-case (let ((n 101))
+                (funcall (lambda () (locally (declare (type (integer 0 100) n)) n))))
+  (type-error () :captured))
+(let ((n 2))
+  (declare (type (integer (0) (11)) n))
+  (list (handler-case (setq n 0) (type-error () n))
+        (handler-case (funcall (lambda () (setq n 11))) (type-error () n))
+        (let ((n :ok)) (setq n :shadow))))
+(handler-case (let ((x 1d0)) (declare (fixnum x)) x) (type-error () :fixnum))
+""")
+    assert intervals == ["UNCHECKED", "101", ":EARLY", ":FINAL",
+                         ":CAPTURED", "(2 2 :SHADOW)", ":FIXNUM"], intervals
+
+    bounds = work / "bounds.lisp"
+    bounds.write_text("(defun octet (x) (declare (type (unsigned-byte 8) x)) x)")
+    run('(compile-file "bounds.lisp")')
+    bounds.unlink()
+    assert run("""(load "bounds.fasl")
+(octet 255)
+(handler-case (octet 256) (type-error (c) (type-error-expected-type c)))
+""") == ["T", "255", "(UNSIGNED-BYTE 8)"]
 
     # Compile-file snapshots must isolate parent, siblings and nested
     # writers across replacement, deletion, free-list reuse and growth.

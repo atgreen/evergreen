@@ -40,6 +40,8 @@
   (when (known-constant-p (environment-session env) name)
     (error "Cannot bind constant ~S" name))
   (let ((next (copy-environment env)))
+    (when (assoc name (environment-integer-assertions next))
+      (push (list name) (environment-integer-assertions next)))
     (push (list name kind expansion nil t) (environment-variables next))
     next))
 
