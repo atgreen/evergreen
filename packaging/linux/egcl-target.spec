@@ -16,7 +16,7 @@ Name: egcl-target-@TARGET@
 Version: @VERSION@
 Release: 1
 Summary: Evergreen Common Lisp for @TARGET@, run under QEMU
-License: GPL-3.0-or-later WITH Classpath-exception-2.0 AND LGPL-2.1-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1
+License: @LICENSE@
 URL: https://github.com/atgreen/evergreen
 Source0: stage.tar
 Requires: (/usr/bin/qemu-@ARCH@ or /usr/bin/qemu-@ARCH@-static)
@@ -24,9 +24,8 @@ Requires: (/usr/bin/qemu-@ARCH@ or /usr/bin/qemu-@ARCH@-static)
 %description
 The @TARGET@ build of the Evergreen Common Lisp development preview,
 with ASDF and UIOP bundled. The egcl-@TARGET@ command runs it on this
-host under QEMU user-mode emulation, with the glibc and libgcc
-libraries it needs. This test build is intended for use with trusted
-code.
+host under QEMU user-mode emulation, @LIBRARIES@. This test build is
+intended for use with trusted code.
 
 %install
 mkdir -p %{buildroot}

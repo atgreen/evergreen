@@ -6,7 +6,7 @@ pub mod abi {
 }
 #[cfg(all(
     any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
-    target_os = "linux"
+    any(target_os = "linux", target_os = "android")
 ))]
 pub mod code;
 pub mod data;
@@ -16,6 +16,6 @@ pub mod osr;
 pub mod verify;
 #[cfg(all(
     any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
-    target_os = "linux"
+    any(target_os = "linux", target_os = "android")
 ))]
 mod walk;

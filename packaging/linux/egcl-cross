@@ -13,7 +13,7 @@ root=${EGCL_CROSS_ROOT:-/usr/libexec/egcl}
 directory=$root/$target
 case "$target" in
     s390x-linux) arch=s390x ;;
-    aarch64-linux) arch=aarch64 ;;
+    aarch64-linux | aarch64-android) arch=aarch64 ;;
     *) echo "Unknown EGCL cross target: $target" >&2; exit 2 ;;
 esac
 if [ ! -f "$directory/egcl" ]; then
@@ -22,7 +22,11 @@ if [ ! -f "$directory/egcl" ]; then
 fi
 for runner in "qemu-$arch" "qemu-$arch-static"; do
     if command -v "$runner" >/dev/null 2>&1; then
-        exec "$runner" -L "$directory/sysroot" "$directory/egcl" "$@"
+        # Static executables, such as Android's, have no sysroot.
+        if [ -d "$directory/sysroot" ]; then
+            exec "$runner" -L "$directory/sysroot" "$directory/egcl" "$@"
+        fi
+        exec "$runner" "$directory/egcl" "$@"
     fi
 done
 echo "Missing qemu-$arch; install QEMU user-mode emulation for $arch." >&2

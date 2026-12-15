@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 # Cross-build a complete egcl for another Linux architecture on x86-64.
-#   compiler/bootstrap/build-cross.sh s390x|aarch64
+#   compiler/bootstrap/build-cross.sh s390x|aarch64|android
 # The target runtime is cross-compiled. Its cold image, core and bundled
 # ASDF REPL are built by running that runtime under QEMU user emulation,
 # with this host's SBCL as the compiler host. The result is
@@ -17,6 +17,12 @@
 #     (libgcc-s1-arm64-cross for aarch64).
 # EGCL_<TARGET>_SYSROOT overrides the Fedora sysroot, for example
 # EGCL_S390X_SYSROOT or EGCL_AARCH64_SYSROOT.
+#
+# android builds a static bionic AArch64 egcl for API 28 and later, as
+# target/aarch64-linux-android/release/egcl. It needs the rustup target
+# aarch64-linux-android and an Android NDK, named by ANDROID_NDK_HOME
+# or ANDROID_NDK_LATEST_HOME. A static executable needs no sysroot
+# under QEMU.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -27,16 +33,24 @@ case "$target" in
         template=(template-s390x)
         resident=(select select-s390x regalloc live assign assigned-s390x osr osr-s390x)
         ;;
-    aarch64)
+    aarch64|android)
         loader=ld-linux-aarch64.so.1
         template=(template-arm64)
         # AArch64 has T1 only, so the image carries no optimizing tier.
         resident=(select regalloc live assign)
         ;;
-    *) echo "usage: $0 s390x|aarch64" >&2; exit 2 ;;
+    *) echo "usage: $0 s390x|aarch64|android" >&2; exit 2 ;;
 esac
+arch=$target os=linux
 triple=$target-unknown-linux-gnu
 linker=$target-linux-gnu-gcc
+if [[ $target == android ]]; then
+    arch=aarch64 os=android
+    triple=aarch64-linux-android
+    ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}
+    [[ -d $ndk ]] || { echo "Set ANDROID_NDK_HOME to an Android NDK." >&2; exit 2; }
+    linker=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang
+fi
 env_name=${target^^}
 sysroot_var=EGCL_${env_name}_SYSROOT
 libgcc_var=EGCL_${env_name}_LIBGCC
@@ -46,7 +60,11 @@ command -v "$linker" >/dev/null || { echo "Missing $linker." >&2; exit 2; }
 upper=${triple^^}
 upper=${upper//-/_}
 cross=$root/build/cross/$target
-if [[ -z ${!sysroot_var:-} && -e /usr/$target-linux-gnu/lib/$loader ]]; then
+if [[ $target == android ]]; then
+    # Static bionic: QEMU needs no library root.
+    qroot=
+    rustflags="-C target-feature=+crt-static"
+elif [[ -z ${!sysroot_var:-} && -e /usr/$target-linux-gnu/lib/$loader ]]; then
     # Debian and Ubuntu: the cross gcc and libgcc packages install a
     # multiarch root that QEMU can use directly.
     qroot=/usr/$target-linux-gnu
@@ -88,7 +106,8 @@ mkdir -p "$(dirname "$image")"
 out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
-printf '(setf egcl.abi::*target-architecture* :%s)\n' "$target" >>"$out/abi.lisp"
+printf '(setf egcl.abi::*target-architecture* :%s egcl.abi::*target-os* :%s)\n' \
+    "$arch" "$os" >>"$out/abi.lisp"
 files=()
 for f in "${template[@]}"; do files+=("compiler/$f.lisp"); done
 cat "$out/abi.lisp" compiler/{core,template}.lisp "${files[@]}" \

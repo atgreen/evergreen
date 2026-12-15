@@ -4,14 +4,14 @@
 //! An owned allocation or an exclusive range of a private file mapping.
 //! A clone during evacuation always creates fresh, independent storage.
 use std::ops::{Deref, DerefMut};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use std::sync::Arc;
 
 pub(crate) struct Storage<T>(Backing<T>);
 
 enum Backing<T> {
     Owned(Box<[T]>),
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     Mapped {
         owner: Arc<Mapping>,
         offset: usize,
@@ -34,7 +34,7 @@ impl<T> Deref for Storage<T> {
     fn deref(&self) -> &[T] {
         match &self.0 {
             Backing::Owned(b) => b,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             Backing::Mapped {
                 owner,
                 offset,
@@ -47,7 +47,7 @@ impl<T> DerefMut for Storage<T> {
     fn deref_mut(&mut self) -> &mut [T] {
         match &mut self.0 {
             Backing::Owned(b) => b,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             Backing::Mapped {
                 owner,
                 offset,
@@ -59,12 +59,12 @@ impl<T> DerefMut for Storage<T> {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) struct Mapping {
     base: usize,
     len: usize,
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl Mapping {
     // Safety: the file must remain unchanged until the last range is dropped.
     pub(super) unsafe fn open(file: &std::fs::File) -> Result<Arc<Self>, String> {
@@ -112,10 +112,10 @@ impl Mapping {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) struct Executable(Arc<Mapping>);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl Executable {
     pub(crate) fn open() -> Option<Self> {
         let file = std::fs::File::open("/proc/self/exe").ok()?;
@@ -123,7 +123,7 @@ impl Executable {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl AsRef<[u8]> for Executable {
     fn as_ref(&self) -> &[u8] {
         // SAFETY: Linux excludes writers to the running executable. This
@@ -131,7 +131,7 @@ impl AsRef<[u8]> for Executable {
         unsafe { std::slice::from_raw_parts(self.0.base as *const u8, self.0.len) }
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 impl Drop for Mapping {
     fn drop(&mut self) {
         unsafe extern "C" {

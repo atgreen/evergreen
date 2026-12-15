@@ -206,3 +206,53 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  android-aarch64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # The runner image provides the NDK in ANDROID_NDK_LATEST_HOME.
+      - name: Install QEMU and the Android Rust target
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl rpm qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-aarch64 || true
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+          test -x "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+          rustup target add aarch64-linux-android
+
+      # A static bionic executable runs under QEMU without a sysroot.
+      - name: Cross-build Android egcl and package it
+        run: |
+          cargo fetch --locked
+          make android packages-android
+          (cd target/packages && sha256sum -- *.tar.gz *.deb *.rpm >SHA256SUMS)
+
+      - name: Run the static Android egcl under QEMU
+        run: |
+          tar -tzf target/packages/egcl-aarch64-android-*.tar.gz
+          mkdir -p target/android-check
+          tar -xzf target/packages/egcl-aarch64-android-*.tar.gz -C target/android-check
+          echo '(list (+ 40 2) (machine-type) (and (member :android *features*) t) (stringp (asdf:asdf-version)))' |
+            env PATH=/nonexistent target/android-check/egcl-aarch64-android/egcl --no-userinit >result
+          grep -Fx '(42 "ARM64" T T)' result
+
+      - name: Install the x86-64 target package and run egcl-aarch64-android
+        run: |
+          sudo apt-get install -y ./target/packages/egcl-target-aarch64-android_*_amd64.deb
+          echo '(list (+ 40 2) (machine-type) (and (member :android *features*) t) (stringp (asdf:asdf-version)))' |
+            env PATH=/usr/bin:/bin egcl-aarch64-android --no-userinit >result
+          grep -Fx '(42 "ARM64" T T)' result
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-android-aarch64
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

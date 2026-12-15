@@ -135,6 +135,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(include_bytes!("../../../../compiler/template-arm64.lisp"));
         program.push(b'\n');
     }
+    if cfg!(target_os = "android") {
+        program.extend_from_slice(b"(setf egcl.abi::*target-os* :android)\n");
+    }
     if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
         if cfg!(target_arch = "s390x") {
