@@ -119,6 +119,17 @@ discard another saved packet. Captured targets retain their tokens, and
 imported references have no local owner. The decision is per target.
 Keeping one exit dynamic keeps all exits to that target dynamic.
 
+After local lowering, `forward-local-results` scans Core backwards.
+If only labels and unconditional forward jumps separate the producer
+from RETURN-SAVED, SAVE-VALUES becomes RETURN and SAVE-CALL becomes
+FORWARD-CALL. The call still resolves the current definition and
+returns its actual count. No temporary packet is needed on this edge.
+Leave shared landing labels in place for other predecessors. Stop
+at any other instruction, including a poll, cleanup, binding change
+or use of the results. For example, an early return of five values
+can bypass the shared block exit, while the same block in argument
+position still needs its primary-value consumer.
+
 ## Baseline algorithm
 
 Core is a compact arena of blocks, typed operands and explicit edges. Each operation records source span, value context (discard, primary, fixed count, all), exceptional successor and effect flags (allocate, call, signal, mutate, transfer). Required forms reduce to constants, reads, writes, bind/unbind, closure creation, branches, calls, result packing, dynamic record operations, landing blocks, polls and returns. Preserve left-to-right evaluation. One shared core feeds both tiers. The baseline never executes this representation.

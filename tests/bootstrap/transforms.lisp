@@ -4,18 +4,30 @@
 (in-package #:egcl.xc)
 
 (let ((s (new-session)))
-  (flet ((ops (source)
+  (flet ((ops (source &optional slots)
            (with-input-from-string (in source)
              (mapcar #'second
                      (core-function-operations
-                      (lower-seed s (read-target (session-world s) in) nil))))))
+                      (lower-seed s (read-target (session-world s) in) slots))))))
     (dolist (form '("(defun f (x) (tagbody a (if x (go b)) (go a) b))"
                     "(defun f (x) (block b (if x (return-from b (values x x x x))) nil))"
                     "(defun f (x) (return-from f x))"
                     "(defun f (x) (block b (tagbody a (if x (return-from b x)) (go a))))"))
       (let ((code (ops form)))
-        (assert (member :jump code))
+        (assert (not (member :save-values code)))
+        (assert (member :return code))
         (assert (not (intersection code '(:push-block :push-tags :pop-target :go :return-from))))))
+    (let ((code (ops "(defun f (x) (if x (return-from f (g x)) (values)))"
+                     (lambda (name) (cons name 0)))))
+      (assert (member :forward-call code))
+      (assert (not (member :save-call code))))
+    (assert (member :save-values
+                    (ops "(defun f (x) (block b (multiple-value-prog1 (values x) (car x))))")))
+    (assert (member :jump (ops "(defun f () (tagbody start (go start)))")))
+    (assert (member :save-values
+                    (ops "(defun f (x) (block b (unwind-protect (return-from b x) (car x))))")))
+    (assert (member :save-values
+                    (ops "(defun f (x) (car (block b (return-from b x))))")))
     (let ((code (ops "(defun f (x) (if (eql x (quote :key)) 1 2))")))
       (assert (not (member :branch-nil code)))
       (assert (= 1 (count :branch-eq code)))

@@ -2418,3 +2418,41 @@ the UTF-8 round trip. No cached file timestamp changed.
 `loader_report.py` produced a median paired load ratio of 0.9442
 (95% bootstrap interval 0.9142–0.9665), with medians of 311.845
 and 291.102 ms. Including first use gave 0.9443 (0.9143–0.9667).
+
+### Forward results through local exits
+
+Compare 81462d9c4 with the backward scan in `forward-local-results`.
+In separate diagnostic binaries, record the caller PC from the top
+of the stack at the x86-64 capture helper entry and count calls by
+PC and incoming RCX value count. Resolve callers with EGCL_PERF_MAP.
+Count each entire process including startup and one successful
+`(asdf:load-system :babel)` using a fresh home. These counts include
+packets used for arguments. They exclude results that never reached
+the helper. Hash iteration order can vary across fresh builds.
+
+| Values in packet | Before | After |
+|---|---:|---:|
+| 0 | 2,844,831 | 2,843,475 |
+| 1 | 64,393,859 | 23,212,607 |
+| 2 | 13,325,906 | 8,678,525 |
+| 3 | 9,884,634 | 9,886,817 |
+| 4 or more | 47,081 | 47,081 |
+| Total | 90,496,311 | 44,668,505 |
+
+The single-value path in EGCL-NUMBERS::%PLUSP accounted for
+20,454,032 captures before and zero after. The early exit for
+general numbers and the normal fixnum result both return directly.
+A three-value call from %GETHASH still needs a consumer, accounting
+for about 8.1 million captures in each run.
+
+[Seven uninstrumented pairs](babel-forward-results.csv) followed the
+literal EQL timing procedure on CPU 3. Clean build medians were 6,214
+and 5,876 ms. Every pair improved (4.55–8.58%, median 6.36%).
+The cached loads were noisier, with changes ranging from an 18.89%
+regression to a 35.65% improvement.
+
+[A separate 21-pair cached comparison](babel-forward-results-cached.csv)
+with the same loader_pair.py and loader_report.py procedure as the
+idle poll test gave medians of 282.426 and 268.957 ms. The median
+paired ratio was 0.9555 (95% bootstrap interval 0.9526–0.9677).
+Including the UTF-8 check gave 0.9557 (0.9531–0.9676).

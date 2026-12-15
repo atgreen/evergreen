@@ -71,6 +71,23 @@ with tempfile.TemporaryDirectory() as directory:
     assert exits == ["8", "(1 2 3 4 5)", "NIL", "(2 3)", "1", "(8 1)", "17", "1",
                      "1", "(2 3)", "(4 5)"], exits
 
+    # A shared return can have both a direct edge and a saved edge.
+    forwarded = run("""
+(defun emit-many () (values 1 2 3 4 5))
+(defun route-values (n fn)
+  (when (eq n 1) (return-from route-values (emit-many)))
+  (when (eq n 2) (return-from route-values (values)))
+  (if (eq n 3) (values :one :two) (funcall fn)))
+(multiple-value-list (route-values 1 nil))
+(multiple-value-list (route-values 2 nil))
+(multiple-value-list (route-values 3 nil))
+(multiple-value-list (route-values 4 (lambda () (values 6 7 8 9))))
+(defun emit-many () (values :changed))
+(multiple-value-list (route-values 1 nil))
+""")
+    assert forwarded == ["EMIT-MANY", "ROUTE-VALUES", "(1 2 3 4 5)", "NIL",
+                         "(:ONE :TWO)", "(6 7 8 9)", "EMIT-MANY", "(:CHANGED)"], forwarded
+
     # Compiling a free reference must neither read the cell prematurely
     # nor turn a subsequent lexical binding into a special one.
     assert run("""
