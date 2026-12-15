@@ -242,6 +242,15 @@ with tempfile.TemporaryDirectory() as directory:
 """)
     assert reinit[3:6] == ["42", "7", ":UNKNOWN"], reinit
 
+    assert run("""
+(let ((n 0)) (list (setf (ldb (byte 4 4) n) 19) n))
+(let ((v (vector 0)) (i -1) (count 0))
+  (list (setf (ldb (progn (incf count) (byte 4 4)) (aref v (incf i)))
+              (progn (setf (aref v 0) 7) 3))
+        (aref v 0) i count))
+(let ((n 0)) (incf (ldb (byte 4 80) n) 2) (ldb (byte 4 80) n))
+""") == ["(19 48)", "(3 55 0 1)", "2"]
+
     # Compile-file snapshots must isolate parent, siblings and nested
     # writers across replacement, deletion, free-list reuse and growth.
     snapshot = run("""
